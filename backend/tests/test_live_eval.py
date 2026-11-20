@@ -1,0 +1,254 @@
+"""Synthetic end-to-end checks. Fake the remote transports, keep the PR3/PR4 paths and ledger."""
+import json
+from pathlib import Path
+from shutil import copyfile
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from career_agent import config, sources, tavily_search
+from career_agent.live_eval import boards, finder, runner
+from career_agent.live_eval.materials import render_diff
+from career_agent.live_eval.report import aggregate, read
+from career_agent.providers import BudgetStop
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'profile'
+UUID = '4d6327b7-b367-4a42-9741-63c91989fdc3'
+URL = 'https://jobs.lever.co/acme/abc'
+JOB = dict(title='Solutions Engineer', company='Acme', location='Chicago, IL',
+           description='Python experience required. SQL required. Use R for analysis. Kubernetes required.', url=URL)
+TARGETS = dict(roles=['solutions engineer'], locations=['Chicago, IL'], boards={'lever': ['acme', 'gone']})
+
+
+def lever():
+    return dict(text=JOB['title'], hostedUrl=URL, categories={'location': JOB['location']},
+                descriptionPlain=JOB['description'], lists=[dict(text='Qualifications', content='<li>SQL</li>')])
+
+
+def test_board_parsers_and_verification_boundary():
+    [job] = boards.parse_board('lever', 'acme', [lever()])
+    assert job['location'] == 'Chicago, IL' and 'SQL' in job['description']
+    assert job['id'] == 'jobs.lever.co:acme:abc'
+    row = dict(title='Engineer', jobUrl=f'https://jobs.ashbyhq.com/Acme/{UUID}', location='Remote',
+               address={'postalAddress': {'addressCountry': 'US'}}, isRemote=True, descriptionPlain='Build APIs')
+    [job] = boards.parse_board('ashby', 'ACME', {'jobs': [row, {**row, 'isListed': False}]})
+    assert job['location'] == 'Remote, US' and job['remote_status'] == 'remote'
+    assert not boards.parse_board('lever', 'acme', [{**lever(), 'hostedUrl': 'https://linkedin.com/jobs/view/123456'}])
+    index = boards.BoardIndex()
+    assert index.verify({**JOB, 'url': 'https://www.linkedin.com/jobs/view/123456'})[0] is None
+    assert index.verify({**JOB, 'url': 'https://jobs.lever.co.attacker.example/acme/abc'})[0] is None
+
+
+def test_diverse_selection():
+    result = {'judgments': {}, 'verified': {}}
+    for k, company, score in [('1', 'Acme', 3), ('2', 'Acme', 3), ('3', 'Else', 2), ('4', 'Another', 1)]:
+        result['judgments'][k] = {'score': score}
+        result['verified'][k] = {'company': company}
+    assert [j['identity'] for j in finder.select(result, 3)] == ['1', '3', '2']
+
+
+@pytest.fixture
+def workspace(monkeypatch, tmp_path):
+    for key in (*config.KEYS, 'CAREER_DATA_DIR', 'CAREER_CONFIG_ENV_ONLY'):
+        monkeypatch.delenv(key, raising=False)
+        # Track runner's subsequent changes even if the original key was absent.
+        monkeypatch.setenv(key, '')
+        monkeypatch.delenv(key)
+    for key, value in dict(CAREER_ALLOW_LIVE='1', CAREER_RUN_CAP_USD='2', CAREER_TOTAL_CAP_USD='4',
+                           ANTHROPIC_API_KEY='synthetic-anthropic', TAVILY_API_KEY='synthetic-tavily').items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(config, 'dotenv_values', lambda *a, **kw: pytest.fail('Read project dotenv'))
+    inputs = tmp_path / 'inputs'
+    inputs.mkdir()
+    (inputs / 'targets.json').write_text(json.dumps(TARGETS))
+    return inputs, tmp_path / 'out'
+
+
+@pytest.mark.parametrize('key,value', [('CAREER_ALLOW_LIVE', '0'), ('CAREER_RUN_CAP_USD', 'nan'),
+                                        ('CAREER_TOTAL_CAP_USD', ''), ('CAREER_RUN_CAP_USD', '0'),
+                                        ('CAREER_TOTAL_CAP_USD', 'inf')])
+def test_refuse_before_ledger(workspace, monkeypatch, key, value):
+    inputs, out = workspace
+    monkeypatch.setenv(key, value)
+    with pytest.raises(runner.ConfigurationError):
+        runner.run(inputs, out, ['ingest'], 1, 5, False)
+    assert not out.exists()
+
+
+def test_caps_and_isolation(workspace, monkeypatch):
+    inputs, out = workspace
+    monkeypatch.setenv('CAREER_DATA_DIR', str(inputs / 'never-used'))
+    runner.run(inputs, out, ['ingest'], 1, .25, False)
+    assert not (inputs / 'never-used').exists()
+    assert (out / 'data' / 'application.db').exists()
+    assert config.readiness()['total_cap'] == config.readiness()['run_cap'] == .25
+    with pytest.raises(runner.ConfigurationError, match='fresh empty'):
+        runner.run(inputs, out, ['ingest'], 1, .25, False)
+    assert read(out / 'costs.json')['committed_usd'] == 0
+
+
+@pytest.fixture
+def remote(monkeypatch):
+    """Exercise real Anthropic request construction, reservation, settlement, and Tavily extraction."""
+    calls = []
+
+    def feed(url, **kwargs):
+        calls.append(url)
+        if url == 'https://api.lever.co/v0/postings/acme?mode=json':
+            return [lever()]
+        if url == 'https://api.lever.co/v0/postings/gone?mode=json':
+            response = httpx.Response(404, request=httpx.Request('GET', url))
+            response.raise_for_status()
+        pytest.fail('Unexpected public feed: ' + url)
+
+    def search(query, domains, **kwargs):
+        linkedin = domains == ['linkedin.com']
+        calls.append('linkedin-index' if linkedin else 'ats-index')
+        return {'results': [{'url': 'https://www.linkedin.com/jobs/view/123456' if linkedin else URL + '?utm_source=index',
+                             'title': JOB['title'], 'content': JOB['description']}], 'usage': {'credits': 1}}
+
+    def create(*, messages, tools, **kwargs):
+        context = json.loads(messages[0]['content'])
+        name = tools[0]['name'] if tools else 'extract'
+        calls.append(name)
+        if name == 'extract':
+            item = {**JOB, 'url': context['sources'][0]['url']}
+            block = {'type': 'text', 'text': json.dumps({'jobs': [item]})}
+        else:
+            if name == 'rate_posting':
+                assert kwargs['model'] == 'claude-haiku-5-5'
+                data = {'score': 3, 'reason': 'Target role in Chicago.'}
+            elif name == 'propose_resume_edits':
+                line = next(line for line in context['base_lines'] if line['editable'])
+                data = {'edits': [{'old_index': line['old_index'], 'after': 'Built 50 new submarines.'}]}
+            elif name == 'propose_letter_edits':
+                assert context['voice_only_examples'][0]['excerpt']
+                data = {'edits': []}
+            elif name == 'extract_requirements':
+                assert 'facts' not in context and 'qualification_facts' not in context
+                data = {'quotes': ['Python experience required.', 'SQL required.', 'Use R for analysis.',
+                                   'Kubernetes required.', 'Invented qualification']}
+            elif name == 'assess_requirements':
+                facts = {f['key']: f for f in context['qualification_facts']}
+                data = {'requirements': [
+                    dict(requirement_quote='Python experience required.', category='B', reason='Invalid citation.',
+                         fact_id='invented', fact_quote='Python', resume_quote=None),
+                    dict(requirement_quote='SQL required.', category='C', reason='Appears under Skills.',
+                         fact_id=facts['skills.sql']['id'], fact_quote='SQL', resume_quote='SQL'),
+                    dict(requirement_quote='Use R for analysis.', category='B', reason='Skill named without a work example.',
+                         fact_id=facts['skills.r']['id'], fact_quote='R', resume_quote=None),
+                    dict(requirement_quote='Kubernetes required.', category='A', reason='No evidence.',
+                         fact_id=None, fact_quote=None, resume_quote=None),
+                ]}
+            else:
+                pytest.fail('Unexpected tool ' + name)
+            block = {'type': 'tool_use', 'name': name, 'input': data, 'id': 'test-call'}
+        return SimpleNamespace(content=[SimpleNamespace(model_dump=lambda **kw: block)],
+                               usage=SimpleNamespace(input_tokens=60, output_tokens=30), stop_reason='end_turn')
+    monkeypatch.setattr(sources, 'public_feed', feed)
+    monkeypatch.setattr(tavily_search, 'search', search)
+    monkeypatch.setattr('anthropic.Anthropic', lambda **kwargs: SimpleNamespace(
+        messages=SimpleNamespace(count_tokens=lambda **kw: SimpleNamespace(input_tokens=100), create=create)))
+    return calls
+
+
+def test_end_to_end_with_checkpoints(workspace, remote):
+    inputs, out = workspace
+    copyfile(FIXTURES / 'resume.docx', inputs / 'resume.docx')
+    copyfile(FIXTURES / 'resume.pdf', inputs / 'cover-example.pdf')
+    assert runner.run(inputs, out, ['finder'], 1, 1, False) == 0
+    found = read(out / 'finder.json')
+    assert found['arms']['tavily'] == dict(found=2, unique=1, duplicates=1, real_open=1, judged=1, relevant=1)
+    assert found['overlap'] == ['jobs.lever.co:acme:abc']
+    assert found['errors'] == [{'ats': 'lever', 'board': 'gone', 'reason': 'HTTP 404'}]
+    assert remote.count('rate_posting') == remote.count('linkedin-index') == 1
+    before = read(out / 'costs.json')['committed_usd']
+    for stage in ('select', 'tailor', 'gap', 'costs'):
+        assert runner.run(inputs, out, [stage], 1, 5, True) == 0
+    profile = read(out / 'ingest.json')
+    assert profile['fact_count'] > 20 and {f['source_kind'] for f in profile['facts']} == {'resume'}
+    assert read(out / 'gap.json')['totals'] == {'A': 1, 'B': 1, 'C': 1, 'unverified': 1}
+    posting = out / 'posting-001'
+    assert all((posting / file).is_file() for file in ('posting.json', 'cover.txt', 'resume.txt', 'diff.md', 'gap.json'))
+    diff = (posting / 'diff.md').read_text()
+    assert 'Built 50 new submarines.' in diff and 'Blocked' in diff
+    assert 'submarines' not in (posting / 'resume.txt').read_text()
+    costs = read(out / 'costs.json')
+    assert costs['cap_usd'] == 1 and costs['total']['held_usd'] == 0
+    assert sum(costs['arms_usd'].values()) == pytest.approx(before)
+    assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
+    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 240
+    assert 'HTTP 404' in (out / 'report.md').read_text()
+    assert remote.count('extract') == 2
+
+
+def test_missing_resume_and_budget_stop(workspace, remote):
+    inputs, out = workspace
+    assert runner.run(inputs, out, runner.STAGES, 1, 1, False) == 0
+    state = read(out / 'run.json')
+    assert state['stages']['finder'] == 'complete'
+    assert all(state['stages'][s] == 'skipped' for s in ('ingest', 'tailor', 'select', 'gap'))
+    assert 'No usable resume' in (out / 'report.md').read_text() and 'propose_resume_edits' not in remote
+
+    other = out.with_name('capped')
+    # One search fits. The subsequent extraction reservation exceeds this cap.
+    assert runner.run(inputs, other, runner.STAGES, 1, .01, False) == 0
+    assert read(other / 'run.json')['stages']['finder'] == 'budget stop'
+    assert read(other / 'finder.json')['arms']['boards']['real_open'] == 1
+    assert read(other / 'costs.json')['committed_usd'] == .008
+    assert 'Partial report' in (other / 'report.md').read_text()
+
+
+def test_aggregate_held_and_settled_costs():
+    events = []
+    def event(kind, **payload):
+        events.append(dict(run_id='r', kind=kind, payload=payload))
+    event('eval_unit', stage='finder', arms=['tavily'])
+    event('search_usage', charge_id='s', estimated_usd=.008)
+    event('eval_unit', stage='tailor', posting='p')
+    event('usage', charge_id='m', estimated_usd=.02, input_tokens=64, output_tokens=16)
+    event('eval_unit', stage='cover', posting='p')
+    event('request_started', charge_id='h')
+    charges = [dict(id='s', actual=.008), dict(id='m', actual=.02), dict(id='h', actual=None, reserved=.1)]
+    costs = aggregate(events, charges, [{'identity': 'p'}], 1)
+    assert costs['committed_usd'] == .128 and costs['remaining_usd'] == .872
+    assert costs['per_posting']['p'] == dict(input_tokens=64, output_tokens=16, usd=.02, held_usd=.1)
+    assert costs['finder_usd_per_selected'] == .008
+
+
+def test_diff_invalid_anchor_and_escaping():
+    diff = render_diff({'diff': [], 'flags': []}, {'edits': [{'old_index': 99, 'after': '<bad>|text'}]})
+    assert '&lt;bad&gt;&#124;text' in diff and 'Blocked' in diff and 'Unknown original' in diff
+
+
+def test_verifier_budget_stop_preserves_rejected_rewrite_and_stops_cover(workspace, remote, monkeypatch):
+    inputs, out = workspace
+    copyfile(FIXTURES / 'resume.docx', inputs / 'resume.docx')
+    def structured(store, scope, rid, provider, tool, context, *args):
+        if tool['name'] == 'propose_resume_edits':
+            line = next(row for row in context['base_lines'] if row['editable'])
+            return {'edits': [{'old_index': line['old_index'], 'after': line['text'].rstrip('.')}]}
+        assert tool['name'] == 'verify_qualification'
+        raise BudgetStop('Verifier reservation exceeded the cap')
+
+    monkeypatch.setattr('career_agent.packet_writing.structured_result', structured)
+    assert runner.run(inputs, out, runner.STAGES, 1, 1, False) == 0
+    assert read(out / 'run.json')['stages']['tailor'] == 'budget stop'
+    assert 'Blocked' in (out / 'posting-001' / 'diff.md').read_text()
+    assert not (out / 'posting-001' / 'cover.txt').exists()
+    assert 'Verifier reservation' in (out / 'report.md').read_text()
+
+
+def test_workday_public_api_filters_closed_and_unreadable_pages(monkeypatch):
+    job = {**JOB, 'url': 'https://acme.wd5.myworkdayjobs.com/en-US/Public/job/Chicago/Engineer_JR42'}
+    info = {'jobReqId': 'JR42', 'title': 'Engineer', 'jobDescription': '<p>Build APIs</p>'}
+    def fetch(url):
+        assert url == 'https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Public/job/Chicago/Engineer_JR42'
+        return {'jobPostingInfo': info}
+    monkeypatch.setattr(sources, 'public_feed', fetch)
+    index = boards.BoardIndex()
+    assert index.verify(job)[0]['description'] == 'Build APIs'
+    info['canApply'] = False
+    assert index.verify(job)[0] is None
+    assert index.verify({**job, 'url': 'https://acme.wd5.myworkdayjobs.com/en-US/Public/search'})[0] is None
