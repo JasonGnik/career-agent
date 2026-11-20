@@ -12,7 +12,6 @@ from .store import now
 from .learning import evaluate_job, preference_episode_allowed
 from .postings import inspect_posting, validated_checks
 from .search_policy import posting_identity, linkedin_host
-from .browser_source import BrowserStop
 from .job_identity import job_identity_keys, identity_metadata
 from .filters import annotate_checks, is_required, match_summary, preferred_locations
 
@@ -38,10 +37,10 @@ SUBMISSION_SCHEMA['properties']['rejected']['items']['properties'].update({
                  'description': 'Hard conflicts need posting evidence. policy_exclusion requires saved unknown_policy=exclude and unknown inspected checks. Not reviewed stays pending.'},
     'evidence_quote': {'type': 'string', 'maxLength': 500, 'description': 'Required exact body excerpt for source_identity_conflict: the description identifies a different employer than the header, not a mere vendor/product mention. Otherwise optional. Off-target judgments stay visible for relevance review.'}})
 QUERY = {'type': 'object', 'properties': {'query': {'type': 'string', 'minLength': 1, 'maxLength': 300}}, 'required': ['query'], 'additionalProperties': False}
-SEARCH_QUERY = {**QUERY, 'properties': {**QUERY['properties'], 'location': {'type': 'string', 'maxLength': 200, 'description': 'One saved location. Required for LinkedIn when multiple locations are saved. A job may match ANY selected location.'}, 'cursor': {'type': 'string', 'maxLength': 100, 'description': 'Optional issued LinkedIn cursor; keep the same query and location.'}}}
+SEARCH_QUERY = {**QUERY, 'properties': {**QUERY['properties'], 'location': {'type': 'string', 'maxLength': 200, 'description': 'One saved location. A job may match any selected location.'}}}
 TOOLS = [
-    {'name': 'search_jobs', 'description': 'Find a batch of up to ten posting leads in one search. Returns source evidence, not resume assessments. An issued cursor gets more leads from the same LinkedIn search.', 'input_schema': SEARCH_QUERY},
-    {'name': 'read_postings', 'description': 'Read a batch of observed source IDs before selecting jobs. Returns page text, closure signals or read failures. Leads with cached_read_status=page_checked can be read without browser navigation even when navigation allowance is zero.', 'input_schema': ReadPostings.model_json_schema()},
+    {'name': 'search_jobs', 'description': 'Find a batch of up to ten posting leads in one search. Returns source evidence, not resume assessments.', 'input_schema': SEARCH_QUERY},
+    {'name': 'read_postings', 'description': 'Read a batch of observed source IDs before selecting jobs. Returns page text, closure signals or read failures.', 'input_schema': ReadPostings.model_json_schema()},
     {'name': 'retrieve_memory', 'description': 'Retrieve relevant search preferences, feedback, Opportunity lessons and episodes when prior context would help.', 'input_schema': QUERY},
     {'name': 'load_skill', 'description': 'Load optional procedural guidance or its source-specific reference.', 'input_schema': {'type': 'object', 'properties': {'name': {'type': 'string', 'enum': ['discovery', 'web-search']}}, 'required': ['name'], 'additionalProperties': False}},
     {'name': 'retain_memory', 'description': 'Keep a useful preference, procedural lesson or source observation with an exact excerpt from retrieved evidence. Candidate biography is outside discovery.', 'input_schema': MemoryInput.model_json_schema()},
@@ -163,7 +162,6 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
     store.event(scope, run_id, 'execution_limits', {'model_turns':max_turns,'search_calls':max_searches,'read_batches':max_reads,'resume_attempts':attempts-1})
     checkpoint = payload.get('discovery_checkpoint', {})
     leads, pages, cache, memory_sources = checkpoint.get('leads', {}), checkpoint.get('pages', {}), {}, {}
-    continuations = checkpoint.get('continuations', {})
     searches, reads, writes = (checkpoint.get(k, 0) for k in ('searches', 'reads', 'writes'))
     submitted = None
     accepted_jobs = {j['id']: j for j in payload.get('jobs', [])} if checkpoint else {}
@@ -185,7 +183,6 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
             if saved: applied_urls.update(job_identity_keys(saved))
     step = checkpoint.get('step', 0)
     started = time.monotonic()
-    browser_limits = {}
     quarantined_jobs = {j['id']: j for j in store.all(scope, 'job') if j.get('review_status') == 'blocked'}
 
     def quarantined(row):
@@ -196,41 +193,26 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
     def pending_ids():
         return {id for id, row in leads.items() if id not in accepted_jobs and id not in rejected_jobs and not quarantined(row)}
 
-    def refresh_browser_limits():
-        if payload['source'] == 'linkedin_browser':
-            from .browser_source import browser_status
-            status = browser_status(store)
-            browser_limits.update(searches_remaining=max(0, status.get('search_limit', 0)-status.get('searches_used', 0)),
-                                  posting_reads_remaining=max(0, status.get('posting_read_limit', 0)-status.get('posting_reads_used', 0)-payload.get('reserved_application_reads',0)))
-
     def save_checkpoint():
         store.finish(scope, run_id, 'running', {'discovery_checkpoint': {'leads': leads, 'pages': pages,
-            'rejected_jobs': rejected_jobs, 'deferred_jobs': deferred_jobs, 'continuations': continuations, 'searches': searches, 'reads': reads, 'writes': writes, 'step': step},
+            'rejected_jobs': rejected_jobs, 'deferred_jobs': deferred_jobs, 'searches': searches, 'reads': reads, 'writes': writes, 'step': step},
             'jobs': list(accepted_jobs.values()), 'goal': progress()})
-
-    def available_continuations():
-        return [c for c in continuations.values() if not c.get('requires_navigation') or browser_limits.get('searches_remaining', 0) > 0]
 
     def progress():
         return {'target_count': context['max_results'], 'accepted_count': len(accepted_jobs),
                 'remaining_count': max(0, context['max_results'] - len(accepted_jobs)),
-                'searches_remaining': min(max(0, max_searches-searches), browser_limits.get('searches_remaining', max_searches)),
+                'searches_remaining': max(0, max_searches-searches),
                 'read_batches_remaining': max(0, max_reads-reads),
                 'decisions_remaining': max(0, max_turns-step),
                 'accepted_ids': list(accepted_jobs),
                 'unreviewed_ids': sorted(pending_ids()),
-                'held_for_review_count': sum(quarantined(row) for row in leads.values()),
-                **({'available_continuations': available_continuations(), 'browser_search_navigations_remaining': browser_limits['searches_remaining']} if browser_limits else {}),
-                **({'browser_posting_reads_remaining': browser_limits['posting_reads_remaining']} if browser_limits else {})}
+                'held_for_review_count': sum(quarantined(row) for row in leads.values())}
 
     def endpoint():
         if len(accepted_jobs) >= context['max_results']: return 'target_reached'
         unreviewed = pending_ids()
-        cached_available = {id for id in unreviewed if id not in pages and leads[id].get('cached_read_status') == 'page_checked'} if browser_limits else set()
-        readable_available = {id for id in unreviewed-inspected_decisions if pages.get(id, {}).get('read_status') == 'page_checked'} | cached_available
-        if browser_limits and progress()['searches_remaining'] <= 0 and browser_limits['posting_reads_remaining'] <= 0 and not readable_available:
-            return 'browser_limit'
-        if progress()['searches_remaining'] <= 0 and not unreviewed and not available_continuations(): return 'search_limit'
+        readable_available = {id for id in unreviewed-inspected_decisions if pages.get(id, {}).get('read_status') == 'page_checked'}
+        if progress()['searches_remaining'] <= 0 and not unreviewed: return 'search_limit'
         if reads >= max_reads and not readable_available and not any(pages.get(id, {}).get('read_status') == 'page_checked' for id in unreviewed): return 'page_read_limit'
         if step >= max_turns: return 'decision_limit'
         return None
@@ -330,6 +312,8 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
         store.event(scope, run_id, 'run_finished', {'status': status, 'summary': summary, 'stop_reason': reason,
                     'goal': progress(), 'discovery_funnel': funnel(), 'cost': store.run_cost(scope, run_id)})
     try:
+        if payload['source'] not in ('web', 'greenhouse'):
+            raise ValueError('Unsupported discovery source')
         if payload['mode'] != 'anthropic':
             raise ValueError('Only live model runs are supported')
         for id, row in list(leads.items()):
@@ -337,61 +321,26 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                 accepted_jobs.pop(id, None)
                 rejected_jobs.pop(id, None)
                 defer(id, 'Source is blocked pending employer-identity review.', 'source_review_required')
-        if checkpoint and payload['source'] == 'linkedin_browser':
-            from .browser_source import _cache_refresh_reason
-            invalid = [id for id, page in pages.items() if _cache_refresh_reason(page)]
-            for id in invalid:
-                pages.pop(id, None)
-                accepted_jobs.pop(id, None)
-                rejected_jobs.pop(id, None)
-                if not quarantined(leads.get(id, {})): deferred_jobs.pop(id, None)
-                if id in leads: leads[id].update(cached_read_status='stale', needs_refresh=True)
-            if invalid:
-                store.event(scope, run_id, 'checkpoint_evidence_invalidated', {'source_ids': invalid,
-                    'reason': 'Expired or earlier-parser posting evidence must be inspected again; counters preserved'})
         provider = provider or AnthropicProvider(store, scope, run_id, search_required=payload['source'] == 'web')
         store.event(scope, run_id, 'run_started', {'agent': 'opportunity', 'harness_version': VERSION, 'max_results': context['max_results'], 'source': payload['source'], 'max_turns': max_turns, 'max_searches': max_searches, 'max_read_batches': max_reads})
         store.event(scope, run_id, 'retrieval_gate', {'decision': 'retrieve' if feedback_context else 'skip', 'reason': 'Load explicit recent search feedback.' if feedback_context else 'Search settings suffice initially; the agent may request relevant memory.', 'memory_ids': [m['id'] for m in feedback_context]})
         store.event(scope, run_id, 'context', {'resume_included': False, 'facts_loaded': 0, 'skills_loaded': [], 'available_skills': ['discovery'], 'provider': provider.name})
         seeded = []
-        if payload['source'] == 'linkedin_browser':
-            from .browser_source import cached_leads
-            refresh_browser_limits()
-            for lead in cached_leads(store, prefs):
-                leads[lead['id']] = lead
-                if quarantined(lead):
-                    defer(lead['id'], 'Source is blocked pending employer-identity review.', 'source_review_required')
-                elif lead['id'] in excluded_ids:
-                    reject(lead['id'], 'Previously discovered; this workflow requests a new job', 'workflow_exclusion')
-                elif lead['id'] in applied_ids or posting_identity(lead['url']) in applied_urls:
-                    reject(lead['id'], 'Already applied: explicit application record', 'application_record')
-                else:
-                    seeded.append({**lead, 'content': lead.get('content', '')[:1500]})
-            context['jobs'] = seeded
-            store.event(scope, run_id, 'browser_seeded', {'source_ids': [j['id'] for j in seeded], 'goal_progress': progress(), 'note': 'Reusing this milestone’s observed leads; inspect against current settings'})
         if checkpoint:
             seeded = [{**lead, 'content': lead.get('content', '')[:1000], 'cached_read_status': pages.get(id, {}).get('read_status', lead.get('cached_read_status', 'not_read'))} for id, lead in leads.items() if id in pending_ids()]
             context['jobs'] = seeded
             store.event(scope, run_id, 'discovery_resumed', {'accepted_ids': list(accepted_jobs), 'pending_ids': [r['id'] for r in seeded], 'previous_decisions': step})
-        messages = [{'role': 'user', 'content': json.dumps({'goal': f"Find {context['max_results']} matching jobs; continue until the target or a run endpoint is reached", 'search_settings': prefs, **({'user_feedback': feedback_context} if feedback_context else {}), 'search_source': payload['source'], 'max_results': context['max_results'], 'today_utc': now()[:10], **({'available_leads': seeded, 'goal_progress': progress()} if payload['source'] == 'linkedin_browser' or checkpoint else {})})}]
+        messages = [{'role': 'user', 'content': json.dumps({'goal': f"Find {context['max_results']} matching jobs; continue until the target or a run endpoint is reached", 'search_settings': prefs, **({'user_feedback': feedback_context} if feedback_context else {}), 'search_source': payload['source'], 'max_results': context['max_results'], 'today_utc': now()[:10], **({'available_leads': seeded, 'goal_progress': progress()} if checkpoint else {})})}]
         system = (AGENTS / 'system.md').read_text()
         if endpoint() == 'target_reached':
             finish('target_reached')
             return
         for step in range(step + 1, max_turns + 1):
-            if endpoint() == 'browser_limit':
-                finish('browser_limit')
-                return
             context['progress'] = progress()
             store.finish(scope, run_id, 'running', {'goal': progress(),
                 'summary': f"Found {len(accepted_jobs)} of {context['max_results']} requested jobs; discovering matches."})
             store.event(scope, run_id, 'goal_progress', progress())
-            run_tools = TOOLS
-            if payload['source'] == 'linkedin_browser':
-                run_tools = [{**tool, 'description': 'Search LinkedIn with role keywords only. Other saved filters are requested separately, not guaranteed applied. New searches remaining: ' + str(progress()['searches_remaining']) + '. Issued cursors in goal_progress.available_continuations retrieve more leads from the SAME search, including cached batches when new searches remaining is zero. Use the exact query, location and cursor shown there.'} if tool['name'] == 'search_jobs' else tool for tool in TOOLS]
-                if progress()['searches_remaining'] == 0 and not available_continuations():
-                    run_tools = [tool for tool in run_tools if tool['name'] != 'search_jobs']
-            reply = provider.respond(messages, run_tools, system, context)
+            reply = provider.respond(messages, TOOLS, system, context)
             store.event(scope, run_id, 'model_turn', {'step': step, 'call_id': reply.call_id, 'blocks': reply.blocks, 'stop_reason': reply.stop_reason, 'tool_names': [b.get('name') for b in reply.blocks if b.get('type') == 'tool_use'], 'input_tokens': reply.input_tokens, 'output_tokens': reply.output_tokens})
             if reply.stop_reason == 'max_tokens':
                 # Incomplete tool arguments are never executed. One recovery is
@@ -425,35 +374,26 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                 try:
                     if submitted is not None:
                         raise ValueError('No actions are permitted after submitting results')
-                    if name in ('search_jobs', 'retrieve_memory') and (not isinstance(args, dict) or ('query' not in args or bool(set(args)-({'query', 'cursor', 'location'} if name == 'search_jobs' else {'query'}))) or not isinstance(args['query'], str) or not 1 <= len(args['query'].strip()) <= 300):
+                    if name in ('search_jobs', 'retrieve_memory') and (not isinstance(args, dict) or ('query' not in args or bool(set(args)-({'query', 'location'} if name == 'search_jobs' else {'query'}))) or not isinstance(args['query'], str) or not 1 <= len(args['query'].strip()) <= 300):
                         raise ValueError('Supply one nonempty query, at most 300 characters')
                     if name == 'search_jobs':
                         selected_location = args.get('location')
                         locations = preferred_locations(prefs)
                         if selected_location is not None and (not isinstance(selected_location, str) or selected_location not in locations):
                             raise ValueError('Choose a location from the saved location choices')
-                        if payload['source'] == 'linkedin_browser' and len(locations) > 1 and selected_location is None:
-                            raise ValueError('Choose one saved location for this search; keep it with any pagination cursor')
                         search_prefs = {**prefs, 'location': selected_location} if selected_location is not None else prefs
                         search_query = args['query'] + (' ' + selected_location if selected_location and payload['source'] == 'web' and prefs.get('workplace_types') != ['remote'] else '')
-                        cursor = args.get('cursor')
-                        if cursor is not None and (payload['source'] != 'linkedin_browser' or not isinstance(cursor, str) or not 1 <= len(cursor) <= 100):
-                            raise ValueError('Cursors are issued only by LinkedIn search batches')
-                        key = ' '.join(args['query'].casefold().split()) + ('@' + selected_location if selected_location else '') + (':' + cursor if cursor else '')
+                        key = ' '.join(args['query'].casefold().split()) + ('@' + selected_location if selected_location else '')
                         if key in cache:
                             result = {**cache[key], 'reused': True}
                             store.event(scope, run_id, 'search_reused', meta)
                         else:
-                            if (searches >= max_searches or progress()['searches_remaining'] <= 0) and not cursor:
+                            if searches >= max_searches:
                                 raise ValueError('Search ceiling reached; inspect existing leads or finish')
                             searches += 1
                             store.event(scope, run_id, 'search_started', {'query': args['query'], 'location': selected_location, 'effective_query': search_query, 'source': payload['source']})
                             if source_loader:
                                 found, failures = source_loader(search_query, search_prefs)
-                            elif payload['source'] == 'linkedin_browser':
-                                from .browser_source import search_leads
-                                found, failures = search_leads(args['query'], search_prefs, store, scope, run_id, cursor=cursor) if cursor else search_leads(args['query'], search_prefs, store, scope, run_id)
-                                refresh_browser_limits()
                             elif payload['source'] == 'greenhouse':
                                 from .sources import greenhouse
                                 found, failures = greenhouse(prefs['boards'], args['query'])
@@ -484,15 +424,6 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                                     pages[lead['id']] = inspect_posting(lead, lead['content'])
                             context['jobs'] = [j for id, j in leads.items() if id not in rejected_jobs and not quarantined(j)]
                             result = {'leads': normalized, 'source_failures': failures}
-                            if payload['source'] == 'linkedin_browser' and not source_loader:
-                                from .browser_source import search_progress
-                                result['pagination'] = search_progress(store, args['query'], search_prefs, cursor)
-                                continuation_key = args['query'] + ('@' + selected_location if selected_location else '')
-                                continuations.pop(continuation_key, None)
-                                if result['pagination'].get('next_cursor'):
-                                    continuations[continuation_key] = {'query': args['query'], **({'location': selected_location} if selected_location else {}), 'cursor': result['pagination']['next_cursor'],
-                                        'cached_leads_remaining': result['pagination'].get('cached_leads_remaining', 0),
-                                        'requires_navigation': result['pagination'].get('next_requires_navigation', False)}
                             cache[key] = result
                     elif name == 'read_postings':
                         ids = list(dict.fromkeys(ReadPostings.model_validate(args).source_ids))
@@ -502,18 +433,11 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                             raise ValueError('Source review required: blocked jobs cannot be read or selected until reviewed')
                         pending = [leads[id] for id in ids if id not in pages]
                         if pending:
-                            cache_only = bool(browser_limits) and all(p.get('cached_read_status') == 'page_checked' and
-                                not p.get('needs_refresh') for p in pending)
-                            if reads >= max_reads and not cache_only:
+                            if reads >= max_reads:
                                 raise ValueError('Page-read ceiling reached')
-                            if not cache_only: reads += 1
+                            reads += 1
                             if page_reader:
                                 fetched = page_reader(pending)
-                            elif payload['source'] == 'linkedin_browser':
-                                from .browser_source import read_postings
-                                reserved=payload.get('reserved_application_reads',0)
-                                fetched = read_postings(pending, store, scope, run_id, **({'reserve_posting_reads':reserved} if reserved else {}))
-                                refresh_browser_limits()
                             else:
                                 from .tavily_search import read_postings
                                 fetched = read_postings(provider, pending, store, scope, run_id)
@@ -637,12 +561,6 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                                 row = item.model_dump(exclude={'source_id', 'reason', 'evidence_quote', 'unknowns'})
                                 row['url'] = page['url']
                                 row['experience_level'] = observed_experience_level(page)
-                                # Browser header metadata is directly observed, not
-                                # a model field. Preserve it for research identity.
-                                if page.get('source') == 'linkedin_browser':
-                                    for field in ('title', 'company', 'location', 'remote_status', 'employment_type', 'company_url'):
-                                        if page.get(field) and page[field] not in ('Unknown', 'unknown'):
-                                            row[field] = page[field]
                                 checks = discovery_checks(row, page, prefs)
                                 store.event(scope, run_id, 'filter_checks', {'source_id': item.source_id, 'checks': checks})
                                 conflicts = [c for c in checks if c['status'] == 'conflict' and is_required(c)]
@@ -698,9 +616,6 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                     save_checkpoint()
                     store.event(scope, run_id, 'tool_result', {**meta, 'result': result, 'latency_ms': round((time.monotonic()-tool_start)*1000)})
                     results.append({'type': 'tool_result', 'tool_use_id': call['id'], 'content': json.dumps({**result, 'goal_progress': progress()})})
-                except BrowserStop as exc:
-                    store.event(scope, run_id, 'tool_error', {**meta, 'terminal': True, 'message': str(exc), 'reason': exc.reason})
-                    raise
                 except BudgetStop:
                     store.event(scope, run_id, 'tool_error', {**meta, 'terminal': True, 'message': 'Budget or accounting stop'})
                     raise
@@ -723,9 +638,6 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                 finish(submitted['reason'], submitted['summary'])
                 return
         finish('decision_limit')
-    except BrowserStop as exc:
-        store.event(scope, run_id, 'stopped', {'message': str(exc)[:300], 'reason': exc.reason})
-        finish(exc.reason, str(exc))
     except BudgetStop as exc:
         store.event(scope, run_id, 'stopped', {'message': str(exc)[:300], 'reason': 'budget_or_accounting_limit'})
         finish('budget_or_accounting_limit')

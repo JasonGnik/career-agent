@@ -63,7 +63,7 @@ def tool_name(action):
     return {'fill':'fill_fields','select':'fill_fields','answer_question':'resolve_answers',
             'upload_resume':'attach_materials','upload_cover_letter':'attach_materials',
             'click':'advance_step','open':'advance_step','uncheck_follow':'set_follow_preference',
-            'submit_application':'submit_application','finish':'report_blocker'}.get(action,'inspect_application')
+            'finish':'report_blocker'}.get(action,'inspect_application')
 
 
 def model_tools(template):
@@ -74,7 +74,6 @@ def model_tools(template):
       'attach_materials':'Attach the supplied original resume or selected job-specific cover letter; wait for upload acceptance.',
       'advance_step':'Use one observed application entry or progression control, then inspect progress and validation errors.',
       'set_follow_preference':'Uncheck an optional follow-company checkbox and verify it.',
-      'submit_application':'Submit only after fresh authorized readiness checks. Confirmation is required; ambiguous results are not retried.',
       'report_blocker':'Report a concrete blocker or a verified review-ready application.'}
     groups={}
     for action in template['input_schema']['properties']['action']['enum']:
@@ -127,6 +126,8 @@ def post_action_result(before,after,action):
 
 def classify_report(report):
     """Explicit machine-readable routing. Evidence remains in the original report."""
+    if report.get('status')=='ready_for_review':return {'blocker_code':None,'planner_action':'await_human_approval'}
+    if report.get('status')=='verification_required':return {'blocker_code':'human_verification','planner_action':'await_user'}
     if report.get('submitted') or report.get('status')=='submitted':return {'blocker_code':None,'planner_action':'count_confirmed'}
     if report.get('submission_attempted') or report.get('status')=='submission_uncertain':
         return {'blocker_code':'submission_uncertain','planner_action':'reconcile_only'}

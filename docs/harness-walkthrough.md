@@ -3,11 +3,11 @@
 For the current multi-agent implementation and a complete reading map, start with
 [the November 9 harness review](harness-review-2026-11-09.md) and
 [the milestone results](next-milestone.md). This older walkthrough describes the
-web-search baseline. Current discovery also supports the dedicated LinkedIn browser,
+web-search baseline. Current discovery also supports configured Greenhouse boards,
 target-scaled limits, and an optional discovery-to-draft campaign. Its eight-turn
 limit below is a base ceiling, not the current limit for every target size.
 
-Open `/Users/jasonking/Projects/career-agent` in VS Code. The interactive map lives
+Open the repository root in VS Code. The interactive map lives
 under Agents → Opportunity → Harness. This document describes the implementation,
 not a proposed multi-agent workflow. Previous v0.4 runs retain their own trace and
 resume-assessment results; new runs use discovery-only results.
@@ -120,11 +120,6 @@ An exact quote validates provenance, not all generated claims or match quality.
 posting date and other evidence remain unknown. Source metadata may be incomplete
 or wrong. The page reader can fail on LinkedIn login/access challenges.
 
-The UI now offers the dedicated LinkedIn browser alongside Tavily discovery plus
-Tavily Extract. `browser_source.py` implements the same search/page evidence
-contract with a single lock, four-search/sixteen-read milestone limits, persistent
-caches and terminal stops on challenges. `scripts/browser_session.py` launches
-Playwright’s Chromium-based Chrome for Testing with an isolated profile, headlessly by default. Use `--login` only for a visible manual sign-in session, then restart without that flag for background work. Connection readiness does not certify authentication.
 Greenhouse is available for configured employers; the explicit legacy Anthropic
 search adapter still exists and web page inspection requires a Tavily key.
 

@@ -284,7 +284,7 @@ def memory_run(store, provider, mode="anthropic", user_feedback=False):
     store.episode("one", "episode", "Avoid repeating searches where a board was unavailable" if user_feedback else "Search failed because a board was unavailable", {"kind": "user_feedback"} if user_feedback else {})
     if user_feedback:
         store.put("one", "feedback", "job", {"job_id": "job", "episode_id": "episode", "remember": True, "decision": "comment"})
-    store.enqueue("one", {"mode": mode, "source": "fixtures"})
+    store.enqueue("one", {"mode": mode, "source": "web"})
     execute(store, store.claim(), provider)
 
 

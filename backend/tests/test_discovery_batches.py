@@ -80,43 +80,6 @@ def test_durable_posting_evidence_is_full_inspected_text_not_model_summary(tmp_p
     assert job['posting_evidence']['content_hash'] == hashlib.sha256(inspected.encode()).hexdigest()
 
 
-def test_cached_cursor_remains_visible_with_zero_new_searches_and_on_resume(tmp_path, monkeypatch):
-    from career_agent import browser_source as browser
-    used = [0]
-    monkeypatch.setattr(browser, 'browser_status', lambda store: {
-        'search_limit': 1, 'searches_used': used[0], 'posting_read_limit': 10, 'posting_reads_used': 0})
-    monkeypatch.setattr(browser, 'cached_leads', lambda *a: [])
-    def search(query, prefs, store, scope, run, cursor=None):
-        assert query == 'project manager'
-        if cursor:
-            assert cursor == 'issued:10' and used[0] == 1
-            return [lead('two')], []
-        used[0] += 1
-        return [lead()], []
-    monkeypatch.setattr(browser, 'search_leads', search)
-    monkeypatch.setattr(browser, 'search_progress', lambda store, query, prefs, cursor=None: {
-        'next_cursor': None if cursor else 'issued:10', 'cached_leads_remaining': 0 if cursor else 10,
-        'next_requires_navigation': False})
-    store = Store(tmp_path); store.enqueue('one', {'mode': 'anthropic', 'source': 'linkedin_browser', 'max_results': 1})
-    execute(store, store.claim(), ScriptedModel([('search_jobs', {'query': 'project manager'}), BudgetStop('pause')]))
-    saved = store.runs('one')[0]
-    assert saved['discovery_checkpoint']['continuations']['project manager']['cursor'] == 'issued:10'
-    class Model(ScriptedModel):
-        def respond(self, messages, tools, system, context):
-            if not self.calls:
-                assert context['progress']['searches_remaining'] == 0
-                continuation = context['progress']['available_continuations'][0]
-                assert continuation['cached_leads_remaining'] == 10 and not continuation['requires_navigation']
-                tool = next(t for t in tools if t['name'] == 'search_jobs')
-                assert 'cached batches when new searches remaining is zero' in tool['description']
-            return super().respond(messages, tools, system, context)
-    execute(store, {'id': saved['id'], 'scope': 'one', 'payload': saved}, Model([
-        ('search_jobs', {'query': 'project manager', 'cursor': 'issued:10'}),
-        ('read_postings', {'source_ids': ['two']}), ('submit_jobs', {'jobs': [discovery_item(lead('two'))]})]),
-        page_reader=read_test_pages)
-    assert store.runs('one')[0]['status'] == 'completed' and used[0] == 1
-
-
 @pytest.mark.parametrize('model_level', ['Not stated (requires 5+ years)', 'mid_senior', None])
 def test_years_and_model_inference_cannot_create_a_seniority_conflict(tmp_path, model_level):
     row = lead(); row['content'] += ' Requirements: 5+ years of experience.'
@@ -135,33 +98,6 @@ def test_off_target_decision_remains_visible_for_review(tmp_path):
     _, run, _ = run_agent(tmp_path, model, rows=[lead(title='Product Engineer')], target=1)
     assert run['rejections'] == []
     assert run['deferred'][0]['origin'] == 'role_review'
-
-
-def test_resume_invalidates_old_parser_pages_and_accepted_jobs_before_target_check(tmp_path, monkeypatch):
-    from career_agent import browser_source as browser
-    from career_agent.store import now
-    model = ScriptedModel([('search_jobs', {'query': 'PM'}), ('read_postings', {'source_ids': ['one']}),
-        ('submit_jobs', {'jobs': [discovery_item(lead())]})])
-    store, saved, _ = run_agent(tmp_path, model, rows=[lead()], target=1)
-    saved['source'] = 'linkedin_browser'
-    saved['discovery_checkpoint']['pages']['one'].update(extractor_version=6, observed_at=now())
-    monkeypatch.setattr(browser, 'cached_leads', lambda *a: [])
-    monkeypatch.setattr(browser, 'browser_status', lambda store: {
-        'search_limit': 0, 'searches_used': 0, 'posting_read_limit': 10, 'posting_reads_used': 1})
-    read_count = []
-    def reader(rows):
-        read_count.append(len(rows))
-        return [{**p, 'extractor_version': browser.EXTRACTOR_VERSION, 'observed_at': now()} for p in read_test_pages(rows)]
-    class Model(ScriptedModel):
-        def respond(self, messages, tools, system, context):
-            assert context['progress']['accepted_count'] == 0
-            return super().respond(messages, tools, system, context)
-    execute(store, {'id': saved['id'], 'scope': 'one', 'payload': saved}, Model([
-        ('read_postings', {'source_ids': ['one']}), ('submit_jobs', {'jobs': [discovery_item(lead())]})]), page_reader=reader)
-    updated = store.runs('one')[0]
-    assert read_count == [1] and updated['status'] == 'completed'
-    assert updated['discovery_checkpoint']['reads'] == 2
-    assert any(e['kind'] == 'checkpoint_evidence_invalidated' for e in store.events('one', saved['id']))
 
 
 @pytest.mark.parametrize('same_id', [True, False])
@@ -193,19 +129,3 @@ def test_model_employer_contradiction_stays_pending_with_durable_exact_evidence(
     assert blocked['review_evidence']['quote'] == quote and blocked['review_evidence']['header_employer'] == 'Example'
     assert not run['jobs'] and not run['rejections'] and run['goal']['held_for_review_count'] == 1
     assert run['deferred'][0]['origin'] == 'model_reported_identity_conflict'
-
-
-def test_quarantined_browser_seed_never_reaches_model_or_reader(tmp_path, monkeypatch):
-    from career_agent import browser_source as browser
-    rows = [lead('bad'), lead('good')]
-    store = Store(tmp_path); store.put('one', 'job', 'bad', {**rows[0], 'review_status': 'blocked'})
-    store.enqueue('one', {'mode': 'anthropic', 'source': 'linkedin_browser', 'max_results': 1})
-    monkeypatch.setattr(browser, 'cached_leads', lambda *a: rows)
-    monkeypatch.setattr(browser, 'browser_status', lambda store: {'search_limit': 0, 'searches_used': 0, 'posting_read_limit': 10, 'posting_reads_used': 0})
-    class Model(ScriptedModel):
-        def respond(self, messages, tools, system, context):
-            assert [r['id'] for r in context['jobs']] == ['good']
-            return super().respond(messages, tools, system, context)
-    execute(store, store.claim(), Model([('read_postings', {'source_ids': ['good']}),
-        ('submit_jobs', {'jobs': [discovery_item(rows[1])]})]), page_reader=read_test_pages)
-    assert [j['id'] for j in store.runs('one')[0]['jobs']] == ['good']

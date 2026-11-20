@@ -11,7 +11,6 @@ class ResearchRequest(StrictModel):
 
 
 class JourneyRequest(StrictModel):
-    source: Literal['web', 'linkedin_browser'] = 'linkedin_browser'
+    source: Literal['web', 'greenhouse'] = 'web'
     max_results: int = Field(default=1, ge=1, le=20)
     cover_letter: bool = True
-    authorize_submission: bool = False

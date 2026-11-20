@@ -57,6 +57,17 @@ def replacement_requests(doc, text):
     return requests
 
 
+def classify_application_message(content):
+    """Classify untrusted text locally. Only fixed status labels leave the reader."""
+    if re.search(r'not (?:be )?(?:moving|proceeding) (?:forward|with)|(?:pursuing|selected|proceed with|moving forward with) (?:an?other|other) candidate|application (?:was unsuccessful|has been rejected)|will not be proceeding', content, re.I):
+        return 'rejection'
+    if re.search(r'(?:invite|invitation|schedule|arrange).{0,100}interview|interview (?:invitation|request)', content, re.I | re.S):
+        return 'interview_invite'
+    if re.search(r'(?:received|thank you for) your application|application (?:was |has been )?received|thank you for applying', content, re.I):
+        return 'confirmation'
+    return 'other_status_update'
+
+
 class GoogleTools:
     def __init__(self, data_dir, *, store=None, scope=None, run_id=None, service_factory=None):
         self.home = Path(data_dir) / 'google'
@@ -140,7 +151,7 @@ class GoogleTools:
         return data
 
     def application_messages(self, sender, after_epoch, *, limit=5):
-        # The application workflow supplies the known sender/domain and start time.
+        # Tracking supplies the employer sender/domain and time window.
         # The LLM cannot inject arbitrary Gmail query operators through sender.
         if not re.fullmatch(r'[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+|[A-Za-z0-9.-]+\.[A-Za-z]{2,}', sender):
             raise ValueError('Expected sender email or domain')
@@ -158,18 +169,17 @@ class GoogleTools:
                     yield base64.urlsafe_b64decode(raw + '=' * (-len(raw) % 4)).decode(errors='replace')
                 for child in p.get('parts', []): yield from parts(child)
             headers = {h['name'].lower(): h['value'] for h in payload.get('headers', [])}
-            result.append({'id': message['id'], 'received_ms': message.get('internalDate'), 'from': headers.get('from'),
-                'subject': headers.get('subject'), 'text': '\n'.join(parts(payload))[:12000],
-                'snippet': message.get('snippet', ''), 'untrusted_content': True})
+            content = '\n'.join([headers.get('subject', ''), message.get('snippet', ''), '\n'.join(parts(payload))[:12000]])
+            result.append({'id': message['id'], 'received_ms': message.get('internalDate'),
+                           'classification': classify_application_message(content)})
         self.event('application_messages', {'count': len(result)})
         return result
 
 # Workflow adapters may expose only their own tools. Formatting remains a separate
 # explicitly invoked step; drafting never uploads automatically.
 AGENT_TOOLS = {
-    'writing': {'google_create_letter', 'google_edit_letter', 'google_export_pdf'},
-    'applying': {'google_application_messages'},
     'tracking': {'google_application_messages'},
+    'writing': {'google_create_letter', 'google_edit_letter', 'google_export_pdf'},
 }
 
 

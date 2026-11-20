@@ -1,0 +1,136 @@
+"""Review the exact prepared packet and reserve one submission attempt."""
+import hashlib
+import json
+
+from pydantic import Field
+
+from .application_judgment import answers_for_job
+from .application_materials import cover_letter_artifact
+from .applications import _original, _write, get_application_profile
+from .models import StrictModel
+from .store import now
+
+
+class ApproveApplicationRequest(StrictModel):
+    job_id: str = Field(min_length=1, max_length=200)
+    draft_version: str = Field(min_length=1, max_length=200)
+
+
+def _hash(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def current_draft(store, scope, job_id, application_id):
+    app = store.get(scope, 'application', application_id)
+    draft = store.get(scope, 'application_review', application_id)
+    if not app or app.get('job_id') != job_id or app['status'] != 'prepared':
+        return None
+    if not draft or draft['job_id'] != job_id or draft['application_version'] != app['version']:
+        return None
+    run = store.get_run(scope, draft['run_id'])
+    if (not run or run['status'] != 'completed' or run.get('report', {}).get('status') != 'ready_for_review'
+            or run.get('snapshot', {}).get('application_id') != application_id):
+        return None
+    job = store.get(scope, 'job', job_id)
+    if (not job or job.get('review_status') == 'blocked' or job.get('availability') in ('closed','unavailable')
+            or any(job.get(k) != app['job'].get(k) for k in ('url','title','company'))):
+        return None
+    resume = app['base_resume']
+    document = store.get(scope, 'document', resume['source_id']) or {}
+    original = _original(store, document)
+    if not original or original['sha256'] != draft['resume_sha256']:
+        return None
+    cover = None
+    if draft.get('writing_run_id'):
+        try:
+            cover = cover_letter_artifact(store, scope, job_id, draft['writing_run_id'], document['id'])
+        except ValueError:
+            return None
+    cover_sha256 = cover['sha256'] if cover else None
+    if cover_sha256 != draft['cover_letter_sha256']:
+        return None
+    profile = get_application_profile(store, scope)
+    answers = answers_for_job(store, scope, job_id)
+    if _hash([profile, answers]) != draft['input_hash']:
+        return None
+    version = _hash([application_id, job_id, app['version'], original['sha256'],
+                     cover_sha256, draft['answers'], draft['fields'], draft['input_hash'],
+                     draft['page_url'], draft['attachments'], draft.get('model_assessments', []),
+                     draft['run_id'], draft['browser_pid']])
+    return {**draft, 'job':app['job'], 'draft_version': version, 'resume_name': resume['name'],
+            'resume_text': resume['text']}
+
+
+def save_review(store, scope, app, *, page_url, fields, answers, source_answers, judgments, cover, steps, run_id, browser_pid):
+    job_id = app['job_id']
+    store.put(scope, 'application_review', app['id'], {
+        'job_id': job_id, 'application_version': app['version'], 'page_url': page_url,
+        'resume_sha256': app['base_resume']['original_file']['sha256'],
+        'cover_letter_sha256': cover['sha256'] if cover else None,
+        'writing_run_id': cover['writing_run_id'] if cover else None,
+        'fields': fields, 'answers': answers, 'steps': steps, 'run_id': run_id, 'browser_pid': browser_pid,
+        'model_assessments': [j for j in judgments.values() if j.get('source_type') == 'model_judgment'],
+        'input_hash': _hash([app['profile'], source_answers]),
+        'attachments': [step['label'] for step in steps if step['action'] in
+                        ('upload_resume', 'reuse_resume', 'upload_cover_letter', 'reuse_cover_letter')],
+    })
+
+
+def approve_application(store, scope, job_id, application_id, draft_version, approved_by):
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        draft = current_draft(store, scope, job_id, application_id)
+        if not draft or draft['draft_version'] != draft_version:
+            raise ValueError('Draft changed or is not ready for review')
+        if store.get(scope, 'submission_attempt', application_id):
+            raise ValueError('This application already has a submission attempt')
+        if approval_for(store, scope, draft):
+            return
+        record = {'job_id': job_id, 'application_id': application_id, 'draft_version': draft_version,
+                  'approved_at': now(), 'approved_by': approved_by}
+        _write(db, scope, 'application_approval', application_id, record, record['approved_at'])
+
+
+def approval_for(store, scope, draft):
+    if not draft:
+        return None
+    record = store.get(scope, 'application_approval', draft['id'])
+    if (record and record.get('approved_at') and record.get('approved_by')
+            and record.get('application_id') == draft['id'] and record.get('job_id') == draft['job_id']
+            and record.get('draft_version') == draft['draft_version']):
+        return record
+
+
+def claim_approved_attempt(store, scope, job_id, application_id, draft_version):
+    """Reserve the sole dispatch for this draft, atomically with the final approval check."""
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        draft = current_draft(store, scope, job_id, application_id)
+        if not draft or draft['draft_version'] != draft_version or not approval_for(store, scope, draft):
+            return False
+        if store.get(scope, 'submission_attempt', application_id):
+            return False
+        stamp = now()
+        _write(db, scope, 'submission_attempt', application_id, {
+            'run_id': draft['run_id'], 'status': 'claimed', 'phase': 'claimed',
+            'claimed_at': stamp, 'application_url': draft['page_url'], 'draft_version': draft_version,
+        }, stamp)
+    return True
+
+
+def review_queue(store, scope):
+    queue = []
+    for review in store.all(scope, 'application_review'):
+        app_id, job_id = review['id'], review['job_id']
+        draft = current_draft(store, scope, job_id, app_id)
+        if not draft or store.get(scope, 'submission_attempt', app_id):
+            continue
+        writing = store.get_run(scope, draft['writing_run_id']) if draft['writing_run_id'] else {}
+        queue.append({k: draft[k] for k in ('job_id', 'draft_version', 'page_url', 'fields',
+                      'resume_name', 'resume_text', 'attachments')} | {
+            'application_id': app_id, 'job': draft['job'],
+            'model_assessments': draft.get('model_assessments', []),
+            'cover_letter_text': writing.get('writing_report', {}).get('cover_letter_text'),
+            'approval_pending': bool(approval_for(store, scope, draft)),
+        })
+    return queue

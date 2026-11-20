@@ -13,7 +13,7 @@ def prepared(tmp_path):
 
 def test_requires_materials_budget_and_only_one_active_journey(tmp_path):
  s=prepared(tmp_path);first=create(s,'web')
- assert first['authorization']['send_messages'] is False
+ assert 'authorization' not in first
  with pytest.raises(ValueError,match='already active'):create(s,'web')
 
 
@@ -24,13 +24,13 @@ def test_routes_one_new_job_to_writer_and_application_without_research(tmp_path,
  def writer(store,r):
   calls.append('writing');store.finish(SCOPE,r['id'],'completed',{'writing_report':{'artifacts':{'documents':{}},'no_resume_changes':True}})
  def applying(store,scope,job_id,**kwargs):
-  calls.append('applying');assert kwargs['authorized_job_id']=='new';assert kwargs['writing_run_id'];assert kwargs['authorize_recruitment_privacy']
-  rid=store.enqueue(SCOPE,{'mode':'anthropic','source':'web','max_results':1});store.finish(SCOPE,rid,'completed',{'agent':'applying','report':{'submitted':True}})
-  return {'run_id':rid,'report':{'submitted':True}}
+  calls.append('applying');assert 'authorized_job_id' not in kwargs;assert kwargs['writing_run_id']
+  rid=store.enqueue(SCOPE,{'mode':'anthropic','source':'web','max_results':1});store.finish(SCOPE,rid,'completed',{'agent':'applying','report':{'submitted':False,'status':'ready_for_review','reason':'Review in Applications'}})
+  return {'run_id':rid,'report':{'submitted':False,'status':'ready_for_review','reason':'Review in Applications'}}
  monkeypatch.setattr('career_agent.harness.execute',discovery)
  monkeypatch.setattr('career_agent.writing.execute_writing',writer)
  monkeypatch.setattr('career_agent.applying.execute_application',applying)
- result=run(s,j['id']);assert result['status']=='completed';assert calls==['writing','applying'];assert len(result['run_ids'])==3
+ result=run(s,j['id']);assert result['status']=='ready_for_review';assert calls==['writing','applying'];assert len(result['run_ids'])==3
  assert s.experiment_budget()['status']=='paused'
 
 
@@ -60,13 +60,13 @@ def test_discovery_excludes_submitted_not_merely_saved_jobs(tmp_path):
 def test_saved_discovery_freezes_exact_jobs_without_search(tmp_path):
  from career_agent.journeys import create_from_discovery
  s=prepared(tmp_path)
- rid=s.enqueue(SCOPE,{'mode':'anthropic','source':'linkedin_browser','max_results':1})
+ rid=s.enqueue(SCOPE,{'mode':'anthropic','source':'web','max_results':1})
  job={'id':'saved','title':'Implementation Specialist','company':'Example','url':'https://example.com/jobs/1'}
  s.finish(SCOPE,rid,'completed',{'jobs':[job]})
  row=create_from_discovery(s,rid)
  assert row['jobs'][0]['job_snapshot']==job
  assert row['discovery_run_id']==rid and row['saved_discovery']
- assert row['authorization']['max_submissions']==1
+ assert 'authorization' not in row
  assert row['run_ids']==[]
 
 
@@ -75,7 +75,7 @@ def test_discovery_excludes_uncertain_submissions_by_identity(tmp_path):
  s.put(SCOPE,'job','uncertain',{'url':'https://example.com/jobs/123'})
  s.put(SCOPE,'application','attempted',{'job_id':'uncertain','status':'prepared'})
  s.put(SCOPE,'submission_attempt','attempted',{'status':'claimed'})
- row=create(s,'linkedin_browser')
+ row=create(s,'web')
  assert row['exclude_job_ids']==['uncertain']
  assert row['exclude_identity_keys']
 
@@ -100,6 +100,6 @@ def test_new_discovery_skips_jobs_owned_by_unfinished_workflow(tmp_path):
  for jid in ('waiting','saved'):
   s.put(SCOPE,'job',jid,{'url':'https://example.com/jobs/'+jid})
  s.put(SCOPE,'journey','prior',{'status':'needs_attention','jobs':[{'job_id':'waiting','status':'needs_attention'}]})
- row=create(s,'linkedin_browser')
+ row=create(s,'web')
  assert row['exclude_job_ids']==['waiting']
  assert 'https://example.com/jobs/waiting' in row['exclude_identity_keys']

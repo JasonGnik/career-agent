@@ -27,9 +27,9 @@ def contract(agent, *, max_results=5, base_edit=True, max_turns=None, model=None
         tools = ['submit_documents']
         version = 'base-letter-single-pass' if base_edit else 'tailored-materials'
     elif agent == 'applying':
-        limits = {'model_turns': max_turns or 12, 'browser_workers': 1, 'submission': 'requires explicit job or batch authorization'}
-        tools = ['inspect_application','fill_fields','resolve_answers','attach_materials','advance_step','report_blocker','submit_application','ensure_account','scoped_gmail_verification']
-        version = 'verified-application-tools-v3'
+        limits = {'model_turns': max_turns or 12, 'browser_workers': 1, 'submission': 'executor requires persisted per-application human approval'}
+        tools = ['inspect_application','fill_fields','resolve_answers','attach_materials','advance_step','report_blocker']
+        version = 'application-review-v4'
     else:
         limits = {'model_turns':6, 'search_calls':2, 'read_batches':2, 'memory_writes':2}
         tools = ['search_sources','read_sources','retrieve_memory','load_skill','retain_memory','submit_research']

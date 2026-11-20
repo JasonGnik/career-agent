@@ -88,7 +88,7 @@ def test_launched_journey_waits_for_active_stage_then_runs_without_manual_retry(
             future=executor.submit(dispatch)
             assert waiting.wait(2)
             assert not future.done() and calls==[]
-        assert future.result(timeout=5)['status']=='completed'
+        assert future.result(timeout=5)['status']=='ready_for_review'
     assert calls==['discovery','0']
 
 

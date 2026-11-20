@@ -4,7 +4,6 @@ import pytest
 from pydantic import ValidationError
 from career_agent.models import Preferences
 from career_agent.filters import apply_filters
-from career_agent.browser_source import search_url
 from career_agent.harness import discovery_checks
 from career_agent.postings import inspect_posting
 from career_agent.providers import BudgetStop
@@ -65,14 +64,6 @@ def test_remote_has_one_source_of_truth():
     assert Preferences(remote='required', workplace_types=['hybrid'], must_have=['workplace_types']).remote == 'any'
 
 
-def test_linkedin_native_filters_only_enforce_requirements():
-    fields = dict(location='Chicago', radius_miles=25, workplace_types=['remote'], experience_levels=['entry'], employment_types=['full_time'], posted_within_days=7)
-    soft = Preferences(**fields, must_have=[]).model_dump()
-    assert parse_qs(urlsplit(search_url('project manager', soft)).query) == {'keywords': ['project manager']}
-    hard = Preferences(**fields, must_have=list(fields.keys() - {'radius_miles'})).model_dump()
-    query = parse_qs(urlsplit(search_url('project manager', hard)).query)
-    assert query['f_WT'] == ['2'] and query['f_E'] == ['2'] and query['f_JT'] == ['F']
-    assert query['location'] == ['Chicago'] and query['distance'] == ['25'] and query['f_TPR'] == ['r604800']
 
 
 def test_explicit_seniority_evidence_obeys_importance():
@@ -135,14 +126,6 @@ def test_multiple_locations_are_alternatives_and_legacy_city_is_preserved():
     with pytest.raises(ValidationError): Preferences(locations=['x'*201])
 
 
-def test_location_specific_urls_keep_shared_cache_scope():
-    from career_agent.browser_source import criteria_key, _search_key
-    prefs = Preferences(locations=['Chicago', 'San Francisco'], must_have=['location'], radius_miles=25).model_dump()
-    other = {**prefs, 'location': 'San Francisco'}
-    assert criteria_key(prefs) == criteria_key(other)
-    assert _search_key('PM', prefs) != _search_key('PM', other)
-    assert parse_qs(urlsplit(search_url('PM', other)).query)['location'] == ['San Francisco']
-    assert parse_qs(urlsplit(search_url('PM', other)).query)['distance'] == ['25']
 
 
 def test_industry_choices_and_note_round_trip():
@@ -157,7 +140,7 @@ def test_search_location_is_passed_and_traced(tmp_path):
     from career_agent.harness import execute
     store = Store(tmp_path)
     store.put('one', 'settings', 'preferences', Preferences(locations=['Chicago', 'New York'], must_have=['location']).model_dump())
-    store.enqueue('one', {'mode': 'anthropic', 'source': 'linkedin_browser', 'max_results': 1})
+    store.enqueue('one', {'mode': 'anthropic', 'source': 'web', 'max_results': 1})
     row = {**lead(), 'location': 'New York'}
     observed = []
     def loader(query, prefs):
@@ -168,7 +151,7 @@ def test_search_location_is_passed_and_traced(tmp_path):
     execute(store, store.claim(), model, source_loader=loader, page_reader=read_test_pages)
     run = store.runs('one')[0]
     assert run['status'] == 'completed'
-    assert observed == [('PM', 'New York', ['Chicago', 'New York'])]
+    assert observed == [('PM New York', 'New York', ['Chicago', 'New York'])]
     assert next(e for e in store.events('one', run['id']) if e['kind'] == 'search_started')['payload']['location'] == 'New York'
 
 

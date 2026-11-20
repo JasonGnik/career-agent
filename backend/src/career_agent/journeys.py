@@ -1,4 +1,4 @@
-"""Bounded discovery -> optional letter -> authorized application workflow.
+"""Bounded discovery -> optional letter -> application preparation workflow.
 
 Runs in its own local process under the shared worker lock. Never drains other queues.
 Each handoff is persisted; interrupted submissions must be reconciled, never replayed.
@@ -17,13 +17,19 @@ SCOPE='local-candidate'
 
 def view(store,row):
     runs={r['id']:r for r in store.runs(SCOPE)}
-    result=dict(row)
+    result={**row, 'jobs':[dict(j) for j in row.get('jobs',[])]}
+    result.pop('authorization', None)
+    if row.get('jobs'):
+        _refresh_submission_states(store,result)
+        if sum(j['status']=='completed' for j in result['jobs']) >= row.get('max_results',1):
+            result.update(status='completed',stage='complete',summary='Submission target confirmed',stop_reason=None)
+
     result['stages']=[{'agent':runs[r].get('agent'),'id':r,'status':runs[r]['status'],'summary':runs[r].get('summary',''),'cost_usd':store.run_cost(SCOPE,r)['estimated_usd']} for r in row.get('run_ids',[]) if r in runs]
     latest=next((runs[r] for r in reversed(row.get('run_ids',[])) if r in runs and runs[r].get('agent')=='applying'),{})
     from .planner import progress
-    result['progress']=progress(row)
+    result['progress']=progress(result)
     result['questions']=[]
-    if row['status']=='needs_attention':
+    if result['status']=='needs_attention':
         for item in row.get('jobs',[]):
             if item['status']!='needs_attention':continue
             for q in item.get('questions',[]):
@@ -39,6 +45,8 @@ def view(store,row):
             lease_free=True
         except BlockingIOError:pass
     result['can_resume']=lease_free and row['status'] in ('needs_attention','queued','running') and row.get('resume_count',0)<row.get('resume_limit',3)
+    if result['status']=='ready_for_review' and result['progress']['uncertain']:
+        result.update(status='needs_attention', stop_reason='Inspect the employer response before continuing')
     result.pop('materials_snapshot',None)
     result.pop('preferences_snapshot',None)
     result['cost_usd']=sum(r['cost_usd'] for r in result['stages'])
@@ -47,7 +55,7 @@ def view(store,row):
 
 def create(store,source,*,max_results=1,cover_letter=True):
     from .writing_store import material_sources_snapshot
-    if source not in ('web','linkedin_browser'):raise ValueError('Choose web or LinkedIn discovery')
+    if source not in ('web','greenhouse'):raise ValueError('Choose web or Greenhouse discovery')
     if isinstance(max_results,bool) or not isinstance(max_results,int) or not 1<=max_results<=20:raise ValueError('Choose between 1 and 20 jobs')
     _capacity(store)
     sources=material_sources_snapshot(store,SCOPE)
@@ -62,18 +70,20 @@ def create(store,source,*,max_results=1,cover_letter=True):
     # An existing unfinished workflow owns its jobs. Resume it explicitly rather
     # than rediscovering the same account/login blocker in every new batch.
     submitted_ids.update(item['job_id'] for workflow in store.all(SCOPE,'journey')
-                         if workflow.get('status') in ('queued','running','needs_attention')
+                         if workflow.get('status') in ('queued','running','needs_attention','ready_for_review')
                          for item in workflow.get('jobs',[]) if item.get('job_id'))
     excluded_jobs = [j for j in store.all(SCOPE,'job') if j['id'] in submitted_ids]
     excluded_keys=sorted({key for j in excluded_jobs for key in job_identity_keys(j)})
     preferences=store.discovery_snapshot(SCOPE)
+    if source=='greenhouse' and not preferences['preferences']['boards']:
+        raise ValueError('Configure at least one employer board in Search settings')
     if source=='web':
         preferences['preferences']['source_domains']=['job-boards.greenhouse.io','jobs.ashbyhq.com']
         preferences['preferences']['search_note']=(preferences['preferences'].get('search_note','')+' Prefer a direct employer posting. Use a focused role query. For nationwide US remote jobs, do not require the city name in the keyword query; still check hiring geography.').strip()
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         if db.execute("SELECT 1 FROM records WHERE scope=? AND kind='journey' AND json_extract(payload,'$.status') IN ('queued','running')",(SCOPE,)).fetchone():raise ValueError('A workflow is already active')
-        jid=ident();row={'status':'queued','stage':'discovery','source':source,'max_results':max_results,'cover_letter':cover_letter,'jobs':[],'run_ids':[],'created_at':now(),'updated_at':now(),'authorization':{'submit_one_job':max_results==1,'max_submissions':max_results,'required_recruitment_privacy':True,'send_messages':False,'employer_accounts':True},'planner':{'version':1,'replace_blocked':True,'max_discovery_rounds':3,'discovery_rounds':1,'max_candidates':max_results*2},'planner_decisions':[],'materials_snapshot':sources,'exclude_identity_keys':excluded_keys,'exclude_job_ids':sorted(submitted_ids - {None}),'preferences_snapshot':preferences}
+        jid=ident();row={'status':'queued','stage':'discovery','source':source,'max_results':max_results,'cover_letter':cover_letter,'jobs':[],'run_ids':[],'created_at':now(),'updated_at':now(),'planner':{'version':1,'replace_blocked':True,'max_discovery_rounds':3,'discovery_rounds':1,'max_candidates':max_results*2},'planner_decisions':[],'materials_snapshot':sources,'exclude_identity_keys':excluded_keys,'exclude_job_ids':sorted(submitted_ids - {None}),'preferences_snapshot':preferences}
         db.execute('INSERT INTO records VALUES (?,?,?,?,?)',(SCOPE,'journey',jid,json.dumps(row),now()))
     return {'id':jid,**row}
 
@@ -134,7 +144,9 @@ def resume(store,jid,*,job_ids=None):
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise ValueError('A worker still owns this workflow; wait before resuming')
         row=store.get(SCOPE,'journey',jid)
-        if not row or row['status'] not in ('needs_attention','running','queued'):raise ValueError('Only a stopped workflow can resume')
+        if not row or row['status'] not in ('needs_attention','running','queued','ready_for_review'):raise ValueError('Only a stopped workflow can resume')
+        if row['status']=='ready_for_review' and not job_ids:
+            raise ValueError('Select the application to prepare again')
         if job_ids is not None and (not job_ids or not set(job_ids)<= {item['job_id'] for item in row.get('jobs',[])}):
             raise ValueError('Retry only jobs belonging to this workflow')
         if row.get('resume_count',0)>=row.get('resume_limit',3):raise ValueError('Resume limit reached; inspect traces before continuing')
@@ -142,7 +154,7 @@ def resume(store,jid,*,job_ids=None):
         _capacity(store)
         from .applications import prepare_application
         for item in row.get('jobs',[]):
-            if item['status']=='completed':continue
+            if item['status']=='completed' or (item['status']=='ready_for_review' and not job_ids):continue
             if job_ids is not None and item['job_id'] not in job_ids:continue
             wid = item.get('writing_run_id')
             writing = next((r for r in store.runs(SCOPE) if r['id'] == wid), None) if wid else None
@@ -187,6 +199,10 @@ def _refresh_submission_states(store,row):
                         application_id=app['id'],application_run_id=attempt['run_id'],
                         blocker_code=None,planner_action='count_confirmed')
             row['run_ids']=list(dict.fromkeys([*row['run_ids'],attempt['run_id']]))
+        elif attempt and attempt.get('phase')=='verification_pending':
+            item.update(status='needs_attention',stage='verification_required',submission_uncertain=True,
+                        reason='Employer verification requires your attention',blocker_code='human_verification',
+                        planner_action='await_user')
         elif attempt:
             item.update(status='needs_attention',submission_uncertain=True,
                         reason='Submission attempt requires receipt reconciliation',
@@ -224,7 +240,6 @@ def run(store,jid):
             rid=row.get('discovery_run_id')
             if not rid:
                 rid=ident();payload={'agent':'opportunity','mode':'anthropic','source':row['source'],'max_results':row.get('max_results',1),'snapshot':row['preferences_snapshot'],'exclude_job_ids':row['exclude_job_ids'],'result_type':'discovery','journey_id':jid}
-                if row['source']=='linkedin_browser':payload['reserved_application_reads']=row.get('max_results',1)
                 # Commit the run and owning checkpoint together, before any remote work.
                 row.update(discovery_run_id=rid,run_ids=[rid],stage='discovery')
                 with store.db() as db:
@@ -244,7 +259,7 @@ def run(store,jid):
                 _refresh_submission_states(store,row)
                 for item in row['jobs']:
                     _refresh_submission_states(store,row)
-                    if item['status'] in ('completed','needs_attention'):continue
+                    if item['status'] in ('completed','ready_for_review','needs_attention'):continue
                     if progress(row)['open_slots'] == 0:break
                     try:
                         _capacity(store)
@@ -299,13 +314,8 @@ def run(store,jid):
                                 raise ValueError('Writing needs inspection: '+writing.get('summary',''))
                         _capacity(store)
                         item.update(stage='applying',application_started=True);save(stage='applying')
-                        result=execute_application(store,SCOPE,job['id'],authorized_job_id=job['id'],writing_run_id=wid,max_turns=24,journey_id=jid,authorize_recruitment_privacy=True,authorize_accounts=row.get('authorization',{}).get('employer_accounts',False),materials_snapshot=row['materials_snapshot'])
+                        result=execute_application(store,SCOPE,job['id'],writing_run_id=wid,max_turns=24,journey_id=jid,materials_snapshot=row['materials_snapshot'])
                         arid=result['run_id'];item['application_run_id']=arid;save(run_ids=list(dict.fromkeys([*row['run_ids'],arid])))
-                        if result['report'].get('status')=='verification_required':
-                            _capacity(store)
-                            item['stage']='email_verification';save(stage='email_verification')
-                            from .application_verification import resume_email_verification
-                            resume_email_verification(store,SCOPE,arid)
                         report=(getrun(arid) or {}).get('report') or result['report']
                         if report.get('answer_assessments'):
                             item['questions']=report['answer_assessments']
@@ -315,10 +325,14 @@ def run(store,jid):
                             from .application_judgment import answers_for_job, normalize, confirmed_equivalent
                             saved_answers=answers_for_job(store,SCOPE,job['id'])
                             item['questions']=[q for q in item.get('questions',[]) if normalize(q['question']) not in {normalize(k) for k in saved_answers} and not confirmed_equivalent({'answers':saved_answers},q['question'],job)]
-                        item['submission_uncertain']=report.get('status') in ('submission_uncertain','verification_required')
+                        item['submission_uncertain']=report.get('status')=='submission_uncertain' or (report.get('status')=='verification_required' and report.get('submission_attempted',False))
                         item['application_outcome']=report.get('status','submitted' if report.get('submitted') else 'blocked')
                         item['blocker_code']=report.get('blocker_code')
                         item['planner_action']=report.get('planner_action')
+                        if report.get('status')=='ready_for_review':
+                            item.update(status='ready_for_review',stage='review',reason=report['reason'])
+                            save()
+                            continue
                         if not report.get('submitted'):raise ValueError(report.get('reason','Application requires attention'))
                         item.update(status='completed',stage='complete',reason=None)
                     except Exception as exc:
@@ -349,7 +363,6 @@ def run(store,jid):
                              'max_results':decision['count'],'snapshot':row['preferences_snapshot'],
                              'exclude_job_ids':sorted(excluded_ids),'exclude_identity_keys':sorted(excluded_keys),
                              'result_type':'discovery','journey_id':jid}
-                    if row['source']=='linkedin_browser':payload['reserved_application_reads']=decision['count']
                     row['planner']['discovery_rounds']=row['planner'].get('discovery_rounds',1)+1
                     row.update(replacement_discovery_run_id=rrid,run_ids=[*row['run_ids'],rrid],stage='discovery')
                     with store.db() as db:
@@ -367,11 +380,12 @@ def run(store,jid):
                 save()
             p=progress(row)
             complete=p['confirmed']>=p['target']
+            ready=p['ready_for_review'] and not p['open_slots'] and not p['uncertain']
             shortfall=not complete and not p['blocked'] and not p['uncertain']
-            save(status='completed' if complete else 'partial' if shortfall else 'needs_attention',
+            save(status='completed' if complete else 'ready_for_review' if ready else 'partial' if shortfall else 'needs_attention',
                  stage='complete' if complete else 'review',progress=p,
                  stop_reason=None if complete else decision['reason'],
-                 summary=f"{p['confirmed']}/{p['target']} applications confirmed")
+                 summary=f"{p['ready_for_review']} ready for review" if p['ready_for_review'] else f"{p['confirmed']}/{p['target']} applications confirmed")
     except BlockingIOError:
         # Another owner may be advancing this record: do not overwrite its state.
         return view(store,store.get(SCOPE,'journey',jid))
