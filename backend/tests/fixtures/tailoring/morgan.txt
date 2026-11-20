@@ -1,0 +1,17 @@
+Morgan Example
+Data Analyst
+morgan@example.test | (312) 555-0103
+Summary
+I investigate gaps in weekly inventory reports.
+Experience
+Data Analyst at Example Loom Works
+January 2021 - Present
+- Documented inventory exceptions for shift handoffs.
+- Reduced report latency by 40% using SQL.
+- Compared weekly totals across 12 sample stores.
+Education
+Example Loom College
+BS in Statistics
+2016 - 2020
+Skills
+Excel, SQL, Python

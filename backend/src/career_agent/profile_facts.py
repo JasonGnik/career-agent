@@ -324,10 +324,11 @@ def edit_fact(store, scope, fact_id, answer=None):
         return row
 
 
-def truthfulness_lookup(store, scope, claim):
-    """Exact active key or whole value. A substring or negated claim is insufficient evidence."""
+def truthfulness_lookup(store, scope, claim, *, facts=None):
+    """Exact active key or whole value, optionally using an already-read scoped snapshot."""
     query = claim.strip()
-    facts = profile_facts(store, scope)
+    facts = (profile_facts(store, scope) if facts is None else
+             [f for f in facts if f['scope'] == scope])
     matched = [f for f in facts if usable(f) and
                (f['key'] == query or (isinstance(f['value'], str) and f['value'].strip() == query))]
     if matched:

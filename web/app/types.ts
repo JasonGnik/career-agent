@@ -59,6 +59,7 @@ export type WritingReport = {
 
 export type ApplicationReview = {
   criteria_match?: CriteriaMatch;
+  packet_version?: string;
   application_id: string;
   job_id: string;
   job: { title: string; company: string };
@@ -86,4 +87,38 @@ export type InterviewQuestion = { id: string; category: string; prompt: string; 
 export type CriteriaMatch = {
   met: number; total: number;
   items: { criterion: string; status: 'met' | 'miss' | 'unknown'; detail: string; job_evidence: string | null }[];
+};
+
+export type TailoringClaim = { kind: string; text: string; fact_ids: string[]; grounded: boolean };
+type LineGrounding = { fact_ids: string[]; claims: TailoringClaim[]; grounded: boolean; flags: string[] };
+export type ResumeLine = LineGrounding & { text: string; section: string };
+type DiffStatus = 'unchanged' | 'reworded' | 'reordered' | 'dropped' | 'added';
+export type ResumeChange = LineGrounding & {
+  status: DiffStatus; section: string; before: string | null; after: string | null;
+  old_index: number | null; new_index: number | null; keywords_hit: string[];
+};
+export type TailoredResume = {
+  base_lines: ResumeLine[]; lines: ResumeLine[]; diff: ResumeChange[];
+  keywords: Record<string, number>; missing_keywords: string[]; coverage: { before: number; after: number };
+  summary: Record<DiffStatus, number>; flags: string[];
+};
+export type GroundedLetter = {
+  text: string; paragraphs: string[]; flags: string[];
+  sentences: (LineGrounding & { text: string; paragraph_index: number; kind: 'interest' | 'qualification' })[];
+};
+export type PacketAnswer = {
+  label: string; required: boolean; alternative_group: string; value: string | string[] | null;
+  source: string; evidence: ProfileFact[]; needs_review: boolean; reason: string; confidence: number;
+};
+export type ReviewPacket = {
+  job_id: string; job: Pick<Job, 'title' | 'company' | 'description' | 'url'> & { requirements: string | string[] | null };
+  source_resume_id: string; source_resume_sha256: string; input_hash: string; content_hash: string; draft_version: string;
+  resume: TailoredResume; cover_letter: GroundedLetter; criteria: CriteriaMatch;
+  evidence: Record<string, Pick<ProfileFact, 'key' | 'value' | 'source_kind' | 'source_ref' | 'quote' | 'confidence'>>;
+  form: { ats: 'ashby' | 'greenhouse' | 'lever'; board: string; job_id: string; title: string; apply_url: string;
+    source_url: string; country: string; locations: string[]; fields: { id: string; name: string; label: string;
+      type: string; required: boolean; options: { label: string; value: string }[] }[] } | null;
+  answers: Record<string, PacketAnswer>; answer_coverage: { answered_required: number; required_fields: number; field_coverage: number } | null;
+  review_focus: 'resume' | 'cover_letter' | 'answers' | 'job' | null; review_focus_reason: string;
+  resume_format: 'pdf' | 'docx'; file_hashes: Record<'resume.pdf' | 'resume.docx' | 'cover-letter.pdf', string>;
 };

@@ -8,6 +8,7 @@ from .application_judgment import answers_for_job
 from .application_materials import cover_letter_artifact, writing_attachments
 from .applications import _original, _write, get_application_profile
 from .models import StrictModel
+from .packet_materials import latest_version, packet_attachments, read_packet, selected_version
 from .store import now
 
 
@@ -41,9 +42,25 @@ def current_draft(store, scope, job_id, application_id):
     if not original or original['sha256'] != draft['resume_sha256']:
         return None
     packet = draft.get('ats_packet')
+    # Even a review of the original files predates a packet built later for this job.
+    version_seen = draft.get('review_packet_version')
+    if latest_version(store, scope, job_id) != version_seen:
+        return None
+    if (packet or {}).get('packet_version') != selected_version(store, scope, job_id):
+        return None
     tailored = None
+    materials = None
     cover = None
-    if draft.get('writing_run_id'):
+    if packet and packet.get('packet_version'):
+        if packet['packet_version'] != version_seen:
+            return None
+        try:
+            materials = read_packet(store, scope, job_id, version_seen)
+            files = packet_attachments(store, scope, materials, document)
+            tailored, cover = files['resume'], files['cover_letter']
+        except ValueError:
+            return None
+    elif draft.get('writing_run_id'):
         try:
             if packet:
                 files = writing_attachments(store, scope, job_id, draft['writing_run_id'], document['id'])
@@ -66,10 +83,16 @@ def current_draft(store, scope, job_id, application_id):
     version = _hash([application_id, job_id, app['version'], original['sha256'],
                      cover_sha256, draft['answers'], draft['fields'], draft['input_hash'],
                      draft['page_url'], draft['attachments'], draft.get('model_assessments', []),
-                     draft['run_id'], draft['browser_pid']] + ([packet] if packet else []))
-    resume_text = (store.get_run(scope, draft['writing_run_id'])['writing_report']['resume_text']
-                   if tailored else resume['text'])
+                     draft['run_id'], draft['browser_pid']] + ([packet] if packet else [])
+                    + ([version_seen] if version_seen else []))
+    resume_text = resume['text']
+    if materials:
+        from .tailoring_render import resume_paragraphs
+        resume_text = '\n'.join(text for text, _ in resume_paragraphs(materials['resume']))
+    elif tailored:
+        resume_text = store.get_run(scope, draft['writing_run_id'])['writing_report']['resume_text']
     return {**draft, 'job':app['job'], 'draft_version': version,
+            **({'packet_letter_text': materials['cover_letter']['text']} if materials else {}),
             'resume_name': tailored['filename'] if tailored else resume['name'], 'resume_text': resume_text}
 
 
@@ -81,7 +104,8 @@ def save_review(store, scope, app, *, page_url, fields, answers, source_answers,
         'job_id': job_id, 'application_version': app['version'], 'page_url': page_url,
         'resume_sha256': app['base_resume']['original_file']['sha256'],
         'cover_letter_sha256': cover['sha256'] if cover else None,
-        'writing_run_id': writing_run_id or (cover['writing_run_id'] if cover else None),
+        'writing_run_id': writing_run_id or (cover.get('writing_run_id') if cover else None),
+        'review_packet_version': latest_version(store, scope, job_id),
         **({'ats_packet': ats_packet} if ats_packet else {}),
         'fields': fields, 'answers': answers, 'steps': steps, 'run_id': run_id, 'browser_pid': browser_pid,
         'model_assessments': [j for j in judgments.values() if j.get('source_type') == 'model_judgment'],
@@ -144,8 +168,9 @@ def review_queue(store, scope):
         queue.append({k: draft[k] for k in ('job_id', 'draft_version', 'page_url', 'fields',
                       'resume_name', 'resume_text', 'attachments')} | {
             'application_id': app_id, 'job': draft['job'],
+            **({'packet_version': draft['ats_packet']['packet_version']} if draft.get('ats_packet', {}).get('packet_version') else {}),
             'model_assessments': draft.get('model_assessments', []),
-            'cover_letter_text': writing.get('writing_report', {}).get('cover_letter_text'),
+            'cover_letter_text': draft.get('packet_letter_text') or writing.get('writing_report', {}).get('cover_letter_text'),
             'approval_pending': bool(approval_for(store, scope, draft)),
         })
     return queue
