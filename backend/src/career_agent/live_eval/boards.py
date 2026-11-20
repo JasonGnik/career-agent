@@ -21,6 +21,8 @@ DEFAULT_TARGETS = {
               'AI implementation manager', 'implementation consultant', 'technical project manager (AI)',
               'technical program manager (AI)'],
     'locations': ['Chicago, IL', 'Remote (US)'],
+    'candidate_level': '',
+    'exclude_levels': ['senior', 'staff', 'principal', 'lead', 'director', 'manager of managers', 'internship'],
     'boards': {'greenhouse': ['anthropic', 'databricks', 'scaleai', 'vercel', 'gleanwork', 'sproutsocial', 'tempus'],
                'lever': ['palantir', 'braze'],
                'ashby': ['openai', 'cohere', 'ramp', 'harvey', 'sierra', 'decagon']},

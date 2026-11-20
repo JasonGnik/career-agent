@@ -1,6 +1,7 @@
 """Run both discovery arms, preserve observations, then judge each verified identity once."""
 import re
 from itertools import product
+from typing import Literal
 
 from pydantic import Field
 
@@ -9,7 +10,7 @@ from ..job_identity import canonical_posting
 from ..models import StrictModel
 from ..providers import AnthropicProvider, BudgetStop
 from ..writing_structured import structured_result
-from .boards import BoardIndex, DOMAINS
+from .boards import BoardIndex, DEFAULT_TARGETS, DOMAINS
 
 ARMS = ('boards', 'tavily')
 SCOPE = 'live-eval'
@@ -18,6 +19,7 @@ SCOPE = 'live-eval'
 class Relevance(StrictModel):
     score: int = Field(strict=True, ge=0, le=3)
     reason: str = Field(min_length=1, max_length=800)
+    reason_group: Literal['Excluded level', 'Required experience', 'Role fit', 'Location', 'Other'] | None = None
 
 
 def clamp_explanations(value, schema, definitions, path=''):
@@ -177,14 +179,21 @@ def judge_missing(store, result, facts):
         invalid = {'identity': identity, 'reason': 'Invalid relevance judgment'}
         try:
             decision = judge(store, rid, Relevance, 'rate_posting',
-                             'Score the role duties and hiring location against the targets. When supplied, '
-                             'use the candidate qualifications to judge plausible fit. 3 = direct, well-supported '
-                             'match, 2 = plausible adjacent fit with compatible geography, 1 = weak fit or unknown '
-                             'geography, 0 = incompatible. Explain the decision briefly.',
+                             'Judge realistic fit using the imported resume qualifications and candidate_level '
+                             'when available, along with role duties and hiring location. Score 0 if the title or '
+                             'description clearly targets an excluded level, or if it requires far more years of '
+                             'experience than the candidate has. Distinguish the level of this opening from titles '
+                             'of colleagues, and required experience from preferences. State the years asked for '
+                             'in the reason when specified. Do not invent candidate tenure or job requirements. '
+                             'Otherwise score 3 for a direct supported match, 2 for plausible adjacent fit with '
+                             'compatible geography, 1 for weak fit or unknown geography, 0 for incompatible. '
+                             'Give the primary reason_group and explain the deciding evidence in reason.',
                              {'roles': targets['roles'], 'locations': targets['locations'], 'facts': facts,
+                              'candidate_level': targets.get('candidate_level', ''),
+                              'exclude_levels': targets.get('exclude_levels', DEFAULT_TARGETS['exclude_levels']),
                               'posting': {k: job[k] for k in ('title', 'location', 'company', 'description')},
                               'workplace': job.get('remote_status')}, 350)
-            result['judgments'][identity] = decision.model_dump()
+            result['judgments'][identity] = decision.model_dump(exclude_none=True)
             result['errors'] = [error for error in result['errors'] if error != invalid]
         except BudgetStop:
             raise

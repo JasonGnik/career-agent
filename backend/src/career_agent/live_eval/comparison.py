@@ -173,8 +173,11 @@ def write_pair_diff(folder, resume, strict_resume_rows, strict_letter_rows, resu
                 strict_verdict = 'Allowed'
             rows.append([surface, i, r['before'], r['after'], text, strict_verdict, ' / '.join(verdicts) or 'Original'])
     rows.extend(['Resume', '', '', r['after'], '', 'Added', ''] for r in resume['diff'] if r['old_index'] is None)
-    with (folder / 'diff.md').open('a', encoding='utf-8') as stream:
-        stream.write('\n## Paired comparison\n\n' + table(
+    diff = folder / 'diff.md'
+    heading = '\n## Paired comparison\n\n'
+    strict_diff = diff.read_text(encoding='utf-8').partition(heading)[0]
+    with diff.open('w', encoding='utf-8') as stream:
+        stream.write(strict_diff + heading + table(
             ['Document', 'Index', 'Original', 'Strict', 'LLM', 'Strict verdict', 'LLM verdict'], rows) + '\n')
 
         stream.write('\n### LLM proposal checks\n\n' + table(

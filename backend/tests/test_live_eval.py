@@ -327,7 +327,7 @@ def test_relevance_explanation_limit(judge_reply, length):
     evaluate, events = judge_reply
     text = 'x' * length
     decision = evaluate(finder.Relevance, {'score': 2, 'reason': text})
-    assert decision == {'score': 2, 'reason': text if length <= 800 else 'x' * 799 + '…'}
+    assert decision['score'] == 2 and decision['reason'] == (text if length <= 800 else 'x' * 799 + '…')
     expected = {'tool': 'test_tool', 'field': 'reason', 'original_length': length, 'max_length': 800}
     assert events == ([] if length <= 800 else [('judge_reason_truncated', expected)])
 
@@ -439,3 +439,153 @@ def test_rejudge_requires_checkpoint_and_respects_remaining_budget(workspace, re
     assert read(out / 'finder.json') == checkpoint
     assert read(out / 'costs.json')['committed_usd'] == spent
     assert not remote
+
+
+def test_text_resume_and_mixed_voice_samples(workspace):
+    inputs, out = workspace
+    copyfile(FIXTURES / 'resume.txt', inputs / 'resume.txt')
+    copyfile(FIXTURES / 'resume.pdf', inputs / 'cover-2.pdf')
+    voice = 'I enjoy solving fictional problems with an interdisciplinary team.'
+    (inputs / 'cover-1.txt').write_text(voice, encoding='utf-8-sig')
+    assert runner.run(inputs, out, ['ingest'], 1, 1, False) == 0
+    imported = read(out / 'ingest.json')
+    assert imported['document'] and any(f['key'] == 'skills.python' for f in imported['facts'])
+    assert [s['file'] for s in imported['voice_samples']] == ['cover-1.txt', 'cover-2.pdf']
+    assert imported['voice_samples'][0]['excerpt'] == voice
+    assert all(f['source_kind'] == 'resume' and voice not in f['quote'] for f in imported['facts'])
+    copyfile(FIXTURES / 'resume.docx', inputs / 'resume.docx')
+    with pytest.raises(runner.ConfigurationError, match='Choose one'):
+        runner.run(inputs, out, ['ingest'], 1, 1, True)
+
+
+def test_level_preferences(workspace):
+    inputs, _ = workspace
+    defaults = runner.targets_at(inputs)
+    assert defaults['candidate_level'] == ''
+    assert defaults['exclude_levels'] == ['senior', 'staff', 'principal', 'lead', 'director',
+                                          'manager of managers', 'internship']
+    path = inputs / 'targets.json'
+    path.write_text(json.dumps({'candidate_level': 'early career', 'exclude_levels': []}))
+    assert runner.targets_at(inputs)['exclude_levels'] == []
+    for prefs in ({'candidate_level': 2}, {'exclude_levels': 'senior'}, {'exclude_levels': ['']}):
+        path.write_text(json.dumps(prefs))
+        with pytest.raises(runner.ConfigurationError):
+            runner.targets_at(inputs)
+
+
+def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
+    inputs, out = workspace
+    args = ['--inputs', str(inputs), '--out', str(out), '--continue']
+    # Start with a role-only run. The fake initial judge scores all three jobs relevant.
+    feed = sources.public_feed
+    def three_postings(url, **kwargs):
+        rows = feed(url, **kwargs)
+        return [*rows, {**lever(), 'hostedUrl': URL.replace('abc', '001'), 'text': 'Staff Solutions Engineer'},
+                {**lever(), 'hostedUrl': URL.replace('abc', '002'), 'descriptionPlain': 'Requires 8 years of experience.'}]
+    monkeypatch.setattr(sources, 'public_feed', three_postings)
+    assert runner.run(inputs, out, None, 1, 1, False) == 0
+    original = read(out / 'finder.json')
+    assert len(original['judgments']) == 3
+    remote.clear()
+    monkeypatch.delenv('TAVILY_API_KEY')
+    monkeypatch.setattr(finder, 'BoardIndex', lambda: pytest.fail('Discovery was repeated'))
+    level = 'Early career, 1.5 years as a project manager'
+    (inputs / 'targets.json').write_text(json.dumps({'candidate_level': level, 'exclude_levels': ['staff']}))
+    copyfile(FIXTURES / 'resume.txt', inputs / 'resume.txt')
+
+    mask = os.umask(0o077)
+    try:
+        assert runner.main(args) == 0
+        assert not read(out / 'ingest.json')['document']  # bare continuation respects skipped stages
+        assert runner.main([*args, '--stages', 'ingest', 'select', '--max-postings', '3']) == 0
+        facts = materials.qualifications(read(out / 'ingest.json')['facts'])
+        assert facts and len(read(out / 'select.json')) == 3 and not remote
+        assert 'No usable resume' not in (out / 'report.md').read_text()
+
+        reply = finder.structured_result
+        def rescore(store, scope, rid, provider, tool, context, system, *rest):
+            data = reply(store, scope, rid, provider, tool, context, system, *rest)
+            assert context['facts'] == facts and context['candidate_level'] == level
+            assert context['exclude_levels'] == ['staff'] and context['roles'] == TARGETS['roles']
+            assert 'Score 0' in system and 'far more years' in system
+            if 'Staff' in context['posting']['title']:
+                return dict(score=0, reason='This opening targets staff engineers.', reason_group='Excluded level')
+            if '8 years' in context['posting']['description']:
+                return dict(score=0, reason='Requires 8 years versus 1.5 years.', reason_group='Required experience')
+            return data
+        monkeypatch.setattr(finder, 'structured_result', rescore)
+        before = read(out / 'costs.json')['committed_usd']
+        assert runner.main([*args, '--rejudge-all']) == 0
+        found = read(out / 'finder.json')
+        assert read(out / 'run.json')['stages']['select'] == 'pending'
+        assert found['judgments_v1'] == original['judgments']
+        assert found['arms']['boards']['relevant'] == 1
+        for key in ('verified', 'queries', 'boards', 'observations'):
+            assert found[key] == original[key]
+        assert remote == ['rate_posting'] * 3
+        forecast = read(out / 'run.json')['forecasts'][-1]
+        assert forecast['postings'] == 3 and forecast['stages']['rejudge-all'] > 0
+        assert read(out / 'costs.json')['committed_usd'] > before
+        report = (out / 'report.md').read_text()
+        assert '2 moved from relevant to not relevant among 3' in report
+        assert '| Required experience | 1 | Requires 8 years' in report
+        assert '| Excluded level | 1 | This opening' in report
+        assert runner.main([*args, '--rejudge-all']) == 0
+        assert read(out / 'finder.json')['judgments_v1'] == original['judgments']
+        assert runner.main([*args, '--stages', 'forms', 'select']) == 0
+        [selected] = read(out / 'select.json')
+        assert selected['slot'] == 3 and read(out / 'posting-003' / 'posting.json') == selected
+        assert read(out / 'posting-001' / 'posting.json')['title'] == 'Staff Solutions Engineer'
+        assert selected['judgment'] == found['judgments'][selected['identity']]
+        assert list(read(out / 'forms.json')['jobs']) == [selected['identity']]
+        assert remote == ['rate_posting'] * 6
+        def incomplete(*args, **kwargs):
+            raise ValueError('Incomplete tool result')
+        monkeypatch.setattr(finder, 'structured_result', incomplete)
+        assert runner.main([*args, '--rejudge-all']) == 0
+        partial = read(out / 'finder.json')
+        assert partial['judgments_v1'] == original['judgments'] and not partial['judgments']
+        assert not finder.select(partial, 3)
+        assert '3 verified postings still need a current score' in (out / 'report.md').read_text()
+    finally:
+        os.umask(mask)
+
+
+def test_full_rejudge_gate_and_forecast_refusal(workspace, remote):
+    inputs, out = workspace
+    with pytest.raises(runner.ConfigurationError, match='requires --continue'):
+        runner.run(inputs, out, None, 1, 1, False, rejudge_all=True)
+    runner.run(inputs, out, ['finder'], 1, 1, False)
+    checkpoint = read(out / 'finder.json')
+    spent = read(out / 'costs.json')['committed_usd']
+    remote.clear()
+    runner.run(inputs, out, None, 1, spent + .000001, True, rejudge_all=True)
+    assert not remote and read(out / 'finder.json') == checkpoint
+    assert read(out / 'run.json')['stages']['rejudge-all'] == 'budget stop'
+
+
+def test_explicit_writing_reruns_and_pending_forms(workspace, remote, monkeypatch):
+    inputs, out = workspace
+    copyfile(FIXTURES / 'resume.docx', inputs / 'resume.docx')
+    copyfile(FIXTURES / 'resume.pdf', inputs / 'cover-1.pdf')
+    assert runner.run(inputs, out, None, 1, 1, False) == 0
+    remote.clear()
+    assert runner.run(inputs, out, ['tailor'], 1, 1, True) == 0
+    assert remote.count('score_documents') == remote.count('propose_resume_edits') == 1
+    assert runner.run(inputs, out, ['compare'], 1, 1, True) == 0
+    assert (out / 'posting-001' / 'diff.md').read_text().count('## Paired comparison') == 1
+
+    remote.clear()
+    called = []
+    inspect_form = ats_forms.read_form
+    def track_form(posting, **kwargs):
+        called.append(posting.job_id)
+        return inspect_form(posting, **kwargs)
+    monkeypatch.setattr(ats_forms, 'read_form', track_form)
+    assert runner.run(inputs, out, None, 1, 1, True) == 0
+    assert not called
+    state = read(out / 'run.json')
+    state['stages']['forms'] = 'pending'
+    materials.save(out / 'run.json', state)
+    assert runner.run(inputs, out, None, 1, 1, True) == 0
+    assert called == ['abc'] and not remote

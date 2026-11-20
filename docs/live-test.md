@@ -8,12 +8,12 @@ Put the following in a private directory outside any Git checkout.
 
 ```text
 inputs/
-  resume.pdf          # or resume.docx
-  cover-example.pdf   # zero or more cover-*.pdf
+  resume.txt          # choose one resume.txt, resume.pdf or resume.docx
+  cover-1.txt         # zero or more cover-*.txt or cover-*.pdf
   targets.json        # optional
 ```
 
-The PR3 importer keeps each recognized resume fact, its source quote and ID. The cover writer receives up to 2,000 characters of extracted style context per sample. These samples never enter the fact store. With an absent or unreadable resume the finder judges roles and locations alone. The report explains import problems and skips selection and downstream writing.
+Use UTF-8 for plain text. The PR3 importer keeps each recognized resume fact, its source quote and ID. The cover writer receives up to 2,000 characters of style context per sample. These samples never enter the fact store. With an absent or unreadable resume the finder uses the supplied targets and seniority preferences. The report explains import problems and skips selection and downstream writing.
 
 Supply `ANTHROPIC_API_KEY` and `TAVILY_API_KEY` through the operator environment. The script reads configuration from the environment only. It never prints keys. Both environment spending limits must be present, positive and finite. The CLI cap clamps both limits, with a $5 benchmark ceiling. This example authorizes up to $5 for the whole benchmark.
 
@@ -35,6 +35,8 @@ The built-in roles cover forward deployed engineering, solutions engineering, AI
 {
   "roles": ["solutions engineer"],
   "locations": ["Chicago, IL", "Remote (US)"],
+  "candidate_level": "Early career, 1.5 years as a project manager plus founder projects, BS 2024",
+  "exclude_levels": ["senior", "staff", "principal", "lead", "director", "manager of managers", "internship"],
   "boards": {
     "greenhouse": ["anthropic", "sproutsocial"],
     "lever": ["palantir"],
@@ -43,9 +45,11 @@ The built-in roles cover forward deployed engineering, solutions engineering, AI
 }
 ```
 
+`candidate_level` is optional free text. The example lists the default excluded levels. Supply an empty list to clear them. The relevance judge uses resume qualifications and the candidate description together. An opening clearly seeking an excluded level, or requiring far more years than the candidate has, gets a zero. The explanation cites the years requested when the posting specifies them.
+
 ## Stages and checkpoints
 
-Stages run in the order below. List one or more space-separated names after `--stages`. The default requests all eight. Selecting `tailor` also requests the new `compare` stage. For example, run `--stages finder` first. Later use the same inputs and output with `--continue --stages select tailor gap`. The first selection fixes the posting set and its size. A continuation reuses completed stages and cannot raise the saved caps. Start a fresh output directory to compare changed materials or targets.
+Stages run in the order below. A fresh run defaults to all eight. A bare `--continue` runs pending stages. Naming stages explicitly, such as `--continue --stages forms`, reruns those stages on the original ledger even if previously complete. Selecting `tailor` includes the paired comparison. Each posting keeps its numbered directory across selections. Changing the selected set marks writing, comparison and gap results pending for that set. The saved caps still apply.
 
 | Stage | Evidence saved |
 | --- | --- |
@@ -66,6 +70,16 @@ uv run python scripts/live_test.py --inputs "$HOME/career-eval/inputs" \
 ```
 
 `--rejudge` runs only relevance scoring, using the verified postings, observations, targets and profile facts already saved. The forecast covers one Haiku call per verified identity missing a judgment. A second invocation after all verified postings have scores makes zero calls. The finder summaries, costs and report are rebuilt. The report flags newly relevant postings outside the saved form measurements. The trace records a `judge_reason_truncated` event when a judge explanation exceeds 800 characters.
+
+For an existing finder run that now has a resume, add the documents and edit the seniority fields in `inputs/targets.json`. Run these commands from `backend` with the paths to the original directories.
+
+```sh
+uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --continue --stages ingest
+uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --continue --rejudge-all
+uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --continue --stages forms select
+```
+
+`--rejudge-all` forecasts one Haiku call per verified identity. It uses current `ingest.json` facts, the seniority settings in `targets.json` and the saved discovery scope. If the targets file is absent, the saved seniority settings or their defaults apply. There are no search or board requests in this step. The first baseline stays in `finder.json` under `judgments_v1`. The report counts postings that fell below 2 and groups their reasons. A previous selection becomes pending. Only successfully rescored postings enter the new selection. Each explicit full rejudge incurs fresh scoring costs.
 
 After a budget stop, the script exits successfully with a **partial** report. An execution failure returns 1 and an invalid invocation returns 2. Unsettled reservations remain on the ledger. A stopped run can regenerate its costs report. It never automatically retries an uncertain paid call. Use the saved stage statuses to distinguish completed work from work that never ran.
 

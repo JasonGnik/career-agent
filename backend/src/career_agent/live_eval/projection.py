@@ -8,7 +8,7 @@ from .comparison import HAIKU, SONNET, writer_model
 from .finder import SCOPE
 from .materials import qualifications
 
-PAID = {'finder', 'rejudge', 'tailor', 'compare', 'gap'}
+PAID = {'finder', 'rejudge', 'rejudge-all', 'tailor', 'compare', 'gap'}
 
 
 def forecast(stages, config, targets, profile, n, posting_chars=10000):
@@ -23,13 +23,16 @@ def forecast(stages, config, targets, profile, n, posting_chars=10000):
         return (input_tokens * ir + output_tokens * out) / 1e6
 
     estimate = {}
-    if 'rejudge' in stages:
-        estimate['rejudge'] = n * model_cost(HAIKU, 600 + posting_tokens + fact_tokens, 180)
+    level_tokens = ceil(len(json.dumps([targets.get('candidate_level', ''), targets.get('exclude_levels', [])])) / 3)
+    relevance_cost = model_cost(HAIKU, 600 + posting_tokens + fact_tokens + level_tokens, 180)
+    for stage in ('rejudge', 'rejudge-all'):
+        if stage in stages:
+            estimate[stage] = n * relevance_cost
     if 'finder' in stages:
         q = len(targets['roles']) * len(targets['locations']) + 1
         boards = sum(map(len, targets['boards'].values()))
         estimate['finder'] = q * (BASIC_CREDIT_USD + model_cost(config['CAREER_OPPORTUNITY_MODEL'], 4000, 1400))
-        estimate['finder'] += (5*q + 5*boards) * model_cost(HAIKU, 600 + posting_tokens + fact_tokens, 180)
+        estimate['finder'] += (5*q + 5*boards) * relevance_cost
     if 'tailor' in stages:
         r, c = config['CAREER_TAILOR_MODEL'], config['CAREER_COVER_MODEL']
         estimate['tailor'] = n * (model_cost(r, 1200 + fact_tokens, 700) + 3*model_cost(r, 700, 180)

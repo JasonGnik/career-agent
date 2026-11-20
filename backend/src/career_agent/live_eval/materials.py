@@ -12,6 +12,7 @@ from ..packet_writing import packet_writers
 from ..profile_facts import import_document, profile_facts
 from ..profile_import import MAX_FILE_BYTES, _read_document
 from ..profile_projection import usable
+from ..store import ident
 from ..tailoring import ResumeProposal, tailor_resume
 from ..tailoring_keywords import extract_keywords
 from ..tailoring_render import resume_paragraphs
@@ -45,7 +46,7 @@ def ingest(store, resume, samples):
         report['warnings'].append('No supported qualification facts were recognized.')
     for sample in samples:
         try:
-            content = _read_document(read_bytes(sample), '.pdf', 'voice')
+            content = _read_document(read_bytes(sample), sample.suffix, 'voice')
             report['voice_samples'].append({'file': sample.name, 'excerpt': content[:2000]})
         except (ValueError, OSError):
             report['warnings'].append(f'Voice sample could not be read: {sample.name}')
@@ -117,7 +118,7 @@ def cover_diff(letter, base, raw):
 
 
 def write_materials(store, job, folder, profile):
-    rid = 'writing-' + folder.name
+    rid = f'writing-{folder.name}-{ident()}'
     identity = job['identity']
     with packet_writers(store, SCOPE, job, profile['document']['id'], True, run_id=rid) as (rw, cw):
         if not rw.propose or not cw.propose:

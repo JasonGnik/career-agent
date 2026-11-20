@@ -1,5 +1,6 @@
 """Reconcile trace usage with the isolated charge ledger, including outstanding reservations."""
 import json
+from collections import Counter
 
 from .finder import ARMS, SCOPE
 from .materials import save, table
@@ -71,6 +72,26 @@ def aggregate(events, charges, selected, cap):
                 finder_usd_per_selected=stages['finder']['usd'] / len(selected) if selected else None)
 
 
+def rejudge_sections(finder):
+    previous = finder['judgments_v1']
+    current = finder['judgments']
+    comparable = current.keys() & previous.keys() & finder['verified'].keys()
+    lost = [current[k] for k in sorted(comparable) if previous[k]['score'] >= 2 > current[k]['score']]
+    reasons = [(row.get('reason_group') or row['reason'], row['reason']) for row in lost]
+    groups = Counter(group for group, _ in reasons)
+    examples = dict(reasons)
+    sections = ['### Relevance after rejudging',
+                table(['Seniority preference', 'Value'], [
+                    ('Candidate level', finder['targets']['candidate_level'] or 'Unspecified'),
+                    ('Excluded levels', ', '.join(finder['targets']['exclude_levels']) or 'None')]),
+                f'{len(lost)} moved from relevant to not relevant among {len(comparable)} postings with both scores. '
+                f"{len(finder['verified'].keys() - current.keys())} verified postings still need a current score."]
+    if groups:
+        sections.append(table(['Top reasons for the drop', 'Postings', 'Example judge explanation'],
+                              [(key, count, examples[key]) for key, count in groups.most_common(5)]))
+    return sections
+
+
 def report(out, store, state):
     with store.db() as db:
         events = [{**dict(r), 'payload': json.loads(r['payload'])} for r in
@@ -79,8 +100,10 @@ def report(out, store, state):
     save(out / 'trace.json', {'events': events, 'charges': charges})
     def artifact(stage, default):
         file = out / (stage + '.json')
+        if stage in ('tailor', 'compare', 'gap') and state['stages'][stage] == 'pending':
+            return default
         return read(file) if file.exists() else default
-    selected = artifact('select', [])
+    selected = artifact('select', []) if state['stages']['select'] != 'pending' else []
     costs = aggregate(events, charges, selected, state['cap_usd'])
     save(out / 'costs.json', costs)
     parts = ['# Career Agent live evaluation', state['outcome'], f"Started {state['started_at']}.",
@@ -98,6 +121,8 @@ def report(out, store, state):
     discovery = source_metrics(finder, costs) if finder else {}
     if finder:
         parts.extend(discovery_sections(discovery))
+        if 'judgments_v1' in finder:
+            parts.extend(rejudge_sections(finder))
         parts.extend(['### Discovery arms',
                       table(['Arm', 'Found', 'Unique', 'Duplicates', 'Real + open', 'Judged', 'Relevant', 'USD'],
                             ([a, *[m[k] for k in ('found', 'unique', 'duplicates', 'real_open', 'judged', 'relevant')],
@@ -130,6 +155,9 @@ def report(out, store, state):
         unmeasured = len(relevant - forms['jobs'].keys())
         if unmeasured:
             parts.append(f'The saved form measurements omit {unmeasured} newly relevant posting(s).')
+        if forms['jobs'].keys() - relevant:
+            parts.append('The saved form measurements include postings outside the current relevant set. '
+                         'Refresh them with `--continue --stages forms`.')
     parts.extend(form_sections(forms) if forms else ['Form coverage has not been measured.'])
     parts.append('## Goal 3 · Flawless resume and cover letter rewrites')
     pairs = artifact('compare', [])
@@ -137,7 +165,7 @@ def report(out, store, state):
     parts.extend(writing_sections(pairs, writing, costs))
     if selected:
         parts.extend(['### Selected postings', table(['Posting', 'Employer', 'Title', 'Location', 'Score', 'Judge reason', 'Source URL'],
-                     ([i, j['company'], j['title'], j['location'], j['judgment']['score'], j['judgment']['reason'], j['url']]
+                     ([j.get('slot', i), j['company'], j['title'], j['location'], j['judgment']['score'], j['judgment']['reason'], j['url']]
                       for i, j in enumerate(selected, 1)))])
     tailoring = artifact('tailor', [])
     if tailoring:
