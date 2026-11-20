@@ -15,6 +15,8 @@ inputs/
 
 Use UTF-8 for plain text. The PR3 importer keeps each recognized resume fact, its source quote and ID. The cover writer receives up to 2,000 characters of style context per sample. These samples never enter the fact store. With an absent or unreadable resume the finder uses the supplied targets and seniority preferences. The report explains import problems and skips selection and downstream writing.
 
+The importer collapses layout whitespace within each extracted line. Source quotes refer to the stored extracted text, and the original attachment keeps its uploaded bytes. Rerunning `ingest` with the same file refreshes whitespace in older stored observations while preserving their IDs and review status.
+
 Supply `ANTHROPIC_API_KEY` and `TAVILY_API_KEY` through the operator environment. The script reads configuration from the environment only. It never prints keys. Both environment spending limits must be present, positive and finite. The CLI cap clamps both limits, with a $5 benchmark ceiling. This example authorizes up to $5 for the whole benchmark.
 
 ```sh
@@ -82,6 +84,8 @@ uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --continue --
 `--rejudge-all` forecasts one Haiku call per verified identity. It uses current `ingest.json` facts, the seniority settings in `targets.json` and the saved discovery scope. If the targets file is absent, the saved seniority settings or their defaults apply. There are no search or board requests in this step. The first baseline stays in `finder.json` under `judgments_v1`. The report counts postings that fell below 2 and groups their reasons. A previous selection becomes pending. Only successfully rescored postings enter the new selection. Each explicit full rejudge incurs fresh scoring costs.
 
 After a budget stop, the script exits successfully with a **partial** report. An execution failure returns 1 and an invalid invocation returns 2. Unsettled reservations remain on the ledger. A stopped run can regenerate its costs report. It never automatically retries an uncertain paid call. Use the saved stage statuses to distinguish completed work from work that never ran.
+
+For a failed stage, look for the exception type and redacted diagnostic in the report’s **Stage failures** section or its `stage_failed` trace event.
 
 ## Projected spend
 

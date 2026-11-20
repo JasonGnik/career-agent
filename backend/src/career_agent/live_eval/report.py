@@ -110,6 +110,12 @@ def report(out, store, state):
              table(['Targets', 'Values'], [(k.title(), ', '.join(state['targets'][k])) for k in ('roles', 'locations')]),
              *state['notes'],
              table(['Stage', 'Status'], state['stages'].items())]
+    failures = [e['payload'] for e in events if e['kind'] == 'stage_failed']
+    if failures:
+        parts.append('## Stage failures')
+        for failure in failures:
+            # Render untrusted diagnostics as literal text, including Markdown links and HTML.
+            parts.append(f"    {failure['stage']} ({failure['error_type']})  {failure.get('message', '')}".rstrip())
     profile = artifact('ingest', {})
     if profile:
         parts.extend(['## Profile import', f"{profile['fact_count']} stored observations. "

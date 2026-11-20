@@ -67,8 +67,16 @@ def _legacy_extractions(db, scope, saved):
             continue
         for fact in facts:
             field = fact['key'].removeprefix('identity.')
-            if field in fields and saved.get(fact['key']) == fact['value']:
-                found[fact['key']] = fact
+            if field not in fields or saved.get(fact['key']) != fact['value']:
+                continue
+            # PR2 keeps its original extracted text. Anchor the citation to that representation.
+            if fact['quote'] not in document['text']:
+                pattern = r'\s+'.join(re.escape(word) for word in fact['quote'].split())
+                match = re.search(pattern, document['text'])
+                if not match:
+                    continue
+                fact = {**fact, 'quote': match.group()}
+            found[fact['key']] = fact
     return found
 
 
@@ -187,6 +195,26 @@ MEDIA_TYPES = {'.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/mar
                '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
 
 
+def _refresh_import_whitespace(db, scope, kind, doc_id, source_kind, saved, text):
+    from .profile_import import normalize_document_text
+
+    # Reimports reuse their original facts, including IDs referenced by corrections and packets.
+    if saved['text'] == text or normalize_document_text(saved['text']) != text:
+        return
+    stamp = now()
+    _write(db, scope, kind, doc_id, {**saved, 'text': text}, stamp)
+    rows = db.execute("""SELECT id, value, quote FROM profile_facts
+        WHERE scope=? AND source_kind=? AND source_ref=? AND category!='document'""",
+        (scope, source_kind, doc_id)).fetchall()
+    for row in rows:
+        original = json.loads(row['value'])
+        value = normalize_document_text(original)
+        quote = normalize_document_text(row['quote'])
+        if value != original or quote != row['quote']:
+            db.execute('UPDATE profile_facts SET value=?, quote=?, updated_at=? WHERE id=?',
+                       (json.dumps(value), quote, stamp, row['id']))
+
+
 def import_document(store, scope, data, filename, source_kind):
     """Commit the local source and all its facts together. An upload retry reuses both."""
     from .profile_import import parse_document
@@ -211,10 +239,12 @@ def import_document(store, scope, data, filename, source_kind):
     original = folder / (doc_id + suffix)
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
-        exists = db.execute('SELECT 1 FROM records WHERE scope=? AND kind=? AND id=?',
+        exists = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
                             (scope, kind, doc_id)).fetchone()
         added = []
-        if not exists:
+        if exists:
+            _refresh_import_whitespace(db, scope, kind, doc_id, source_kind, json.loads(exists['payload']), text)
+        else:
             stamp = now()
             before = project_application(_rows(db, scope))
             _write(db, scope, kind, doc_id, {'name': filename, 'text': text, 'untrusted': True,

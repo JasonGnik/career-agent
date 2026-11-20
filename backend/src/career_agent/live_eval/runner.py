@@ -6,10 +6,12 @@ import fcntl
 import math
 import os
 from pathlib import Path
+import re
 
 from ..config import ROOT, readiness, settings
 from ..providers import BudgetStop
 from ..store import Store, now
+from ..tracing import redact
 from .comparison import HAIKU, SONNET, compare, writer_model
 from .forms import dry_run
 from .projection import PAID, preflight
@@ -24,6 +26,19 @@ NO_RESUME_NOTE = 'No usable resume. Selection, writing and gap evaluation are sk
 
 class ConfigurationError(ValueError):
     pass
+
+
+def failure_message(exc, config):
+    message = str(exc)
+    for key in ('ANTHROPIC_API_KEY', 'TAVILY_API_KEY'):
+        if secret := config.get(key):
+            message = message.replace(secret, '[redacted]')
+    message = redact(message)
+    # Exceptions can embed header dumps or query strings in otherwise ordinary text.
+    message = re.sub(r'(://)[^/\s?#]*@', r'\1[redacted]@', message)
+    message = re.sub(r'''(?is)(\b(?:[a-z0-9]+[-_])*(?:authorization|apikey|key|token|password|secret|cookie)['"]?\s*[:=]).*''',
+                     r'\1 [redacted]', message)
+    return ' '.join(message.split())[:1000]
 
 
 def positive(name, raw):
@@ -311,12 +326,15 @@ def execute(inputs, out, state, requested, max_postings):
         raise
     except BudgetStop as exc:
         stages[stage] = 'budget stop'
-        state['outcome'] = f'Partial report. {stage} stopped: {exc}'
-        store.event(SCOPE, 'benchmark', 'stage_stopped', {'stage': stage, 'reason': str(exc)})
+        message = failure_message(exc, config)
+        state['outcome'] = f'Partial report. {stage} stopped: {message}'
+        store.event(SCOPE, 'benchmark', 'stage_stopped', {'stage': stage, 'reason': message})
     except Exception as exc:
         stages[stage] = 'failed'
-        state['outcome'] = f'Partial report. {stage} failed ({type(exc).__name__}). Inspect trace.json.'
-        store.event(SCOPE, 'benchmark', 'stage_failed', {'stage': stage, 'error_type': type(exc).__name__})
+        message = failure_message(exc, config)
+        state['outcome'] = f'Partial report. {stage} failed ({type(exc).__name__}).'
+        store.event(SCOPE, 'benchmark', 'stage_failed', {'stage': stage, 'error_type': type(exc).__name__,
+                                                        'message': message})
     finally:
         stages['costs'] = 'complete'
         report(out, store, state)

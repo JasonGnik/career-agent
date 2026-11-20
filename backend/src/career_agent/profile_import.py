@@ -14,6 +14,7 @@ from pypdf import PdfReader
 MAX_FILE_BYTES = 5_000_000
 MAX_CHARACTERS = 40_000
 WORD = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+BULLET_PREFIXES = ('-', '•', '●', '*')
 SECTIONS = {
     'contact': ('contact', 'contact information', 'contact details'),
     'summary': ('summary', 'professional summary', 'professional profile', 'about me', 'about'),
@@ -128,6 +129,11 @@ def _docx_text(data):
     return '\n'.join(paragraphs)
 
 
+def normalize_document_text(text):
+    """Use one space between words while retaining paragraphs and literal punctuation."""
+    return '\n'.join(' '.join(line.split()) for line in text.splitlines()).strip('\n')
+
+
 def _read_document(data, suffix, kind):
     if len(data) > MAX_FILE_BYTES:
         raise ValueError('Profile files must be 5 MB or smaller.')
@@ -142,10 +148,11 @@ def _read_document(data, suffix, kind):
         raise
     except Exception as exc:
         raise ValueError('Could not read the document as the selected format.') from exc
-    if len(source.strip()) < 20 or '\x00' in source:
-        raise ValueError('No readable text. Use a text-based document or export.')
     if len(source) > MAX_CHARACTERS:
         raise ValueError('Profile text exceeds 40,000 characters.')
+    source = normalize_document_text(source)
+    if len(source) < 20 or '\x00' in source:
+        raise ValueError('No readable text. Use a text-based document or export.')
     return source
 
 
@@ -293,7 +300,7 @@ def _company_title(lines, date_index, date_match, kind, grouped_company):
     if date_index >= 3 and DURATION.fullmatch(before):
         company = lines[date_index - 3]
         return (company, prev, date_index - 3, company)
-    if (before and prev and not before.endswith('.') and not before.startswith(('-', '•', '*'))
+    if (before and prev and not before.endswith('.') and not before.startswith(BULLET_PREFIXES)
             and not PLACE.fullmatch(before) and not PERIOD.search(before)):
         if kind == 'linkedin' or TITLE.search(prev) and not TITLE.search(before):
             return (before, prev, date_index - 2, None)
@@ -310,7 +317,7 @@ def _experience(lines, kind, emit):
     grouped_company = None
     for index, line in enumerate(lines):
         dates = PERIOD.search(line)
-        if not dates or line.startswith(('-', '•', '*')):
+        if not dates or line.startswith(BULLET_PREFIXES):
             continue
         pair = _company_title(lines, index, dates, kind, grouped_company)
         if not pair:
@@ -338,8 +345,8 @@ def _experience(lines, kind, emit):
         for offset, line in enumerate(lines[date_index+1:end]):
             if offset == 0 and (PLACE.fullmatch(line) or line.casefold() == 'remote'):
                 emit(key + '.location', line)
-            elif line.startswith(('-', '•', '*')) or kind == 'linkedin' and len(line.split()) >= 4:
-                value = line.lstrip('-•* ').strip()
+            elif line.startswith(BULLET_PREFIXES) or kind == 'linkedin' and len(line.split()) >= 4:
+                value = line.lstrip('-•●* ').strip()
                 emit(key + '.bullet.' + _slug(value), value, line)
 
 

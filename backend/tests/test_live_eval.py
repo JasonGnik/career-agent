@@ -305,6 +305,27 @@ def test_workday_public_api_filters_closed_and_unreadable_pages(monkeypatch):
     assert index.verify({**job, 'url': 'https://acme.wd5.myworkdayjobs.com/en-US/Public/search'})[0] is None
 
 
+def test_failed_stage_records_redacted_diagnostic(workspace, remote, monkeypatch, capsys):
+    inputs, out = workspace
+    copyfile(FIXTURES / 'resume.txt', inputs / 'resume.txt')
+    diagnostic = 'The tailored resume has a nonprinting character.'
+    def fail(*args):
+        raise ValueError(diagnostic + ' synthetic-anthropic synthetic-tavily '
+                         'Bearer private-test-token x-api-key=another-test-key')
+    monkeypatch.setattr(runner, 'write_materials', fail)
+    assert runner.run(inputs, out, runner.STAGES, 1, 1, False) == 1
+    events = read(out / 'trace.json')['events']
+    [failure] = [e['payload'] for e in events if e['kind'] == 'stage_failed']
+    assert failure['error_type'] == 'ValueError' and failure['stage'] == 'tailor'
+    assert diagnostic in failure['message'] and '[redacted]' in failure['message']
+    report = (out / 'report.md').read_text()
+    assert failure['message'] in report
+    captured = capsys.readouterr()
+    outputs = report + (out / 'run.json').read_text() + json.dumps(events) + captured.out + captured.err
+    for secret in ('synthetic-anthropic', 'synthetic-tavily', 'private-test-token', 'another-test-key'):
+        assert secret not in outputs
+
+
 @pytest.fixture
 def judge_reply(monkeypatch):
     events = []
