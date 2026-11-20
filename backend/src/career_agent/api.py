@@ -320,6 +320,21 @@ def create_app(data_dir=None):
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 
+    @app.get('/review-packets')
+    def list_open_packets():
+        """Index saved materials, including packets built before an employer form is prepared."""
+        applications = {a['job_id']: a for a in list_applications(store, LOCAL_SCOPE)}
+        rows = []
+        for head in store.all(LOCAL_SCOPE, 'review_packet_head'):
+            job_id = head['id']
+            application = applications.get(job_id)
+            if application and application['status'] not in ('prepared', 'needs_input'):
+                continue
+            attempt = store.get(LOCAL_SCOPE, 'submission_attempt', application['id']) if application else None
+            rows.append({'job_id': job_id, 'packet_version': head['draft_version'],
+                         'attempt_status': attempt['status'] if attempt else None})
+        return rows
+
     @app.get('/jobs/{job_id:path}/review-packet')
     def get_review_packet(job_id: str):
         try:

@@ -1,0 +1,177 @@
+import { expect, test } from '@playwright/test';
+import { mockWorkspace } from '../fixtures/workspace';
+
+test('three explicit A presses approve only the three pinned PR1 drafts', async ({ page }) => {
+  const { cards, approvals, writes } = await mockWorkspace(page, { order: ['clear', 'resume', 'job'] });
+  let queueReads = 0;
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/review-packets') queueReads++;
+  });
+  await page.goto('/review');
+  await expect(page.getByRole('article')).toBeVisible();
+  const initialReads = queueReads;
+
+  for (const [index, card] of cards.entries()) {
+    await expect(page.getByRole('heading', { name: card.title, exact: true })).toBeVisible();
+    await expect(page.getByRole('article')).toContainText((index + 1) + ' of ' + cards.length);
+    expect(approvals).toHaveLength(index);
+    await page.keyboard.press('a');
+  }
+
+  await expect(page.getByRole('heading', { name: 'Queue clear.' })).toBeVisible();
+  await expect(page.getByText('SENT', { exact: true })).toBeVisible();
+  expect(queueReads).toBeGreaterThan(initialReads);
+  expect(approvals).toEqual(cards.map(card => ({
+    id: card.id, body: { job_id: card.job_id, draft_version: card.draft_version },
+  })));
+  expect(writes).toEqual(cards.map(card => '/api/applications/' + encodeURIComponent(card.id) + '/approve'));
+});
+
+test('packet focus opens its diff and a clean packet starts collapsed', async ({ page }) => {
+  await mockWorkspace(page, { order: ['resume', 'clear'] });
+  await page.goto('/review');
+  const resume = page.getByRole('button', { name: 'Resume', exact: true });
+  await expect(resume).toHaveAttribute('aria-expanded', 'true');
+  const diff = page.getByRole('region', { name: 'Resume', exact: true });
+  await expect(diff.getByRole('heading', { name: /lines? (?:changed|rewritten) for this role/i })).toBeVisible();
+  await expect(diff.locator('ins').first()).toBeVisible();
+  await expect(diff.locator('del').first()).toBeVisible();
+  const context = diff.locator('details.rv-unchanged').first();
+  await expect(context).not.toHaveAttribute('open', '');
+  await context.locator(':scope > summary').click();
+  await expect(context.locator('li').first()).toBeVisible();
+  await expect(context.locator('details')).toHaveCount(0);
+  await expect(context.getByRole('link', { name: 'Original resume' }).first()).toBeVisible();
+  const evidence = diff.getByRole('button', { name: 'Evidence', exact: true });
+  await expect(evidence).toHaveAttribute('aria-expanded', 'false');
+  await evidence.click();
+  await expect(diff.locator('.rv-change blockquote').first()).toBeVisible();
+
+  await page.keyboard.press('s');
+  await expect(page.getByText('All clear, press A')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Packet sections' }).getByRole('button', { expanded: true })).toHaveCount(0);
+  await expect(page.locator('#packet-section')).toBeHidden();
+});
+
+test('arrows move focus and expand pills, Escape closes and E reopens the focused section', async ({ page }) => {
+  const { writes } = await mockWorkspace(page, { order: ['job'] });
+  await page.goto('/review');
+  const job = page.getByRole('button', { name: 'Job', exact: true });
+  await expect(job).toHaveAttribute('aria-expanded', 'true');
+  const posting = page.getByRole('link', { name: 'Open the posting' });
+  await expect(posting).toHaveAttribute('target', '_blank');
+  await expect(posting).toHaveAttribute('rel', 'noopener noreferrer');
+  await page.keyboard.press('ArrowLeft');
+  const answers = page.getByRole('button', { name: 'Form answers' });
+  await expect(answers).toBeFocused();
+  await expect(answers).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('ArrowRight');
+  await expect(job).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#packet-section')).toBeHidden();
+  await page.keyboard.press('e');
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Resume', exact: true })).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('a packet without a matching prepared form can be inspected, skipped and revisited', async ({ page }) => {
+  const { writes } = await mockWorkspace(page, { order: ['clear'], unpinned: true });
+  await page.goto('/review');
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+  await page.keyboard.press('a');
+  await expect(page.getByText(/Preview only/)).toBeVisible();
+  await expect(page.getByText('All clear, press A')).toHaveCount(0);
+  await page.keyboard.press('s');
+  await expect(page.getByRole('heading', { name: 'Saved for later.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Revisit queue' }).click();
+  await expect(page.getByText(/Preview only/)).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('a pending approval blocks competing shortcuts and repeated clicks', async ({ page }) => {
+  const { approvals, cards } = await mockWorkspace(page, { order: ['clear', 'resume'] });
+  let resume!: () => void;
+  const held = new Promise<void>(resolve => { resume = resolve; });
+  await page.route('**/applications/*/approve', async route => { await held; await route.fallback(); });
+  await page.goto('/review');
+  const approve = page.getByRole('button', { name: 'Approve', exact: true });
+  await expect(approve).toBeEnabled();
+  await page.keyboard.press('Control+a');
+  await expect(approve).toBeEnabled();
+  await approve.click();
+  try {
+    await expect(page.getByRole('button', { name: 'Approving…' })).toBeDisabled();
+    await page.keyboard.press('s');
+    await page.keyboard.press('a');
+    await expect(page.getByRole('heading', { name: cards[0].title })).toBeVisible();
+  } finally { resume(); }
+  await expect(page.getByRole('heading', { name: cards[1].title })).toBeVisible();
+  expect(approvals).toHaveLength(1);
+});
+
+test('reduced motion keeps approval usable and hides celebration confetti', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockWorkspace(page, { order: ['clear'] });
+  await page.goto('/review');
+  await expect(page.getByText('All clear, press A')).toBeVisible();
+  await page.keyboard.press('a');
+  await expect(page.getByRole('heading', { name: 'Queue clear.' })).toBeVisible();
+  await expect(page.locator('.confetti')).toHaveCSS('display', 'none');
+  await expect(page.getByRole('link', { name: 'Open the tracker' })).toBeVisible();
+});
+
+test('a rejected draft version keeps the card on screen and requires rereading before retry', async ({ page }) => {
+  const { cards } = await mockWorkspace(page, { order: ['clear'] });
+  let attempts = 0;
+  await page.route('**/applications/*/approve', route => {
+    attempts++;
+    return route.fulfill({ status: 409, json: { detail: 'Draft changed or is not ready for review' } });
+  });
+  await page.goto('/review');
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Draft changed');
+  await expect(page.getByRole('heading', { name: cards[0].title })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+  await page.keyboard.press('a');
+  expect(attempts).toEqual(1);
+  await page.getByRole('button', { name: 'Reload queue' }).click();
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
+});
+
+test('employer verification stays visible and cannot trigger another approval after reload', async ({ page }) => {
+  const { approvals, writes } = await mockWorkspace(page, { order: ['clear'], uncertain: true });
+  await page.goto('/review');
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Complete employer verification');
+  await expect(page.getByText('SENT', { exact: true })).toHaveCount(0);
+  await page.keyboard.press('a');
+  await page.reload();
+  await expect(page.getByText('Complete verification on the employer form.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+  await page.keyboard.press('a');
+  expect(approvals).toHaveLength(1);
+  expect(writes).toHaveLength(1);
+});
+
+test('one unreadable packet leaves the rest of the queue available', async ({ page }) => {
+  const { cards, writes } = await mockWorkspace(page);
+  let reads = 0;
+  await page.route('**/jobs/*/review-packet', route => {
+    if (decodeURIComponent(route.request().url()).includes('/' + cards[1].job_id + '/')) {
+      reads++;
+      return route.fulfill({ status: 409, json: { detail: 'Review packet failed its content check' } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/review');
+  await expect(page.getByText('All clear, press A')).toBeVisible();
+  expect(reads).toBe(0);
+  await page.keyboard.press('s');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('content check');
+  await page.getByRole('button', { name: 'Skip this packet' }).click();
+  await expect(page.getByRole('heading', { name: cards[2].title })).toBeVisible();
+  expect(writes).toEqual([]);
+});

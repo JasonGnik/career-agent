@@ -70,6 +70,22 @@ def test_packet_api_persists_exact_contents_and_scopes_capture(workspace):
     assert not w.store.runs(SCOPE) and not w.store.all(SCOPE, 'application_approval')
 
 
+def test_open_packet_index_follows_the_local_head_and_application_state(workspace):
+    w = workspace
+    w.store.put('another-scope', 'review_packet_head', 'other', {'draft_version': 'other-version'})
+    assert w.client.get('/review-packets').json() == []
+    packet = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form))
+    row = {'job_id': JOB, 'packet_version': packet['draft_version'], 'attempt_status': None}
+    assert w.client.get('/review-packets').json() == [row]
+    app = prepare_application(w.store, SCOPE, JOB, packet_version=packet['draft_version'])
+    assert w.client.get('/review-packets').json() == [row]
+    assert not w.store.all(SCOPE, 'application_approval')
+    w.store.put(SCOPE, 'submission_attempt', app['id'], {'status': 'verification_pending'})
+    assert w.client.get('/review-packets').json() == [{**row, 'attempt_status': 'verification_pending'}]
+    w.store.put(SCOPE, 'application', app['id'], {**app, 'status': 'submitted'})
+    assert w.client.get('/review-packets').json() == []
+
+
 def test_unsupported_board_shows_unknown_answers(workspace):
     w = workspace
     w.store.put(SCOPE, 'job', 'other', dict(company='Cloud Pencil', title='Analyst',

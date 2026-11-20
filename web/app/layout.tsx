@@ -1,16 +1,18 @@
-import type { Metadata } from "next";
-import "@fontsource/outfit/400.css";
-import "@fontsource/outfit/500.css";
-import "@fontsource/outfit/600.css";
-import "@fontsource/outfit/700.css";
-import "@fontsource/sarina/400.css";
-import "@fontsource/jetbrains-mono/400.css";
-import "./globals.css";
-import "./butter.css";
-import "./feedback-applications.css";
-import { Providers } from "./providers";
+import type { Metadata } from 'next';
+import '@fontsource/fredoka/latin-700.css';
+import '@fontsource/nunito-sans/latin-400.css';
+import '@fontsource/nunito-sans/latin-600.css';
+import '@fontsource/nunito-sans/latin-700.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
+import './tokens.css';
+import './globals.css';
 
-export const metadata: Metadata = { title: "Career Agent · Agent Workspace", description: "An evidence-first workspace for your job search." };
+export const metadata: Metadata = {
+  title: 'Career Agent',
+  description: 'Your career interview, application review queue, and tracker.',
+};
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" data-theme="light" data-astryx-theme="butter"><body><Providers>{children}</Providers></body></html>;
+  return <html lang="en"><body>{children}</body></html>;
 }
