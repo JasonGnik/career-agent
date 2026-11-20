@@ -1,0 +1,30 @@
+"""Start local API, one worker and frontend; Ctrl-C stops all owned processes."""
+import os
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+children = []
+try:
+    for command, cwd in [
+        (["uv", "run", "uvicorn", "career_agent.api:app", "--host", "127.0.0.1", "--port", "8000"], root / "backend"),
+        (["uv", "run", "python", "-m", "career_agent.worker"], root / "backend"),
+        (["npm", "run", "dev"], root / "web"),
+    ]:
+        children.append(subprocess.Popen(command, cwd=cwd, start_new_session=True))
+    print("Career Agent: http://127.0.0.1:3000", flush=True)
+    while all(child.poll() is None for child in children):
+        time.sleep(0.5)
+except KeyboardInterrupt:
+    pass
+finally:
+    for child in children:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGTERM)
+    for child in children:
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)

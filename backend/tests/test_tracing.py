@@ -1,0 +1,146 @@
+"""No network: verify the same provider/harness paths used by live runs."""
+import json
+from types import SimpleNamespace as NS
+import pytest
+from fastapi.testclient import TestClient
+from career_agent.api import create_app
+from career_agent.config import KEYS
+from career_agent.harness import execute
+from career_agent.providers import AnthropicProvider, BudgetStop
+from career_agent.store import Store
+from career_agent import tavily_search
+
+
+def configure(monkeypatch, root):
+    monkeypatch.setattr('career_agent.config.ROOT', root)
+    for key in KEYS:
+        monkeypatch.setenv(key, '')
+    for key, value in {'ANTHROPIC_API_KEY': 'test-anthropic', 'TAVILY_API_KEY': 'test-tavily',
+        'CAREER_OPPORTUNITY_MODEL': 'test-model', 'CAREER_SEARCH_PROVIDER': 'tavily', 'CAREER_ALLOW_LIVE': '1',
+        'CAREER_RUN_CAP_USD': '1', 'CAREER_TOTAL_CAP_USD': '2',
+        'CAREER_INPUT_USD_PER_MTOK': '1', 'CAREER_OUTPUT_USD_PER_MTOK': '2', 'CAREER_DATA_DIR': str(root)}.items():
+        monkeypatch.setenv(key, value)
+
+
+def response(blocks, cache=0):
+    return NS(
+        id='test-response', _request_id='test-request', stop_reason='tool_use' if any(b['type'] == 'tool_use' for b in blocks) else 'end_turn',
+        usage=NS(input_tokens=100, output_tokens=20, cache_read_input_tokens=cache),
+        content=[NS(model_dump=lambda b=b, **kwargs: b) for b in blocks])
+
+
+def traced_run(store, monkeypatch):
+    configure(monkeypatch, store.app_path.parent)
+    scope = 'local-candidate'
+    store.put(scope, 'document', 'resume', {'name': 'Test resume.txt', 'text': 'Built Python API integrations. Synthetic test candidate.'})
+    url = 'https://employer.example/jobs/1'
+    monkeypatch.setattr(tavily_search, 'search', lambda *a, **k: {'results': [{'url': url, 'title': 'AI role', 'content': 'Build Python APIs at Acme.'}], 'usage': {'credits': 1}})
+    turns = 0
+    def create(**args):
+        nonlocal turns
+        if not args['tools']:
+            return response([{'type': 'text', 'text': json.dumps({'jobs': [{'url': url, 'title': 'AI Implementation Specialist', 'company': 'Acme (test)', 'description': 'Build Python APIs.'}]})}])
+        turns += 1
+        if turns == 1:
+            return response([{'type': 'text', 'text': 'I will search for matching implementation roles.'}, {'type': 'tool_use', 'id': 'search-1', 'name': 'search_jobs', 'input': {'query': 'AI implementation Chicago remote'}}])
+        from support import discovery_item
+        lead = json.loads(args['messages'][2]['content'][0]['content'])['leads'][0]
+        if turns == 2:
+            return response([{'type': 'tool_use', 'id': 'read-1', 'name': 'read_postings', 'input': {'source_ids': [lead['id']]}}])
+        return response([{'type': 'tool_use', 'id': 'finish-1', 'name': 'submit_jobs', 'input': {'jobs': [discovery_item(lead)], 'summary': 'One matching job'}}])
+    monkeypatch.setattr(tavily_search, 'extract', lambda *a, **k: {'results': [{'url': url, 'raw_content': 'Build Python APIs at Acme. Requirements and responsibilities include customer implementation projects, project planning and working with stakeholders to deliver successful outcomes.'}], 'usage': {'credits': 1}})
+    monkeypatch.setattr('anthropic.Anthropic', lambda **kwargs: NS(messages=NS(count_tokens=lambda **kw: NS(input_tokens=100), create=create)))
+    run_id = store.enqueue(scope, {'mode': 'anthropic', 'source': 'web', 'max_results': 1})
+    execute(store, store.claim())
+    return run_id
+
+
+def test_full_trace_correlates_nested_calls_and_ledger(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    run_id = traced_run(store, monkeypatch)
+    events = store.events('local-candidate', run_id)
+    assert store.runs('local-candidate')[0]['status'] == 'completed'
+    model_calls = [e['payload'] for e in events if e['kind'] == 'model_request']
+    assert len(model_calls) == 3
+    assert all(c['stage'] == 'reasoning' for c in model_calls)
+    assert not any(c['stage'] == 'job_extraction' for c in model_calls)
+    assert model_calls[0]['system'] and model_calls[0]['messages'] and model_calls[0]['tools']
+    responses = [e['payload'] for e in events if e['kind'] == 'model_response']
+    assert {e['call_id'] for e in responses} == {e['call_id'] for e in model_calls}
+    search = next(e['payload'] for e in events if e['kind'] == 'search_usage')
+    assert search['parent_tool_call_id'] == 'search-1'
+    tools = [e['payload'] for e in events if e['kind'] == 'tool_result']
+    assert tools[0]['tool_call_id'] == 'search-1' and tools[0]['parent_call_id'] == model_calls[0]['call_id']
+    assert tools[0]['result']['leads'] and tools[0]['latency_ms'] >= 0
+    cost = store.run_cost('local-candidate', run_id)
+    assert cost['estimated_usd'] == pytest.approx(.016 + 3 * .00014)
+    assert cost['unsettled_calls'] == 0
+    assert cost['estimated_usd'] == pytest.approx(sum(e['payload']['estimated_usd'] for e in events if e['kind'] in ('usage', 'search_usage')))
+    assert events[-1]['kind'] == 'run_finished'
+    client = TestClient(create_app(tmp_path))
+    exported = client.get(f'/runs/{run_id}/trace')
+    assert exported.status_code == 200 and 'attachment;' in exported.headers['content-disposition']
+    assert exported.json()['events'] == events
+    assert 'documents' not in exported.json()['run']['snapshot']
+    assert 'Synthetic test candidate' not in exported.text
+    assert client.get('/state').json()['runs'][0]['cost'] == cost
+    assert client.get('/runs/unknown/trace').status_code == 404
+    assert store.run_cost('other-candidate', run_id)['charges'] == []
+    assert 'test-anthropic' not in exported.text and 'test-tavily' not in exported.text
+
+
+@pytest.mark.parametrize('phase', ['count', 'generation', 'cache', 'budget'])
+def test_failures_never_look_like_free_success(tmp_path, monkeypatch, phase):
+    configure(monkeypatch, tmp_path)
+    def count(**kwargs):
+        if phase == 'count':
+            raise ValueError('private-provider-body')
+        return NS(input_tokens=100)
+    def create(**kwargs):
+        if phase == 'budget':
+            pytest.fail('Budget must stop before generation')
+        if phase == 'generation':
+            raise TimeoutError('private-provider-body')
+        return response([{'type': 'text', 'text': 'Visible output'}], cache=10)
+    monkeypatch.setattr('anthropic.Anthropic', lambda **kw: NS(messages=NS(count_tokens=count, create=create)))
+    if phase == 'budget':
+        monkeypatch.setenv('CAREER_RUN_CAP_USD', '.00001')
+    store = Store(tmp_path)
+    with pytest.raises((RuntimeError, BudgetStop)):
+        AnthropicProvider(store, 'one', 'run').generate([], [], 'test')
+    cost = store.run_cost('one', 'run')
+    assert cost['estimated_usd'] == 0
+    assert cost['unsettled_calls'] == (1 if phase in ('generation', 'cache') else 0)
+    events = store.events('one', 'run')
+    assert events[-1]['kind'] in ('request_error', 'request_blocked')
+    assert 'private-provider-body' not in json.dumps(events)
+    assert not any(e['kind'] == 'usage' for e in events)
+
+
+def test_trace_redacts_credentials_and_hidden_reasoning(tmp_path):
+    store = Store(tmp_path)
+    store.event('one', 'run', 'model_response', {'api_key': 'secret-value', 'nested': {'Authorization': 'private'},
+        'serialized': json.dumps({'api_key': 'nested-secret'}),
+        'blocks': [{'type': 'thinking', 'thinking': 'hidden-reasoning'}, {'type': 'text', 'text': 'Bearer raw-secret sk-ant-fake-key tvly-fake-key'}]})
+    text = json.dumps(store.events('one', 'run'))
+    for secret in ['secret-value', 'nested-secret', 'private', 'hidden-reasoning', 'raw-secret', 'sk-ant-fake-key', 'tvly-fake-key']:
+        assert secret not in text
+    assert '[redacted]' in text
+
+
+def test_fatal_tool_errors_keep_arguments(tmp_path):
+    from career_agent.providers import ModelReply
+    store = Store(tmp_path)
+    class Model:
+        name = 'test'
+        def respond(self, *args):
+            return ModelReply([{'type': 'tool_use', 'id': 'search-error', 'name': 'search_jobs', 'input': {'query': 'AI'}}])
+    def fail(*args):
+        raise OSError('private-provider-body')
+    run_id = store.enqueue('one', {'mode': 'anthropic', 'source': 'web'})
+    execute(store, store.claim(), Model(), fail)
+    events = store.events('one', run_id)
+    error = next(e['payload'] for e in events if e['kind'] == 'tool_error')
+    assert error['arguments'] == {'query': 'AI'} and error['terminal'] is True
+    assert error['tool_call_id'] == 'search-error'
+    assert 'private-provider-body' not in json.dumps(events)

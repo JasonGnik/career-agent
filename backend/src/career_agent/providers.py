@@ -1,0 +1,146 @@
+"""Provider-neutral message boundary. Live Anthropic access is explicit opt-in.
+Only real Anthropic generation is available at runtime. Test fakes live in tests/.
+"""
+import json
+import math
+import time
+from .config import settings, readiness
+from dataclasses import dataclass
+from .store import ident
+
+
+class BudgetStop(ValueError):
+    """A terminal budget decision, never a recoverable tool error."""
+
+
+@dataclass
+class ModelReply:
+    blocks: list[dict]
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost: float = 0
+    stop_reason: str = "end_turn"
+    call_id: str | None = None
+
+
+class AnthropicProvider:
+    name = "anthropic"
+
+    def __init__(self, store, scope, run_id, *, search_required=True, model_key="CAREER_OPPORTUNITY_MODEL"):
+        self.search_required = search_required
+        config = settings()
+        state = readiness(config, require_search=search_required)
+        if not state["ready"]:
+            raise ValueError("Live calls are disabled: " + "; ".join(state["missing"]))
+        self.total_cap = float(config["CAREER_TOTAL_CAP_USD"])
+        self.run_cap = float(config["CAREER_RUN_CAP_USD"])
+        self.model = config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
+        self.input_rate = float(config["CAREER_INPUT_USD_PER_MTOK"])
+        self.output_rate = float(config["CAREER_OUTPUT_USD_PER_MTOK"])
+        from anthropic import Anthropic
+        self.client = Anthropic(api_key=config["ANTHROPIC_API_KEY"], max_retries=0, timeout=90)
+        self.store, self.scope, self.run_id = store, scope, run_id
+
+    def respond(self, messages, tools, system, context):
+        return self.generate(messages, tools, system, output_limit=4000 if any(t.get("name") == "submit_jobs" for t in tools) else None)
+
+    def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
+        current = readiness(require_search=self.search_required)
+        if not current["ready"]:
+            raise BudgetStop("Provider execution paused or configuration incomplete")
+        self.run_cap = min(self.run_cap, current["run_cap"])
+        self.total_cap = min(self.total_cap, current["total_cap"])
+        experiment = self.store.experiment_budget()
+        if experiment:
+            if experiment['status'] != 'active' or experiment['remaining_usd'] <= 0:
+                raise BudgetStop('Shared experiment allowance paused or exhausted')
+            # These token rates were verified against Anthropic pricing on 2026-11-09.
+            # Unknown models and server-side tools need a fresh pricing review.
+            if self.model not in ('claude-haiku-5-5','claude-sonnet-4-6'):
+                raise BudgetStop('Experiment model pricing has not been verified')
+            if search_uses or any(t.get('type', 'custom') != 'custom' for t in tools):
+                raise BudgetStop('Server-side tools are disabled under the shared experiment allowance')
+        args = {"model": self.model, "system": system, "messages": messages, "tools": tools}
+        if stage == "application_navigation":
+            args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
+        if stage in ('structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
+            if self.model == 'claude-haiku-5-5':
+                args['thinking'] = {'type':'disabled'}
+            args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}
+        call_id = ident()
+        meta = {"call_id": call_id, "parent_tool_call_id": getattr(self, 'parent_tool_call_id', None),
+                "stage": stage or ("web_search" if search_uses else "reasoning"), "model": self.model}
+        self.store.event(self.scope, self.run_id, "model_request", {**meta, **args})
+        # Token counting estimates the complete request, including tool schemas.
+        counting_started = time.monotonic()
+        self.store.event(self.scope, self.run_id, "token_count_started", meta)
+        try:
+            count = self.client.messages.count_tokens(**args).input_tokens
+        except Exception as exc:
+            self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "token_count", "error_type": type(exc).__name__, "generation_sent": False})
+            raise RuntimeError("Provider request failed; see trace phase and error type") from None
+        self.store.event(self.scope, self.run_id, "token_count", {**meta, "input_tokens": count, "latency_ms": round((time.monotonic() - counting_started) * 1000)})
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise BudgetStop('Invalid provider token estimate; no generation sent')
+        max_output = output_limit if output_limit is not None else (4000 if search_uses else 1800)
+        if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1 <= max_output <= (8000 if stage in ("structured_writing", "writing_review", "writing_revision") else 4000):
+            raise ValueError("Invalid output limit")
+        # Reserve complete bounded output plus an input margin. Select the price
+        # tier from the reservation bound, so near-threshold requests do not
+        # accidentally reserve the cheaper tier then bill at the higher tier.
+        input_bound = math.ceil(count * 1.20 + 1024 + (40000 if search_uses else 0))
+        def rates(tokens):
+            in_rate, out_rate = self.input_rate, self.output_rate
+            if self.model == 'claude-haiku-5-5':
+                in_rate = max(in_rate, .50 if tokens > 100000 else .10)
+                out_rate = max(out_rate, 2.50 if tokens > 100000 else .50)
+            if self.model == 'claude-sonnet-4-6':
+                in_rate, out_rate = max(in_rate,3.0), max(out_rate,15.0)
+            return in_rate, out_rate
+        input_rate, output_rate = rates(input_bound)
+        reserved = (input_bound * input_rate + max_output * output_rate) / 1_000_000 + search_uses * .01
+        try:
+            charge = self.store.reserve(self.scope, self.run_id, reserved, self.total_cap, self.run_cap)
+        except ValueError as exc:
+            self.store.event(self.scope, self.run_id, "request_blocked", {**meta, "generation_sent": False, "reason": "Spending cap reached"})
+            raise BudgetStop(str(exc)) from None
+        started = time.monotonic()
+        meta['charge_id'] = charge
+        self.store.event(self.scope, self.run_id, "request_started", {**meta, "reserved_usd": reserved, "max_output_tokens": max_output,
+            "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate,
+            "reserved_input_tokens": input_bound})
+        try:
+            response = self.client.messages.create(**args, max_tokens=max_output)
+        except Exception as exc:
+            self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "generation", "error_type": type(exc).__name__,
+                "latency_ms": round((time.monotonic() - started) * 1000), "cost_status": "unknown; reservation retained"})
+            self.store.pause_experiment_budget('Uncertain model charge; review provider billing before more live testing')
+            raise RuntimeError("Provider request failed; see trace phase and error type") from None
+        blocks = [b.model_dump(exclude_none=True) for b in response.content]
+        self.store.event(self.scope, self.run_id, "model_response", {**meta, "response_id": getattr(response, 'id', None),
+            "provider_request_id": getattr(response, '_request_id', None), "stop_reason": getattr(response, 'stop_reason', None), "blocks": blocks})
+        usage = response.usage
+        # Prompt caching is not requested by this harness. Do not silently underbill
+        # if a future provider configuration starts returning unpriced cache usage.
+        if (getattr(usage, 'cache_creation_input_tokens', 0) or 0) + (getattr(usage, 'cache_read_input_tokens', 0) or 0):
+            self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'phase': 'accounting',
+                'cost_status': 'unknown; reservation retained', 'reason': 'Unexpected cache tokens; pricing needs configuration',
+                'usage': usage.model_dump() if hasattr(usage, 'model_dump') else vars(usage)})
+            self.store.pause_experiment_budget('Unexpected cache usage; pricing review required')
+            raise BudgetStop('Unexpected cache usage; stopped for pricing review')
+        server_usage = getattr(usage, "server_tool_use", None)
+        used = (server_usage.get("web_search_requests", 0) if isinstance(server_usage, dict) else getattr(server_usage, "web_search_requests", 0)) or 0
+        if any(isinstance(n, bool) or not isinstance(n, int) or n < 0 for n in (usage.input_tokens, usage.output_tokens, used)):
+            self.store.pause_experiment_budget('Invalid usage accounting; reservation retained')
+            raise BudgetStop('Invalid provider usage; reservation retained')
+        input_rate, output_rate = rates(usage.input_tokens)
+        cost = (usage.input_tokens * input_rate + usage.output_tokens * output_rate) / 1_000_000 + used * .01
+        self.store.settle(self.scope, charge, cost)
+        self.store.event(self.scope, self.run_id, "usage", {**meta, "input_tokens": usage.input_tokens,
+                         "output_tokens": usage.output_tokens, "estimated_usd": cost, "reserved_usd": reserved, "latency_ms": round((time.monotonic() - started) * 1000), "search_requests": used,
+                         "input_usd": usage.input_tokens * input_rate / 1_000_000, "output_usd": usage.output_tokens * output_rate / 1_000_000,
+                         "search_usd": used * .01, "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate,
+                         "pricing_basis": "Provider-reported usage × configured token rates; estimate, not invoice"})
+        if cost > reserved:
+            raise BudgetStop("Token estimate exceeded reservation; run stopped for budget review")
+        return ModelReply(blocks, usage.input_tokens, usage.output_tokens, cost, getattr(response, "stop_reason", "end_turn"), call_id)

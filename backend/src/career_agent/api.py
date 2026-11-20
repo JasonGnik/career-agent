@@ -1,0 +1,422 @@
+import io
+import hashlib
+import os
+import re
+from pathlib import Path
+from fastapi import FastAPI, HTTPException, UploadFile, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse, FileResponse
+from pypdf import PdfReader
+from .models import Preferences, Feedback, RunRequest, QualityReview
+from .config import readiness, settings
+from .workflow_models import ResearchRequest, JourneyRequest
+from .research_models import known_employer
+from .registry import catalog, inspect_agent
+from .store import Store, ident
+from .tracing import redact
+from .resume_profile import autofill_profile
+from .learning import save_feedback, replay_saved_jobs
+from .application_browser import inspect_application_form, fill_application_form
+from .applications import (ApplicationProfile, PrepareApplicationRequest, RefreshApplicationRequest,
+    ApplicationEventRequest, save_application_profile, get_application_profile, prepare_application,
+    refresh_application, record_application_event, list_applications, tracker_summary)
+from .browser_source import browser_status, BrowserStop
+from .search_policy import linkedin_host
+from .campaigns import CampaignRequest, create_campaign, campaign_view, resume_campaign
+from .writing_store import list_materials, save_material, material_versions, enqueue_writing, writing_inputs_changed, document_source
+from .models import StrictModel
+from pydantic import Field
+from typing import Literal
+
+
+class MaterialRequest(StrictModel):
+    kind: Literal['resume', 'cover_letter', 'resume_variant', 'cover_letter_base']
+    name: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=20, max_length=40000)
+    role_family: str = Field(default='', max_length=200)
+    base_id: str | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class InspectApplicationFormRequest(StrictModel):
+    url: str = Field(min_length=1, max_length=2000)
+
+
+class FillApplicationFormRequest(StrictModel):
+    expected_form_fingerprint: str = Field(min_length=64, max_length=64)
+    employer_confirmed: Literal[True]
+
+
+class DraftRequest(StrictModel):
+    job_id: str
+    cover_letter: bool = True
+    tailor_resume: bool = False
+    resume_variant_id: str | None = None
+    cover_letter_base_id: str | None = None
+    refresh: bool = False
+
+
+def material_view(row):
+    return {**row, 'base_id': row['id'], 'kind': {'resume_variant': 'resume', 'cover_letter_base': 'cover_letter'}.get(row['kind'], row['kind'])}
+
+ROOT = Path(__file__).resolve().parents[3]
+LOCAL_SCOPE = "local-candidate"
+
+
+def create_app(data_dir=None):
+    store = Store(Path(data_dir or os.getenv("CAREER_DATA_DIR", ROOT / ".data")))
+    app = FastAPI(title="Career Agent — local development", version="0.1.0")
+    app.state.store = store
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+
+    @app.middleware("http")
+    async def local_write_guard(request: Request, call_next):
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            if origin and origin not in ("http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:8000"):
+                return JSONResponse({"detail": "Local requests only"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "mode": "local-only"}
+
+    def browser_readiness():
+        status = browser_status(store)
+        model = readiness(require_search=False)
+        reads_remain = status.get('posting_reads_used', 0) < status.get('posting_read_limit', 0)
+        available = (bool(status.get('cached_readable_count', 0)) or
+                     (reads_remain and (status.get('searches_used', 0) < status.get('search_limit', 0) or bool(status.get('cached_leads_count', 0)))))
+        return {**status, 'mode': 'single_worker',
+                'ready': bool(model['ready'] and status.get('configured') and not status.get('blocked') and available),
+                'note': 'One dedicated browser worker. Sign-in is checked only when a controlled job action runs.'}
+
+    @app.get("/state")
+    def state(developer: bool = False):
+        snapshot = store.snapshot(LOCAL_SCOPE)
+        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") == "anthropic" and r.get("source") in ("web", "greenhouse", "linkedin_browser")]
+        for run in runs:
+            run["cost"] = store.run_cost(LOCAL_SCOPE, run["id"])
+            run["stale"] = writing_inputs_changed(store, LOCAL_SCOPE, run) if run.get('result_type') == 'writing' else (run.get("job") != store.get(LOCAL_SCOPE, "job", run.get("job", {}).get("id", ""))) if run.get("result_type") == "research" else run["snapshot"] != (store.discovery_snapshot(LOCAL_SCOPE) if run.get("result_type") == "discovery" else snapshot)
+            if not developer:
+                run.pop("snapshot", None)
+        result = {"preferences": snapshot["preferences"],
+                  "jobs": [j for j in store.all(LOCAL_SCOPE, "job") if not j.get("is_fixture")], "feedback": store.all(LOCAL_SCOPE, "feedback"),
+                  "documents": [{"id": d["id"], "name": d["name"], "characters": len(d["text"]), "original_available": bool(d.get("original_file"))} for d in store.all(LOCAL_SCOPE, "document")],
+                  "runs": runs, "agents": catalog(), "provider": {**readiness(), "model_ready": readiness(require_search=False)["ready"], "model_missing": readiness(require_search=False)["missing"]},
+                  "experiment_budget": store.experiment_budget(),
+                  "browser": browser_readiness(),
+                  "usage": store.usage(LOCAL_SCOPE), "live_enabled": readiness()["ready"],
+                  "model": readiness()["model"], "harness_version": "opportunity-v0.12"}
+        # Local diagnostic view, not a hosted authorization boundary.
+        result.update(applications=[{**a, 'form_preview': store.get(LOCAL_SCOPE, 'application_form', a['id'])} for a in list_applications(store, LOCAL_SCOPE)],
+                      application_profile=get_application_profile(store, LOCAL_SCOPE),
+                      application_tracker=tracker_summary(store, LOCAL_SCOPE),
+                      learning_reviews=store.all(LOCAL_SCOPE, "learning_review")[:100],
+                      fit_replays=store.all(LOCAL_SCOPE, "fit_replay")[:10],
+                      materials=[material_view(m) for m in list_materials(store, LOCAL_SCOPE)],
+                      writing_runs=[r for r in runs if r.get('agent') == 'writing'],
+                      campaigns=[campaign_view(store, LOCAL_SCOPE, c) for c in store.all(LOCAL_SCOPE, 'campaign')])
+        if developer:
+            result.update(facts=snapshot["facts"], procedures=store.all(LOCAL_SCOPE, "procedure"),
+                          episodes=store.episodes(LOCAL_SCOPE))
+        return result
+
+    @app.put("/preferences")
+    def preferences(body: Preferences):
+        if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", b) for b in body.boards):
+            raise HTTPException(422, "Use employer board slugs, not URLs")
+        if any(not re.fullmatch(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,63}", d) or d.lower().endswith((".local", ".internal", ".localhost")) for d in body.source_domains):
+            raise HTTPException(422, "Use public domain names, without URLs or paths")
+        if body.remote == "required" and body.workplace_types and "remote" not in body.workplace_types:
+            raise HTTPException(422, "Remote required conflicts with selected workplace types")
+        return store.put(LOCAL_SCOPE, "settings", "preferences", body.model_dump())
+
+    @app.post("/documents")
+    async def document(file: UploadFile, kind: Literal["resume", "cover_letter"] = "resume"):
+        data = await file.read(5_000_001)
+        if len(data) > 5_000_000:
+            raise HTTPException(413, "Resume must be smaller than 5 MB")
+        name = Path(file.filename or "resume.txt").name
+        try:
+            if name.lower().endswith(".pdf"):
+                reader = PdfReader(io.BytesIO(data))
+                if reader.is_encrypted or len(reader.pages) > 15:
+                    raise ValueError("Unsupported PDF")
+                text = "\n".join((page.extract_text() or "")[:20000] for page in reader.pages)
+            elif name.lower().endswith(".txt"):
+                text = data.decode("utf-8")
+            else:
+                raise HTTPException(415, "Use a text-based PDF or UTF-8 TXT file")
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(422, "Could not read this resume. Try a text-based PDF or TXT export.")
+        text = text.strip()[:40000]
+        if len(text) < 20:
+            raise HTTPException(422, "No readable text found. Scanned PDFs need a text export.")
+        if kind == 'cover_letter':
+            material = save_material(store, LOCAL_SCOPE, kind='cover_letter_base', name=name, text=text)
+            return {'id': material['id'], 'message': 'Optional cover letter saved.'}
+        id = ident()
+        upload_dir = store.app_path.parent / 'uploads'
+        upload_dir.mkdir(mode=0o700, exist_ok=True)
+        storage_key = id + Path(name).suffix.lower()
+        original = upload_dir / storage_key
+        original.write_bytes(data)
+        original.chmod(0o600)
+        store.put(LOCAL_SCOPE, "document", id, {"name": name, "text": text,
+                  "original_file": {"storage_key": storage_key, "sha256": hashlib.sha256(data).hexdigest(),
+                                    "size": len(data), "media_type": 'application/pdf' if name.lower().endswith('.pdf') else 'text/plain'}})
+        fields = autofill_profile(store, LOCAL_SCOPE, store.get(LOCAL_SCOPE, 'document', id))
+        return {"id": id, "characters": len(text), "autofilled_fields": fields,
+                "message": "Base resume saved. Available contact details filled without replacing saved edits."}
+
+    @app.get('/documents/{id}/original')
+    def original_document(id: str):
+        document = store.get(LOCAL_SCOPE, 'document', id)
+        original = (document or {}).get('original_file', {})
+        key = original.get('storage_key', '')
+        if not key or Path(key).name != key:
+            raise HTTPException(404, 'Upload the original resume file again')
+        path = store.app_path.parent / 'uploads' / key
+        if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != original.get('sha256'):
+            raise HTTPException(409, 'Original resume file missing or changed; upload again')
+        return FileResponse(path, media_type=original['media_type'], filename=document['name'])
+
+    @app.get('/documents/{id}')
+    def read_document(id: str):
+        document = store.get(LOCAL_SCOPE, 'document', id)
+        if not document:
+            raise HTTPException(404, 'Document not found')
+        extracted = document_source(document)
+        return {**document, 'text': extracted['text'], 'normalization': extracted['normalization']}
+
+    @app.put('/materials')
+    def material(body: MaterialRequest):
+        kind = {'resume': 'resume_variant', 'cover_letter': 'cover_letter_base'}.get(body.kind, body.kind)
+        try:
+            return material_view(save_material(store, LOCAL_SCOPE, kind, body.name, body.text,
+                                              role_family=body.role_family, material_id=body.base_id,
+                                              expected_version=body.expected_version))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.get('/materials/{id}/versions')
+    def versions(id: str):
+        return material_versions(store, LOCAL_SCOPE, id)
+
+    @app.post("/jobs/{id:path}/feedback")
+    def feedback(id: str, body: Feedback):
+        if not store.get(LOCAL_SCOPE, "job", id):
+            raise HTTPException(404, "Job not found")
+        result = save_feedback(store, LOCAL_SCOPE, id, body.model_dump())
+        replay_saved_jobs(store, LOCAL_SCOPE)
+        return result
+
+    @app.post('/learning/replay')
+    def replay_fit():
+        return replay_saved_jobs(store, LOCAL_SCOPE)
+
+    @app.get('/learning/replays/{id}/events')
+    def replay_events(id: str):
+        return store.events(LOCAL_SCOPE, id)
+
+    @app.put('/applications/profile')
+    def application_profile(body: ApplicationProfile):
+        return save_application_profile(store, LOCAL_SCOPE, body.model_dump())
+
+    @app.post('/applications/prepare')
+    def prepare_base_application(body: PrepareApplicationRequest):
+        try:
+            return prepare_application(store, LOCAL_SCOPE, **body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.post('/applications/{id}/refresh')
+    def refresh_base_application(id: str, body: RefreshApplicationRequest):
+        try:
+            return refresh_application(store, LOCAL_SCOPE, id, **body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.post('/applications/{id}/events')
+    def record_manual_application_event(id: str, body: ApplicationEventRequest):
+        try:
+            return record_application_event(store, LOCAL_SCOPE, id, **body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.post('/applications/{id}/inspect-form')
+    def inspect_form(id: str, body: InspectApplicationFormRequest):
+        try:
+            return inspect_application_form(store, LOCAL_SCOPE, id, body.url)
+        except (ValueError, BrowserStop) as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.post('/applications/{id}/fill-form')
+    def fill_form(id: str, body: FillApplicationFormRequest):
+        try:
+            return fill_application_form(store, LOCAL_SCOPE, id, body.expected_form_fingerprint,
+                                         employer_confirmed=body.employer_confirmed)
+        except (ValueError, BrowserStop) as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.get('/applications/{id}/trace')
+    def application_trace(id: str):
+        return store.events(LOCAL_SCOPE, id)
+
+    def require_experiment_capacity():
+        budget = store.experiment_budget()
+        if budget and (budget['status'] != 'active' or budget['remaining_usd'] <= 0):
+            raise HTTPException(409, "Experiment allowance paused or exhausted; no work queued")
+
+    @app.post("/runs", status_code=202)
+    def create_run(body: RunRequest):
+        require_experiment_capacity()
+        provider = readiness(require_search=body.source == 'web')
+        if not provider["ready"]:
+            raise HTTPException(409, "Run setup incomplete: " + "; ".join(provider["missing"]))
+        if body.source == 'linkedin_browser':
+            status = browser_readiness()
+            if not status['ready']:
+                raise HTTPException(409, status.get('blocked') or 'Dedicated browser unavailable or milestone browser allowance exhausted; inspect browser setup')
+            domains = store.preferences(LOCAL_SCOPE).get('source_domains', [])
+            if domains and not any(linkedin_host(d.lower()) for d in domains):
+                raise HTTPException(422, 'Selected source domains exclude LinkedIn; update sources or choose web search')
+        if body.source == "greenhouse" and not store.preferences(LOCAL_SCOPE)["boards"]:
+            raise HTTPException(422, "Add at least one employer board in Search settings")
+        return {"id": store.enqueue(LOCAL_SCOPE, body.model_dump())}
+
+    @app.post('/writing', status_code=202)
+    def writing(body: DraftRequest):
+        job = store.get(LOCAL_SCOPE, 'job', body.job_id)
+        if not job or job.get('is_fixture'):
+            raise HTTPException(404, 'Choose an observed live job')
+        args = {'tailor_resume': body.tailor_resume, 'include_cover_letter': body.cover_letter, 'resume_variant_id': body.resume_variant_id,
+                'cover_letter_base_id': body.cover_letter_base_id}
+        try:
+            existing = enqueue_writing(store, LOCAL_SCOPE, job, create=False, **args)
+            if existing:
+                return {'id': existing, 'reused': True}
+            require_experiment_capacity()
+            if not readiness(require_search=False)['ready']:
+                raise HTTPException(409, 'Configure the model before preparing drafts')
+            return {'id': enqueue_writing(store, LOCAL_SCOPE, job, **args), 'reused': False}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.get('/journeys')
+    def journeys():
+        from .journeys import view
+        return [view(store,{k:v for k,v in row.items() if k not in ('materials_snapshot','preferences_snapshot')}) for row in store.all(LOCAL_SCOPE,'journey')]
+
+    @app.post('/journeys', status_code=202)
+    def start_journey(body: JourneyRequest):
+        from .journeys import create,launch
+        if body.authorize_submission is not True:
+            raise HTTPException(422,'Explicit bounded application submission authorization required')
+        try:
+            row=create(store,body.source,max_results=body.max_results,cover_letter=body.cover_letter)
+            launch(store,row['id'])
+            return {'id':row['id'],'status':row['status']}
+        except ValueError as exc:raise HTTPException(409,str(exc))
+
+    @app.post('/journeys/{id}/answers')
+    def journey_answers(id: str, body: dict):
+        from .journeys import save_answers
+        try:return save_answers(store,id,body.get('answers',{}))
+        except ValueError as exc:raise HTTPException(422,str(exc))
+
+    @app.post('/journeys/{id}/resume', status_code=202)
+    def resume_journey(id: str):
+        from .journeys import resume
+        try:return resume(store,id)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+
+    @app.post('/campaigns', status_code=202)
+    def campaign(body: CampaignRequest):
+        require_experiment_capacity()
+        if not readiness(require_search=body.source == 'web' or body.company_research or body.recruiter_research)['ready']:
+            raise HTTPException(409, 'Configure the requested model and sources before starting')
+        if body.source == 'linkedin_browser' and not browser_readiness()['ready']:
+            raise HTTPException(409, 'Dedicated browser unavailable or allowance exhausted')
+        if body.source == 'linkedin_browser':
+            domains = store.preferences(LOCAL_SCOPE).get('source_domains', [])
+            if domains and not any(linkedin_host(d.lower()) for d in domains):
+                raise HTTPException(422, 'Selected source domains exclude LinkedIn')
+        if body.source == 'greenhouse' and not store.preferences(LOCAL_SCOPE)['boards']:
+            raise HTTPException(422, 'Configure at least one employer board')
+        try:
+            return campaign_view(store, LOCAL_SCOPE, create_campaign(store, LOCAL_SCOPE, body.model_dump()))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.post('/campaigns/{id}/resume', status_code=202)
+    def resume(id: str):
+        require_experiment_capacity()
+        try:
+            return resume_campaign(store, LOCAL_SCOPE, id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.post("/research", status_code=202)
+    def create_research(body: ResearchRequest):
+        job = store.get(LOCAL_SCOPE, 'job', body.job_id)
+        if not job or job.get('is_fixture'):
+            raise HTTPException(404, "Choose an observed live job")
+        if not known_employer(job.get('company')):
+            raise HTTPException(409, "Employer identity is missing; refresh the posting before researching it")
+        if job.get('availability') in ('closed', 'unreadable'):
+            raise HTTPException(409, "This posting is closed or unreadable")
+        try:
+            store.assert_job_usable(LOCAL_SCOPE, job)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        cached = store.enqueue_research(LOCAL_SCOPE, job, body.agents, refresh=body.refresh, create=False)
+        if cached:
+            return {'runs': cached, 'reused': True}
+        require_experiment_capacity()
+        if not readiness()["ready"] or not settings().get("TAVILY_API_KEY"):
+            raise HTTPException(409, "Research requires configured Anthropic and Tavily connections")
+        parents = [r for r in store.runs(LOCAL_SCOPE) if r.get('result_type') == 'discovery'
+                   and any(j['id'] == body.job_id for j in r.get('jobs', []))]
+        ids = store.enqueue_research(LOCAL_SCOPE, job, body.agents, refresh=body.refresh,
+                                     parent_run_id=parents[0]['id'] if parents else None)
+        return {'runs': ids}
+
+    @app.get("/runs/{id}/events")
+    def events(id: str):
+        return store.events(LOCAL_SCOPE, id)
+
+    @app.get("/runs/{id}/trace")
+    def trace(id: str):
+        run = next((r for r in store.runs(LOCAL_SCOPE) if r['id'] == id), None)
+        if not run:
+            raise HTTPException(404, "Run not found")
+        return JSONResponse(redact({"trace_version": 1, "run": run,
+            "cost": store.run_cost(LOCAL_SCOPE, id), "events": store.events(LOCAL_SCOPE, id)}),
+            headers={"Content-Disposition": f'attachment; filename="trace-{id}.json"'})
+
+    @app.get("/agents/{id}")
+    def agent(id: str):
+        result = inspect_agent(store, LOCAL_SCOPE, id)
+        if not result:
+            raise HTTPException(404, "Agent not found")
+        return result
+
+    @app.post("/runs/{id}/review")
+    def review(id: str, body: QualityReview):
+        run = next((r for r in store.runs(LOCAL_SCOPE) if r["id"] == id), None)
+        if not run or run["status"] not in ("completed", "partial") or run.get("mode") != "anthropic":
+            raise HTTPException(409, "Review a completed live run")
+        result = store.put(LOCAL_SCOPE, "quality_review", id, {**body.model_dump(), "agent": run.get("agent", "opportunity"), "rubric": run.get("harness_version", "opportunity-v1"), "reviewer": "human"})
+        store.event(LOCAL_SCOPE, id, "quality_review", result)
+        return result
+
+    return app
+
+
+app = create_app()

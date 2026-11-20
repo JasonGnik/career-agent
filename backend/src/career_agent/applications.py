@@ -1,0 +1,278 @@
+"""Local application preparation and evidence-labelled manual outcome tracking.
+
+No browser navigation, form filling, model call or external submission happens here.
+Original documents and every preparation revision remain immutable. Tracker events
+are appended atomically with status updates; retries use client idempotency keys.
+"""
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo
+from pydantic import Field, field_validator
+from .models import StrictModel
+from .search_policy import posting_identity
+from .store import now, ident
+
+OutcomeStatus = Literal['submitted', 'interview', 'offer', 'accepted', 'rejected', 'withdrawn']
+MILESTONES = ('submitted', 'interview', 'offer', 'accepted', 'rejected')
+TRANSITIONS = {
+    'needs_input': {'submitted', 'withdrawn'}, 'prepared': {'submitted', 'withdrawn'},
+    'submitted': {'interview', 'offer', 'rejected', 'withdrawn'},
+    'interview': {'interview', 'offer', 'rejected', 'withdrawn'},
+    'offer': {'accepted', 'rejected', 'withdrawn'},
+    'accepted': set(), 'rejected': set(), 'withdrawn': set(),
+}
+
+
+class ApplicationProfile(StrictModel):
+    first_name: str = Field(default='', max_length=100)
+    last_name: str = Field(default='', max_length=100)
+    email: str = Field(default='', max_length=254)
+    phone: str = Field(default='', max_length=80)
+    phone_country: str = Field(default='', max_length=100)
+    phone_country_code: str = Field(default='', max_length=10)
+    location: str = Field(default='', max_length=200)
+    street_address: str = Field(default='', max_length=200)
+    city: str = Field(default='', max_length=100)
+    state: str = Field(default='', max_length=100)
+    postal_code: str = Field(default='', max_length=30)
+    linkedin_url: str = Field(default='', max_length=500)
+    country: str = Field(default='', max_length=100)
+    answers: dict[str, str] = Field(default_factory=dict, max_length=40)
+
+    @field_validator('first_name', 'last_name', 'email', 'phone', 'phone_country', 'phone_country_code', 'location')
+    @classmethod
+    def clean(cls, value):
+        return value.strip()
+
+    @field_validator('email')
+    @classmethod
+    def valid_email(cls, value):
+        if value and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
+            raise ValueError('Enter a valid email address')
+        return value
+
+    @field_validator('answers')
+    @classmethod
+    def bounded_answers(cls, value):
+        if any(not k.strip() or len(k) > 200 or len(v) > 2000 for k, v in value.items()):
+            raise ValueError('Answer labels must be 1–200 characters and answers at most 2000')
+        return value
+
+
+class PrepareApplicationRequest(StrictModel):
+    job_id: str = Field(min_length=1, max_length=200)
+    document_id: str | None = Field(default=None, max_length=200)
+
+
+class RefreshApplicationRequest(StrictModel):
+    expected_version: int = Field(ge=1)
+    document_id: str | None = Field(default=None, max_length=200)
+
+
+class ApplicationEvidence(StrictModel):
+    kind: Literal['user_report'] = 'user_report'
+    text: str = Field(min_length=1, max_length=2000)
+    url: str | None = Field(default=None, max_length=2000)
+
+    @field_validator('text')
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip(): raise ValueError('Evidence must describe what was observed')
+        return value.strip()
+
+    @field_validator('url')
+    @classmethod
+    def valid_url(cls, value):
+        if value is not None and not re.match(r'^https?://[^\s]+$', value):
+            raise ValueError('Evidence URL must be an HTTP or HTTPS link')
+        return value
+
+
+class ApplicationEventRequest(StrictModel):
+    status: OutcomeStatus
+    note: str = Field(default='', max_length=2000)
+    idempotency_key: str = Field(min_length=1, max_length=100)
+    evidence: ApplicationEvidence | None = None
+
+
+def save_application_profile(store, scope, profile):
+    parsed = ApplicationProfile.model_validate(profile).model_dump()
+    store.put(scope, 'application_profile', 'current', parsed)
+    return parsed
+
+
+def get_application_profile(store, scope):
+    row = store.get(scope, 'application_profile', 'current') or {}
+    return ApplicationProfile.model_validate({k: row[k] for k in ApplicationProfile.model_fields if k in row}).model_dump()
+
+
+def _original(store, document):
+    original = document.get('original_file') or {}
+    key = original.get('storage_key', '')
+    # A path, symlink, changed file, or a metadata-only entry is never upload-ready.
+    if not isinstance(key, str) or not key or Path(key).name != key: return None
+    path = store.app_path.parent / 'uploads' / key
+    if path.is_symlink() or not path.is_file(): return None
+    if path.stat().st_size > 5_000_000: return None
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != original.get('sha256'): return None
+    return {k: original[k] for k in ('storage_key', 'sha256', 'size', 'media_type') if k in original}
+
+
+def _resume(store, scope, document_id=None):
+    documents = store.all(scope, 'document')
+    document = store.get(scope, 'document', document_id) if document_id else next(iter(documents), None)
+    if not document:
+        if document_id: raise ValueError('Resume not found in this candidate scope')
+        return None
+    text = document.get('text', '')
+    original = _original(store, document)
+    return {'source_id': document['id'], 'name': document['name'], 'text': text,
+            'text_sha256': hashlib.sha256(text.encode()).hexdigest(),
+            'original_file': original, 'original_available': bool(original)}
+
+
+def _missing(profile, resume):
+    fields = [k for k in ('first_name', 'last_name', 'email') if not profile.get(k)]
+    if not resume: fields.append('resume')
+    elif not resume.get('original_available'): fields.append('original_resume_file')
+    return fields
+
+
+def _write(db, scope, kind, id, payload, stamp):
+    db.execute('INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id) DO UPDATE SET payload=excluded.payload',
+               (scope, kind, id, json.dumps(payload), stamp))
+
+
+def _payload(row):
+    return {'id': row['id'], **json.loads(row['payload']), 'created_at': row['created_at']}
+
+
+def prepare_application(store, scope, job_id, document_id=None):
+    """Idempotently freeze one job/resume/profile; preparing is not applying."""
+    job = store.get(scope, 'job', job_id)
+    if not job or job.get('is_fixture'): raise ValueError('Choose an observed job')
+    store.assert_job_usable(scope, job)
+    if job.get('availability') in ('closed', 'unavailable'): raise ValueError('Job is no longer available')
+    identity = posting_identity(job.get('url', '')) or 'job:' + job_id
+    app_id = 'app:' + hashlib.sha256(identity.encode()).hexdigest()[:24]
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        prior_rows = db.execute("SELECT * FROM records WHERE scope=? AND kind='application'", (scope,)).fetchall()
+        for prior_row in prior_rows:
+            prior = _payload(prior_row)
+            if prior['id'] == app_id or prior.get('job_id') == job_id or (prior.get('url') and posting_identity(prior['url']) == identity):
+                return prior
+        profile, resume = get_application_profile(store, scope), _resume(store, scope, document_id)
+        missing = _missing(profile, resume)
+        stamp = now()
+        status = 'needs_input' if missing else 'prepared'
+        event = {'id': ident(), 'status': status, 'occurred_at': stamp, 'origin': 'preparation',
+                 'note': 'Base resume and profile snapshot prepared; no external action taken.', 'evidence': None}
+        payload = {'job_id': job_id, 'url': job.get('url', ''), 'job': {k: job.get(k) for k in ('id', 'title', 'company', 'url', 'description')},
+                   'status': status, 'base_resume': resume, 'profile': profile, 'missing_fields': missing,
+                   'version': 1, 'updated_at': stamp, 'events': [event],
+                   'capability': 'preparation_and_manual_tracking',
+                   'limitations': ['Employer form has not been inspected or filled.',
+                                   'Employer-specific questions and accepted resume formats still need verification.']}
+        _write(db, scope, 'application_revision', app_id + ':1', {'application_id': app_id, **payload}, stamp)
+        _write(db, scope, 'application', app_id, payload, stamp)
+    return {'id': app_id, **payload, 'created_at': stamp}
+
+
+def refresh_application(store, scope, id, expected_version, document_id=None):
+    """Explicitly create a new preparation revision without rewriting history."""
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute("SELECT * FROM records WHERE scope=? AND kind='application' AND id=?", (scope, id)).fetchone()
+        if not row: raise ValueError('Application not found')
+        current = _payload(row)
+        if current['status'] not in ('prepared', 'needs_input'): raise ValueError('A submitted or closed application cannot be re-prepared')
+        if current['version'] != expected_version: raise ValueError('Preparation changed; reload before refreshing')
+        job = store.get(scope, 'job', current['job_id'])
+        if not job: raise ValueError('Job not found')
+        store.assert_job_usable(scope, job)
+        if job.get('availability') in ('closed', 'unavailable'): raise ValueError('Job is no longer available')
+        original_id = (current.get('base_resume') or {}).get('source_id')
+        profile = get_application_profile(store, scope)
+        resume = _resume(store, scope, document_id or original_id)
+        missing, stamp = _missing(profile, resume), now()
+        status = 'needs_input' if missing else 'prepared'
+        event = {'id': ident(), 'status': status, 'occurred_at': stamp, 'origin': 'preparation',
+                 'note': 'User refreshed preparation from current profile and chosen resume.', 'evidence': None}
+        payload = {k: v for k, v in current.items() if k not in ('id', 'created_at')}
+        payload.update(profile=profile, base_resume=resume, missing_fields=missing, status=status,
+                       version=current['version'] + 1, updated_at=stamp, events=[*current['events'], event])
+        _write(db, scope, 'application_revision', id + ':' + str(payload['version']), {'application_id': id, **payload}, stamp)
+        _write(db, scope, 'application', id, payload, stamp)
+    return {'id': id, **payload, 'created_at': current['created_at']}
+
+
+def record_application_event(store, scope, id, status, note='', idempotency_key='', evidence=None):
+    args = ApplicationEventRequest(status=status, note=note, idempotency_key=idempotency_key, evidence=evidence).model_dump()
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute("SELECT * FROM records WHERE scope=? AND kind='application' AND id=?", (scope, id)).fetchone()
+        if not row: raise ValueError('Application not found')
+        current = _payload(row)
+        for prior in current.get('events', []):
+            if prior.get('idempotency_key') == args['idempotency_key']:
+                if any(prior.get(k) != args[k] for k in ('status', 'note', 'evidence')):
+                    raise ValueError('Idempotency key was already used for a different update')
+                return current
+        if status not in TRANSITIONS.get(current['status'], set()):
+            raise ValueError(f"Cannot change {current['status']} to {status}")
+        if status == 'submitted' and not args['evidence']:
+            raise ValueError('Submission requires your report of a completed external application; preparing is not submitting')
+        stamp = now()
+        event = {'id': ident(), **args, 'occurred_at': stamp, 'origin': 'user_report'}
+        payload = {k: v for k, v in current.items() if k not in ('id', 'created_at')}
+        payload.update(status=status, updated_at=stamp, events=[*current.get('events', []), event])
+        if status == 'submitted': payload['submitted_at'] = stamp
+        _write(db, scope, 'application', id, payload, stamp)
+    return {'id': id, **payload, 'created_at': current['created_at']}
+
+
+def application_view(store, scope, id):
+    return store.get(scope, 'application', id)
+
+
+def list_applications(store, scope):
+    return store.all(scope, 'application')
+
+
+def tracker_summary(store, scope, no_response_days=14):
+    """Cumulative first milestones, plus age-based no response (never rejection)."""
+    if not isinstance(no_response_days, int) or not 1 <= no_response_days <= 365:
+        raise ValueError('No-response window must be 1–365 days')
+    rows = list_applications(store, scope)
+    totals = {k: 0 for k in MILESTONES}
+    current, increments = {}, {}
+    instant = datetime.now(timezone.utc)
+    tz = ZoneInfo(store.preferences(scope).get('timezone', 'America/Chicago'))
+    no_response = 0
+    for row in rows:
+        status = row.get('status', 'needs_input')
+        current[status] = current.get(status, 0) + 1
+        seen = set()
+        for event in row.get('events', []):
+            milestone = event.get('status')
+            if milestone not in totals or milestone in seen: continue
+            seen.add(milestone)
+            stamp = datetime.fromisoformat(event['occurred_at']).astimezone(tz).date().isoformat()
+            increments.setdefault(stamp, {k: 0 for k in MILESTONES})[milestone] += 1
+            totals[milestone] += 1
+        submitted_at = row.get('submitted_at')
+        if status == 'submitted' and submitted_at and datetime.fromisoformat(submitted_at) <= instant - timedelta(days=no_response_days):
+            no_response += 1
+    running, series = {k: 0 for k in MILESTONES}, []
+    for date in sorted(increments):
+        for key in running: running[key] += increments[date][key]
+        series.append({'date': date, **running})
+    return {'totals': totals, 'current': current, 'no_response': no_response,
+            'no_response_days': no_response_days, 'series': series, 'timezone': str(tz),
+            'counting': 'First milestone per application; manually reported outcomes; no response is aged pending, not rejection.'}

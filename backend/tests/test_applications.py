@@ -1,0 +1,153 @@
+import hashlib
+from datetime import datetime, timedelta, timezone
+import pytest
+from career_agent.store import Store
+from career_agent.applications import (save_application_profile, prepare_application,
+    refresh_application, record_application_event, tracker_summary, get_application_profile,
+    application_view)
+
+SCOPE = 'local-candidate'
+PROFILE = {'first_name': 'Test', 'last_name': 'Candidate', 'email': 'test@example.com'}
+
+
+def setup(tmp_path, original=True):
+    store = Store(tmp_path)
+    store.put(SCOPE, 'job', 'job1', {'title': 'Project Coordinator', 'company': 'Example',
+        'url': 'https://www.linkedin.com/jobs/view/123456789/', 'availability': 'page_checked',
+        'description': 'Coordinate project delivery and updates.'})
+    doc = {'name': 'resume.txt', 'text': 'Coordinated customer onboarding projects.'}
+    if original:
+        path = tmp_path / 'uploads' / 'file1.txt'
+        path.parent.mkdir(); path.write_bytes(doc['text'].encode())
+        doc['original_file'] = {'storage_key': 'file1.txt', 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+                                'size': path.stat().st_size, 'media_type': 'text/plain'}
+    store.put(SCOPE, 'document', 'resume1', doc)
+    save_application_profile(store, SCOPE, PROFILE)
+    return store
+
+
+def submitted(store, id, key='submit'):
+    return record_application_event(store, SCOPE, id, 'submitted', idempotency_key=key,
+        evidence={'kind': 'user_report', 'text': 'Employer showed application received.'})
+
+
+def test_prepare_is_not_an_application_and_preserves_base_resume(tmp_path):
+    store = setup(tmp_path)
+    app = prepare_application(store, SCOPE, 'job1')
+    assert app['status'] == 'prepared' and not app['missing_fields']
+    assert app['base_resume']['original_available']
+    assert app['capability'] == 'preparation_and_manual_tracking'
+    assert tracker_summary(store, SCOPE)['totals']['submitted'] == 0
+    store.put(SCOPE, 'document', 'resume2', {'name': 'different.txt', 'text': 'A different later resume.'})
+    save_application_profile(store, SCOPE, {**PROFILE, 'first_name': 'New'})
+    again = prepare_application(store, SCOPE, 'job1', 'resume2')
+    assert again['id'] == app['id'] and again['profile']['first_name'] == 'Test'
+    assert again['base_resume']['source_id'] == 'resume1'
+
+
+def test_same_linkedin_posting_with_tracking_url_cannot_duplicate(tmp_path):
+    store = setup(tmp_path)
+    first = prepare_application(store, SCOPE, 'job1')
+    store.put(SCOPE, 'job', 'alias', {'title': 'Other scraped title', 'url': 'https://www.linkedin.com/jobs/view/role-name-123456789/?trackingId=abc'})
+    second = prepare_application(store, SCOPE, 'alias')
+    assert first['id'] == second['id']
+    assert len(store.all(SCOPE, 'application')) == 1
+
+
+def test_missing_original_and_profile_can_be_refreshed_without_overwriting_history(tmp_path):
+    store = setup(tmp_path, original=False)
+    save_application_profile(store, SCOPE, {})
+    first = prepare_application(store, SCOPE, 'job1')
+    assert first['status'] == 'needs_input'
+    assert set(first['missing_fields']) == {'first_name', 'last_name', 'email', 'original_resume_file'}
+    save_application_profile(store, SCOPE, PROFILE)
+    doc = store.get(SCOPE, 'document', 'resume1')
+    path = tmp_path / 'uploads' / 'new.pdf'; path.parent.mkdir(); path.write_bytes(b'%PDF example original')
+    doc['original_file'] = {'storage_key': 'new.pdf', 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'size': path.stat().st_size, 'media_type': 'application/pdf'}
+    store.put(SCOPE, 'document', 'resume1', doc)
+    second = refresh_application(store, SCOPE, first['id'], expected_version=1)
+    assert second['status'] == 'prepared' and second['version'] == 2
+    assert not store.get(SCOPE, 'application_revision', first['id'] + ':1')['base_resume']['original_available']
+    assert len(second['events']) == 2
+    with pytest.raises(ValueError, match='changed'):
+        refresh_application(store, SCOPE, first['id'], expected_version=1)
+
+
+@pytest.mark.parametrize('kind', ['tampered', 'traversal', 'symlink'])
+def test_original_file_must_be_local_unchanged_and_not_symlink(tmp_path, kind):
+    store = setup(tmp_path)
+    doc = store.get(SCOPE, 'document', 'resume1')
+    if kind == 'tampered': (tmp_path / 'uploads/file1.txt').write_text('Changed')
+    elif kind == 'traversal': doc['original_file']['storage_key'] = '../file1.txt'
+    else:
+        (tmp_path / 'uploads/link.txt').symlink_to(tmp_path / 'uploads/file1.txt')
+        doc['original_file']['storage_key'] = 'link.txt'
+    store.put(SCOPE, 'document', 'resume1', doc)
+    app = prepare_application(store, SCOPE, 'job1')
+    assert not app['base_resume']['original_available']
+    assert 'original_resume_file' in app['missing_fields']
+
+
+def test_submitted_requires_user_evidence_and_is_idempotent(tmp_path):
+    store = setup(tmp_path); app = prepare_application(store, SCOPE, 'job1')
+    with pytest.raises(ValueError, match='report'):
+        record_application_event(store, SCOPE, app['id'], 'submitted', idempotency_key='bad')
+    first = submitted(store, app['id']); second = submitted(store, app['id'])
+    assert first == second
+    assert len(second['events']) == 2 and second['events'][-1]['origin'] == 'user_report'
+    with pytest.raises(ValueError, match='different update'):
+        record_application_event(store, SCOPE, app['id'], 'interview', idempotency_key='submit')
+    with pytest.raises(ValueError, match='cannot be re-prepared'):
+        refresh_application(store, SCOPE, app['id'], expected_version=1)
+
+
+def test_invalid_transition_never_changes_state(tmp_path):
+    store = setup(tmp_path); app = prepare_application(store, SCOPE, 'job1')
+    with pytest.raises(ValueError, match='Cannot change'):
+        record_application_event(store, SCOPE, app['id'], 'accepted', idempotency_key='offer')
+    assert application_view(store, SCOPE, app['id'])['status'] == 'prepared'
+    submitted(store, app['id'])
+    record_application_event(store, SCOPE, app['id'], 'rejected', idempotency_key='no')
+    with pytest.raises(ValueError, match='Cannot change'):
+        record_application_event(store, SCOPE, app['id'], 'offer', idempotency_key='late')
+
+
+def test_tracker_counts_first_interview_and_no_response_separately(tmp_path):
+    store = setup(tmp_path); first = prepare_application(store, SCOPE, 'job1')
+    submitted(store, first['id'])
+    record_application_event(store, SCOPE, first['id'], 'interview', idempotency_key='round1')
+    record_application_event(store, SCOPE, first['id'], 'interview', idempotency_key='round2')
+    record_application_event(store, SCOPE, first['id'], 'offer', idempotency_key='offer')
+    record_application_event(store, SCOPE, first['id'], 'accepted', idempotency_key='yes')
+    store.put(SCOPE, 'job', 'job2', {'title': 'Coordinator', 'url': 'https://example.com/job/2'})
+    second = prepare_application(store, SCOPE, 'job2'); second = submitted(store, second['id'])
+    second['submitted_at'] = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+    second['events'][-1]['occurred_at'] = second['submitted_at']
+    store.put(SCOPE, 'application', second['id'], {k: v for k, v in second.items() if k not in ('id','created_at')})
+    summary = tracker_summary(store, SCOPE)
+    assert summary['totals'] == {'submitted': 2, 'interview': 1, 'offer': 1, 'accepted': 1, 'rejected': 0}
+    assert summary['no_response'] == 1
+    assert summary['series'][-1]['submitted'] == 2 and summary['series'][-1]['interview'] == 1
+    assert summary['current']['accepted'] == 1
+
+
+def test_candidate_scope_and_job_quality_are_enforced(tmp_path):
+    store = setup(tmp_path)
+    with pytest.raises(ValueError, match='observed job'): prepare_application(store, 'other', 'job1')
+    with pytest.raises(ValueError, match='Resume not found'): prepare_application(store, SCOPE, 'job1', 'missing')
+    store.put(SCOPE, 'job', 'job1', {'url': 'https://example.com/jobs/1', 'review_status': 'blocked'})
+    with pytest.raises(ValueError, match='blocked'): prepare_application(store, SCOPE, 'job1')
+    assert not store.all(SCOPE, 'application')
+    assert get_application_profile(store, 'other')['email'] == ''
+
+
+def test_closed_posting_cannot_be_prepared(tmp_path):
+    store = setup(tmp_path)
+    store.put(SCOPE, 'job', 'job1', {'url': 'https://example.com/jobs/1', 'availability': 'closed'})
+    with pytest.raises(ValueError, match='no longer'): prepare_application(store, SCOPE, 'job1')
+
+
+def test_profile_validation_does_not_infer_sensitive_answers(tmp_path):
+    store = setup(tmp_path)
+    with pytest.raises(ValueError): save_application_profile(store, SCOPE, {**PROFILE, 'email': 'not-an-email'})
+    assert get_application_profile(store, SCOPE)['answers'] == {}
