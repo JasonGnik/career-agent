@@ -6,7 +6,8 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[3]
-KEYS = ('CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'TAVILY_API_KEY', 'CAREER_SEARCH_PROVIDER', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
+KEYS = ('CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL',
+        'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'TAVILY_API_KEY', 'CAREER_SEARCH_PROVIDER', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
         'CAREER_TOTAL_CAP_USD', 'CAREER_RUN_CAP_USD', 'CAREER_INPUT_USD_PER_MTOK',
         'CAREER_OUTPUT_USD_PER_MTOK')
 
@@ -19,7 +20,10 @@ def settings():
     file_values = dotenv_values(ROOT / '.env', interpolate=False)
     values.update({key: value for key, value in file_values.items()
                    if key in KEYS and value is not None and value.strip()})
-    return {key: os.getenv(key, str(values.get(key, ''))) for key in KEYS}
+    resolved = {key: os.getenv(key, str(values.get(key, ''))) for key in KEYS}
+    for key in ('CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL'):
+        resolved[key] = resolved[key] or resolved['CAREER_OPPORTUNITY_MODEL']
+    return resolved
 
 
 def readiness(values=None, *, require_search=True):

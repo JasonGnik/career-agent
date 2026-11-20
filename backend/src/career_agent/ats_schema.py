@@ -109,6 +109,7 @@ class ApplicationForm(BaseModel):
     job_id: str
     title: str
     country: str = ''
+    locations: list[str] = Field(default_factory=list)
     apply_url: str
     source_url: str
     fields: list[FormField]

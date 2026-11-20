@@ -27,6 +27,11 @@ TRANSITIONS = {
 }
 
 
+class AnnualSalary(StrictModel):
+    amount: int = Field(ge=0)
+    currency: str = Field(pattern=r'^[A-Z]{3}$')
+
+
 class ApplicationProfile(StrictModel):
     first_name: str = Field(default='', max_length=100)
     last_name: str = Field(default='', max_length=100)
@@ -45,11 +50,19 @@ class ApplicationProfile(StrictModel):
     portfolio_url: str = Field(default='', max_length=500)
     website: str = Field(default='', max_length=500)
     current_company: str = Field(default='', max_length=200)
+    recent_company: str = Field(default='', max_length=200)
+    current_title: str = Field(default='', max_length=200)
     start_date: str = Field(default='', pattern=r'^$|^\d{4}-\d{2}-\d{2}$')
+    notice_period: str = Field(default='', max_length=200)
+    # A search floor does not authorize quoting that figure to an employer.
+    salary_expectation: AnnualSalary | None = None
     willing_to_relocate: bool | None = None
+    has_restrictive_agreement: bool | None = None
     # These facts apply only to the specified work country.
+    work_countries: list[str] | None = Field(default=None, max_length=50)
     work_authorization: dict[str, bool] = Field(default_factory=dict, max_length=50)
     visa_sponsorship: dict[str, bool] = Field(default_factory=dict, max_length=50)
+    eeo: dict[str, str] = Field(default_factory=dict, max_length=25)
     answers: dict[str, str] = Field(default_factory=dict, max_length=40)
 
     @field_validator('first_name', 'last_name', 'email', 'phone', 'phone_country', 'phone_country_code', 'location')
@@ -110,13 +123,14 @@ class ApplicationEventRequest(StrictModel):
 
 def save_application_profile(store, scope, profile):
     parsed = ApplicationProfile.model_validate(profile).model_dump()
-    store.put(scope, 'application_profile', 'current', parsed)
-    return parsed
+    from .profile_facts import save_compatibility_profile
+    return save_compatibility_profile(store, scope, parsed)
 
 
 def get_application_profile(store, scope):
-    row = store.get(scope, 'application_profile', 'current') or {}
-    return ApplicationProfile.model_validate({k: row[k] for k in ApplicationProfile.model_fields if k in row}).model_dump()
+    from .profile_facts import profile_facts
+    from .profile_projection import project_application
+    return project_application(profile_facts(store, scope))
 
 
 def _original(store, document):

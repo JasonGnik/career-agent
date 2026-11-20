@@ -34,6 +34,13 @@ class Store:
               scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
               payload TEXT NOT NULL, created_at TEXT NOT NULL,
               PRIMARY KEY(scope,kind,id));
+            CREATE TABLE IF NOT EXISTS profile_facts (
+              id TEXT PRIMARY KEY, scope TEXT NOT NULL, category TEXT NOT NULL, key TEXT NOT NULL,
+              value TEXT NOT NULL, source_kind TEXT NOT NULL, source_ref TEXT NOT NULL,
+              quote TEXT NOT NULL, confidence REAL NOT NULL CHECK(confidence BETWEEN 0 AND 1),
+              status TEXT NOT NULL CHECK(status IN ('active','superseded','conflict','declined')),
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS profile_fact_path ON profile_facts(scope, key, status);
             CREATE TABLE IF NOT EXISTS runs (
               id TEXT PRIMARY KEY, scope TEXT NOT NULL, status TEXT NOT NULL,
               payload TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -49,6 +56,8 @@ class Store:
               baseline_rowid INTEGER NOT NULL, baseline_usd REAL NOT NULL,
               created_at TEXT NOT NULL, paused_reason TEXT);
             ''')
+            from .profile_facts import migrate_application_profiles
+            migrate_application_profiles(db)
         with self.db(episodes=True) as db:
             db.executescript('''
             CREATE TABLE IF NOT EXISTS episodes (
@@ -72,6 +81,10 @@ class Store:
             conn.close()
 
     def put(self, scope, kind, id, payload):
+        if kind == 'application_profile' and id == 'current':
+            from .profile_facts import save_compatibility_profile
+            save_compatibility_profile(self, scope, payload, supplied_only=True)
+            return {'id': id, **payload}
         with self.db() as db:
             db.execute("INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id) DO UPDATE SET payload=excluded.payload",
                        (scope, kind, id, json.dumps(payload), now()))

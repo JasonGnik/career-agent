@@ -58,6 +58,7 @@ export type WritingReport = {
 };
 
 export type ApplicationReview = {
+  criteria_match?: CriteriaMatch;
   application_id: string;
   job_id: string;
   job: { title: string; company: string };
@@ -70,4 +71,19 @@ export type ApplicationReview = {
   attachments: string[];
   cover_letter_text?: string | null;
   approval_pending: boolean;
+};
+
+export type ProfileValue = string | number | boolean | null | ProfileValue[] | { [key: string]: ProfileValue };
+export type ProfileFact = {
+  id: string; category: string; key: string; value: ProfileValue;
+  source_kind: 'resume' | 'linkedin' | 'interview' | 'user_edit';
+  source_ref: string; quote: string; confidence: number;
+  status: 'active' | 'superseded' | 'conflict' | 'declined';
+  created_at: string; updated_at: string;
+};
+export type CandidateProfile = { facts: ProfileFact[]; conflicts: Record<string, string[]> };
+export type InterviewQuestion = { id: string; category: string; prompt: string; needs_clarification: boolean };
+export type CriteriaMatch = {
+  met: number; total: number;
+  items: { criterion: string; status: 'met' | 'miss' | 'unknown'; detail: string; job_evidence: string | null }[];
 };

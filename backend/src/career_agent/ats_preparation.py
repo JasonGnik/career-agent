@@ -8,10 +8,16 @@ from .application_judgment import assess_questions
 from .application_submission import review_submit_target, same_job
 from .application_tools import application_job_context, inspect_application
 from .applications import _original
-from .ats_drafting import draft_form
+from .ats_consent import human_only
+from .ats_drafting import draft_evidence, draft_form
 from .ats_filler import SUBMIT_GUARD, fill_fields, prepare_route, readback
 from .ats_forms import read_form
+from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, Posting
+from .profile_facts import profile_facts
+from .profile_projection import CONTACT_FIELDS
+
+CONTACT_SOURCES = {'profile.' + key for key in CONTACT_FIELDS | {'full_name'}}
 
 
 def inspect_ats_review(page: Page, packet: dict, job: dict, profile: dict, steps: list[dict], observation: dict):
@@ -87,7 +93,10 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
         judgments.update({j['question']: j for j in rows})
         return rows
 
-    draft = draft_form(form, profile, {k: f['filename'] for k,f in files.items()}, job=job,
+    evidence = draft_evidence(profile_facts(store, scope), profile,
+                              resume_id=doc['id'] if 'resume' not in writer_files else None)
+    posting_job = {**job, 'country': posting_country(form)}
+    draft = draft_form(form, profile, {k: f['filename'] for k,f in files.items()}, job=posting_job, fact_evidence=evidence,
                        job_answers=(store.get(scope, 'job_answers', job['id']) or {}).get('answers', {}),
                        assess=assess if provider else None)
     store.event(scope, rid, 'ats_form_read', form.model_dump())
@@ -130,7 +139,7 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
                 role = answer.value
                 hashes[f.id] = files[role]['sha256']
                 steps.append({'action': 'upload_' + role, 'label': files[role]['filename']})
-            elif answer.source.startswith('profile.') and not f.survey:
+            elif answer.source in CONTACT_SOURCES and not f.survey:
                 contact_ids.append(f.id)
         if contact_ids:
             steps.append({'action': 'contact_step_observed', 'label': 'Observed candidate contact fields'})
@@ -139,6 +148,12 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
         if missing or result['failures']:
             unanswered = [f for f in form.fields if any(f.id in group for group in result['missing_required'])
                           and draft.answers[f.id].value is None]
+            # Saving another answer in the interview cannot resolve a personal
+            # acknowledgement. Direct the user to the employer's form for those fields.
+            personal = [f for f in unanswered if human_only(f)]
+            if personal:
+                report['reason'] = 'Complete the personal acknowledgements or consent choices on the employer form.'
+                unanswered = [f for f in unanswered if f not in personal]
             if unanswered:
                 report['blocker_code'] = 'missing_candidate_fact'
                 report['answer_assessments'] = [

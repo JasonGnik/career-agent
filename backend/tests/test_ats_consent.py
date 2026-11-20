@@ -1,0 +1,83 @@
+"""Only the candidate can personally sign, consent or attest on the current form."""
+import pytest
+
+from career_agent.ats_consent import human_only, restrictive_agreement_answer
+from career_agent.ats_drafting import draft_form
+from career_agent.ats_schema import ApplicationForm, FormField, Option
+from career_agent.career_interview import answer_question, next_questions
+from career_agent.profile_projection import project_application
+from test_ats_forms import CASES, load_form
+
+
+@pytest.mark.parametrize('answer,value,asks_again', [
+    ('No', False, False), ('Yes', True, False), ('Not sure', None, True), ('skip', None, False),
+])
+def test_restrictive_agreement_requires_a_direct_interview_answer(answer, value, asks_again):
+    key = 'application.has_restrictive_agreement'
+    fact = answer_question([], key, answer)
+    assert fact['key'] == fact['source_ref'] == key
+    assert fact['source_kind'] == 'interview' and fact['quote'] == answer
+    assert fact['value'] is value and project_application([fact])['has_restrictive_agreement'] is value
+    assert (key in {q['id'] for q in next_questions([fact])}) == asks_again
+
+
+def test_factual_obligation_and_role_specific_impact_have_different_scopes():
+    _, _, form = load_form(next(path for path in CASES if path.stem.startswith('airbnb-')))
+    field = next(f for f in form.fields if 'non-compete' in f.label)
+    assert not human_only(field)
+    assert restrictive_agreement_answer(field.label, False, 'Airbnb') == 'No'
+    assert restrictive_agreement_answer(field.label, False, 'Other employer') is None
+    assert restrictive_agreement_answer(field.label, True, 'Airbnb') is None
+    assert restrictive_agreement_answer(field.label, None, 'Airbnb') is None
+    for answer in (True, False, None):
+        assert restrictive_agreement_answer(
+            'Are you currently subject to any non-compete or non-solicitation agreement?', answer, ''
+        ) == {True: 'Yes', False: 'No', None: None}[answer]
+    assert restrictive_agreement_answer('Are you bound by a non-compete agreement?', True, '') is None
+    assert restrictive_agreement_answer('Will you sign a non-compete agreement?', False, '') is None
+
+
+@pytest.mark.parametrize('changes', [
+    {'label': 'Candidate AI Usage Attestation:'},
+    {'label': 'I certify that the information I have supplied is accurate.'},
+    {'label': 'Do you opt-in to receive recruiting text messages?'},
+    {'label': 'Do you agree to the privacy policy?'},
+    {'label': 'Do you accept our privacy policy?'},
+    {'label': 'Is all the information true and correct?'},
+    {'label': 'Would you like to receive future job alerts?'},
+    {'name': 'textingConsent'},
+    {'description': '<strong>I hereby</strong> authorize a background check.'},
+    {'section': 'Applicant Arbitration Agreement'},
+    {'options': [Option(label='I acknowledge receipt of this notice.', value='1')]},
+    {'survey': True, 'description': 'By submitting your response, you agree to our Terms of Use.'},
+])
+def test_personal_decisions_ignore_even_an_explicit_saved_answer(changes):
+    props = dict(id='question', name='question', label='Please select a response',
+                 type='single_select', required=True, raw_type='select',
+                 options=[Option(label='Yes', value='1')])
+    field = FormField(**{**props, **changes})
+    form = ApplicationForm(ats='greenhouse', board='test', job_id='1', title='Test',
+                           apply_url='', source_url='', fields=[field])
+    choice = field.options[0].label
+    result = draft_form(form, {'answers': {field.label: choice, field.id: choice}}, {},
+                        job_answers={field.id: choice}).answers[field.id]
+    assert result.value is None and result.needs_review and result.reason
+
+
+def test_personal_decisions_in_the_nine_captures_stay_blank_with_saved_choices():
+    # Compare against the actual controls including Airbnb's notice in the options
+    # of a generic "review the points below" prompt.
+    ids = {'a90e16d2-baaf-4c31-b3e5-70b53f261040', '7fe82de7-a1d7-4d8a-95a5-e5cc9adc84ea',
+           'question_70581081[]', 'question_70581087', 'question_68776718', 'question_68935515',
+           'consent[marketing]'}
+    seen = set()
+    for path in CASES:
+        _, _, form = load_form(path)
+        controls = [f for f in form.fields if f.id in ids]
+        saved = {f.id: f.options[0].label if f.options and f.type != 'boolean' else 'Yes' for f in controls}
+        draft = draft_form(form, {'answers': saved}, {}, job_answers=saved)
+        for field in controls:
+            seen.add(field.id)
+            answer = draft.answers[field.id]
+            assert human_only(field) and answer.value is None and answer.needs_review
+    assert seen == ids

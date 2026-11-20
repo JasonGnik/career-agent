@@ -114,6 +114,13 @@ export function ApplicationsWorkspace({ mode = 'dashboard', data, busy, onPrepar
         <details key={review.draft_version} className="application-detail">
           <summary>{review.job.title} · {review.job.company}</summary>
           <a className="source-link" href={review.page_url} target="_blank" rel="noreferrer">Employer application <ArrowUpRight size={14} /></a>
+          {review.criteria_match && review.criteria_match.total > 0 && <details>
+            <summary>Matches your criteria · {review.criteria_match.met} of {review.criteria_match.total}</summary>
+            <dl>{review.criteria_match.items.map(item => <div key={item.criterion}>
+              <dt>{item.criterion.replaceAll('_', ' ')} · {item.status}</dt><dd>{item.detail}
+                {item.job_evidence && <blockquote>{item.job_evidence}</blockquote>}</dd>
+            </div>)}</dl>
+          </details>}
           <h3>Observed form answers</h3>
           <dl>{review.fields.filter(f => f.type !== 'radio' || f.checked).map(f => <div key={f.index}>
             <dt>{f.label}</dt><dd>{f.type === 'radio' ? f.option_label : f.type === 'checkbox' ? (f.checked ? 'Yes' : 'No') : f.value || 'Left blank'}{f.needs_review && <small> · {f.review_reason}</small>}</dd>

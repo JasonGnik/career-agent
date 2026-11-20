@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 
+from .ats_locations import posting_locations
 from .ats_lever import lever_field, parse_lever_html
 from .ats_schema import ApplicationForm, FieldType, FormField, Option, Posting, parse_posting
 
@@ -76,6 +77,7 @@ def normalize_form(posting: Posting, payload: dict, lever_form: str | list[dict]
         fields = parse_lever_html(lever_form) if isinstance(lever_form, str) else [lever_field(r) for r in lever_form]
     return ApplicationForm(ats=posting.ats, board=posting.board, job_id=posting.job_id, title=title,
         country=(payload.get('country') or '') if posting.ats == 'lever' else '',
+        locations=posting_locations(posting.ats, payload),
         source_url=posting.source_url, apply_url=posting.apply_url, fields=fields)
 
 
