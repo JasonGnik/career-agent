@@ -175,13 +175,19 @@ def document_text(doc):
     return '\n'.join(resume),'\n\n'.join(p.text for p in doc.cover_letter)
 
 
-def render_documents(root, run_id, job, doc, review, snapshot, *, version_id=None, tailored_resume_text=None):
+def register_writing_fonts():
+    """Use the same bundled, embeddable fonts on every writing path."""
     import reportlab
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
-    fonts=Path(reportlab.__file__).parent/"fonts"
-    pdfmetrics.registerFont(TTFont("CareerSans",str(fonts/"Vera.ttf")))
-    pdfmetrics.registerFont(TTFont("CareerSansBold",str(fonts/"VeraBd.ttf")))
+    fonts = Path(reportlab.__file__).parent / "fonts"
+    for name, filename in (("CareerSans", "Vera.ttf"), ("CareerSansBold", "VeraBd.ttf")):
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, str(fonts / filename)))
+
+
+def render_documents(root, run_id, job, doc, review, snapshot, *, version_id=None, tailored_resume_text=None):
+    register_writing_fonts()
     from reportlab.lib import colors
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.enums import TA_LEFT

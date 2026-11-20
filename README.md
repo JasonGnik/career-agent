@@ -40,6 +40,10 @@ and an independent queue worker, bound locally. Ctrl-C stops the owned processes
   export. Review quoted facts, resolve conflicts and answer missing interview questions
   locally. The resulting profile supplies ATS answers and review-card criteria.
   [Implementation details and offline scores](docs/pr3-notes.md)
+- **Per-job review packets** combine a grounded resume diff, a short cover letter,
+  ATS answers and criteria, with one suggested section to review first. The local
+  API exports PDF and DOCX and can pin a reviewed packet to form preparation.
+  [Packet API, grounding example and offline scores](docs/pr4-notes.md)
 - **Materials:** upload a text-based PDF or UTF-8 TXT (5 MB / 15 PDF pages maximum),
   edit reusable resume variants and a cover-letter base, and save immutable versions.
 - **Preparation:** discover a batch and prepare per-job drafts. Company and recruiter

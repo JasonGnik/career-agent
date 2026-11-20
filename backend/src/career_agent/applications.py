@@ -88,6 +88,7 @@ class ApplicationProfile(StrictModel):
 class PrepareApplicationRequest(StrictModel):
     job_id: str = Field(min_length=1, max_length=200)
     document_id: str | None = Field(default=None, max_length=200)
+    packet_version: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
 
 
 class RefreshApplicationRequest(StrictModel):
@@ -175,7 +176,7 @@ def _payload(row):
     return {'id': row['id'], **json.loads(row['payload']), 'created_at': row['created_at']}
 
 
-def prepare_application(store, scope, job_id, document_id=None):
+def prepare_application(store, scope, job_id, document_id=None, *, packet_version=None):
     """Idempotently freeze one job/resume/profile; preparing is not applying."""
     job = store.get(scope, 'job', job_id)
     if not job or job.get('is_fixture'): raise ValueError('Choose an observed job')
@@ -185,10 +186,18 @@ def prepare_application(store, scope, job_id, document_id=None):
     app_id = 'app:' + hashlib.sha256(identity.encode()).hexdigest()[:24]
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
+        if packet_version:
+            from .packet_materials import read_packet, select_packet
+            packet = read_packet(store, scope, job_id, packet_version)
+            document_id = document_id or packet['source_resume_id']
+            if document_id != packet['source_resume_id']:
+                raise ValueError('Selected packet belongs to another resume')
         prior_rows = db.execute("SELECT * FROM records WHERE scope=? AND kind='application'", (scope,)).fetchall()
         for prior_row in prior_rows:
             prior = _payload(prior_row)
             if prior['id'] == app_id or prior.get('job_id') == job_id or (prior.get('url') and posting_identity(prior['url']) == identity):
+                if packet_version:
+                    select_packet(db, store, scope, prior, packet)
                 return prior
         profile, resume = get_application_profile(store, scope), _resume(store, scope, document_id)
         missing = _missing(profile, resume)
@@ -204,6 +213,8 @@ def prepare_application(store, scope, job_id, document_id=None):
                                    'Employer-specific questions and accepted resume formats still need verification.']}
         _write(db, scope, 'application_revision', app_id + ':1', {'application_id': app_id, **payload}, stamp)
         _write(db, scope, 'application', app_id, payload, stamp)
+        if packet_version:
+            select_packet(db, store, scope, {'id': app_id, **payload}, packet)
     return {'id': app_id, **payload, 'created_at': stamp}
 
 

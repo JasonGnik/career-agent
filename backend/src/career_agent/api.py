@@ -19,6 +19,8 @@ from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_do
 from .career_interview import next_questions
 from .criteria import criteria_from_facts, match_criteria
 from .learning import save_feedback, replay_saved_jobs
+from .packet_materials import packet_inputs, read_packet, verified_file
+from .review_packets import BuildPacketRequest, build_packet
 from .application_approvals import ApproveApplicationRequest, approve_application, review_queue
 from .applying import submit_approved_application
 from .application_browser import inspect_application_form, fill_application_form
@@ -106,7 +108,10 @@ def create_app(data_dir=None):
         runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") == "anthropic" and r.get("source") != "fixtures"]
         for run in runs:
             run["cost"] = store.run_cost(LOCAL_SCOPE, run["id"])
-            run["stale"] = writing_inputs_changed(store, LOCAL_SCOPE, run) if run.get('result_type') == 'writing' else (run.get("job") != store.get(LOCAL_SCOPE, "job", run.get("job", {}).get("id", ""))) if run.get("result_type") == "research" else run["snapshot"] != (store.discovery_snapshot(LOCAL_SCOPE) if run.get("result_type") == "discovery" else snapshot)
+            if run.get('result_type') == 'review_packet':
+                run['stale'] = run['snapshot']['input_hash'] != packet_inputs(store, LOCAL_SCOPE, run['job']['id'])
+            else:
+                run["stale"] = writing_inputs_changed(store, LOCAL_SCOPE, run) if run.get('result_type') == 'writing' else (run.get("job") != store.get(LOCAL_SCOPE, "job", run.get("job", {}).get("id", ""))) if run.get("result_type") == "research" else run["snapshot"] != (store.discovery_snapshot(LOCAL_SCOPE) if run.get("result_type") == "discovery" else snapshot)
             if not developer:
                 run.pop("snapshot", None)
         result = {"preferences": snapshot["preferences"],
@@ -124,7 +129,7 @@ def create_app(data_dir=None):
                       learning_reviews=store.all(LOCAL_SCOPE, "learning_review")[:100],
                       fit_replays=store.all(LOCAL_SCOPE, "fit_replay")[:10],
                       materials=[material_view(m) for m in list_materials(store, LOCAL_SCOPE)],
-                      writing_runs=[r for r in runs if r.get('agent') == 'writing'],
+                      writing_runs=[r for r in runs if r.get('agent') == 'writing' and r.get('result_type') != 'review_packet'],
                       campaigns=[campaign_view(store, LOCAL_SCOPE, c) for c in store.all(LOCAL_SCOPE, 'campaign')])
         if result['application_reviews']:
             criteria = criteria_from_facts(profile_facts(store, LOCAL_SCOPE))
@@ -301,6 +306,38 @@ def create_app(data_dir=None):
             return prepare_application(store, LOCAL_SCOPE, **body.model_dump())
         except ValueError as exc:
             raise HTTPException(409, str(exc))
+
+    @app.post('/jobs/{job_id:path}/review-packet')
+    def build_review_packet(job_id: str, body: BuildPacketRequest):
+        if len(job_id) > 200:
+            raise HTTPException(422, 'Job ID exceeds 200 characters')
+        try:
+            return build_packet(store, LOCAL_SCOPE, job_id, body)
+        except KeyError as exc:
+            if not store.get(LOCAL_SCOPE, 'job', job_id):
+                raise HTTPException(404, 'Job not found') from exc
+            raise
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get('/jobs/{job_id:path}/review-packet')
+    def get_review_packet(job_id: str):
+        try:
+            packet = read_packet(store, LOCAL_SCOPE, job_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if packet is None:
+            raise HTTPException(404, 'Review packet not found')
+        return packet
+
+    @app.get('/jobs/{job_id:path}/review-packet/{version}/{filename}')
+    def download_packet_file(job_id: str, version: str, filename: Literal['resume.pdf', 'resume.docx', 'cover-letter.pdf']):
+        try:
+            packet = read_packet(store, LOCAL_SCOPE, job_id, version)
+            item = verified_file(store, LOCAL_SCOPE, packet, filename)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return FileResponse(item['path'], filename=filename)
 
     @app.post('/applications/{id}/refresh')
     def refresh_base_application(id: str, body: RefreshApplicationRequest):

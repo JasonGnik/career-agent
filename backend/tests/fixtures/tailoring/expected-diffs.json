@@ -1,0 +1,38 @@
+{
+  "morgan/ops": [
+    ["unchanged", "Morgan Example"],
+    ["unchanged", "morgan@example.test | (312) 555-0103"],
+    ["unchanged", "Data Analyst"],
+    ["unchanged", "I investigate gaps in weekly inventory reports."],
+    ["unchanged", "Data Analyst at Example Loom Works"],
+    ["unchanged", "January 2021 – Present"],
+    ["reordered", "Reduced report latency by 40% using SQL."],
+    ["reordered", "Documented inventory exceptions for shift handoffs."],
+    ["unchanged", "Compared weekly totals across 12 sample stores."],
+    ["unchanged", "Excel"],
+    ["unchanged", "SQL"],
+    ["added", "Tableau"],
+    ["reordered", "Python"],
+    ["reordered", "Example Loom College"],
+    ["reordered", "BS in Statistics"],
+    ["reordered", "2016 - 2020"]
+  ],
+  "riley/backend": [
+    ["unchanged", "Riley Example"],
+    ["unchanged", "riley@example.test | (415) 555-0104"],
+    ["unchanged", "Backend Engineer"],
+    ["unchanged", "I maintain data services for simulated canal traffic."],
+    ["unchanged", "Backend Engineer at Fictional Canal Works"],
+    ["unchanged", "June 2022 – Present"],
+    ["reordered", "Built a Python API for traffic measurements."],
+    ["reordered", "Tuned PostgreSQL queries for the daily status report."],
+    ["reordered", "Wrote operator guides for test deployments."],
+    ["reordered", "PostgreSQL"],
+    ["reordered", "Python"],
+    ["added", "Docker"],
+    ["reordered", "Git"],
+    ["reordered", "Canal Example University"],
+    ["reordered", "BS in Computer Science"],
+    ["reordered", "2017 - 2021"]
+  ]
+}

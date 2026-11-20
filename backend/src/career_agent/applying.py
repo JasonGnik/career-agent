@@ -16,6 +16,7 @@ from .application_approvals import save_review, current_draft, approval_for, cla
 from .discovery import public_url
 from .application_judgment import assess_questions, normalize, confirmed_equivalent, answers_for_job
 from .application_materials import cover_letter_artifact, writing_attachments
+from .packet_materials import read_packet, selected_version
 from .ats_schema import parse_posting
 from .ats_forms import read_form
 from .ats_preparation import inspect_ats_review, prepare_ats_page
@@ -502,7 +503,12 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
         posting = parse_posting(application_url)
     start_url = posting.apply_url if posting else application_url or url
     docs = materials_snapshot.get('documents', []) if materials_snapshot is not None else store.all(scope, 'document')
-    if posting and writing_run_id:
+    packet_version = selected_version(store, scope, job_id) if posting else None
+    if packet_version:
+        packet = read_packet(store, scope, job_id, packet_version)
+        docs = [d for d in docs if d['id'] == packet['source_resume_id']]
+        writing_run_id = None
+    elif posting and writing_run_id:
         writing = store.get_run(scope, writing_run_id) or {}
         report = writing.get('writing_report', {})
         source = (report.get('artifacts') or {}).get('source_resume') or (report.get('resume_base') or {}).get('source_id')
@@ -599,7 +605,8 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                             writer_files = {'cover_letter': cover}
                     if posting:
                         report = prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, posting,
-                            page, connection['pid'], steps, writer_files, writing_run_id, judgment_provider, reader=read_form)
+                            page, connection['pid'], steps, writer_files, writing_run_id, judgment_provider,
+                            reader=read_form, packet_version=packet_version)
                         break
                     destination(page.url)
                     page.evaluate("() => { document.addEventListener('submit',e=>{if(!window.__careerSubmitOnce){e.preventDefault();e.stopImmediatePropagation();}},true); }")

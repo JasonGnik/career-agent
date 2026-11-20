@@ -1,0 +1,17 @@
+Riley Example
+Backend Engineer
+riley@example.test | (415) 555-0104
+Summary
+I maintain data services for simulated canal traffic.
+Experience
+Backend Engineer at Fictional Canal Works
+June 2022 - Present
+- Wrote operator guides for test deployments.
+- Built a Python API for traffic measurements.
+- Tuned PostgreSQL queries for the daily status report.
+Education
+Canal Example University
+BS in Computer Science
+2017 - 2021
+Skills
+Git, PostgreSQL, Python

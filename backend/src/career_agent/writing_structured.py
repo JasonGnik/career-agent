@@ -14,6 +14,22 @@ from .writing_documents import (
 
 ROOT=Path(__file__).resolve().parents[3]
 
+
+class IncompleteStructuredResponse(ValueError):
+    """The model returned no complete proposal for the requested output tool."""
+
+
+def structured_result(store, scope, run_id, provider, tool, context, system, stage, output_limit):
+    """Force a single named output and keep the tool call in the existing writing trace."""
+    reply = provider.generate([{'role': 'user', 'content': json.dumps(context)}], [tool], system,
+                              stage=stage, output_limit=output_limit)
+    calls = [b for b in reply.blocks if b.get('type') == 'tool_use' and b.get('name') == tool['name']]
+    if reply.stop_reason == 'max_tokens' or len(calls) != 1:
+        raise IncompleteStructuredResponse('Incomplete or ambiguous structured response')
+    store.event(scope, run_id, 'tool_started', {'tool': tool['name'], 'tool_call_id': calls[0]['id'], 'stage': stage})
+    return calls[0]['input']
+
+
 def execute_structured_writing(store,run,provider=None):
     scope,rid,payload=run['scope'],run['id'],run['payload']
     snapshot=payload['snapshot'];start=time.monotonic();draft=None;review=None;manifest=None
@@ -38,11 +54,8 @@ def execute_structured_writing(store,run,provider=None):
         tool={'name':name,'description':'Return the requested structured result.','input_schema':schema.model_json_schema()}
         if base_edit and fragmented_base:
             tool['input_schema']['properties'].pop('cover_letter_edits', None)
-        reply=provider.generate([{'role':'user','content':json.dumps(context)}],[tool],system,stage=stage,output_limit=2500 if stage=='writing_review' else 4000 if base_edit else 6000)
-        calls=[b for b in reply.blocks if b.get('type')=='tool_use' and b.get('name')==name]
-        if reply.stop_reason=='max_tokens' or len(calls)!=1:raise ValueError('Incomplete or ambiguous structured response')
-        store.event(scope,rid,'tool_started',{'tool':name,'tool_call_id':calls[0]['id'],'stage':stage})
-        return calls[0]['input']
+        return structured_result(store, scope, rid, provider, tool, context, system, stage,
+                                 2500 if stage == 'writing_review' else 4000 if base_edit else 6000)
     try:
         store.assert_job_usable(scope,snapshot['job'])
         if tailored and not snapshot['include_cover_letter'] and not snapshot['tailor_resume']:

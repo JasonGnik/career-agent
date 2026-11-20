@@ -1,0 +1,116 @@
+"""Address review materials by their content. Only a user-selected version can supply ATS files."""
+import hashlib
+import json
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from .applications import _original, _write
+from .profile_facts import profile_facts
+from .store import now
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def packet_inputs(store, scope, job_id):
+    """A correction during generation or after review must invalidate the earlier evidence."""
+    return digest([store.get(scope, 'job', job_id), profile_facts(store, scope),
+                   store.get(scope, 'job_answers', job_id)])
+
+
+def latest_version(store, scope, job_id):
+    row = store.get(scope, 'review_packet_head', job_id)
+    return row['draft_version'] if row else None
+
+
+def read_packet(store, scope, job_id, version=None):
+    version = version or latest_version(store, scope, job_id)
+    if version is None:
+        return None
+    row = store.get(scope, 'review_packet', version)
+    if not row or row['content'].get('job_id') != job_id or digest(row['content']) != version:
+        raise ValueError('Review packet failed its content check')
+    return {**row['content'], 'content_hash': version, 'draft_version': version}
+
+
+def _artifact_path(store, scope, version, filename):
+    folder = store.app_path.parent.resolve() / 'packets' / digest(scope) / version
+    if folder.resolve() != folder or filename not in ('resume.pdf', 'resume.docx', 'cover-letter.pdf'):
+        raise ValueError('Invalid packet artifact location')
+    return folder / filename
+
+
+def verified_file(store, scope, packet, filename):
+    path = _artifact_path(store, scope, packet['draft_version'], filename)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 5_000_000:
+        raise ValueError('Tailored attachment changed or is missing')
+    expected = packet['file_hashes'][filename]
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise ValueError('Tailored attachment changed or is missing')
+    return {'path': str(path), 'filename': filename, 'sha256': expected}
+
+
+def save_packet(store, scope, content, rendered, previous):
+    version = digest(content)
+    job_id = content['job_id']
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        head = latest_version(store, scope, job_id)
+        if head not in (previous, version) or packet_inputs(store, scope, job_id) != content['input_hash']:
+            raise ValueError('Inputs or packet changed during preparation. Build the packet again.')
+        # Publish complete, immutable files before making the new version visible in SQLite.
+        for name, raw in rendered.items():
+            path = _artifact_path(store, scope, version, name)
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if path.exists() or path.is_symlink():
+                verified_file(store, scope, {**content, 'draft_version': version}, name)
+                continue
+            with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+                try:
+                    temp.write(raw)
+                    temp.flush()
+                    os.replace(temp.name, path)
+                finally:
+                    Path(temp.name).unlink(missing_ok=True)
+        stamp = now()
+        _write(db, scope, 'review_packet', version, {'content': content}, stamp)
+        _write(db, scope, 'review_packet_head', job_id, {'draft_version': version}, stamp)
+    return {**content, 'content_hash': version, 'draft_version': version}
+
+
+def selected_version(store, scope, job_id):
+    selection = store.get(scope, 'packet_selection', job_id)
+    version = latest_version(store, scope, job_id)
+    if selection and version == selection['draft_version']:
+        return version
+    return None
+
+
+def select_packet(db, store, scope, app, packet):
+    """Pin the user's material choice within the same SQLite transaction as preparation."""
+    job_id = app['job_id']
+    if job_id != packet['job_id'] or latest_version(store, scope, job_id) != packet['draft_version']:
+        raise ValueError('Packet changed. Review its current version before choosing materials.')
+    if app['status'] not in ('prepared', 'needs_input') or store.get(scope, 'submission_attempt', app['id']):
+        raise ValueError('Application is closed or already has a submission attempt')
+    if not packet['form']:
+        raise ValueError('A supported ATS form is required to use packet attachments.')
+    if (packet['source_resume_id'] != (app.get('base_resume') or {}).get('source_id')
+            or packet['input_hash'] != packet_inputs(store, scope, job_id)):
+        raise ValueError('Packet and application inputs differ. Refresh the chosen resume and packet.')
+    _write(db, scope, 'packet_selection', job_id, {'draft_version': packet['draft_version']}, now())
+
+
+def packet_attachments(store, scope, packet, document):
+    job_id = packet['job_id']
+    if (packet['draft_version'] != selected_version(store, scope, job_id)
+            or packet['input_hash'] != packet_inputs(store, scope, job_id)):
+        raise ValueError('Selected packet changed. Review the current materials.')
+    original = _original(store, document)
+    if (not original or document['id'] != packet['source_resume_id']
+            or original['sha256'] != packet['source_resume_sha256']):
+        raise ValueError('Original resume changed')
+    return {'resume': verified_file(store, scope, packet, 'resume.' + packet['resume_format']),
+            'cover_letter': verified_file(store, scope, packet, 'cover-letter.pdf')}
