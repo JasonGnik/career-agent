@@ -23,10 +23,19 @@ class ModelReply:
     call_id: str | None = None
 
 
+def token_rates(model, input_rate, output_rate, tokens):
+    if model == 'claude-haiku-5-5':
+        return (max(input_rate, .50 if tokens > 100000 else .10),
+                max(output_rate, 2.50 if tokens > 100000 else .50))
+    if model == 'claude-sonnet-4-6':
+        return max(input_rate, 3.), max(output_rate, 15.)
+    return input_rate, output_rate
+
+
 class AnthropicProvider:
     name = "anthropic"
 
-    def __init__(self, store, scope, run_id, *, search_required=True, model_key="CAREER_OPPORTUNITY_MODEL"):
+    def __init__(self, store, scope, run_id, *, search_required=True, model_key="CAREER_OPPORTUNITY_MODEL", model=None):
         self.search_required = search_required
         config = settings()
         state = readiness(config, require_search=search_required)
@@ -34,7 +43,7 @@ class AnthropicProvider:
             raise ValueError("Live calls are disabled: " + "; ".join(state["missing"]))
         self.total_cap = float(config["CAREER_TOTAL_CAP_USD"])
         self.run_cap = float(config["CAREER_RUN_CAP_USD"])
-        self.model = config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
+        self.model = model or config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
         self.input_rate = float(config["CAREER_INPUT_USD_PER_MTOK"])
         self.output_rate = float(config["CAREER_OUTPUT_USD_PER_MTOK"])
         from anthropic import Anthropic
@@ -89,15 +98,7 @@ class AnthropicProvider:
         # tier from the reservation bound, so near-threshold requests do not
         # accidentally reserve the cheaper tier then bill at the higher tier.
         input_bound = math.ceil(count * 1.20 + 1024 + (40000 if search_uses else 0))
-        def rates(tokens):
-            in_rate, out_rate = self.input_rate, self.output_rate
-            if self.model == 'claude-haiku-5-5':
-                in_rate = max(in_rate, .50 if tokens > 100000 else .10)
-                out_rate = max(out_rate, 2.50 if tokens > 100000 else .50)
-            if self.model == 'claude-sonnet-4-6':
-                in_rate, out_rate = max(in_rate,3.0), max(out_rate,15.0)
-            return in_rate, out_rate
-        input_rate, output_rate = rates(input_bound)
+        input_rate, output_rate = token_rates(self.model, self.input_rate, self.output_rate, input_bound)
         reserved = (input_bound * input_rate + max_output * output_rate) / 1_000_000 + search_uses * .01
         try:
             charge = self.store.reserve(self.scope, self.run_id, reserved, self.total_cap, self.run_cap)
@@ -133,7 +134,7 @@ class AnthropicProvider:
         if any(isinstance(n, bool) or not isinstance(n, int) or n < 0 for n in (usage.input_tokens, usage.output_tokens, used)):
             self.store.pause_experiment_budget('Invalid usage accounting; reservation retained')
             raise BudgetStop('Invalid provider usage; reservation retained')
-        input_rate, output_rate = rates(usage.input_tokens)
+        input_rate, output_rate = token_rates(self.model, self.input_rate, self.output_rate, usage.input_tokens)
         cost = (usage.input_tokens * input_rate + usage.output_tokens * output_rate) / 1_000_000 + used * .01
         self.store.settle(self.scope, charge, cost)
         self.store.event(self.scope, self.run_id, "usage", {**meta, "input_tokens": usage.input_tokens,

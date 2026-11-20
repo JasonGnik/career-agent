@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from career_agent import config, sources, tavily_search
+from career_agent import ats_forms, config, sources, tavily_search
+from career_agent.ats_schema import ApplicationForm, FormField
 from career_agent.live_eval import boards, finder, runner
 from career_agent.live_eval.materials import render_diff
 from career_agent.live_eval.report import aggregate, read
@@ -125,6 +126,27 @@ def remote(monkeypatch):
             elif name == 'propose_letter_edits':
                 assert context['voice_only_examples'][0]['excerpt']
                 data = {'edits': []}
+            elif name in ('rewrite_resume', 'rewrite_cover'):
+                assert kwargs['model'] == 'claude-sonnet-4-6'
+                line = context['lines'][0]
+                if name == 'rewrite_cover':
+                    assert context['voice_samples_for_style_only']
+                fact = next(f for f in context['facts'] if '.bullet.' in f['key'])
+                revision = 'rejected_edits' in context
+                text = 'I published a synthetic data guide.' if revision or name == 'rewrite_cover' else 'I invented a teleport.'
+                data = {'edits': [{'index': line['index'], 'text': text, 'fact_ids': [fact['id']]}]}
+            elif name == 'verify_rewrite_claims':
+                assert kwargs['model'] == 'claude-haiku-5-5'
+                assert set(context) == {'line', 'cited_facts'} and len(context['cited_facts']) == 1
+                ok = 'teleport' not in context['line']
+                data = {'claims': [{'span': context['line'], 'verdict': 'supported' if ok else 'unsupported',
+                                    'reason': 'Fact records publication.' if ok else 'No teleport in evidence.'}]}
+            elif name == 'score_documents':
+                assert kwargs['model'] == 'claude-sonnet-4-6'
+                assert set(context['documents']) == {'A', 'B'} and 'mapping' not in context
+                assert 'strict' not in json.dumps(context['documents']).lower()
+                data = {k: dict(relevance=4, readability=4, truthfulness=5, recruiter_preference=3,
+                                rationale='Grounded qualifications.') for k in ('A', 'B')}
             elif name == 'extract_requirements':
                 assert 'facts' not in context and 'qualification_facts' not in context
                 data = {'quotes': ['Python experience required.', 'SQL required.', 'Use R for analysis.',
@@ -146,6 +168,12 @@ def remote(monkeypatch):
             block = {'type': 'tool_use', 'name': name, 'input': data, 'id': 'test-call'}
         return SimpleNamespace(content=[SimpleNamespace(model_dump=lambda **kw: block)],
                                usage=SimpleNamespace(input_tokens=60, output_tokens=30), stop_reason='end_turn')
+    def read_form(posting, *, get_only):
+        assert get_only
+        fields = [FormField(id='email', name='email', label='Email', type='email', raw_type='email', required=True)]
+        return ApplicationForm(ats=posting.ats, board=posting.board, job_id=posting.job_id, title=JOB['title'],
+                               source_url=posting.source_url, apply_url=posting.apply_url, fields=fields)
+    monkeypatch.setattr(ats_forms, 'read_form', read_form)
     monkeypatch.setattr(sources, 'public_feed', feed)
     monkeypatch.setattr(tavily_search, 'search', search)
     monkeypatch.setattr('anthropic.Anthropic', lambda **kwargs: SimpleNamespace(
@@ -164,7 +192,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert found['errors'] == [{'ats': 'lever', 'board': 'gone', 'reason': 'HTTP 404'}]
     assert remote.count('rate_posting') == remote.count('linkedin-index') == 1
     before = read(out / 'costs.json')['committed_usd']
-    for stage in ('select', 'tailor', 'gap', 'costs'):
+    for stage in ('forms', 'select', 'tailor', 'gap', 'costs'):
         assert runner.run(inputs, out, [stage], 1, 5, True) == 0
     profile = read(out / 'ingest.json')
     assert profile['fact_count'] > 20 and {f['source_kind'] for f in profile['facts']} == {'resume'}
@@ -178,8 +206,25 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert costs['cap_usd'] == 1 and costs['total']['held_usd'] == 0
     assert sum(costs['arms_usd'].values()) == pytest.approx(before)
     assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
-    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 240
-    assert 'HTTP 404' in (out / 'report.md').read_text()
+    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 240 + 7*60
+    assert read(out / 'forms.json')['supported'] == 1
+    goals = read(out / 'goals.json')
+    sources = goals['discovery']['sources']
+    assert len(sources) == 4 and sources['lever/gone']['found'] == 0
+    assert sum(r['usd'] for r in sources.values()) == pytest.approx(before)
+    assert sources['Tavily LinkedIn identify']['relevance_rate'] == 1
+    assert len(goals['discovery']['overlaps']) == 3
+    assert goals['writing']['recommendation'] == 'Tie'
+    assert goals['writing']['arms']['llm']['blocked'] == 1
+    assert goals['writing']['arms']['llm']['reverted'] == 0
+    assert goals['writing']['arms']['strict']['reverted'] == 1
+    assert 'teleport' not in (posting / 'llm-resume.txt').read_text()
+    assert 'Paired comparison' in diff
+    assert remote.count('verify_rewrite_claims') == 3
+    report = (out / 'report.md').read_text()
+    assert all(text in report for text in ('Goal 1', 'Goal 2', 'Goal 3', "What I'd change", 'HTTP 404',
+                                           'Tavily LinkedIn identify', 'Which sources scale', 'Human relevance review'))
+    assert report.index('Goal 1') < report.index('Goal 2') < report.index('Goal 3')
     assert remote.count('extract') == 2
 
 
@@ -192,11 +237,13 @@ def test_missing_resume_and_budget_stop(workspace, remote):
     assert 'No usable resume' in (out / 'report.md').read_text() and 'propose_resume_edits' not in remote
 
     other = out.with_name('capped')
-    # One search fits. The subsequent extraction reservation exceeds this cap.
+    # Refuse the estimated remaining work before sending even the first search.
     assert runner.run(inputs, other, runner.STAGES, 1, .01, False) == 0
     assert read(other / 'run.json')['stages']['finder'] == 'budget stop'
-    assert read(other / 'finder.json')['arms']['boards']['real_open'] == 1
-    assert read(other / 'costs.json')['committed_usd'] == .008
+    assert not (other / 'finder.json').exists()
+    assert read(other / 'costs.json')['committed_usd'] == 0
+    assert remote.count('ats-index') == 1
+    assert read(other / 'run.json')['forecasts'][0]['projected_usd'] > .01
     assert 'Partial report' in (other / 'report.md').read_text()
 
 

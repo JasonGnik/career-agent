@@ -19,5 +19,9 @@ def test_live_pipeline(tmp_path):
                     '--out', str(out), '--cap-usd', '1', '--max-postings', '1'], cwd=backend, check=True)
     assert (out / 'report.md').is_file()
     costs = json.loads((out / 'costs.json').read_text())
-    assert 0 < costs['total']['usd'] <= costs['committed_usd'] <= costs['cap_usd'] <= 1
-    assert costs['stages']['finder']['usd'] > 0
+    assert costs['total']['usd'] <= costs['committed_usd'] <= costs['cap_usd'] <= 1
+    if costs['stages']['finder']['usd'] == 0:
+        state = json.loads((out / 'run.json').read_text())
+        assert state['stages']['finder'] == 'budget stop'
+        forecast = state['forecasts'][-1]
+        assert forecast['projected_usd'] > forecast['remaining_usd']

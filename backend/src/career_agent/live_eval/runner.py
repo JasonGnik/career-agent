@@ -10,12 +10,15 @@ from pathlib import Path
 from ..config import ROOT, readiness, settings
 from ..providers import BudgetStop
 from ..store import Store, now
+from .comparison import HAIKU, SONNET, compare, writer_model
+from .forms import dry_run
+from .projection import PAID, preflight
 from .boards import DEFAULT_TARGETS, SLUG
 from .finder import SCOPE, benchmark, select
 from .materials import coverage, ingest, qualifications, save, write_materials
 from .report import read, report
 
-STAGES = ('ingest', 'finder', 'select', 'tailor', 'gap', 'costs')
+STAGES = ('ingest', 'finder', 'forms', 'select', 'tailor', 'compare', 'gap', 'costs')
 
 
 class ConfigurationError(ValueError):
@@ -35,7 +38,7 @@ def positive(name, raw):
 def configure(cap, data):
     if os.environ.get('CAREER_ALLOW_LIVE') != '1':
         raise ConfigurationError('Set CAREER_ALLOW_LIVE=1 to authorize this benchmark')
-    limit = min(positive('--cap-usd', cap), positive('CAREER_TOTAL_CAP_USD', os.getenv('CAREER_TOTAL_CAP_USD')))
+    limit = min(5., positive('--cap-usd', cap), positive('CAREER_TOTAL_CAP_USD', os.getenv('CAREER_TOTAL_CAP_USD')))
     run_limit = min(limit, positive('CAREER_RUN_CAP_USD', os.getenv('CAREER_RUN_CAP_USD')))
     os.environ.update(CAREER_CONFIG_ENV_ONLY='1', CAREER_DATA_DIR=str(data), CAREER_SEARCH_PROVIDER='tavily',
                       CAREER_JUDGMENT_MODEL='claude-haiku-5-5', CAREER_TOTAL_CAP_USD=str(limit),
@@ -126,6 +129,10 @@ def run(inputs, out, stages, max_postings, cap, continuing):
 
 def execute(inputs, out, state, requested, max_postings):
     stages = state['stages']
+    for name in STAGES:
+        stages.setdefault(name, 'pending')
+    if 'tailor' in requested:
+        requested.add('compare')
     resumes = [p for name in ('resume.pdf', 'resume.docx') if (p := inputs / name).is_file()]
     if len(resumes) > 1 and stages['ingest'] == 'pending':
         raise ConfigurationError('Choose one resume.pdf or resume.docx in --inputs')
@@ -143,12 +150,12 @@ def execute(inputs, out, state, requested, max_postings):
         note = 'No usable resume. Finder uses target roles and locations only. Selection, writing and gap evaluation are skipped.'
         if note not in state['notes']:
             state['notes'].append(note)
-        for s in requested & {'select', 'tailor', 'gap'}:
+        for s in requested & {'select', 'tailor', 'compare', 'gap'}:
             stages[s] = 'skipped'
             save(out / (s + '.json'), {'postings': {}, 'totals': {}} if s == 'gap' else [])
 
-    runnable = requested if has_resume else requested - {'ingest', 'select', 'tailor', 'gap'}
-    requirements = {'select': 'finder', 'tailor': 'select', 'gap': 'tailor'}
+    runnable = requested if has_resume else requested - {'ingest', 'select', 'tailor', 'compare', 'gap'}
+    requirements = {'select': 'finder', 'forms': 'finder', 'tailor': 'select', 'compare': 'tailor', 'gap': 'tailor'}
     for stage, need in requirements.items():
         if stage in runnable and stages[stage] == 'pending' and need not in requested and stages[need] != 'complete':
             raise ConfigurationError(f'{stage} requires a completed {need} checkpoint or --stages including {need}')
@@ -156,7 +163,7 @@ def execute(inputs, out, state, requested, max_postings):
     terminal = any(s in ('budget stop', 'failed', 'running') for s in stages.values())
     if terminal and work:
         raise ConfigurationError('This run stopped previously. Inspect costs and trace before a fresh benchmark.')
-    if set(work) & {'finder', 'tailor', 'gap'}:
+    if set(work) & PAID:
         ready = readiness(require_search='finder' in work)
         if not ready['ready']:
             raise ConfigurationError('Live configuration incomplete: ' + ', '.join(ready['missing']))
@@ -168,16 +175,21 @@ def execute(inputs, out, state, requested, max_postings):
         skip_writing()
     config = settings()
     state.setdefault('invocations', []).append(dict(started_at=now(), stages=[s for s in STAGES if s in requested],
-        max_postings=max_postings, models={k: config[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
+        max_postings=max_postings, llm_writer_model=writer_model(), claim_verifier_model=HAIKU, quality_judge_model=SONNET,
+        models={k: config[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
             'CAREER_COVER_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_JUDGMENT_MODEL')}))
     stage = None
     try:
-        for stage in work:
+        for position, stage in enumerate(work):
             if stages[stage] == 'skipped':
                 continue
             stages[stage] = 'running'
             save(out / 'run.json', state)
             store.event(SCOPE, 'benchmark', 'stage_started', {'stage': stage})
+            if stage in PAID:
+                preflight(store, state, [s for s in work[position:] if stages[s] != 'skipped'], config,
+                          read(out / 'ingest.json'), max_postings,
+                          read(out / 'select.json') if stages['select'] == 'complete' else None)
             if stage == 'ingest':
                 profile = ingest(store, resumes[0] if resumes else None, samples)
                 save(out / 'ingest.json', profile)
@@ -191,6 +203,8 @@ def execute(inputs, out, state, requested, max_postings):
                     benchmark(store, state['targets'], qualifications(profile['facts']), finder)
                 finally:
                     save(out / 'finder.json', finder)
+            elif stage == 'forms':
+                save(out / 'forms.json', dry_run(read(out / 'finder.json'), read(out / 'ingest.json')))
             elif stage == 'select':
                 selected = select(read(out / 'finder.json'), max_postings)
                 save(out / 'select.json', selected)
@@ -207,13 +221,15 @@ def execute(inputs, out, state, requested, max_postings):
                         folder = out / f'posting-{i:03d}'
                         if stage == 'tailor':
                             written.append(write_materials(store, job, folder, profile))
+                        elif stage == 'compare':
+                            written.append(compare(store, job, folder, profile))
                         else:
                             gap = coverage(store, job, folder, qualifications(profile['facts']))
                             save(folder / 'gap.json', gap)
                             gaps[job['identity']] = gap['counts']
                             totals.update(gap['counts'])
                 finally:
-                    save(out / (stage + '.json'), written if stage == 'tailor' else {'postings': gaps, 'totals': totals})
+                    save(out / (stage + '.json'), written if stage in ('tailor', 'compare') else {'postings': gaps, 'totals': totals})
             stages[stage] = 'complete'
             store.event(SCOPE, 'benchmark', 'stage_completed', {'stage': stage})
         if not terminal:
