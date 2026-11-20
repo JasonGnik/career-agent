@@ -20,11 +20,11 @@ class SectionWriter:
 
 
 @contextmanager
-def packet_writers(store, scope, job, inputs, use_model):
+def packet_writers(store, scope, job, inputs, use_model, *, run_id=None):
     if not use_model or not readiness(require_search=False)['ready']:
         yield SectionWriter(), SectionWriter()
         return
-    rid = ident()
+    rid = run_id or ident()
     payload = dict(agent='writing', result_type='review_packet', mode='anthropic', source='profile',
                    harness_version='review-packet-v2', job={k: job.get(k) for k in ('id', 'title', 'company')},
                    snapshot={'input_hash': inputs}, summary='Proposing packet wording', assessments=[], jobs=[])

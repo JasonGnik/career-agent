@@ -28,3 +28,5 @@ build-backend = "hatchling.build"
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = ["live: operator-enabled benchmark with paid APIs and private external materials"]

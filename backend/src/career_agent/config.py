@@ -13,13 +13,13 @@ KEYS = ('CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_
 
 
 def settings():
-    path = Path(os.getenv('CAREER_DATA_DIR', ROOT / '.data')) / 'provider.json'
-    values = json.loads(path.read_text()) if path.exists() else {}
-    # Read only this project's file, without exporting secrets to child processes.
-    # Blank entries keep the optional setup-script value; explicit environment wins.
-    file_values = dotenv_values(ROOT / '.env', interpolate=False)
-    values.update({key: value for key, value in file_values.items()
-                   if key in KEYS and value is not None and value.strip()})
+    values = {}
+    if os.getenv('CAREER_CONFIG_ENV_ONLY') != '1':
+        path = Path(os.getenv('CAREER_DATA_DIR', ROOT / '.data')) / 'provider.json'
+        values = json.loads(path.read_text()) if path.exists() else {}
+        file_values = dotenv_values(ROOT / '.env', interpolate=False)
+        values.update({key: value for key, value in file_values.items()
+                       if key in KEYS and value is not None and value.strip()})
     resolved = {key: os.getenv(key, str(values.get(key, ''))) for key in KEYS}
     for key in ('CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL'):
         resolved[key] = resolved[key] or resolved['CAREER_OPPORTUNITY_MODEL']

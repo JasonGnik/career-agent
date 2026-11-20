@@ -3,13 +3,60 @@ from pathlib import Path
 
 import pytest
 
-from career_agent.profile_facts import edit_fact, import_document, truthfulness_lookup
+from career_agent import profile_import
+from career_agent.profile_facts import edit_fact, import_document, profile_facts, truthfulness_lookup
 from career_agent.store import Store
 from career_agent.tailoring import tailor_resume
 from career_agent.tailoring_keywords import extract_keywords, keyword_hits
+from career_agent.tailoring_render import resume_paragraphs
 
 PROFILE = Path(__file__).parent / 'fixtures' / 'profile'
 SCOPE = 'tailoring-regression'
+
+
+@pytest.mark.parametrize('legacy_upload', [False, True], ids=['new-import', 'identical-reimport'])
+def test_layout_whitespace_survives_import_tailoring_and_rendering(tmp_path, monkeypatch, legacy_upload):
+    store = Store(tmp_path)
+    bullet_marker = '•' if legacy_upload else '●'
+    source = ('Summary\r\n  I design\u00a0\u2009 “test fixtures”—and tools.  \r\n\r\n'
+              'Experience\nQA Engineer at Example\tWorks\t2021 – Present\n'
+              f'{bullet_marker}\tBuilt\u00a0  tools\u2009for testing.\nSkills\nPython, SQL').encode()
+    if legacy_upload:
+        with monkeypatch.context() as old:
+            old.setattr(profile_import, 'normalize_document_text', lambda text: text)
+            first = import_document(store, SCOPE, source, 'base.txt', 'resume')
+        with pytest.raises(ValueError, match='nonprinting character'):
+            resume_paragraphs(tailor_resume(store, SCOPE, {}, resume_id=first['id']))
+        initial = profile_facts(store, SCOPE)
+        summary_id = next(f['id'] for f in initial if f['key'] == 'profile.summary')
+        removed = next(f['id'] for f in initial if f['key'] == 'skills.sql')
+        edit_fact(store, SCOPE, removed)
+
+    doc = import_document(store, SCOPE, source, 'base.txt', 'resume')
+    saved = store.get(SCOPE, 'document', doc['id'])
+    assert saved['text'].splitlines() == ['Summary', 'I design “test fixtures”—and tools.', '', 'Experience',
+                                         'QA Engineer at Example Works 2021 – Present',
+                                         f'{bullet_marker} Built tools for testing.', 'Skills', 'Python, SQL']
+    assert (tmp_path / 'uploads' / saved['original_file']['storage_key']).read_bytes() == source
+    facts = profile_facts(store, SCOPE)
+    assert all(f['quote'] in saved['text'] for f in facts if f['source_kind'] == 'resume' and f['category'] != 'document')
+    if legacy_upload:
+        assert doc['id'] == first['id']
+        assert next(f for f in facts if f['id'] == summary_id)['value'] == 'I design “test fixtures”—and tools.'
+        assert next(f for f in facts if f['id'] == removed)['status'] == 'superseded'
+        import_document(store, SCOPE, source, 'base.txt', 'resume')
+        assert profile_facts(store, SCOPE) == facts
+
+    def propose(context):
+        [bullet] = [line for line in context['base_lines'] if line['editable']]
+        assert bullet['text'] == 'Built tools for testing.'
+        return {'edits': [{'old_index': bullet['old_index'], 'after': bullet['text']}]}
+
+    resume = tailor_resume(store, SCOPE, {}, resume_id=doc['id'], propose=propose)
+    paragraphs = resume_paragraphs(resume)
+    assert ('Built tools for testing.', False) in paragraphs
+    assert ('I design “test fixtures”—and tools.', False) in paragraphs
+    assert all(text.isprintable() for text, _ in paragraphs)
 
 
 def test_keyword_weights_token_boundaries_and_posting_instructions():

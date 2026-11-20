@@ -146,7 +146,7 @@ def test_conflicting_country_aliases_require_explicit_resolution(tmp_path):
 
 def test_old_contact_extraction_is_migrated_with_original_document_quote(tmp_path):
     store = Store(tmp_path)
-    store.put(SCOPE, 'document', 'original', {'text': 'Sample Example\nsource@example.test\nResume header.'})
+    store.put(SCOPE, 'document', 'original', {'text': 'Sample Example\nEmail:\tsource@example.test\nResume header.'})
     store.put(SCOPE, 'profile_extraction', 'original', {'fields': ['email', 'first_name'], 'source_id': 'original'})
     with store.db() as db:
         db.execute('INSERT INTO records VALUES (?,?,?,?,?)', (SCOPE, 'application_profile', 'current',
@@ -154,7 +154,7 @@ def test_old_contact_extraction_is_migrated_with_original_document_quote(tmp_pat
     store = Store(tmp_path)
     email, = truthfulness_lookup(store, SCOPE, 'identity.email')
     assert email['source_kind'] == 'resume' and email['source_ref'] == 'original'
-    assert email['quote'] == 'source@example.test'
+    assert email['quote'] == 'Email:\tsource@example.test'
     assert truthfulness_lookup(store, SCOPE, 'identity.first_name')[0]['source_kind'] == 'user_edit'
 
 

@@ -85,10 +85,11 @@ def test_shared_role_paths_retain_each_source_and_disagreements():
 
 def test_markdown_and_wrapped_summary_are_quoted_exactly():
     source = b'# Rowan Example\nQA Engineer\n\n## Summary\nI measure mock devices\n    in a sample lab.\n\n## Skills\n- C++\n- C#\n- C\n'
-    _, facts = parse_document(source, 'example.md', 'resume')
+    text, facts = parse_document(source, 'example.md', 'resume')
     by_key = {f['key']: f for f in facts}
     assert by_key['profile.summary']['value'] == 'I measure mock devices in a sample lab.'
-    assert by_key['profile.summary']['quote'] == 'I measure mock devices\n    in a sample lab.'
+    assert by_key['profile.summary']['quote'] == 'I measure mock devices\nin a sample lab.'
+    assert by_key['profile.summary']['quote'] in text
     assert {'skills.c-plus-plus', 'skills.c-sharp', 'skills.c'} <= by_key.keys()
 
 
@@ -109,6 +110,27 @@ def test_docx_expansion_is_bounded():
         archive.writestr('word/document.xml', b'X' * 2_000_001)
     with pytest.raises(ValueError):
         parse_document(buf.getvalue(), 'resume.docx', 'resume')
+
+
+@pytest.mark.parametrize('suffix', ['docx', 'pdf'])
+def test_document_layout_spaces_are_normalized_after_extraction(suffix):
+    buf = io.BytesIO()
+    if suffix == 'docx':
+        with zipfile.ZipFile(buf, 'w') as archive:
+            archive.writestr('word/document.xml',
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+                '<w:p><w:r><w:t>Skills</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>Fixture</w:t><w:tab/><w:t>  systems design</w:t></w:r></w:p>'
+                '</w:body></w:document>')
+    else:
+        page = Canvas(buf, invariant=1)
+        page.drawString(20, 650, 'Skills')
+        page.drawString(20, 630, 'Fixture    systems   design')
+        page.save()
+    text, facts = parse_document(buf.getvalue(), f'resume.{suffix}', 'resume')
+    [skill] = [f for f in facts if f['category'] == 'skills']
+    assert skill['value'] == skill['quote'] == 'Fixture systems design'
+    assert skill['quote'] in text
 
 
 def test_pdf_hidden_text_does_not_contribute_facts():

@@ -1,5 +1,6 @@
 """Read public ATS schemas. The sole POST is Ashby's fixed read-only GraphQL query."""
 from collections import Counter
+import json
 from pathlib import Path
 
 import httpx
@@ -81,15 +82,20 @@ def normalize_form(posting: Posting, payload: dict, lever_form: str | list[dict]
         source_url=posting.source_url, apply_url=posting.apply_url, fields=fields)
 
 
-def read_form(posting: Posting, *, transport: httpx.BaseTransport | None = None) -> ApplicationForm:
+def read_form(posting: Posting, *, transport: httpx.BaseTransport | None = None, get_only=False) -> ApplicationForm:
     """Fetch only validated board URLs. Do not follow redirects or trust returned destinations."""
     if parse_posting(posting.apply_url) != posting:
         raise ValueError('Invalid public posting identity')
     with httpx.Client(transport=transport, timeout=15, follow_redirects=False) as client:
         if posting.ats == 'ashby':
-            response = client.post(posting.source_url, headers={'Origin': 'https://jobs.ashbyhq.com', 'Referer': posting.apply_url},
-                json={'operationName': 'ApiJobPosting', 'query': ASHBY_QUERY, 'variables': {
-                      'organizationHostedJobsPageName': posting.board, 'jobPostingId': posting.job_id}})
+            variables = {'organizationHostedJobsPageName': posting.board, 'jobPostingId': posting.job_id}
+            query = {'operationName': 'ApiJobPosting', 'query': ASHBY_QUERY}
+            headers = {'Origin': 'https://jobs.ashbyhq.com', 'Referer': posting.apply_url}
+            if get_only:
+                response = client.get(posting.source_url, headers=headers, params={
+                    **query, 'op': 'ApiJobPosting', 'variables': json.dumps(variables)})
+            else:
+                response = client.post(posting.source_url, headers=headers, json={**query, 'variables': variables})
             body = response.raise_for_status().json()
             if body.get('errors') or not (body.get('data') or {}).get('jobPosting'):
                 raise ValueError('Ashby could not return this posting and its form')
