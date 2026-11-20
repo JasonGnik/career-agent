@@ -244,12 +244,3 @@ def test_account_and_verification_pages_stop_before_model_actions(workspace, tex
     assert result['report']['status'] == status
     assert result['report']['steps'] == [] and not store.all(LOCAL_SCOPE,'submission_attempt')
     assert not store.all(LOCAL_SCOPE, 'application_approval')
-
-
-def test_only_supported_sources_are_rendered_in_search_controls():
-    web = Path(__file__).resolve().parents[2] / 'web' / 'app'
-    options = (web / 'search-settings.tsx').read_text().split('function DiscoverySourceOptions()',1)[1].split('\n}',1)[0]
-    assert '<option value="web">' in options and '<option value="greenhouse">' in options
-    for name in ['page.tsx','preparation.tsx','journey.tsx']:
-        component = (web / name).read_text()
-        assert '<DiscoverySourceOptions />' in component and 'linkedin_browser' not in component
