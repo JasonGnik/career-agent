@@ -92,6 +92,41 @@ def test_verification_reverts_missing_claims_bad_citations_and_wrong_role(monkey
     assert 'entire' in result['attempts'][0]['reason']
 
 
+@pytest.mark.parametrize(('line', 'spans', 'blocked'), [
+    ('I reviewed the team’s “pilot”.', ['I reviewed the team\'s "pilot".'], ''),
+    ('I built APIs—then tested them.', ['I built APIs - then tested them.'], ''),
+    ('I tested the release.', ['I tested the release'], ''),
+    ('I built ＡＰＩs,  then tested them.', ['i built apis', 'THEN  tested them!'], ''),
+    ('I audited the teamʼs A−B tests.', ["I audited the team's A-B tests."], ''),
+    ('I built APIs, trained the team, and shipped.', ['I built APIs', 'and shipped'],
+     'Verifier span differs from the proposed line'),
+    ('I built APIs and shipped.', ['and shipped', 'I built APIs'],
+     'Verifier span differs from the proposed line'),
+    ('I built APIs and shipped.', ['I built APIs'],
+     'Verifier did not cover the entire proposed line'),
+    ('I built a long report.', ['I built along report.'], 'Verifier span differs from the proposed line'),
+])
+def test_claim_spans_cover_the_proposed_line(monkeypatch, line, spans, blocked):
+    verification = comparison.Verification(claims=[
+        comparison.Claim(span=span, verdict='supported', reason='Supported by the cited fact.') for span in spans])
+    monkeypatch.setattr(comparison, 'judge', lambda *args, **kw: verification)
+    edit = comparison.Edit(index=0, text=line, fact_ids=['a'])
+    claims, reason = comparison.check_line(None, 'r', edit, {'a': {'id': 'a'}}, {'a'})
+    assert reason == blocked
+    assert [claim['span'] for claim in claims] == spans
+
+
+@pytest.mark.parametrize('phrase', ['real-time', 'optimal', 'consultative pre-sales'])
+def test_unsupported_claim_still_blocks_after_normalization(monkeypatch, phrase):
+    verification = comparison.Verification(claims=[
+        comparison.Claim(span='My role included', verdict='supported', reason='Role is cited.'),
+        comparison.Claim(span=phrase + ' work', verdict='unsupported', reason=f'No evidence for {phrase}.')])
+    monkeypatch.setattr(comparison, 'judge', lambda *args, **kw: verification)
+    edit = comparison.Edit(index=0, text=f'My role included “{phrase}” work.', fact_ids=['a'])
+    _, reason = comparison.check_line(None, 'r', edit, {'a': {'id': 'a'}}, {'a'})
+    assert reason == f'No evidence for {phrase}.'
+
+
 def test_paired_metrics_and_measured_weak_points():
     scores = {arm: dict.fromkeys(comparison.METRICS, score) for arm, score in [('strict', 3), ('llm', 4)]}
     stats = {arm: dict(changed=2, blocked=1, reverted=1) for arm in scores}

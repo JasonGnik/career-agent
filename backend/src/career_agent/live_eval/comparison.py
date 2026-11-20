@@ -1,6 +1,7 @@
 """An independent, citation-checked writing arm and a blinded paired review."""
 import json
 import os
+import unicodedata
 from collections import Counter
 from random import SystemRandom
 from typing import Annotated, Literal
@@ -60,6 +61,22 @@ def writer_model():
     return os.getenv('CAREER_TAILOR_MODEL') or SONNET
 
 
+def _coverage_chars(text):
+    """Yield content characters and whether a word space precedes each one."""
+    # At a span boundary or next to punctuation, spacing is optional ("a—b" / "a - b").
+    space_before = None
+    for char in unicodedata.normalize('NFKC', text).casefold():
+        if unicodedata.category(char).startswith('P') or char in ('−', 'ʼ'):
+            # Straight and curly quotes, apostrophes and dash variants all count as punctuation.
+            space_before = None
+        elif char.isspace():
+            if space_before is not None:
+                space_before = True
+        else:
+            yield char, space_before
+            space_before = False
+
+
 def check_line(store, rid, edit, facts, allowed):
     ids = set(edit.fact_ids)
     if not ids or not ids <= allowed or not edit.text.isprintable():
@@ -75,13 +92,17 @@ def check_line(store, rid, edit, facts, allowed):
         return [], 'Verifier returned an incomplete claim check'
     claims = [c.model_dump() for c in result.claims]
     # Require coverage of the actual text. A favorable verdict on just its first clause is insufficient.
-    rest = edit.text.lstrip()
+    remaining = _coverage_chars(edit.text)
+    line_char, line_space = next(remaining, (None, None))
+    if line_char is None:
+        return claims, 'Verifier did not cover the entire proposed line'
     for claim in result.claims:
-        span = claim.span.strip()
-        if not rest.startswith(span):
-            return claims, 'Verifier span differs from the proposed line'
-        rest = rest[len(span):].lstrip()
-    if rest:
+        for char, space in _coverage_chars(claim.span):
+            different_spacing = None not in (space, line_space) and space != line_space
+            if char != line_char or different_spacing:
+                return claims, 'Verifier span differs from the proposed line'
+            line_char, line_space = next(remaining, (None, None))
+    if line_char is not None:
         return claims, 'Verifier did not cover the entire proposed line'
     reasons = [c.reason for c in result.claims if c.verdict == 'unsupported']
     return claims, ' '.join(reasons)
