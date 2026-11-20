@@ -175,7 +175,7 @@ def document_text(doc):
     return '\n'.join(resume),'\n\n'.join(p.text for p in doc.cover_letter)
 
 
-def render_documents(root, run_id, job, doc, review, snapshot, *, version_id=None):
+def render_documents(root, run_id, job, doc, review, snapshot, *, version_id=None, tailored_resume_text=None):
     import reportlab
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -218,6 +218,12 @@ def render_documents(root, run_id, job, doc, review, snapshot, *, version_id=Non
         resume_path=folder/'resume.pdf'
         SimpleDocTemplate(str(resume_path),pagesize=letter,rightMargin=40,leftMargin=40,topMargin=34,bottomMargin=34,title=f"{doc.name.text} - Resume",author=doc.name.text).build(story)
         paths['resume']=resume_path
+    elif tailored_resume_text:
+        # The writer already validated the exact anchored edits against the source.
+        resume_path = folder / 'resume.pdf'
+        story = [Paragraph(escape(line), body) for line in tailored_resume_text.splitlines() if line.strip()]
+        SimpleDocTemplate(str(resume_path), pagesize=letter, title='Resume').build(story)
+        paths['resume'] = resume_path
     if doc.cover_letter:
         cover_style=ParagraphStyle('letter',parent=body,fontSize=11,leading=15,spaceAfter=8)
         story=[Paragraph(clean(doc.name.text),title),Paragraph(clean(doc.contact.text),body),Spacer(1,20),Paragraph(clean(job['company']),entry_style),Paragraph(clean(job['title']),body),Spacer(1,12),Paragraph('Dear hiring team,',cover_style)]

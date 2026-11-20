@@ -133,7 +133,7 @@ Application Writing uses the selected job evidence, resume and optional cover-le
 base. It may make small edits or preserve an already suitable resume; it never
 updates a base in place. The UI displays the source version, edits, exact supporting
 quotes, unknowns and text differences. Local edits can become a new reusable material
-or a TXT download. PDF/DOCX export and form filling are not implemented.
+or a TXT download. Structured writing runs produce job-bound PDFs for the application worker.
 
 The writer has no browser/search/application tools, at most five model decisions
 and one bounded correction. Exact quotes and numeric checks are limited validation,
@@ -153,8 +153,51 @@ cd ..
 python3 scripts/browser_session.py
 ```
 
-Browser work is serialized. An uncertain submission stays recorded for receipt
-reconciliation. Review and submission use the current draft and original resume.
+For Greenhouse, Lever and Ashby, preparation reads the public posting and its
+form before opening the employer application. The run trace keeps the source,
+field IDs, labels, types, required flags and options in `ats_form_read`.
+
+| ATS | Source of fields |
+| --- | --- |
+| Greenhouse | The Job Board API with `questions=true`, including location, compliance and demographic questions. Company links with `gh_jid` also need a known board token. [Job Board API](https://developers.greenhouse.io/job-board.html) |
+| Lever | The public posting supplies the title and apply URL. The worker parses controls inside the hosted HTML application form, including custom cards. US and EU hosts are supported. [Postings API](https://github.com/lever/postings-api) |
+| Ashby | The hosted board's read-only `ApiJobPosting` GraphQL query supplies the application and survey sections. The repository contains the captured query. |
+
+`ats_answers_drafted` records each proposed answer, its source, its review flag
+and the reason for leaving a field blank. Contact details, links, start date,
+relocation and country-specific authorization and sponsorship use explicit
+profile facts or saved answers. With live generation enabled and a configured
+budget, `CAREER_JUDGMENT_MODEL` can draft prose from cited evidence.
+`CAREER_APPLICATION_MODEL` selects the navigation model for other forms.
+Each blank model setting falls back to `CAREER_OPPORTUNITY_MODEL`.
+
+The report scores answered required questions against all visible required
+questions. Greenhouse file and pasted-text alternatives count as one question.
+Survey responses stay blank unless specifically supplied for that job.
+An unfamiliar type remains inspectable as `unsupported` and needs review.
+
+The worker fills by name, ID or a scoped selector and checks the value.
+It uploads the selected job's tailored resume PDF when the writer made edits,
+or the supplied original when the writer kept it. It also attaches the selected
+cover letter when the form offers a matching upload. A required control with
+a known answer and no unique selector appears in the report's
+`selector_handoffs`. This is the handoff hook for screen-based assistance.
+The default worker takes no screenshots.
+
+The filled tab stays open. A complete, verified form enters
+`ready_for_review`. A missing required answer or failed attachment leaves
+the run blocked with the partial fill available for inspection.
+Only `approve_application` followed by `submit_approved_application` can
+dispatch the specific reviewed draft. The executor verifies the still-open
+form, attachments and approval version before reserving one attempt. An
+uncertain submission stays recorded for receipt reconciliation.
+
+The offline fixtures live in `backend/tests/fixtures/ats/`. To follow one
+posting from its public schema through the coverage calculation, run
+`uv run pytest -q tests/test_ats_forms.py -k spotify` from `backend/`.
+Lever's two HTML captures cap long option lists. The Palantir capture retains
+structured fields with some missing labels and options. Scores use the data
+present in each capture.
 
 ## Company and recruiter research
 

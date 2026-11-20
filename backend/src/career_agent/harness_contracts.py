@@ -23,7 +23,7 @@ def contract(agent, *, max_results=5, base_edit=True, max_turns=None, model=None
         version = VERSION
     elif agent == 'writing':
         prompt = 'agents/writing/base-letter-system.md' if base_edit else 'agents/writing/tailoring-system.md'
-        limits = {'model_calls': 2 if base_edit else 3, 'search_calls': 0, 'resume_changes': False}
+        limits = {'model_calls': 2 if base_edit else 3, 'search_calls': 0, 'resume_changes': not base_edit}
         tools = ['submit_documents']
         version = 'base-letter-single-pass' if base_edit else 'tailored-materials'
     elif agent == 'applying':
@@ -40,7 +40,7 @@ def contract(agent, *, max_results=5, base_edit=True, max_turns=None, model=None
         'prompt_path':prompt,'prompt_sha256':hashlib.sha256(text.encode()).hexdigest(),
         'tools':tools,'limits':limits,'memory_scope':agent,'shared_memory':'candidate facts with provenance',
         'configuration_kind':'current_default', 'max_results':max_results if agent=='opportunity' else None,
-        'judgment_model':(config.get('CAREER_JUDGMENT_MODEL') or model or config.get(model_key) or config.get('CAREER_OPPORTUNITY_MODEL')) if agent=='applying' else None}
+        'judgment_model':(config.get('CAREER_JUDGMENT_MODEL') or config.get('CAREER_OPPORTUNITY_MODEL')) if agent=='applying' else None}
 
 
 def record_contract(store, scope, run_id, agent, **overrides):

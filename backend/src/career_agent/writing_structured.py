@@ -157,8 +157,9 @@ def execute_structured_writing(store,run,provider=None):
                     system, 'writing_revision',
                 ))
             review_result = review.model_dump()
-        if payload.get('render_artifacts', True) and (not tailored or draft.cover_letter):
-            manifest = render_documents(store.app_path.parent, rid, snapshot['job'], draft, review_result, snapshot)
+        if payload.get('render_artifacts', True) and (not tailored or draft.cover_letter or changes):
+            manifest = render_documents(store.app_path.parent, rid, snapshot['job'], draft, review_result, snapshot,
+                                        tailored_resume_text=resume if tailored and changes else None)
         base = snapshot['resume_base']
         base_letter = snapshot.get('cover_letter_base')
         letter = '\n\n'.join(paragraph.text for paragraph in draft.cover_letter) or None

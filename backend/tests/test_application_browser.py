@@ -18,13 +18,9 @@ def field(index,name,type='text',required=True,**overrides):
 
 class FakeField:
     def __init__(self,page,index): self.page,self.index=page,index
+    def count(self): return 1
     def fill(self,value,**kw): self.page.actions.append(('fill',self.index,value))
     def set_input_files(self,value,**kw): self.page.actions.append(('upload',self.index,value['name'],value['buffer']))
-
-
-class FakeLocator:
-    def __init__(self,page): self.page=page
-    def nth(self,index): return FakeField(self.page,index)
 
 
 class FakePage:
@@ -36,8 +32,9 @@ class FakePage:
                       field(5,'work_authorization','select'),field(6,'gender','select',required=False)]}
     def evaluate(self,script): return copy.deepcopy(self.snapshot)
     def locator(self,selector):
-        assert selector=='input,select,textarea'
-        return FakeLocator(self)
+        import json
+        field = next(f for f in self.snapshot['fields'] if selector == ':is(input,textarea,select)[id='+json.dumps(f['id'])+']')
+        return FakeField(self, field['index'])
 
 
 @pytest.fixture

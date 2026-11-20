@@ -5,7 +5,7 @@ import json
 from pydantic import Field
 
 from .application_judgment import answers_for_job
-from .application_materials import cover_letter_artifact
+from .application_materials import cover_letter_artifact, writing_attachments
 from .applications import _original, _write, get_application_profile
 from .models import StrictModel
 from .store import now
@@ -40,34 +40,49 @@ def current_draft(store, scope, job_id, application_id):
     original = _original(store, document)
     if not original or original['sha256'] != draft['resume_sha256']:
         return None
+    packet = draft.get('ats_packet')
+    tailored = None
     cover = None
     if draft.get('writing_run_id'):
         try:
-            cover = cover_letter_artifact(store, scope, job_id, draft['writing_run_id'], document['id'])
+            if packet:
+                files = writing_attachments(store, scope, job_id, draft['writing_run_id'], document['id'])
+                tailored, cover = files.get('resume'), files.get('cover_letter')
+            else:
+                cover = cover_letter_artifact(store, scope, job_id, draft['writing_run_id'], document['id'])
         except ValueError:
             return None
     cover_sha256 = cover['sha256'] if cover else None
+    if packet and packet['resume_sha256'] != (tailored or original)['sha256']:
+        return None
     if cover_sha256 != draft['cover_letter_sha256']:
         return None
     profile = get_application_profile(store, scope)
     answers = answers_for_job(store, scope, job_id)
+    # Preserve prior packets when new optional profile keys are still unset.
+    profile = {k:v for k,v in profile.items() if k in app['profile'] or v not in (None, '', {})}
     if _hash([profile, answers]) != draft['input_hash']:
         return None
     version = _hash([application_id, job_id, app['version'], original['sha256'],
                      cover_sha256, draft['answers'], draft['fields'], draft['input_hash'],
                      draft['page_url'], draft['attachments'], draft.get('model_assessments', []),
-                     draft['run_id'], draft['browser_pid']])
-    return {**draft, 'job':app['job'], 'draft_version': version, 'resume_name': resume['name'],
-            'resume_text': resume['text']}
+                     draft['run_id'], draft['browser_pid']] + ([packet] if packet else []))
+    resume_text = (store.get_run(scope, draft['writing_run_id'])['writing_report']['resume_text']
+                   if tailored else resume['text'])
+    return {**draft, 'job':app['job'], 'draft_version': version,
+            'resume_name': tailored['filename'] if tailored else resume['name'], 'resume_text': resume_text}
 
 
-def save_review(store, scope, app, *, page_url, fields, answers, source_answers, judgments, cover, steps, run_id, browser_pid):
+def save_review(store, scope, app, *, page_url, fields, answers, source_answers, judgments, cover, steps, run_id, browser_pid, ats_packet=None, writing_run_id=None):
     job_id = app['job_id']
+    if (store.get(scope, 'application', app['id']) or {}).get('version') != app['version']:
+        raise ValueError('Preparation changed while the employer form was open')
     store.put(scope, 'application_review', app['id'], {
         'job_id': job_id, 'application_version': app['version'], 'page_url': page_url,
         'resume_sha256': app['base_resume']['original_file']['sha256'],
         'cover_letter_sha256': cover['sha256'] if cover else None,
-        'writing_run_id': cover['writing_run_id'] if cover else None,
+        'writing_run_id': writing_run_id or (cover['writing_run_id'] if cover else None),
+        **({'ats_packet': ats_packet} if ats_packet else {}),
         'fields': fields, 'answers': answers, 'steps': steps, 'run_id': run_id, 'browser_pid': browser_pid,
         'model_assessments': [j for j in judgments.values() if j.get('source_type') == 'model_judgment'],
         'input_hash': _hash([app['profile'], source_answers]),

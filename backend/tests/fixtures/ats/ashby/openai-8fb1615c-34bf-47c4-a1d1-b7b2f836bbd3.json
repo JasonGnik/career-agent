@@ -1,0 +1,537 @@
+{
+  "meta": {
+    "ats": "ashby",
+    "board": "openai",
+    "job_id": "8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3",
+    "source_url": "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting",
+    "job_url": "https://jobs.ashbyhq.com/openai/8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3",
+    "apply_url": "https://jobs.ashbyhq.com/openai/8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3/application",
+    "title": "Technical Program Manager, Compute Infrastructure"
+  },
+  "query_name": "ApiJobPosting",
+  "payload": {
+    "id": "8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3",
+    "title": "Technical Program Manager, Compute Infrastructure",
+    "departmentName": "Technical Program Management",
+    "departmentExternalName": "Technical Program Management",
+    "locationName": "San Francisco",
+    "locationAddress": null,
+    "workplaceType": "Hybrid",
+    "employmentType": "FullTime",
+    "isListed": true,
+    "isConfidential": false,
+    "teamNames": [
+      "Technical Program Management"
+    ],
+    "secondaryLocationNames": [],
+    "compensationTierSummary": "$207K \u2013 $285K \u2022 Offers Equity",
+    "compensationTiers": [
+      {
+        "id": "0d6cf591-134b-4e0a-9f75-94d669550b3f",
+        "title": null,
+        "tierSummary": "$207K \u2013 $285K \u2022 Offers Equity",
+        "__typename": "JobPostingCompensationTiers"
+      }
+    ],
+    "applicationDeadline": null,
+    "compensationTierGuideUrl": null,
+    "scrapeableCompensationSalarySummary": "$207K - $285K",
+    "compensationPhilosophyHtml": "<p style=\"min-height:1.5em\">The base pay offered may vary depending on multiple individualized factors, including market location, job-related knowledge, skills, and experience. If the role is non-exempt, overtime pay will be provided consistent with applicable laws.  In addition to the salary range listed above, total compensation also includes generous equity, performance-related bonus(es) for eligible employees, and the following benefits.</p><ul style=\"min-height:1.5em\"><li><p style=\"min-height:1.5em\">Medical, dental, and vision insurance for you and your family, with employer contributions to Health Savings Accounts</p></li><li><p style=\"min-height:1.5em\">Pre-tax accounts for Health FSA, Dependent Care FSA, and commuter expenses (parking and transit)</p></li><li><p style=\"min-height:1.5em\">401(k) retirement plan with employer match</p></li><li><p style=\"min-height:1.5em\">Paid parental leave (up to 24 weeks for birth parents and 20 weeks for non-birthing parents), plus paid medical and caregiver leave (up to 8 weeks)</p></li><li><p style=\"min-height:1.5em\">Paid time off: flexible PTO for exempt employees and up to 15 days annually for non-exempt employees</p></li><li><p style=\"min-height:1.5em\">13+ paid company holidays, and multiple paid coordinated company office closures throughout the year for focus and recharge, plus paid sick or safe time (1 hour per 30 hours worked, or more, as required by applicable state or local law)</p></li><li><p style=\"min-height:1.5em\">Mental health and wellness support</p></li><li><p style=\"min-height:1.5em\">Employer-paid basic life and disability coverage</p></li><li><p style=\"min-height:1.5em\">Annual learning and development stipend to fuel your professional growth</p></li><li><p style=\"min-height:1.5em\">Daily meals in our offices, and meal delivery credits as eligible</p></li><li><p style=\"min-height:1.5em\">Relocation support for eligible employees</p></li><li><p style=\"min-height:1.5em\">Additional taxable fringe benefits, such as charitable donation matching and wellness stipends, may also be provided.</p></li></ul><p style=\"min-height:1.5em\">More details about our benefits are available to candidates during the hiring process.</p><p style=\"min-height:1.5em\">This role is at-will and OpenAI reserves the right to modify base pay and other compensation components at any time based on individual performance, team or company results, or market conditions.</p>",
+    "applicationLimitCalloutHtml": "<p>Please Note: we have set up limits for applications across roles.  Candidates may not apply more than 5 times in any 180 day span.</p>",
+    "shouldAskForTextingConsent": false,
+    "shouldAskForWhatsAppConsent": false,
+    "candidateTextingPrivacyPolicyUrl": null,
+    "candidateTextingTermsAndConditionsUrl": null,
+    "legalEntityNameForTextingConsent": "OpenAI",
+    "automatedProcessingLegalNotice": {
+      "automatedProcessingLegalNoticeRuleId": "531a701b-3aa3-4204-816f-1bb31b6f8948",
+      "automatedProcessingLegalNoticeHtml": null,
+      "__typename": "JobPostingAutomatedProcessingLegalNotice"
+    },
+    "__typename": "JobPostingDetails",
+    "applicationForm": {
+      "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e",
+      "formControls": [
+        {
+          "identifier": "1b26ec9b-203a-4914-95e2-1aa3a70c8eb7",
+          "title": "Submit",
+          "__typename": "FormControl"
+        }
+      ],
+      "errorMessages": [],
+      "formErrors": [],
+      "sections": [
+        {
+          "title": null,
+          "descriptionHtml": null,
+          "fieldEntries": [
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e__systemfield_name",
+              "field": {
+                "id": "7e52a066-3830-4e99-81ea-97fa59136793",
+                "path": "_systemfield_name",
+                "humanReadablePath": "Name",
+                "title": "Legal Name",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "String",
+                "__autoSerializationID": "StringField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": "<p>Please enter your legal name exactly as shown on your government-issued ID. This helps keep records accurate for later hiring steps.</p>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_09a328e0-8d57-4f88-86ab-688de1657b17",
+              "field": {
+                "id": "83f1729e-9bec-40e1-85d4-3655bc4d3c76",
+                "path": "09a328e0-8d57-4f88-86ab-688de1657b17",
+                "humanReadablePath": "",
+                "title": "Preferred Name (if applicable)",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "String",
+                "__autoSerializationID": "StringField"
+              },
+              "fieldValue": null,
+              "isRequired": false,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e__systemfield_email",
+              "field": {
+                "id": "ed8ea0e8-8414-45e8-8bc3-ee8209242b5c",
+                "path": "_systemfield_email",
+                "humanReadablePath": "Email",
+                "title": "Email",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Email",
+                "__autoSerializationID": "EmailField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e__systemfield_resume",
+              "field": {
+                "id": "76e0b382-45dc-4b44-aaee-8af8597429d5",
+                "path": "_systemfield_resume",
+                "humanReadablePath": "Resume",
+                "title": "Resume",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "File",
+                "__autoSerializationID": "FileField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_20f8883c-d278-427c-9465-dc614f612e1f",
+              "field": {
+                "id": "928c2dab-6baa-424f-9f5f-8dfafd911ebe",
+                "path": "20f8883c-d278-427c-9465-dc614f612e1f",
+                "humanReadablePath": "",
+                "title": "Phone Number",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Phone",
+                "__autoSerializationID": "PhoneField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e__systemfield_location",
+              "field": {
+                "id": "5cb8b477-223a-4d1a-b955-f524f7e02756",
+                "path": "_systemfield_location",
+                "humanReadablePath": "Location",
+                "title": "Where are you currently located?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Location",
+                "locationTypes": [
+                  "Country",
+                  "Region",
+                  "City"
+                ],
+                "__autoSerializationID": "LocationField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_3f4e05d4-dd62-48ef-96ca-d9f293ae18d4",
+              "field": {
+                "id": "7b53bcfc-59ae-4896-8594-f7ee6752b74c",
+                "path": "3f4e05d4-dd62-48ef-96ca-d9f293ae18d4",
+                "humanReadablePath": "",
+                "title": "When can you start a new role?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Date",
+                "__autoSerializationID": "DateField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_bed95633-1b6e-4cd0-9eaf-c5a9f75ac35d",
+              "field": {
+                "id": "bfbb6bef-6836-4801-9241-7ea9bbf6cc34",
+                "path": "bed95633-1b6e-4cd0-9eaf-c5a9f75ac35d",
+                "humanReadablePath": "",
+                "title": "Are you authorized to work in the country where the job is located?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Boolean",
+                "__autoSerializationID": "BooleanField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_bda78810-f000-4f1c-99c5-f783e161f2f7",
+              "field": {
+                "id": "68f6db8e-796c-4ce9-a6f7-18570d8d0495",
+                "path": "bda78810-f000-4f1c-99c5-f783e161f2f7",
+                "humanReadablePath": "",
+                "title": "Will you now or in the future require sponsorship for employment visa status in this country?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Boolean",
+                "__autoSerializationID": "BooleanField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": "<p>We may provide immigration and sponsorship support to new employees based on their unique circumstances.</p>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_d33e2a8f-3742-4e5e-b91c-b7607d3cdf63",
+              "field": {
+                "id": "7cb20246-e349-45b2-909b-f6f710b0aabd",
+                "path": "d33e2a8f-3742-4e5e-b91c-b7607d3cdf63",
+                "humanReadablePath": "",
+                "title": "Are you able to work from our US office three days per week?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Boolean",
+                "__autoSerializationID": "BooleanField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_f189fed2-624b-41a1-a76f-0c67a2611d1a",
+              "field": {
+                "id": "c7a04d68-8671-4ff0-9b39-6309eb99f19b",
+                "path": "f189fed2-624b-41a1-a76f-0c67a2611d1a",
+                "humanReadablePath": "",
+                "title": "Additional Information",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "LongText",
+                "__autoSerializationID": "LongTextField"
+              },
+              "fieldValue": null,
+              "isRequired": false,
+              "descriptionHtml": "<p>Please share anything else you want us to know, such as your motivation to apply or additional context for your application.</p>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            }
+          ],
+          "isHidden": null,
+          "__typename": "FormSectionRender"
+        },
+        {
+          "title": null,
+          "descriptionHtml": null,
+          "fieldEntries": [
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_a90e16d2-baaf-4c31-b3e5-70b53f261040",
+              "field": {
+                "id": "d628754c-a55e-4d0d-a161-d59a47ca09af",
+                "path": "a90e16d2-baaf-4c31-b3e5-70b53f261040",
+                "humanReadablePath": "",
+                "title": "Applicant Arbitration Agreement Acknowledgement",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "MultiValueSelect",
+                "selectableValues": [
+                  {
+                    "label": "I acknowledge that I have opened, read, and understood the Arbitration Agreement. I understand that by submitting my application, I am agreeing to be bound by the terms of the Arbitration Agreement.",
+                    "value": "I acknowledge that I have opened, read, and understood the Arbitration Agreement. I understand that by submitting my application, I am agreeing to be bound by the terms of the Arbitration Agreement.",
+                    "isArchived": false
+                  }
+                ],
+                "__autoSerializationID": "MultiValueSelectField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": "<p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://cdn.openai.com/pdf/applicant-arbitration-agreement.pdf\">Applicant Arbitration Agreement</a></p>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "028f86c2-7584-46b1-ac0c-f23ffc40233e_7fe82de7-a1d7-4d8a-95a5-e5cc9adc84ea",
+              "field": {
+                "id": "c99abc11-6518-49e9-b432-94e2b6df969e",
+                "path": "7fe82de7-a1d7-4d8a-95a5-e5cc9adc84ea",
+                "humanReadablePath": "",
+                "title": "I hereby certify that I have not knowingly withheld any information that might adversely affect my chances for employment and that the answers given by me are true and correct to the best of my knowledge. I further certify that I, the undersigned applicant, have personally completed this application. I understand that, to the extent permitted by applicable law, any omission or misstatement of material fact on this application or on any document used to secure employment shall be grounds for rejection of this application or for immediate discharge if I am employed, regardless of the time elapsed before discovery.\u00a0",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "MultiValueSelect",
+                "selectableValues": [
+                  {
+                    "label": "I confirm I have read the above.",
+                    "value": "I confirm I have read the above.",
+                    "isArchived": false
+                  }
+                ],
+                "__autoSerializationID": "MultiValueSelectField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": "<p><strong>OpenAI is not seeking, nor should you disclose, any information that may be subject to confidentiality obligations to third parties, including but not limited to, your current employer.</strong></p>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            }
+          ],
+          "isHidden": null,
+          "__typename": "FormSectionRender"
+        }
+      ],
+      "sourceFormDefinitionId": "{\"kind\":\"CompositeFormDefinitionId-JobPostingApplicationFormV2\",\"formDefinitionId\":\"f457d347-8ac2-496f-89c6-0087822a7bbb\",\"jobPostingId\":\"8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3\",\"jobBoardSuperType\":\"External\"}",
+      "__typename": "FormRender"
+    },
+    "surveyForms": [
+      {
+        "id": "f52cd807-74e0-479b-bb73-921ee5f32e86",
+        "formControls": [
+          {
+            "identifier": "b781cb5e-4c87-498f-9116-21e485b32320",
+            "title": "Submit",
+            "__typename": "FormControl"
+          }
+        ],
+        "errorMessages": [],
+        "formErrors": [],
+        "sections": [
+          {
+            "title": null,
+            "descriptionHtml": "<p><strong>U.S. EQUAL EMPLOYMENT OPPORTUNITY INFORMATION</strong> \u00a0\u00a0(Completion is voluntary and will not subject you to adverse treatment)</p><p></p><p>OpenAI provides equal employment opportunities to applicants and employees without regard to race, color, religion, sex, sexual orientation, gender identity, national origin, protected veteran status, disability, or any other classification protected by applicable law.</p><p></p><p>OpenAI is a federal contractor or subcontractor subject to certain governmental recordkeeping and reporting requirements for the administration of civil rights laws and regulations. Employment decisions are made on the basis of job-related criteria without regard to race, ethnicity, color, religion, sex, sexual orientation, gender identity, marital status, age, genetic information, national origin, disability, protected veteran status, or any other classification protected by applicable law.</p><p></p><p>We invite all applicants to voluntarily self-identify their race, ethnicity, and gender. Submission of the information on this form is strictly voluntary and refusal to provide it will not subject you to any adverse treatment. Information obtained will be retained in a confidential file and separate from personnel records. This information may only be used in accordance with the provision of applicable federal laws, executive orders, and regulations. If you want more information about any of the sections, please check with a company representative.</p>",
+            "fieldEntries": [
+              {
+                "id": "f52cd807-74e0-479b-bb73-921ee5f32e86__systemfield_eeoc_gender",
+                "field": {
+                  "id": "f2f0c09b-1346-4fa8-ad2a-5b33eec18f43",
+                  "path": "_systemfield_eeoc_gender",
+                  "humanReadablePath": "Gender",
+                  "title": "Gender",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "ValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "Male",
+                      "value": "male"
+                    },
+                    {
+                      "label": "Female",
+                      "value": "female"
+                    },
+                    {
+                      "label": "Decline to self-identify",
+                      "value": "decline_to_self_identify"
+                    }
+                  ],
+                  "__autoSerializationID": "ValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": "<p>Input gender</p>",
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              },
+              {
+                "id": "f52cd807-74e0-479b-bb73-921ee5f32e86__systemfield_eeoc_race",
+                "field": {
+                  "id": "74685c06-5225-4970-aa85-a28f0cc7cfcd",
+                  "path": "_systemfield_eeoc_race",
+                  "humanReadablePath": "Race",
+                  "title": "Race",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "ValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "Hispanic or Latino",
+                      "value": "hispanic_or_latino"
+                    },
+                    {
+                      "label": "White (Not Hispanic or Latino)",
+                      "value": "white"
+                    },
+                    {
+                      "label": "Black or African American (Not Hispanic or Latino)",
+                      "value": "black_or_african_american"
+                    },
+                    {
+                      "label": "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)",
+                      "value": "native_hawaiian_or_other_pacific_islander"
+                    },
+                    {
+                      "label": "Asian (Not Hispanic or Latino)",
+                      "value": "asian"
+                    },
+                    {
+                      "label": "American Indian or Alaska Native (Not Hispanic or Latino)",
+                      "value": "american_indian_or_alaska_native"
+                    },
+                    {
+                      "label": "Two or More Races (Not Hispanic or Latino)",
+                      "value": "two_or_more_races"
+                    },
+                    {
+                      "label": "Decline to self-identify",
+                      "value": "decline_to_self_identify"
+                    }
+                  ],
+                  "__autoSerializationID": "ValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": "<ul><li><p><strong>Hispanic or Latino</strong> - A person of Cuban, Mexican, Puerto Rican, South or Central American, or other Spanish culture or origin regardless of race.</p></li></ul><ul><li><p><strong>White</strong> (Not Hispanic or Latino) - A person having origins in any of the original peoples of Europe, the Middle East, or North Africa.</p></li><li><p><strong>Black or African American</strong> (Not Hispanic or Latino) - A person having origins in any of the Black racial groups of Africa.</p></li><li><p><strong>Native Hawaiian or Other Pacific Islander</strong> (Not Hispanic or Latino) - A person having origins in any of the peoples of Hawaii, Guam, Samoa, or other Pacific Islands.</p></li><li><p><strong>Asian</strong> (Not Hispanic or Latino) - A person having origins in any of the original peoples of the Far East, Southeast Asia, or the Indian Subcontinent, including, for example, Cambodia, China, India, Japan, Korea, Malaysia, Pakistan, the Philippine Islands, Thailand, and Vietnam.</p></li><li><p><strong>American Indian or Alaska Native</strong> (Not Hispanic or Latino) - A person having origins in any of the original peoples of North and South America (including Central America), and who maintain tribal affiliation or community attachment.</p></li><li><p><strong>Two or More Races</strong> (Not Hispanic or Latino) - All persons who identify with more than one of the above five races.</p></li></ul>",
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              }
+            ],
+            "isHidden": null,
+            "__typename": "FormSectionRender"
+          },
+          {
+            "title": null,
+            "descriptionHtml": "<p><strong>SELF-IDENTIFICATION OF VETERAN STATUS</strong> \u00a0(Completion is voluntary and will not subject you to adverse treatment)</p><p>OpenAI is a Government contractor subject to Section 4212 of the Vietnam Era Veterans\u2019 Readjustment Assistance Act of 1974, as amended by the Jobs for Veterans Act of 2002, which requires Government contractors to take affirmative action to employ and advance in employment protected veterans. If you believe that you belong to any of the following categories of protected veterans, please indicate by making the appropriate selection.</p><ul><li><p><strong>Disabled veteran</strong> \u2013 A veteran who served on active duty in the U.S. military and is entitled to disability compensation (or who but for the receipt of military retired pay would be entitled to disability compensation) under laws administered by the Secretary of Veterans Affairs, or was discharged or released from active duty because of a service-connected disability</p></li><li><p><strong>Recently separated veteran</strong> \u2013 A veteran separated during the three-year period beginning on the date of the veteran's discharge or release from active duty in the U.S military, ground, naval, or air service</p></li><li><p><strong>Active duty wartime or campaign badge veteran</strong> \u2013 A veteran who served on active duty in the U.S. military during a war, or in a campaign or expedition for which a campaign badge was authorized under the laws administered by the Department of Defense</p></li><li><p><strong>Armed forces service medal veteran</strong> \u2013 A veteran who, while serving on active duty in the U.S. military, ground, naval, or air service, participated in a United States military operation for which an Armed Forces service medal was awarded pursuant to Executive Order 12985 (61 Fed. Reg. 1209).</p></li></ul>",
+            "fieldEntries": [
+              {
+                "id": "f52cd807-74e0-479b-bb73-921ee5f32e86__systemfield_eeoc_veteran_status",
+                "field": {
+                  "id": "b975e810-864c-4f51-a47f-b17c4bcc9918",
+                  "path": "_systemfield_eeoc_veteran_status",
+                  "humanReadablePath": "Veteran Status",
+                  "title": "Veteran Status",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "ValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "I identify as one or more of the classifications of protected veteran listed above",
+                      "value": "protected_veteran"
+                    },
+                    {
+                      "label": "I am not a protected veteran",
+                      "value": "non_protected_veteran"
+                    },
+                    {
+                      "label": "I decline to self-identify for protected veteran status",
+                      "value": "decline_to_self_identify"
+                    }
+                  ],
+                  "__autoSerializationID": "ValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": null,
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              }
+            ],
+            "isHidden": null,
+            "__typename": "FormSectionRender"
+          }
+        ],
+        "sourceFormDefinitionId": "b7e158ed-b22d-4238-a533-483e1010a799",
+        "__typename": "FormRender"
+      }
+    ],
+    "recaptchaAction": "job_apply_low"
+  }
+}

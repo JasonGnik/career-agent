@@ -20,7 +20,7 @@ def canonical_posting(url):
             if m:
                 region = 'eu:' if '.eu.' in host else ''
                 return f'greenhouse:{region}{m[1].casefold()}:{m[2]}'
-        if host in {'jobs.ashbyhq.com', 'jobs.lever.co'}:
+        if host in {'jobs.ashbyhq.com', 'jobs.lever.co', 'jobs.eu.lever.co'}:
             parts = path.strip('/').split('/')
             if len(parts) in {2, 3} and (len(parts) == 2 or parts[2] in {'application', 'apply'}):
                 return f'{host}:{parts[0].casefold()}:{parts[1]}'

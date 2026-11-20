@@ -63,7 +63,7 @@ export type ApplicationReview = {
   job: { title: string; company: string };
   draft_version: string;
   page_url: string;
-  fields: { index: number; label: string; type: string; value: string; checked?: boolean; option_label?: string }[];
+  fields: { index: number; label: string; type: string; value: string; checked?: boolean; option_label?: string; needs_review?: boolean; review_reason?: string }[];
   model_assessments: { question: string; answer: string; explanation: string; evidence: { source_id: string; quote: string }[] }[];
   resume_name: string;
   resume_text: string;

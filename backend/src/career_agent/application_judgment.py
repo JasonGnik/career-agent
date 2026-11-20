@@ -136,8 +136,10 @@ def answer_contract_errors(proposed,questions,options):
     return errors
 
 
-def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,cover_letter=None,question_options=None,job_id=None):
+def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,cover_letter=None,question_options=None,job_id=None,draft_motivation=False):
     policy=dict((store.get(scope,"application_profile","current") or {}).get("judgment_policy", {}))
+    if draft_motivation:
+        policy.setdefault('motivation_drafting', True)
     preferences=store.discovery_snapshot(scope).get('preferences',{}) if hasattr(store,'discovery_snapshot') else {}
     if preferences.get('salary_min'):
         policy.update(minimum_annual_salary=preferences['salary_min'],salary_currency=preferences.get('salary_currency') or 'USD',salary_instruction='Never propose compensation below the saved minimum. Express an annual range in the saved currency. Salary discretion does not override this floor.')

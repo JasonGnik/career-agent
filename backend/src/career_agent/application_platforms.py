@@ -1,9 +1,11 @@
 """Platform capabilities are implementation claims, never a promise of site coverage."""
 from urllib.parse import urlsplit
+from .ats_schema import GREENHOUSE, LEVER, parse_posting
 
 HOSTS = {
     'ashby': ('jobs.ashbyhq.com',),
-    'greenhouse': ('job-boards.greenhouse.io', 'boards.greenhouse.io'),
+    'greenhouse': tuple(GREENHOUSE),
+    'lever': tuple(LEVER),
     'workday': ('myworkdayjobs.com',),
     'icims': ('icims.com',),
     'paycom': ('paycomonline.net',),
@@ -20,7 +22,7 @@ def platform_for(url):
 
 def capabilities(url):
     name = platform_for(url)
-    return {'platform': name, 'inspection': 'generic_accessible_dom',
+    return {'platform': name, 'inspection': 'public_form_schema_and_selectors' if parse_posting(url) else 'generic_accessible_dom',
             'account_handling': 'user_handoff',
             'confirmation': 'job_bound_receipt_required',
             'coverage': 'offline_contract_tested_live_coverage_incomplete',

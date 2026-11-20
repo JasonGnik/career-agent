@@ -1,4 +1,4 @@
-"""Bounded Greenhouse form inspection/contact-and-PDF filling. Never submits.
+"""Bounded manual ATS form inspection and contact/PDF filling. Never submits.
 
 The user supplies the employer URL, reviews the observed title and form, and
 explicitly confirms identity before filling. These calls share the employer browser lock with
@@ -10,13 +10,13 @@ import json
 from pathlib import Path
 import re
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
+from .ats_filler import SUBMIT_GUARD, prepare_route
+from .ats_schema import parse_posting
 from .applications import application_view
 from .browser_source import _locked, _connection, BrowserStop
 from .store import ident, now
 
-HOSTS = {'boards.greenhouse.io', 'job-boards.greenhouse.io',
-         'boards.eu.greenhouse.io', 'job-boards.eu.greenhouse.io'}
 MAX_FIELDS = 100
 SNAPSHOT = r'''() => {
  const visible = e => !!(e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
@@ -38,26 +38,18 @@ SNAPSHOT = r'''() => {
 
 def greenhouse_url(url):
     """Only individual job pages on fixed public Greenhouse hosts; no arbitrary URL."""
-    try:
-        parsed = urlsplit(url)
-        if (parsed.scheme != 'https' or parsed.hostname not in HOSTS or parsed.username or parsed.password
-            or parsed.port not in (None,443) or not re.fullmatch(r'/[A-Za-z0-9_-]+/jobs/[0-9]+/?', parsed.path)):
-            raise ValueError()
-        return urlunsplit(('https', parsed.hostname, parsed.path.rstrip('/'), '', ''))
-    except (TypeError, ValueError):
-        raise ValueError('Use an individual HTTPS Greenhouse employer job URL, such as https://job-boards.greenhouse.io/company/jobs/12345') from None
+    posting = parse_posting(url)
+    if posting and posting.ats == 'greenhouse':
+        return posting.apply_url
+    raise ValueError('Use an individual HTTPS Greenhouse job URL')
 
 
 def application_url(url):
-    """Supported direct employer forms; no arbitrary destinations."""
-    try:
-        p = urlsplit(url)
-        if p.scheme != 'https' or p.username or p.password or p.port not in (None,443): raise ValueError()
-        if p.hostname in HOSTS: return greenhouse_url(url)
-        if p.hostname in {'jobs.lever.co','jobs.eu.lever.co'} and re.fullmatch(r'/[A-Za-z0-9_-]+/[A-Za-z0-9-]+/apply/?',p.path) and '/..' not in p.path:
-            return urlunsplit(('https',p.hostname,p.path.rstrip('/'),'',''))
-    except (TypeError,ValueError): pass
-    raise ValueError('Use a direct Greenhouse job URL or Lever application URL ending in /apply. Other sites need an adapter test first.')
+    """Canonical browser destination for a supported direct employer form."""
+    posting = parse_posting(url)
+    if posting and (posting.ats != 'lever' or urlsplit(url).path.rstrip('/') == urlsplit(posting.apply_url).path):
+        return posting.apply_url
+    raise ValueError('Use an individual HTTPS Greenhouse or Ashby job URL, or a Lever application URL ending in /apply.')
 
 
 def _answer(profile,key):
@@ -83,12 +75,14 @@ def _session(connection, url, navigate):
             request = route.request
             if request.is_navigation_request() and request.frame == page.main_frame and not _same_url(request.url, url):
                 route.abort()
-            else: route.continue_()
+            else: prepare_route(route, url)
         page.route('**/*', guard)
         try:
+            page.add_init_script(SUBMIT_GUARD)
             if navigate:
                 page.goto(url, wait_until='domcontentloaded', timeout=20000)
                 page.locator('input,select,textarea').first.wait_for(state='attached', timeout=8000)
+            page.evaluate('() => {' + SUBMIT_GUARD + '}')
             yield page
         finally:
             page.unroute('**/*', guard)
@@ -125,7 +119,7 @@ def _mapping(field):
         return 'resume' if any('resume' in value for value in (label,name,id)) else None
     if field['type'] not in ('text','email','tel'): return None
     candidates = {label,name,id}
-    for key, names in {'full_name':{'name','full_name','fullname'},
+    for key, names in {'full_name':{'name','full_name','fullname','_systemfield_name','legal_name'},
                        'first_name':{'first_name','firstname','job_application_first_name'},
                        'last_name':{'last_name','lastname','job_application_last_name'},
                        'email':{'email','email_address','job_application_email'},
@@ -142,8 +136,10 @@ def _plan(snapshot, application):
             # Repeated fields could belong to separate forms or hidden widgets.
             mapping = None
         value = _answer(application.get('profile') or {}, mapping) if mapping != 'resume' else bool((application.get('base_resume') or {}).get('original_available'))
-        if mapping and value:
-            items.append({'index':field['index'], 'field':mapping, 'label':field['label'], 'type':field['type'], 'accept':field.get('accept','')})
+        if mapping and value and (field.get('id') or field.get('name')):
+            key = 'id' if field.get('id') else 'name'
+            selector = ':is(input,textarea,select)[' + key + '=' + json.dumps(field[key]) + ']'
+            items.append({'index':field['index'], 'selector':selector, 'field':mapping, 'label':field['label'], 'type':field['type'], 'accept':field.get('accept','')})
         elif field.get('required'):
             missing.append({'index':field['index'], 'label':field['label'], 'reason':'Needs your answer; not filled automatically.'})
     return items, missing
@@ -234,7 +230,9 @@ def fill_application_form(store,scope,application_id,expected_form_fingerprint,*
                         raise BrowserStop('Preparation changed during filling; review partial entries manually', 'form_changed')
                     if _fingerprint(_observed(page,url),app['version']) != expected_form_fingerprint:
                         raise BrowserStop('Form changed during filling; review partial entries manually', 'form_changed')
-                    field = page.locator('input,select,textarea').nth(item['index'])
+                    field = page.locator(item['selector'])
+                    if field.count() != 1:
+                        raise BrowserStop('Form control is no longer unique', 'form_changed')
                     if item['field'] == 'resume':
                         # Keep the original uploaded filename, rather than its storage key.
                         field.set_input_files({'name':app['base_resume']['name'],'mimeType':'application/pdf','buffer':data},timeout=5000)
