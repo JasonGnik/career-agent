@@ -1,4 +1,4 @@
-"""Run Career Agent's isolated browser headlessly; use --login for visible manual sign-in.
+"""Run Career Agent's isolated browser headlessly for employer application forms.
 
 No credentials are copied from the user's everyday Chrome profile. The local CDP
 endpoint is for the project's single browser worker, never other coding agents.
@@ -30,8 +30,7 @@ def chromium_binary():
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--login',action='store_true',help='Open a visible window only for manual sign-in')
-    args=parser.parse_args()
+    parser.parse_args()
     PROFILE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (PROFILE.parent / 'session.lock').open('w') as lock:
         try:
@@ -50,8 +49,7 @@ def main():
                 str(chrome), f'--user-data-dir={PROFILE}',
                 '--remote-debugging-address=127.0.0.1', f'--remote-debugging-port={PORT}',
                 '--no-first-run', '--no-default-browser-check',
-                *(['--new-window'] if args.login else ['--headless=new','--window-size=1440,1000']),
-                'https://www.linkedin.com/login' if args.login else 'about:blank',
+                '--headless=new', '--window-size=1440,1000', 'about:blank',
             ], stdout=log, stderr=log, start_new_session=True)
         connection = PROFILE.parent / 'connection.json'
         try:
@@ -68,9 +66,9 @@ def main():
             else:
                 raise SystemExit('Dedicated browser did not become ready.')
             connection.write_text(json.dumps({'endpoint': f'http://127.0.0.1:{PORT}',
-                'profile': str(PROFILE), 'pid': process.pid, 'purpose': 'career-agent-only','mode':'login' if args.login else 'headless'}, indent=2))
+                'profile': str(PROFILE), 'pid': process.pid, 'purpose': 'career-agent-only','mode':'headless'}, indent=2))
             connection.chmod(0o600)
-            print('Career Agent browser ready: '+('visible manual login' if args.login else 'headless background worker (no window)'),flush=True)
+            print('Career Agent browser ready for employer forms',flush=True)
             while process.poll() is None:
                 time.sleep(.5)
         except KeyboardInterrupt:

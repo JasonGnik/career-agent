@@ -1,4 +1,4 @@
-"""Run one explicitly authorized application test, without draining queued work."""
+"""Run one application preparation test, without draining queued work."""
 import fcntl
 import json
 import sys
@@ -16,7 +16,7 @@ with (store.app_path.parent/'worker.lock').open('a') as lock:
         raise SystemExit('Accounting pause requires review before running')
     with store.db() as db: db.execute('UPDATE experiment_budget SET paused_reason=NULL WHERE id=1')
     try:
-        result=execute_application(store,LOCAL_SCOPE,sys.argv[1],authorized_job_id=sys.argv[1] if '--submit-approved' in sys.argv else None,application_url=sys.argv[sys.argv.index('--application-url')+1] if '--application-url' in sys.argv else None,writing_run_id=sys.argv[sys.argv.index('--writing-run')+1] if '--writing-run' in sys.argv else None,restart='--restart' in sys.argv,max_turns=24)
+        result=execute_application(store,LOCAL_SCOPE,sys.argv[1],application_url=sys.argv[sys.argv.index('--application-url')+1] if '--application-url' in sys.argv else None,writing_run_id=sys.argv[sys.argv.index('--writing-run')+1] if '--writing-run' in sys.argv else None,restart='--restart' in sys.argv,max_turns=24)
         output=store.app_path.parent/'last-application-test.json'
         output.write_text(json.dumps(result,indent=2));output.chmod(0o600)
         print(json.dumps({'run_id':result['run_id'],'report':result['report'],'cost_usd':result['cost']['estimated_usd']}),flush=True)

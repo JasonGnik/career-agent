@@ -281,6 +281,12 @@ class Store:
                     AND json_extract(parent.payload,'$.journey_id') IS NOT NULL
                 )""")
 
+    def get_run(self, scope, run_id):
+        with self.db() as db:
+            row = db.execute("SELECT * FROM runs WHERE scope=? AND id=?", (scope, run_id)).fetchone()
+        if row:
+            return {**json.loads(row["payload"]), "id":row["id"], "status":row["status"], "created_at":row["created_at"]}
+
     def runs(self, scope):
         with self.db() as db:
             rows = db.execute("SELECT * FROM runs WHERE scope=? ORDER BY created_at DESC", (scope,)).fetchall()

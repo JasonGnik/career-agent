@@ -22,7 +22,7 @@ findings remain in [the harness review](harness-review-2026-11-09.md).
 Opportunity, Company Research, Recruiter Research and writing-draft harnesses;
 material review UI; batch campaigns; local traces/evals; a sequential browser
 worker; public search; scoped memory; SQLite state; and a shared budget ledger.
-Base-resume packets, a manual outcome tracker and an experimental Greenhouse inspect/fill adapter are now implemented. Automatic submission and confirmation detection are not built.
+Base-resume packets, a manual outcome tracker and an experimental Greenhouse inspect/fill adapter are now implemented. Supported employer forms can be submitted after individual human approval. Submission attempts and employer receipts are recorded.
 A five-result discovery test does not validate 20 jobs/day or 100 applications/week.
 
 ## Application milestone
@@ -32,11 +32,10 @@ A five-result discovery test does not validate 20 jobs/day or 100 applications/w
 - Record the exact base resume version. Collect contact details and required
   answers such as work authorization, sponsorship, start date and salary only as
   needed. Ask for missing answers rather than inventing them.
-- Inspect the form, fill it using one controlled browser worker, and show a preview.
-  Handle sign-in or verification as an explicit handoff. Add submission only with
-  authorization and persist confirmation evidence; clicking Submit is not proof.
-- Persist an attempt before submission. After an ambiguous timeout, inspect the
-  existing attempt before retrying to avoid duplicate applications.
+- The browser worker prepares a form for the review queue. Sign-in and verification
+  require a user handoff. Submission requires the saved human approval for the exact draft.
+- The executor reserves one attempt before clicking and records employer confirmation.
+  An ambiguous timeout goes to receipt reconciliation.
 - Keep an event history for preparing, needs input, submitted, interview, rejected,
   offer and accepted. Count first interviews per application separately from rounds.
 - Show cumulative lines over time and clear totals for submitted applications,

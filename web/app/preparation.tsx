@@ -1,4 +1,5 @@
 'use client';
+import { DiscoverySourceOptions } from './search-settings';
 import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -57,7 +58,7 @@ export function CampaignWorkspace({ data, busy, create, resume, inspect, review 
   data: AppState; busy: boolean; create: (body: CampaignInput) => void;
   resume: (id: string) => void; inspect: (id: string, agent: string) => void; review: (id: string) => void;
 }) {
-  const [source, setSource] = useState('linkedin_browser');
+  const [source, setSource] = useState('web');
   const [target, setTarget] = useState(5);
   const [cover, setCover] = useState(true);
   const [company, setCompany] = useState(false);
@@ -65,17 +66,17 @@ export function CampaignWorkspace({ data, busy, create, resume, inspect, review 
   const [selected, setSelected] = useState('');
   const campaigns = data.campaigns || [];
   const campaign = campaigns.find(c => c.id === selected) || campaigns[0];
-  const ready = source === 'linkedin_browser' ? data.browser?.ready : source === 'web' ? data.provider.ready : (data.provider.model_ready ?? data.provider.ready);
+  const ready = source === 'web' ? data.provider.ready : (data.provider.model_ready ?? data.provider.ready);
   const hasResume = !!data.documents.length || !!data.materials?.some(isResume);
   const funded = !data.experiment_budget || (data.experiment_budget.status === 'active' && data.experiment_budget.remaining_usd > 0);
   const active = campaigns.some(c => activeCampaign(c.status));
   const budgetPaused = data.experiment_budget?.status === 'paused';
   return <section className="campaign-workspace" aria-label="Discovery to drafts">
     <div className="panel campaign-create"><div className="section-heading"><div><span className="eyebrow">DISCOVERY → DRAFTS</span><h2>Prepare your next applications.</h2><p className="muted">Find a batch of jobs and prepare materials you can review. Research is optional.</p></div><Layers3 size={27} /></div>
-      <div className="form-grid"><label>Job source<select value={source} onChange={e => setSource(e.target.value)}><option value="linkedin_browser">LinkedIn · dedicated browser</option><option value="web">Public web · Tavily</option><option value="greenhouse">Configured employer boards</option></select></label><label>Target jobs<select value={target} onChange={e => setTarget(Number(e.target.value))}>{[5, 10, 20].map(n => <option key={n} value={n}>{n} jobs</option>)}</select></label></div>
+      <div className="form-grid"><label>Job source<select value={source} onChange={e => setSource(e.target.value)}><DiscoverySourceOptions /></select></label><label>Target jobs<select value={target} onChange={e => setTarget(Number(e.target.value))}>{[5, 10, 20].map(n => <option key={n} value={n}>{n} jobs</option>)}</select></label></div>
       <div className="campaign-options"><label><input type="checkbox" checked={cover} onChange={e => setCover(e.target.checked)} /><span>Prepare cover letters<small>Use your base when available; tailor with resume facts.</small></span></label><label><input type="checkbox" checked={company} onChange={e => setCompany(e.target.checked)} /><span>Company research<small>Add public company context before writing.</small></span></label><label><input type="checkbox" checked={recruiter} onChange={e => setRecruiter(e.target.checked)} /><span>Recruiter research<small>Find supported contacts; no messages are sent.</small></span></label></div>
       {!hasResume && <p className="alert warning">Add a resume in Materials before preparing drafts.</p>}
-      {source === 'linkedin_browser' && <BrowserReadiness data={data} />}{!ready && source !== 'linkedin_browser' && <p className="muted">{source === 'linkedin_browser' ? data.browser?.blocked || data.browser?.note || 'The dedicated browser or model needs setup.' : data.provider.missing.join(' · ')}</p>}
+      {!ready && <p className="muted">{data.provider.missing.join(' · ')}</p>}
       <div className="button-row"><Button label={budgetPaused ? 'Waiting for budget review' : active ? 'Batch in progress' : `Find and prepare ${target} jobs`} variant="primary" isDisabled={busy || active || !hasResume || !ready || !funded || ((company || recruiter) && !data.provider.ready) || (source === 'greenhouse' && !data.preferences.boards.length)} onClick={() => create({ source, max_results: target, cover_letter: cover, company_research: company, recruiter_research: recruiter })} /><span className="muted">Drafts only · shared testing budget</span></div>
     </div>
     {campaigns.length > 0 && <><div className="section-heading"><h2>Batch progress</h2><label>Batch<select value={campaign?.id || ''} onChange={e => setSelected(e.target.value)}>{campaigns.map(c => <option key={c.id} value={c.id}>{stamp(c.created_at)} · {c.max_results} jobs · {campaignLabel(c.status, budgetPaused)}</option>)}</select></label></div>{campaign && <CampaignProgress campaign={campaign} data={data} busy={busy} resume={resume} inspect={inspect} review={review} />}</>}
@@ -128,22 +129,4 @@ export function WritingReview({ run, inspect, saveBase, busy, budgetPaused = fal
     </>}
     <Button label="Inspect writer trace and cost" variant="secondary" onClick={() => inspect(run.id, 'writing')} />
   </section>;
-}
-
-export function browserReadinessLabel(data: AppState): string {
-  const b = data.browser;
-  if (!(data.provider.model_ready ?? data.provider.ready)) return 'Model setup needed';
-  if (b?.blocked) return 'Browser access paused';
-  if (!b?.configured) return 'Dedicated browser not open';
-  const searches = (b.search_limit ?? 0) - (b.searches_used ?? 0);
-  const reads = (b.posting_read_limit ?? 0) - (b.posting_reads_used ?? 0);
-  if (b.cached_only || (reads <= 0 && (b.cached_readable_count ?? 0) > 0)) return 'Cached evidence only';
-  if (reads <= 0 || (searches <= 0 && !(b.cached_leads_count ?? 0))) return 'Browser allowance reached';
-  if (searches <= 0) return 'Known leads available';
-  return b.ready ? 'Ready for controlled discovery' : 'Browser needs attention';
-}
-
-export function BrowserReadiness({ data }: { data: AppState }) {
-  const b = data.browser;
-  return <div className="browser-readiness" role="status"><strong>{browserReadinessLabel(data)}</strong><p>{b?.blocked || (!(data.provider.model_ready ?? data.provider.ready) ? data.provider.model_missing?.join(' · ') : !b?.configured ? 'Open the dedicated Google Chrome for Testing window and sign into LinkedIn there.' : (b?.posting_reads_used ?? 0) >= (b?.posting_read_limit ?? 0) ? 'New browser actions need an updated testing allowance. Saved evidence retains its original observation date.' : 'One worker searches and selects job details. Sign-in is checked during a controlled action; a connection alone does not verify it.')}</p><small>{b?.searches_used ?? 0} / {b?.search_limit ?? 0} results pages · {b?.posting_reads_used ?? 0} / {b?.posting_read_limit ?? 0} detail selections or posting visits</small></div>;
 }

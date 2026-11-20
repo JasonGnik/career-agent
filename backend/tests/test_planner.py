@@ -31,7 +31,7 @@ def test_alias_and_previously_owned_jobs_are_not_fresh():
     assert fresh_candidates(row,[alias,job('fresh'),job('fresh')],2)==[job('fresh')]
 
 
-def test_blocked_job_replaced_until_confirmed_target(tmp_path,monkeypatch):
+def test_blocked_job_replaced_until_review_queue_is_full(tmp_path,monkeypatch):
     s,calls=setup(tmp_path,monkeypatch,count=2,blocked='0')
     def discover(store,r):
         calls.append('discovery')
@@ -45,10 +45,11 @@ def test_blocked_job_replaced_until_confirmed_target(tmp_path,monkeypatch):
     monkeypatch.setattr('career_agent.harness.execute',discover)
     j=create(s,'web',max_results=2,cover_letter=False)
     result=run(s,j['id'])
-    assert result['status']=='completed' and result['progress']['confirmed']==2
+    assert result['status']=='ready_for_review' and result['progress']['ready_for_review']==2
+    assert result['progress']['confirmed']==0
     assert calls==['discovery','0','1','discovery','2']
     assert result['jobs'][0]['status']=='needs_attention'
-    assert result['planner_decisions'][-1]['action']=='complete'
+    assert result['planner_decisions'][-1]['action']=='review'
 
 
 def test_uncertain_submission_is_not_replaced_or_replayed(tmp_path,monkeypatch):
@@ -97,7 +98,7 @@ def test_replacement_discovery_checkpoint_not_replayed_after_crash(tmp_path,monk
         'jobs':[{'job_id':'0','job_snapshot':job('0'),'status':'needs_attention','stage':'applying'}]})
     result=run(s,j['id'])
     assert calls==['1']
-    assert result['status']=='completed'
+    assert result['status']=='ready_for_review'
 
 
 def test_exception_after_claim_reserves_slot_before_next_job(tmp_path,monkeypatch):
@@ -121,14 +122,14 @@ import pytest
 @pytest.mark.parametrize('tracker_status',['submitted','interview','offer','accepted','rejected','withdrawn'])
 def test_confirmed_receipt_survives_tracker_advancement_on_resume(tmp_path,monkeypatch,tracker_status):
     from career_agent.applications import prepare_application
-    from career_agent.application_submission import claim_attempt,record_confirmed_submission
+    from career_agent.application_submission import record_confirmed_submission
     from career_agent.journeys import resume
     from test_workflow_batch import unpause_for_offline_test
     s,calls=setup(tmp_path,monkeypatch,count=1,blocked='0')
     j=create(s,'web',cover_letter=False)
     result=run(s,j['id']);rid=result['jobs'][0]['application_run_id']
     app=prepare_application(s,SCOPE,'0')
-    claim_attempt(s,SCOPE,app['id'],rid)
+    s.put(SCOPE,'submission_attempt',app['id'],{'status':'claimed','run_id':rid})
     record_confirmed_submission(s,SCOPE,app['id'],rid,'Your application was sent to Company 0','https://example.com/jobs/0','Company 0')
     app=s.get(SCOPE,'application',app['id']);app['status']=tracker_status
     s.put(SCOPE,'application',app['id'],app)

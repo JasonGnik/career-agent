@@ -1,5 +1,7 @@
 # Current decisions
 
+Current policy uses public web discovery and Greenhouse boards. The browser is reserved for employer forms. Historical LinkedIn browser experiments below are retired.
+
 - Personal project under `/Users/jasonking/Projects/career-agent`.
 - Agent management is the primary workspace: per-agent harness, tools, memory, model and ops.
 - Opportunity, Company Research and Recruiter Research are implemented; live validation is in progress.

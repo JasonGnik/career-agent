@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def cover_letter_artifact(store, scope, job_id, writing_run_id, resume_id):
-    run=next((r for r in store.runs(scope) if r['id']==writing_run_id),None)
+    run=store.get_run(scope,writing_run_id)
     if not run or run.get('status')!='completed' or run.get('agent')!='writing':
         raise ValueError('Completed writing run required')
     report=run.get('writing_report') or {}

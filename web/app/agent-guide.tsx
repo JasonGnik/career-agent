@@ -3,7 +3,7 @@ import type { Agent } from './types';
 const guides: Record<string, { goal: string; steps: string[]; memory: string; finish: string }> = {
   opportunity: {
     goal: 'Turn your search settings into a batch of relevant, source-linked jobs. Your resume is not used to judge fit at this stage.',
-    steps: ['Receive the roles, filters and requested job count.', 'Search for a batch of leads using the selected source: LinkedIn browser, Tavily or employer boards.', 'Read promising postings together, reusing cached evidence. Check closures, prior applications, filters and uncertainty.', 'Save supported matches and distinguish excluded jobs from candidates still needing review.'],
+    steps: ['Receive the roles, filters and requested job count.', 'Search for a batch of leads using the selected source: public web search or Greenhouse boards.', 'Read promising postings together, reusing cached evidence. Check closures, prior applications, filters and uncertainty.', 'Save supported matches and distinguish excluded jobs from candidates still needing review.'],
     memory: 'Loads recent explicit search feedback at the start; can retrieve other preferences, facts, active procedural lessons and dated outcomes. The baseline discovery skill loads on demand.',
     finish: 'Stops when the target is reached, a resource limit is reached, or the model stalls. Partial results are saved. It does not apply. A preparation batch can queue the optional research stages you selected after discovery.',
   },

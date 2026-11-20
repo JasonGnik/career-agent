@@ -12,7 +12,7 @@ from typing import Literal
 
 
 class CampaignRequest(StrictModel):
-    source: Literal['web', 'linkedin_browser', 'greenhouse'] = 'linkedin_browser'
+    source: Literal['web', 'greenhouse'] = 'web'
     max_results: int = Field(default=5, ge=1, le=20)
     cover_letter: bool = True
     company_research: bool = False

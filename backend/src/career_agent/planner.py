@@ -1,8 +1,7 @@
 """Pure, bounded completion planner. No browser actions or model calls.
 
-Models interpret applications; this control plane enforces submission accounting.
-An uncertain submission reserves a target slot until reconciled, so replacement
-work cannot accidentally exceed the user's authorized submission count.
+Prepared drafts, confirmed receipts and uncertain attempts reserve target slots.
+The target controls the amount of preparation. Human approval is application-scoped.
 """
 from .job_identity import job_identity_keys
 
@@ -12,10 +11,11 @@ def progress(row):
     confirmed = sum(j.get('status') == 'completed' for j in jobs)
     uncertain = sum(j.get('status') != 'completed' and j.get('submission_uncertain', False) for j in jobs)
     pending = sum(j.get('status') == 'pending' for j in jobs)
+    ready = sum(j.get('status') == 'ready_for_review' for j in jobs)
     target = row.get('max_results', 1)
     return {'target': target, 'confirmed': confirmed, 'uncertain': uncertain,
-            'pending': pending, 'blocked': sum(j.get('status') == 'needs_attention' for j in jobs),
-            'open_slots': max(0, target - confirmed - uncertain)}
+            'ready_for_review': ready, 'pending': pending, 'blocked': sum(j.get('status') == 'needs_attention' for j in jobs),
+            'open_slots': max(0, target - confirmed - uncertain - ready)}
 
 
 def decide(row):
@@ -23,6 +23,8 @@ def decide(row):
     policy = row.get('planner', {})
     if p['confirmed'] >= p['target']:
         return {'action': 'complete', 'reason': 'Confirmed submission target reached', **p}
+    if p['open_slots'] == 0 and p['ready_for_review'] and not p['uncertain']:
+        return {'action':'review', 'reason':'Review each prepared application in Applications', **p}
     if p['open_slots'] == 0:
         return {'action': 'reconcile', 'reason': 'Unconfirmed submissions reserve remaining target slots', **p}
     if p['pending']:

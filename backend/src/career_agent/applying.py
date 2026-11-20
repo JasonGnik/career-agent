@@ -9,14 +9,16 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .store import ident, now
 from .providers import AnthropicProvider
-from .applications import prepare_application, refresh_application, get_application_profile, _original
-from .browser_source import _locked, _connection, BrowserStop, _save_state, allowance
+from .applications import prepare_application, refresh_application, _original
+from .browser_source import _locked, _connection, BrowserStop
+from .search_policy import linkedin_host
+from .application_approvals import save_review, current_draft, approval_for, claim_approved_attempt
 from .discovery import public_url
 from .application_judgment import assess_questions, normalize, confirmed_equivalent, answers_for_job
 from .application_materials import cover_letter_artifact
 from .application_privacy import approved_privacy_answer
 from .application_tools import inspect_application, model_tools, checked_tool_action, tool_name, post_action_result, classify_report, wait_for_upload_acceptance, optional_updates_answers, fill_verified_field, select_verified_option, application_job_context
-from .application_submission import validate_submission, claim_attempt, confirmation, record_confirmed_submission, verification_required, same_job, mark_submission_phase, reconcile_submission_observation
+from .application_submission import review_submit_target, confirmation, record_confirmed_submission, verification_required, same_job, mark_submission_phase, reconcile_submission_observation
 
 ROOT = Path(__file__).resolve().parents[3]
 SYSTEM = (ROOT/'agents/applying/system.md').read_text()+'\n'+(ROOT/'agents/applying/skills/SKILL.md').read_text()+'\nYou may close a cookie notice or reject optional cookies to reveal the application. Do not accept optional tracking.'
@@ -38,7 +40,7 @@ OBSERVE=r'''() => {
  window.__careerObservedElements=elements;
  return {url:location.href,title:document.title,dialog_active:!!dialog,text:((dialog||document.body).innerText||'').slice(0,10000),
  controls:elements.map((e,index)=>({index,tag:e.tagName.toLowerCase(),type:e.type||'',
- name:e.name||'',id:e.id||'',role:e.getAttribute('role')||(e.getAttribute('aria-haspopup')==='listbox'?'combobox':''),selected_text:e.closest('.select__control')?.querySelector('.select__single-value')?.textContent||'',
+ name:e.name||'',id:e.id||'',autocomplete:e.autocomplete||'',role:e.getAttribute('role')||(e.getAttribute('aria-haspopup')==='listbox'?'combobox':''),selected_text:e.closest('.select__control')?.querySelector('.select__single-value')?.textContent||'',
  label:(e.tagName==='BUTTON'&&/^(?:Attach|Upload(?: resume| cover letter| file)?)$/i.test(e.innerText.trim())&&e.parentElement?.querySelector('input#resume[type=file]')?'Upload resume':e.tagName==='BUTTON'&&/^(?:Attach|Upload(?: resume| cover letter| file)?)$/i.test(e.innerText.trim())&&e.parentElement?.querySelector('input#cover_letter[type=file]')?'Upload cover letter':e.type==='file'&&e.id==='resume'?'Resume':e.type==='file'&&e.id==='cover_letter'?'Cover letter':ariaText(e)||[...e.labels||[]].map(x=>ariaText(x)||x.innerText).join(' ')||e.getAttribute('aria-label')||e.innerText||e.placeholder||e.name||e.getRootNode().host?.innerText||nearbyLabel(e)||(e.type==='file' && dialog && /Resume\*/i.test(dialog.innerText) && document.querySelectorAll('input[type=file]').length===1 ? 'Resume upload' : '')).trim().slice(0,2000),
  option_label:e.type==='radio'?(e.parentElement?.parentElement?.innerText||'').trim():'',
  href:e.href||null,form_associated:!!e.form,required:!!e.required||e.getAttribute('aria-required')==='true',disabled:!!e.disabled,filled:e.getAttribute('role')==='combobox'?!!e.closest('.select__control')?.querySelector('.select__single-value'):e.type==='checkbox'||e.type==='radio'?e.checked:!!e.value,checked:!!e.checked,
@@ -49,7 +51,6 @@ OBSERVE=r'''() => {
  .map(x=>{const e=elements[x.index];if(e.type==='file'){const heading=e.closest('[data-testid=field]')?.querySelector('[id$=\"-label\"]');if(heading)x.label=heading.innerText.normalize('NFD').replace(/[\u0300-\u036f]/g,'');}return x;})
  .map(x=>{const e=elements[x.index];if(e.closest('.employment-form')&&/^(?:start|end) date (?:month|year)/i.test(x.label))x.label='Employment history: '+x.label;return x;})
  .map(x=>{const e=elements[x.index],f=e.closest('fieldset');if(e.type==='radio'&&f){const q=f.querySelector(':scope > legend, :scope > .ashby-application-form-question-title');if(q){x.label=q.innerText.trim();x.option_label=[...e.labels||[]].filter(l=>l!==q).map(l=>l.innerText.trim()).join(' ');x.required=x.required||q.className.includes('_required_')||x.label.endsWith('*');x.selection_mode='single';}}return x;})
- .map(x=>{const e=elements[x.index],f=e.closest('fieldset');if(location.hostname==='www.linkedin.com'&&e.type==='checkbox'&&f){const q=f.parentElement.querySelector(':scope > p');const option=e.parentElement.parentElement.querySelector(':scope > p');if(q&&option&&/^(Yes|No)$/i.test(option.innerText.trim())&&f.querySelectorAll('input[type=checkbox]').length===2){x.type='radio';x.label=q.innerText.trim();x.option_label=option.innerText.trim();x.name=f.parentElement.getAttribute('componentkey')||f.getAttribute('aria-describedby');x.required=x.label.endsWith('*');}}return x;})
  .filter(x=>!auxiliaryForm(elements[x.index])&&(!dialog||dialog.contains(elements[x.index])||x.type==='file'&&x.label==='Resume upload')&&(visible(elements[x.index])||x.type==='file'||[...elements[x.index].labels||[]].some(visible))).slice(0,160)};
 }'''
 
@@ -142,9 +143,21 @@ def uncheck_follow(page,control):
 
 
 def destination(url):
+    if linkedin_host((urlsplit(url).hostname or '').rstrip('.')):
+        raise ValueError('Choose the direct employer application URL')
     if not public_url(url) or urlsplit(url).scheme!='https' or urlsplit(url).port not in (None,443):
         raise ValueError('Only observed public HTTPS application destinations are allowed')
     return url
+
+
+def guard_employer_navigation(route):
+    if route.request.is_navigation_request():
+        try:
+            destination(route.request.url)
+        except ValueError:
+            route.abort()
+            return
+    route.continue_()
 
 
 def application_entry(label, job_title=None):
@@ -162,7 +175,6 @@ def employer_handoff(observation, target, landed_url, job_url, application_url=N
     Merely navigating elsewhere or clicking a non-application link cannot bind it.
     """
     if same_job(landed_url, observation['url']): return None
-    if urlsplit(landed_url).hostname in ('www.linkedin.com', 'linkedin.com'): return None
     if not (same_job(observation['url'], job_url) or
             application_url and same_job(observation['url'], application_url)):
         raise ValueError('Employer handoff did not originate at the saved job')
@@ -186,12 +198,6 @@ def assert_no_upload_error(page,element=None):
     text=element.evaluate("e => (e.closest('[role=group]')||document.body).innerText") if element else page.evaluate("() => document.body.innerText")
     if re.search(r"upload (?:didn't finish|failed)|failed to upload|could not upload|error uploading",text,re.I):
         raise ValueError('The application reports an upload failure; a visible filename is not proof of attachment')
-
-
-def resume_upload_available(controls):
-    return any((c['type']=='file' and re.search(r'resume|cv',c['label'],re.I)) or
-               (c['tag']=='button' and re.fullmatch(r'upload (?:resume|cv)',c['label'],re.I))
-               for c in controls if not c.get('disabled'))
 
 
 def pending_document_action(controls,steps,letter_required):
@@ -247,10 +253,14 @@ def validate_action(action, observation, profile, job_title=None):
     if kind in ('open','click'):
         if re.search(r'submit|send|finish|complete application|agree|accept|sign.?in|log.?in|register|create account',label,re.I):
             raise ValueError('Submission, consent and authentication controls are unavailable')
+        if label.casefold() in ('apply', 'apply now', 'apply for this job') and (target.get('form_associated') or
+                (urlsplit(observation['url']).hostname == 'ats.rippling.com' and not target.get('href')) or
+                any(c.get('type') == 'file' for c in observation['controls'])):
+            raise ValueError('Final application controls require human approval')
         cookie_decline = bool(re.search(r'cookies?',observation.get('text',''),re.I) and (label.casefold() in ('decline','reject all','reject all cookies','only necessary cookies') or observation.get('dialog_active') and label.casefold()=='close'))
-        if not cookie_decline and not application_entry(label,job_title) and not re.fullmatch(r'(?:autofill with resume|easy apply(?: to this job)?|edit contact info|back|next|continue|review(?: application)?)',label,re.I):
+        if not cookie_decline and not application_entry(label,job_title) and not re.fullmatch(r'(?:autofill with resume|back|next|continue|review(?: application)?)',label,re.I):
             raise ValueError('Only explicit application entry or progression controls may be used')
-        if target.get('type')=='submit' and not (cookie_decline and target.get('form_associated') is False): raise ValueError('Native form submission is disabled in this test')
+        if target.get('type')=='submit' and not (cookie_decline and target.get('form_associated') is False): raise ValueError('Native form submission requires human approval')
         if kind=='open': destination(target.get('href') or '')
     elif kind=='fill':
         key=action.get('profile_key')
@@ -316,7 +326,147 @@ def country_option(target,profile):
     return matches[0]['value']
 
 
-def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,max_turns=12,max_seconds=300,authorized_job_id=None,restart=False,application_url=None,writing_run_id=None,journey_id=None,authorize_recruitment_privacy=False,materials_snapshot=None,authorize_accounts=False):
+
+def required_handoff(observation):
+    text = observation['text']
+    code_field = any(c.get('autocomplete') == 'one-time-code' or
+                     re.search(r'(verification|security|one.time) code', c.get('label',''), re.I)
+                     for c in observation['controls'] if c.get('tag') == 'input')
+    if code_field or verification_required(text) or observation.get('human_verification') or re.search(r'captcha', text, re.I):
+        return {'status':'verification_required', 'blocker_code':'human_verification',
+                'reason':'Complete employer verification yourself.', 'missing_details':[]}
+    if observation.get('account_required') or re.search(
+            r'(?:sign in|log in|create an account) to (?:apply|continue)|^(?:create (?:an? |your )?account|sign in|log in)$',
+            text, re.I | re.M):
+        return {'status':'blocked', 'blocker_code':'account_required',
+                'reason':'Employer account or login requires your attention.', 'missing_details':[]}
+
+
+def inspect_review(page, observation, job, profile, original, steps, application_url, required_cover):
+    if observation['validation_errors'] or observation['pending_uploads']:
+        raise ValueError('Resolve form errors and pending uploads before review')
+    review = {**observation, 'text':page.inner_text('body')}
+    if required_cover and (not any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps)
+                           or required_cover['filename'] not in review['text']):
+        raise ValueError('Selected cover letter is missing')
+    fields = read_field_values(page, observation)
+    target = review_submit_target(review, job, profile, original, steps, application_url, fields)
+    if target and page.evaluate("()=>[...document.querySelectorAll('input,select,textarea')].some(e=>e.willValidate&&!e.validity.valid)"):
+        raise ValueError('The employer form still has invalid fields')
+    return review, fields, target
+
+
+def submit_approved_application(store, scope, job_id, app_id, draft_version):
+    from playwright.sync_api import sync_playwright
+
+    draft = current_draft(store, scope, job_id, app_id)
+    approval = approval_for(store, scope, draft)
+    if not approval or approval['draft_version'] != draft_version:
+        raise ValueError('This application needs current human approval')
+    with _locked(store) as root, sync_playwright() as playwright:
+        connection = _connection(root)
+        if draft['browser_pid'] != connection['pid']:
+            raise ValueError('Prepare the form again in the current browser session')
+        browser = playwright.chromium.connect_over_cdp(connection['endpoint'], timeout=10000, no_defaults=True)
+        application_url = destination(draft['page_url'])
+        context = browser.contexts[0]
+        tabs = [p for p in context.pages if p.url == application_url]
+        if len(tabs) != 1:
+            raise ValueError('The reviewed employer form must be open in exactly one tab')
+        page = tabs[0]
+        job = store.get(scope, 'job', job_id)
+        store.assert_job_usable(scope, job)
+        app = store.get(scope, 'application', app_id)
+        profile = {**app['profile'], 'answers':draft['answers']}
+        steps = draft['steps'].copy()
+        rid = draft['run_id']
+        observation = inspect_application(page, OBSERVE)
+        handoff = required_handoff(observation)
+        if handoff:
+            raise ValueError(handoff['reason'])
+        assert_no_upload_error(page)
+        cover = cover_letter_artifact(store,scope,job_id,draft['writing_run_id'],app['base_resume']['source_id']) if draft['writing_run_id'] else None
+        required_cover = cover if any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps) else None
+        _, fields, target = inspect_review(page, observation, job, profile, app['base_resume']['original_file'],
+                                           steps, application_url, required_cover)
+        if fields != draft['fields'] or not target or page.url != application_url:
+            raise ValueError('Employer form changed. Prepare it again before approval.')
+        control = element_at(page, target['index'])
+        if not claim_approved_attempt(store, scope, job_id, app_id, draft_version):
+            raise ValueError('The approval changed or a submission has already been attempted')
+        store.event(scope,rid,'submission_attempted',{'application_id':app_id,'job_id':job_id,
+                    'submission_authorized':True,'approved_at':approval['approved_at']})
+        try:
+            def submission_response(response):
+                if response.request.method=='POST':
+                    parsed=urlsplit(response.url)
+                    detail={'method':'POST','host':parsed.hostname,'path':parsed.path,'status':response.status}
+                    # HTTP 200 can contain a GraphQL application error.
+                    # Record only error diagnostics, never request bodies,
+                    # headers, cookies, or the full API response.
+                    if parsed.hostname==urlsplit(page.url).hostname and 'json' in response.headers.get('content-type',''):
+                        try:
+                            body=response.json()
+                            detail['result_types']=submission_api_summary(body)
+                            request_data=response.request.post_data_json
+                            if isinstance(request_data,dict) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,100}',str(request_data.get('operationName',''))):
+                                detail['operation']=request_data['operationName']
+                            if isinstance(body,dict) and isinstance(body.get('errors'),list):
+                                detail['errors']=[{'message':str(e.get('message',''))[:500],'code':str((e.get('extensions') or {}).get('code',''))[:100]} for e in body['errors'][:5] if isinstance(e,dict)]
+                        except Exception: pass
+                    store.event(scope,rid,'submission_network_response',detail)
+            page.on('response',submission_response)
+            context.route('**/*', guard_employer_navigation)
+            try:
+                mark_submission_phase(store,scope,app_id,rid,'dispatching')
+                page.evaluate('window.__careerSubmitOnce=true')
+                control.click(timeout=8000)
+                steps.append({'action':'submit_application','label':target['label']})
+                for _ in range(30):
+                    destination(page.url)
+                    result=page.evaluate(OBSERVE)
+                    result['text']=page.inner_text('body')
+                    handoff = required_handoff(result)
+                    if handoff:
+                        mark_submission_phase(store,scope,app_id,rid,'verification_pending')
+                        store.event(scope,rid,'submission_verification_required',{
+                            'application_id':app_id, 'kind':handoff['blocker_code'], 'message':handoff['reason']})
+                        break
+                    if confirmation(result['text'],job['company'],page.url,application_url):
+                        record_confirmed_submission(store,scope,app_id,rid,result['text'],page.url,job['company'])
+                        store.event(scope,rid,'submission_confirmed',{'application_id':app_id,'observation':result})
+                        break
+                    page.wait_for_timeout(1000)
+                else:
+                    store.event(scope,rid,'submission_unconfirmed_observation',{'url':result['url'],'title':result.get('title'),'text':result['text'][:12000],'required_unfilled':[c['label'] for c in result['controls'] if c['required'] and not c['filled'] and c['type']!='radio']})
+                    mark_submission_phase(store,scope,app_id,rid,'uncertain')
+            finally:
+                context.unroute('**/*', guard_employer_navigation)
+                page.remove_listener('response',submission_response)
+                if page.url == application_url:
+                    page.evaluate('window.__careerSubmitOnce=false')
+        except Exception as exc:
+            store.event(scope,rid,'submission_error',{'message':str(exc)[:300]})
+        phase = store.get(scope, 'submission_attempt', app_id)['status']
+        submission_confirmed = phase == 'confirmed'
+        status, reason = {
+            'confirmed': ('submitted', 'Employer confirmed application sent'),
+            'verification_pending': ('verification_required', 'Complete employer verification yourself.'),
+        }.get(phase, ('submission_uncertain', 'Inspect the employer response to reconcile this attempt.'))
+        report = dict(status=status, reason=reason, missing_details=[], submitted=submission_confirmed,
+                      submission_attempted=True, steps=steps)
+        report.update(classify_report(report))
+        previous = store.get_run(scope, rid)
+        report = {**previous.get('report',{}), **report}
+        remember_application(store,scope,rid,job_id,report)
+        store.finish(scope,rid,'completed' if submission_confirmed else 'partial', {
+            'report':report,'summary':report['reason'],
+            'evaluation':{**previous.get('evaluation',{}),'submission':report['status'],'completion':report['status']}})
+        store.event(scope,rid,'submission_result',report)
+        return report
+
+
+def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,max_turns=12,max_seconds=300,restart=False,application_url=None,writing_run_id=None,journey_id=None,materials_snapshot=None):
     job=store.get(scope,'job',job_id)
     if not job: raise ValueError('Saved job not found')
     store.assert_job_usable(scope,job)
@@ -326,11 +476,6 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
     if application_url:
         application_url=destination(application_url)
         if urlsplit(application_url).hostname not in ('jobs.ashbyhq.com','job-boards.greenhouse.io','boards.greenhouse.io','jobs.gem.com','workiva.wd503.myworkdayjobs.com','ats.rippling.com','careers.wtwco.com','knexus.applicantpool.com','recruiting.ultipro.com'): raise ValueError('Unsupported verified employer destination')
-    for prior in ([] if application_url else store.runs(scope)):
-        observed=(prior.get('report') or {}).get('page_url','')
-        if (prior.get('job') or {}).get('id')==job_id and urlsplit(observed).hostname in ('job-boards.greenhouse.io','boards.greenhouse.io'):
-            if any(e['kind']=='browser_observation' and e['payload'].get('url')==observed for e in store.events(scope,prior['id'])):
-                application_url=destination(observed);break
     binding=store.get(scope,'application_destination',job_id) or {}
     if not application_url and binding.get('job_id') == job_id and binding.get('url'):
         application_url = destination(binding['url'])
@@ -345,29 +490,23 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
         if not current or current.get('text')!=doc.get('text') or _original(store,current)!=_original(store,doc): raise ValueError('Frozen original resume changed')
     cover=cover_letter_artifact(store,scope,job_id,writing_run_id,doc['id']) if writing_run_id else None
     app=prepare_application(store,scope,job_id,doc['id'])
+    if app['job_id'] != job_id:
+        raise ValueError('This posting belongs to another saved application')
     if store.get(scope,'submission_attempt',app['id']): return reconcile_application(store,scope,app['id'])
     app=refresh_application(store,scope,app['id'],app['version'],doc['id'])
     if app['missing_fields']: raise ValueError('Missing application details: '+', '.join(app['missing_fields']))
-    profile=get_application_profile(store,scope)
-    profile['answers']=answers_for_job(store,scope,job_id)
+    profile={**app['profile']}
+    source_answers=answers_for_job(store,scope,job_id)
+    profile['answers']=source_answers.copy()
     profile['full_name']=' '.join([profile['first_name'],profile['last_name']])
-    submission_enabled=authorized_job_id==job_id
     tool=copy.deepcopy(TOOL);system=SYSTEM+'\nUse the named application capabilities. Each tool returns verified effects, missing fields and validation errors. A click with navigation_no_progress is not a completed step; use new evidence to recover, or report the concrete blocker. Do not repeat an unchanged failed action indefinitely.'
-    if authorized_job_id and not submission_enabled: raise ValueError('Authorization does not match the saved job')
     if cover:
         system+='\nAn edited cover letter is provided for this exact job. Upload it with upload_cover_letter to an identified cover-letter input before submission. Do not substitute it for the original resume. If no cover-letter field is offered, continue with the original resume; do not invent an upload field. Report that the letter was not accepted by this form.\n'
-    if submission_enabled:
-        tool['input_schema']['properties']['action']['enum'].append('submit_application')
-        tool['description']='One observed browser action. Submit application is available only for this explicitly authorized job.'
-        system=system.replace('Stop before submission.','Submit this one explicitly authorized application after checking final review.').replace('At a final review or submit screen, finish with ready_for_review; never submit.','At final review, use submit_application on Submit application. The executor checks authorization and records the confirmation. Do not finish ready_for_review when submission is authorized.').replace('Authentication, verification and final submission require handoff.','Authentication and verification require handoff.')
-        system+='\nWhen submission_readiness.ready is true, use submit_application at its target. All required review checks passed; do not invent extra fields or repeat completed actions.\n'
-        system+='\nLeave optional diversity/demographic surveys unanswered; they are not blockers.\n'
-        system+='\nThis run is authorized to submit only the provided job. Restart from contact information: if Easy Apply resumes a later page, go Back until the contact page, verify it, then proceed through every page with the original resume. Never apply to another job. Do not send recruiter messages.\n'
-    rid=ident();start=time.monotonic();submission_attempted=False;submission_confirmed=False
+    rid=ident();start=time.monotonic()
 
-    payload={'mode':'anthropic','source':'linkedin_browser','agent':'applying','result_type':'application',
-        'harness_version':'applying-v0.3','journey_id':journey_id,'job':job,'snapshot':{'document_id':doc['id'],'application_id':app['id'],'cover_letter':cover},
-        'summary':'Single authorized application' if submission_enabled else 'Preparing one application; submission disabled','jobs':[]}
+    payload={'mode':'anthropic','source':'employer_form','agent':'applying','result_type':'application',
+        'harness_version':'application-review-v4','journey_id':journey_id,'job':job,'snapshot':{'document_id':doc['id'],'application_id':app['id'],'cover_letter':cover},
+        'summary':'Preparing one application for human review','jobs':[]}
     with store.db() as db: db.execute('INSERT INTO runs VALUES (?,?,?,?,?)',(rid,scope,'running',json.dumps(payload),now()))
     if journey_id:
         journey=store.get(scope,'journey',journey_id)
@@ -375,7 +514,7 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
         store.put(scope,'journey',journey_id,journey)
     report={'status':'blocked','reason':'Execution limit reached','missing_details':[]};steps=[]
     if application_url and same_job(binding.get('url',''),application_url): steps.append({'action':'employer_handoff','job_id':job_id,'url':application_url})
-    store.event(scope,rid,'run_started',{'job_id':job_id,'application_id':app['id'],'max_turns':max_turns,'max_seconds':max_seconds,'submission_enabled':submission_enabled})
+    store.event(scope,rid,'run_started',{'job_id':job_id,'application_id':app['id'],'max_turns':max_turns,'max_seconds':max_seconds,'submission_authorized':False})
     try:
         provider=provider_factory(store,scope,rid,search_required=False,**({'model_key':'CAREER_APPLICATION_MODEL'} if provider_factory is AnthropicProvider else {}))
         provider.run_cap=min(provider.run_cap,.25)
@@ -388,36 +527,24 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                 judgment_provider=provider_factory(store,scope,rid,search_required=False,model_key='CAREER_JUDGMENT_MODEL')
                 judgment_provider.run_cap=provider.run_cap
         from playwright.sync_api import sync_playwright
-        with _locked(store) as (root,state), sync_playwright() as p:
-            if state.get('blocked'): raise BrowserStop(state['blocked'])
+        with _locked(store) as root, sync_playwright() as p:
             connection=_connection(root)
-            if connection.get('mode')!='headless': raise BrowserStop('Applications require background mode; restart scripts/browser_session.py without --login')
+            if connection.get('mode')!='headless': raise BrowserStop('Applications require background mode; start scripts/browser_session.py')
             browser=p.chromium.connect_over_cdp(connection['endpoint'],timeout=10000,no_defaults=True)
             context=browser.contexts[0]
             page=next((t for t in reversed(context.pages) if same_job(t.url,start_url)),None)
             if restart and page is not None:
-                previous=page
-                page=context.new_page()
-                page.goto(start_url,wait_until='domcontentloaded',timeout=25000)
-                previous.close()
+                page.close()
+                page=None
                 store.event(scope,rid,'application_restarted',{'job_id':job_id,'new_page':True,'previous_page_closed':True})
             checkpoint=store.get(scope,'application_checkpoint',app['id']) or {}
             if not restart and checkpoint.get('resume_sha256')==_original(store,doc)['sha256'] and checkpoint.get('cover_letter_sha256')==(cover['sha256'] if cover else None) and checkpoint.get('browser_pid')==connection.get('pid'):
                 resumed=next((t for t in reversed(context.pages) if t.url==checkpoint.get('page_url')),None)
-                if resumed is not None:
+                if resumed is not None and same_job(resumed.url,start_url):
                     page=resumed
                     steps.extend(x for x in checkpoint.get('steps',[]) if x.get('action') in ('contact_step_observed','employer_handoff'))
-            if not restart:
-                prior=next((r for r in store.runs(scope) if (r.get('job') or {}).get('id')==job_id and r.get('report',{}).get('page_url') and 'linkedin.com' not in urlsplit(r['report']['page_url']).hostname),None)
-                if prior:
-                    observed_url=destination(prior['report']['page_url'])
-                    external=next((t for t in reversed(context.pages) if same_job(t.url,observed_url)),None)
-                    if external is not None: page=external
             reuse=page is not None
             if not reuse:
-                if urlsplit(start_url).hostname in ('linkedin.com', 'www.linkedin.com'):
-                    if state['posting_reads']>=allowance(state)['posting_read_limit']: raise BrowserStop('LinkedIn posting allowance reached')
-                    state['posting_reads']+=1;state['last_action_at']=time.time();_save_state(root,state)
                 page=context.new_page()
             store.event(scope,rid,'browser_session',{'reused_existing_job_tab':reuse,'searches':0})
             def record_upload_response(response):
@@ -429,20 +556,15 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                 store.event(scope,rid,'upload_network_response',{'method':request.method,'host':urlsplit(response.url).hostname,'path':urlsplit(response.url).path,'status':response.status})
             context.on('response',record_upload_response)
             page.add_init_script("document.addEventListener('submit',e=>{if(!window.__careerSubmitOnce){e.preventDefault();e.stopImmediatePropagation();}},true)")
-            def guard(route):
-                req=route.request
-                if req.is_navigation_request():
-                    try: destination(req.url)
-                    except ValueError: route.abort();return
-                route.continue_()
-            context.route('**/*',guard)
+            context.route('**/*',guard_employer_navigation)
             try:
                 if not reuse: page.goto(start_url,wait_until='domcontentloaded',timeout=25000)
                 page.bring_to_front()  # Safe: this harness requires headless mode; activates only a virtual tab.
-                messages=[];failures=0;last_outcome=None;assessed=set();judgments={};navigation_visits={};account_actions=0
+                messages=[];failures=0;last_outcome=None;assessed=set();judgments={};navigation_visits={}
                 letter_field_seen=checkpoint.get('cover_letter_field_seen', False)
                 for turn in range(max_turns):
                     if time.monotonic()-start>max_seconds: break
+                    destination(page.url)
                     page.evaluate("() => { document.addEventListener('submit',e=>{if(!window.__careerSubmitOnce){e.preventDefault();e.stopImmediatePropagation();}},true); }")
                     observation=inspect_application(page,OBSERVE)
                     if not observation['controls']:
@@ -451,23 +573,17 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                         observation=inspect_application(page,OBSERVE)
                     letter_field_seen = letter_field_seen or any(re.search(r'cover[ _-]?letter', c.get('label',''), re.I) for c in observation['controls'])
                     letter_required = bool(cover and letter_field_seen)
+                    handoff = required_handoff(observation)
+                    if handoff:
+                        report = handoff
+                        break
                     if urlsplit(observation['url']).hostname=='signin-us.ultipro.com' and application_url and urlsplit(application_url).hostname=='recruiting.ultipro.com':
                         report={'status':'blocked','reason':'Employer account or sign-in required','missing_details':['Loftware / UKG account login']}
                         break
                     if not (same_job(observation['url'],job['url']) or application_url and same_job(observation['url'],application_url)):
                         store.event(scope,rid,'destination_mismatch',{'observed_url':observation['url'],'saved_job_url':job['url'],'bound_application_url':application_url})
                         raise ValueError('Current page is outside the authorized job destination')
-                    from .application_submission import record_existing_submission
-                    if record_existing_submission(store,scope,app['id'],rid,job,observation):
-                        submission_confirmed=True
-                        report={'status':'submitted','previously_submitted':True,'reason':'Existing LinkedIn submission observed; tracker reconciled without applying again','missing_details':[]}
-                        break
-                    if journey_id and turn==0 and urlsplit(page.url).hostname in ('www.linkedin.com','linkedin.com'):
-                        from .posting_contacts import capture
-                        contacts=capture(page)
-                        store.put(scope,'posting_contacts',job_id,{'contacts':contacts,'source_url':page.url,'observed_at':now(),'scope':'posting_hiring_team_only'})
-                        store.event(scope,rid,'posting_contacts_captured',{'count':len(contacts),'additional_navigation':False})
-                    if (re.search(r'1\s*/\s*\d+\s*pages',observation['text'],re.I) or application_url and urlsplit(page.url).hostname==urlsplit(application_url).hostname and any(re.fullmatch(r'(?:First |Full )?Name\W*',c['label'],re.I) for c in observation['controls']) and any(re.fullmatch(r'Email\W*',c['label'],re.I) for c in observation['controls'])) and not any(s['action']=='contact_step_observed' for s in steps):
+                    if (application_url and urlsplit(page.url).hostname==urlsplit(application_url).hostname and any(re.fullmatch(r'(?:First |Full )?Name\W*',c['label'],re.I) for c in observation['controls']) and any(re.fullmatch(r'Email\W*',c['label'],re.I) for c in observation['controls'])) and not any(s['action']=='contact_step_observed' for s in steps):
                         steps.append({'action':'contact_step_observed','label':'Contact information: first application page'})
                     for control in observation['controls']:
                         if control['type']=='checkbox' and control.get('checked') and re.match(r'^follow\b',control['label'],re.I):
@@ -498,32 +614,7 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                     store.put(scope,'application_checkpoint',app['id'],{'job_id':job_id,'run_id':rid,'page_url':page.url,'resume_id':doc['id'],'resume_sha256':_original(store,doc)['sha256'],'cover_letter_sha256':cover['sha256'] if cover else None,'cover_letter_field_seen':letter_field_seen,'steps':steps[-40:],'updated_at':now(),'restart':restart,'browser_pid':connection.get('pid')})
                     store.event(scope,rid,'browser_observation',observation)
                     store.event(scope,rid,'application_tool_result',{'tool':'inspect_application','state_id':observation['state_id'],'validation_errors':observation['validation_errors'],'missing_required':observation['missing_required'],'pending_uploads':observation['pending_uploads']})
-                    if re.search(r'captcha|verify (?:that )?you are human|security verification|unusual traffic|please complete the check above',page.locator('body').inner_text(),re.I):
-                        report={'status':'blocked','reason':'Verification challenge requires handoff','missing_details':[]};break
-                    if any(c['type']=='password' for c in observation['controls']):
-                        if account_actions>=2:
-                            report={'status':'blocked','blocker_code':'account_required','reason':'Account action limit reached; inspect account state before retrying','missing_details':[]};break
-                        from .application_accounts import ensure_account
-                        account_actions+=1
-                        account_result=ensure_account(store,scope,rid,page,employer_url=application_url or job['url'],email=profile['email'],authorized=authorize_accounts)
-                        store.event(scope,rid,'application_tool_result',{'tool':'ensure_account',**account_result})
-                        if account_result['status']=='reobserve':continue
-                        report={**account_result,'status':'blocked','account_status':account_result['status'],'missing_details':account_result.get('missing_details',[])};break
-                    # Consent is an explicit per-job authorization, never an inferred personal fact.
                     privacy_approval=store.get(scope,'application_privacy_authorization',job_id)
-                    if authorize_recruitment_privacy and submission_enabled and not privacy_approval and application_url and page.url==application_url:
-                        from .application_privacy import notice_hash
-                        for c in observation['controls']:
-                            if c.get('required') and c.get('role')=='combobox':
-                                notice=element_at(page,c['index']).evaluate("e => [...e.labels || []].map(l=>l.innerText).join(' ')")
-                                standard_notice=notice.startswith('When you apply to a job on this site, the personal data') and 'recruitment related activities' in notice
-                                candidate_notice=normalize(notice)==normalize(f"I confirm I have read, understood and accept the {job['company']} Candidate Privacy Notice and I consent to {job['company']} processing my personal data.")
-                                if (standard_notice or candidate_notice) and job['company'].casefold() in notice.casefold() and not re.search(r'marketing|newsletter|promotional',notice,re.I):
-                                    offered=screening_options(page,observation,[c['label']]).get(c['label'],[])
-                                    affirmative=[v for v in offered if normalize(v) in ('yes','acknowledge/confirm','i agree')]
-                                    if len(affirmative)!=1:continue
-                                    privacy_approval={'job_id':job_id,'url':page.url,'notice_sha256':notice_hash(notice),'answer':affirmative[0],'origin':'authorized_one_job_workflow'}
-                                    store.put(scope,'application_privacy_authorization',job_id,privacy_approval)
                     if privacy_approval:
                         for control in observation['controls']:
                             if control.get('required') and control.get('role')=='combobox':
@@ -577,48 +668,33 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                         report={'status':'blocked','reason':'Resume and memory did not establish all screening answers',
                             'missing_details':[j['plain_question'] for j in pending],'answer_assessments':pending}
                         break
-                    submission_readiness={'authorized':submission_enabled,'ready':False}
-                    if submission_enabled:
-                        try:
-                            review_observation={**observation,'text':page.inner_text('body')}
-                            review_values=read_field_values(page,observation)
-                            if observation.get('validation_errors'): raise ValueError('Resolve visible form validation errors before submission')
-                            if observation.get('pending_uploads'): raise ValueError('Wait for uploads to finish before submission')
-                            if profile_corrections: raise ValueError('Correct address fields using the corresponding profile keys before submission')
-                            submit_target=validate_submission(review_observation,job,profile,_original(store,doc),steps,authorized_job_id,application_url,review_values)
-                            letter_ready=not letter_required or (any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps) and cover['filename'] in review_observation['text'])
-                            if submit_target and letter_ready:
-                                submission_readiness.update(ready=True,target=submit_target['index'],next_action='submit_application')
-                        except ValueError as exc:
-                            submission_readiness['reason']=str(exc)
-                    contact_missing=not any(s['action']=='contact_step_observed' for s in steps)
-                    back_for_resume=next((c for c in observation['controls'] if c['label'].casefold() in ('back','edit contact info')),None) if urlsplit(page.url).hostname in ('linkedin.com','www.linkedin.com') and (contact_missing or uploads_pending and not resume_upload_available(observation['controls'])) else None
-                    if not back_for_resume and uploads_pending and re.search(r'1\s*/\s*\d+\s*pages',observation['text'],re.I) and not any(c['required'] and not c['filled'] for c in observation['controls'] if c['tag'] in ('input','textarea','select')):
-                        back_for_resume=next((c for c in observation['controls'] if c['label'].casefold()=='next' and not c['disabled']),None)
-                    messages=[{'role':'user','content':json.dumps({'resume_recovery':{'action':'click','target':back_for_resume['index'],'reason':'Use the specified progression control to reach contact/resume verification. Next on the completed contact page reaches the resume step.'} if back_for_resume else None,'submission_readiness':submission_readiness,'profile_fields_to_correct':profile_corrections,'supported_answer_targets':pending_answer_targets,'job':{'title':job['title'],'company':job['company']},'available_profile_keys':[k for k,v in profile.items() if v], 'verified_question_answers':{q:a for q,a in profile.get('answers',{}).items() if normalize(q) in {normalize(c['label']) for c in observation['controls']}},'answer_assessments':judgments,'answers_already_verified_on_page':confirmed_fields,'original_resume_available':True,'cover_letter_available':bool(cover),'next_priority':'Upload supplied documents before assessing screening questions' if uploads_pending else 'Complete supported answers','page':observation,'turns_remaining':max_turns-turn,'verified_phone_country':profile.get('phone_country'),'verified_phone_country_code':profile.get('phone_country_code'),'completed_actions':steps[-15:],'previous_outcome':last_outcome})}]
+                    submission_readiness={'ready':False}
+                    try:
+                        review, fields, target = inspect_review(page, observation, job, profile, doc['original_file'],
+                                                              steps, application_url, cover if letter_required else None)
+                        if target and not profile_corrections and not pending_answer_targets:
+                            save_review(store, scope, app, page_url=review['url'], fields=fields,
+                                        answers=profile['answers'], source_answers=source_answers, judgments=judgments,
+                                        cover=cover, steps=steps, run_id=rid,
+                                        browser_pid=connection['pid'])
+                            report={'status':'ready_for_review','reason':'Review this application in Applications.',
+                                    'missing_details':[]}
+                            break
+                    except ValueError as exc:
+                        submission_readiness['reason']=str(exc)
+                    messages=[{'role':'user','content':json.dumps({'submission_authorized':False,'submission_readiness':submission_readiness,'profile_fields_to_correct':profile_corrections,'supported_answer_targets':pending_answer_targets,'job':{'title':job['title'],'company':job['company']},'available_profile_keys':[k for k,v in profile.items() if v], 'verified_question_answers':{q:a for q,a in profile.get('answers',{}).items() if normalize(q) in {normalize(c['label']) for c in observation['controls']}},'answer_assessments':judgments,'answers_already_verified_on_page':confirmed_fields,'original_resume_available':True,'cover_letter_available':bool(cover),'next_priority':'Upload supplied documents before assessing screening questions' if uploads_pending else 'Complete supported answers','page':observation,'turns_remaining':max_turns-turn,'verified_phone_country':profile.get('phone_country'),'verified_phone_country_code':profile.get('phone_country_code'),'completed_actions':steps[-15:],'previous_outcome':last_outcome})}]
                     turn_tool=copy.deepcopy(tool)
                     if pending_answer_targets and not uploads_pending:
                         turn_tool['input_schema']['properties']['action']['enum']=['answer_question','finish']
                         turn_tool['input_schema']['properties']['target']['enum']=[x['target'] for x in pending_answer_targets]+[-1]
                         turn_tool['description']='Complete one of supported_answer_targets using its exact target index, or stop with a concrete blocker.'
-                    if back_for_resume:
-                        turn_tool['input_schema']['properties']['action']['enum']=['click','finish']
-                        turn_tool['input_schema']['properties']['target']['enum']=[back_for_resume['index'],-1]
-                        turn_tool['description']='Contact or resume verification is missing. Click the provided progression control (Back/Edit contact info, or Next from completed contact info) to reach the resume step, or stop with a concrete blocker.'
-                    if submission_readiness['ready']:
-                        turn_tool['input_schema']['properties']['action']['enum']=['submit_application','finish']
-                        turn_tool['description']='Final authorized review passed. Submit this application at the supplied target, or finish blocked with a concrete reason.'
                     missing_required=any(c['required'] and not c['filled'] and c['type'] not in ('radio','file') for c in observation['controls'])
                     radio_groups={c.get('name') or c['label'] for c in observation['controls'] if c['type']=='radio' and c['required']}
                     missing_required=missing_required or any(not any(c['type']=='radio' and (c.get('name') or c['label'])==g and c['checked'] for c in observation['controls']) for g in radio_groups)
                     review_control=next((c for c in observation['controls'] if c['label'].casefold() in ('review','review application') and not c['disabled']),None) if not uploads_pending and not pending_answer_targets and not missing_required else None
                     document_action=pending_document_action(observation['controls'],steps,letter_required)
                     automatic_action = None
-                    if submission_readiness['ready']:
-                        automatic_action={'action':'submit_application','target':submission_readiness['target'],'reason':'Explicit job authorization and fresh final-review checks passed.'}
-                    elif back_for_resume:
-                        automatic_action={'action':'click','target':back_for_resume['index'],'reason':'Recover the required contact/resume step using the observed progression control.'}
-                    elif document_action:
+                    if document_action:
                         automatic_action=document_action
                     elif pending_answer_targets and not uploads_pending:
                         automatic_action={'action':'answer_question','target':pending_answer_targets[0]['target'],'reason':'Enter the exact evidence-backed answer at its validated field/option.'}
@@ -637,87 +713,19 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                     if len(calls)!=1: report={'status':'blocked','reason':'Expected one browser action per observation','missing_details':[]};break
                     call=calls[0];action=checked_tool_action(call,offered_tools);store.event(scope,rid,'tool_started',{'tool':tool_name(action.get('action')),'arguments':action,'tool_call_id':call['id']})
                     guard_navigation_cycle(navigation_visits,observation,action)
-                    if action.get('action')=='submit_application':
-                        assert_no_upload_error(page)
-                        fresh=inspect_application(page,OBSERVE)
-                        if fresh['pending_uploads']: raise ValueError('Attachments are still uploading; observe before submission')
-                        if fresh['validation_errors']: raise ValueError('Visible validation errors must be resolved before submission')
-                        fresh['text']=page.evaluate("()=>document.body.innerText")
-                        values=read_field_values(page,fresh)
-                        invalid=page.evaluate("()=>[...document.querySelectorAll('input,select,textarea')].some(e=>e.willValidate&&!e.validity.valid)")
-                        if invalid: raise ValueError('Browser reports invalid required fields; submission blocked')
-                        if letter_required and (not any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps) or cover['filename'] not in fresh['text']): raise ValueError('Selected cover-letter upload is not verified on review')
-                        target=validate_submission(fresh,job,profile,_original(store,doc),steps,authorized_job_id,application_url,values)
-                        if not target or action.get('target')!=target['index']:
-                            store.event(scope,rid,'submission_reobserve',{'reason':'Final control changed before dispatch; no submission attempted'})
-                            continue
-                        if cover and not letter_required:
-                            store.event(scope,rid,'cover_letter_not_requested',{'job_id':job_id,'reason':'No cover-letter field observed in this application flow','uploaded':False})
-                        claim_attempt(store,scope,app['id'],rid,application_url or job['url'])
-                        submission_attempted=True
-                        store.event(scope,rid,'submission_attempted',{'application_id':app['id'],'job_id':job_id,'follow_company_checked':False})
-                        def submission_response(response):
-                            if response.request.method=='POST':
-                                parsed=urlsplit(response.url)
-                                detail={'method':'POST','host':parsed.hostname,'path':parsed.path,'status':response.status}
-                                # HTTP 200 can contain a GraphQL application error.
-                                # Record only error diagnostics, never request bodies,
-                                # headers, cookies, or the full API response.
-                                if parsed.hostname==urlsplit(page.url).hostname and 'json' in response.headers.get('content-type',''):
-                                    try:
-                                        body=response.json()
-                                        detail['result_types']=submission_api_summary(body)
-                                        request_data=response.request.post_data_json
-                                        if isinstance(request_data,dict) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,100}',str(request_data.get('operationName',''))):
-                                            detail['operation']=request_data['operationName']
-                                        if isinstance(body,dict) and isinstance(body.get('errors'),list):
-                                            detail['errors']=[{'message':str(e.get('message',''))[:500],'code':str((e.get('extensions') or {}).get('code',''))[:100]} for e in body['errors'][:5] if isinstance(e,dict)]
-                                    except Exception: pass
-                                store.event(scope,rid,'submission_network_response',detail)
-                        page.on('response',submission_response)
-                        try:
-                            mark_submission_phase(store,scope,app['id'],rid,'dispatching')
-                            page.evaluate('window.__careerSubmitOnce=true')
-                            element_at(page,target['index']).click(timeout=8000,force=True)
-                            steps.append({'action':'submit_application','label':target['label']})
-                            verification_pending=False
-                            for _ in range(30):
-                                result=page.evaluate(OBSERVE)
-                                result['text']=page.inner_text('body')
-                                if confirmation(result['text'],job['company'],page.url,application_url):
-                                    record_confirmed_submission(store,scope,app['id'],rid,result['text'],page.url,job['company'])
-                                    submission_confirmed=True
-                                    store.event(scope,rid,'submission_confirmed',{'application_id':app['id'],'observation':result})
-                                    break
-                                if verification_required(result['text']):
-                                    verification_pending=True
-                                    mark_submission_phase(store,scope,app['id'],rid,'verification_pending')
-                                    store.event(scope,rid,'submission_verification_required',{'application_id':app['id'],'kind':'email_code','message':'Employer requires the emailed verification code before confirming submission.'})
-                                    break
-                                page.wait_for_timeout(1000)
-                        finally:
-                            page.remove_listener('response',submission_response)
-                            page.evaluate('window.__careerSubmitOnce=false')
-                        if not submission_confirmed and not verification_pending:
-                            store.event(scope,rid,'submission_unconfirmed_observation',{'url':result['url'],'title':result.get('title'),'text':result['text'][:12000],'required_unfilled':[c['label'] for c in result['controls'] if c['required'] and not c['filled'] and c['type']!='radio']})
-                            mark_submission_phase(store,scope,app['id'],rid,'uncertain')
-                        report={'status':'submitted' if submission_confirmed else 'verification_required' if verification_pending else 'submission_uncertain',
-                            'reason':'Employer confirmed application sent' if submission_confirmed else 'Employer requires emailed verification code; awaiting user' if verification_pending else 'Submission attempted but confirmation missing; no automatic retry',
-                            'missing_details':[]}
-                        break
                     if action.get('action')=='finish':
-                        report={**action,'status':action.get('status','blocked'),'reason':action.get('reason','Stopped without an explanation')}
-                        if report.get('status')=='ready_for_review':
-                            required=[c['label'] for c in observation['controls'] if c['required'] and not c['filled'] and c['type']!='file']
-                            final=any(re.search(r'submit application|send application',c['label'],re.I) for c in observation['controls'])
-                            if required or any(c['type']=='checkbox' and c.get('checked') and re.match(r'^follow\b',c['label'],re.I) for c in observation['controls']) or not final or not any(s['action'] in ('upload_resume','reuse_resume') for s in steps) or (letter_required and not any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps)):
-                                report={**report,'status':'blocked','reason':'Final-screen, required-field or resume checks did not pass','missing_details':required}
+                        report={'status':'blocked','reason':action.get('reason','Stopped without an explanation'),
+                                'missing_details':action.get('missing_details',[]),'lesson':action.get('lesson','')}
+                        if action.get('status')=='ready_for_review':
+                            report.update(status='blocked',reason=submission_readiness.get('reason','Final form checks are incomplete'))
                         break
                     try:
                         target=validate_action(action,observation,profile,job['title'])
                         fresh=page.evaluate(OBSERVE)
                         current=next((c for c in fresh['controls'] if c['index']==target['index']),None)
                         if fresh['url']!=observation['url'] or current!=target: raise ValueError('Target changed; observe again before acting')
+                        if action['action'] in ('open','click') and target.get('href'):
+                            destination(target['href'])
                         if action['action']=='click' and re.fullmatch(r'next|continue|review(?: application)?',target['label'],re.I):
                             resume_controls=[c for c in observation['controls'] if c['type']=='file' and re.search(r'resume|cv',c['label'],re.I)]
                             if resume_controls and not any(s['action'] in ('upload_resume','reuse_resume') for s in steps):
@@ -742,8 +750,7 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                                 page=opened[-1];page.bring_to_front()
                                 if page.url=='about:blank': page.wait_for_url('https://**',timeout=15000)
                                 page.wait_for_load_state('domcontentloaded',timeout=15000)
-                            if urlsplit(page.url).hostname not in ('www.linkedin.com','linkedin.com'):
-                                page.wait_for_timeout(2000)
+                            page.wait_for_timeout(2000)
                             handoff=employer_handoff(observation,target,page.url,job['url'],application_url,job['title'])
                             if handoff:
                                 application_url=handoff
@@ -809,11 +816,7 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                                 with page.expect_file_chooser(timeout=8000) as chooser:
                                     locator.click(timeout=5000,force=True)
                                 chooser.value.set_files(path,timeout=10000)
-                            if urlsplit(page.url).hostname in ('www.linkedin.com','linkedin.com'):
-                                page.wait_for_timeout(500)
-                                page.wait_for_function("name => document.body.innerText.includes(name) && document.body.innerText.includes('Resume uploaded successfully') && !/Uploading/i.test((document.querySelector('dialog[open], [role=dialog]')||document.body).innerText)",arg=original['storage_key'],timeout=20000,polling=250)
-                            else:
-                                page.wait_for_function("name => [...document.querySelectorAll('.file-upload__filename')].some(e => e.innerText.trim()===name) || (!location.hostname.endsWith('greenhouse.io') && document.body.innerText.includes(name))",arg=original['storage_key'],timeout=15000,polling=250)
+                            page.wait_for_function("name => [...document.querySelectorAll('.file-upload__filename')].some(e => e.innerText.trim()===name) || (!location.hostname.endsWith('greenhouse.io') && document.body.innerText.includes(name))",arg=original['storage_key'],timeout=15000,polling=250)
                         if kind in ('upload_resume','upload_cover_letter'):
                             wait_for_upload_acceptance(page,locator,verified['filename'] if kind=='upload_cover_letter' else original['storage_key'])
                             group=locator.evaluate_handle("e=>e.closest('[role=group][data-state]')").as_element()
@@ -841,17 +844,17 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
                 report['page_url']=page.url
             finally:
                 context.remove_listener('response',record_upload_response)
-                context.unroute('**/*',guard)
+                context.unroute('**/*',guard_employer_navigation)
     except Exception as exc:
-        report={'status':'submission_uncertain' if submission_attempted and not submission_confirmed else 'blocked','reason':str(exc)[:500],'missing_details':[]}
+        report={'status':'blocked','reason':str(exc)[:500],'missing_details':[]}
         store.event(scope,rid,'application_error',{'type':type(exc).__name__,'reason':report['reason']})
-    report.update(cover_letter_uploaded_this_run=any(s['action']=='upload_cover_letter' for s in steps),cover_letter_reused=any(s['action']=='reuse_cover_letter' for s in steps),writing_run_id=writing_run_id,submitted=submission_confirmed,submission_attempted=submission_attempted,steps=steps,resume_uploaded_this_run=any(s['action']=='upload_resume' for s in steps),resume_reused=any(s['action']=='reuse_resume' for s in steps),follow_company_unchecked_this_run=any(s['action']=='uncheck_follow' for s in steps))
+    report.update(cover_letter_uploaded_this_run=any(s['action']=='upload_cover_letter' for s in steps),cover_letter_reused=any(s['action']=='reuse_cover_letter' for s in steps),writing_run_id=writing_run_id,submitted=False,submission_attempted=False,steps=steps,resume_uploaded_this_run=any(s['action']=='upload_resume' for s in steps),resume_reused=any(s['action']=='reuse_resume' for s in steps),follow_company_unchecked_this_run=any(s['action']=='uncheck_follow' for s in steps))
     report.update(classify_report(report))
     remember_application(store,scope,rid,job_id,report)
     if report.get('lesson'):
         store.put(scope,'procedure','proposal:'+rid,{'agent':'applying','text':report['lesson'],'source_id':rid,'status':'proposed','kind':'platform_lesson'})
     store.finish(scope,rid,'completed' if report['status'] in ('ready_for_review','submitted') else 'partial',{'report':report,'summary':report['reason'],
-        'duration_ms':round((time.monotonic()-start)*1000),'evaluation':{'submission':'confirmed' if submission_confirmed else 'uncertain' if submission_attempted else 'authorized_not_attempted' if submission_enabled else 'disabled','resume':'original_uploaded' if report['resume_uploaded_this_run'] else 'verified_prior_upload_reused' if report.get('resume_reused') else 'not_uploaded_this_run','completion':report['status']}})
+        'duration_ms':round((time.monotonic()-start)*1000),'evaluation':{'submission':'awaiting_human_approval','resume':'original_uploaded' if report['resume_uploaded_this_run'] else 'verified_prior_upload_reused' if report.get('resume_reused') else 'not_uploaded_this_run','completion':report['status']}})
     store.event(scope,rid,'run_finished',{'report':report})
     return {'run_id':rid,'report':report,'cost':store.run_cost(scope,rid)}
 
@@ -863,11 +866,11 @@ def reconcile_application(store,scope,app_id):
     status=attempt.get('status')
     if status!='confirmed':
         from playwright.sync_api import sync_playwright
-        with _locked(store) as (root,state),sync_playwright() as p:
+        with _locked(store) as root,sync_playwright() as p:
             connection=_connection(root)
             if connection.get('mode')!='headless': raise ValueError('Background browser required')
             browser=p.chromium.connect_over_cdp(connection['endpoint'],no_defaults=True)
-            expected=attempt.get('application_url','')
+            expected=destination(attempt.get('application_url',''))
             for page in browser.contexts[0].pages:
                 if urlsplit(page.url).hostname!=urlsplit(expected).hostname: continue
                 status=reconcile_submission_observation(store,scope,app_id,page.inner_text('body'),page.url)

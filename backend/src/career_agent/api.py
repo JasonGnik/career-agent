@@ -16,12 +16,13 @@ from .store import Store, ident
 from .tracing import redact
 from .resume_profile import autofill_profile
 from .learning import save_feedback, replay_saved_jobs
+from .application_approvals import ApproveApplicationRequest, approve_application, review_queue
+from .applying import submit_approved_application
 from .application_browser import inspect_application_form, fill_application_form
 from .applications import (ApplicationProfile, PrepareApplicationRequest, RefreshApplicationRequest,
     ApplicationEventRequest, save_application_profile, get_application_profile, prepare_application,
     refresh_application, record_application_event, list_applications, tracker_summary)
-from .browser_source import browser_status, BrowserStop
-from .search_policy import linkedin_host
+from .browser_source import BrowserStop
 from .campaigns import CampaignRequest, create_campaign, campaign_view, resume_campaign
 from .writing_store import list_materials, save_material, material_versions, enqueue_writing, writing_inputs_changed, document_source
 from .models import StrictModel
@@ -83,20 +84,10 @@ def create_app(data_dir=None):
     def health():
         return {"status": "ok", "mode": "local-only"}
 
-    def browser_readiness():
-        status = browser_status(store)
-        model = readiness(require_search=False)
-        reads_remain = status.get('posting_reads_used', 0) < status.get('posting_read_limit', 0)
-        available = (bool(status.get('cached_readable_count', 0)) or
-                     (reads_remain and (status.get('searches_used', 0) < status.get('search_limit', 0) or bool(status.get('cached_leads_count', 0)))))
-        return {**status, 'mode': 'single_worker',
-                'ready': bool(model['ready'] and status.get('configured') and not status.get('blocked') and available),
-                'note': 'One dedicated browser worker. Sign-in is checked only when a controlled job action runs.'}
-
     @app.get("/state")
     def state(developer: bool = False):
         snapshot = store.snapshot(LOCAL_SCOPE)
-        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") == "anthropic" and r.get("source") in ("web", "greenhouse", "linkedin_browser")]
+        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") == "anthropic" and r.get("source") != "fixtures"]
         for run in runs:
             run["cost"] = store.run_cost(LOCAL_SCOPE, run["id"])
             run["stale"] = writing_inputs_changed(store, LOCAL_SCOPE, run) if run.get('result_type') == 'writing' else (run.get("job") != store.get(LOCAL_SCOPE, "job", run.get("job", {}).get("id", ""))) if run.get("result_type") == "research" else run["snapshot"] != (store.discovery_snapshot(LOCAL_SCOPE) if run.get("result_type") == "discovery" else snapshot)
@@ -107,11 +98,11 @@ def create_app(data_dir=None):
                   "documents": [{"id": d["id"], "name": d["name"], "characters": len(d["text"]), "original_available": bool(d.get("original_file"))} for d in store.all(LOCAL_SCOPE, "document")],
                   "runs": runs, "agents": catalog(), "provider": {**readiness(), "model_ready": readiness(require_search=False)["ready"], "model_missing": readiness(require_search=False)["missing"]},
                   "experiment_budget": store.experiment_budget(),
-                  "browser": browser_readiness(),
                   "usage": store.usage(LOCAL_SCOPE), "live_enabled": readiness()["ready"],
                   "model": readiness()["model"], "harness_version": "opportunity-v0.12"}
         # Local diagnostic view, not a hosted authorization boundary.
         result.update(applications=[{**a, 'form_preview': store.get(LOCAL_SCOPE, 'application_form', a['id'])} for a in list_applications(store, LOCAL_SCOPE)],
+                      application_reviews=review_queue(store, LOCAL_SCOPE),
                       application_profile=get_application_profile(store, LOCAL_SCOPE),
                       application_tracker=tracker_summary(store, LOCAL_SCOPE),
                       learning_reviews=store.all(LOCAL_SCOPE, "learning_review")[:100],
@@ -242,6 +233,14 @@ def create_app(data_dir=None):
         except ValueError as exc:
             raise HTTPException(409, str(exc))
 
+    @app.post('/applications/{id}/approve')
+    def approve_reviewed_application(id: str, body: ApproveApplicationRequest):
+        try:
+            approve_application(store, LOCAL_SCOPE, body.job_id, id, body.draft_version, approved_by=LOCAL_SCOPE)
+            return submit_approved_application(store, LOCAL_SCOPE, body.job_id, id, body.draft_version)
+        except (ValueError, BrowserStop) as exc:
+            raise HTTPException(409, str(exc))
+
     @app.post('/applications/{id}/events')
     def record_manual_application_event(id: str, body: ApplicationEventRequest):
         try:
@@ -279,13 +278,6 @@ def create_app(data_dir=None):
         provider = readiness(require_search=body.source == 'web')
         if not provider["ready"]:
             raise HTTPException(409, "Run setup incomplete: " + "; ".join(provider["missing"]))
-        if body.source == 'linkedin_browser':
-            status = browser_readiness()
-            if not status['ready']:
-                raise HTTPException(409, status.get('blocked') or 'Dedicated browser unavailable or milestone browser allowance exhausted; inspect browser setup')
-            domains = store.preferences(LOCAL_SCOPE).get('source_domains', [])
-            if domains and not any(linkedin_host(d.lower()) for d in domains):
-                raise HTTPException(422, 'Selected source domains exclude LinkedIn; update sources or choose web search')
         if body.source == "greenhouse" and not store.preferences(LOCAL_SCOPE)["boards"]:
             raise HTTPException(422, "Add at least one employer board in Search settings")
         return {"id": store.enqueue(LOCAL_SCOPE, body.model_dump())}
@@ -316,8 +308,6 @@ def create_app(data_dir=None):
     @app.post('/journeys', status_code=202)
     def start_journey(body: JourneyRequest):
         from .journeys import create,launch
-        if body.authorize_submission is not True:
-            raise HTTPException(422,'Explicit bounded application submission authorization required')
         try:
             row=create(store,body.source,max_results=body.max_results,cover_letter=body.cover_letter)
             launch(store,row['id'])
@@ -331,9 +321,9 @@ def create_app(data_dir=None):
         except ValueError as exc:raise HTTPException(422,str(exc))
 
     @app.post('/journeys/{id}/resume', status_code=202)
-    def resume_journey(id: str):
+    def resume_journey(id: str, job_id: str | None = None):
         from .journeys import resume
-        try:return resume(store,id)
+        try:return resume(store,id,job_ids=[job_id] if job_id else None)
         except ValueError as exc:raise HTTPException(409,str(exc))
 
     @app.post('/campaigns', status_code=202)
@@ -341,12 +331,6 @@ def create_app(data_dir=None):
         require_experiment_capacity()
         if not readiness(require_search=body.source == 'web' or body.company_research or body.recruiter_research)['ready']:
             raise HTTPException(409, 'Configure the requested model and sources before starting')
-        if body.source == 'linkedin_browser' and not browser_readiness()['ready']:
-            raise HTTPException(409, 'Dedicated browser unavailable or allowance exhausted')
-        if body.source == 'linkedin_browser':
-            domains = store.preferences(LOCAL_SCOPE).get('source_domains', [])
-            if domains and not any(linkedin_host(d.lower()) for d in domains):
-                raise HTTPException(422, 'Selected source domains exclude LinkedIn')
         if body.source == 'greenhouse' and not store.preferences(LOCAL_SCOPE)['boards']:
             raise HTTPException(422, 'Configure at least one employer board')
         try:

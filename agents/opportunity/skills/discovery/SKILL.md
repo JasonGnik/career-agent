@@ -7,10 +7,6 @@ description: Interpret job-source evidence, posting availability, and search fil
 Search returns a batch of leads. Read the promising postings in a batch. Continue toward the requested job count until it is met or a harness endpoint is reached; neither the number of requested jobs nor the number of titles
 imposes a search count. Use the user's intent to judge relevance.
 
-- For LinkedIn, an issued cursor retrieves another batch from the same observed
-  search. Native filters are requested, not guaranteed; inspect posting evidence.
-  Its single browser worker brings the dedicated tab forward before card/pagination
-  clicks so normal rendering and actionability checks can finish.
 - A tool/read/schema failure is not evidence that a role is unsuitable. Repair
   unsupported output or leave the job pending; do not invent an exclusion.
 - A search excerpt is a lead, not a verified vacancy. The page reader reports

@@ -1,8 +1,8 @@
 """Bounded Greenhouse form inspection/contact-and-PDF filling. Never submits.
 
 The user supplies the employer URL, reviews the observed title and form, and
-explicitly confirms identity before filling. These calls share discovery's browser
-lock but not its LinkedIn search allowance. Tests use a fake session, never accounts.
+explicitly confirms identity before filling. These calls share the employer browser lock with
+background preparation and approved submission. Tests use a fake session, never accounts.
 """
 from contextlib import contextmanager
 import hashlib
@@ -181,8 +181,7 @@ def inspect_application_form(store,scope,application_id,url,*,session_factory=No
     app = _application(store,scope,application_id)
     url = application_url(url)
     def inspect():
-        with _locked(store) as (root,state):
-            if state.get('blocked'): raise BrowserStop(state['blocked'])
+        with _locked(store) as root:
             connection = _connection(root)
             with (session_factory or _session)(connection,url,True) as page:
                 snapshot = _observed(page,url)
@@ -204,8 +203,7 @@ def fill_application_form(store,scope,application_id,expected_form_fingerprint,*
     if app['version'] != inspected['preparation_version']: raise ValueError('Preparation changed; inspect the form again')
     url = application_url(inspected['url'])
     def fill():
-        with _locked(store) as (root,state):
-            if state.get('blocked'): raise BrowserStop(state['blocked'])
+        with _locked(store) as root:
             connection = _connection(root)
             with (session_factory or _session)(connection,url,False) as page:
                 snapshot = _observed(page,url)

@@ -164,17 +164,6 @@ def test_ashby_yes_no_buttons_preserve_question_and_checked_answer():
         b.close()
 
 
-def test_linkedin_yes_no_checkboxes_expose_their_fieldset_question():
-    with sync_playwright() as p:
-        b=p.chromium.launch(headless=True);page=b.new_page()
-        html='''<div componentkey="question1"><p>Are you authorized?*</p><fieldset><div><div><input type="checkbox" id="y"><label for="y"></label></div><p>Yes</p></div><div><div><input type="checkbox" id="n"><label for="n"></label></div><p>No</p></div></fieldset></div>'''
-        page.route('https://www.linkedin.com/**',lambda route:route.fulfill(body=html,content_type='text/html'))
-        page.goto('https://www.linkedin.com/jobs/view/123/')
-        yes,no=page.evaluate(OBSERVE)['controls']
-        assert yes['type']==no['type']=='radio'
-        assert yes['label']=='Are you authorized?*' and yes['option_label']=='Yes'
-        assert no['option_label']=='No' and yes['name']==no['name']
-        b.close()
 
 
 def test_native_radio_group_uses_question_and_exact_options():

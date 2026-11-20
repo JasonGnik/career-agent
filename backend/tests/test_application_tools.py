@@ -101,7 +101,7 @@ def test_sms_decline_is_policy_not_invented_personal_fact():
 
 def test_account_verification_is_not_an_application_submission_attempt():
     result=classify_report({'status':'verification_required','blocker_code':'account_verification','submission_attempted':False})
-    assert result=={'blocker_code':'account_verification','planner_action':'continue_other_jobs'}
+    assert result=={'blocker_code':'human_verification','planner_action':'await_user'}
 
 
 def test_model_cannot_call_unoffered_or_legacy_capability():

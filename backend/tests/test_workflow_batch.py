@@ -16,10 +16,11 @@ def setup(tmp_path, monkeypatch, count=10, blocked=None, interrupt=None):
         assert kwargs['materials_snapshot']['documents'][0]['text']=='Original resume'
         if interrupt==job_id: raise KeyboardInterrupt('process death')
         answers=(s.get(scope,'job_answers',job_id) or {}).get('answers',{})
-        submitted=job_id!=blocked or answers.get('Years?')=='3'
-        report={'submitted':submitted,'reason':'Missing answer','answer_assessments':[] if submitted else [{'question':'Years?','status':'ask_user'}]}
+        ready=job_id!=blocked or answers.get('Years?')=='3'
+        report={'submitted':False,'status':'ready_for_review' if ready else 'blocked',
+                'reason':'Review in Applications' if ready else 'Missing answer','answer_assessments':[] if ready else [{'question':'Years?','status':'ask_user'}]}
         rid=s.enqueue(scope,{'mode':'anthropic','source':'web','max_results':1})
-        s.finish(scope,rid,'completed' if submitted else 'partial',{'agent':'applying','journey_id':kwargs['journey_id'],'job':{'id':job_id},'report':report})
+        s.finish(scope,rid,'completed' if ready else 'partial',{'agent':'applying','journey_id':kwargs['journey_id'],'job':{'id':job_id},'report':report})
         return {'run_id':rid,'report':report}
     monkeypatch.setattr('career_agent.harness.execute',discover)
     monkeypatch.setattr('career_agent.applying.execute_application',apply)
@@ -37,7 +38,7 @@ def test_ten_jobs_one_discovery_frozen_materials_no_replay(tmp_path,monkeypatch)
     j=create(s,'web',max_results=10,cover_letter=False)
     s.put(SCOPE,'document','resume',{'name':'new.txt','text':'Changed after authorization'})
     result=run(s,j['id'])
-    assert result['status']=='completed'
+    assert result['status']=='ready_for_review'
     assert len(result['jobs'])==10 and calls==['discovery',*[str(i) for i in range(10)]]
     run(s,j['id']);assert len(calls)==11
     assert s.experiment_budget()['status']=='paused'
@@ -47,12 +48,12 @@ def test_missing_answer_isolated_and_only_blocked_job_resumed(tmp_path,monkeypat
     s,calls=setup(tmp_path,monkeypatch,blocked='3')
     j=create(s,'web',max_results=10,cover_letter=False)
     result=run(s,j['id'])
-    assert sum(i['status']=='completed' for i in result['jobs'])==9
+    assert sum(i['status']=='ready_for_review' for i in result['jobs'])==9
     assert result['questions'][0]['question']=='Years?'
     save_answers(s,j['id'],{'Years?':'3'})
     with pytest.raises(ValueError,match='paused'):resume(s,j['id'])
     unpause_for_offline_test(s);resume(s,j['id'])
-    assert run(s,j['id'])['status']=='completed'
+    assert run(s,j['id'])['status']=='ready_for_review'
     assert calls.count('discovery')==2 and calls.count('3')==2
     assert calls.count('9')==1
 
@@ -65,7 +66,7 @@ def test_restart_does_not_replay_started_application(tmp_path,monkeypatch):
     result=run(s,j['id'])
     assert calls.count('2')==1
     assert result['jobs'][2]['status']=='needs_attention'
-    assert sum(i['status']=='completed' for i in result['jobs'])==9
+    assert sum(i['status']=='ready_for_review' for i in result['jobs'])==9
     assert calls.count('0')==1 and calls.count('discovery')==2
 
 
@@ -90,7 +91,7 @@ def test_budget_stop_between_jobs_prevents_next_external_action(tmp_path,monkeyp
     j=create(s,'web',max_results=10,cover_letter=False)
     result=run(s,j['id'])
     assert calls==['discovery','0']
-    assert sum(i['status']=='completed' for i in result['jobs'])==1
+    assert sum(i['status']=='ready_for_review' for i in result['jobs'])==1
     assert s.experiment_budget()['paused_reason']=='Cap reached'
 
 
@@ -132,9 +133,9 @@ def test_confirmed_receipt_survives_crash_before_report_finalization(tmp_path,mo
     j=create(s,'web',cover_letter=False)
     result=run(s,j['id']);rid=result['jobs'][0]['application_run_id']
     from career_agent.applications import prepare_application
-    from career_agent.application_submission import claim_attempt,record_confirmed_submission
+    from career_agent.application_submission import record_confirmed_submission
     app=prepare_application(s,SCOPE,'0')
-    claim_attempt(s,SCOPE,app['id'],rid)
+    s.put(SCOPE,'submission_attempt',app['id'],{'status':'claimed','run_id':rid})
     record_confirmed_submission(s,SCOPE,app['id'],rid,'Your application was sent to Company 0','https://example.com/jobs/0','Company 0')
     # Simulate death after the atomic receipt transaction, before report finalization.
     assert not next(r for r in s.runs(SCOPE) if r['id']==rid)['report']['submitted']
@@ -150,7 +151,7 @@ def test_discovery_shortfall_stops_after_refill_has_no_new_candidates(tmp_path,m
     j=create(s,'web',max_results=10,cover_letter=False)
     result=run(s,j['id'])
     assert result['status']=='partial' and result['can_resume'] is False
-    assert result['summary']=='7/10 applications confirmed'
+    assert result['progress']['ready_for_review']==7 and result['progress']['confirmed']==0
     assert 'no new eligible candidates' in result['stop_reason']
     with pytest.raises(ValueError):resume(s,j['id'])
     assert calls.count('discovery')==2
@@ -202,7 +203,7 @@ def test_ten_job_letters_stay_bound_to_job_and_frozen_base(tmp_path,monkeypatch)
     j=create(s,'web',max_results=10,cover_letter=True)
     s.put(SCOPE,'document','resume',{'name':'changed.txt','text':'Changed resume after dispatch'})
     result=run(s,j['id'])
-    assert result['status']=='completed', result
+    assert result['status']=='ready_for_review', result
     assert len(set(writer_ids))==10
     assert calls==['discovery',*[step for i in range(10) for step in (f'letter:{i}',str(i))]]
     run(s,j['id'])

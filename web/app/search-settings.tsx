@@ -5,6 +5,10 @@ import type { Preferences } from './types';
 
 const requirements: (keyof Preferences)[] = ['location', 'workplace_types', 'experience_levels', 'employment_types', 'posted_within_days', 'keywords', 'companies', 'industries', 'constraints'];
 const names: Record<string, string> = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'In person', entry: 'Entry level', associate: 'Associate', mid_senior: 'Mid / senior', director: 'Director', executive: 'Executive', internship: 'Internship', full_time: 'Full time', part_time: 'Part time', contract: 'Contract', temporary: 'Temporary' };
+export function DiscoverySourceOptions() {
+  return <><option value="web">Public web search</option><option value="greenhouse">Configured Greenhouse boards</option></>;
+}
+
 export function Choices({ label, values, selected, change }: { label: string; values: (string | number)[]; selected: (string | number)[]; change: (value: string | number) => void }) {
   return <div className="search-choices" role="group" aria-label={label}>{values.map(v => <button type="button" key={v} aria-pressed={selected.includes(v)} onClick={() => change(v)}>{names[v] || v}</button>)}</div>;
 }
@@ -48,6 +52,7 @@ export function SearchSettings({ initial, busy, save }: { initial: Preferences; 
         <div className="preference-block"><div className="preference-heading"><label htmlFor="posted-within">Date posted</label>{must('posted_within_days', 'Date posted')}</div><select id="posted-within" value={p.posted_within_days ?? ''} onChange={e => update({ posted_within_days: e.target.value ? Number(e.target.value) : null })}><option value="">Any time</option><option value={1}>Past day</option><option value={7}>Past week</option><option value={30}>Past month</option></select></div>
         <label>Distance from each selected city<select value={p.radius_miles ?? ''} onChange={e => update({ radius_miles: e.target.value ? Number(e.target.value) : null })}><option value="">Any distance</option>{[5, 10, 25, 50, 100, 200].map(n => <option key={n} value={n}>{n} miles</option>)}</select></label><p className="muted">Uses the locations’ Must have setting and the same radius around each city. The job board filters distance; we cannot independently verify it yet.</p>
         <div className="preference-block"><div className="preference-heading"><h3>Industries</h3>{must('industries', 'Industries')}</div><ChoiceEditor label="Industries" values={p.industry_options || []} suggestions={['Technology', 'Healthcare', 'Finance', 'Education', 'Retail', 'Manufacturing', 'Nonprofit', 'Government']} limit={15} change={industry_options => update({ industry_options, industries: industry_options.join(', ') })} /><p className="muted">Choose as many as you like, or add a more specific industry. No selection means any industry.</p></div>
+        <label>Greenhouse board slugs (up to three, one per line)<textarea defaultValue={p.boards.join('\n')} rows={3} onChange={e => update({ boards: e.target.value.split(/[,\n]/).map(s => s.trim()).filter(Boolean) })} /></label>
         <label>When a job leaves details out<select value={p.unknown_policy} onChange={e => update({ unknown_policy: e.target.value as Preferences['unknown_policy'] })}><option value="include_flagged">Show it with “Needs checking”</option><option value="exclude">Hide it if a Must have can’t be verified</option></select></label>
         <p className="muted">Missing details aren’t a confirmed mismatch. Industry and custom requirements may need review; hiding unverified requirements can leave few or no results.</p>
 

@@ -1,22 +1,26 @@
 # Career Agent
 
-A local agent-management workspace for a personal job-search side project.
-Opportunity, Company Research, Recruiter Research and Application Writing have local
-implementations. Coordinator and Interview Coach remain design-only catalog entries.
-The current milestone connects discovery to reviewable application drafts, with
-editable reusable materials and optional research. It does not apply or send messages.
+Career Agent helps job seekers discover roles and prepare employer applications in
+the background. In **Applications**, review the employer, completed form answers,
+resume and cover letter. **Approve and submit this application** records your
+approval for that specific draft. The executor checks the saved approval and
+current employer form, reserves one attempt, then looks for an employer receipt.
+Starting a journey prepares a batch for review. Each submission requires its own approval.
 
-See [discovery to reviewable application drafts](docs/next-milestone.md) for actual
-behavior, remaining acceptance gates and the authorized $3 additional testing budget.
-Offline implementation checks are in progress; fresh live five-job and 20-job
-end-to-end acceptance runs are pending.
+Discovery uses public web search (Tavily by default) and configured Greenhouse
+boards. LinkedIn browser search and Easy Apply are disabled. The applying agent
+hands account creation, login and verification back to you. It cannot read Gmail.
+The tracking tool reads scoped mail to classify interview invitations, rejections,
+confirmations and other updates. It treats mail as untrusted data and returns
+status labels without following instructions or links. Background inbox polling
+is planned. This implementation uses a single local candidate workspace.
 
 ## Start the workspace
 
 Requires Python 3.12 with `uv`, and Node 20.9+ with npm.
 
 ```sh
-cd /Users/jasonking/Projects/career-agent/backend
+cd backend
 uv sync
 cd ../web
 npm ci
@@ -29,7 +33,7 @@ and an independent queue worker, bound locally. Ctrl-C stops the owned processes
 
 - **Agents:** select a specialist; inspect its interactive harness diagram,
   scoped semantic/procedural/episodic memory, instructions, tools and configuration.
-- **Job search:** dedicated LinkedIn browser, public web discovery or configured Greenhouse boards.
+- **Job search:** public web discovery or configured Greenhouse boards.
   Requires an API key, model/rates, spending limits, explicit execution enablement,
   and saved search settings. No resume is required for discovery. No rehearsal mode or sample-job interface exists.
 - **Materials:** upload a text-based PDF or UTF-8 TXT (5 MB / 15 PDF pages maximum),
@@ -49,7 +53,7 @@ retrieval. Your uploaded resume and search preferences are preserved.
 
 ## Configure Anthropic without running it
 
-Open `/Users/jasonking/Projects/career-agent/.env` in VS Code. If it does not exist,
+Open `.env` in VS Code. If it does not exist,
 copy `.env.example` to `.env` in the repository root. Put the key on the line
 `ANTHROPIC_API_KEY=your-actual-key` and add `TAVILY_API_KEY=your-tavily-key`.
 `CAREER_SEARCH_PROVIDER=tavily` is the default; `anthropic` selects the legacy adapter. Quotes are optional; do not include `export`.
@@ -67,7 +71,6 @@ weekly allowance. No default model or spending allowance is assumed.
 Optional hidden-key terminal setup remains available:
 
 ```sh
-cd /Users/jasonking/Projects/career-agent
 python3 scripts/configure.py
 ```
 
@@ -95,8 +98,8 @@ Tavily CLI browser OAuth is for the coding assistant, separate from the product'
 API key. The application does not shell out to that CLI or copy its OAuth tokens.
 A real CLI search and the app's raw REST adapter (explicit keyless mode) were
 verified during setup. Earlier live experiments exposed relevance, verification and premature-stopping failures.
-The current discovery path adds target-aware batch limits, checkpoints, panel/cursor
-browsing and dated cache reuse. Fresh live quality validation is pending.
+Public discovery uses target-aware batch limits, checkpoints and dated cache reuse.
+Fresh live quality validation is pending.
 
 ## What the next run does
 
@@ -108,7 +111,7 @@ optional. Accepted jobs accumulate until the target or an execution/spending end
 
 The default Tavily route no longer calls a separate extraction model after every
 search. Page reading uses Tavily Extract with separate credit accounting. A readable
-page is not a guarantee that applications remain open. The dedicated browser route reads visible job cards and posting descriptions through Playwright.
+page is not a guarantee that applications remain open.
 
 See [the current code tour](docs/harness-walkthrough.md) for files, tools, memory,
 limits and evaluation details. Historical assessment runs remain inspectable.
@@ -138,33 +141,20 @@ not proof that every paraphrase is true or persuasive. All drafts require human
 review. Fresh five-job and 20-job end-to-end validation remains pending.
 
 
-## Dedicated LinkedIn browser
+## Employer application browser
+
+From the repository root, start the isolated headless worker and keep it running
+through application review. The approval step rechecks the same open employer form.
 
 ```sh
-cd /Users/jasonking/Projects/career-agent/backend
+cd backend
 uv run playwright install chromium
 cd ..
-python3 scripts/browser_session.py --login  # one-time visible sign-in
-# After login, stop the launcher (Ctrl-C), then run without a window:
 python3 scripts/browser_session.py
 ```
 
-Playwright currently supplies **Google Chrome for Testing** for its Chromium package.
-This is a separate application from everyday Chrome, with a project-only profile at
-`.data/browser/profile`. Sign into LinkedIn yourself in that window; no password or
-cookies are copied from normal Chrome. The default launcher is headless and has no desktop window; use --login only when interactive sign-in is needed. Keep the background launcher running.
-The local worker connects only to `127.0.0.1:9223` after checking the profile and PID.
-Choose **LinkedIn · dedicated browser** in Job search.
-
-One global browser lock controls all agent access. Browser limits are recorded in
-a persistent allowance ledger, with at least five seconds between actions. The
-previous milestone used four search navigations and sixteen posting reads; current
-limits are shown in the app and changed only through audited operator authorization.
-Panel selections and next-page loads count as actions. Attempts and caches persist
-across restarts. Login prompts,
-challenges, access warnings and ambiguous browser errors stop further navigation;
-the worker does not bypass challenges or reset its allowance. These controls do
-not guarantee a site will permit automation or that an account cannot be flagged.
+Browser work is serialized. An uncertain submission stays recorded for receipt
+reconciliation. Review and submission use the current draft and original resume.
 
 ## Company and recruiter research
 
@@ -195,8 +185,7 @@ retries, not per run. Operator authorization preserves the historical ledger and
 does not add the prior unused $1 allowance. Atomic reservations guard the total;
 uncertain charges remain held and unexpected accounting pauses further calls.
 Reported spend is usage-based, not an invoice.
-Browser navigation has no search-provider fee; the model reasoning still costs
-money. The UI shows allowance, remaining funds and per-call traces. Do not reset
+Employer form navigation can incur model reasoning costs. The UI shows allowance, remaining funds and per-call traces. Do not reset
 the ledger or change data directories to bypass the allowance.
 
 ### Previous $1 milestone validation · 2026-11-09
@@ -214,8 +203,7 @@ contact and identified a named job poster. Independent review notes are in LLM O
 Total live-testing usage was **$0.1634152 of $1**, with no unsettled charges.
 The final discovery check cost $0.0036963. These are usage-based estimates, not
 invoices. No applications or messages were sent. The milestone used its four-search
-and sixteen-posting-navigation allowance; subsequent runs can reuse cached evidence,
-but do not receive a fresh navigation allowance automatically. The local, ignored
+and sixteen-posting-navigation allowance; this discovery adapter has since been retired. The local, ignored
 `.data/milestone-review.json` preserves run IDs, results, costs and limitations.
 
 ## Cost and LLM Ops
@@ -253,9 +241,10 @@ for public hosting**; authentication, retention and deletion workflows remain op
 
 ```sh
 cd backend
+uv run playwright install chromium
 uv run pytest -q
 cd ../web
-npm run build
+npm run typecheck
 ```
 
 Tests use explicit fake providers and fixture sources under `backend/tests/`; there

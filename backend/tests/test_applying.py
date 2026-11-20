@@ -22,8 +22,9 @@ def test_private_or_non_https_navigation_rejected(url):
     with pytest.raises(ValueError): destination(url)
 
 
-def test_linkedin_easy_apply_entry_is_not_submission():
-    assert validate_action({'action':'click','target':0},obs('Easy Apply to this job'),{})
+def test_easy_apply_is_unavailable():
+    with pytest.raises(ValueError):
+        validate_action({'action':'click','target':0},obs('Easy Apply to this job'),{})
 
 
 def test_country_dropdown_disambiguates_shared_calling_code():
@@ -156,13 +157,11 @@ def test_application_tab_is_navigation_not_submission():
         validate_action({'action':'click','target':0},obs('Submit Application'),{})
 
 
-def test_resume_button_is_upload_step_and_saved_files_are_not_questions():
-    from career_agent.applying import resume_upload_available,screening_questions
+def test_saved_files_are_not_screening_questions():
+    from career_agent.applying import screening_questions
     controls=[{'label':'saved-resume.pdf','type':'radio','tag':'input','required':True},
               {'label':'Upload resume','type':'button','tag':'button','required':False}]
-    assert resume_upload_available(controls)
     assert screening_questions(controls)==[]
-    assert not resume_upload_available([{'label':'Back','type':'button','tag':'button'}])
 
 
 def test_navigation_cycle_stops_before_spending_full_turn_budget():

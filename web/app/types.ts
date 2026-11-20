@@ -21,7 +21,7 @@ export type Run = { review_status?: string; review_reason?: string; writing_repo
 export type Agent = { id: string; name: string; implemented: boolean; purpose: string; inputs: string[]; tools: string[]; outputs: string[]; evals: string[]; status: string; model: string; version: string };
 export type AgentDetail = Agent & { memory: { shared_semantic: Memory[]; agent_semantic: Memory[]; procedural: Memory[]; episodic: Episode[] }; system_prompt: string; skill: string; configuration?: { configuration_kind: string; prompt_path: string; model_key: string }; limits: Record<string, number | string | boolean> };
 export type Provider = { model_ready?: boolean; model_missing?: string[]; search_provider: string; search_key_present: boolean; ready: boolean; configured: boolean; key_present: boolean; model: string; missing: string[]; run_cap: number; total_cap: number };
-export type AppState = ApplicationsData & { feedback?: (FeedbackRecord & { id: string })[]; learning_reviews?: LearningReview[]; fit_replays?: {id: string;count: number;counts: Record<string,number>;cost_usd:number;searches:number}[]; materials?: Material[]; campaigns?: Campaign[]; writing_runs?: Run[]; browser?: { state?: string; note?: string; cached_only?: boolean; cached_readable_count?: number; cached_leads_count?: number; configured: boolean; ready?: boolean; blocked?: string; searches_used?: number; search_limit?: number; posting_reads_used?: number; posting_read_limit?: number; login_status?: string }; experiment_budget?: ExperimentBudget | null; preferences: Preferences; jobs: Job[]; runs: Run[]; agents: Agent[]; provider: Provider; documents: { id: string; name: string; characters: number }[]; usage: { actual: number; held: number } };
+export type AppState = ApplicationsData & { feedback?: (FeedbackRecord & { id: string })[]; learning_reviews?: LearningReview[]; fit_replays?: {id: string;count: number;counts: Record<string,number>;cost_usd:number;searches:number}[]; materials?: Material[]; campaigns?: Campaign[]; writing_runs?: Run[]; experiment_budget?: ExperimentBudget | null; preferences: Preferences; jobs: Job[]; runs: Run[]; agents: Agent[]; provider: Provider; documents: { id: string; name: string; characters: number }[]; usage: { actual: number; held: number } };
 
 export type Material = {
   id: string; base_id?: string; material_id?: string; version: number; name: string;
@@ -55,4 +55,19 @@ export type WritingReport = {
   cover_letter_base?: { source_id: string; name: string; version: number } | null;
   changes: { document: 'resume' | 'cover_letter'; before: string; after: string; reason: string; citations: WritingCitation[] }[];
   citations: WritingCitation[]; unknowns: string[]; review_required: boolean; grounding: string;
+};
+
+export type ApplicationReview = {
+  application_id: string;
+  job_id: string;
+  job: { title: string; company: string };
+  draft_version: string;
+  page_url: string;
+  fields: { index: number; label: string; type: string; value: string; checked?: boolean; option_label?: string }[];
+  model_assessments: { question: string; answer: string; explanation: string; evidence: { source_id: string; quote: string }[] }[];
+  resume_name: string;
+  resume_text: string;
+  attachments: string[];
+  cover_letter_text?: string | null;
+  approval_pending: boolean;
 };

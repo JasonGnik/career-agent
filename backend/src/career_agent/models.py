@@ -93,7 +93,7 @@ class Feedback(StrictModel):
 class RunRequest(StrictModel):
     max_results: int = Field(default=3, ge=1, le=20)
     mode: Literal["anthropic"] = "anthropic"
-    source: Literal["web", "greenhouse", "linkedin_browser"] = "web"
+    source: Literal["web", "greenhouse"] = "web"
 
 
 class Assessment(StrictModel):

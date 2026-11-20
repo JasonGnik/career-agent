@@ -191,6 +191,8 @@ def refresh_application(store, scope, id, expected_version, document_id=None):
         row = db.execute("SELECT * FROM records WHERE scope=? AND kind='application' AND id=?", (scope, id)).fetchone()
         if not row: raise ValueError('Application not found')
         current = _payload(row)
+        if db.execute("SELECT 1 FROM records WHERE scope=? AND kind='submission_attempt' AND id=?", (scope,id)).fetchone():
+            raise ValueError('An existing submission attempt requires receipt reconciliation')
         if current['status'] not in ('prepared', 'needs_input'): raise ValueError('A submitted or closed application cannot be re-prepared')
         if current['version'] != expected_version: raise ValueError('Preparation changed; reload before refreshing')
         job = store.get(scope, 'job', current['job_id'])
@@ -205,7 +207,8 @@ def refresh_application(store, scope, id, expected_version, document_id=None):
         event = {'id': ident(), 'status': status, 'occurred_at': stamp, 'origin': 'preparation',
                  'note': 'User refreshed preparation from current profile and chosen resume.', 'evidence': None}
         payload = {k: v for k, v in current.items() if k not in ('id', 'created_at')}
-        payload.update(profile=profile, base_resume=resume, missing_fields=missing, status=status,
+        payload.update(job={k:job.get(k) for k in ('id','title','company','url','description')}, url=job.get('url',''),
+                       profile=profile, base_resume=resume, missing_fields=missing, status=status,
                        version=current['version'] + 1, updated_at=stamp, events=[*current['events'], event])
         _write(db, scope, 'application_revision', id + ':' + str(payload['version']), {'application_id': id, **payload}, stamp)
         _write(db, scope, 'application', id, payload, stamp)

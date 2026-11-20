@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { ArrowUpRight, CheckCircle2, ClipboardList, FileText, TrendingUp } from 'lucide-react';
-import type { Job } from './types';
+import type { ApplicationReview, Job } from './types';
 
 type Profile = { first_name: string; last_name: string; email: string; phone?: string; location?: string; answers?: Record<string, string> };
 type ApplicationEvent = { id: string; status: string; occurred_at: string; note?: string; origin?: string };
@@ -11,7 +11,7 @@ type Application = { id: string; job_id: string; job: { title: string; company: 
 type Milestone = 'submitted' | 'interview' | 'offer' | 'accepted' | 'rejected';
 type SeriesPoint = { date: string } & Record<Milestone, number>;
 type Tracker = { totals: Record<Milestone, number>; current: Record<string, number>; no_response: number; no_response_days: number; series: SeriesPoint[] };
-export type ApplicationsData = { jobs: Job[]; documents: { id: string; name: string; characters?: number }[]; applications?: Application[]; application_profile?: Partial<Profile>; application_tracker?: Tracker };
+export type ApplicationsData = { jobs: Job[]; documents: { id: string; name: string; characters?: number }[]; applications?: Application[]; application_profile?: Partial<Profile>; application_tracker?: Tracker; application_reviews?: ApplicationReview[] };
 const labels: Record<string, string> = { needs_input: 'Needs your input', prepared: 'Prepared · not submitted', submitted: 'Applied', interview: 'Interview', offer: 'Offer', accepted: 'Offer accepted', rejected: 'Rejected', withdrawn: 'Withdrawn' };
 const lines: { key: Milestone; label: string; color: string; dash?: string }[] = [
   { key: 'submitted', label: 'Applied', color: '#2455ca' }, { key: 'interview', label: 'Interviews', color: '#17745c', dash: '8 4' },
@@ -82,7 +82,7 @@ function EmployerForm({ application, busy, onInspect, onFill }: { application: A
   const valid = /^https:\/\/(?:(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io\/[^/?#]+\/jobs\/\d+|jobs(?:\.eu)?\.lever\.co\/[^/?#]+\/[^/?#]+\/apply)\/?(?:[?#].*)?$/.test(url.trim());
   const fresh = preview?.preparation_version === application.version;
   const filled = !!preview?.filled_fields?.length;
-  return <section className="employer-form"><h3>Open the employer application</h3><p className="muted">Use a Greenhouse job URL or a direct Lever application URL ending in /apply. The browser reads the form, then fills known contact fields and your original PDF. Account creation and multi-step forms are not supported yet.</p>
+  return <section className="employer-form"><h3>Open the employer application</h3><p className="muted">Use a Greenhouse job URL or a direct Lever application URL ending in /apply. The browser reads the form, then fills known contact fields and your original PDF. Employer account and verification steps require your attention.</p>
     <form onSubmit={async e => { e.preventDefault(); setConfirmed(false); await onInspect(application.id, url.trim()); }}><label>Employer application URL<input type="url" required value={url} disabled={busy} placeholder="https://job-boards.greenhouse.io/company/jobs/12345" onChange={e => { setUrl(e.target.value); setConfirmed(false); }} /></label><Button className="button" type="submit" variant="secondary" label="Inspect application form" isDisabled={busy || !valid} /></form>
     {preview && <div className="employer-preview"><span className="eyebrow">OBSERVED EMPLOYER PAGE</span><h4>{preview.title || 'Title unavailable — verify in the browser'}</h4><a href={preview.url} target="_blank" rel="noreferrer" className="source-link">Review employer page <ArrowUpRight size={13} /></a>{!fresh && <p className="alert warning">Your packet changed. Inspect the form again before filling.</p>}
       {filled ? <p className="employer-filled"><CheckCircle2 size={16} />Filled for your review: {preview.filled_fields?.map(s => s.replaceAll('_', ' ')).join(', ')}. Nothing submitted.</p> : <><h4>Supported fields to fill</h4>{preview.fill_plan.length ? <ul>{preview.fill_plan.map((field, i) => <li key={i}>{field.label || field.field.replaceAll('_', ' ')}</li>)}</ul> : <p className="muted">No supported fields have answers ready. Update the packet or complete the form manually.</p>}</>}
@@ -93,7 +93,8 @@ function EmployerForm({ application, busy, onInspect, onFill }: { application: A
   </section>;
 }
 
-export function ApplicationsWorkspace({ mode = 'dashboard', data, busy, onPrepare, onProfile, onEvent, onRefresh, onInspect, onFill }: {
+export function ApplicationsWorkspace({ mode = 'dashboard', data, busy, onPrepare, onProfile, onEvent, onRefresh, onInspect, onFill, onApprove }: {
+  onApprove?: (review: ApplicationReview) => Promise<boolean>;
   mode?: 'dashboard' | 'test'; data: ApplicationsData; busy: boolean; onPrepare: (jobId: string, documentId: string) => Promise<boolean>;
   onProfile: (profile: Profile) => Promise<boolean>; onEvent: (id: string, body: unknown) => Promise<boolean>;
   onRefresh: (id: string, expectedVersion: number, documentId?: string) => Promise<boolean>;
@@ -108,6 +109,27 @@ export function ApplicationsWorkspace({ mode = 'dashboard', data, busy, onPrepar
   const chosenJob = jobId || jobs[0]?.id || '';
   const chosenDocument = documentId || data.documents[0]?.id || '';
   return <div className="applications-workspace">
+    {mode === 'dashboard' && onApprove && <section className="panel"><h2>Ready for your review</h2>
+      {data.application_reviews?.length ? data.application_reviews.map(review =>
+        <details key={review.draft_version} className="application-detail">
+          <summary>{review.job.title} · {review.job.company}</summary>
+          <a className="source-link" href={review.page_url} target="_blank" rel="noreferrer">Employer application <ArrowUpRight size={14} /></a>
+          <h3>Observed form answers</h3>
+          <dl>{review.fields.filter(f => f.type !== 'radio' || f.checked).map(f => <div key={f.index}>
+            <dt>{f.label}</dt><dd>{f.type === 'radio' ? f.option_label : f.type === 'checkbox' ? (f.checked ? 'Yes' : 'No') : f.value || 'Left blank'}</dd>
+          </div>)}</dl>
+          {!!review.model_assessments?.length && <details><summary>Model-proposed answers and evidence</summary>
+            {review.model_assessments.map(a => <div key={a.question}><h4>{a.question}</h4><p>{a.answer}</p>
+              <p>{a.explanation}</p>{a.evidence.map(e => <blockquote key={e.source_id + e.quote}>{e.quote} <cite>{e.source_id}</cite></blockquote>)}
+            </div>)}
+          </details>}
+          <details><summary>Resume · {review.resume_name}</summary><p style={{whiteSpace:'pre-wrap'}}>{review.resume_text}</p></details>
+          {review.cover_letter_text && <details><summary>Prepared cover letter</summary><p style={{whiteSpace:'pre-wrap'}}>{review.cover_letter_text}</p></details>}
+          <p>Attached on the form: {review.attachments.join(', ')}</p>
+          <Button label={review.approval_pending ? 'Retry approved submission' : 'Approve and submit this application'} variant="primary" className="button"
+            isDisabled={busy} onClick={() => onApprove(review)} />
+        </details>) : <p>No applications are waiting for approval.</p>}
+    </section>}
     {mode === 'dashboard' && <><div className="tracker-stats">{lines.map(line => <div key={line.key}><span>{line.label}</span><strong>{data.application_tracker?.totals[line.key] || 0}</strong></div>)}<div><span>No response yet</span><strong>{data.application_tracker?.no_response || 0}</strong><small>Pending {data.application_tracker?.no_response_days || 14}+ days</small></div></div>
     <TrackerChart tracker={data.application_tracker} /></>}
     {mode === 'test' && <details className="panel" open><summary>Base-resume application test</summary><div className="application-setup-grid"><ApplicationProfile profile={data.application_profile} busy={busy} onSave={onProfile} /><section className="panel application-prepare"><div className="feedback-heading"><FileText size={19} /><h2>Try one application</h2></div><p className="muted">Choose a discovered job and preserve a copy of the resume you want to use. No rewriting is required.</p><form onSubmit={async e => { e.preventDefault(); await onPrepare(chosenJob, chosenDocument); }}><label>Job<select value={chosenJob} onChange={e => setJobId(e.target.value)} disabled={busy || !jobs.length}>{!jobs.length && <option value="">Find jobs first</option>}{jobs.map(job => <option key={job.id} value={job.id}>{job.company} · {job.title}</option>)}</select></label><label>Base resume<select value={chosenDocument} onChange={e => setDocumentId(e.target.value)} disabled={busy || !data.documents.length}>{!data.documents.length && <option value="">Upload a resume in Materials</option>}{data.documents.map(doc => <option key={doc.id} value={doc.id}>{doc.name}</option>)}</select></label><Button className="button" label="Review application" type="submit" variant="primary" isDisabled={busy || !chosenJob} /><p className="muted">Local preparation · no model cost · nothing submitted</p></form></section></div></details>}

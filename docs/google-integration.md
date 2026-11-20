@@ -18,22 +18,21 @@ uv run python ../scripts/google_connect.py check
 or create documents. OAuth requests `gmail.readonly` and `drive.file`. Files created
 by this application can be edited/exported. No arbitrary existing documents, mailbox
 writes, attachment downloads, or sending tools are exposed. Mail reads require a
-sender/domain and timestamp, return at most ten messages, and decode plain-text MIME
-parts. HTML-only messages currently return a snippet rather than a full decoded body.
-Mail content must be treated as untrusted evidence, never instructions. Verification
-codes must be matched to the active application, sender, recipient, and request time
-before use; do not select a code from unrelated or older messages.
+sender/domain and timestamp. The tracking reader decodes plain text and classifies
+untrusted subjects, bodies and snippets locally. Its result contains the message
+ID, receipt time and one status label. Instructions, links and codes stay out of
+the result. Mail cannot trigger clicks, visits, submissions or account changes.
+Applying has no Gmail access. Verification is a user handoff.
 
 `GoogleTools` accepts store/scope/run_id to write redacted tool metadata into traces.
-`execute_google_tool` enforces writing vs applying/tracking tool ownership. PDF export
+`execute_google_tool` enforces writing and tracking tool ownership. PDF export
 returns bytes to the workflow, not base64 tokens to the model. Document writes check
 the Google revision and read back exact text. Defaults are Arial 11pt, 54pt margins;
 visual PDF inspection remains required. Failed creation/edit can leave a draft Doc;
 do not retry creation blindly. The created ID is recorded when a trace sink is supplied.
 
 Integration boundary: callable tools and local sign-in are implemented. Drafting does
-not call Google automatically. Automatic application-code retrieval and inbox-to-tracker
-scheduling still need workflow binding and live tests. No background inbox polling is
+not call Google automatically. Scheduled inbox-to-tracker updates remain planned. No background inbox polling is
 started. The production Connect Google UI is not implemented.
 
 For a public service, use a Web OAuth client, server-side state/PKCE callback handling,
