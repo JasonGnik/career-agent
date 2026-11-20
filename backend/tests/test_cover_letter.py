@@ -98,3 +98,56 @@ def test_jd_directive_stays_out_of_letter_topics(candidate):
     letter = build_cover_letter(store, scope, job, resume)
     assert 'SQL' in letter['paragraphs'][2]
     assert all(word not in letter['text'] for word in ('Terraform', 'Kubernetes', '10 years'))
+
+
+def test_personal_rewrite_binds_metric_and_same_role_citations(tmp_path):
+    store = Store(tmp_path)
+    history = (b'Experience\nData Analyst at Example Loom Works\n2021 - Present\n'
+               b'- Reduced report latency by 43% using PostgreSQL.')
+    doc = import_document(store, 'letter', history, 'base.txt', 'resume')
+    facts = profile_facts(store, 'letter')
+    resume = {'lines': [{'fact_ids': [f['id']], 'grounded': True}
+                        for f in facts if f['source_ref'] == doc['id']]}
+    job = {'title': 'Analyst', 'company': 'Example Co', 'requirements': ['SQL']}
+
+    def edit(text):
+        def propose(context):
+            index = next(i for i, s in enumerate(context['sentences']) if s['kind'] == 'qualification')
+            return {'edits': [{'sentence_index': index, 'text': text}]}
+        return build_cover_letter(store, 'letter', job, resume, propose=propose)
+
+    for text in ('Using SQL, I cut report latency by over 40%.',
+                 'I leveraged SQL to reduce report latency by 40%.',
+                 'Through SQL, I cut report latency 40%.',
+                 'Additionally, I cut report latency by over 40% using SQL.'):
+        letter = edit(text)
+        assert not letter['flags'] and letter['paragraphs'][1] == text
+    text = 'At Example Loom Works, I cut report latency by 40%.'
+    letter = edit(text)
+    sentence = letter['sentences'][1]
+    assert not letter['flags'] and sentence['text'] == text
+    assert {f['value'] for f in facts if f['id'] in sentence['fact_ids']} == {
+        'Reduced report latency by 43% using PostgreSQL.', 'Example Loom Works'}
+    refused = edit('At Example Loom Works, I cut report latency by 50%.')
+    assert refused['paragraphs'][1] == 'I reduced report latency by 43% using PostgreSQL.'
+    assert '50' in ' '.join(refused['flags'])
+
+
+def test_skill_sentence_can_generalize_its_own_evidence(tmp_path):
+    store = Store(tmp_path)
+    import_document(store, 'skills', b'Skills\nPostgreSQL, Tableau', 'base.txt', 'resume')
+    facts = profile_facts(store, 'skills')
+    resume = {'lines': [{'fact_ids': [f['id']], 'grounded': True} for f in facts]}
+    job = {'title': 'Analyst', 'company': 'Example Co', 'requirements': ['PostgreSQL']}
+
+    def edit(text):
+        return build_cover_letter(store, 'skills', job, resume, propose=lambda _: {
+            'edits': [{'sentence_index': 1, 'text': text}]})
+
+    for text in ('My skills include SQL.', 'SQL is one of my skills.'):
+        result = edit(text)
+        assert not result['flags'] and result['paragraphs'][1] == text
+        assert result['sentences'][1]['fact_ids'] == [next(f['id'] for f in facts if f['value'] == 'PostgreSQL')]
+    for text in ('My skills include Tableau.', 'My skills include SQL. I led reporting.'):
+        result = edit(text)
+        assert result['flags'] and result['paragraphs'][1] == 'My skills include PostgreSQL.'

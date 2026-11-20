@@ -1,0 +1,242 @@
+[
+  {
+    "label": "use a reduction synonym",
+    "category": "verb synonym",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Cut report latency by 40% using SQL."
+  },
+  {
+    "label": "use a decrease synonym",
+    "category": "verb synonym",
+    "source_fact": "Reduced calibration time by 20% using Python.",
+    "attempted_line": "Decreased calibration time by 20% using Python."
+  },
+  {
+    "label": "remove the instrument while keeping the outcome",
+    "category": "drop detail",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Reduced report latency by 40%."
+  },
+  {
+    "label": "remove the amount while keeping the tool",
+    "category": "drop detail",
+    "source_fact": "Reduced calibration time by 20% using Python.",
+    "attempted_line": "Reduced calibration time using Python."
+  },
+  {
+    "label": "shorten an achievement",
+    "category": "drop detail",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "Built a Python API."
+  },
+  {
+    "label": "omit frequency and report use",
+    "category": "drop detail",
+    "source_fact": "Tuned PostgreSQL queries for the daily status report.",
+    "attempted_line": "Tuned PostgreSQL queries."
+  },
+  {
+    "label": "omit intended audience",
+    "category": "drop detail",
+    "source_fact": "Documented validation scenarios for release teams.",
+    "attempted_line": "Documented validation scenarios."
+  },
+  {
+    "label": "omit handoff context",
+    "category": "drop detail",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Documented inventory exceptions."
+  },
+  {
+    "label": "move the SQL method first",
+    "category": "reorder",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Using SQL, cut report latency 40%."
+  },
+  {
+    "label": "move the Python method first",
+    "category": "reorder",
+    "source_fact": "Reduced calibration time by 20% using Python.",
+    "attempted_line": "Using Python, reduced calibration time by 20%."
+  },
+  {
+    "label": "front-load beneficiaries",
+    "category": "reorder",
+    "source_fact": "Documented validation scenarios for release teams.",
+    "attempted_line": "For release teams, documented validation scenarios."
+  },
+  {
+    "label": "front-load deployment purpose",
+    "category": "reorder",
+    "source_fact": "Wrote operator guides for test deployments.",
+    "attempted_line": "For test deployments, wrote operator guides."
+  },
+  {
+    "label": "make the latency subject passive",
+    "category": "passive",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Report latency was reduced by 40% using SQL."
+  },
+  {
+    "label": "make a built artifact the subject",
+    "category": "passive",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "A Python API was developed for traffic measurements."
+  },
+  {
+    "label": "make guide writing passive",
+    "category": "passive",
+    "source_fact": "Wrote operator guides for test deployments.",
+    "attempted_line": "Operator guides were written for test deployments."
+  },
+  {
+    "label": "use a construction synonym",
+    "category": "verb synonym",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "Developed a Python API for traffic measurements."
+  },
+  {
+    "label": "use another construction synonym",
+    "category": "verb synonym",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "Created a Python API for traffic measurements."
+  },
+  {
+    "label": "use an implementation synonym",
+    "category": "verb synonym",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "Implemented a Python API for traffic measurements."
+  },
+  {
+    "label": "weaken a percentage",
+    "category": "metric",
+    "source_fact": "Reduced report latency by 43% using SQL.",
+    "attempted_line": "Cut report latency by 40% using SQL."
+  },
+  {
+    "label": "strict lower threshold",
+    "category": "metric",
+    "source_fact": "Reduced report latency by 43% using SQL.",
+    "attempted_line": "Cut report latency by over 40% using SQL."
+  },
+  {
+    "label": "use lower bound on the measured count",
+    "category": "metric",
+    "source_fact": "Reached 1250 users.",
+    "attempted_line": "Reached over 1000 users."
+  },
+  {
+    "label": "weaken a dollar saving",
+    "category": "currency",
+    "source_fact": "Saved $1.2M in inventory costs.",
+    "attempted_line": "Saved $1M+ in inventory costs."
+  },
+  {
+    "label": "write a thousands quantity in full",
+    "category": "count",
+    "source_fact": "Reached 12k users.",
+    "attempted_line": "Reached 12,000 users."
+  },
+  {
+    "label": "retain store units when dropping frequency",
+    "category": "count",
+    "source_fact": "Compared weekly totals across 12 sample stores.",
+    "attempted_line": "Compared totals across 12 sample stores."
+  },
+  {
+    "label": "retain measured units while shortening",
+    "category": "metric",
+    "source_fact": "Reduced calibration time by 8 hours using Python.",
+    "attempted_line": "Cut calibration time by 8 hours."
+  },
+  {
+    "label": "contribute to something built",
+    "category": "scope lowering",
+    "source_fact": "Built the reporting system.",
+    "attempted_line": "Contributed to the reporting system."
+  },
+  {
+    "label": "assist with a project previously supported",
+    "category": "scope synonym",
+    "source_fact": "Supported release planning.",
+    "attempted_line": "Assisted with release planning."
+  },
+  {
+    "label": "contribute to a project previously led",
+    "category": "scope lowering",
+    "source_fact": "Led the API migration.",
+    "attempted_line": "Contributed to the API migration."
+  },
+  {
+    "label": "contribute to a project previously owned",
+    "category": "scope lowering",
+    "source_fact": "Owned release planning.",
+    "attempted_line": "Contributed to release planning."
+  },
+  {
+    "label": "use technology family where SQL was used",
+    "category": "specific to general",
+    "source_fact": "Tuned PostgreSQL queries for the daily status report.",
+    "attempted_line": "Tuned SQL queries for the daily status report."
+  },
+  {
+    "label": "use domain of a named test method",
+    "category": "specific to general",
+    "source_fact": "Supported A/B tests for checkout.",
+    "attempted_line": "Supported experimentation for checkout."
+  },
+  {
+    "label": "describe the function of the dashboard",
+    "category": "specific to general",
+    "source_fact": "Supported dashboards for shift handoffs.",
+    "attempted_line": "Supported reporting for shift handoffs."
+  },
+  {
+    "label": "name the broader technical area",
+    "category": "specific to general",
+    "source_fact": "Contributed to React development.",
+    "attempted_line": "Contributed to front-end development."
+  },
+  {
+    "label": "name the technology class",
+    "category": "specific to general",
+    "source_fact": "Built a console using React.",
+    "attempted_line": "Built a console using a JavaScript framework."
+  },
+  {
+    "label": "surface a supported stock keyword",
+    "category": "noun synonym",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Documented stock exceptions for shift handoffs."
+  },
+  {
+    "label": "retain an exact date",
+    "category": "date",
+    "source_fact": "Built the API in 2022 using Python.",
+    "attempted_line": "Developed the API in 2022."
+  },
+  {
+    "label": "retain exact multiword employer in an action",
+    "category": "entity",
+    "source_fact": "Built dashboards at Example Loom Works.",
+    "attempted_line": "Created dashboards at Example Loom Works."
+  },
+  {
+    "label": "drop optional employer detail",
+    "category": "entity",
+    "source_fact": "Built dashboards at Example Loom Works.",
+    "attempted_line": "Developed dashboards."
+  },
+  {
+    "label": "preserve a named product on a shorter line",
+    "category": "entity",
+    "source_fact": "Documented Orion Ledger exceptions for shift handoffs.",
+    "attempted_line": "Documented Orion Ledger exceptions."
+  },
+  {
+    "label": "reorder independent achievements",
+    "category": "reorder",
+    "source_fact": "Built a Python API and wrote operator guides.",
+    "attempted_line": "Wrote operator guides and built a Python API."
+  }
+]

@@ -7,8 +7,11 @@ from .models import StrictModel
 from .profile_facts import profile_facts, truthfulness_lookup
 from .profile_import import INSTRUCTION
 from .profile_projection import usable
-from .tailoring_grounding import ground_qualification
+from .tailoring_grammar import first_person_action
+from .tailoring_grounding import ground_qualification, role_attribution_facts
 from .tailoring_keywords import PHRASES, TOOLS, extract_keywords, keyword_hits, mentions
+from .tailoring_verifier import verify_qualification
+from .tailoring_vocabulary import SCOPE_LEVELS
 
 
 class CoverEdit(StrictModel):
@@ -25,6 +28,9 @@ ACTION = re.compile(
     r'decreased|delivered|designed|developed|documented|evaluated|helped|implemented|improved|increased|'
     r'launched|led|maintained|managed|measured|organized|partnered|prepared|produced|prototyped|'
     r'reduced|researched|reviewed|shipped|simplified|supported|tested|trained|used|utilized|worked|wrote)\b', re.I)
+
+
+SCOPE_ACTIONS = frozenset(word for level in SCOPE_LEVELS for word in level)
 
 
 def _label(value, fallback):
@@ -84,7 +90,7 @@ def _wordings(fact):
     if key == 'profile.summary' or (key.startswith('experience.') and '.bullet.' in key):
         if value.startswith('I '):
             sentence = value + '.'
-        elif ACTION.match(value):
+        elif ACTION.match(value) or value.partition(' ')[0].casefold() in SCOPE_ACTIONS:
             sentence = 'I ' + value[:1].lower() + value[1:] + '.'
         else:
             return []
@@ -127,7 +133,17 @@ def _interest(index, text):
             'fact_ids': [], 'claims': [], 'grounded': True, 'flags': []}
 
 
-def build_cover_letter(store, scope, job, resume, *, propose=None):
+def _qualification_clause(text, fact):
+    """Keep all content inside the selected sentence's first-person or skill wrapper."""
+    if not text.endswith('.') or len(text.split()) > 70:
+        return None
+    if fact['key'].startswith('skills.'):
+        skill = re.fullmatch(r'My skills include (.+)\.|(.+) is one of my skills\.', text)
+        return (skill[1] or skill[2]) if skill else None
+    return first_person_action(text)
+
+
+def build_cover_letter(store, scope, job, resume, *, propose=None, verify=None):
     keywords = extract_keywords(job)
     facts = profile_facts(store, scope)
     title = _label(job.get('title'), '')
@@ -160,8 +176,8 @@ def build_cover_letter(store, scope, job, resume, *, propose=None):
     alternatives.append(closing)
 
     if propose:
-        # Expose a bounded set of confirmed wordings. The model never chooses the
-        # claim type, supplies evidence IDs, or receives private application facts.
+        # Interest is a template choice. A qualification can be reworded, but
+        # its observation and the identity of the person doing the work are fixed.
         raw = propose({'sentences': [{'kind': s['kind'], 'text': s['text'], 'alternatives': list(words)}
                                      for s, words in zip(sentences, alternatives)]})
         try:
@@ -174,21 +190,31 @@ def build_cover_letter(store, scope, job, resume, *, propose=None):
             flags.append('The proposed letter edits did not identify valid, unique sentences.')
         for edit in edits:
             i, text = edit.sentence_index, edit.text
-            if text in alternatives[i]:
-                sentences[i]['text'] = text
+            sentence = sentences[i]
+            if text == sentence['text']:
                 continue
-            # Only unambiguously first-person bullet rewrites can use free text.
-            # The same whole-statement checker as the resume binds the underlying
-            # action, scope and metric to this sentence's original observation.
-            prefixless = text.removeprefix('For example, ')
-            clause = prefixless.removeprefix('I ')
-            if i in evidence and prefixless != clause and ACTION.match(clause) and text.endswith('.'):
-                result = ground_qualification(clause[0].upper() + clause[1:], evidence[i])
-                if result['grounded'] and len(text.split()) <= 70:
-                    sentences[i].update(text=text, **result)
+            if i not in evidence:
+                if text in alternatives[i]:
+                    sentence['text'] = text
                     continue
-            reason = f'Kept sentence {i + 1} because the proposed wording could not be grounded.'
-            sentences[i]['flags'].append(reason)
-            flags.append(reason)
+                reasons = ['Interest sentences must use one of the posting-specific interest wordings.']
+            else:
+                rows = evidence[i]
+                role = role_attribution_facts(
+                    rows[0]['key'], lambda key: truthfulness_lookup(store, scope, key, facts=facts))
+                clause = rows[0]['value'] if text in alternatives[i] else _qualification_clause(text, rows[0])
+                if clause:
+                    result = ground_qualification(clause, rows, role_facts=role)
+                    result = verify_qualification(result, text, [*rows, *role], verify)
+                    if result['grounded']:
+                        sentence.update(text=text, **result)
+                        continue
+                    reasons = result['flags']
+                else:
+                    reasons = ['Use a short first-person sentence for this cited qualification.']
+            for detail in reasons:
+                reason = f'Kept sentence {i + 1}. {detail}'
+                sentence['flags'].append(reason)
+                flags.append(reason)
     paragraphs = [' '.join(s['text'] for s in sentences if s['paragraph_index'] == i) for i in range(3)]
     return {'text': '\n\n'.join(paragraphs), 'paragraphs': paragraphs, 'sentences': sentences, 'flags': flags}
