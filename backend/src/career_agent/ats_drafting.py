@@ -6,7 +6,10 @@ import re
 from pydantic import BaseModel, Field
 
 from .application_judgment import confirmed_equivalent, normalize, question_category
+from .ats_consent import human_only, restrictive_agreement_answer
+from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
+from .profile_projection import application_evidence, country_name
 from .writing import check_numbers
 
 
@@ -40,53 +43,123 @@ LABELS = {
     'when are you available to start': 'start_date', 'available start date': 'start_date',
     'are you open to relocation': 'willing_to_relocate', 'willing to relocate': 'willing_to_relocate',
     'when can you start': 'start_date', 'are you willing to relocate': 'willing_to_relocate',
+    'please provide the name of your current (or most recent) company': 'recent_company',
+    'who is your current or previous employer': 'recent_company',
+    'what is your current or previous job title': 'current_title', 'current job title': 'current_title',
+    'notice period': 'notice_period', 'what is your notice period': 'notice_period',
+    'how much notice do you need to give your current employer': 'notice_period',
+    'please provide a link to your linkedin profile': 'linkedin_url', 'linkedin profile url': 'linkedin_url',
 }
-NAME_KEYS = {'_systemfield_name': 'full_name', '_systemfield_email': 'email', 'first_name': 'first_name',
-             'last_name': 'last_name', 'email': 'email', 'phone': 'phone', 'name': 'full_name',
-             'org': 'current_company', 'location': 'location'}
-COUNTRY_ALIASES = {'us': 'united states', 'usa': 'united states', 'u.s.': 'united states',
-                   'united states of america': 'united states', 'uk': 'united kingdom'}
+# Match a single disclosure topic. A gender choice cannot answer a question about
+# pronouns, sexual orientation, or an employer's combined identity categories.
+EEO_LABELS = {
+    'gender': {'gender', 'gender identity', 'what best describes your gender', 'what is your gender identity',
+               'what gender do you identify as', 'what gender do you identify with'},
+    'race': {'race', 'what is your race'},
+    'ethnicity': {'ethnicity', 'what is your ethnicity', 'i identify my ethnicity as', 'what best describes your ethnicity'},
+    'disability': {'disability', 'disability status'},
+    'veteran': {'veteran status', 'veteranstatus', 'protected veteran status'},
+}
+DECLINE_OPTIONS = {
+    'decline', 'decline to answer', 'decline to self identify', 'decline to self-identify', 'i decline to answer',
+    'i decline to self-identify for protected veteran status', 'prefer not to answer', 'prefer not to say',
+    'i prefer not to answer', 'prefer not to disclose', 'choose not to disclose', "i don't wish to answer",
+    'i do not want to answer',
+}
 
 
-def _eligibility(question: str, profile: dict, job: dict) -> tuple[str, str] | None:
-    """Match a positive, single-issue question with an explicitly scoped country fact."""
+JOB_LOCATIONS = {
+    'country where the job is located', 'country where this role is based', 'this country', 'this location',
+}
+
+
+def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] | None:
+    """Identify the legal fact and its jurisdiction. A relative question needs posting evidence."""
+    question = question.replace(',', '')
+    if question in ('work authorization', 'visa sponsorship'):
+        return question.replace(' ', '_'), None
+    if question in ('do you require visa sponsorship', 'do you require visa sponsorship now or in the future'):
+        return 'visa_sponsorship', None
+    when = r'(?:will you now or in the future|do you now or will you in the future|will you|do you)'
+    if employer:
+        name = re.escape(employer.replace(',', ''))
+        if re.fullmatch(when + rf' require (?:visa |immigration )?sponsorship to work at {name}', question):
+            return 'visa_sponsorship', None
+        if re.fullmatch(when + rf' require {name} to sponsor an immigration case in order to employ you', question):
+            return 'visa_sponsorship', None
     patterns = {
         'work_authorization': r'are you (?:currently |legally )*(?:authorized|authorised|eligible) to work in (.+)',
-        'visa_sponsorship': r'(?:will you now or in the future|do you now or will you in the future|do you) require (?:visa sponsorship|sponsorship for employment visa status)(?: to work)? in (.+)',
+        'visa_sponsorship': when + r' require (?:visa sponsorship|immigration sponsorship|'
+            r'sponsorship for employment visa status|company sponsorship to retain or extend your work authorization)'
+            r'(?: to work)? in (.+)',
     }
-    local_scope = {
-        'work authorization': 'work_authorization', 'visa sponsorship': 'visa_sponsorship',
-        'do you require visa sponsorship': 'visa_sponsorship',
-        'do you require visa sponsorship now or in the future': 'visa_sponsorship',
-        'are you legally authorized to work in this country': 'work_authorization',
-    }
-    if key := local_scope.get(question):
-        question = ('are you authorized to work in this country' if key == 'work_authorization'
-                    else 'do you require visa sponsorship in this country')
     for key, pattern in patterns.items():
-        match = re.fullmatch(pattern, question)
-        if not match:
-            continue
-        country = match[1].removeprefix('the ')
-        if country in ('country where the job is located', 'country where this role is based', 'this country', 'this location'):
-            country = normalize(job.get('country') or job.get('location') or '')
-        country = COUNTRY_ALIASES.get(country, country)
-        for region, value in profile.get(key, {}).items():
-            if COUNTRY_ALIASES.get(normalize(region), normalize(region)) == country:
-                return f'profile.{key}.{region}', 'Yes' if value else 'No'
+        if match := re.fullmatch(pattern, question):
+            country = match[1].removeprefix('the ')
+            return key, None if country in JOB_LOCATIONS else country
     return None
 
 
-def _fact(field: FormField, profile: dict, job: dict) -> tuple[str, str] | None:
+def _country_answer(profile, key, country):
+    name = country_name(country).casefold()
+    if not name:
+        return None
+    scoped = [(k, value) for k, value in profile.get(key, {}).items() if country_name(k).casefold() == name]
+    if scoped and all(type(v) is bool and v == scoped[0][1] for _, v in scoped):
+        region, value = scoped[0]
+        return f'profile.{key}.{region}', 'Yes' if value else 'No'
+    return None
+
+
+def _refers_to_selection(label, employer):
+    q = normalize(label).rstrip('?.: ').replace('selected in in your', 'selected in your')
+    location = 'the location(s) you selected in your previous response'
+    if q == f'are you authorized to work in {location}':
+        return 'work_authorization'
+    if q == f'will you require {employer} to sponsor you for a work permit now or in the future for {location}':
+        return 'visa_sponsorship'
+    return None
+
+
+def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] | None:
+    # Never convert hourly and annual pay or discard a currency to fit a widget.
+    target = profile.get('salary_expectation')
+    if not target:
+        return None
+    match = re.fullmatch(r'(?:what (?:are|is) your )?(?:desired (?:annual )?(?:base )?salary|'
+                         r'(?:annual )?(?:base )?salary expectations?|expected (?:annual )?(?:base )?salary)'
+                         r'(?: (?:in ([a-z]{3})|\(([a-z]{3})\)))?', question)
+    if not match:
+        return None
+    unit = match[1] or match[2]
+    currency = target['currency']
+    if (unit and unit.upper() != currency) or (field.type == 'number' and not unit):
+        return None
+    amount = str(target['amount'])
+    return 'profile.salary_expectation', amount if unit else f'{amount} {currency}'
+
+
+def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
+          reference: str | None, employer: str) -> tuple[str, str] | None:
     q = normalize(field.label).rstrip('?.: ')
+    if reference:
+        return _country_answer(profile, reference, prior_country) if prior_country else None
+    scope = _eligibility_scope(q, employer)
+    if scope:
+        field_key, explicit_country = scope
+        if explicit_country is None:
+            # A saved answer to “this country” on another posting has no reusable scope.
+            return _country_answer(profile, field_key, job.get('country') or '')
+        if answer := _country_answer(profile, field_key, explicit_country):
+            return answer
+    agreement = restrictive_agreement_answer(field.label, profile.get('has_restrictive_agreement'), employer)
+    if agreement is not None:
+        return 'profile.has_restrictive_agreement', agreement
     for label, value in profile.get('answers', {}).items():
         if value.strip() and (label == field.id or field.label and normalize(label) == normalize(field.label)):
             return 'saved_answer', value.strip()
-    equivalent = confirmed_equivalent(profile, field.label, job)
-    if equivalent and (equivalent[0] in profile.get('answers', {}) or equivalent[0] == 'Saved LinkedIn profile URL'
-                       or equivalent[0] == 'Confirmed US work authorization and no sponsorship requirement'):
-        return 'confirmed_equivalent', equivalent[1]
-    key = LABELS.get(q) or NAME_KEYS.get(field.name)
+    # Generic HTML names such as 'email' are also used for references and managers.
+    key = LABELS.get(q)
     if key == 'full_name':
         if all(profile.get(k) for k in ('first_name', 'last_name')):
             return 'profile.full_name', profile['first_name'] + ' ' + profile['last_name']
@@ -96,10 +169,25 @@ def _fact(field: FormField, profile: dict, job: dict) -> tuple[str, str] | None:
             return 'profile.' + key, 'Yes' if value else 'No'
         if isinstance(value, str) and value.strip():
             return 'profile.' + key, value.strip()
-    return _eligibility(q, profile, job)
+    if q == 'if located in the us, in what city and state do you reside':
+        if country_name(profile.get('country', '')) == 'United States' and profile.get('city') and profile.get('state'):
+            return 'profile.city_state', f"{profile['city']}, {profile['state']}"
+    if q in ('which country do you intend to work from',
+             'please select the country or countries you anticipate working in for the role in which you are applying'):
+        countries = profile.get('work_countries') or []
+        if countries and (field.type == 'multi_select' or len(countries) == 1):
+            return 'profile.work_countries', '\n'.join(countries)
+    matched = _salary(q, field, profile)
+    if matched:
+        return matched
+    equivalent = confirmed_equivalent(profile, field.label, job)
+    if equivalent and (equivalent[0] in profile.get('answers', {}) or
+                       equivalent[0] == 'Confirmed US work authorization and no sponsorship requirement'):
+        return 'confirmed_equivalent', equivalent[1]
+    return None
 
 
-def _choice(field: FormField, value: str) -> str | list[str] | None:
+def _choice(field: FormField, value: str, *, country_options=False) -> str | list[str] | None:
     if field.type == 'boolean':
         return {'yes': 'Yes', 'no': 'No', 'true': 'Yes', 'false': 'No'}.get(normalize(value))
     if field.type not in ('single_select', 'multi_select'):
@@ -107,7 +195,11 @@ def _choice(field: FormField, value: str) -> str | list[str] | None:
     # Allow an exact option containing a comma. Use newlines for multiple saved choices.
     selected = []
     for entry in value.splitlines():
-        matches = [o for o in field.options if o.value and normalize(entry) in (normalize(o.label), normalize(o.value))]
+        if country_options:
+            name = country_name(entry).casefold()
+            matches = [o for o in field.options if o.value and country_name(o.label).casefold() == name]
+        else:
+            matches = [o for o in field.options if o.value and normalize(entry) in (normalize(o.label), normalize(o.value))]
         if len(matches) != 1:
             return None
         selected.append(matches[0].value)
@@ -116,26 +208,98 @@ def _choice(field: FormField, value: str) -> str | list[str] | None:
     return selected[0] if len(selected) == 1 else None
 
 
+def _profile_choice(field: FormField, text: str, source: str, evidence: dict) -> str | list[str] | None:
+    if source in ('profile.country', 'profile.work_countries'):
+        # Legacy residence strings match exact options. A cited residence fact also
+        # supports translating the name to a displayed country alias.
+        if source == 'profile.country' and not evidence.get(source) and _choice(field, text) is None:
+            return None
+        return _choice(field, text, country_options=True)
+
+    if source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.')) and field.options:
+        labels = {normalize(text)}
+        # Some options restate the entire question. Compare their displayed meaning.
+        # “Yes, now” and “Yes, in the future” each require a fact about timing.
+        if 'country where the job is located' in normalize(field.label):
+            if source.startswith('profile.work_authorization.'):
+                verb = 'am' if text == 'Yes' else 'am not'
+                labels.add(f'{text.lower()}, i {verb} currently legally authorized to work in the country where the job is located.')
+            elif text == 'No':
+                labels.add('no, i do not and will not require immigration sponsorship to legally work in the country where the job is located.')
+        choices = [o.value for o in field.options if o.value and normalize(o.label) in labels]
+        if len(choices) != 1:
+            return None
+        return choices if field.type == 'multi_select' else choices[0]
+    return _choice(field, text)
+
+
+def _survey_answer(field: FormField, profile: dict, job_answers: dict[str, str]) -> Answer:
+    blank = Answer(reason='No explicit survey choice matching an offered option.')
+    if not field.options or field.type not in ('single_select', 'multi_select'):
+        return blank
+    explicit = job_answers.get(field.id) or job_answers.get(field.label)
+    if explicit:
+        chosen = _choice(field, explicit)
+        if chosen is not None:
+            return Answer(value=chosen, source='job_answer', reason='Explicit answer for this job.')
+        return blank
+    question = normalize(field.label).rstrip('?.: ')
+    topic = next((topic for topic, labels in EEO_LABELS.items() if question in labels), None)
+    choice = normalize(profile.get('eeo', {}).get(topic, ''))
+    if not choice:
+        return blank
+    acceptable = DECLINE_OPTIONS if choice in DECLINE_OPTIONS else {choice}
+    matches = [o.value for o in field.options if o.value and normalize(o.label) in acceptable]
+    if len(matches) != 1:
+        return blank
+    value = matches if field.type == 'multi_select' else matches[0]
+    return Answer(value=value, source=f'profile.eeo.{topic}', reason='Explicit candidate survey choice. Review before use.')
+
+
+def draft_evidence(facts: list[dict], profile: dict, *, resume_id: str | None = None) -> dict[str, list[dict]]:
+    """Cite the facts behind the frozen application values and the selected original attachment."""
+    evidence = {}
+    for path, rows in application_evidence(facts).items():
+        key, _, detail = path.partition('.')
+        saved = profile.get(key)
+        value = saved.get(detail) if detail and isinstance(saved, dict) else saved
+        if value == rows[0]['value']:
+            evidence['profile.' + path] = rows
+    for dest, parts in [('full_name', ('first_name', 'last_name')), ('city_state', ('city', 'state', 'country'))]:
+        if all('profile.' + part in evidence for part in parts):
+            evidence['profile.' + dest] = [f for part in parts for f in evidence['profile.' + part]]
+    if resume_id:
+        evidence['document.resume'] = [f for f in facts
+            if f['key'] == 'document.resume.' + resume_id and f['status'] == 'active']
+    return evidence
+
+
 def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, job: dict | None = None,
                job_answers: dict[str, str] | None = None,
+               fact_evidence: dict[str, list[dict]] | None = None,
                assess: Callable[[list[str]], list[dict]] | None = None) -> Draft:
     """File values are attachment roles, never an employer- or model-supplied path."""
     answers: dict[str, Answer] = {}
     prose = []
     job = dict(job or {})
-    if form.country:
-        job['country'] = form.country
+    if form.country and 'country' not in job:
+        job['country'] = posting_country(form)
+    # Relative eligibility questions need an actual country selection on this form.
+    # Clear that context when an unrelated question interrupts the sequence.
+    prior_country = None
+    employer = normalize(job.get('company') or form.board)
     labels = Counter(normalize(f.label) for f in form.fields if not f.survey and f.type != 'hidden')
     for f in form.fields:
+        reference = _refers_to_selection(f.label, employer)
+        if not reference:
+            prior_country = None
         answer = Answer()
         if f.type in ('hidden', 'unsupported'):
             answer = Answer(reason='Employer-managed or unsupported control.', needs_review=f.type != 'hidden')
+        elif human_only(f):
+            answer = Answer(reason='This field requires a personal acknowledgement or consent on the employer form.')
         elif f.survey or question_category(f.label) == 'demographic':
-            answer = Answer(reason='Personal survey question left for the candidate.')
-            # Only a direct answer saved for this application can populate a survey.
-            explicit = (job_answers or {}).get(f.id) or (job_answers or {}).get(f.label)
-            if explicit and (selected := _choice(f, explicit)) is not None:
-                answer = Answer(value=selected, source='job_answer', reason='Explicit answer for this job.', needs_review=True)
+            answer = _survey_answer(f, profile, job_answers or {})
         elif f.file_upload:
             label = re.sub(r'^(?:please )?(?:upload|attach|provide) (?:your |a )?', '', normalize(f.label))
             role = None
@@ -147,9 +311,9 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
                 answer = Answer(value=role, source='document', reason=files[role], needs_review=False)
         elif (not f.label or labels[normalize(f.label)] > 1 or normalize(f.label) in ('yes','no','other')) and f.id not in profile.get('answers', {}):
             answer = Answer(reason='No unique question label. A field-specific answer is needed.')
-        elif fact := _fact(f, profile, job):
+        elif fact := _fact(f, profile, job, prior_country, reference, employer):
             source, text = fact
-            value = _choice(f, text)
+            value = _profile_choice(f, text, source, fact_evidence or {})
             if value is not None:
                 answer = Answer(value=value, source=source, needs_review=False, reason='Matched supplied answer.')
             else:
@@ -158,6 +322,13 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
               and question_category(f.label) in ('qualification', 'motivation')
               and re.search(r'\b(why|describe|tell us|what interests|what is something)\b', f.label, re.I)):
             prose.append(f)
+        if answer.value is not None and fact_evidence:
+            path = 'document.' + str(answer.value) if answer.source == 'document' else answer.source
+            answer.evidence = list(fact_evidence.get(path, []))
+            if prior_country and reference and answer.source.startswith('profile.' + reference + '.'):
+                answer.evidence.extend(fact_evidence.get('profile.work_countries', []))
+        if answer.source == 'profile.work_countries' and len(profile['work_countries']) == 1:
+            prior_country = profile['work_countries'][0]
         answers[f.id] = answer
     if assess and prose:
         judgments = {j['question']: j for j in assess(list(dict.fromkeys(f.label for f in prose)))}

@@ -1,9 +1,10 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, ArrowRight, ArrowUpRight, Check, ChevronRight, Compass, FileText, Layers3, LoaderCircle, Search, Settings2, ShieldCheck, Upload, Users, X } from 'lucide-react';
+import { Activity, ArrowRight, ArrowUpRight, Check, ChevronRight, ClipboardList, Compass, FileText, Layers3, LoaderCircle, Search, Settings2, ShieldCheck, Upload, Users, X } from 'lucide-react';
 import type { AgentDetail, AppState, Preferences, Job, Run, TraceEvent, Memory, MaterialInput, CampaignInput } from './types';
 import { JobFeedback, JobMatch, LearningPanel } from './feedback';
 import { JourneyWorkspace } from './journey';
+import { CareerProfile } from './career-profile';
 import { ApplicationsWorkspace } from './applications';
 import { HarnessDiagram, OpsDiagram } from './diagrams';
 import { MaterialWorkspace, CampaignWorkspace, WritingReview } from './preparation';
@@ -16,7 +17,7 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { DiscoverySourceOptions, SearchSettings, Choices, OtherJobsConsidered } from './search-settings';
 import { ToggleButton, ToggleButtonGroup } from '@astryxdesign/core/ToggleButton';
 import { Card } from '@astryxdesign/core/Card';
-type Tab = 'Applications' | 'Agents' | 'Job search' | 'Materials' | 'LLM Ops' | 'Search settings';
+type Tab = 'Career profile' | 'Applications' | 'Agents' | 'Job search' | 'Materials' | 'LLM Ops' | 'Search settings';
 type AgentView = 'Harness' | 'Memory' | 'Configuration';
 const date = (s: string) => new Date(s).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 function jobAvailability(job: Job): string {
@@ -76,7 +77,7 @@ export default function Home() {
   const sourceReady = source === 'greenhouse' ? (data?.provider.model_ready ?? data?.provider.ready) : data?.provider.ready;
   const pauseLabel = data?.experiment_budget?.paused_reason?.startsWith('Controlled discovery finished') ? 'Discovery ready for review' : 'Waiting for budget review';
   const running = data?.runs.some(r => ['queued', 'running'].includes(r.status));
-  const nav = [{ name: 'Agents' as Tab, icon: Users }, { name: 'Job search' as Tab, icon: Search }, { name: 'Applications' as Tab, icon: Activity }, { name: 'Materials' as Tab, icon: FileText }, { name: 'LLM Ops' as Tab, icon: Activity }, { name: 'Search settings' as Tab, icon: Settings2 }];
+  const nav = [{ name: 'Agents' as Tab, icon: Users }, { name: 'Job search' as Tab, icon: Search }, { name: 'Applications' as Tab, icon: Activity }, { name: 'Career profile' as Tab, icon: ClipboardList }, { name: 'Materials' as Tab, icon: FileText }, { name: 'LLM Ops' as Tab, icon: Activity }, { name: 'Search settings' as Tab, icon: Settings2 }];
   const jobs = run?.jobs || data?.jobs || [];
   const assessments = run?.assessments || [];
   const discovery = run?.result_type === 'discovery';
@@ -126,6 +127,7 @@ export default function Home() {
       }, 'Employer confirmed submission.')} onPrepare={(jobId, documentId) => act(() => request('/applications/prepare', 'POST', {job_id:jobId, document_id:documentId || null}), 'Base-resume packet prepared. No external submission.')} onProfile={profile => act(() => request('/applications/profile', 'PUT', profile), 'Application details saved.')} onEvent={(id, body) => act(() => request(`/applications/${encodeURIComponent(id)}/events`, 'POST', body), 'Your reported outcome was recorded.')} onInspect={(id,url) => act(() => request(`/applications/${encodeURIComponent(id)}/inspect-form`, 'POST', {url}), 'Employer form inspected. Review the page identity and planned fields.')} onFill={(id,fingerprint,confirmed) => act(() => request(`/applications/${encodeURIComponent(id)}/fill-form`, 'POST', {expected_form_fingerprint:fingerprint, employer_confirmed:confirmed}), 'Supported fields filled for review. Nothing submitted.')} onRefresh={(id, version, documentId) => act(() => request(`/applications/${encodeURIComponent(id)}/refresh`, 'POST', {expected_version:version, document_id:documentId || null}), 'New packet revision prepared.')} /></>}
       {tab === 'Materials' && <><PageTitle eyebrow="CANDIDATE INPUT" title="Your resume." subtitle="Upload your base resume once. Your contact details carry across applications; a cover letter is optional." /><section className="panel settings-form"><label className="upload-zone"><Upload size={28} /><strong>Choose your resume</strong><span>Text PDF or TXT · up to 5 MB</span><input type="file" accept=".pdf,.txt" disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (!file) return; const body = new FormData(); body.append('file', file); act(() => request('/documents', 'POST', body), 'Resume uploaded.'); e.target.value = ''; }} /></label>{data.documents.slice(0, 1).map(d => <div className="document-row" key={d.id}><FileText size={17} /><span>{d.name}<small>Current base resume</small></span><Check size={15} /></div>)}</section><section className="panel settings-form"><h2>Cover letter <span className="optional-label">Optional</span></h2><p className="muted">Upload a letter you already have, or let the writing agent create a job-specific letter from Agents → Application Writing. A base letter is not required.</p><label className="upload-zone"><Upload size={24} /><strong>Upload a cover letter</strong><span>Text PDF or TXT · up to 5 MB</span><input type="file" accept=".pdf,.txt" disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (!file) return; const body = new FormData(); body.append('file', file); act(() => request('/documents?kind=cover_letter', 'POST', body), 'Optional cover letter saved.'); e.target.value = ''; }} /></label>{(data.materials || []).filter(m => ['cover_letter', 'cover_letter_base'].includes(m.kind)).slice(0,1).map(m => <div className="document-row" key={m.id}><FileText size={17} /><span>{m.name}</span><Check size={15} /></div>)}</section><details className="panel"><summary>Edit resume or cover-letter text</summary><p className="muted">Optional text versions for the writer. Your uploaded PDF remains the file used for browser applications; text edits do not yet export a new PDF.</p><MaterialWorkspace materials={data.materials || []} documents={data.documents} busy={busy} save={saveMaterial} loadDocument={id => request(`/documents/${id}`)} /></details></>}
 
+      {tab === 'Career profile' && <CareerProfile request={request} act={act} busy={busy} />}
       {tab === 'Search settings' && <SearchSettings initial={data.preferences} busy={busy} save={p => act(() => request('/preferences', 'PUT', p), 'Search filters saved.')} />}
       {tab === 'LLM Ops' && agent && <>
         <PageTitle eyebrow="EVALUATION · OBSERVABILITY · TRACING" title="Understand every run." subtitle="Execution health and output quality are separate signals. Inspect both per agent." />

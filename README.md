@@ -36,6 +36,10 @@ and an independent queue worker, bound locally. Ctrl-C stops the owned processes
 - **Job search:** public web discovery or configured Greenhouse boards.
   Requires an API key, model/rates, spending limits, explicit execution enablement,
   and saved search settings. No resume is required for discovery. No rehearsal mode or sample-job interface exists.
+- **Career profile** accepts a resume (PDF, DOCX, TXT or Markdown) and a LinkedIn PDF
+  export. Review quoted facts, resolve conflicts and answer missing interview questions
+  locally. The resulting profile supplies ATS answers and review-card criteria.
+  [Implementation details and offline scores](docs/pr3-notes.md)
 - **Materials:** upload a text-based PDF or UTF-8 TXT (5 MB / 15 PDF pages maximum),
   edit reusable resume variants and a cover-letter base, and save immutable versions.
 - **Preparation:** discover a batch and prepare per-job drafts. Company and recruiter
@@ -173,7 +177,8 @@ Each blank model setting falls back to `CAREER_OPPORTUNITY_MODEL`.
 
 The report scores answered required questions against all visible required
 questions. Greenhouse file and pasted-text alternatives count as one question.
-Survey responses stay blank unless specifically supplied for that job.
+Survey fields require an explicit candidate choice for that job or a matching interview
+answer for the same EEO topic. The form must offer the chosen option.
 An unfamiliar type remains inspectable as `unsupported` and needs review.
 
 The worker fills by name, ID or a scoped selector and checks the value.

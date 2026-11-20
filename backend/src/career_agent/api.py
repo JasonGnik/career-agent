@@ -3,7 +3,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, UploadFile, Request
+from fastapi import FastAPI, HTTPException, UploadFile, Request, Query
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from pypdf import PdfReader
@@ -12,9 +12,12 @@ from .config import readiness, settings
 from .workflow_models import ResearchRequest, JourneyRequest
 from .research_models import known_employer
 from .registry import catalog, inspect_agent
-from .store import Store, ident
+from .store import Store
 from .tracing import redact
-from .resume_profile import autofill_profile
+from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_document,
+                            profile_facts, record_answer)
+from .career_interview import next_questions
+from .criteria import criteria_from_facts, match_criteria
 from .learning import save_feedback, replay_saved_jobs
 from .application_approvals import ApproveApplicationRequest, approve_application, review_queue
 from .applying import submit_approved_application
@@ -37,6 +40,19 @@ class MaterialRequest(StrictModel):
     role_family: str = Field(default='', max_length=200)
     base_id: str | None = None
     expected_version: int | None = Field(default=None, ge=1)
+
+
+class ProfileEdit(StrictModel):
+    answer: str = Field(min_length=1, max_length=4000)
+
+
+class InterviewAnswer(ProfileEdit):
+    question_id: str = Field(min_length=1, max_length=600)
+
+
+class CriteriaMatchRequest(StrictModel):
+    job_id: str | None = Field(default=None, min_length=1, max_length=200)
+    job: dict | None = Field(default=None, max_length=80)
 
 
 class InspectApplicationFormRequest(StrictModel):
@@ -110,6 +126,11 @@ def create_app(data_dir=None):
                       materials=[material_view(m) for m in list_materials(store, LOCAL_SCOPE)],
                       writing_runs=[r for r in runs if r.get('agent') == 'writing'],
                       campaigns=[campaign_view(store, LOCAL_SCOPE, c) for c in store.all(LOCAL_SCOPE, 'campaign')])
+        if result['application_reviews']:
+            criteria = criteria_from_facts(profile_facts(store, LOCAL_SCOPE))
+            for review in result['application_reviews']:
+                job = store.get(LOCAL_SCOPE, 'job', review['job_id']) or {}
+                review['criteria_match'] = match_criteria(job, criteria).model_dump()
         if developer:
             result.update(facts=snapshot["facts"], procedures=store.all(LOCAL_SCOPE, "procedure"),
                           episodes=store.episodes(LOCAL_SCOPE))
@@ -125,9 +146,78 @@ def create_app(data_dir=None):
             raise HTTPException(422, "Remote required conflicts with selected workplace types")
         return store.put(LOCAL_SCOPE, "settings", "preferences", body.model_dump())
 
+    def import_upload(file, data, source_kind):
+        filename = file.filename or ''
+        suffix = Path(filename).suffix.lower()
+        if suffix not in MEDIA_TYPES or (source_kind == 'linkedin' and suffix != '.pdf'):
+            raise HTTPException(415, 'Use an uploaded LinkedIn PDF or a PDF, DOCX, TXT or Markdown resume.')
+        allowed = {MEDIA_TYPES[suffix], 'application/octet-stream'}
+        if suffix in ('.md', '.markdown'):
+            allowed.add('text/plain')
+        if file.content_type and file.content_type.split(';')[0] not in allowed:
+            raise HTTPException(415, 'File type does not match the filename.')
+        if len(data) > 5_000_000:
+            raise HTTPException(413, 'Maximum upload size is 5 MB')
+        try:
+            return import_document(store, LOCAL_SCOPE, data, filename, source_kind)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post('/profile/import/{source_kind}')
+    def upload_profile_document(source_kind: Literal['resume', 'linkedin'], file: UploadFile):
+        return import_upload(file, file.file.read(5_000_001), source_kind)
+
+    @app.get('/profile')
+    def profile():
+        return candidate_profile(store, LOCAL_SCOPE)
+
+    @app.patch('/profile/facts/{fact_id}')
+    def correct_profile_fact(fact_id: str, body: ProfileEdit):
+        try:
+            return edit_fact(store, LOCAL_SCOPE, fact_id, body.answer)
+        except KeyError:
+            raise HTTPException(404, 'Fact not found')
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete('/profile/facts/{fact_id}')
+    def decline_profile_fact(fact_id: str):
+        try:
+            return edit_fact(store, LOCAL_SCOPE, fact_id)
+        except KeyError:
+            raise HTTPException(404, 'Fact not found')
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get('/profile/interview/next')
+    def interview_questions(limit: int = Query(5, ge=1, le=100)):
+        return next_questions(profile_facts(store, LOCAL_SCOPE), limit=limit)
+
+    @app.post('/profile/interview/answers')
+    def interview_answer(body: InterviewAnswer):
+        try:
+            return record_answer(store, LOCAL_SCOPE, body.question_id, body.answer)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get('/profile/criteria')
+    def profile_criteria():
+        return criteria_from_facts(profile_facts(store, LOCAL_SCOPE))
+
+    @app.post('/profile/criteria/match')
+    def match_profile_criteria(body: CriteriaMatchRequest):
+        if (body.job is None) == (body.job_id is None):
+            raise HTTPException(422, 'Supply a job object or one saved job ID.')
+        job = store.get(LOCAL_SCOPE, 'job', body.job_id) if body.job_id else body.job
+        if job is None:
+            raise HTTPException(404, 'Job not found')
+        return match_criteria(job, profile_criteria())
+
     @app.post("/documents")
-    async def document(file: UploadFile, kind: Literal["resume", "cover_letter"] = "resume"):
-        data = await file.read(5_000_001)
+    def document(file: UploadFile, kind: Literal["resume", "cover_letter"] = "resume"):
+        data = file.file.read(5_000_001)
+        if kind == 'resume':
+            return {**import_upload(file, data, kind), 'message': 'Base resume and profile facts saved.'}
         if len(data) > 5_000_000:
             raise HTTPException(413, "Resume must be smaller than 5 MB")
         name = Path(file.filename or "resume.txt").name
@@ -148,26 +238,12 @@ def create_app(data_dir=None):
         text = text.strip()[:40000]
         if len(text) < 20:
             raise HTTPException(422, "No readable text found. Scanned PDFs need a text export.")
-        if kind == 'cover_letter':
-            material = save_material(store, LOCAL_SCOPE, kind='cover_letter_base', name=name, text=text)
-            return {'id': material['id'], 'message': 'Optional cover letter saved.'}
-        id = ident()
-        upload_dir = store.app_path.parent / 'uploads'
-        upload_dir.mkdir(mode=0o700, exist_ok=True)
-        storage_key = id + Path(name).suffix.lower()
-        original = upload_dir / storage_key
-        original.write_bytes(data)
-        original.chmod(0o600)
-        store.put(LOCAL_SCOPE, "document", id, {"name": name, "text": text,
-                  "original_file": {"storage_key": storage_key, "sha256": hashlib.sha256(data).hexdigest(),
-                                    "size": len(data), "media_type": 'application/pdf' if name.lower().endswith('.pdf') else 'text/plain'}})
-        fields = autofill_profile(store, LOCAL_SCOPE, store.get(LOCAL_SCOPE, 'document', id))
-        return {"id": id, "characters": len(text), "autofilled_fields": fields,
-                "message": "Base resume saved. Available contact details filled without replacing saved edits."}
+        material = save_material(store, LOCAL_SCOPE, kind='cover_letter_base', name=name, text=text)
+        return {'id': material['id'], 'message': 'Optional cover letter saved.'}
 
     @app.get('/documents/{id}/original')
     def original_document(id: str):
-        document = store.get(LOCAL_SCOPE, 'document', id)
+        document = store.get(LOCAL_SCOPE, 'document', id) or store.get(LOCAL_SCOPE, 'profile_document', id)
         original = (document or {}).get('original_file', {})
         key = original.get('storage_key', '')
         if not key or Path(key).name != key:
@@ -179,7 +255,7 @@ def create_app(data_dir=None):
 
     @app.get('/documents/{id}')
     def read_document(id: str):
-        document = store.get(LOCAL_SCOPE, 'document', id)
+        document = store.get(LOCAL_SCOPE, 'document', id) or store.get(LOCAL_SCOPE, 'profile_document', id)
         if not document:
             raise HTTPException(404, 'Document not found')
         extracted = document_source(document)

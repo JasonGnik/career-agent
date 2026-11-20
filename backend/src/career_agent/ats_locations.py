@@ -1,0 +1,85 @@
+"""Resolve the work country from the employer's posting, independently of candidate facts."""
+import re
+
+from .ats_schema import ApplicationForm
+from .profile_import import US_STATES
+from .profile_projection import country_name
+
+
+# City-only labels need an explicit, reviewed mapping. Leave unrecognized names,
+# broad regions and country/state abbreviations such as "CA" unresolved.
+_COUNTRIES = {name.casefold(): name for name in (
+    'Australia', 'Austria', 'Brazil', 'Canada', 'Croatia', 'Denmark', 'Estonia', 'France',
+    'Germany', 'Hungary', 'India', 'Ireland', 'Italy', 'Japan', 'Netherlands', 'Norway',
+    'Portugal', 'Romania', 'Singapore', 'Spain', 'Sweden', 'Switzerland', 'United Kingdom',
+    'United States',
+)}
+_PLACES = {
+    'amsterdam': 'Netherlands', 'north holland': 'Netherlands', 'barcelona': 'Spain',
+    'berlin': 'Germany', 'stockholm': 'Sweden', 'toronto': 'Canada',
+    **{place.casefold(): 'United States' for place in (
+        'Atlanta', 'Austin', 'Boston', 'Chicago', 'New York City', 'San Francisco', 'Seattle',
+        'NYC', 'Washington DC', 'District of Columbia', *US_STATES - {'Georgia'},
+    )},
+}
+# In a structured country property these codes cannot be US state abbreviations.
+_COUNTRY_CODES = {'CA': 'Canada', 'SG': 'Singapore', 'DE': 'Germany', 'ES': 'Spain',
+                  'NL': 'Netherlands', 'GB': 'United Kingdom', 'FR': 'France'}
+# Recognize qualified city/state labels as a whole. An unqualified Georgia or
+# an isolated US state abbreviation can also identify a country.
+_QUALIFIED = {'atlanta, georgia': 'United States', 'new york, ny': 'United States',
+              'san francisco, ca': 'United States', 'austin, tx': 'United States',
+              'seattle, wa': 'United States', 'washington, dc': 'United States'}
+
+
+def posting_locations(ats: str, payload: dict) -> list[str]:
+    """Keep the primary and alternative site labels visible in the saved form trace."""
+    if ats == 'ashby':
+        primary = payload.get('locationName')
+        others = payload.get('secondaryLocationNames') or []
+        address = payload.get('locationAddress')
+        if isinstance(address, dict):
+            postal = address.get('postalAddress') or address
+            if isinstance(postal, dict) and postal.get('addressCountry'):
+                country = postal['addressCountry']
+                others = [*others, _COUNTRY_CODES.get(str(country).upper(), country)]
+    elif ats == 'greenhouse':
+        location = payload.get('location')
+        primary = location.get('name') if isinstance(location, dict) else location
+        others = [(office.get('location') or office.get('name')) if isinstance(office, dict) else ''
+                  for office in payload.get('offices') or []]
+    else:
+        categories = payload.get('categories') or {}
+        primary = categories.get('location')
+        others = categories.get('allLocations') or []
+    labels = ([primary] if primary else []) + (others if isinstance(others, list) else [''])
+    # A listed but unreadable alternative is still an unknown work location.
+    return list(dict.fromkeys(v.strip() if isinstance(v, str) else '' for v in labels))
+
+
+def _label_country(label: str) -> str:
+    countries = set()
+    for site in re.split(r'[;/|\n]|\s+(?:or|and|&)\s+', label, flags=re.I):
+        site = re.sub(r'^remote\s*(?:[-–:(]\s*|in\s+)', '', site.strip(), flags=re.I).rstrip(')').strip()
+        parts = [part.strip() for part in site.split(',')]
+        if qualified := _QUALIFIED.get(', '.join(parts[:2]).casefold()):
+            countries.add(qualified)
+            parts = parts[2:]
+        # A comma can separate three different offices or city, region and country.
+        # Resolve each component and abstain if any remains unidentified.
+        for part in parts:
+            name = country_name(part).casefold()
+            country = _COUNTRIES.get(name) or _PLACES.get(name)
+            if not country:
+                return ''
+            countries.add(country)
+    return countries.pop() if len(countries) == 1 else ''
+
+
+def posting_country(form: ApplicationForm) -> str:
+    """Every advertised site must resolve to one country before using its legal answers."""
+    countries = {_label_country(label) for label in form.locations}
+    if form.country:
+        name = country_name(form.country)
+        countries.add(_COUNTRY_CODES.get(name.upper()) or _COUNTRIES.get(name.casefold(), ''))
+    return countries.pop() if len(countries) == 1 else ''
