@@ -1,15 +1,18 @@
 """Synthetic end-to-end checks. Fake the remote transports, keep the PR3/PR4 paths and ledger."""
 import json
+import os
+from copy import deepcopy
 from pathlib import Path
 from shutil import copyfile
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from career_agent import ats_forms, config, sources, tavily_search
 from career_agent.ats_schema import ApplicationForm, FormField
-from career_agent.live_eval import boards, finder, runner
+from career_agent.live_eval import boards, comparison, finder, materials, runner
 from career_agent.live_eval.materials import render_diff
 from career_agent.live_eval.report import aggregate, read
 from career_agent.providers import BudgetStop
@@ -167,7 +170,8 @@ def remote(monkeypatch):
                 pytest.fail('Unexpected tool ' + name)
             block = {'type': 'tool_use', 'name': name, 'input': data, 'id': 'test-call'}
         return SimpleNamespace(content=[SimpleNamespace(model_dump=lambda **kw: block)],
-                               usage=SimpleNamespace(input_tokens=60, output_tokens=30), stop_reason='end_turn')
+                               usage=SimpleNamespace(input_tokens=60, output_tokens=30),
+                               stop_reason='tool_use' if block['type'] == 'tool_use' else 'end_turn')
     def read_form(posting, *, get_only):
         assert get_only
         fields = [FormField(id='email', name='email', label='Email', type='email', raw_type='email', required=True)]
@@ -299,3 +303,139 @@ def test_workday_public_api_filters_closed_and_unreadable_pages(monkeypatch):
     info['canApply'] = False
     assert index.verify(job)[0] is None
     assert index.verify({**job, 'url': 'https://acme.wd5.myworkdayjobs.com/en-US/Public/search'})[0] is None
+
+
+@pytest.fixture
+def judge_reply(monkeypatch):
+    events = []
+    store = SimpleNamespace(event=lambda scope, rid, kind, payload: events.append((kind, payload)))
+    monkeypatch.setattr(finder, 'AnthropicProvider', lambda *args, **kwargs: object())
+
+    def evaluate(schema, raw):
+        def reply(store, scope, rid, provider, tool, context, system, stage, limit):
+            if schema is not comparison.Proposal:
+                assert 'Keep the explanation under 60 words.' in system
+            return deepcopy(raw)
+        monkeypatch.setattr(finder, 'structured_result', reply)
+        return finder.judge(store, 'test', schema, 'test_tool', 'Check evidence.', {}, 350).model_dump()
+
+    return evaluate, events
+
+
+@pytest.mark.parametrize('length', [650, 800, 801])
+def test_relevance_explanation_limit(judge_reply, length):
+    evaluate, events = judge_reply
+    text = 'x' * length
+    decision = evaluate(finder.Relevance, {'score': 2, 'reason': text})
+    assert decision == {'score': 2, 'reason': text if length <= 800 else 'x' * 799 + '…'}
+    expected = {'tool': 'test_tool', 'field': 'reason', 'original_length': length, 'max_length': 800}
+    assert events == ([] if length <= 800 else [('judge_reason_truncated', expected)])
+
+
+def test_judge_clips_nested_explanations_only(judge_reply):
+    evaluate, events = judge_reply
+    long = 'a' * 902
+    short = long[:799] + '…'
+    claim = dict(span=long, verdict='supported', reason=long)
+    assert evaluate(comparison.Verification, {'claims': [claim]}) == {'claims': [{**claim, 'reason': short}]}
+    ratings = dict.fromkeys(comparison.METRICS, 4)
+    pair = dict(A={**ratings, 'rationale': long[:800]}, B={**ratings, 'rationale': long})
+    assert evaluate(comparison.PairedReview, pair) == {**pair, 'B': {**ratings, 'rationale': short}}
+    row = dict(requirement_quote=long[:900], category='C', reason=long,
+               fact_id=long, fact_quote=long, resume_quote=long)
+    assert evaluate(materials.Coverage, {'requirements': [row]}) == {'requirements': [{**row, 'reason': short}]}
+    assert [payload['field'] for kind, payload in events if kind == 'judge_reason_truncated'] == [
+        'claims[0].reason', 'B.rationale', 'requirements[0].reason']
+
+    for schema, raw in [
+        (finder.Relevance, {'score': '2', 'reason': 'Valid explanation.'}),
+        (materials.Coverage, {'requirements': [{**row, 'requirement_quote': long}]}),
+        (comparison.Proposal, {'edits': [dict(index=0, text=long * 2, fact_ids=['c1'])]})]:
+        with pytest.raises(ValidationError):
+            evaluate(schema, raw)
+
+
+def test_rejudge_from_checkpoint_only(workspace, remote, monkeypatch):
+    inputs, out = workspace
+    with monkeypatch.context() as initial:
+        feed = sources.public_feed
+        def two_postings(url, **kwargs):
+            rows = feed(url, **kwargs)
+            return [*rows, {**lever(), 'hostedUrl': URL + '2', 'descriptionPlain': 'French fluency required.'}]
+        initial.setattr(sources, 'public_feed', two_postings)
+
+        reply = finder.structured_result
+        def legacy_result(store, scope, rid, provider, tool, context, *args):
+            data = reply(store, scope, rid, provider, tool, context, *args)
+            if 'Python' in context['posting']['description']:
+                raise ValueError('Invalid relevance judgment')
+            return {**data, 'score': 0}
+        initial.setattr(finder, 'structured_result', legacy_result)
+        assert runner.run(inputs, out, runner.STAGES, 1, 1, False) == 0
+
+    before = read(out / 'finder.json')
+    [failed] = [e['identity'] for e in before['errors'] if e['reason'] == 'Invalid relevance judgment']
+    assert len(before['judgments']) == 1 and failed not in before['judgments']
+    assert before['arms']['boards']['judged'] == 1
+    assert before['linkedin'] == {'identified': 1, 'resolved': 0}
+    forms = (out / 'forms.json').read_bytes()
+    spent = read(out / 'costs.json')['committed_usd']
+    remote.clear()
+    monkeypatch.delenv('TAVILY_API_KEY')
+    monkeypatch.setattr(ats_forms, 'read_form', lambda *a, **kw: pytest.fail('Repeated a form read'))
+    monkeypatch.setattr(finder, 'BoardIndex', lambda: pytest.fail('Repeated discovery'))
+    # The original inputs are no longer needed to reconstruct the prompts.
+    (inputs / 'targets.json').unlink()
+    args = ['--inputs', str(inputs), '--out', str(out), '--continue', '--rejudge']
+    mask = os.umask(0o077)
+    try:
+        assert runner.main(args) == 0
+        assert remote == ['rate_posting']
+        state = read(out / 'run.json')
+        assert state['forecasts'][-1]['postings'] == 1
+        assert list(state['forecasts'][-1]['stages']) == ['rejudge']
+        assert state['invocations'][-1]['stages'] == ['rejudge']
+        assert state['stages']['rejudge'] == 'complete'
+        assert state['cap_usd'] == 1
+        after = read(out / 'finder.json')
+        for key in ('observations', 'verified', 'queries', 'boards', 'targets', 'overlap'):
+            assert after[key] == before[key]
+        assert after['judgments'] == {**before['judgments'], failed: {'score': 3, 'reason': 'Target role in Chicago.'}}
+        assert after['errors'] == [e for e in before['errors'] if e.get('identity') != failed]
+        assert after['arms']['boards']['judged'] == 2
+        sources_report = read(out / 'goals.json')['discovery']['sources']
+        assert sources_report['lever/acme']['relevance_rate'] == .5
+        costs = read(out / 'costs.json')
+        assert costs['committed_usd'] > spent
+        assert sum(costs['source_usd'].values()) == pytest.approx(costs['committed_usd'])
+        assert '1 newly relevant' in (out / 'report.md').read_text()
+        assert (out / 'forms.json').read_bytes() == forms
+        monkeypatch.delenv('ANTHROPIC_API_KEY')
+        assert runner.main(args) == 0
+        assert remote == ['rate_posting']
+        assert read(out / 'costs.json') == costs
+    finally:
+        os.umask(mask)
+
+
+def test_rejudge_requires_checkpoint_and_respects_remaining_budget(workspace, remote, monkeypatch):
+    inputs, out = workspace
+    with pytest.raises(runner.ConfigurationError, match='original ledger'):
+        runner.run(inputs, out, [], 1, 1, False, rejudge=True)
+    runner.run(inputs, out, ['ingest'], 1, 1, False)
+    with pytest.raises(runner.ConfigurationError, match='finder.json'):
+        runner.run(inputs, out, [], 1, 1, True, rejudge=True)
+    with monkeypatch.context() as initial:
+        def invalid(*args):
+            raise ValueError('Invalid relevance judgment')
+        initial.setattr(finder, 'judge', invalid)
+        runner.run(inputs, out, ['finder'], 1, 1, True)
+    checkpoint = read(out / 'finder.json')
+    assert len(checkpoint['verified']) == 1 and not checkpoint['judgments']
+    remote.clear()
+    spent = read(out / 'costs.json')['committed_usd']
+    assert runner.run(inputs, out, [], 1, spent + .00001, True, rejudge=True) == 0
+    assert read(out / 'run.json')['stages']['rejudge'] == 'budget stop'
+    assert read(out / 'finder.json') == checkpoint
+    assert read(out / 'costs.json')['committed_usd'] == spent
+    assert not remote

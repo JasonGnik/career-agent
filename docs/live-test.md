@@ -58,6 +58,15 @@ Stages run in the order below. List one or more space-separated names after `--s
 | `gap` | From the writing checkpoint, extract explicit requirements into a per-posting `requirements.json` before a second Haiku call judges each one against the imported facts and the strict arm’s final resume. Each posting's `gap.json` retains quotes and reasons. The top-level file totals the counts. |
 | `costs` | `costs.json`, `trace.json`, `run.json` and `report.md` are written even on a budget stop. Use `--continue --stages costs` to rebuild the report without a provider call. |
 
+To recover missing relevance scores, use the same input and output directories as the original run.
+
+```sh
+uv run python scripts/live_test.py --inputs "$HOME/career-eval/inputs" \
+  --out "$HOME/career-eval/run-001" --continue --rejudge
+```
+
+`--rejudge` runs only relevance scoring, using the verified postings, observations, targets and profile facts already saved. The forecast covers one Haiku call per verified identity missing a judgment. A second invocation after all verified postings have scores makes zero calls. The finder summaries, costs and report are rebuilt. The report flags newly relevant postings outside the saved form measurements. The trace records a `judge_reason_truncated` event when a judge explanation exceeds 800 characters.
+
 After a budget stop, the script exits successfully with a **partial** report. An execution failure returns 1 and an invalid invocation returns 2. Unsettled reservations remain on the ledger. A stopped run can regenerate its costs report. It never automatically retries an uncertain paid call. Use the saved stage statuses to distinguish completed work from work that never ran.
 
 ## Projected spend

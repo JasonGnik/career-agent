@@ -8,7 +8,7 @@ from .comparison import HAIKU, SONNET, writer_model
 from .finder import SCOPE
 from .materials import qualifications
 
-PAID = {'finder', 'tailor', 'compare', 'gap'}
+PAID = {'finder', 'rejudge', 'tailor', 'compare', 'gap'}
 
 
 def forecast(stages, config, targets, profile, n, posting_chars=10000):
@@ -23,6 +23,8 @@ def forecast(stages, config, targets, profile, n, posting_chars=10000):
         return (input_tokens * ir + output_tokens * out) / 1e6
 
     estimate = {}
+    if 'rejudge' in stages:
+        estimate['rejudge'] = n * model_cost(HAIKU, 600 + posting_tokens + fact_tokens, 180)
     if 'finder' in stages:
         q = len(targets['roles']) * len(targets['locations']) + 1
         boards = sum(map(len, targets['boards'].values()))

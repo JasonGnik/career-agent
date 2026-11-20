@@ -14,7 +14,7 @@ from .comparison import HAIKU, SONNET, compare, writer_model
 from .forms import dry_run
 from .projection import PAID, preflight
 from .boards import DEFAULT_TARGETS, SLUG
-from .finder import SCOPE, benchmark, select
+from .finder import SCOPE, benchmark, judge_missing, select, summarize
 from .materials import coverage, ingest, qualifications, save, write_materials
 from .report import read, report
 
@@ -103,14 +103,14 @@ def locked_output(out):
         os.close(fd)
 
 
-def run(inputs, out, stages, max_postings, cap, continuing):
+def run(inputs, out, stages, max_postings, cap, continuing, rejudge=False):
     inputs, out = private_paths(inputs, out)
     data = out / 'data'
     limit, run_limit = configure(cap, data)
     if max_postings < 1:
         raise ConfigurationError('--max-postings must be positive')
     with locked_output(out):
-        if continuing:
+        if continuing or rejudge:
             if not (out / 'run.json').is_file() or not (data / 'application.db').is_file():
                 raise ConfigurationError('--continue requires a saved benchmark and its original ledger')
             state = read(out / 'run.json')
@@ -124,7 +124,17 @@ def run(inputs, out, stages, max_postings, cap, continuing):
                 raise ConfigurationError('Use a fresh empty --out directory or explicitly --continue a saved run')
             state = dict(started_at=now(), inputs=str(inputs), targets=targets_at(inputs), cap_usd=limit,
                          run_cap_usd=run_limit, stages=dict.fromkeys(STAGES, 'pending'), notes=[], outcome='Started')
-        return execute(inputs, out, state, set(stages), max_postings)
+        return execute(inputs, out, state, {'rejudge'} if rejudge else set(stages), max_postings)
+
+
+def input_documents(inputs, ingest_status):
+    resumes = [p for name in ('resume.pdf', 'resume.docx') if (p := inputs / name).is_file()]
+    if len(resumes) > 1 and ingest_status == 'pending':
+        raise ConfigurationError('Choose one resume.pdf or resume.docx in --inputs')
+    samples = sorted(inputs.glob('cover-*.pdf'))
+    if any(p.is_symlink() for p in [*resumes, *samples, inputs / 'targets.json']):
+        raise ConfigurationError('Input documents and targets.json must be files inside --inputs')
+    return resumes, samples
 
 
 def execute(inputs, out, state, requested, max_postings):
@@ -133,12 +143,8 @@ def execute(inputs, out, state, requested, max_postings):
         stages.setdefault(name, 'pending')
     if 'tailor' in requested:
         requested.add('compare')
-    resumes = [p for name in ('resume.pdf', 'resume.docx') if (p := inputs / name).is_file()]
-    if len(resumes) > 1 and stages['ingest'] == 'pending':
-        raise ConfigurationError('Choose one resume.pdf or resume.docx in --inputs')
-    samples = sorted(inputs.glob('cover-*.pdf'))
-    if any(p.is_symlink() for p in [*resumes, *samples, inputs / 'targets.json']):
-        raise ConfigurationError('Input documents and targets.json must be files inside --inputs')
+    rejudge = 'rejudge' in requested
+    resumes, samples = ([], []) if rejudge else input_documents(inputs, stages['ingest'])
     if requested & {'finder', 'ingest'} and stages['ingest'] == 'pending':
         requested.add('ingest')
     has_resume = bool(resumes)
@@ -160,10 +166,20 @@ def execute(inputs, out, state, requested, max_postings):
         if stage in runnable and stages[stage] == 'pending' and need not in requested and stages[need] != 'complete':
             raise ConfigurationError(f'{stage} requires a completed {need} checkpoint or --stages including {need}')
     work = [s for s in STAGES[:-1] if s in runnable and stages[s] == 'pending']
-    terminal = any(s in ('budget stop', 'failed', 'running') for s in stages.values())
-    if terminal and work:
+    missing_jobs = None
+    if rejudge:
+        if not (out / 'finder.json').is_file():
+            raise ConfigurationError('--rejudge requires a saved finder.json checkpoint')
+        finder = read(out / 'finder.json')
+        missing_jobs = [job for key, job in finder['verified'].items() if key not in finder['judgments']]
+        work = ['rejudge']
+    stopped = {'budget stop', 'failed', 'running'}
+    if work and not rejudge and stopped.intersection(stages.values()):
         raise ConfigurationError('This run stopped previously. Inspect costs and trace before a fresh benchmark.')
-    if set(work) & PAID:
+    paid = set(work) & PAID
+    if rejudge and not missing_jobs:
+        paid.clear()
+    if paid:
         ready = readiness(require_search='finder' in work)
         if not ready['ready']:
             raise ConfigurationError('Live configuration incomplete: ' + ', '.join(ready['missing']))
@@ -174,22 +190,24 @@ def execute(inputs, out, state, requested, max_postings):
             stages['ingest'] = 'skipped'
         skip_writing()
     config = settings()
-    state.setdefault('invocations', []).append(dict(started_at=now(), stages=[s for s in STAGES if s in requested],
+    state.setdefault('invocations', []).append(dict(started_at=now(), stages=[s for s in (*STAGES, 'rejudge') if s in requested],
         max_postings=max_postings, llm_writer_model=writer_model(), claim_verifier_model=HAIKU, quality_judge_model=SONNET,
         models={k: config[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
             'CAREER_COVER_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_JUDGMENT_MODEL')}))
     stage = None
     try:
         for position, stage in enumerate(work):
-            if stages[stage] == 'skipped':
+            if stages.get(stage) == 'skipped':
                 continue
             stages[stage] = 'running'
             save(out / 'run.json', state)
             store.event(SCOPE, 'benchmark', 'stage_started', {'stage': stage})
-            if stage in PAID:
+            if stage in paid:
+                selected = missing_jobs
+                if not rejudge and stages['select'] == 'complete':
+                    selected = read(out / 'select.json')
                 preflight(store, state, [s for s in work[position:] if stages[s] != 'skipped'], config,
-                          read(out / 'ingest.json'), max_postings,
-                          read(out / 'select.json') if stages['select'] == 'complete' else None)
+                          read(out / 'ingest.json'), max_postings, selected)
             if stage == 'ingest':
                 profile = ingest(store, resumes[0] if resumes else None, samples)
                 save(out / 'ingest.json', profile)
@@ -202,6 +220,12 @@ def execute(inputs, out, state, requested, max_postings):
                 try:
                     benchmark(store, state['targets'], qualifications(profile['facts']), finder)
                 finally:
+                    save(out / 'finder.json', finder)
+            elif stage == 'rejudge':
+                try:
+                    judge_missing(store, finder, qualifications(read(out / 'ingest.json')['facts']))
+                finally:
+                    summarize(finder)
                     save(out / 'finder.json', finder)
             elif stage == 'forms':
                 save(out / 'forms.json', dry_run(read(out / 'finder.json'), read(out / 'ingest.json')))
@@ -232,7 +256,7 @@ def execute(inputs, out, state, requested, max_postings):
                     save(out / (stage + '.json'), written if stage in ('tailor', 'compare') else {'postings': gaps, 'totals': totals})
             stages[stage] = 'complete'
             store.event(SCOPE, 'benchmark', 'stage_completed', {'stage': stage})
-        if not terminal:
+        if not stopped.intersection(stages.values()):
             state['outcome'] = 'Requested stages finished.'
     except BudgetStop as exc:
         stages[stage] = 'budget stop'
@@ -256,10 +280,12 @@ def main(argv=None):
     parser.add_argument('--max-postings', type=int, default=5)
     parser.add_argument('--cap-usd', type=float, default=5)
     parser.add_argument('--continue', dest='continuing', action='store_true', help='Use completed checkpoints and their ledger')
+    parser.add_argument('--rejudge', action='store_true',
+                        help='Use the saved finder and ledger to retry missing relevance judgments only')
     args = parser.parse_args(argv)
     os.umask(0o077)
     try:
-        code = run(args.inputs, args.out, args.stages, args.max_postings, args.cap_usd, args.continuing)
+        code = run(args.inputs, args.out, args.stages, args.max_postings, args.cap_usd, args.continuing, args.rejudge)
     except ConfigurationError as exc:
         parser.exit(2, f'{exc}\n')
     except (ValueError, OSError) as exc:

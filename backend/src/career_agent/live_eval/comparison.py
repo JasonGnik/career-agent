@@ -33,7 +33,7 @@ class Proposal(StrictModel):
 class Claim(StrictModel):
     span: str = Field(min_length=1, pattern=r'\S')
     verdict: Literal['supported', 'unsupported']
-    reason: str = Field(min_length=1, max_length=400, pattern=r'\S')
+    reason: str = Field(min_length=1, max_length=800, pattern=r'\S')
 
 
 class Verification(StrictModel):
@@ -45,7 +45,7 @@ class Ratings(StrictModel):
     readability: Score
     truthfulness: Score
     recruiter_preference: Score
-    rationale: str = Field(min_length=1, max_length=500, pattern=r'\S')
+    rationale: str = Field(min_length=1, max_length=800, pattern=r'\S')
 
 
 class PairedReview(StrictModel):

@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from itertools import combinations
 
 from .comparison import METRICS
+from .finder import observation_source
 from .materials import table
 
 
@@ -25,9 +26,7 @@ def source_metrics(finder, costs):
                  for q in finder['queries'])
     for arm, hits in finder['observations'].items():
         for hit in hits:
-            source = hit.get('source') or (hit['origin'] if arm == 'boards' else
-                      'Tavily LinkedIn identify' if 'linkedin.com/' in hit['observed']['url'] else 'Tavily ATS')
-            groups[source].append(hit['identity'])
+            groups[observation_source(arm, hit)].append(hit['identity'])
     identities = {s: set(groups[s]) for s in scans}
     overlaps = [{'sources': [a, b], 'identities': sorted(identities[a] & identities[b])}
                 for a, b in combinations(scans, 2) if identities[a] & identities[b]]

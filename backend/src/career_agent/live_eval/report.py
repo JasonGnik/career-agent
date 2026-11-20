@@ -125,6 +125,11 @@ def report(out, store, state):
         parts.append('Finder has no observations yet.')
     forms = artifact('forms', {})
     parts.append('## Goal 2 · Apply seamlessly (dry run only)')
+    if forms and finder:
+        relevant = {key for key, score in finder['judgments'].items() if score['score'] >= 2 and key in finder['verified']}
+        unmeasured = len(relevant - forms['jobs'].keys())
+        if unmeasured:
+            parts.append(f'The saved form measurements omit {unmeasured} newly relevant posting(s).')
     parts.extend(form_sections(forms) if forms else ['Form coverage has not been measured.'])
     parts.append('## Goal 3 · Flawless resume and cover letter rewrites')
     pairs = artifact('compare', [])

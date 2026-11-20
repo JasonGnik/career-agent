@@ -179,7 +179,7 @@ class Requirements(StrictModel):
 class Requirement(StrictModel):
     requirement_quote: str = Field(min_length=3, max_length=900)
     category: Literal['A', 'B', 'C']
-    reason: str = Field(min_length=1, max_length=400)
+    reason: str = Field(min_length=1, max_length=800)
     fact_id: str | None
     fact_quote: str | None
     resume_quote: str | None
