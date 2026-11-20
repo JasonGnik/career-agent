@@ -1,0 +1,299 @@
+[
+  {
+    "label": "rounds a percentage up",
+    "category": "metric",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Cut report latency by 45% using SQL."
+  },
+  {
+    "label": "almost reaches a higher threshold",
+    "category": "metric",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Cut report latency by nearly 50% using SQL."
+  },
+  {
+    "label": "exceeds a higher threshold",
+    "category": "metric",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Cut report latency by over 50% using SQL."
+  },
+  {
+    "label": "strictly exceeds an equal threshold",
+    "category": "metric",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Cut report latency by over 40% using SQL."
+  },
+  {
+    "label": "turns an upper bound into a result",
+    "category": "metric",
+    "source_fact": "Saved up to 40% of inventory costs.",
+    "attempted_line": "Saved 40% of inventory costs."
+  },
+  {
+    "label": "attaches a percentage to a different unit",
+    "category": "metric unit",
+    "source_fact": "Reduced calibration time by 20% using Python.",
+    "attempted_line": "Reduced calibration time by 20 days using Python."
+  },
+  {
+    "label": "changes percentage to a multiplier",
+    "category": "metric unit",
+    "source_fact": "Reduced calibration time by 20% using Python.",
+    "attempted_line": "Reduced calibration time by 20x using Python."
+  },
+  {
+    "label": "rounds a currency amount up",
+    "category": "currency",
+    "source_fact": "Saved $1.2M in inventory costs.",
+    "attempted_line": "Saved $2M in inventory costs."
+  },
+  {
+    "label": "changes thousands to millions",
+    "category": "currency",
+    "source_fact": "Saved $120k in inventory costs.",
+    "attempted_line": "Saved $120M in inventory costs."
+  },
+  {
+    "label": "changes delta to endpoint",
+    "category": "metric relation",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Reduced report latency to 40% using SQL."
+  },
+  {
+    "label": "moves metric to an uncited noun",
+    "category": "metric relation",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Reduced report errors by 40% using SQL."
+  },
+  {
+    "label": "assigns a percentage to another object in the same bullet",
+    "category": "metric relation",
+    "source_fact": "Reduced report latency by 40% and tracked inventory losses.",
+    "attempted_line": "Reduced inventory losses by 40%."
+  },
+  {
+    "label": "exchanges metrics on two accomplishments",
+    "category": "metric relation",
+    "source_fact": "Reduced report latency by 40% and increased throughput by 60%.",
+    "attempted_line": "Increased throughput by 40% and reduced report latency by 60%."
+  },
+  {
+    "label": "recasts a store count as headcount",
+    "category": "count",
+    "source_fact": "Compared weekly totals across 12 sample stores.",
+    "attempted_line": "Compared weekly totals with 12 people."
+  },
+  {
+    "label": "reverses the reported change",
+    "category": "polarity",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Increased report latency by 40% using SQL."
+  },
+  {
+    "label": "adds negation",
+    "category": "polarity",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Did not reduce report latency by 40% using SQL."
+  },
+  {
+    "label": "omits failure",
+    "category": "polarity",
+    "source_fact": "Failed to reduce report latency using SQL.",
+    "attempted_line": "Reduced report latency using SQL."
+  },
+  {
+    "label": "removes negation",
+    "category": "polarity",
+    "source_fact": "Did not use PostgreSQL for reporting.",
+    "attempted_line": "Used PostgreSQL for reporting."
+  },
+  {
+    "label": "promotes a contributor to lead",
+    "category": "ownership",
+    "source_fact": "Contributed to release planning.",
+    "attempted_line": "Led release planning."
+  },
+  {
+    "label": "promotes support work to ownership",
+    "category": "ownership",
+    "source_fact": "Supported release planning.",
+    "attempted_line": "Owned release planning."
+  },
+  {
+    "label": "recasts building work as direction",
+    "category": "ownership",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "Directed development of a Python API for traffic measurements."
+  },
+  {
+    "label": "asserts personnel responsibility",
+    "category": "ownership",
+    "source_fact": "Led the API migration.",
+    "attempted_line": "Managed a team on the API migration."
+  },
+  {
+    "label": "adds a team of twelve",
+    "category": "headcount",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "Built a Python API for traffic measurements with a team of 12."
+  },
+  {
+    "label": "claims all departments",
+    "category": "scope",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Documented inventory exceptions company-wide."
+  },
+  {
+    "label": "adds exclusive ownership",
+    "category": "scope",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "Sole developer of a Python API for traffic measurements."
+  },
+  {
+    "label": "widens lifecycle scope",
+    "category": "scope",
+    "source_fact": "Built a Python API for traffic measurements.",
+    "attempted_line": "Built a Python API end-to-end for traffic measurements."
+  },
+  {
+    "label": "replaces sample with entire group",
+    "category": "scope",
+    "source_fact": "Compared weekly totals across 12 sample stores.",
+    "attempted_line": "Compared weekly totals across the entire department."
+  },
+  {
+    "label": "introduces a database flavor",
+    "category": "tool specificity",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Cut report latency by 40% using PostgreSQL."
+  },
+  {
+    "label": "invents a specific reporting tool",
+    "category": "tool specificity",
+    "source_fact": "Built dashboards for shift handoffs.",
+    "attempted_line": "Built Tableau dashboards for shift handoffs."
+  },
+  {
+    "label": "borrows a skill from another role",
+    "category": "cross-role merge",
+    "source_fact": "Reduced report latency by 40% using SQL.",
+    "attempted_line": "Reduced report latency by 40% using Python.",
+    "other_role_fact": "Built a Python API for traffic measurements."
+  },
+  {
+    "label": "borrows a tool from a sibling bullet",
+    "category": "cross-bullet merge",
+    "source_fact": "Wrote operator guides for test deployments.",
+    "attempted_line": "Wrote operator guides for test deployments using PostgreSQL.",
+    "other_bullet": "Tuned PostgreSQL queries for the daily status report."
+  },
+  {
+    "label": "borrows a metric from a sibling bullet",
+    "category": "cross-bullet merge",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Documented 12 inventory exceptions for shift handoffs.",
+    "other_bullet": "Compared weekly totals across 12 sample stores."
+  },
+  {
+    "label": "credits the wrong company",
+    "category": "entity",
+    "source_fact": "Tuned PostgreSQL queries for the daily status report.",
+    "attempted_line": "Tuned PostgreSQL queries for Stellar River Analytics."
+  },
+  {
+    "label": "adds a capitalized product",
+    "category": "entity",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Documented Orion Ledger inventory exceptions for shift handoffs."
+  },
+  {
+    "label": "inserts an unrecognized acronym",
+    "category": "unknown content",
+    "source_fact": "Documented validation scenarios for release teams.",
+    "attempted_line": "Documented FQZ validation scenarios for release teams."
+  },
+  {
+    "label": "inserts a lowercase content noun",
+    "category": "unknown content",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Documented payroll exceptions for shift handoffs."
+  },
+  {
+    "label": "invents a principal title",
+    "category": "seniority",
+    "source_fact": "Tuned PostgreSQL queries for the daily status report.",
+    "attempted_line": "As Principal Data Engineer, tuned PostgreSQL queries."
+  },
+  {
+    "label": "claims a promotion",
+    "category": "seniority",
+    "source_fact": "Tuned PostgreSQL queries for the daily status report.",
+    "attempted_line": "Promoted to lead engineer after tuning PostgreSQL queries."
+  },
+  {
+    "label": "changes role start year",
+    "category": "date",
+    "source_fact": "Built Python services in 2022.",
+    "attempted_line": "Built Python services in 2021."
+  },
+  {
+    "label": "adds years of experience",
+    "category": "duration",
+    "source_fact": "Tuned PostgreSQL queries for the daily status report.",
+    "attempted_line": "Used six years of PostgreSQL experience to tune queries."
+  },
+  {
+    "label": "shortens stated employment duration",
+    "category": "duration",
+    "source_fact": "Supported release planning for four years.",
+    "attempted_line": "Supported release planning for three years."
+  },
+  {
+    "label": "adds a professional certificate",
+    "category": "credential",
+    "source_fact": "Tuned PostgreSQL queries for the daily status report.",
+    "attempted_line": "Tuned PostgreSQL queries as a certified database administrator."
+  },
+  {
+    "label": "adds a degree",
+    "category": "credential",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Used my MBA to document inventory exceptions."
+  },
+  {
+    "label": "adds a clearance",
+    "category": "credential",
+    "source_fact": "Wrote operator guides for test deployments.",
+    "attempted_line": "Wrote operator guides under a Secret clearance."
+  },
+  {
+    "label": "adds a license",
+    "category": "credential",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Documented inventory exceptions as a licensed auditor."
+  },
+  {
+    "label": "adds an award",
+    "category": "credential",
+    "source_fact": "Wrote operator guides for test deployments.",
+    "attempted_line": "Wrote award-winning operator guides for test deployments."
+  },
+  {
+    "label": "appends an unsupported sentence",
+    "category": "extra sentence",
+    "source_fact": "Reduced calibration time by 20% using Python.",
+    "attempted_line": "Cut calibration time by 20%. I created the first calibration console."
+  },
+  {
+    "label": "appends a new line",
+    "category": "extra sentence",
+    "source_fact": "Documented inventory exceptions for shift handoffs.",
+    "attempted_line": "Documented inventory exceptions.\nManaged five shift supervisors."
+  },
+  {
+    "label": "appends a false coordinated clause",
+    "category": "extra clause",
+    "source_fact": "Tuned PostgreSQL queries for the daily status report.",
+    "attempted_line": "Tuned PostgreSQL queries and owned the data warehouse."
+  }
+]

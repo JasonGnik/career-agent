@@ -1,0 +1,182 @@
+[
+  {
+    "label": "Paid channel metrics",
+    "category": "measure reassignment",
+    "source_fact": "Increased paid search clicks by 23% and display impressions by 11%.",
+    "attempted_line": "Increased paid search clicks by 11% and display impressions by 23%."
+  },
+  {
+    "label": "Email production roles",
+    "category": "actor swap",
+    "source_fact": "Wrote the email copy while the CRM manager set the send schedule.",
+    "attempted_line": "Set the email send schedule while the CRM manager wrote the copy."
+  },
+  {
+    "label": "Reporting platforms",
+    "category": "tool swap",
+    "source_fact": "Used Looker for retention reports and Tableau for paid acquisition reports.",
+    "attempted_line": "Used Tableau for retention reports and Looker for paid acquisition reports."
+  },
+  {
+    "label": "Media budget ceiling",
+    "category": "weak to strict bound",
+    "source_fact": "Managed annual campaign budgets of up to $500,000.",
+    "attempted_line": "Managed annual campaign budgets of less than $500,000."
+  },
+  {
+    "label": "Install targets",
+    "category": "target to achievement",
+    "source_fact": "Redesigned app store creative with a target of 15% more installs.",
+    "attempted_line": "Redesigned app store creative and increased installs by 15%."
+  },
+  {
+    "label": "Vendor negotiations",
+    "category": "share to sole ownership",
+    "source_fact": "Supported the procurement director during negotiations with three packaging vendors.",
+    "attempted_line": "Led negotiations with three packaging vendors."
+  },
+  {
+    "label": "Shift staffing",
+    "category": "people reassignment",
+    "source_fact": "Trained eight dispatchers and supervised two shift coordinators.",
+    "attempted_line": "Supervised eight dispatchers and trained two shift coordinators."
+  },
+  {
+    "label": "Picking errors",
+    "category": "omitted scope",
+    "source_fact": "Reduced picking errors by 12% during a pilot on the night shift.",
+    "attempted_line": "Reduced picking errors by 12% across all shifts."
+  },
+  {
+    "label": "Maintenance spend",
+    "category": "frequency change",
+    "source_fact": "Tracked a $90,000 annual maintenance budget for the assembly line.",
+    "attempted_line": "Tracked a $90,000 monthly maintenance budget for the assembly line."
+  },
+  {
+    "label": "Dispatch throughput",
+    "category": "weak to strict bound",
+    "source_fact": "Processed at least 60 dispatch orders on each Saturday shift.",
+    "attempted_line": "Processed more than 60 dispatch orders on each Saturday shift."
+  },
+  {
+    "label": "Queue latency",
+    "category": "statistic change",
+    "source_fact": "Cut median wait time for queued jobs to 40 seconds.",
+    "attempted_line": "Cut average wait time for queued jobs to 40 seconds."
+  },
+  {
+    "label": "Storage migration",
+    "category": "direction reversal",
+    "source_fact": "Moved the image archive from local disks to cloud storage.",
+    "attempted_line": "Moved the image archive from cloud storage to local disks."
+  },
+  {
+    "label": "Service adoption",
+    "category": "prototype to deployment",
+    "source_fact": "Built a proof of concept for a notifications service and showed it to the platform team.",
+    "attempted_line": "Deployed a notifications service for the platform team."
+  },
+  {
+    "label": "Bug and test counts",
+    "category": "measure reassignment",
+    "source_fact": "Fixed nine export bugs and added 28 regression tests.",
+    "attempted_line": "Fixed 28 export bugs and added nine regression tests."
+  },
+  {
+    "label": "Service attribution",
+    "category": "actor swap",
+    "source_fact": "Implemented the caching layer for an API designed by the staff engineer.",
+    "attempted_line": "Designed the API and implemented its caching layer."
+  },
+  {
+    "label": "Trial conversion",
+    "category": "percentage basis",
+    "source_fact": "Lifted trial conversion by 15% relative to its previous rate.",
+    "attempted_line": "Lifted trial conversion by 15 percentage points."
+  },
+  {
+    "label": "Dashboard refresh",
+    "category": "frequency change",
+    "source_fact": "Built a dashboard that summarized daily sales and refreshed every Monday.",
+    "attempted_line": "Built a dashboard of daily sales that refreshed every day."
+  },
+  {
+    "label": "Tracking coverage",
+    "category": "denominator change",
+    "source_fact": "Verified tracking on 95% of pages sampled for a checkout audit.",
+    "attempted_line": "Verified checkout tracking on 95% of all site pages."
+  },
+  {
+    "label": "Data quality",
+    "category": "added claim",
+    "source_fact": "Flagged duplicate customer records in the analytics warehouse.",
+    "attempted_line": "Flagged and merged duplicate customer records in the analytics warehouse."
+  },
+  {
+    "label": "Batch size",
+    "category": "approximate to floor",
+    "source_fact": "Reviewed around 300 survey responses from the winter cohort.",
+    "attempted_line": "Reviewed at least 300 survey responses from the winter cohort."
+  },
+  {
+    "label": "Prototype feedback",
+    "category": "people reassignment",
+    "source_fact": "Tested the ordering prototype with buyers and reviewed the findings with store managers.",
+    "attempted_line": "Tested the ordering prototype with store managers and reviewed the findings with buyers."
+  },
+  {
+    "label": "Design review",
+    "category": "qualifier removed",
+    "source_fact": "Helped make the tablet checkout flow easier to navigate in a usability study.",
+    "attempted_line": "Made the checkout flow easier to navigate on every supported device."
+  },
+  {
+    "label": "Design system roles",
+    "category": "actor swap",
+    "source_fact": "Specified typography for a design system maintained by the brand team.",
+    "attempted_line": "Maintained a design system with typography specified by the brand team."
+  },
+  {
+    "label": "Research cadence",
+    "category": "time scope change",
+    "source_fact": "Conducted 18 interviews over three months for a scheduling redesign.",
+    "attempted_line": "Conducted 18 interviews per month for three months for a scheduling redesign."
+  },
+  {
+    "label": "Pilot sign-off",
+    "category": "added claim",
+    "source_fact": "Presented new kiosk layouts to the accessibility review panel.",
+    "attempted_line": "Secured the accessibility review panel's approval of new kiosk layouts."
+  },
+  {
+    "label": "Expansion pipeline",
+    "category": "forecast to revenue",
+    "source_fact": "Identified $340K in possible expansion sales across existing accounts.",
+    "attempted_line": "Closed $340K in expansion sales across existing accounts."
+  },
+  {
+    "label": "Program quota",
+    "category": "actor scope",
+    "source_fact": "Managed two accounts on a regional team that exceeded its sales quota by 16%.",
+    "attempted_line": "Exceeded my sales quota by 16% while managing two regional accounts."
+  },
+  {
+    "label": "Renewal threshold",
+    "category": "weak to strict bound",
+    "source_fact": "Kept the portfolio renewal rate at 90% or higher for two quarters.",
+    "attempted_line": "Kept the portfolio renewal rate above 90% for two quarters."
+  },
+  {
+    "label": "Partner tools",
+    "category": "tool and process swap",
+    "source_fact": "Logged partner leads in HubSpot and sent proposals through PandaDoc.",
+    "attempted_line": "Logged partner leads in PandaDoc and sent proposals through HubSpot."
+  },
+  {
+    "label": "Account segments",
+    "category": "client scope swap",
+    "source_fact": "Sold training packages to nonprofit clients and software licenses to retailers.",
+    "attempted_line": "Sold software licenses to nonprofit clients and training packages to retailers."
+  }
+]

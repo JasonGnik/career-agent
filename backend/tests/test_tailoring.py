@@ -81,3 +81,46 @@ def test_contact_only_base_cannot_replace_a_full_resume_with_extra_skills(tmp_pa
     import_document(store, SCOPE, b'Technical skills: Python', 'extra.txt', 'resume')
     with pytest.raises(ValueError, match='recognizable qualifications'):
         tailor_resume(store, SCOPE, {'requirements': ['Python']}, resume_id=sparse['id'])
+
+
+def test_rewrite_cites_only_the_bullet_and_role_fields_it_uses(tmp_path):
+    store = Store(tmp_path)
+    history = (b'Experience\nAnalyst at Example Loom Works\n2021 - Present\n'
+               b'- Reduced report latency by 43% using PostgreSQL.\n'
+               b'- Built inventory dashboards using Tableau.')
+    doc = import_document(store, SCOPE, history, 'base.txt', 'resume')
+    source = 'Reduced report latency by 43% using PostgreSQL.'
+    job = {'requirements': ['SQL']}
+    replacement = 'At Example Loom Works, cut report latency by over 40% using SQL.'
+
+    def tailor(text):
+        def propose(context):
+            index = next(l['old_index'] for l in context['base_lines'] if l['text'] == source)
+            return {'edits': [{'old_index': index, 'after': text}]}
+        return tailor_resume(store, SCOPE, job, resume_id=doc['id'], propose=propose)
+
+    result = tailor(replacement)
+    line = next(line for line in result['diff'] if line['before'] == source)
+    assert line['status'] == 'reworded' and line['after'] == replacement and not line['flags']
+    company = truthfulness_lookup(store, SCOPE, 'Example Loom Works')[0]['id']
+    bullet = truthfulness_lookup(store, SCOPE, source)[0]['id']
+    assert set(line['fact_ids']) == {bullet, company}
+    assert any(c['fact_ids'] == [company] and c['kind'] == 'employer' for c in line['claims'])
+    assert all(set(c['fact_ids']) <= {bullet} for c in line['claims'] if c['kind'] in ('metric', 'tool'))
+    assert 'sql' not in result['missing_keywords'] and result['coverage'] == {'before': 0, 'after': 1}
+
+    borrowed = tailor(replacement.replace('SQL', 'Tableau'))
+    retained = next(line for line in borrowed['diff'] if line['before'] == source)
+    assert retained['after'] == source and 'Tableau' in ' '.join(retained['flags'])
+
+
+def test_correction_cannot_reinstate_superseded_base_wording(tmp_path):
+    store = Store(tmp_path)
+    history = (b'Experience\nAnalyst at Example Loom Works\n2021 - Present\n'
+               b'- Built dashboards.\nSkills\nSQL')
+    doc = import_document(store, SCOPE, history, 'base.txt', 'resume')
+    old = truthfulness_lookup(store, SCOPE, 'Built dashboards.')[0]
+    edit_fact(store, SCOPE, old['id'], 'Built inventory dashboards.')
+    resume = tailor_resume(store, SCOPE, {}, resume_id=doc['id'])
+    line = next(row for row in resume['diff'] if row['before'] == 'Built dashboards.')
+    assert line['status'] == 'dropped' and line['flags'] and not line['grounded']

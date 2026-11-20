@@ -8,8 +8,10 @@ from pydantic import Field
 from .models import StrictModel
 from .profile_facts import profile_facts, truthfulness_lookup
 from .profile_projection import usable
-from .tailoring_grounding import ground_qualification, wording_options
+from .tailoring_grounding import ground_qualification, role_attribution_facts, wording_options
 from .tailoring_keywords import extract_keywords, keyword_hits
+from .tailoring_verifier import verify_qualification
+from .tailoring_vocabulary import term_supported
 
 SECTIONS = ('Contact', 'Summary', 'Experience', 'Skills', 'Education', 'Certifications', 'Languages')
 
@@ -84,7 +86,10 @@ def _entries(rows):
 def _read_entry(entry, evidence):
     claims, ids, flags = [], [], []
     for fact in entry.parts:
-        checked = ground_qualification(fact['value'], evidence(fact['key']))
+        # A correction can be a more specific version of the old wording. Only
+        # an active observation of the selected value can establish the base.
+        rows = [row for row in evidence(fact['key']) if row['value'] == fact['value']]
+        checked = ground_qualification(fact['value'], rows)
         claims.extend(checked['claims'])
         ids.extend(checked['fact_ids'])
         if not checked['grounded']:
@@ -93,14 +98,17 @@ def _read_entry(entry, evidence):
                 grounded=not flags, flags=list(dict.fromkeys(flags)))
 
 
-def _apply_proposals(propose, base, specs, evidence, keywords):
+def _apply_proposals(propose, base, specs, evidence, keywords, verify):
     """Accept at most one anchored edit per supported bullet, regardless of model-provided content."""
     if propose is None:
         return {}, []
     # A model only needs editable text and keyword hints. Contact details stay local.
+    attributions = {i: role_attribution_facts(spec.parts[0]['key'], evidence)
+                    for i, (spec, line) in enumerate(zip(specs, base)) if spec.bullet and line['grounded']}
     context = {'keywords': list(keywords), 'base_lines': [
         {'old_index': i, 'text': line['text'] if spec.bullet and line['grounded'] else '',
          'section': spec.section, 'editable': spec.bullet and line['grounded'],
+         'role': {f['key'].rsplit('.', 1)[-1]: f['value'] for f in attributions.get(i, [])},
          'alternatives': list(dict.fromkeys(wording_options(spec.parts[0])))
                          if spec.bullet and line['grounded'] else []}
         for i, (spec, line) in enumerate(zip(specs, base))
@@ -127,17 +135,19 @@ def _apply_proposals(propose, base, specs, evidence, keywords):
         # A key can have observations from several sources. Anchor this edit to
         # the actual value on the chosen resume, even if two observations share a key.
         rows = [f for f in evidence(spec.parts[0]['key']) if f['id'] in line['fact_ids']]
-        checked = ground_qualification(text, rows)
-        if not checked['grounded']:
-            changes[index] = {**line, 'flags': checked['flags']}
-        elif set(keyword_hits(line['text'], keywords)) - set(keyword_hits(text, keywords)):
+        role = attributions[index]
+        checked = ground_qualification(text, rows, role_facts=role)
+        if checked['grounded'] and set(keyword_hits(line['text'], keywords)) - set(keyword_hits(text, keywords)):
             changes[index] = {**line, 'flags': ['The proposed rewrite loses a supported job keyword.']}
-        else:
-            changes[index] = {**line, **checked, 'text': text}
+            continue
+        if text != line['text']:
+            checked = verify_qualification(checked, text, [*rows, *role], verify)
+        changes[index] = ({**line, **checked, 'text': text} if checked['grounded']
+                          else {**line, 'flags': checked['flags']})
     return changes, flags
 
 
-def tailor_resume(store, scope, job, *, resume_id=None, propose=None):
+def tailor_resume(store, scope, job, *, resume_id=None, propose=None, verify=None):
     """Build a structured base, output, and reversible diff using one scoped fact snapshot."""
     rows = profile_facts(store, scope)
     if resume_id is None:
@@ -175,7 +185,7 @@ def tailor_resume(store, scope, job, *, resume_id=None, propose=None):
         if spec.group in invalid_groups and line['grounded']:
             line.update(grounded=False, flags=['The employer, title or school for this entry needs review.'])
 
-    changes, flags = _apply_proposals(propose, base, specs, evidence, keywords)
+    changes, flags = _apply_proposals(propose, base, specs, evidence, keywords, verify)
     # Separate sort buckets for each role's header and bullets protect attribution.
     buckets = defaultdict(list)
     reviewed = []
@@ -238,11 +248,10 @@ def tailor_resume(store, scope, job, *, resume_id=None, propose=None):
         hits = {term for line in lines for term in keyword_hits(line['text'], keywords)}
         return sum(keywords[k] for k in hits) / max(1, sum(keywords.values()))
 
-    supported_text = '\n'.join(f['value'] for f in rows if usable(f) and isinstance(f['value'], str)
-                               and f['key'].startswith(('experience.', 'education.', 'profile.',
-                                                        'skills.', 'certifications.', 'languages.')))
-    supported_terms = set(keyword_hits(supported_text, keywords))
+    values = [f['value'] for f in rows if usable(f) and isinstance(f['value'], str)
+              and f['key'].startswith(('experience.', 'education.', 'profile.',
+                                       'skills.', 'certifications.', 'languages.'))]
     return {'base_lines': base, 'lines': output, 'diff': diff, 'keywords': keywords,
-            'summary': counts, 'missing_keywords': [k for k in keywords if k not in supported_terms],
+            'summary': counts, 'missing_keywords': [k for k in keywords if not any(term_supported(v, k) for v in values)],
             'coverage': {'before': coverage(base), 'after': coverage(output)},
             'flags': list(dict.fromkeys(flags))}

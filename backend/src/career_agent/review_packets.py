@@ -135,8 +135,10 @@ def build_packet(store, scope, job_id, request, *, propose_resume=None, propose_
     answers, coverage = packet_answers(store, scope, job, facts, form, 'resume.' + request.resume_format)
     criteria = match_criteria(job, criteria_from_facts(facts)).model_dump()
     with packet_writers(store, scope, job, inputs, request.use_model) as (resume_writer, letter_writer):
-        resume = tailor_resume(store, scope, job, resume_id=doc['source_id'], propose=propose_resume or resume_writer)
-        letter = build_cover_letter(store, scope, job, resume, propose=propose_cover or letter_writer)
+        resume = tailor_resume(store, scope, job, resume_id=doc['source_id'],
+                               propose=propose_resume or resume_writer.propose, verify=resume_writer.verify)
+        letter = build_cover_letter(store, scope, job, resume,
+                                    propose=propose_cover or letter_writer.propose, verify=letter_writer.verify)
     focus, reason = select_review_focus(resume, letter, answers, criteria, form_available=form is not None)
     cited = {fid for line in [*resume['diff'], *letter['sentences']] for fid in line['fact_ids']}
     # Bundle only cited evidence so the reviewer can inspect a quote without loading the whole profile.

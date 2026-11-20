@@ -1,0 +1,242 @@
+[
+  {
+    "label": "Webinar registrations",
+    "category": "conservative count",
+    "source_fact": "Ran an email campaign that generated 843 webinar registrations.",
+    "attempted_line": "Generated more than 800 webinar registrations with an email campaign."
+  },
+  {
+    "label": "Organic conversions",
+    "category": "instrument first",
+    "source_fact": "Tracked organic search conversions for the US site in Google Analytics.",
+    "attempted_line": "Used Google Analytics to track organic search conversions on the US site."
+  },
+  {
+    "label": "Designer briefs",
+    "category": "team size",
+    "source_fact": "Wrote creative briefs for a team of three designers working on the spring catalog.",
+    "attempted_line": "Wrote spring catalog briefs for three designers."
+  },
+  {
+    "label": "Search spend",
+    "category": "budget notation",
+    "source_fact": "Managed a quarterly budget of $240,000 for paid search.",
+    "attempted_line": "Managed a $240K quarterly paid search budget."
+  },
+  {
+    "label": "Campaign turnaround",
+    "category": "result first",
+    "source_fact": "Created a review checklist that cut campaign approval time from five days to three.",
+    "attempted_line": "Cut campaign approval time from five days to three by creating a review checklist."
+  },
+  {
+    "label": "Landing page experiments",
+    "category": "collaboration",
+    "source_fact": "Partnered with the growth team to run A/B tests on product landing pages.",
+    "attempted_line": "Ran product landing page A/B tests in partnership with the growth team."
+  },
+  {
+    "label": "Newsletter production",
+    "category": "dropping detail",
+    "source_fact": "Edited and scheduled a weekly customer newsletter in Mailchimp for the UK and Irish markets.",
+    "attempted_line": "Edited a weekly customer newsletter."
+  },
+  {
+    "label": "Warehouse handoffs",
+    "category": "purpose first",
+    "source_fact": "Standardized shift handoff notes across two warehouses to help supervisors track late shipments.",
+    "attempted_line": "To help supervisors track late shipments, standardized shift handoff notes across two warehouses."
+  },
+  {
+    "label": "Scheduling clerks",
+    "category": "team size",
+    "source_fact": "Supervised six scheduling clerks in the Denver dispatch office.",
+    "attempted_line": "Supervised a team of six scheduling clerks in Denver."
+  },
+  {
+    "label": "Supplier invoices",
+    "category": "passive to active",
+    "source_fact": "Set up a NetSuite queue where monthly supplier invoices were reviewed by accounting before close.",
+    "attempted_line": "Set up a NetSuite queue for accounting to review monthly supplier invoices before close."
+  },
+  {
+    "label": "Stockroom counts",
+    "category": "frequency synonym",
+    "source_fact": "Introduced weekly inventory counts in the parts stockroom.",
+    "attempted_line": "Introduced a weekly stock count in the parts stockroom."
+  },
+  {
+    "label": "Freight savings",
+    "category": "conservative currency",
+    "source_fact": "Renegotiated carrier contracts and saved $76,450 on freight in 2022.",
+    "attempted_line": "Saved over $76,000 on freight in 2022 by renegotiating carrier contracts."
+  },
+  {
+    "label": "Store openings",
+    "category": "reordered location",
+    "source_fact": "Coordinated deliveries and technician visits for four store openings in western Oregon.",
+    "attempted_line": "For four western Oregon store openings, coordinated deliveries and technician visits."
+  },
+  {
+    "label": "Return processing",
+    "category": "noun compound",
+    "source_fact": "Documented the procedure for processing customer returns at the service desk.",
+    "attempted_line": "Documented the service desk's customer returns procedure."
+  },
+  {
+    "label": "Build pipeline",
+    "category": "instrument first",
+    "source_fact": "Automated nightly builds for the billing service using GitHub Actions.",
+    "attempted_line": "Used GitHub Actions to automate the billing service's nightly builds."
+  },
+  {
+    "label": "Lookup latency",
+    "category": "result first",
+    "source_fact": "Added an index to the orders table, reducing median lookup latency by 18%.",
+    "attempted_line": "Reduced median lookup latency by 18% by indexing the orders table."
+  },
+  {
+    "label": "On-call rotation",
+    "category": "dropping detail",
+    "source_fact": "Shared the on-call rotation for a payments API with five other engineers and wrote two incident reviews.",
+    "attempted_line": "Participated in the on-call rotation for a payments API."
+  },
+  {
+    "label": "Migration scripts",
+    "category": "active to passive",
+    "source_fact": "Wrote Python scripts that support engineers used to migrate historical tickets into the portal.",
+    "attempted_line": "Wrote Python scripts used by support engineers to migrate historical tickets into the portal."
+  },
+  {
+    "label": "Integration test ownership",
+    "category": "noun compound",
+    "source_fact": "Maintained the suite of integration tests for the identity service.",
+    "attempted_line": "Maintained the identity service integration test suite."
+  },
+  {
+    "label": "Release partners",
+    "category": "reordered collaboration",
+    "source_fact": "Worked with two mobile developers to ship offline sync for the field app.",
+    "attempted_line": "Shipped offline sync for the field app alongside two mobile developers."
+  },
+  {
+    "label": "Support queue",
+    "category": "synonym",
+    "source_fact": "Investigated customer-reported defects in the Android app.",
+    "attempted_line": "Investigated bugs reported by customers using the Android app."
+  },
+  {
+    "label": "Order dashboard",
+    "category": "audience first",
+    "source_fact": "Built a dashboard in Tableau for regional managers to monitor unfilled orders.",
+    "attempted_line": "For regional managers, built a Tableau dashboard to monitor unfilled orders."
+  },
+  {
+    "label": "Cohort refresh",
+    "category": "frequency paraphrase",
+    "source_fact": "Refreshed subscription cohort tables at the start of each month using SQL.",
+    "attempted_line": "Used SQL to refresh subscription cohort tables monthly."
+  },
+  {
+    "label": "Matched records",
+    "category": "conservative count",
+    "source_fact": "Matched 12,480 supplier records against a procurement reference table.",
+    "attempted_line": "Matched over 12,000 supplier records against a procurement reference table."
+  },
+  {
+    "label": "Forecast inputs",
+    "category": "specific to general",
+    "source_fact": "Validated pricing and stock inputs for a demand forecast.",
+    "attempted_line": "Validated inputs for a demand forecast."
+  },
+  {
+    "label": "Reporting hours",
+    "category": "result first",
+    "source_fact": "Replaced a manual spreadsheet with a scheduled report, saving analysts six hours per week.",
+    "attempted_line": "Saved analysts six hours a week by replacing a manual spreadsheet with a scheduled report."
+  },
+  {
+    "label": "Survey analysis",
+    "category": "noun compound",
+    "source_fact": "Analyzed responses to the annual survey of customer satisfaction.",
+    "attempted_line": "Analyzed annual customer satisfaction survey responses."
+  },
+  {
+    "label": "Prototype walkthroughs",
+    "category": "instrument first",
+    "source_fact": "Walked store managers through the checkout flow using interactive Figma prototypes.",
+    "attempted_line": "Used interactive Figma prototypes to walk store managers through checkout."
+  },
+  {
+    "label": "Accessibility fixes",
+    "category": "collaboration",
+    "source_fact": "Worked with frontend engineers on fixes for keyboard navigation in the settings panel.",
+    "attempted_line": "Partnered with frontend engineers to fix keyboard navigation in the settings panel."
+  },
+  {
+    "label": "Billing interviews",
+    "category": "dropping detail",
+    "source_fact": "Interviewed 14 billing specialists about invoice disputes and shared findings in a research readout.",
+    "attempted_line": "Interviewed billing specialists about invoice disputes."
+  },
+  {
+    "label": "Print layout",
+    "category": "reordered constraint",
+    "source_fact": "Adapted the installation guide for grayscale printing while preserving the existing page count.",
+    "attempted_line": "Preserved the installation guide's page count when adapting it for grayscale printing."
+  },
+  {
+    "label": "Pattern library",
+    "category": "active to passive",
+    "source_fact": "Created a shared library of form patterns that the design team used for new projects.",
+    "attempted_line": "Created a shared library of form patterns used by the design team on new projects."
+  },
+  {
+    "label": "Task completion",
+    "category": "scope preservation",
+    "source_fact": "In a moderated test, simplifying the address form increased task completion from 71% to 83%.",
+    "attempted_line": "Improved task completion from 71% to 83% in a moderated test by simplifying the address form."
+  },
+  {
+    "label": "Territory accounts",
+    "category": "conservative count",
+    "source_fact": "Managed relationships with 47 independent retailers in the Southwest.",
+    "attempted_line": "Managed relationships with more than 40 independent retailers in the Southwest."
+  },
+  {
+    "label": "Product demos",
+    "category": "reordered audience",
+    "source_fact": "Led product demos over Zoom for procurement teams at manufacturing companies.",
+    "attempted_line": "Led Zoom product demos for manufacturing procurement teams."
+  },
+  {
+    "label": "Renewal book",
+    "category": "budget notation",
+    "source_fact": "Owned renewals for a $1.2 million book of business in the education sector.",
+    "attempted_line": "Owned renewals for a $1.2M education book of business."
+  },
+  {
+    "label": "Sales coaching",
+    "category": "team size",
+    "source_fact": "Coached a team of four sales development representatives on discovery calls.",
+    "attempted_line": "Coached four sales development representatives on discovery calls."
+  },
+  {
+    "label": "Proposal prep",
+    "category": "dropping detail",
+    "source_fact": "Prepared pricing proposals and coordinated contract reviews for the healthcare accounts team.",
+    "attempted_line": "Prepared pricing proposals for the healthcare accounts team."
+  },
+  {
+    "label": "Account handoffs",
+    "category": "reordered timing",
+    "source_fact": "Documented customer goals in Salesforce before handing new accounts to the implementation team.",
+    "attempted_line": "Before handing new accounts to the implementation team, documented customer goals in Salesforce."
+  },
+  {
+    "label": "Win-back program",
+    "category": "clear synonym",
+    "source_fact": "Brought nine inactive wholesale customers back through a phone outreach campaign.",
+    "attempted_line": "Reactivated nine inactive wholesale customers through phone outreach."
+  }
+]

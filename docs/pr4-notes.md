@@ -1,5 +1,7 @@
 # PR4 · Per-job tailoring and review packets
 
+PR4b expands the grounding check for reworded qualifications. This PR4 report records the original matcher and its baseline scores. See [claim-level grounding and updated evaluations](pr4b-notes.md).
+
 A packet freezes what a reviewer needs for one saved job. It contains the posting, a resume with a line-by-line diff, a three-paragraph cover letter, PR2's proposed form answers and evidence, and PR3's criteria match. The API tells the review card which section needs attention first. Building a packet creates local files and records. Submission still requires the existing human approval of the prepared employer form.
 
 ## From a job description to a resume
