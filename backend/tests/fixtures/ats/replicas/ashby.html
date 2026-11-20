@@ -1,0 +1,19 @@
+<!doctype html><title>Application at OpenAI</title>
+<h1>OpenAI</h1>
+<form>
+  <label>Legal Name<input name="_systemfield_name" required></label>
+  <label>Email<input name="_systemfield_email" type="email" required></label>
+  <label>Resume<input name="_systemfield_resume" type="file" required></label>
+  <label>When can you start a new role?<input type="date" name="3f4e05d4-dd62-48ef-96ca-d9f293ae18d4" required></label>
+  <div class="ashby-application-form-field-entry" data-field-path="bed95633-1b6e-4cd0-9eaf-c5a9f75ac35d">
+    <span class="ashby-application-form-question-title _required_test">Are you authorized to work in the country where the job is located?</span>
+    <button type="button" data-option="yes" aria-pressed="false">Yes</button>
+    <button type="button" data-option="no" aria-pressed="false">No</button>
+  </div>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  for (const button of document.querySelectorAll('[data-option]')) button.onclick = () => {
+    for (const other of document.querySelectorAll('[data-option]')) other.setAttribute('aria-pressed', String(other === button));
+  };
+</script>

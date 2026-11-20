@@ -1,0 +1,515 @@
+{
+  "meta": {
+    "ats": "ashby",
+    "board": "Ashby",
+    "job_id": "7458d4e9-da2e-47bd-98cb-adfda43d42b2",
+    "source_url": "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting",
+    "job_url": "https://jobs.ashbyhq.com/Ashby/7458d4e9-da2e-47bd-98cb-adfda43d42b2",
+    "apply_url": "https://jobs.ashbyhq.com/Ashby/7458d4e9-da2e-47bd-98cb-adfda43d42b2/application",
+    "title": "Engineering Manager - EU"
+  },
+  "query_name": "ApiJobPosting",
+  "payload": {
+    "id": "7458d4e9-da2e-47bd-98cb-adfda43d42b2",
+    "title": "Engineering Manager - EU",
+    "departmentName": "Engineering",
+    "departmentExternalName": "Engineering",
+    "locationName": "Remote - European Union",
+    "locationAddress": null,
+    "workplaceType": "Remote",
+    "employmentType": "FullTime",
+    "isListed": true,
+    "isConfidential": false,
+    "teamNames": [
+      "Engineering",
+      "EMEA Engineering"
+    ],
+    "secondaryLocationNames": [
+      "Spain",
+      "Italy",
+      "Germany",
+      "Switzerland",
+      "Denmark",
+      "Norway",
+      "Croatia",
+      "Ireland",
+      "Stockholm",
+      "Romania",
+      "Austria",
+      "Barcelona",
+      "Netherlands",
+      "Portugal",
+      "France",
+      "Berlin",
+      "Sweden",
+      "Hungary",
+      "Estonia"
+    ],
+    "compensationTierSummary": "\u20ac150K \u2013 \u20ac250K \u2022 Offers Equity \u2022 Offers Bonus",
+    "compensationTiers": [
+      {
+        "id": "f1284fac-20e9-4ed0-9a10-776d526a636c",
+        "title": "EU",
+        "tierSummary": "\u20ac150K \u2013 \u20ac250K \u2022 Offers Equity \u2022 Offers Bonus",
+        "__typename": "JobPostingCompensationTiers"
+      }
+    ],
+    "applicationDeadline": null,
+    "compensationTierGuideUrl": null,
+    "scrapeableCompensationSalarySummary": "\u20ac150K - \u20ac250K",
+    "compensationPhilosophyHtml": "<p style=\"min-height:1.5em\">Please read <a target=\"_blank\" rel=\"noopener noreferrer\" class=\"c-link\" href=\"https://www.ashbyhq.com/blog/engineering/leveling-and-compensation\"><u>Engineering Levels and Compensation</u></a> to learn how we level Engineers and approach compensation across different locations.</p><p style=\"min-height:1.5em\"></p><p style=\"min-height:1.5em\">The posted range represents the typical compensation range for this role. To determine actual compensation we review the market rate of each candidate which can include a variety of factors including qualifications, experience, and location. Additional benefits are shared as part of the job posting.</p>",
+    "applicationLimitCalloutHtml": "<p>Please note: to ensure that candidates select the most relevant jobs for their skills, we have set up limits to the number of times candidates can apply. The following limits apply to all roles at Ashby:</p><ul><li><p>Candidates may not apply more than 3 times in any 60 days for any job</p></li><li><p>Candidates may not re-apply to the same role within 180 days if not presented with an offer</p></li></ul>",
+    "shouldAskForTextingConsent": true,
+    "shouldAskForWhatsAppConsent": true,
+    "candidateTextingPrivacyPolicyUrl": "http://www.ashbyhq.com/resources/privacy",
+    "candidateTextingTermsAndConditionsUrl": null,
+    "legalEntityNameForTextingConsent": "Ashby, Inc",
+    "automatedProcessingLegalNotice": {
+      "automatedProcessingLegalNoticeRuleId": "91ad7a2e-098e-44f8-bab3-5e0961e2d967",
+      "automatedProcessingLegalNoticeHtml": null,
+      "__typename": "JobPostingAutomatedProcessingLegalNotice"
+    },
+    "__typename": "JobPostingDetails",
+    "applicationForm": {
+      "id": "07aaf164-a588-4af9-94ae-72113828f99f",
+      "formControls": [
+        {
+          "identifier": "5e5f6e63-0713-4bdd-9743-68df7a67584b",
+          "title": "Submit",
+          "__typename": "FormControl"
+        }
+      ],
+      "errorMessages": [],
+      "formErrors": [],
+      "sections": [
+        {
+          "title": "",
+          "descriptionHtml": null,
+          "fieldEntries": [
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f__systemfield_name",
+              "field": {
+                "id": "14e69e5a-1ea1-4501-9f4f-82d54b599b50",
+                "path": "_systemfield_name",
+                "humanReadablePath": "Name",
+                "title": "Name",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "String",
+                "__autoSerializationID": "StringField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f__systemfield_email",
+              "field": {
+                "id": "06f3d766-6841-420f-8aae-7e24f18d0a38",
+                "path": "_systemfield_email",
+                "humanReadablePath": "Email",
+                "title": "Email",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Email",
+                "__autoSerializationID": "EmailField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f__systemfield_resume",
+              "field": {
+                "id": "beba9b71-cfa5-4a86-b29f-1f95c28aa174",
+                "path": "_systemfield_resume",
+                "humanReadablePath": "Resume",
+                "title": "Resume",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "File",
+                "__autoSerializationID": "FileField"
+              },
+              "fieldValue": null,
+              "isRequired": false,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f_2f73c135-4c72-40cf-84bc-ba7700192f2f",
+              "field": {
+                "id": "2f73c135-4c72-40cf-84bc-ba7700192f2f",
+                "path": "2f73c135-4c72-40cf-84bc-ba7700192f2f",
+                "humanReadablePath": "",
+                "title": "LinkedIn Profile",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "String",
+                "__autoSerializationID": "StringField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f_c96f681c-a8cf-4bf2-b6cf-fc08420a01d8",
+              "field": {
+                "id": "c96f681c-a8cf-4bf2-b6cf-fc08420a01d8",
+                "path": "c96f681c-a8cf-4bf2-b6cf-fc08420a01d8",
+                "humanReadablePath": "",
+                "title": "Do you currently live in the EMEA timezone? If not, please explain why you're applying to this role",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "String",
+                "__autoSerializationID": "StringField"
+              },
+              "fieldValue": null,
+              "isRequired": false,
+              "descriptionHtml": "<p>We unfortunately won't hire folks in APAC who want to work in these time zones.</p>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f__systemfield_location",
+              "field": {
+                "id": "7896de5d-547d-4024-be9f-a65dfb0f424f",
+                "path": "_systemfield_location",
+                "humanReadablePath": "Location",
+                "title": "Which country do you intend to work from?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Location",
+                "locationTypes": [
+                  "Country",
+                  "Region",
+                  "City"
+                ],
+                "__autoSerializationID": "LocationField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": "<p>Please list your city and country.</p>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f_9dbddae8-2594-40be-b4b9-92420e945f18",
+              "field": {
+                "id": "a764bfed-2cb6-4f14-9677-44ad871cfd42",
+                "path": "9dbddae8-2594-40be-b4b9-92420e945f18",
+                "humanReadablePath": "",
+                "title": "Will you now or in the future require sponsorship for employment visa status to work in this location?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Boolean",
+                "__autoSerializationID": "BooleanField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f_f890254e-5bf6-483d-87cb-a8cb9ec59a83",
+              "field": {
+                "id": "f890254e-5bf6-483d-87cb-a8cb9ec59a83",
+                "path": "f890254e-5bf6-483d-87cb-a8cb9ec59a83",
+                "humanReadablePath": "",
+                "title": "Describe the best engineer you've worked with, someone else in your top 5, and the difference between the two.",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "LongText",
+                "__autoSerializationID": "LongTextField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": "<p>We want to understand your reference point for great engineering. Why were these people exceptional? What separated them from each other? We're not looking for a growth story, we want to know what the absolute best looks like to you.</p>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "07aaf164-a588-4af9-94ae-72113828f99f_5668eabe-daee-426a-bfac-e22ee07a4a5e",
+              "field": {
+                "id": "5668eabe-daee-426a-bfac-e22ee07a4a5e",
+                "path": "5668eabe-daee-426a-bfac-e22ee07a4a5e",
+                "humanReadablePath": "",
+                "title": "What is something you've built that you're particularly proud of? Something with technical depth and real user impact.",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "LongText",
+                "__autoSerializationID": "LongTextField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": "<p>Something that <strong>you</strong> built, not your team. Something you can talk about in depth. Something you worked on in a business context. Not a side project</p><div style=\"min-height:1.2em;margin-top:0px;margin-bottom:0px\">\u00a0</div><div style=\"min-height:1.2em;margin-top:0px;margin-bottom:0px\">\u00a0</div>",
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            }
+          ],
+          "isHidden": null,
+          "__typename": "FormSectionRender"
+        }
+      ],
+      "sourceFormDefinitionId": "{\"kind\":\"CompositeFormDefinitionId-JobPostingApplicationFormV2\",\"formDefinitionId\":\"6be52b0f-6213-48cf-a56f-60fe2b64a6c1\",\"jobPostingId\":\"7458d4e9-da2e-47bd-98cb-adfda43d42b2\",\"jobBoardSuperType\":\"External\"}",
+      "__typename": "FormRender"
+    },
+    "surveyForms": [
+      {
+        "id": "f70e07f5-a214-46a7-8021-cc5078af8be3",
+        "formControls": [
+          {
+            "identifier": "ef1dd49e-0135-451b-a707-708d43ed89ad",
+            "title": "Submit",
+            "__typename": "FormControl"
+          }
+        ],
+        "errorMessages": [],
+        "formErrors": [],
+        "sections": [
+          {
+            "title": "Diversity Survey",
+            "descriptionHtml": "<p><em>This optional survey helps us evaluate our diversity and inclusion efforts.  Participation is voluntary and refusal to submit the survey will not affect your job application.  The answers to these questions are not seen on an individualized basis and your submission will only be used to assess our diversity and inclusion efforts.</em></p>",
+            "fieldEntries": [
+              {
+                "id": "f70e07f5-a214-46a7-8021-cc5078af8be3_cf0f1bc7-7ce6-4eb3-aebc-b6562141cb68",
+                "field": {
+                  "id": "941f9985-987d-4d88-9c78-7e330d312bac",
+                  "path": "cf0f1bc7-7ce6-4eb3-aebc-b6562141cb68",
+                  "humanReadablePath": "What is your current age?",
+                  "title": "What is your current age?",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "ValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "Under 30",
+                      "value": "age_under_30"
+                    },
+                    {
+                      "label": "30-39",
+                      "value": "age_30_to_39"
+                    },
+                    {
+                      "label": "40-49",
+                      "value": "age_40_to_49"
+                    },
+                    {
+                      "label": "50-59",
+                      "value": "age_50_to_59"
+                    },
+                    {
+                      "label": "60 or older",
+                      "value": "age_60_or_older"
+                    },
+                    {
+                      "label": "I prefer not to answer",
+                      "value": "prefer_not_to_answer"
+                    }
+                  ],
+                  "__autoSerializationID": "ValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": null,
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              },
+              {
+                "id": "f70e07f5-a214-46a7-8021-cc5078af8be3_8d7dcc65-3a0b-476a-b679-574b869780bb",
+                "field": {
+                  "id": "6aa88a8d-f114-4fcc-92ae-a543f423c587",
+                  "path": "8d7dcc65-3a0b-476a-b679-574b869780bb",
+                  "humanReadablePath": "What is your gender identity?",
+                  "title": "What is your gender identity?",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "ValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "Man",
+                      "value": "man"
+                    },
+                    {
+                      "label": "Woman",
+                      "value": "woman"
+                    },
+                    {
+                      "label": "Non-Binary",
+                      "value": "non_binary"
+                    },
+                    {
+                      "label": "Another Gender Identity",
+                      "value": "another_identity"
+                    },
+                    {
+                      "label": "I prefer not to answer",
+                      "value": "prefer_not_to_answer"
+                    }
+                  ],
+                  "__autoSerializationID": "ValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": null,
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              },
+              {
+                "id": "f70e07f5-a214-46a7-8021-cc5078af8be3_1e21d43f-548e-481a-aa5f-f048c73f3de3",
+                "field": {
+                  "id": "547ab4d9-5a4d-4566-8e40-21817d6f8ef9",
+                  "path": "1e21d43f-548e-481a-aa5f-f048c73f3de3",
+                  "humanReadablePath": "Which ethnicity(ies) do you identify with? Please select all that apply.",
+                  "title": "Which ethnicity(ies) do you identify with? Please select all that apply.",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "MultiValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "Asian or Asian American",
+                      "value": "asian"
+                    },
+                    {
+                      "label": "Black or African American",
+                      "value": "black"
+                    },
+                    {
+                      "label": "Hispanic or Latine",
+                      "value": "hispanic"
+                    },
+                    {
+                      "label": "Indigenous or Native American",
+                      "value": "indigenous"
+                    },
+                    {
+                      "label": "Native Hawaiian or Other Pacific Islander",
+                      "value": "pacific_islander"
+                    },
+                    {
+                      "label": "White",
+                      "value": "white"
+                    },
+                    {
+                      "label": "Other",
+                      "value": "other"
+                    },
+                    {
+                      "label": "I prefer not to answer",
+                      "value": "prefer_not_to_answer"
+                    }
+                  ],
+                  "__autoSerializationID": "MultiValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": null,
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              },
+              {
+                "id": "f70e07f5-a214-46a7-8021-cc5078af8be3_a76e67f9-eeb8-4d06-a9a5-b1596a9726e7",
+                "field": {
+                  "id": "67616511-a556-496d-8103-b176f3034a5b",
+                  "path": "a76e67f9-eeb8-4d06-a9a5-b1596a9726e7",
+                  "humanReadablePath": "Which of the following communities do you belong to? Please select all that apply.",
+                  "title": "Which of the following communities do you belong to? Please select all that apply.",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "MultiValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "Person with disability",
+                      "value": "disability"
+                    },
+                    {
+                      "label": "Neurodivergent",
+                      "value": "Neurodivergent"
+                    },
+                    {
+                      "label": "Veteran",
+                      "value": "veteran"
+                    },
+                    {
+                      "label": "Parent",
+                      "value": "parent"
+                    },
+                    {
+                      "label": "Refugee or immigrant",
+                      "value": "refugee_or_immigrant"
+                    },
+                    {
+                      "label": "None of the above",
+                      "value": "none"
+                    },
+                    {
+                      "label": "I prefer not to answer",
+                      "value": "prefer_not_to_answer"
+                    }
+                  ],
+                  "__autoSerializationID": "MultiValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": null,
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              }
+            ],
+            "isHidden": null,
+            "__typename": "FormSectionRender"
+          }
+        ],
+        "sourceFormDefinitionId": "d9a11f9e-15ce-45e8-85f4-5684ec6c1ac3",
+        "__typename": "FormRender"
+      }
+    ],
+    "recaptchaAction": "job_apply_medium"
+  }
+}

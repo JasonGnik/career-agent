@@ -1,0 +1,502 @@
+{
+  "meta": {
+    "ats": "ashby",
+    "board": "notion",
+    "job_id": "1fc309c8-da20-4ff2-84c7-8b863ece2b0a",
+    "source_url": "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting",
+    "job_url": "https://jobs.ashbyhq.com/notion/1fc309c8-da20-4ff2-84c7-8b863ece2b0a",
+    "apply_url": "https://jobs.ashbyhq.com/notion/1fc309c8-da20-4ff2-84c7-8b863ece2b0a/application",
+    "title": "Software Engineer, AI Connections (Developer Platform)"
+  },
+  "query_name": "ApiJobPosting",
+  "payload": {
+    "id": "1fc309c8-da20-4ff2-84c7-8b863ece2b0a",
+    "title": "Software Engineer, AI Connections (Developer Platform)",
+    "departmentName": "Engineering",
+    "departmentExternalName": "Engineering",
+    "locationName": "San Francisco, California",
+    "locationAddress": null,
+    "workplaceType": "Hybrid",
+    "employmentType": "FullTime",
+    "isListed": true,
+    "isConfidential": false,
+    "teamNames": [
+      "Engineering"
+    ],
+    "secondaryLocationNames": [
+      "New York, New York"
+    ],
+    "compensationTierSummary": null,
+    "compensationTiers": [],
+    "applicationDeadline": null,
+    "compensationTierGuideUrl": null,
+    "scrapeableCompensationSalarySummary": null,
+    "compensationPhilosophyHtml": null,
+    "applicationLimitCalloutHtml": null,
+    "shouldAskForTextingConsent": false,
+    "shouldAskForWhatsAppConsent": false,
+    "candidateTextingPrivacyPolicyUrl": null,
+    "candidateTextingTermsAndConditionsUrl": null,
+    "legalEntityNameForTextingConsent": "Notion",
+    "automatedProcessingLegalNotice": null,
+    "__typename": "JobPostingDetails",
+    "applicationForm": {
+      "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb",
+      "formControls": [
+        {
+          "identifier": "ab9d762f-b048-4653-b334-c16dc75f971c",
+          "title": "Submit",
+          "__typename": "FormControl"
+        }
+      ],
+      "errorMessages": [],
+      "formErrors": [],
+      "sections": [
+        {
+          "title": null,
+          "descriptionHtml": null,
+          "fieldEntries": [
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb__systemfield_name",
+              "field": {
+                "id": "001d7864-4385-4c0a-ba0b-ee6c368d4574",
+                "path": "_systemfield_name",
+                "humanReadablePath": "Name",
+                "title": "Full Name",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "String",
+                "__autoSerializationID": "StringField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb__systemfield_email",
+              "field": {
+                "id": "edfde086-6b10-4620-95dd-6f951b8961c7",
+                "path": "_systemfield_email",
+                "humanReadablePath": "Email",
+                "title": "Email",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Email",
+                "__autoSerializationID": "EmailField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb_8039f8aa-c269-467e-bdea-dec068474224",
+              "field": {
+                "id": "0a959c26-de86-45f9-ad96-af81e8732134",
+                "path": "8039f8aa-c269-467e-bdea-dec068474224",
+                "humanReadablePath": "",
+                "title": "Phone",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Phone",
+                "__autoSerializationID": "PhoneField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb__systemfield_location",
+              "field": {
+                "id": "68b0938b-17cb-42c1-9ecd-567def52f69c",
+                "path": "_systemfield_location",
+                "humanReadablePath": "Location",
+                "title": "Location",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Location",
+                "locationTypes": [
+                  "City",
+                  "Country"
+                ],
+                "__autoSerializationID": "LocationField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb__systemfield_resume",
+              "field": {
+                "id": "2baecaa3-8147-41b3-9674-f328d93c2b77",
+                "path": "_systemfield_resume",
+                "humanReadablePath": "Resume",
+                "title": "Resume",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "File",
+                "__autoSerializationID": "FileField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb_dbb7e595-3d7b-4a1f-b0b6-76497b74b4cb",
+              "field": {
+                "id": "6c8dcd85-413b-4545-9b77-2b2d1ddafa94",
+                "path": "dbb7e595-3d7b-4a1f-b0b6-76497b74b4cb",
+                "humanReadablePath": "",
+                "title": "LinkedIn Profile",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "String",
+                "__autoSerializationID": "StringField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb_b0a5aba8-dbb7-41a9-b548-f72cc3e48956",
+              "field": {
+                "id": "6311f373-5749-4697-b8a1-688007f14d97",
+                "path": "b0a5aba8-dbb7-41a9-b548-f72cc3e48956",
+                "humanReadablePath": "",
+                "title": "What pronouns would you like our team to use when addressing you?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "ValueSelect",
+                "selectableValues": [
+                  {
+                    "label": "He/Him",
+                    "value": "He/Him"
+                  },
+                  {
+                    "label": "She/Her",
+                    "value": "She/Her"
+                  },
+                  {
+                    "label": "They/Them",
+                    "value": "They/Them"
+                  },
+                  {
+                    "label": "Prefer not to say",
+                    "value": "Prefer not to say"
+                  },
+                  {
+                    "label": "Not represented here",
+                    "value": "Not represented here"
+                  }
+                ],
+                "__autoSerializationID": "ValueSelectField"
+              },
+              "fieldValue": null,
+              "isRequired": false,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            }
+          ],
+          "isHidden": null,
+          "__typename": "FormSectionRender"
+        },
+        {
+          "title": null,
+          "descriptionHtml": null,
+          "fieldEntries": [
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb_e01a85db-feaa-42b3-a9ad-69b1dcbbab3f",
+              "field": {
+                "id": "eb6c15e8-a1cd-4301-b90a-1d2c1b733ee1",
+                "path": "e01a85db-feaa-42b3-a9ad-69b1dcbbab3f",
+                "humanReadablePath": "",
+                "title": "We work from our offices on Mondays, Tuesdays, and Thursdays (Anchor Days). If you need an accommodation, we\u2019ll partner with you and explore reasonable options consistent with applicable law. Are you able to commit to working from one of our offices on Anchor Days each week?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Boolean",
+                "__autoSerializationID": "BooleanField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb_790b5934-74f5-46f5-897a-675b7f37f2f3",
+              "field": {
+                "id": "aebe39d6-a783-4828-b119-9a9dcc39b2fb",
+                "path": "790b5934-74f5-46f5-897a-675b7f37f2f3",
+                "humanReadablePath": "",
+                "title": "Will you now or in the future require Notion to sponsor an immigration case in order to employ you?",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "Boolean",
+                "__autoSerializationID": "BooleanField"
+              },
+              "fieldValue": null,
+              "isRequired": true,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            },
+            {
+              "id": "c32cb473-8145-45ed-a5d0-92275f6a5ffb_0b3b7773-f6d9-4032-9ab1-368c4164e95a",
+              "field": {
+                "id": "e25681a4-023c-4891-ae04-84c2a6c9f65a",
+                "path": "0b3b7773-f6d9-4032-9ab1-368c4164e95a",
+                "humanReadablePath": "",
+                "title": "How did you hear about this opportunity? (select all that apply)",
+                "isNullable": false,
+                "isPrivate": false,
+                "isDeactivated": false,
+                "isMany": false,
+                "metadata": {},
+                "type": "MultiValueSelect",
+                "selectableValues": [
+                  {
+                    "label": "LinkedIn",
+                    "value": "LinkedIn"
+                  },
+                  {
+                    "label": "Glassdoor",
+                    "value": "Glassdoor"
+                  },
+                  {
+                    "label": "Notion Blog",
+                    "value": "Notion Blog"
+                  },
+                  {
+                    "label": "Notion Employee",
+                    "value": "Notion Employee"
+                  },
+                  {
+                    "label": "Notion Website",
+                    "value": "Notion Website"
+                  },
+                  {
+                    "label": "Billboard/Outdoor Ads",
+                    "value": "Billboard/Outdoor Ads"
+                  },
+                  {
+                    "label": "Conference or Meetup",
+                    "value": "Conference or Meetup"
+                  }
+                ],
+                "__autoSerializationID": "MultiValueSelectField"
+              },
+              "fieldValue": null,
+              "isRequired": false,
+              "descriptionHtml": null,
+              "isHidden": null,
+              "__typename": "FormFieldEntry"
+            }
+          ],
+          "isHidden": null,
+          "__typename": "FormSectionRender"
+        }
+      ],
+      "sourceFormDefinitionId": "{\"kind\":\"CompositeFormDefinitionId-JobPostingApplicationFormV2\",\"formDefinitionId\":\"6704a61f-cb51-4590-8c96-e2f957f0664b\",\"jobPostingId\":\"1fc309c8-da20-4ff2-84c7-8b863ece2b0a\",\"jobBoardSuperType\":\"External\"}",
+      "__typename": "FormRender"
+    },
+    "surveyForms": [
+      {
+        "id": "65bf54de-8306-47f8-a0e4-3727024a5721",
+        "formControls": [
+          {
+            "identifier": "b9622f7a-6217-4145-b3ec-9fbede9d5351",
+            "title": "Submit",
+            "__typename": "FormControl"
+          }
+        ],
+        "errorMessages": [],
+        "formErrors": [],
+        "sections": [
+          {
+            "title": null,
+            "descriptionHtml": "<p><strong>U.S. EQUAL EMPLOYMENT OPPORTUNITY INFORMATION</strong> \u00a0\u00a0(Completion is voluntary and will not subject you to adverse treatment)</p><p></p><p>Notion provides equal employment opportunities to applicants and employees without regard to race, color, religion, sex, sexual orientation, gender identity, national origin, protected veteran status, disability, or any other classification protected by applicable law.</p><p></p><p>We invite all applicants to voluntarily self-identify their race, ethnicity, and gender. Submission of the information on this form is strictly voluntary and refusal to provide it will not subject you to any adverse treatment. Information obtained will be retained in a confidential file and separate from personnel records. This information may only be used in accordance with the provision of applicable federal laws, executive orders, and regulations. If you want more information about any of the sections, please check with a company representative.</p>",
+            "fieldEntries": [
+              {
+                "id": "65bf54de-8306-47f8-a0e4-3727024a5721__systemfield_eeoc_gender",
+                "field": {
+                  "id": "fbdcc6c7-fc72-4eb2-b7d5-7e149f79dda0",
+                  "path": "_systemfield_eeoc_gender",
+                  "humanReadablePath": "Gender",
+                  "title": "Gender",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "ValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "Male",
+                      "value": "male"
+                    },
+                    {
+                      "label": "Female",
+                      "value": "female"
+                    },
+                    {
+                      "label": "Decline to self-identify",
+                      "value": "decline_to_self_identify"
+                    }
+                  ],
+                  "__autoSerializationID": "ValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": "<p>Input gender</p>",
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              },
+              {
+                "id": "65bf54de-8306-47f8-a0e4-3727024a5721__systemfield_eeoc_race",
+                "field": {
+                  "id": "b33298aa-dca9-4f59-bc40-c673e60ec7a2",
+                  "path": "_systemfield_eeoc_race",
+                  "humanReadablePath": "Race",
+                  "title": "Race",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "ValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "Hispanic or Latino",
+                      "value": "hispanic_or_latino"
+                    },
+                    {
+                      "label": "White (Not Hispanic or Latino)",
+                      "value": "white"
+                    },
+                    {
+                      "label": "Black or African American (Not Hispanic or Latino)",
+                      "value": "black_or_african_american"
+                    },
+                    {
+                      "label": "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)",
+                      "value": "native_hawaiian_or_other_pacific_islander"
+                    },
+                    {
+                      "label": "Asian (Not Hispanic or Latino)",
+                      "value": "asian"
+                    },
+                    {
+                      "label": "American Indian or Alaska Native (Not Hispanic or Latino)",
+                      "value": "american_indian_or_alaska_native"
+                    },
+                    {
+                      "label": "Two or More Races (Not Hispanic or Latino)",
+                      "value": "two_or_more_races"
+                    },
+                    {
+                      "label": "Decline to self-identify",
+                      "value": "decline_to_self_identify"
+                    }
+                  ],
+                  "__autoSerializationID": "ValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": "<ul><li><p><strong>Hispanic or Latino</strong> - A person of Cuban, Mexican, Puerto Rican, South or Central American, or other Spanish culture or origin regardless of race.</p></li></ul><ul><li><p><strong>White</strong> (Not Hispanic or Latino) - A person having origins in any of the original peoples of Europe, the Middle East, or North Africa.</p></li><li><p><strong>Black or African American</strong> (Not Hispanic or Latino) - A person having origins in any of the Black racial groups of Africa.</p></li><li><p><strong>Native Hawaiian or Other Pacific Islander</strong> (Not Hispanic or Latino) - A person having origins in any of the peoples of Hawaii, Guam, Samoa, or other Pacific Islands.</p></li><li><p><strong>Asian</strong> (Not Hispanic or Latino) - A person having origins in any of the original peoples of the Far East, Southeast Asia, or the Indian Subcontinent, including, for example, Cambodia, China, India, Japan, Korea, Malaysia, Pakistan, the Philippine Islands, Thailand, and Vietnam.</p></li><li><p><strong>American Indian or Alaska Native</strong> (Not Hispanic or Latino) - A person having origins in any of the original peoples of North and South America (including Central America), and who maintain tribal affiliation or community attachment.</p></li><li><p><strong>Two or More Races</strong> (Not Hispanic or Latino) - All persons who identify with more than one of the above five races.</p></li></ul>",
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              }
+            ],
+            "isHidden": null,
+            "__typename": "FormSectionRender"
+          },
+          {
+            "title": null,
+            "descriptionHtml": "<p><strong>SELF-IDENTIFICATION OF VETERAN STATUS</strong> \u00a0(Completion is voluntary and will not subject you to adverse treatment)</p><p>If you believe that you belong to any of the following categories of protected veterans, please indicate by making the appropriate selection</p><ul><li><p><strong>Disabled veteran</strong> \u2013 A veteran who served on active duty in the U.S. military and is entitled to disability compensation (or who but for the receipt of military retired pay would be entitled to disability compensation) under laws administered by the Secretary of Veterans Affairs, or was discharged or released from active duty because of a service-connected disability</p></li><li><p><strong>Recently separated veteran</strong> \u2013 A veteran separated during the three-year period beginning on the date of the veteran's discharge or release from active duty in the U.S military, ground, naval, or air service</p></li><li><p><strong>Active duty wartime or campaign badge veteran</strong> \u2013 A veteran who served on active duty in the U.S. military during a war, or in a campaign or expedition for which a campaign badge was authorized under the laws administered by the Department of Defense</p></li><li><p><strong>Armed forces service medal veteran</strong> \u2013 A veteran who, while serving on active duty in the U.S. military, ground, naval, or air service, participated in a United States military operation for which an Armed Forces service medal was awarded pursuant to Executive Order 12985 (61 Fed. Reg. 1209).</p></li></ul>",
+            "fieldEntries": [
+              {
+                "id": "65bf54de-8306-47f8-a0e4-3727024a5721__systemfield_eeoc_veteran_status",
+                "field": {
+                  "id": "6c5975cb-a5d8-476a-9ddf-d92a99475904",
+                  "path": "_systemfield_eeoc_veteran_status",
+                  "humanReadablePath": "Veteran Status",
+                  "title": "Veteran Status",
+                  "isNullable": false,
+                  "isPrivate": false,
+                  "isDeactivated": false,
+                  "isMany": false,
+                  "metadata": {},
+                  "type": "ValueSelect",
+                  "selectableValues": [
+                    {
+                      "label": "I identify as one or more of the classifications of protected veteran listed above",
+                      "value": "protected_veteran"
+                    },
+                    {
+                      "label": "I am not a protected veteran",
+                      "value": "non_protected_veteran"
+                    },
+                    {
+                      "label": "I decline to self-identify for protected veteran status",
+                      "value": "decline_to_self_identify"
+                    }
+                  ],
+                  "__autoSerializationID": "ValueSelectField"
+                },
+                "fieldValue": null,
+                "isRequired": false,
+                "descriptionHtml": null,
+                "isHidden": null,
+                "__typename": "FormFieldEntry"
+              }
+            ],
+            "isHidden": null,
+            "__typename": "FormSectionRender"
+          }
+        ],
+        "sourceFormDefinitionId": "d99ca60a-5cb6-4d31-9648-5f06fe996d46",
+        "__typename": "FormRender"
+      }
+    ],
+    "recaptchaAction": "job_apply_low"
+  }
+}

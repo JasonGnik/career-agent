@@ -1,0 +1,207 @@
+{
+  "meta": {
+    "ats": "lever",
+    "board": "palantir",
+    "job_id": "6ed76ce8-4156-4b60-b120-403538bd66cd",
+    "posting_url": "https://api.lever.co/v0/postings/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd",
+    "apply_url": "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply",
+    "title": "Administrative Business Partner",
+    "form_html_options_capped": true
+  },
+  "posting": {
+    "id": "6ed76ce8-4156-4b60-b120-403538bd66cd",
+    "text": "Administrative Business Partner",
+    "categories": {
+      "commitment": "Full-time",
+      "location": "Singapore, Singapore",
+      "team": "Administrative",
+      "allLocations": [
+        "Singapore, Singapore"
+      ]
+    },
+    "country": "SG",
+    "createdAt": 1786469891368,
+    "hostedUrl": "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd",
+    "applyUrl": "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply",
+    "workplaceType": "hybrid"
+  },
+  "apply_form_fields": [
+    {
+      "name": "resume",
+      "id": "resume-upload-input",
+      "type": "file",
+      "required": true,
+      "label": "Resume/CV ATTACH RESUME/CV",
+      "accept": ""
+    },
+    {
+      "name": "name",
+      "id": "",
+      "type": "text",
+      "required": true,
+      "label": "Full name",
+      "accept": ""
+    },
+    {
+      "name": "email",
+      "id": "",
+      "type": "email",
+      "required": true,
+      "label": "Email",
+      "accept": ""
+    },
+    {
+      "name": "phone",
+      "id": "",
+      "type": "text",
+      "required": false,
+      "label": "Phone",
+      "accept": ""
+    },
+    {
+      "name": "location",
+      "id": "location-input",
+      "type": "text",
+      "required": true,
+      "label": "Current location",
+      "accept": ""
+    },
+    {
+      "name": "org",
+      "id": "",
+      "type": "text",
+      "required": false,
+      "label": "Current company",
+      "accept": ""
+    },
+    {
+      "name": "urls[LinkedIn]",
+      "id": "",
+      "type": "text",
+      "required": false,
+      "label": "LinkedIn URL",
+      "accept": ""
+    },
+    {
+      "name": "urls[GitHub]",
+      "id": "",
+      "type": "text",
+      "required": false,
+      "label": "GitHub URL",
+      "accept": ""
+    },
+    {
+      "name": "urls[Portfolio]",
+      "id": "",
+      "type": "text",
+      "required": false,
+      "label": "Portfolio URL",
+      "accept": ""
+    },
+    {
+      "name": "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field0]",
+      "id": "",
+      "type": "checkbox",
+      "required": false,
+      "label": "",
+      "accept": ""
+    },
+    {
+      "name": "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field1]",
+      "id": "",
+      "type": "text",
+      "required": false,
+      "label": "Other",
+      "accept": ""
+    },
+    {
+      "name": "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field2]",
+      "id": "",
+      "type": "text",
+      "required": false,
+      "label": "Other",
+      "accept": ""
+    },
+    {
+      "name": "cards[1c719ca9-5069-4afe-9e82-39ca420e0edb][field0]",
+      "id": "",
+      "type": "radio",
+      "required": true,
+      "label": "",
+      "accept": ""
+    },
+    {
+      "name": "cards[1c719ca9-5069-4afe-9e82-39ca420e0edb][field1]",
+      "id": "",
+      "type": "radio",
+      "required": true,
+      "label": "",
+      "accept": ""
+    },
+    {
+      "name": "cards[3da58b41-acf5-40a1-945e-c7f047ef8050][field0]",
+      "id": "",
+      "type": "select",
+      "required": true,
+      "label": "No",
+      "accept": ""
+    },
+    {
+      "name": "cards[a6197d84-549e-4a91-8bb0-6af972510013][field0]",
+      "id": "",
+      "type": "select",
+      "required": true,
+      "label": "No",
+      "accept": ""
+    },
+    {
+      "name": "cards[ce72d538-c9ad-41f3-8e9a-618d40c82e3a][field0]",
+      "id": "",
+      "type": "textarea",
+      "required": true,
+      "label": "No",
+      "accept": ""
+    },
+    {
+      "name": "cards[ce72d538-c9ad-41f3-8e9a-618d40c82e3a][field1]",
+      "id": "",
+      "type": "textarea",
+      "required": true,
+      "label": "No",
+      "accept": ""
+    },
+    {
+      "name": "cards[73796cde-fc01-4758-9002-c85155f3503d][field0]",
+      "id": "",
+      "type": "radio",
+      "required": true,
+      "label": "",
+      "accept": ""
+    },
+    {
+      "name": "cards[a5557d1f-0fab-4dbd-9059-b8625900049a][field0]",
+      "id": "",
+      "type": "radio",
+      "required": true,
+      "label": "",
+      "accept": ""
+    },
+    {
+      "name": "cards[a5557d1f-0fab-4dbd-9059-b8625900049a][field1]",
+      "id": "",
+      "type": "radio",
+      "required": true,
+      "label": "",
+      "accept": ""
+    },
+    {
+      "name": "comments",
+      "id": "additional-information",
+      "type": "textarea",
+      "required": false,
+      "label": "Additional information",
+      "accept": ""
+    }
+  ],
+  "apply_form_html_note": "Full Palantir apply HTML is ~1MB (large option lists). Fixture stores structured fields extracted from the live form on 2026-11-20. Use leverdemo/spotify HTML as parse samples; Palantir is a structured-field fixture."
+}

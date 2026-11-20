@@ -78,7 +78,8 @@ def create(store,source,*,max_results=1,cover_letter=True):
     if source=='greenhouse' and not preferences['preferences']['boards']:
         raise ValueError('Configure at least one employer board in Search settings')
     if source=='web':
-        preferences['preferences']['source_domains']=['job-boards.greenhouse.io','jobs.ashbyhq.com']
+        from .ats_schema import GREENHOUSE, LEVER, ASHBY
+        preferences['preferences']['source_domains'] = sorted(GREENHOUSE | LEVER | {ASHBY})
         preferences['preferences']['search_note']=(preferences['preferences'].get('search_note','')+' Prefer a direct employer posting. Use a focused role query. For nationwide US remote jobs, do not require the city name in the keyword query; still check hiring geography.').strip()
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -300,9 +301,11 @@ def run(store,jid):
                         store.put(SCOPE,'job',job['id'],job)
                         save(job_id=job['id'],job_title=job['title'],company=job['company'],stage=item['stage'])
                         wid=item.get('writing_run_id')
-                        if row.get('cover_letter',True):
+                        from .ats_schema import parse_posting
+                        tailor = bool(parse_posting(job['url'], board=job.get('board_token') or job.get('board') or '', saved_id=job['id']))
+                        if row.get('cover_letter',True) or tailor:
                             if not wid:
-                                wid=enqueue_writing(store,SCOPE,job,tailor_resume=False,include_cover_letter=True,source_snapshot=row['materials_snapshot'],parent_run_id=row['discovery_run_id'])
+                                wid=enqueue_writing(store,SCOPE,job,tailor_resume=tailor,include_cover_letter=row.get('cover_letter',True),source_snapshot=row['materials_snapshot'],parent_run_id=row['discovery_run_id'])
                                 item['writing_run_id']=wid;save(run_ids=[*row['run_ids'],wid])
                             writing=getrun(wid)
                             if writing['status']=='queued':
@@ -310,7 +313,8 @@ def run(store,jid):
                                 store.finish(SCOPE,wid,'running',{})
                                 execute_writing(store,{'scope':SCOPE,'id':wid,'payload':writing})
                                 writing=getrun(wid)
-                            if writing['status']!='completed' or not writing.get('writing_report',{}).get('artifacts'):
+                            if writing['status']!='completed' or (not writing.get('writing_report',{}).get('artifacts') and
+                                    not (tailor and not row.get('cover_letter', True) and writing.get('writing_report', {}).get('no_resume_changes'))):
                                 raise ValueError('Writing needs inspection: '+writing.get('summary',''))
                         _capacity(store)
                         item.update(stage='applying',application_started=True);save(stage='applying')

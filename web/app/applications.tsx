@@ -79,10 +79,10 @@ function EmployerForm({ application, busy, onInspect, onFill }: { application: A
   const preview = application.form_preview;
   const [url, setUrl] = useState(preview?.url || '');
   const [confirmed, setConfirmed] = useState(false);
-  const valid = /^https:\/\/(?:(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io\/[^/?#]+\/jobs\/\d+|jobs(?:\.eu)?\.lever\.co\/[^/?#]+\/[^/?#]+\/apply)\/?(?:[?#].*)?$/.test(url.trim());
+  const valid = /^https:\/\/(?:(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io\/[^/?#]+\/jobs\/\d+|jobs(?:\.eu)?\.lever\.co\/[^/?#]+\/[^/?#]+\/apply|jobs\.ashbyhq\.com\/[\w-]+\/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}(?:\/application)?)\/?(?:[?#].*)?$/.test(url.trim());
   const fresh = preview?.preparation_version === application.version;
   const filled = !!preview?.filled_fields?.length;
-  return <section className="employer-form"><h3>Open the employer application</h3><p className="muted">Use a Greenhouse job URL or a direct Lever application URL ending in /apply. The browser reads the form, then fills known contact fields and your original PDF. Employer account and verification steps require your attention.</p>
+  return <section className="employer-form"><h3>Open the employer application</h3><p className="muted">Use a Greenhouse or Ashby job URL, or a Lever URL ending in /apply. The browser reads the form, then fills known contact fields and your original PDF. Employer account and verification steps require your attention.</p>
     <form onSubmit={async e => { e.preventDefault(); setConfirmed(false); await onInspect(application.id, url.trim()); }}><label>Employer application URL<input type="url" required value={url} disabled={busy} placeholder="https://job-boards.greenhouse.io/company/jobs/12345" onChange={e => { setUrl(e.target.value); setConfirmed(false); }} /></label><Button className="button" type="submit" variant="secondary" label="Inspect application form" isDisabled={busy || !valid} /></form>
     {preview && <div className="employer-preview"><span className="eyebrow">OBSERVED EMPLOYER PAGE</span><h4>{preview.title || 'Title unavailable — verify in the browser'}</h4><a href={preview.url} target="_blank" rel="noreferrer" className="source-link">Review employer page <ArrowUpRight size={13} /></a>{!fresh && <p className="alert warning">Your packet changed. Inspect the form again before filling.</p>}
       {filled ? <p className="employer-filled"><CheckCircle2 size={16} />Filled for your review: {preview.filled_fields?.map(s => s.replaceAll('_', ' ')).join(', ')}. Nothing submitted.</p> : <><h4>Supported fields to fill</h4>{preview.fill_plan.length ? <ul>{preview.fill_plan.map((field, i) => <li key={i}>{field.label || field.field.replaceAll('_', ' ')}</li>)}</ul> : <p className="muted">No supported fields have answers ready. Update the packet or complete the form manually.</p>}</>}
@@ -116,7 +116,7 @@ export function ApplicationsWorkspace({ mode = 'dashboard', data, busy, onPrepar
           <a className="source-link" href={review.page_url} target="_blank" rel="noreferrer">Employer application <ArrowUpRight size={14} /></a>
           <h3>Observed form answers</h3>
           <dl>{review.fields.filter(f => f.type !== 'radio' || f.checked).map(f => <div key={f.index}>
-            <dt>{f.label}</dt><dd>{f.type === 'radio' ? f.option_label : f.type === 'checkbox' ? (f.checked ? 'Yes' : 'No') : f.value || 'Left blank'}</dd>
+            <dt>{f.label}</dt><dd>{f.type === 'radio' ? f.option_label : f.type === 'checkbox' ? (f.checked ? 'Yes' : 'No') : f.value || 'Left blank'}{f.needs_review && <small> · {f.review_reason}</small>}</dd>
           </div>)}</dl>
           {!!review.model_assessments?.length && <details><summary>Model-proposed answers and evidence</summary>
             {review.model_assessments.map(a => <div key={a.question}><h4>{a.question}</h4><p>{a.answer}</p>

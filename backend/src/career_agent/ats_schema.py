@@ -1,0 +1,135 @@
+"""Public posting identities, form controls and required-question coverage."""
+from dataclasses import dataclass
+import re
+from typing import Literal
+from urllib.parse import parse_qs, urlsplit
+
+from pydantic import BaseModel, Field, model_validator
+
+GREENHOUSE = {'boards.greenhouse.io', 'job-boards.greenhouse.io',
+              'boards.eu.greenhouse.io', 'job-boards.eu.greenhouse.io'}
+LEVER = {'jobs.lever.co', 'jobs.eu.lever.co'}
+ASHBY = 'jobs.ashbyhq.com'
+BOARD = r'[A-Za-z0-9_-]+'
+UUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+ATS = Literal['greenhouse', 'lever', 'ashby']
+FieldType = Literal['text', 'textarea', 'email', 'phone', 'date', 'number', 'boolean',
+                    'single_select', 'multi_select', 'file', 'hidden', 'location', 'url', 'unsupported']
+
+
+@dataclass(frozen=True)
+class Posting:
+    ats: ATS
+    board: str
+    job_id: str
+    host: str
+
+    @property
+    def apply_url(self) -> str:
+        base = f'https://{self.host}/{self.board}'
+        if self.ats == 'greenhouse':
+            return f'{base}/jobs/{self.job_id}'
+        suffix = 'apply' if self.ats == 'lever' else 'application'
+        return f'{base}/{self.job_id}/{suffix}'
+
+    @property
+    def source_url(self) -> str:
+        if self.ats == 'greenhouse':
+            return f'https://boards-api.greenhouse.io/v1/boards/{self.board}/jobs/{self.job_id}?questions=true'
+        if self.ats == 'lever':
+            api = 'api.eu.lever.co' if self.host == 'jobs.eu.lever.co' else 'api.lever.co'
+            return f'https://{api}/v0/postings/{self.board}/{self.job_id}'
+        return 'https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting'
+
+
+def parse_posting(url: str, *, board: str = '', saved_id: str = '') -> Posting | None:
+    """Company gh_jid links need an independently known tenant. Never fetch the company URL."""
+    if not url:
+        return None
+    try:
+        p = urlsplit(url)
+        if p.scheme != 'https' or not p.hostname or p.username is not None or p.password is not None or p.port not in (None, 443):
+            return None
+    except (ValueError, TypeError):
+        return None
+    host = p.hostname
+    if host in GREENHOUSE:
+        if m := re.fullmatch(rf'/({BOARD})/jobs/([0-9]+)/?', p.path):
+            if (saved_id.startswith('greenhouse:') and saved_id != f'greenhouse:{m[1]}:{m[2]}'
+                    or board and board != m[1]):
+                raise ValueError('Saved Greenhouse identity conflicts with posting URL')
+            # Navigate directly to the current board, including for legacy boards.* links.
+            hosted = 'job-' + host if host.startswith('boards.') else host
+            return Posting('greenhouse', m[1], m[2], hosted)
+    elif host in LEVER:
+        if m := re.fullmatch(rf'/({BOARD})/([A-Za-z0-9-]+)(?:/apply)?/?', p.path):
+            return Posting('lever', m[1], m[2], host)
+    elif host == ASHBY:
+        if m := re.fullmatch(rf'/({BOARD})/({UUID})(?:/application)?/?', p.path):
+            return Posting('ashby', m[1], m[2], host)
+    else:
+        ids = parse_qs(p.query).get('gh_jid', [])
+        if len(ids) == 1 and re.fullmatch(r'[0-9]+', ids[0]):
+            if saved_id.startswith('greenhouse:'):
+                m = re.fullmatch(rf'greenhouse:({BOARD}):([0-9]+)', saved_id)
+                if not m or m[2] != ids[0] or board and board != m[1]:
+                    raise ValueError('Saved Greenhouse identity conflicts with posting URL')
+                board = m[1]
+            if re.fullmatch(BOARD, board):
+                return Posting('greenhouse', board, ids[0], 'job-boards.greenhouse.io')
+    return None
+
+
+class Option(BaseModel):
+    value: str
+    label: str
+
+
+class FormField(BaseModel):
+    id: str
+    name: str
+    label: str
+    type: FieldType
+    required: bool
+    options: list[Option] = Field(default_factory=list)
+    file_upload: bool = False
+    raw_type: str
+    control_id: str = ''
+    data_qa: str = ''
+    section: str = ''
+    description: str = ''
+    survey: bool = False
+    accept: str = ''
+    alternative_group: str = ''
+
+
+class ApplicationForm(BaseModel):
+    ats: ATS
+    board: str
+    job_id: str
+    title: str
+    country: str = ''
+    apply_url: str
+    source_url: str
+    fields: list[FormField]
+
+    @model_validator(mode='after')
+    def distinct_fields(self):
+        if not self.fields or len({f.id for f in self.fields}) != len(self.fields):
+            raise ValueError('Empty form or duplicate field identity')
+        return self
+
+
+def required_groups(fields: list[FormField]) -> list[set[str]]:
+    groups: dict[str, set[str]] = {}
+    for f in fields:
+        if f.required and f.type != 'hidden':
+            groups.setdefault(f.alternative_group or f.id, set()).add(f.id)
+    return list(groups.values())
+
+
+def coverage(fields: list[FormField], answered: set[str]) -> dict:
+    required = required_groups(fields)
+    count = sum(bool(group & answered) for group in required)
+    return {'answered_required': count, 'required_fields': len(required),
+            'field_coverage': count / len(required) if required else 1.0}

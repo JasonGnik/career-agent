@@ -41,6 +41,15 @@ class ApplicationProfile(StrictModel):
     postal_code: str = Field(default='', max_length=30)
     linkedin_url: str = Field(default='', max_length=500)
     country: str = Field(default='', max_length=100)
+    github_url: str = Field(default='', max_length=500)
+    portfolio_url: str = Field(default='', max_length=500)
+    website: str = Field(default='', max_length=500)
+    current_company: str = Field(default='', max_length=200)
+    start_date: str = Field(default='', pattern=r'^$|^\d{4}-\d{2}-\d{2}$')
+    willing_to_relocate: bool | None = None
+    # These facts apply only to the specified work country.
+    work_authorization: dict[str, bool] = Field(default_factory=dict, max_length=50)
+    visa_sponsorship: dict[str, bool] = Field(default_factory=dict, max_length=50)
     answers: dict[str, str] = Field(default_factory=dict, max_length=40)
 
     @field_validator('first_name', 'last_name', 'email', 'phone', 'phone_country', 'phone_country_code', 'location')

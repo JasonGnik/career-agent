@@ -1,0 +1,406 @@
+{
+  "meta": {
+    "ats": "greenhouse",
+    "board": "reddit",
+    "job_id": "8153017",
+    "source_url": "https://boards-api.greenhouse.io/v1/boards/reddit/jobs/8153017?questions=true",
+    "absolute_url": "https://job-boards.greenhouse.io/reddit/jobs/8153017",
+    "title": "Account Executive, Mid-Market (DACH)",
+    "company_name": "Reddit"
+  },
+  "payload": {
+    "absolute_url": "https://job-boards.greenhouse.io/reddit/jobs/8153017",
+    "data_compliance": [
+      {
+        "type": "gdpr",
+        "requires_consent": false,
+        "requires_processing_consent": false,
+        "requires_retention_consent": false,
+        "retention_period": null,
+        "demographic_data_consent_applies": false
+      }
+    ],
+    "internal_job_id": 3528207,
+    "location": {
+      "name": "Amsterdam, Netherlands"
+    },
+    "metadata": [
+      {
+        "id": 944668,
+        "name": "Position ID",
+        "value": "P-106494",
+        "value_type": "short_text"
+      },
+      {
+        "id": 956352,
+        "name": "Recruiting Start Date",
+        "value": "2026-10-01",
+        "value_type": "date"
+      },
+      {
+        "id": 944671,
+        "name": "Target Hire Date",
+        "value": "2026-10-01",
+        "value_type": "date"
+      },
+      {
+        "id": 944672,
+        "name": "Target Hire End Date",
+        "value": "2026-11-04",
+        "value_type": "date"
+      },
+      {
+        "id": 944673,
+        "name": "Job Profile",
+        "value": "Account Executive 3",
+        "value_type": "single_select"
+      },
+      {
+        "id": 956351,
+        "name": "Management Level",
+        "value": "IC3",
+        "value_type": "single_select"
+      },
+      {
+        "id": 944675,
+        "name": "Job Family",
+        "value": "Account Executive",
+        "value_type": "single_select"
+      },
+      {
+        "id": 53341,
+        "name": "Worker Sub-Type",
+        "value": "Fixed Term",
+        "value_type": "single_select"
+      },
+      {
+        "id": 944676,
+        "name": "Time Type",
+        "value": "Full time",
+        "value_type": "single_select"
+      },
+      {
+        "id": 944682,
+        "name": "Pay Rate Type",
+        "value": "Salary",
+        "value_type": "single_select"
+      },
+      {
+        "id": 944681,
+        "name": "Scheduled Weekly Hours",
+        "value": "40.0",
+        "value_type": "number"
+      },
+      {
+        "id": 944667,
+        "name": "Company",
+        "value": "Reddit Netherlands B.V.",
+        "value_type": "single_select"
+      },
+      {
+        "id": 944677,
+        "name": "Cost Center",
+        "value": "Scaled-EMEA DACH / Nordics",
+        "value_type": "single_select"
+      },
+      {
+        "id": 944669,
+        "name": "Worker Type",
+        "value": "Employee",
+        "value_type": "single_select"
+      }
+    ],
+    "id": 8153017,
+    "updated_at": "2026-11-18T19:20:04-05:00",
+    "requisition_id": "R-105817",
+    "title": "Account Executive, Mid-Market (DACH)",
+    "company_name": "Reddit",
+    "first_published": "2026-10-07T05:26:26-04:00",
+    "language": "en",
+    "application_deadline": null,
+    "departments": [
+      {
+        "id": 15691,
+        "name": "Sales",
+        "child_ids": [],
+        "parent_id": null
+      }
+    ],
+    "offices": [
+      {
+        "id": 80517,
+        "name": "Amsterdam",
+        "location": "Amsterdam, North Holland, Netherlands",
+        "child_ids": [],
+        "parent_id": null
+      }
+    ],
+    "ai_disclaimer": null,
+    "include_ai_disclaimer": null,
+    "ai_opt_out_request_url": null,
+    "compliance": null,
+    "demographic_questions": null,
+    "questions": [
+      {
+        "description": null,
+        "label": "First Name",
+        "required": true,
+        "fields": [
+          {
+            "name": "first_name",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Last Name",
+        "required": true,
+        "fields": [
+          {
+            "name": "last_name",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Preferred First Name",
+        "required": false,
+        "fields": [
+          {
+            "name": "preferred_name",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Email",
+        "required": true,
+        "fields": [
+          {
+            "name": "email",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Phone",
+        "required": true,
+        "fields": [
+          {
+            "name": "phone",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Resume/CV",
+        "required": true,
+        "fields": [
+          {
+            "name": "resume",
+            "type": "input_file",
+            "values": []
+          },
+          {
+            "name": "resume_text",
+            "type": "textarea",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Cover Letter",
+        "required": false,
+        "fields": [
+          {
+            "name": "cover_letter",
+            "type": "input_file",
+            "values": []
+          },
+          {
+            "name": "cover_letter_text",
+            "type": "textarea",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "LinkedIn Profile",
+        "required": false,
+        "fields": [
+          {
+            "name": "question_68776711",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "How did you hear about this job?",
+        "required": true,
+        "fields": [
+          {
+            "name": "question_68776712",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": "<p>Note: if you're currently employed at Reddit, please submit your application via our Internal Job Board</p>",
+        "label": "Please provide the name of your current (or most recent) company",
+        "required": true,
+        "fields": [
+          {
+            "name": "question_68776713",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "The person in this role is required to live within 50 miles (80 km) commuting distance of the office where the role is listed. Are you currently based within 50 miles of the job location, or able to relocate there before your start date?",
+        "required": true,
+        "fields": [
+          {
+            "name": "question_68776714",
+            "type": "multi_value_single_select",
+            "values": [
+              {
+                "label": "Yes",
+                "value": 749303090
+              },
+              {
+                "label": "No",
+                "value": 749303091
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "If not, tell us a bit more about your location or relocation plans",
+        "required": false,
+        "fields": [
+          {
+            "name": "question_68776715",
+            "type": "textarea",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Are you currently authorized to work in this country?",
+        "required": true,
+        "fields": [
+          {
+            "name": "question_68776716",
+            "type": "multi_value_single_select",
+            "values": [
+              {
+                "label": "Yes",
+                "value": 1
+              },
+              {
+                "label": "No",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Do you now, or will you in the future, require immigration sponsorship to work at Reddit?",
+        "required": true,
+        "fields": [
+          {
+            "name": "question_68776717",
+            "type": "multi_value_single_select",
+            "values": [
+              {
+                "label": "Yes",
+                "value": 1
+              },
+              {
+                "label": "No",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "description": "<p><!--StartFragment--><a href=\"https://www.redditinc.com/policies/candidate-privacy-policy\" target=\"_blank\" rel=\"noopener\">Reddit's Candidate Privacy Policy</a><!--EndFragment--></p>",
+        "label": "By selecting \"I agree,\" I understand that the information I have provided as part of this job application will be processed in accordance with Reddit's Candidate Privacy Policy. ",
+        "required": true,
+        "fields": [
+          {
+            "name": "question_68776718",
+            "type": "multi_value_single_select",
+            "values": [
+              {
+                "label": "I agree",
+                "value": 749303092
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "location_questions": [
+      {
+        "description": null,
+        "label": "Longitude",
+        "required": true,
+        "fields": [
+          {
+            "name": "longitude",
+            "type": "input_hidden",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Latitude",
+        "required": true,
+        "fields": [
+          {
+            "name": "latitude",
+            "type": "input_hidden",
+            "values": []
+          }
+        ]
+      },
+      {
+        "description": null,
+        "label": "Location",
+        "required": true,
+        "fields": [
+          {
+            "name": "location",
+            "type": "input_text",
+            "values": []
+          }
+        ]
+      }
+    ]
+  }
+}

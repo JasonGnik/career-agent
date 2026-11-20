@@ -1,0 +1,217 @@
+"""Local replicas use public field identities. All HTTP requests end at a fixture route."""
+from contextlib import nullcontext
+import hashlib
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from playwright.sync_api import sync_playwright
+import pytest
+
+from career_agent import applying
+from career_agent.application_approvals import current_draft, approve_application
+from career_agent.applications import save_application_profile
+from career_agent.ats_drafting import draft_form
+from career_agent.ats_filler import fill_fields, prepare_route, readback
+from test_applications import setup, SCOPE
+from test_ats_forms import CASES, PROFILE, ROOT, load_form
+
+RADIO = 'cards[c19667d4-9d0f-4f5a-8872-c66c6910973c][field0]'
+PROSE = RADIO.replace('field0','field1')
+AUTH = 'bed95633-1b6e-4cd0-9eaf-c5a9f75ac35d'
+DATE = '3f4e05d4-dd62-48ef-96ca-d9f293ae18d4'
+CASES_BY_BOARD = {
+    'airbnb': {'first_name':'Robin', 'last_name':'River', 'email':PROFILE['email'], 'resume':['tailored.pdf'],
+               'cover_letter':['letter.pdf'], 'question_70581080':'I enjoy working with hotels.',
+               'question_70612837':['761620134']},
+    'spotify': {'name':'Robin River', 'email':PROFILE['email'], 'resume':['tailored.pdf'],
+                RADIO:['No'], PROSE:'I documented an onboarding workflow.'},
+    'openai': {'_systemfield_name':'Robin River', '_systemfield_email':PROFILE['email'],
+               '_systemfield_resume':['tailored.pdf'], DATE:'2027-01-04', AUTH:['yes']},
+}
+SAVED = {'question_70581080':'I enjoy working with hotels.', 'question_70612837':'Less than 6 years',
+         RADIO:'No', PROSE:'I documented an onboarding workflow.'}
+
+
+def replica(board):
+    expected = CASES_BY_BOARD[board]
+    _, posting, form = load_form(next(f for f in CASES if f.name.startswith(board)))
+    fields = [f for f in form.fields if f.id in expected]
+    assert len(fields) == len(expected)
+    return posting, form.model_copy(update={'fields':fields}), expected
+
+
+def serve(context, form):
+    requests = []
+    def handler(route):
+        request = route.request
+        requests.append((request.method, request.url))
+        if request.url == form.apply_url and request.method == 'GET':
+            html = (ROOT / 'replicas' / (form.ats + '.html')).read_text()
+            route.fulfill(content_type='text/html', body=html + """<script>
+              window.submitClicks=0; window.submitEvents=0;
+              document.querySelector('form').addEventListener('submit',e=>{window.submitEvents++;e.preventDefault()});
+              document.querySelector('form button:last-of-type:is([type=submit],#btn-submit)').onclick=()=>window.submitClicks++;
+            </script>""")
+        else:
+            route.abort()
+    context.route('**/*', handler)
+    return requests
+
+
+@pytest.mark.parametrize('board', CASES_BY_BOARD)
+def test_selector_fill_and_verified_readback(tmp_path, board):
+    _, form, expected = replica(board)
+    files = {k:tmp_path / n for k,n in [('resume','tailored.pdf'),('cover_letter','letter.pdf')]}
+    for role,path in files.items():
+        path.write_bytes(b'%PDF-fixture-' + role.encode())
+    draft = draft_form(form, {**PROFILE,'answers':SAVED}, {k:v.name for k,v in files.items()}, job={'country':'US'})
+    assert draft.field_coverage == 1
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+        requests = serve(page.context, form)
+        page.route('**/*', lambda r: prepare_route(r, form.apply_url))
+        page.goto(form.apply_url)
+        result = fill_fields(page, form, draft, files)
+        assert result['failures'] == {} and result['field_coverage'] == 1 and not result['submitted']
+        fields = readback(page, form)
+        assert {f['id']: f['raw_value'] for f in fields} == expected
+        assert all(f['sha256'] == hashlib.sha256((tmp_path / f['value']).read_bytes()).hexdigest()
+                   for f in fields if f['type'] == 'file')
+        assert page.locator('form').evaluate('f=>f.checkValidity()')
+        assert page.evaluate('window.__careerSubmitOnce === undefined && !submitClicks && !submitEvents')
+        assert requests == [('GET',form.apply_url)]
+        browser.close()
+
+
+@pytest.mark.parametrize('url,body', [
+    ('https://boards-api.greenhouse.io/v1/boards/demo/jobs/8172510',None),
+    ('https://api.lever.co/v0/postings/demo/posting?key=forbidden',None),
+    ('https://jobs.lever.co/demo/posting/apply',None),
+    ('https://jobs.ashbyhq.com/api/non-user-graphql?op=Submit',{'query':'mutation Submit { applicationFormSubmit }'}),
+])
+def test_prepare_guard_aborts_submit_requests(url, body):
+    route = MagicMock()
+    route.request = SimpleNamespace(url=url, method='POST', post_data_json=body, is_navigation_request=lambda:False)
+    prepare_route(route, 'https://jobs.lever.co/demo/job/apply')
+    route.abort.assert_called_once()
+    route.fallback.assert_not_called()
+
+
+def test_workflow_binds_tailored_file_and_live_values_to_approval(tmp_path, monkeypatch):
+    posting, form, _ = replica('airbnb')
+    store = setup(tmp_path)
+    save_application_profile(store, SCOPE, {**PROFILE,'answers':SAVED})
+    store.put(SCOPE,'job','selected',dict(url=posting.apply_url,title=form.title,company='Airbnb'))
+    materials = tmp_path / 'materials'
+    materials.mkdir()
+    items = {}
+    for role, name in [('resume','tailored.pdf'),('cover_letter','letter.pdf')]:
+        path = materials / name
+        path.write_bytes(b'%PDF-offline ' + role.encode())
+        items[role] = dict(path=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    writer = {'agent':'writing','job':{'id':'selected'},'writing_report':{'no_resume_changes':False,
+              'resume_text':'The tailored draft.', 'artifacts':{'source_resume':'document:resume1',
+              'job_id':'selected','documents':items}}}
+    from career_agent.store import now
+    import json
+    with store.db() as db:
+        db.execute('INSERT INTO runs VALUES (?,?,?,?,?)',('writer',SCOPE,'completed',json.dumps(writer),now()))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context()
+        serve(context, form)
+        client = SimpleNamespace(chromium=SimpleNamespace(connect_over_cdp=lambda *a,**kw:browser))
+        monkeypatch.setattr('playwright.sync_api.sync_playwright',lambda: nullcontext(client))
+        monkeypatch.setattr(applying,'_connection',lambda root:dict(mode='headless',endpoint='offline',pid=42))
+        monkeypatch.setattr(applying,'read_form',lambda selected:form if selected == posting else pytest.fail('Wrong job'))
+        result = applying.execute_application(store,SCOPE,'selected',writing_run_id='writer',
+                                               provider_factory=lambda *a,**kw:SimpleNamespace(run_cap=1))
+        assert result['report']['status'] == 'ready_for_review', result['report']
+        app_id = store.get_run(SCOPE,result['run_id'])['snapshot']['application_id']
+        draft = current_draft(store,SCOPE,'selected',app_id)
+        assert draft['resume_text'] == 'The tailored draft.' and draft['resume_name'] == 'tailored.pdf'
+        version = draft['draft_version']
+        with pytest.raises(ValueError,match='human approval'):
+            applying.submit_approved_application(store,SCOPE,'selected',app_id,version)
+        approve_application(store,SCOPE,'selected',app_id,version,'test human')
+        page = context.pages[0]
+        page.locator('#email').fill('changed@example.test')
+        with pytest.raises(ValueError,match='readback'):
+            applying.submit_approved_application(store,SCOPE,'selected',app_id,version)
+        assert not store.get(SCOPE,'submission_attempt',app_id)
+        (materials/'tailored.pdf').write_bytes(b'%PDF-different')
+        assert current_draft(store,SCOPE,'selected',app_id) is None
+        assert page.evaluate('!window.__careerSubmitOnce && !submitClicks && !submitEvents')
+        browser.close()
+
+
+def test_partial_preparation_preserves_unknown_required_and_never_enters_approval_queue(tmp_path, monkeypatch):
+    """Exercise the worker and store even on hosts that cannot launch Chromium."""
+    from career_agent import ats_preparation
+    from career_agent.application_approvals import review_queue
+    from career_agent.ats_schema import coverage
+    posting, form, _ = replica('spotify')
+    store = setup(tmp_path)
+    store.put(SCOPE, 'job', 'selected', dict(url=posting.apply_url.removesuffix('/apply'),
+              title=form.title, company='Spotify'))
+    save_application_profile(store, SCOPE, PROFILE)
+    page = MagicMock()
+    page.goto.side_effect = lambda url, **kw: setattr(page, 'url', url)
+    context = MagicMock()
+    context.pages = []
+    context.new_page.return_value = page
+    browser = SimpleNamespace(contexts=[context])
+    client = SimpleNamespace(chromium=SimpleNamespace(connect_over_cdp=lambda *a,**kw:browser))
+    monkeypatch.setattr('playwright.sync_api.sync_playwright',lambda: nullcontext(client))
+    monkeypatch.setattr(applying, '_connection', lambda root:dict(mode='headless',endpoint='offline',pid=42))
+    monkeypatch.setattr(applying, 'read_form', lambda selected: form if selected == posting else pytest.fail('Wrong posting'))
+    monkeypatch.setattr('career_agent.config.readiness', lambda **kw: {'ready':False})
+    monkeypatch.setattr(ats_preparation, 'inspect_application', lambda page,script:dict(text='Spotify',controls=[]))
+    def filled(page, schema, draft, files, *, file_hashes):
+        assert page.url == schema.apply_url and set(files) == {'resume'}
+        assert draft.answers[RADIO].value is None and draft.answers[PROSE].needs_review
+        verified = {k:a.value for k,a in draft.answers.items() if a.value is not None}
+        return dict(submitted=False, filled_fields=list(verified), verified_values=verified,
+                    missing_required=[[RADIO],[PROSE]], failures={}, selector_handoffs=[], **coverage(schema.fields,set(verified)))
+    monkeypatch.setattr(ats_preparation, 'fill_fields', filled)
+    result = applying.execute_application(store,SCOPE,'selected')
+    report = result['report']
+    assert report['status'] == 'blocked' and report['field_coverage'] == 3/5
+    assert not report['submitted'] and not report['submission_attempted']
+    assert report['blocker_code'] == 'missing_candidate_fact' and len(report['answer_assessments']) == 2
+    assert not review_queue(store,SCOPE)
+    assert not store.all(SCOPE,'application_approval') and not store.all(SCOPE,'submission_attempt')
+    events = {e['kind']:e['payload'] for e in store.events(SCOPE,result['run_id'])}
+    assert events['ats_form_read']['source_url'] == posting.source_url
+    assert events['ats_answers_drafted']['answers'][RADIO]['value'] is None
+
+
+@pytest.mark.parametrize('board', CASES_BY_BOARD)
+def test_review_requires_matching_field_values_and_attachment_contents(board, monkeypatch):
+    from career_agent import ats_preparation
+    from career_agent.application_tools import missing_required
+    _, form, expected = replica(board)
+    keys = CASES_BY_BOARD[board]
+    file_hashes = {f.id:hashlib.sha256(f.id.encode()).hexdigest() for f in form.fields if f.file_upload}
+    contact = [f.id for f in form.fields if f.name in ('name','first_name','last_name','email','_systemfield_name','_systemfield_email')]
+    packet = dict(form=form.model_dump(), verified_values=expected, file_hashes=file_hashes,
+        resume_sha256=next(iter(file_hashes.values())), contact_ids=contact, review_reasons={}, boolean_answers={})
+    fields = [dict(index=i,id=f.id,name=f.name,label=f.label,type=f.type,raw_value=keys[f.id],
+              value=str(keys[f.id]),sha256=file_hashes.get(f.id)) for i,f in enumerate(form.fields)]
+    monkeypatch.setattr(ats_preparation,'readback',lambda page,schema:[dict(item) for item in fields])
+    page = MagicMock(url=form.apply_url)
+    page.evaluate.return_value = False
+    page.inner_text.return_value = board + ' application'
+    page.evaluate.side_effect = lambda expr: board if 'innerText' in expr else False
+    observation = dict(url=page.url,title=board,text=board,controls=[dict(index=0,tag='button',type='submit',
+                       label='Submit application',required=False,disabled=False)], validation_errors=[],pending_uploads=0)
+    observation['missing_required'] = missing_required(observation)
+    job = {'id':'job','url':form.apply_url,'company':board}
+    steps = [{'action':'upload_resume'}, {'action':'contact_step_observed'}]
+    _, _, target = ats_preparation.inspect_ats_review(page,packet,job,PROFILE,steps,observation)
+    assert target['index'] == 0
+    resume = next(f for f in fields if f['id'] in file_hashes)
+    resume['sha256'] = 'file replaced under same filename'
+    with pytest.raises(ValueError,match='Attached file'):
+        ats_preparation.inspect_ats_review(page,packet,job,PROFILE,steps,observation)

@@ -15,7 +15,10 @@ from .search_policy import linkedin_host
 from .application_approvals import save_review, current_draft, approval_for, claim_approved_attempt
 from .discovery import public_url
 from .application_judgment import assess_questions, normalize, confirmed_equivalent, answers_for_job
-from .application_materials import cover_letter_artifact
+from .application_materials import cover_letter_artifact, writing_attachments
+from .ats_schema import parse_posting
+from .ats_forms import read_form
+from .ats_preparation import inspect_ats_review, prepare_ats_page
 from .application_privacy import approved_privacy_answer
 from .application_tools import inspect_application, model_tools, checked_tool_action, tool_name, post_action_result, classify_report, wait_for_upload_acceptance, optional_updates_answers, fill_verified_field, select_verified_option, application_job_context
 from .application_submission import review_submit_target, confirmation, record_confirmed_submission, verification_required, same_job, mark_submission_phase, reconcile_submission_observation
@@ -157,7 +160,7 @@ def guard_employer_navigation(route):
         except ValueError:
             route.abort()
             return
-    route.continue_()
+    route.fallback()
 
 
 def application_entry(label, job_title=None):
@@ -385,10 +388,15 @@ def submit_approved_application(store, scope, job_id, app_id, draft_version):
         if handoff:
             raise ValueError(handoff['reason'])
         assert_no_upload_error(page)
-        cover = cover_letter_artifact(store,scope,job_id,draft['writing_run_id'],app['base_resume']['source_id']) if draft['writing_run_id'] else None
-        required_cover = cover if any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps) else None
-        _, fields, target = inspect_review(page, observation, job, profile, app['base_resume']['original_file'],
-                                           steps, application_url, required_cover)
+        if packet := draft.get('ats_packet'):
+            fields, observed, target = inspect_ats_review(page, packet, job, profile, steps, observation)
+            if observed != packet['observed_fields']:
+                raise ValueError('Employer controls changed since review')
+        else:
+            cover = cover_letter_artifact(store,scope,job_id,draft['writing_run_id'],app['base_resume']['source_id']) if draft['writing_run_id'] else None
+            required_cover = cover if any(s['action'] in ('upload_cover_letter','reuse_cover_letter') for s in steps) else None
+            _, fields, target = inspect_review(page, observation, job, profile, app['base_resume']['original_file'],
+                                               steps, application_url, required_cover)
         if fields != draft['fields'] or not target or page.url != application_url:
             raise ValueError('Employer form changed. Prepare it again before approval.')
         control = element_at(page, target['index'])
@@ -471,30 +479,48 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
     if not job: raise ValueError('Saved job not found')
     store.assert_job_usable(scope,job)
     url=destination(job['url'])
+    posting = parse_posting(url, board=job.get('board_token') or job.get('board') or '', saved_id=job_id)
     if not application_url and urlsplit(url).hostname in ('jobs.ashbyhq.com','job-boards.greenhouse.io','boards.greenhouse.io','jobs.gem.com','workiva.wd503.myworkdayjobs.com','ats.rippling.com','careers.wtwco.com','knexus.applicantpool.com','recruiting.ultipro.com'):
         application_url=url
     if application_url:
         application_url=destination(application_url)
-        if urlsplit(application_url).hostname not in ('jobs.ashbyhq.com','job-boards.greenhouse.io','boards.greenhouse.io','jobs.gem.com','workiva.wd503.myworkdayjobs.com','ats.rippling.com','careers.wtwco.com','knexus.applicantpool.com','recruiting.ultipro.com'): raise ValueError('Unsupported verified employer destination')
+        if not parse_posting(application_url) and urlsplit(application_url).hostname not in ('jobs.ashbyhq.com','job-boards.greenhouse.io','boards.greenhouse.io','jobs.gem.com','workiva.wd503.myworkdayjobs.com','ats.rippling.com','careers.wtwco.com','knexus.applicantpool.com','recruiting.ultipro.com'): raise ValueError('Unsupported verified employer destination')
     binding=store.get(scope,'application_destination',job_id) or {}
     if not application_url and binding.get('job_id') == job_id and binding.get('url'):
         application_url = destination(binding['url'])
-    if application_url and not same_job(application_url,url):
+    if not application_url and not posting and job.get('application_url'):
+        # Discovery retains the source of an observed ATS link on the job itself.
+        observed_url = job['application_url']
+        if parse_posting(observed_url) and any(a.get('url') == observed_url and a.get('source') == 'observed_posting_destination'
+                                               for a in job.get('source_aliases', [])):
+            application_url = destination(observed_url)
+            binding = {'job_id': job_id, 'url': application_url}
+    if application_url and not same_job(application_url,url) and not (posting and parse_posting(application_url) == posting):
         if not (binding.get('job_id')==job_id and same_job(binding.get('url',''),application_url)):
             raise ValueError('External application URL requires an observed job-bound handoff')
-    start_url=application_url or url
-    docs=materials_snapshot.get('documents',[]) if materials_snapshot is not None else store.all(scope,'document');doc=next((d for d in docs if _original(store,d)),None)
+    if application_url and not same_job(application_url, url):
+        posting = parse_posting(application_url)
+    start_url = posting.apply_url if posting else application_url or url
+    docs = materials_snapshot.get('documents', []) if materials_snapshot is not None else store.all(scope, 'document')
+    if posting and writing_run_id:
+        writing = store.get_run(scope, writing_run_id) or {}
+        report = writing.get('writing_report', {})
+        source = (report.get('artifacts') or {}).get('source_resume') or (report.get('resume_base') or {}).get('source_id')
+        docs = [d for d in docs if 'document:' + d['id'] == source]
+    doc = next((d for d in docs if _original(store, d)), None)
     if not doc: raise ValueError('Upload the original resume first')
     if materials_snapshot is not None and store.get(scope,'document',doc['id']) != doc:
         current=store.get(scope,'document',doc['id'])
         if not current or current.get('text')!=doc.get('text') or _original(store,current)!=_original(store,doc): raise ValueError('Frozen original resume changed')
-    cover=cover_letter_artifact(store,scope,job_id,writing_run_id,doc['id']) if writing_run_id else None
+    writer_files = writing_attachments(store, scope, job_id, writing_run_id, doc['id']) if writing_run_id and posting else {}
+    cover = writer_files.get('cover_letter') if posting else (
+        cover_letter_artifact(store,scope,job_id,writing_run_id,doc['id']) if writing_run_id else None)
     app=prepare_application(store,scope,job_id,doc['id'])
     if app['job_id'] != job_id:
         raise ValueError('This posting belongs to another saved application')
     if store.get(scope,'submission_attempt',app['id']): return reconcile_application(store,scope,app['id'])
     app=refresh_application(store,scope,app['id'],app['version'],doc['id'])
-    if app['missing_fields']: raise ValueError('Missing application details: '+', '.join(app['missing_fields']))
+    if app['missing_fields'] and not posting: raise ValueError('Missing application details: '+', '.join(app['missing_fields']))
     profile={**app['profile']}
     source_answers=answers_for_job(store,scope,job_id)
     profile['answers']=source_answers.copy()
@@ -516,16 +542,19 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
     if application_url and same_job(binding.get('url',''),application_url): steps.append({'action':'employer_handoff','job_id':job_id,'url':application_url})
     store.event(scope,rid,'run_started',{'job_id':job_id,'application_id':app['id'],'max_turns':max_turns,'max_seconds':max_seconds,'submission_authorized':False})
     try:
-        provider=provider_factory(store,scope,rid,search_required=False,**({'model_key':'CAREER_APPLICATION_MODEL'} if provider_factory is AnthropicProvider else {}))
-        provider.run_cap=min(provider.run_cap,.25)
+        from .config import readiness
         from .harness_contracts import record_contract
-        record_contract(store,scope,rid,'applying',max_turns=max_turns,model=getattr(provider,'model','test'))
-        judgment_provider=provider
-        if provider_factory is AnthropicProvider:
-            from .config import settings
-            if settings().get('CAREER_JUDGMENT_MODEL'):
-                judgment_provider=provider_factory(store,scope,rid,search_required=False,model_key='CAREER_JUDGMENT_MODEL')
-                judgment_provider.run_cap=provider.run_cap
+        provider = judgment_provider = None
+        if provider_factory is not AnthropicProvider or not posting or readiness(require_search=False)['ready']:
+            model_key = 'CAREER_JUDGMENT_MODEL' if posting else 'CAREER_APPLICATION_MODEL'
+            provider = provider_factory(store, scope, rid, search_required=False,
+                **({'model_key': model_key} if provider_factory is AnthropicProvider else {}))
+            provider.run_cap = min(provider.run_cap, .25)
+            judgment_provider = provider
+            if not posting and provider_factory is AnthropicProvider:
+                judgment_provider = provider_factory(store, scope, rid, search_required=False, model_key='CAREER_JUDGMENT_MODEL')
+                judgment_provider.run_cap = provider.run_cap
+        record_contract(store, scope, rid, 'applying', max_turns=max_turns, model=getattr(provider, 'model', 'deterministic'))
         from playwright.sync_api import sync_playwright
         with _locked(store) as root, sync_playwright() as p:
             connection=_connection(root)
@@ -558,12 +587,20 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
             page.add_init_script("document.addEventListener('submit',e=>{if(!window.__careerSubmitOnce){e.preventDefault();e.stopImmediatePropagation();}},true)")
             context.route('**/*',guard_employer_navigation)
             try:
-                if not reuse: page.goto(start_url,wait_until='domcontentloaded',timeout=25000)
+                if not reuse and not posting: page.goto(start_url,wait_until='domcontentloaded',timeout=25000)
                 page.bring_to_front()  # Safe: this harness requires headless mode; activates only a virtual tab.
                 messages=[];failures=0;last_outcome=None;assessed=set();judgments={};navigation_visits={}
                 letter_field_seen=checkpoint.get('cover_letter_field_seen', False)
                 for turn in range(max_turns):
                     if time.monotonic()-start>max_seconds: break
+                    if posting is None and application_url and same_job(application_url, page.url):
+                        posting = parse_posting(page.url)
+                        if posting and cover:
+                            writer_files = {'cover_letter': cover}
+                    if posting:
+                        report = prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, posting,
+                            page, connection['pid'], steps, writer_files, writing_run_id, judgment_provider, reader=read_form)
+                        break
                     destination(page.url)
                     page.evaluate("() => { document.addEventListener('submit',e=>{if(!window.__careerSubmitOnce){e.preventDefault();e.stopImmediatePropagation();}},true); }")
                     observation=inspect_application(page,OBSERVE)
@@ -854,7 +891,7 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
     if report.get('lesson'):
         store.put(scope,'procedure','proposal:'+rid,{'agent':'applying','text':report['lesson'],'source_id':rid,'status':'proposed','kind':'platform_lesson'})
     store.finish(scope,rid,'completed' if report['status'] in ('ready_for_review','submitted') else 'partial',{'report':report,'summary':report['reason'],
-        'duration_ms':round((time.monotonic()-start)*1000),'evaluation':{'submission':'awaiting_human_approval','resume':'original_uploaded' if report['resume_uploaded_this_run'] else 'verified_prior_upload_reused' if report.get('resume_reused') else 'not_uploaded_this_run','completion':report['status']}})
+        'duration_ms':round((time.monotonic()-start)*1000),'evaluation':{'submission':'awaiting_human_approval','resume':('tailored_uploaded' if writer_files.get('resume') else 'original_uploaded') if report['resume_uploaded_this_run'] else 'verified_prior_upload_reused' if report.get('resume_reused') else 'not_uploaded_this_run','completion':report['status']}})
     store.event(scope,rid,'run_finished',{'report':report})
     return {'run_id':rid,'report':report,'cost':store.run_cost(scope,rid)}
 

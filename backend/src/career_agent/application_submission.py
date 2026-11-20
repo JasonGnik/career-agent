@@ -2,7 +2,11 @@
 import json
 import re
 from urllib.parse import urlsplit, parse_qsl
+from .ats_schema import GREENHOUSE, LEVER, ASHBY
 from .store import now, ident
+
+
+REVIEW_HOSTS = GREENHOUSE | LEVER | {ASHBY, 'jobs.gem.com', 'workiva.wd503.myworkdayjobs.com', 'ats.rippling.com'}
 
 
 def same_job(left,right):
@@ -13,8 +17,8 @@ def same_job(left,right):
     return a.scheme==b.scheme=='https' and a.hostname==b.hostname and a.port==b.port and not a.username and not b.username and a.path.rstrip('/')==b.path.rstrip('/') and a.query==b.query
 
 
-def review_submit_target(observation,job,profile,original,steps,application_url=None,field_values=None):
-    external=bool(application_url and urlsplit(application_url).hostname in ('job-boards.greenhouse.io','boards.greenhouse.io','jobs.ashbyhq.com','jobs.gem.com','workiva.wd503.myworkdayjobs.com','ats.rippling.com') and same_job(observation['url'],application_url))
+def review_submit_target(observation,job,profile,original,steps,application_url=None,field_values=None,*,verified_resume=False):
+    external=bool(application_url and urlsplit(application_url).hostname in REVIEW_HOSTS and same_job(observation['url'],application_url))
     bound=bool(application_url and (same_job(application_url,job['url']) or any(s.get('action')=='employer_handoff' and s.get('job_id')==job['id'] and same_job(s.get('url',''),application_url) for s in steps)))
     if external and not bound: raise ValueError('Employer destination is not bound to the authorized job')
     if not external:
@@ -24,7 +28,7 @@ def review_submit_target(observation,job,profile,original,steps,application_url=
     company=re.sub(r'\s*\([^)]*\)$','',job['company']).strip()
     company=re.sub(r',?\s+(?:PBC|LLC|Inc\.?|Corporation|Corp\.?)$','',company,flags=re.I).strip()
     if not re.search(r'(?<!\w)'+re.escape(company)+r'(?!\w)',text+'\n'+observation.get('title',''),re.I): raise ValueError('Review employer does not match')
-    if not any(s['action'] in ('upload_resume','reuse_resume') for s in steps) or original['storage_key'] not in text:
+    if not any(s['action'] in ('upload_resume','reuse_resume') for s in steps) or (not verified_resume and original['storage_key'] not in text):
         raise ValueError('Original resume upload is not verified on review')
     follows=[c for c in controls if c['type']=='checkbox' and re.match(r'^follow\b',c['label'],re.I)]
     if any(c['checked'] for c in follows): raise ValueError('Follow company must be observed unchecked')
@@ -45,10 +49,10 @@ def review_submit_target(observation,job,profile,original,steps,application_url=
             raise ValueError('Employer form profile mismatch: Name')
         if compact(normalized.get('email',normalized.get('email address',''))) != compact(profile['email']):
             raise ValueError('Employer form profile mismatch: Email')
-    elif ashby:
+    elif ashby or urlsplit(application_url).hostname in LEVER:
         for key,label in (('full_name','Name'),('email','Email')):
             expected = profile.get(key) or ' '.join([profile.get('first_name',''),profile.get('last_name','')])
-            matches=[v for k,v in field_values.items() if compact(k)==compact(label)]
+            matches=[v for k,v in field_values.items() if compact(k) in ({'name','full name','legal name'} if key=='full_name' else {'email','email address'})]
             if len(matches)!=1 or compact(matches[0])!=compact(expected): raise ValueError('Employer form profile mismatch: '+label)
     else:
         contact_fields = [('first_name','First Name'),('last_name','Last Name'),('email','Email')]
@@ -84,7 +88,7 @@ def confirmation(text,company,url=None,application_url=None):
     if url and application_url:
         actual,expected=urlsplit(url),urlsplit(application_url)
         tenant=expected.path.strip('/').split('/')[0]
-        scoped=(actual.scheme==expected.scheme=='https' and actual.hostname==expected.hostname and expected.hostname in ('job-boards.greenhouse.io','boards.greenhouse.io','jobs.ashbyhq.com','jobs.gem.com','workiva.wd503.myworkdayjobs.com','ats.rippling.com') and
+        scoped=(actual.scheme==expected.scheme=='https' and actual.hostname==expected.hostname and expected.hostname in REVIEW_HOSTS and
             (same_job(url,application_url) or actual.path.rstrip('/') in (f'/{tenant}/thank_you',expected.path.rstrip('/')+'/confirmation')))
     return positive and ((scoped or same_job(url or '',application_url) and company.casefold() in text.casefold()) if application_url else company.casefold() in text.casefold())
 
