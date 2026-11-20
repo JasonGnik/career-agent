@@ -98,6 +98,12 @@ def _read_entry(entry, evidence):
                 grounded=not flags, flags=list(dict.fromkeys(flags)))
 
 
+def rejected_rewrite_flags(reasons):
+    """Say what the reviewer is looking at (the base line) and name the unsupported claim."""
+    reasons = reasons or ['The rewrite could not be checked against its evidence.']
+    return ['Kept the original wording. The suggested rewrite was not used: ' + reasons[0], *reasons[1:]]
+
+
 def _apply_proposals(propose, base, specs, evidence, keywords, verify):
     """Accept at most one anchored edit per supported bullet, regardless of model-provided content."""
     if propose is None:
@@ -143,7 +149,7 @@ def _apply_proposals(propose, base, specs, evidence, keywords, verify):
         if text != line['text']:
             checked = verify_qualification(checked, text, [*rows, *role], verify)
         changes[index] = ({**line, **checked, 'text': text} if checked['grounded']
-                          else {**line, 'flags': checked['flags']})
+                          else {**line, 'flags': rejected_rewrite_flags(checked['flags'])})
     return changes, flags
 
 

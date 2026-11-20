@@ -46,11 +46,16 @@ function makePacket(kind: CardKind, index: number) {
       flags: [], grounded: true };
   });
   const resumeFocus = kind === 'resume';
-  const flags = resumeFocus ? ['A proposed edit lacked evidence. The base wording was retained.'] : [];
+  // Copy as the backend's claim-level check writes it: line 0 shows its base wording because
+  // the suggested rewrite escalated 'Designed' to 'Led'; line 2 shows an accepted rewording.
+  const flags = resumeFocus
+    ? ["Kept the original wording. The suggested rewrite was not used: 'Led' changes the cited action 'Designed'."]
+    : [];
   const lines = base_lines.map((base, i) => {
     const rewrite = resumeFocus && i === 2;
-    const text = rewrite ? 'Led on-site rollout of a scheduling tool to 12 clinic teams, working directly with customer staff.' : base.text;
-    const factIds = rewrite ? [...base.fact_ids, ...base_lines[1].fact_ids] : base.fact_ids;
+    // A rewrite rests on its own bullet only; merging two bullets is rejected by the backend.
+    const text = rewrite ? 'Led the rollout of a scheduling tool to 12 clinic teams.' : base.text;
+    const factIds = base.fact_ids;
     return { ...base, text, fact_ids: factIds, flags: i === 0 ? flags : [],
       claims: base.claims.map(claim => ({ ...claim, text, fact_ids: factIds })) };
   });

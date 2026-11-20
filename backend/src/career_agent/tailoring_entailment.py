@@ -168,12 +168,12 @@ def _argument_error(proposed, observed, clause):
     can_weaken = _can_weaken(observed, clause) or _lower_count_bound(wanted, actual, observed.relation)
     for p, o in zip(wanted, actual):
         if not _supported(p, o, can_weaken):
-            return _reason(p.text, f"does not match '{o.text}' in the cited {observed.relation} phrase")
+            return _reason(p.text, f"does not match '{o.text}' in the cited fact")
     if len(wanted) > len(actual):
-        return _reason(wanted[len(actual)].text, f"has no evidence in the cited {observed.relation} phrase")
+        return _reason(wanted[len(actual)].text, "is not in the cited fact")
     if len(wanted) < len(actual):
         phrase = ' '.join(p.text for p in wanted)
-        return _reason(phrase, f"omits '{actual[len(wanted)].text}' from the cited {observed.relation} phrase")
+        return _reason(phrase, f"drops '{actual[len(wanted)].text}' from the cited fact")
     return None
 
 
@@ -257,12 +257,12 @@ def _match_relation(wanted, actual, clause):
     missing = []
     for i in sorted(range(len(actual)), key=lambda n: required[n], reverse=True):
         if not assign(i, set()) and required[i]:
-            missing.append(_reason(_phrase(actual[i]), f"is required to preserve the cited {actual[i].relation} phrase"))
+            missing.append(_reason(_phrase(actual[i]), "is in the cited fact but missing from the rewrite"))
     for j, arg in enumerate(wanted):
         if j not in assigned:
             if actual and (error := _argument_error(arg, actual[0], clause)):
                 return [error]
-            return [_reason(_phrase(arg), f"has no unused matching {arg.relation} phrase in the cited fact")]
+            return [_reason(_phrase(arg), "is not in the cited fact")]
     return missing
 
 
@@ -364,7 +364,7 @@ def clause_errors(proposed: Clause, observed: Clause):
                for a in proposed.arguments for c in a.claims):
             errors.append(_reason(proposed.text, 'adds personnel management to the cited action'))
     if not proposed.arguments:
-        errors.append(_reason(proposed.text, 'has no supported object or result'))
+        errors.append(_reason(proposed.text, 'is missing the object or result the cited fact gives it'))
     if errors:
         return errors
     errors = _argument_errors(proposed, observed)

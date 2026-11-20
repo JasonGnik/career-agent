@@ -246,4 +246,6 @@ def ground_qualification(text, fact_rows, *, role_facts=()):
         flags = [reason]
         claims = [dict(kind='qualification', text=text, fact_ids=[], grounded=False, reason=reason)]
     ids = list(dict.fromkeys(i for c in claims for i in c['fact_ids'])) if not flags else []
-    return dict(grounded=not flags, fact_ids=ids, claims=claims, flags=list(dict.fromkeys(flags)))
+    # A reason about bare punctuation (e.g. "','") names no claim a reviewer can check.
+    named = [f for f in flags if not re.match(r"'\W*' ", f)]
+    return dict(grounded=not flags, fact_ids=ids, claims=claims, flags=list(dict.fromkeys(named or flags)))

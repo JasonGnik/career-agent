@@ -162,3 +162,26 @@ def test_metric_review_claim_preserves_object_and_amount_after_stylistic_lead():
 def test_context_bounds_polysemous_business_noun():
     assert term_supported('Documented inventory exceptions.', 'stock')
     assert not term_supported('Documented stock options.', 'inventory')
+
+
+def test_rejected_rewrite_flag_names_the_claim_and_says_the_base_line_is_shown(tmp_path):
+    from career_agent.profile_facts import import_document
+    from career_agent.store import Store
+    from career_agent.tailoring import tailor_resume
+
+    store = Store(tmp_path)
+    history = (b'Experience\nAnalyst at Example Mill\n2019 - Present\n'
+               b'- Reduced calibration time by 20% using Python.')
+    role = import_document(store, 'flag-copy', history, 'role.txt', 'resume')
+    source = 'Reduced calibration time by 20% using Python.'
+
+    def model(context):
+        index = next(i for i, r in enumerate(context['base_lines']) if r['text'] == source)
+        return {'edits': [{'old_index': index, 'after': 'Reduced calibration time by 20%, using Python at Epic.'}]}
+
+    result = tailor_resume(store, 'flag-copy', {'requirements': ['Python']}, resume_id=role['id'], propose=model)
+    row = next(r for r in result['diff'] if r['before'] == source)
+    assert row['after'] == source
+    assert row['flags'][0].startswith('Kept the original wording. The suggested rewrite was not used: ')
+    assert "'Epic'" in row['flags'][0]
+    assert not any(flag.startswith("','") or "''" in flag for flag in row['flags'])

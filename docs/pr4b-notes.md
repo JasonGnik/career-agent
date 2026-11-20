@@ -152,3 +152,13 @@ The round 2 sandbox run passed **1,169 non-Chromium backend tests**, including a
 These figures cover synthetic English resumes and six postings. The grammar is deliberately narrow. Long-distance references, nested clauses, unfamiliar verbs and mathematical relationships can require retaining the original wording. A cited observation can itself contain an error. The optional verifier's measured behavior here covers its gating, error handling, budget and veto contract. Live judgment quality remains unmeasured.
 
 To inspect a gain, run the report and compare Riley's data-analyst row with the PostgreSQL bullet in the base resume. For a vocabulary extension, pair a truthful substitution with an adversarial case that reverses or misapplies it before rerunning the grid.
+
+## Reviewer-facing flag copy
+
+When a suggested rewrite fails the claim check, the resume line keeps its base wording and its
+first flag reads `Kept the original wording. The suggested rewrite was not used: <reason>`, where
+the reason names the specific unsupported claim (for example `'Led' changes the cited action
+'Designed'.` or `'Epic' is not in the cited fact.`). Matcher-internal terms such as "to phrase"
+were removed from messages, and reasons that quote only punctuation are dropped. The web Playwright
+fixture (`web/tests/fixtures/workspace.ts`) now uses this copy, and its sample rewrite cites only
+its own bullet, because a rewrite merging two bullets is rejected by this check.
