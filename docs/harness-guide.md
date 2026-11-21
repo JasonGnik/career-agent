@@ -374,3 +374,58 @@ Run the offline suite from the repository root with `cd backend && uv run pytest
 [metrics]: ../backend/src/career_agent/live_eval/metrics.py#L31
 [runner-main]: ../backend/src/career_agent/live_eval/runner.py#L413
 [provider-test]: ../backend/tests/test_budget_controls.py#L92
+
+## 7. Measured results, 2026-11-21 (CA-12 v3)
+
+These numbers come from live runs on Jason's private inputs and five saved real postings. The outputs stay in the private `live-test/2026-11-21-v3/` folder. Scores are additive rubric points (rubric v2), shown as points earned out of points possible, summed across the five postings.
+
+**Grader calibration** (16 synthetic hand-labeled documents):
+
+| Grader version | Exact item agreement | Within one level | Binary kappa | Document error |
+| --- | --- | --- | --- | --- |
+| Rubric v1 | 83.3% | 94.8% | 0.76 | 3.56 points |
+| Rubric v2 | 89.6% | 96.2% | 0.77 | 3.07 points |
+| v2 plus the same full fact set for every document and one citation-repair turn | 95.3% | 99.5% | 0.81 | 1.44 points |
+
+**Test-retest noise on real documents.** The same unchanged resume, graded again, moved by as much as 9 points. In one posting the same text placed in two slots scored 35–43 in one slot and 29–32 in the other. Read any single-grade difference under about 10 points as noise. Use the mean of three or more grades.
+
+**Cover letters** (single grade, 328 possible):
+
+| Version | Points |
+| --- | --- |
+| v2 strict letter | 26 |
+| v2 free-rewrite letter | 48 |
+| v3 letter (#16–#21) | 129 |
+| v3 letter, mean of 3 grades (#23 run) | 141.3 |
+
+**Resumes** (358 possible):
+
+| Version | Points |
+| --- | --- |
+| v2 rendered base | 167 |
+| v2 tailored | 183 |
+| v2 free-rewrite | 157 |
+| v3 rendered base, with skills recovered (#21) | 200 |
+| v3 Haiku-tailored (#21) | 192 |
+| #23 + gate, mean of 3 grades: base vs shipped | 193.6 vs 179.9 |
+
+In the last row the shipped text was identical to the base on 4 of 5 postings, so the gap is grader variance, not a change in the resume. The tailored resume does not yet beat its base. The writer makes 0–1 accepted edits per posting. Sonnet as the resume writer proposed no edits at all.
+
+**Cost per application** (resume, letter and all checks; finder not included):
+
+| Configuration | USD per application |
+| --- | --- |
+| v2, Sonnet writers | ~$0.35 (~$0.52 including the finder allocation) |
+| All Haiku (#16) | $0.0341 |
+| All Haiku (#21) | $0.0301 |
+| All Haiku plus resume gate (#22, #23), **default** | $0.0304 |
+| Haiku writers, Sonnet checkers | $0.29–$0.43 (3 postings) |
+| Sonnet resume writer, Haiku for the rest | $0.0819 |
+| Sonnet writers, Haiku checkers | not run (forecast $0.158) |
+
+**Claim checker on Haiku** (#18):
+
+| Dataset | Fabrications rejected | Truthful claims accepted |
+| --- | --- | --- |
+| Bundled | 102/102 | 75/83 |
+| Private held-out | 65/65 | 58/65 |
