@@ -206,10 +206,12 @@ test('inline feedback checks a cover sentence, disables approval, and reverts it
   const next = structuredClone(base);
   next.feedback_base = base.draft_version;
   next.draft_version = version;
-  next.cover_letter.sentences[1].text = after;
+  const revised = next.cover_letter.sentences[1];
+  revised.text = after;
+  revised.claims = [{ ...revised.claims[0], text: after }];
   next.cover_letter.paragraphs[1] = after;
   next.cover_letter.text = next.cover_letter.paragraphs.join('\n\n');
-  const change = { ...target, before, after, claims: [], fact_ids: ['resume-fact-2'], cost_usd: .01, reason: '', verdict: 'accepted' };
+  const change = { ...target, before, after, claims: revised.claims, fact_ids: revised.fact_ids, cost_usd: .01, reason: '', verdict: 'accepted' };
   const feedback = { id: 'edit-1', scope: 'document', target, instruction: 'More technical', base_version: base.draft_version,
     previous_version: base.draft_version, version, timestamp: stamp, verdict: 'accepted', changes: [change], cost_usd: .01 };
   let release!: () => void;
@@ -246,4 +248,14 @@ test('inline feedback checks a cover sentence, disables approval, and reverts it
   await expect(page.locator('.rv-unit-diff ins').first()).toHaveText(before);
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
   expect(approvals).toEqual([]);
+});
+
+test('a cover sentence exposes its verdict and source quote', async ({ page }) => {
+  await mockWorkspace(page, { order: ['clear'] });
+  await page.goto('/review');
+  await page.getByRole('button', { name: 'Cover letter', exact: true }).click();
+  const letter = page.getByRole('region', { name: 'Cover letter' });
+  await letter.getByText(/Sentence checks/).click();
+  await letter.getByText('Sentence 2 · supported').click();
+  await expect(letter.getByRole('link', { name: 'Original resume' })).toBeVisible();
 });

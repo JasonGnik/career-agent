@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from cover_fake import cover_call, cover_response
 from career_agent import applying, ats_preparation, packet_writing
 from career_agent.api import LOCAL_SCOPE as SCOPE, create_app
 from career_agent.application_approvals import approve_application, approval_for, claim_approved_attempt, current_draft
@@ -187,7 +188,7 @@ def prepare_employer(w, monkeypatch):
 def test_selected_packet_and_approval_pin_every_section(workspace, monkeypatch, change):
     w = workspace
     opts = BuildPacketRequest(form=w.form, resume_format='docx')
-    packet = build_packet(w.store, SCOPE, JOB, opts)
+    packet = build_packet(w.store, SCOPE, JOB, opts, cover_call=cover_call)
     selected = w.client.post('/applications/prepare', json={'job_id': JOB, 'packet_version': packet['draft_version']})
     assert selected.status_code == 200, selected.text
     app_id, draft, files = prepare_employer(w, monkeypatch)
@@ -198,10 +199,14 @@ def test_selected_packet_and_approval_pin_every_section(workspace, monkeypatch, 
     approved = draft['draft_version']
     approve_application(w.store, SCOPE, JOB, app_id, approved, 'test reviewer')
     assert approval_for(w.store, SCOPE, draft)
-    replacement = {}
+    replacement = {'cover_call': cover_call}
     if change == 'cover_letter':
-        replacement['propose_cover'] = lambda ctx: {'edits': [
-            {'sentence_index': 0, 'text': ctx['sentences'][0]['alternatives'][1]}]}
+        def changed_letter(step, ctx):
+            raw = cover_call(step, ctx)
+            if step.name == 'write_cover_letter':
+                raw['paragraphs'][-1]['sentences'][0]['text'] = 'Thank you for your consideration.'
+            return raw
+        replacement['cover_call'] = changed_letter
     elif change == 'resume':
         def rewrite(step, ctx):
             if step.name == 'map_requirements':
@@ -276,7 +281,7 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
         monkeypatch.setenv(key, '')
     monkeypatch.setenv('CAREER_OPPORTUNITY_MODEL', 'discovery-test')
     monkeypatch.setenv('CAREER_WRITING_MODEL', '')
-    assert settings()['CAREER_COVER_MODEL'] == 'discovery-test'
+    assert settings()['CAREER_COVER_MODEL'] == 'claude-sonnet-4-6'
     monkeypatch.setenv('CAREER_WRITING_MODEL', 'writing-test')
     monkeypatch.setenv('CAREER_COVER_MODEL', 'letter-test')
     assert settings()['CAREER_TAILOR_MODEL'] == 'claude-sonnet-4-6' and settings()['CAREER_COVER_MODEL'] == 'letter-test'
@@ -295,20 +300,34 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
                 data = {'requirements': []}
             if tool['name'] == 'propose_resume_edits':
                 data['ordering'] = []
+            if tool['name'] not in ('map_requirements', 'propose_resume_edits') and not truncated:
+                import json
+                data = cover_response(tool['name'], json.loads(messages[0]['content']))
             if truncated:
                 return SimpleNamespace(stop_reason='max_tokens', blocks=[])
             return SimpleNamespace(stop_reason='tool_use', blocks=[
                 dict(type='tool_use', name=tool['name'], id='offline', input=data)])
 
     monkeypatch.setattr(packet_writing, 'readiness', lambda **kwargs: {'ready': True})
-    monkeypatch.setattr(packet_writing, 'AnthropicProvider', FakeProvider)
     monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', FakeProvider)
     packet = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form, use_model=True))
-    assert bool(packet['resume']['flags']) == bool(packet['cover_letter']['flags']) == truncated
-    assert {key for _, key in calls} == ({'CAREER_COVER_MODEL', 'claude-haiku-5-5'} if truncated else
+    assert bool(packet['resume']['flags']) == truncated
+    assert bool(packet['cover_letter']['sentences']) != truncated
+    assert {key for _, key in calls} == ({'claude-haiku-5-5'} if truncated else
                                         {'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'claude-haiku-5-5'})
-    assert calls[0][0] == calls[1][0]
+    assert len({rid for rid, key in calls}) == 1
     assert w.store.get_run(SCOPE, calls[0][0])['status'] == 'completed'
-    assert len(w.store.events(SCOPE, calls[0][0])) == (1 if truncated else 3)
+    assert len(w.store.events(SCOPE, calls[0][0])) == (0 if truncated else 8)
     state = w.client.get('/state').json()
     assert not state['runs'][0]['stale'] and not state['writing_runs']
+
+
+def test_required_but_omitted_letter_never_becomes_an_attachment(workspace):
+    w = workspace
+    form = w.form.model_copy(update={'fields': [f.model_copy(update={'required': True}) if f.name == 'cover_letter'
+                                                else f for f in w.form.fields]})
+    packet = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=form, include_cover_letter=False))
+    assert packet['review_focus'] == 'cover_letter' and packet['cover_letter']['flags']
+    assert packet['answers']['cover_letter']['value'] is None
+    assert set(packet['file_hashes']) == {'resume.docx', 'resume.pdf'}
+    assert w.client.get(f"{ROUTE}/{packet['draft_version']}/cover-letter.pdf").status_code == 404

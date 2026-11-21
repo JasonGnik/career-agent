@@ -54,3 +54,22 @@ def test_numeric_false_rejects_reach_semantic_review(filename, case):
 ])
 def test_numeric_support(source, proposal, accepted):
     check(source, proposal, accepted)
+
+
+@pytest.mark.parametrize(('source', 'proposal', 'accepted'), [
+    ('Completed 46 sessions as a teaching assistant.', 'Completed 46 teaching-assistant sessions.', True),
+    ('Supported editors on 26 assignments.', 'Completed 26 editor-led assignments.', True),
+    ('Inspected inlet valves, 84 in total.', 'Inspected 84 inlet-valve assemblies.', True),
+    ('Expected graduation: May 2026.', 'Expected 2026 graduate.', True),
+    ('Graduate program, 2024–2026.', 'Expected 2026 graduate.', True),
+    ('Graduate program, 2024–2026.', 'Expected 2027 graduate.', False),
+    ('Supported 26 editing projects.', 'Contributed to 26 editor-led projects.', True),
+    ('Documented test results for 14 cases.', 'Documented 14 test-case results.', True),
+    ('Interested in the opportunity.', 'The opportunity is one I would welcome.', True),
+    ('Documented test results for 14 cases.', 'Documented 15 test cases.', False),
+    ('Documented test results for 14 cases.', 'Documented over 14 test cases.', False),
+    ('Documented test results for 14 cases.', 'Achieved a 14% gain.', False),
+    ('Completed 14 tests and 8 experiments.', 'Completed 14 experiments.', False),
+])
+def test_quantity_nouns_years_and_pronouns(source, proposal, accepted):
+    check(source, proposal, accepted)

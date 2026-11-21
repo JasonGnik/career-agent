@@ -70,7 +70,7 @@ def material_versions(store, scope, material_id):
                   key=lambda r: r['version'], reverse=True)
 
 
-def save_material(store, scope, kind, name, text, role_family='', material_id=None, expected_version=None):
+def save_material(store, scope, kind, name, text, role_family='', material_id=None, expected_version=None, *, preferred=None):
     args = MaterialInput(kind=kind, name=name, text=text, role_family=role_family,
                          material_id=material_id, expected_version=expected_version)
     stamp, mid, rid = now(), args.material_id or ident(), ident()
@@ -88,7 +88,9 @@ def save_material(store, scope, kind, name, text, role_family='', material_id=No
         if not prior and args.expected_version is not None:
             raise ValueError('New materials have no previous version')
         fields = {'kind': kind, 'name': args.name.strip(), 'text': args.text, 'role_family': args.role_family.strip()}
-        if prior and all(prior[k] == v for k, v in fields.items()):
+        if kind == 'cover_letter_base':
+            fields['preferred'] = (prior or {}).get('preferred', False) if preferred is None else preferred
+        if prior and all(prior.get(k, False) == v for k, v in fields.items()):
             return {'id': mid, **prior, 'created_at': row['created_at']}
         payload = {**fields, 'revision_id': rid, 'version': prior['version'] + 1 if prior else 1,
                    'origin': 'user', 'updated_at': stamp}

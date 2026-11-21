@@ -9,11 +9,13 @@ from career_agent.config import readiness
 from career_agent.live_eval.materials import save
 from career_agent.live_eval.runner import ConfigurationError, configure, in_worktree, locked_output
 from career_agent.packet_feedback import apply_feedback, revert_feedback
+from career_agent.packet_materials import packet_inputs
+from career_agent.packet_writing import packet_run
 from career_agent.packet_revision import FeedbackRequest, RevertRequest, Target
 from career_agent.profile_facts import import_document
 from career_agent.providers import BudgetStop
 from career_agent.review_packets import BuildPacketRequest, build_packet
-from career_agent.store import Store
+from career_agent.store import Store, ident
 
 
 def evaluate(store, out):
@@ -24,16 +26,23 @@ def evaluate(store, out):
         import_document(store, scope, fixture.read_bytes(), fixture.name, 'resume')
     store.put(scope, 'job', job, dict(company='Sample Tools', title='QA Engineer', fit_tier='fit',
                                       url='https://example.test/jobs/qa', description='Test laboratory devices using Python.'))
-    initial = build_packet(store, scope, job, BuildPacketRequest())
-    i = next(i for i, row in enumerate(initial['resume']['lines']) if row['text'].startswith('Used Python'))
-    q = next(i for i, row in enumerate(initial['cover_letter']['sentences']) if row['kind'] == 'qualification')
-    cases = [
-        ('resume', i, 'line', 'Shorter. Keep the tool and the testing activity.', 'accepted'),
-        ('resume', i, 'line', 'Say I have five years of Python experience.', 'unsupported'),
-        ('cover', q, 'document', 'Make the letter more technical using my device testing experience.', 'accepted'),
-    ]
-    rows, current, status = [], initial, 'complete'
+    rows, status = [], 'complete'
     try:
+        with packet_run(store, scope, store.get(scope, 'job', job), packet_inputs(store, scope, job), ident(),
+                        'Write the feedback evaluation baseline letter') as call:
+            initial = build_packet(store, scope, job, BuildPacketRequest(), cover_call=call)
+        current = initial
+        i = next(i for i, row in enumerate(initial['resume']['lines']) if row['text'].startswith('Used Python'))
+        q = next((i for i, row in enumerate(initial['cover_letter']['sentences'])
+                  if any(c['basis'] == 'candidate' for c in row['claims'])), None)
+        cases = [
+            ('resume', i, 'line', 'Shorter. Keep the tool and the testing activity.', 'accepted'),
+            ('resume', i, 'line', 'Say I have five years of Python experience.', 'unsupported'),
+            ('cover', q, 'document', 'Make the letter more technical using my device testing experience.', 'accepted'),
+        ]
+        if q is None:
+            status = 'baseline letter has no checked candidate evidence'
+            cases = cases[:2]
         for doc, index, scope_of_edit, instruction, expected in cases:
             request = FeedbackRequest(target=Target(document=doc, index=index), scope=scope_of_edit,
                                       instruction=instruction, expected_version=current['draft_version'])
@@ -55,7 +64,7 @@ def evaluate(store, out):
                    cost_usd=store.usage(scope))
     save(out / 'results.json', dict(summary=summary, events=rows))
     print(json.dumps(summary, indent=2))
-    return 0 if len(rows) == summary['matched'] == 4 else 1
+    return 0 if status == 'complete' and len(rows) == summary['matched'] == 4 else 1
 
 
 def main(argv=None):

@@ -81,6 +81,15 @@ export function makePacket(kind: CardKind, index: number) {
     status: 'active', confidence: 1, created_at: stamp, updated_at: stamp };
   const paragraphs = [`I am applying for the “${title}” opening at “${company}”.`, lines[2].text,
     'I would welcome a conversation about the team’s plans for clinic software.'];
+  const sentences: ReviewPacket['cover_letter']['sentences'] = paragraphs.map((text, index) => {
+    const basis = index === 0 ? 'employer' : index === 1 ? 'candidate' : 'motivation';
+    const ids = index === 0 ? ['posting'] : index === 1 ? lines[2].fact_ids : [];
+    return { text, paragraph_index: index, verdict: 'supported', kind: basis === 'candidate' ? 'qualification' : basis,
+      flags: [], grounded: true, fact_ids: ids.length ? ids : ['none'],
+      claims: [{ text, basis, kind: 'plain', verdict: 'supported', grounded: true, fact_ids: ids }] };
+  });
+  evidence.posting = { key: 'employer.posting', value: title, source_kind: 'posting', source_ref: url,
+    confidence: 1, quote: [title, company, description].join('\n') };
   const fields = [{ id: 'email', name: 'email', label: 'Email', type: 'email', raw_type: 'input_text',
     options: [], file_upload: false, required: true, control_id: '', data_qa: '', section: '', description: '',
     survey: false, accept: '', alternative_group: '' }];
@@ -96,10 +105,7 @@ export function makePacket(kind: CardKind, index: number) {
         requirements: [{ quote: 'Clinic software rollouts', priority: 'required', state: 'evidenced',
           reason: 'The rollout appears in the base resume.', fact_ids: ['resume-fact-2'], base_indices: [2] }] },
       summary: { unchanged: resumeFocus ? 3 : 4, reworded: resumeFocus ? 1 : 0, added: 0, dropped: 0, reordered: 0 } },
-    cover_letter: { paragraphs, flags: [], text: paragraphs.join('\n\n'), sentences: paragraphs.map((text, index) => ({
-      text, paragraph_index: index, kind: index === 1 ? 'qualification' : 'interest',
-      flags: [], grounded: true, claims: index === 1 ? lines[2].claims : [], fact_ids: index === 1 ? lines[2].fact_ids : [],
-    })) },
+    cover_letter: { paragraphs, flags: [], text: paragraphs.join('\n\n'), sentences },
     evidence, form: { ats: 'greenhouse', board: 'sample', job_id: postingId, title, country: 'United States', locations: ['Chicago'],
       apply_url: url, source_url: 'https://boards-api.example.test/v1/boards/sample/jobs/' + postingId + '?questions=true', fields },
     answers: { email: { value: String(emailFact.value), source: 'profile.email', reason: 'Matched supplied answer.',

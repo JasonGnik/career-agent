@@ -4,6 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from cover_fake import cover_call, cover_response, sentence
+from career_agent.config import settings
+from career_agent.review_packets import BuildPacketRequest, build_packet
 from career_agent.application_approvals import approve_application, approval_for, claim_approved_attempt, current_draft
 from career_agent.packet_materials import read_packet, selected_version
 from career_agent.providers import BudgetStop
@@ -12,21 +15,30 @@ from test_review_packets import JOB, ROUTE, SCOPE, prepare_employer, workspace
 API = f'/review-packets/{JOB}'
 
 
+def feedback_baseline(name, context):
+    result = cover_response(name, context)
+    if name == 'write_cover_letter':
+        fact = next(f for f in context['profile_facts'] if 'Used Python to test' in str(f['value']))
+        result['paragraphs'][1]['sentences'] = [sentence('I used Python to test devices.', fact['id'])]
+    return result
+
+
 @pytest.fixture
 def material(workspace):
     w = workspace
-    packet = w.client.post(ROUTE, json={'form': w.form.model_dump()}).json()
+    packet = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form),
+                          cover_call=lambda step, ctx: feedback_baseline(step.name, ctx))
     index = next(i for i, line in enumerate(packet['resume']['lines']) if line['text'].startswith('Used Python'))
     return w, packet, index
 
 
 @pytest.fixture
 def fake(monkeypatch):
-    script = SimpleNamespace(calls=[], propose=None, review=None, request_reason=None)
+    script = SimpleNamespace(calls=[], propose=None, review=None, request_reason=None, basis=None)
 
     class Provider:
-        def __init__(self, store, scope, run_id, *, model, **kwargs):
-            self.store, self.scope, self.run_id, self.model = store, scope, run_id, model
+        def __init__(self, store, scope, run_id, *, model, model_key, **kwargs):
+            self.store, self.scope, self.run_id, self.model = store, scope, run_id, model or settings()[model_key]
 
         def generate(self, messages, tools, system, *, stage, output_limit):
             name = tools[0]['name']
@@ -42,17 +54,25 @@ def fake(monkeypatch):
                 assert self.model == 'claude-haiku-5-5'
                 raw = dict(verdict='unsupported' if script.request_reason else 'supported',
                            reason=script.request_reason or 'A wording request.')
-            elif name == 'check_interest_sentence':
-                assert self.model == 'claude-haiku-5-5'
-                raw = {'verdict': 'interest_only', 'reason': 'An invitation to speak.'}
+            elif name in ('read_letter_instructions', 'write_cover_letter'):
+                raw = feedback_baseline(name, ctx)
+            elif name == 'recheck_risky_claims':
+                raw = dict(decisions=[dict(index=c['index'], fact_ids=[f['id'] for f in c['facts']],
+                           verdict='supported', analysis='Same measure. CONCLUSION: supported') for c in ctx['claims']])
             else:
                 assert name == 'check_atomic_claims' and self.model == 'claude-haiku-5-5'
                 assert 'owner_feedback' not in ctx
                 supported = script.review is None or script.review(ctx)
                 verdict = 'supported' if supported else 'unsupported'
                 reason = 'The observation records this work.' if supported else 'The evidence does not establish ownership.'
-                raw = dict(claims=[dict(text=ctx['line'], types=['plain'], verdict=verdict,
-                                        analysis=f'{reason} CONCLUSION: {verdict}', fact_ids=[ctx['cited_facts'][0]['id']])])
+                ids = [f['id'] for f in ctx['cited_facts']]
+                claim = dict(text=ctx['line'], types=['plain'], verdict=verdict, fact_ids=ids,
+                             analysis=f'{reason} CONCLUSION: {verdict}')
+                if ctx.get('cover_letter'):
+                    claim['basis'] = 'employer' if ids == ['posting'] else 'candidate' if ids else 'motivation'
+                    if script.basis:
+                        claim['basis'] = script.basis
+                raw = dict(claims=[claim])
             return SimpleNamespace(stop_reason='tool_use', blocks=[dict(type='tool_use', id='test', name=name, input=raw)])
 
     monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', Provider)
@@ -187,7 +207,7 @@ def test_document_with_one_failed_check_is_atomic(material, fake):
     fake.propose = lambda ctx: dict(refusal='', edits=[
         dict(index=0, text='I am interested in the opening.', fact_ids=[]),
         dict(index=q, text='I owned the testing program.', fact_ids=ctx['units'][q]['fact_ids'])])
-    fake.review = lambda ctx: False
+    fake.review = lambda ctx: not ctx['cited_facts']
     result = send(w, q, document='cover', scope='document').json()
     assert result['packet'] == original
     first, second = result['feedback']['changes']
@@ -283,5 +303,100 @@ def test_cover_sentence_can_change_kind_only_with_matching_evidence(material, fa
     edited = result['packet']['cover_letter']['sentences']
     assert result['feedback']['verdict'] == 'accepted'
     assert edited[0]['kind'] == 'qualification' and edited[0]['claims'][0]['grounded']
-    assert edited[q]['kind'] == 'interest' and not edited[q]['claims']
-    assert 'check_interest_sentence' in [name for _, name, _, _ in fake.calls]
+    assert edited[q]['kind'] == 'motivation' and edited[q]['fact_ids'] == ['none']
+    assert edited[q]['claims'][0]['basis'] == 'motivation' and edited[q]['claims'][0]['fact_ids'] == []
+    assert sum(name == 'check_atomic_claims' for _, name, _, _ in fake.calls) == 2
+
+
+def test_sentence_edit_checks_employer_against_posting_and_restores_exports(material, fake):
+    w, original, _ = material
+    index = 0
+    text = 'Your Tool Tester role involves building internal tools.'
+    fake.propose = propose(text)
+    result = send(w, index, 'Mention the role and its work.', document='cover').json()
+    packet, event = result['packet'], result['feedback']
+    assert event['verdict'] == 'accepted'
+    checked = packet['cover_letter']['sentences'][index]
+    assert checked['fact_ids'] == ['posting'] and checked['kind'] == 'employer'
+    assert checked['claims'][0]['basis'] == 'employer' and checked['verdict'] == 'supported'
+    writer, atomic, request_check = [c[3] for c in fake.calls]
+    assert [u['index'] for u in writer['units']] == [index]
+    assert writer['paragraphs'] == original['cover_letter']['paragraphs']
+    assert 'posting' not in {f['id'] for f in writer['profile_facts']}
+    assert atomic['cover_letter'] and 'voice_samples' not in atomic
+    assert atomic['cited_facts'] == request_check['cited_facts']
+    fact, = atomic['cited_facts']
+    assert fact['id'] == 'posting' and 'Build internal tools.' in fact['quote']
+    assert packet['cover_letter']['sentences'][1:] == original['cover_letter']['sentences'][1:]
+    for ext in ('pdf', 'docx'):
+        assert packet['file_hashes']['cover-letter.' + ext] != original['file_hashes']['cover-letter.' + ext]
+        assert packet['file_hashes']['resume.' + ext] == original['file_hashes']['resume.' + ext]
+    restored = w.client.post(API + '/revert', json=dict(version=original['draft_version'],
+                             target=dict(index=index, document='cover'))).json()['packet']
+    assert restored['file_hashes'] == original['file_hashes'] and restored['cover_letter'] == original['cover_letter']
+
+
+@pytest.mark.parametrize('text, ids, basis, reason', [
+    ('I have experience building internal tools.', ['posting'], 'candidate', 'basis'),
+    ('I look forward to bringing my Python experience.', ['none'], 'candidate', 'basis'),
+    ('I appreciate your time. I would welcome a conversation.', ['none'], 'motivation', 'one sentence'),
+    ('I tested 412 devices.', None, 'candidate', 'Quantity'),
+])
+def test_cover_edit_refuses_unchecked_embedded_claims_or_new_units(material, fake, text, ids, basis, reason):
+    w, original, _ = material
+    q = next(i for i, row in enumerate(original['cover_letter']['sentences']) if row['kind'] == 'qualification')
+    fake.propose = lambda ctx: dict(refusal='', edits=[dict(index=q, text=text, fact_ids=ids or ctx['units'][0]['fact_ids'])])
+    fake.basis = basis
+    result = send(w, q, document='cover').json()
+    assert result['packet'] == original
+    change, = result['feedback']['changes']
+    assert change['verdict'] == 'unsupported' and reason in change['reason']
+
+
+def test_cover_feedback_respects_posted_word_limit_and_refreshes_evidence_flags(workspace, fake):
+    w = workspace
+    job = w.store.get(SCOPE, 'job', JOB)
+    w.store.put(SCOPE, 'job', JOB, dict(job, letter_word_limit=50))
+    original = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form), cover_call=cover_call)
+    q = next(i for i, row in enumerate(original['cover_letter']['sentences']) if row['kind'] == 'qualification')
+    assert any('missing evidence' in f for f in original['cover_letter']['flags'])
+    fake.propose = lambda ctx: dict(refusal='', edits=[dict(index=2, text='I could use Python here.',
+                                   fact_ids=original['cover_letter']['sentences'][q]['fact_ids'])])
+    current = send(w, 2, document='cover').json()['packet']
+    cover = current['cover_letter']
+    assert not any('missing evidence' in f for f in cover['flags'])
+    assert any(f"({len(cover['text'].split())} words)" in f for f in cover['flags'])
+    fake.propose = propose('I would like to discuss ' + 'your priorities and ' * 13 + 'this opportunity.')
+    result = send(w, 3, document='cover').json()
+    assert result['packet'] == current and '50-word limit' in result['feedback']['changes'][0]['reason']
+
+
+def test_saved_legacy_interest_sentence_gains_checked_posting_evidence(material, fake):
+    from career_agent.packet_materials import save_packet
+    from career_agent.review_packets import render_packet_files
+
+    w, current, _ = material
+    version = current['draft_version']
+    content = {k: v for k, v in current.items() if k not in ('draft_version', 'content_hash')}
+    cover = content['cover_letter']
+    cover.pop('attempts')
+    cover.pop('instructions')
+    cover.pop('evidence_paragraphs')
+    content['evidence'].pop('posting')
+    first = cover['sentences'][0]
+    cover['sentences'][0] = dict(paragraph_index=0, text=first['text'], kind='interest', grounded=True,
+                                 claims=[], fact_ids=[], flags=[])
+    files, content['file_hashes'] = render_packet_files(content['resume'], cover)
+    legacy = save_packet(w.store, SCOPE, content, files, version)
+
+    fake.propose = lambda ctx: dict(refusal='', edits=[dict(index=0, text='The opening is for a Tool Tester.',
+                                                           fact_ids=['posting'])])
+    result = send(w, 0, document='cover', expected_version=legacy['draft_version']).json()
+    packet = result['packet']
+    assert result['feedback']['verdict'] == 'accepted'
+    assert packet['cover_letter']['sentences'][0]['claims'][0]['basis'] == 'employer'
+    assert 'Build internal tools.' in packet['evidence']['posting']['quote']
+    restored = w.client.post(API + '/revert', json=dict(version=legacy['draft_version'],
+                             target=dict(document='cover', index=0))).json()['packet']
+    assert restored['cover_letter']['sentences'][0] == legacy['cover_letter']['sentences'][0]
+    assert restored['file_hashes'] == legacy['file_hashes']

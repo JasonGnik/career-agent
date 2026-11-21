@@ -1,6 +1,6 @@
 import { ArrowUpRight, Check, ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { ApplicationReview, Job, PacketAnswer, ProfileFact, ResumeChange, ReviewPacket, TailoringClaim } from '../types';
+import type { ApplicationReview, Job, PacketAnswer, ResumeChange, ReviewPacket, TailoringClaim } from '../types';
 import { LineEditor } from './line-editor';
 import type { Section } from './status';
 import { criterionSummary, payLabel } from './summary';
@@ -15,7 +15,11 @@ function externalUrl(value?: string | null) {
   }
 }
 
-function Citation({ fact }: { fact: Pick<ProfileFact, 'source_kind' | 'source_ref' | 'confidence'> }) {
+function Citation({ fact }: { fact: Pick<ReviewPacket['evidence'][string], 'source_kind' | 'source_ref' | 'confidence'> }) {
+  if (fact.source_kind === 'posting') {
+    const url = externalUrl(fact.source_ref);
+    return <cite>{url ? <a href={url}>Employer posting</a> : 'Employer posting'}</cite>;
+  }
   const document = fact.source_kind === 'resume' || fact.source_kind === 'linkedin';
   return <cite>{document
     ? <a href={`/api/documents/${encodeURIComponent(fact.source_ref)}/original`}>Original {fact.source_kind === 'linkedin' ? 'LinkedIn PDF' : 'resume'}</a>
@@ -48,7 +52,7 @@ export function StretchEvidence({ job, packet }: {
 
 function ClaimList({ claims }: { claims: TailoringClaim[] }) {
   return <ul>{claims.map((claim, i) => <li key={i}>
-    {claim.text} · {claim.verdict || claim.kind}
+    {claim.text} · {claim.basis && claim.basis + ' · '}{claim.verdict || claim.kind}
     {claim.reason && <p>{claim.reason}</p>}
     <small>{claim.fact_ids.join(', ')}</small>
   </li>)}</ul>;
@@ -132,23 +136,33 @@ function Resume({ packet }: { packet: ReviewPacket }) {
 
 function CoverLetter({ packet }: { packet: ReviewPacket }) {
   const letter = packet.cover_letter;
-  const ids = citedIds(letter.sentences.flatMap(sentence => sentence.fact_ids), packet);
   const paragraphs = new Map<number, number[]>();
   letter.sentences.forEach((sentence, index) => {
     const group = paragraphs.get(sentence.paragraph_index);
     if (group) group.push(index);
     else paragraphs.set(sentence.paragraph_index, [index]);
   });
+  const withheld = letter.attempts?.filter(a => a.verdict !== 'supported' || a.omitted_reason) ?? [];
   return <div className="rv-panel-stack">
     <h2 className="rv-kicker">Tailored cover letter</h2>
+    {!!letter.instructions?.quotes?.length && <details><summary>Employer letter instructions</summary>
+      {letter.instructions.quotes.map((q, i) => <blockquote key={i}>{q}</blockquote>)}</details>}
+    {!letter.text && <p>{letter.instructions?.state === 'prohibited' ? 'The employer asks applicants to omit the letter.' :
+      letter.instructions?.state === 'disabled' ? 'Model writing was disabled for this packet.' : 'No letter is attached.'}</p>}
     <div className="rv-letter">{paragraphs.size ? [...paragraphs].sort(([a], [b]) => a - b).map(([paragraph, indices]) =>
       <div className="rv-letter-paragraph" key={paragraph}>{indices.map(i =>
         <div key={i}>{letter.sentences[i].text}<LineEditor document="cover" index={i} /></div>)}</div>
-    ) : (letter.paragraphs.length ? letter.paragraphs : [letter.text]).map((text, i) => <p key={i}>{text}</p>)}</div>
+    ) : (letter.paragraphs.length ? letter.paragraphs : letter.text ? [letter.text] : []).map((text, i) => <p key={i}>{text}</p>)}</div>
     {letter.flags.length > 0 && <ul className="rv-notes">{letter.flags.map(flag => <li key={flag}>{flag}</li>)}</ul>}
-    {ids.length > 0 && <details className="rv-evidence"><summary>Source evidence ({ids.length})</summary>
-      <SourceQuotes ids={ids} packet={packet} />
-    </details>}
+    {letter.sentences.length > 0 && <details className="rv-evidence"><summary>Sentence checks ({letter.sentences.length})</summary>
+      {letter.sentences.map((s, i) => <details key={i}><summary>Sentence {i + 1} · {s.verdict ?? (s.grounded ? 'grounded' : 'needs review')}</summary>
+        <p>{s.text}</p><ClaimList claims={s.claims} />
+        <SourceQuotes ids={citedIds(s.fact_ids, packet)} packet={packet} />
+      </details>)}</details>}
+    {withheld.length > 0 && <details className="rv-evidence"><summary>Withheld wording ({withheld.length})</summary>
+      {withheld.map((a, i) => <div key={i}><strong>Paragraph {a.paragraph_index + 1}, sentence {a.sentence_index + 1} · attempt {a.attempt}</strong>
+        <p>{a.text}</p><p>{a.verdict} · {a.omitted_reason ?? a.reason}</p><ClaimList claims={a.claims} />
+        <SourceQuotes ids={citedIds(a.fact_ids, packet)} packet={packet} /></div>)}</details>}
   </div>;
 }
 

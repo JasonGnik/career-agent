@@ -91,12 +91,24 @@ def render_resume(resume, format='pdf'):
     raise ValueError('Choose PDF or DOCX for the resume.')
 
 
-def render_cover_pdf(cover_letter):
+def render_cover(cover_letter, format='pdf'):
     sentences = cover_letter['sentences']
     if not sentences or any(not s['grounded'] for s in sentences):
         raise ValueError('The cover letter needs supported sentences.')
     paragraphs = [' '.join(s['text'] for s in sentences if s['paragraph_index'] == i)
-                  for i in range(3)]
-    if not all(paragraphs) or paragraphs != cover_letter['paragraphs']:
+                  for i in range(len(cover_letter['paragraphs']))]
+    indices = [s['paragraph_index'] for s in sentences]
+    if (indices != sorted(indices) or indices[0] != 0 or indices[-1] != len(paragraphs) - 1
+            or not all(paragraphs) or paragraphs != cover_letter['paragraphs']
+            or cover_letter.get('text', '\n\n'.join(paragraphs)) != '\n\n'.join(paragraphs)):
         raise ValueError('The cover letter paragraphs differ from the grounded sentences.')
-    return _pdf([(text, False) for text in paragraphs], 'Cover letter')
+    parts = [(text, False) for text in paragraphs]
+    if format == 'docx':
+        return _docx(parts)
+    if format == 'pdf':
+        return _pdf(parts, 'Cover letter')
+    raise ValueError('Choose PDF or DOCX for the cover letter.')
+
+
+def render_cover_pdf(cover_letter):
+    return render_cover(cover_letter, 'pdf')

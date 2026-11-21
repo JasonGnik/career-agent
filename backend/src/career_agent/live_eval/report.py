@@ -131,7 +131,7 @@ def report(out, store, state):
     profile = artifact('ingest', {})
     if profile:
         parts.extend(['## Profile import', f"{profile['fact_count']} stored observations. "
-                      f"{len(profile['voice_samples'])} voice samples available only to the cover writer.",
+                      f"{len(profile['voice_samples'])} voice samples available to the cover writer and blind letter judge.",
                       table(['Fact kind', 'Count'], profile['by_kind'].items()),
                       *profile['warnings'], *profile['errors']])
     finder = artifact('finder', {})

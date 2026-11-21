@@ -10,6 +10,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from cover_fake import cover_response
 from career_agent import ats_forms, config, sources, tavily_search
 from career_agent.ats_schema import ApplicationForm, FormField
 from career_agent.live_eval import boards, comparison, finder, materials, runner
@@ -140,9 +141,16 @@ def remote(monkeypatch):
                 line = next(line for line in context['base_lines'] if line['editable'])
                 data = {'ordering': [], 'edits': [{'old_index': line['old_index'], 'fact_ids': line['fact_ids'],
                                                   'after': 'Built 50 new submarines.'}]}
-            elif name == 'propose_letter_edits':
-                assert context['voice_only_examples'][0]['excerpt']
-                data = {'edits': []}
+            elif name in ('read_letter_instructions', 'write_cover_letter', 'check_atomic_claims'):
+                if name == 'write_cover_letter':
+                    assert context['voice_samples']['target'][0]['excerpt']
+                    assert kwargs['model'] == 'claude-sonnet-4-6'
+                data = cover_response(name, context)
+            elif name == 'score_cover_letter':
+                assert kwargs['model'] == 'claude-sonnet-4-6'
+                assert set(context) == {'letter', 'posting', 'facts', 'voice_samples'}
+                data = dict(relevance=4, specificity=3, voice_match=4, truthfulness=5,
+                            recruiter_preference=4, rationale='Specific letter.')
             elif name == 'score_documents':
                 assert kwargs['model'] == 'claude-sonnet-4-6'
                 assert set(context['documents']) == {'A', 'B'} and 'mapping' not in context
@@ -212,7 +220,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert 0 < discovery_cost < before
     assert sum(costs['arms_usd'].values()) == pytest.approx(discovery_cost)
     assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
-    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 7*60
+    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 13*60
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')
     sources = goals['discovery']['sources']
@@ -221,6 +229,8 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert sources['Tavily ATS']['relevance_rate'] == 1 and 'Tavily LinkedIn identify' not in sources
     assert len(goals['discovery']['overlaps']) == 1
     assert goals['writing']['recommendation'] == 'Tie'
+    assert goals['writing']['cover'] == {'mean': 4, 'scored': 1}
+    assert 'Cover letter mean' in (out / 'report.md').read_text()
     assert goals['writing']['arms']['base']['blocked'] == 0
     assert goals['writing']['arms']['agent']['reverted'] == 1
     assert 'submarines' not in (posting / 'base-resume.txt').read_text()
@@ -470,10 +480,13 @@ def test_text_resume_and_mixed_voice_samples(workspace, remote):
     copyfile(FIXTURES / 'resume.pdf', inputs / 'cover-2.pdf')
     voice = 'I enjoy solving fictional problems with an interdisciplinary team.'
     (inputs / 'cover-1.txt').write_text(voice, encoding='utf-8-sig')
+    (inputs / 'cover-3.txt').write_text('A different and informal voice.')
+    (inputs / 'voice.json').write_text(json.dumps({'preferred': ['cover-1.txt', 'cover-2.pdf']}))
     assert runner.run(inputs, out, ['ingest'], 1, 1, False) == 0
     imported = read(out / 'ingest.json')
     assert imported['document'] and any(f['key'] == 'skills.python' for f in imported['facts'])
-    assert [s['file'] for s in imported['voice_samples']] == ['cover-1.txt', 'cover-2.pdf']
+    assert [s['file'] for s in imported['voice_samples']] == ['cover-1.txt', 'cover-2.pdf', 'cover-3.txt']
+    assert [s['preferred'] for s in imported['voice_samples']] == [True, True, False]
     assert imported['voice_samples'][0]['excerpt'] == voice
     assert all(f['source_kind'] == 'resume' and voice not in f['quote'] for f in imported['facts'])
     copyfile(FIXTURES / 'resume.docx', inputs / 'resume.docx')
@@ -726,3 +739,10 @@ def test_fit_precedes_stretch_even_across_employers_and_overlap_breaks_stretch_t
         result['verified'][key] = {'company': company}
         result['judgments'][key] = {'tier': tier, 'score': score, 'stretch_evidence': ids}
     assert [j['identity'] for j in finder.select(result, 5)] == ['4', '1', '3', '2']
+
+
+@pytest.mark.parametrize('cli,total,expected', [(10, 10, 10), (12, 15, 10), (9, 7, 7), (6, 8, 6)])
+def test_total_ceiling_and_lower_operator_caps(workspace, monkeypatch, cli, total, expected):
+    _, out = workspace
+    monkeypatch.setenv('CAREER_TOTAL_CAP_USD', str(total))
+    assert runner.configure(cli, out / 'data') == (expected, 2)

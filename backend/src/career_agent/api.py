@@ -39,6 +39,7 @@ from typing import Literal
 
 
 class MaterialRequest(StrictModel):
+    preferred: bool | None = None
     kind: Literal['resume', 'cover_letter', 'resume_variant', 'cover_letter_base']
     name: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=20, max_length=40000)
@@ -229,7 +230,7 @@ def create_app(data_dir=None):
         return match_criteria(job, profile_criteria())
 
     @app.post("/documents")
-    def document(file: UploadFile, kind: Literal["resume", "cover_letter"] = "resume"):
+    def document(file: UploadFile, kind: Literal["resume", "cover_letter"] = "resume", preferred: bool = False):
         data = file.file.read(5_000_001)
         if kind == 'resume':
             return {**import_upload(file, data, kind), 'message': 'Base resume and profile facts saved.'}
@@ -253,8 +254,8 @@ def create_app(data_dir=None):
         text = text.strip()[:40000]
         if len(text) < 20:
             raise HTTPException(422, "No readable text found. Scanned PDFs need a text export.")
-        material = save_material(store, LOCAL_SCOPE, kind='cover_letter_base', name=name, text=text)
-        return {'id': material['id'], 'message': 'Optional cover letter saved.'}
+        material = save_material(store, LOCAL_SCOPE, kind='cover_letter_base', name=name, text=text, preferred=preferred)
+        return {'id': material['id'], 'preferred': material['preferred'], 'message': 'Optional cover letter saved.'}
 
     @app.get('/documents/{id}/original')
     def original_document(id: str):
@@ -282,7 +283,7 @@ def create_app(data_dir=None):
         try:
             return material_view(save_material(store, LOCAL_SCOPE, kind, body.name, body.text,
                                               role_family=body.role_family, material_id=body.base_id,
-                                              expected_version=body.expected_version))
+                                              expected_version=body.expected_version, preferred=body.preferred))
         except ValueError as exc:
             raise HTTPException(409, str(exc))
 
@@ -382,9 +383,11 @@ def create_app(data_dir=None):
         return packet
 
     @app.get('/jobs/{job_id:path}/review-packet/{version}/{filename}')
-    def download_packet_file(job_id: str, version: str, filename: Literal['resume.pdf', 'resume.docx', 'cover-letter.pdf']):
+    def download_packet_file(job_id: str, version: str, filename: Literal['resume.pdf', 'resume.docx', 'cover-letter.pdf', 'cover-letter.docx']):
         try:
             packet = read_packet(store, LOCAL_SCOPE, job_id, version)
+            if packet is None or filename not in packet['file_hashes']:
+                raise HTTPException(404, 'This packet has no such attachment')
             item = verified_file(store, LOCAL_SCOPE, packet, filename)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
