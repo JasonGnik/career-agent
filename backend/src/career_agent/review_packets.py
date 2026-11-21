@@ -14,12 +14,15 @@ from .ats_forms import read_form
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, parse_posting
 from .cover_letter import build_cover_letter
+from .config import readiness
 from .criteria import criteria_from_facts, match_criteria
 from .models import StrictModel
 from .packet_materials import packet_inputs, read_packet, save_packet
 from .packet_writing import packet_writers
 from .profile_facts import profile_facts
 from .profile_projection import ADEQUATE_CONFIDENCE, project_application
+from .relevance import queue_candidates
+from .store import ident
 from .tailoring import tailor_resume
 from .tailoring_render import render_cover_pdf, render_resume
 
@@ -130,17 +133,27 @@ def build_packet(store, scope, job_id, request, *, propose_resume=None, propose_
     job['description'] = application_job_context(job)['posting_text']
     if not job['description'] or len(job['description']) > 100_000:
         raise ValueError('Job needs a readable posting of at most 100,000 characters')
+    run_id = None
+    if not job.get('fit_tier') and request.use_model and readiness(require_search=False)['ready']:
+        run_id = ident()
+        queue_candidates(store, scope, run_id, [job],
+                         prefs=store.preferences(scope), queue_id='review-packet')
+        inputs = packet_inputs(store, scope, job_id)
+        job = store.get(scope, 'job', job_id)
+        store.assert_job_usable(scope, job)
+        job['description'] = application_job_context(job)['posting_text']
     form = job_form(store, scope, job, request.form, None if request.refresh_form else previous)
     facts = profile_facts(store, scope)
     answers, coverage = packet_answers(store, scope, job, facts, form, 'resume.' + request.resume_format)
     criteria = match_criteria(job, criteria_from_facts(facts)).model_dump()
-    with packet_writers(store, scope, job, inputs, request.use_model) as (resume_writer, letter_writer):
+    with packet_writers(store, scope, job, inputs, request.use_model, run_id=run_id) as (resume_writer, letter_writer):
         resume = tailor_resume(store, scope, job, resume_id=doc['source_id'],
                                propose=propose_resume or resume_writer.propose, verify=resume_writer.verify)
         letter = build_cover_letter(store, scope, job, resume,
                                     propose=propose_cover or letter_writer.propose, verify=letter_writer.verify)
     focus, reason = select_review_focus(resume, letter, answers, criteria, form_available=form is not None)
     cited = {fid for line in [*resume['diff'], *letter['sentences']] for fid in line['fact_ids']}
+    cited.update(job.get('stretch_evidence', []))
     # Bundle only cited evidence so the reviewer can inspect a quote without loading the whole profile.
     evidence = {f['id']: {k: f[k] for k in ('key', 'value', 'source_kind', 'source_ref', 'quote', 'confidence')}
                 for f in facts if f['id'] in cited}

@@ -63,6 +63,8 @@ Schema: ''' + json.dumps(DiscoveredJobs.model_json_schema())
         if last.stop_reason != 'pause_turn':
             break
         messages.append({'role': 'assistant', 'content': last.blocks})
+    from .employer_boards import remember_boards
+    remember_boards(store, scope, observed)
     if last.stop_reason in ('pause_turn', 'max_tokens', 'refusal'):
         raise ValueError('Web discovery did not finish within its continuation/output limits')
     texts = [b['text'] for b in last.blocks if b.get('type') == 'text']

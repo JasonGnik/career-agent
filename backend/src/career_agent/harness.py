@@ -13,6 +13,8 @@ from .learning import evaluate_job, preference_episode_allowed
 from .postings import inspect_posting, validated_checks
 from .search_policy import posting_identity, linkedin_host
 from .job_identity import job_identity_keys, identity_metadata
+from .employer_boards import discovered_leads, remember_boards
+from .discovery_targets import DEFAULT_BOARD_LIMIT
 from .filters import annotate_checks, is_required, match_summary, preferred_locations
 
 AGENTS = Path(__file__).resolve().parents[3] / 'agents/opportunity'
@@ -392,11 +394,18 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                                 raise ValueError('Search ceiling reached; inspect existing leads or finish')
                             searches += 1
                             store.event(scope, run_id, 'search_started', {'query': args['query'], 'location': selected_location, 'effective_query': search_query, 'source': payload['source']})
-                            if source_loader:
+                            board_jobs, board_failures = [], []
+                            remaining = min(10, progress()['remaining_count'])
+                            if searches == 1 and payload['source'] == 'web' and remaining:
+                                board_jobs, board_failures = discovered_leads(store, scope, run_id, prefs,
+                                    [selected_location] if selected_location else locations, remaining)
+                            if board_jobs and len(board_jobs) == remaining:
+                                found, failures = [], []
+                            elif source_loader:
                                 found, failures = source_loader(search_query, search_prefs)
                             elif payload['source'] == 'greenhouse':
                                 from .sources import greenhouse
-                                found, failures = greenhouse(prefs['boards'], args['query'])
+                                found, failures = greenhouse(prefs['boards'][:prefs.get('max_boards_per_run', DEFAULT_BOARD_LIMIT)], args['query'])
                             else:
                                 from .config import settings
                                 if settings().get('CAREER_SEARCH_PROVIDER') == 'anthropic':
@@ -405,9 +414,21 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                                 else:
                                     from .tavily_search import search_leads
                                     found, failures = search_leads(provider, search_query, search_prefs, store, scope, run_id)
+                            remember_boards(store, scope, (url for row in found for url in
+                                            (row.get('url'), row.get('application_url'))))
+                            board_ids = {j['id'] for j in board_jobs}
+                            if board_jobs:
+                                board_keys = set().union(*(job_identity_keys(job) for job in board_jobs))
+                                found = (board_jobs + [j for j in found if not job_identity_keys(j) & board_keys])[:10]
+                            failures = board_failures + failures
                             normalized = []
                             for row in found:
-                                lead = {**row, 'content': row.get('content', row.get('description', '')), 'read_status': 'not_read'}
+                                body = row.get('content', row.get('description', ''))
+                                lead = {**row, 'content': body, 'read_status': 'not_read'}
+                                from_board = lead['id'] in board_ids
+                                if from_board:
+                                    lead.pop('description', None)
+                                    lead['content'] = body[:1000]
                                 leads[lead['id']] = lead
                                 if quarantined(lead):
                                     defer(lead['id'], 'Source is blocked pending employer-identity review.', 'source_review_required')
@@ -420,8 +441,8 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                                     continue
                                 normalized.append(lead)
                                 # Employer-board API already supplies individual posting content.
-                                if payload['source'] == 'greenhouse':
-                                    pages[lead['id']] = inspect_posting(lead, lead['content'])
+                                if payload['source'] == 'greenhouse' or (from_board and body):
+                                    pages[lead['id']] = inspect_posting(lead, body)
                             context['jobs'] = [j for id, j in leads.items() if id not in rejected_jobs and not quarantined(j)]
                             result = {'leads': normalized, 'source_failures': failures}
                             cache[key] = result
@@ -441,6 +462,7 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                             else:
                                 from .tavily_search import read_postings
                                 fetched = read_postings(provider, pending, store, scope, run_id)
+                            remember_boards(store, scope, (p.get('application_url') for p in fetched))
                             pages.update({p['id']: p for p in fetched})
                         for id in ids:
                             if pages[id]['read_status'] == 'budget_skipped':

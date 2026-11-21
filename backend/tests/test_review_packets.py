@@ -31,7 +31,7 @@ def workspace(tmp_path, monkeypatch):
     store = app.state.store
     document = import_document(store, SCOPE, RESUME.read_bytes(), RESUME.name, 'resume')
     posting = parse_posting('https://job-boards.greenhouse.io/paper-lantern/jobs/203')
-    store.put(SCOPE, 'job', JOB, dict(company='Paper Lantern', title='Tool Tester', url=posting.apply_url,
+    store.put(SCOPE, 'job', JOB, dict(company='Paper Lantern', title='Tool Tester', url=posting.apply_url, fit_tier='fit',
                                        description='Build internal tools.', requirements=['Python', 'SQL']))
     fields = [('first_name', 'First Name'), ('last_name', 'Last Name'), ('email', 'Email'),
               ('resume', 'Resume'), ('cover_letter', 'Cover Letter'), ('notice', 'Notice period')]
@@ -84,6 +84,29 @@ def test_open_packet_index_follows_the_local_head_and_application_state(workspac
     assert w.client.get('/review-packets').json() == [{**row, 'attempt_status': 'verification_pending'}]
     w.store.put(SCOPE, 'application', app['id'], {**app, 'status': 'submitted'})
     assert w.client.get('/review-packets').json() == []
+
+
+def test_open_packet_index_honors_tier_and_cited_overlap(workspace):
+    w = workspace
+    for job_id, tier, evidence in [('legacy', None, []), ('weak', 'stretch', ['a']), ('out', 'out', []),
+                                   ('strong', 'stretch', ['a', 'b']), ('fit', 'fit', [])]:
+        w.store.put(SCOPE, 'job', job_id, {'fit_tier': tier, 'stretch_evidence': evidence})
+        w.store.put(SCOPE, 'review_packet_head', job_id, {'draft_version': 'saved'})
+    assert [r['job_id'] for r in w.client.get('/review-packets').json()] == ['fit', 'strong', 'weak']
+
+
+def test_existing_packet_enters_queue_after_model_backed_tiering(workspace, monkeypatch):
+    from career_agent.relevance import Relevance
+    w = workspace
+    job = w.store.get(SCOPE, 'job', JOB)
+    job.pop('fit_tier')
+    w.store.put(SCOPE, 'job', JOB, job)
+    build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form))
+    assert not w.client.get('/review-packets').json() and w.client.get(ROUTE).status_code == 200
+    monkeypatch.setattr('career_agent.review_packets.readiness', lambda **kwargs: {'ready': True})
+    monkeypatch.setattr('career_agent.relevance.rate_queue_job', lambda *args: Relevance(tier='fit', score=1, reason='Realistic.'))
+    updated = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form, use_model=True))
+    assert w.client.get('/review-packets').json()[0]['packet_version'] == updated['draft_version']
 
 
 def test_unsupported_board_shows_unknown_answers(workspace):

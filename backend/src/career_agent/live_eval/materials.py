@@ -11,7 +11,7 @@ from ..models import StrictModel
 from ..packet_writing import packet_writers
 from ..profile_facts import import_document, profile_facts
 from ..profile_import import MAX_FILE_BYTES, _read_document
-from ..profile_projection import usable
+from ..relevance import qualifications
 from ..store import ident
 from ..tailoring import ResumeProposal, tailor_resume
 from ..tailoring_keywords import extract_keywords
@@ -51,12 +51,6 @@ def ingest(store, resume, samples):
         except (ValueError, OSError):
             report['warnings'].append(f'Voice sample could not be read: {sample.name}')
     return report
-
-
-def qualifications(facts):
-    return [{k: f[k] for k in ('id', 'key', 'value', 'quote')} for f in facts
-            if usable(f) and f['key'].startswith(('experience.', 'education.', 'skills.', 'profile.',
-                                                  'certifications.', 'languages.'))]
 
 
 def cell(value):
@@ -120,7 +114,8 @@ def cover_diff(letter, base, raw):
 def write_materials(store, job, folder, profile):
     rid = f'writing-{folder.name}-{ident()}'
     identity = job['identity']
-    with packet_writers(store, SCOPE, job, profile['document']['id'], True, run_id=rid) as (rw, cw):
+    with packet_writers(store, SCOPE, job, profile['document']['id'], True, run_id=rid,
+                        verifier_model='claude-haiku-5-5') as (rw, cw):
         if not rw.propose or not cw.propose:
             raise ValueError('Live packet writers unavailable')
         # PR4 returns grounded fallback text after verifier errors. Preserve the fallback and

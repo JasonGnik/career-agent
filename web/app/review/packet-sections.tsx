@@ -25,12 +25,24 @@ function citedIds(ids: string[], packet: ReviewPacket) {
   return [...new Set(ids)].filter(id => packet.evidence[id]);
 }
 
-function SourceQuotes({ ids, packet, shownText }: { ids: string[]; packet: ReviewPacket; shownText?: string | null }) {
+function SourceQuotes({ ids, packet, shownText }: { ids: string[]; packet: Pick<ReviewPacket, 'evidence'>; shownText?: string | null }) {
   return ids.map(id => {
     const fact = packet.evidence[id];
     return fact.quote === shownText ? <Citation key={id} fact={fact} /> :
       <blockquote key={id}>{fact.quote}<Citation fact={fact} /></blockquote>;
   });
+}
+
+export function StretchEvidence({ job, packet }: {
+  job: Pick<Job, 'stretch_evidence' | 'stretch_gaps'>; packet: Pick<ReviewPacket, 'evidence'>;
+}) {
+  return <details className="rv-evidence"><summary>Overlap and gaps</summary>
+    <h3 className="rv-kicker">Profile evidence</h3>
+    <ul>{job.stretch_evidence?.map(id => <li key={id}><code>{id}</code>
+      {packet.evidence[id] && <SourceQuotes ids={[id]} packet={packet} />}</li>)}</ul>
+    <h3 className="rv-kicker">Gaps identified by the model</h3>
+    <ul>{job.stretch_gaps?.map((gap, i) => <li key={i}>{gap}</li>)}</ul>
+  </details>;
 }
 
 function ChangedLine({ line, packet }: { line: ResumeChange; packet: ReviewPacket }) {

@@ -6,7 +6,7 @@ import type {
 } from '../../app/types';
 
 // Only Playwright loads these fictional records. Every URL points to a reserved test domain.
-export type CardKind = 'clear' | 'resume' | 'job';
+export type CardKind = 'clear' | 'resume' | 'job' | 'stretch';
 type Options = { order?: CardKind[]; unpinned?: boolean; uncertain?: boolean };
 const stamp = '2026-11-20T14:00:00Z';
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -35,6 +35,11 @@ function makePacket(kind: CardKind, index: number) {
     source: 'greenhouse', first_seen_at: '2026-11-09T12:00:00Z', source_posted_at: '2026-11-08T12:00:00Z',
     salary_min: 165000, salary_max: 185000, salary_period: 'annual', salary_currency: 'USD', employment_type: 'Full-time',
     fit: { label: 'strong_match', reasons: ['Customer-site work at your $160k+ target, starting in two weeks.'] },
+    fit_tier: 'fit',
+    ...(kind === 'stretch' && {
+      fit_tier: 'stretch', judgment: { score: 2, reason: 'On-site rollout experience overlaps.' },
+      stretch_evidence: ['resume-fact-1'], stretch_gaps: ['Owning a full implementation independently'],
+    }),
   };
 
   const evidence: ReviewPacket['evidence'] = {};
@@ -98,7 +103,7 @@ function makePacket(kind: CardKind, index: number) {
       needs_review: false, evidence: [emailFact], confidence: 1, label: 'Email', required: true, alternative_group: '' },
       resume: { value: 'resume', source: 'document', reason: 'resume.pdf', needs_review: false, evidence: [], confidence: 1, label: 'Resume', required: true, alternative_group: '' } },
     answer_coverage: { required_fields: 2, answered_required: 2, field_coverage: 1 }, criteria,
-    review_focus: kind === 'clear' ? null : kind,
+    review_focus: kind === 'clear' || kind === 'stretch' ? null : kind,
     review_focus_reason: kind === 'resume' ? flags[0] : kind === 'job' ? criteria.items[4].detail : 'No section needs priority review.',
     resume_format: 'pdf', file_hashes: { 'resume.pdf': hash(version + 'pdf'), 'resume.docx': hash(version + 'docx'),
       'cover-letter.pdf': hash(version + 'letter') },

@@ -47,7 +47,7 @@ def test_board_parsers_and_verification_boundary():
 def test_diverse_selection():
     result = {'judgments': {}, 'verified': {}}
     for k, company, score in [('1', 'Acme', 3), ('2', 'Acme', 3), ('3', 'Else', 2), ('4', 'Another', 1)]:
-        result['judgments'][k] = {'score': score}
+        result['judgments'][k] = {'score': score, 'tier': 'fit' if score >= 2 else 'out'}
         result['verified'][k] = {'company': company}
     assert [j['identity'] for j in finder.select(result, 3)] == ['1', '3', '2']
 
@@ -117,13 +117,15 @@ def remote(monkeypatch):
         name = tools[0]['name'] if tools else 'extract'
         calls.append(name)
         if name == 'extract':
+            assert kwargs['model'] == 'claude-haiku-5-5'
             item = {**JOB, 'url': context['sources'][0]['url']}
             block = {'type': 'text', 'text': json.dumps({'jobs': [item]})}
         else:
             if name == 'rate_posting':
                 assert kwargs['model'] == 'claude-haiku-5-5'
-                data = {'score': 3, 'reason': 'Target role in Chicago.'}
+                data = {'tier': 'fit', 'score': 3, 'reason': 'Target role in Chicago.'}
             elif name == 'propose_resume_edits':
+                assert kwargs['model'] == 'claude-sonnet-4-6'
                 line = next(line for line in context['base_lines'] if line['editable'])
                 data = {'edits': [{'old_index': line['old_index'], 'after': 'Built 50 new submarines.'}]}
             elif name == 'propose_letter_edits':
@@ -191,10 +193,11 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     copyfile(FIXTURES / 'resume.pdf', inputs / 'cover-example.pdf')
     assert runner.run(inputs, out, ['finder'], 1, 1, False) == 0
     found = read(out / 'finder.json')
-    assert found['arms']['tavily'] == dict(found=2, unique=1, duplicates=1, real_open=1, judged=1, relevant=1)
+    assert found['arms']['tavily'] == dict(found=1, unique=1, duplicates=0, real_open=1, judged=1, relevant=1)
     assert found['overlap'] == ['jobs.lever.co:acme:abc']
     assert found['errors'] == [{'ats': 'lever', 'board': 'gone', 'reason': 'HTTP 404'}]
-    assert remote.count('rate_posting') == remote.count('linkedin-index') == 1
+    assert remote.count('rate_posting') == 1 and 'linkedin-index' not in remote
+    assert len(found['queries']) == 1 and 'linkedin.com' not in found['queries'][0]['domains']
     before = read(out / 'costs.json')['committed_usd']
     for stage in ('forms', 'select', 'tailor', 'gap', 'costs'):
         assert runner.run(inputs, out, [stage], 1, 5, True) == 0
@@ -214,10 +217,10 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')
     sources = goals['discovery']['sources']
-    assert len(sources) == 4 and sources['lever/gone']['found'] == 0
+    assert len(sources) == 3 and sources['lever/gone']['found'] == 0
     assert sum(r['usd'] for r in sources.values()) == pytest.approx(before)
-    assert sources['Tavily LinkedIn identify']['relevance_rate'] == 1
-    assert len(goals['discovery']['overlaps']) == 3
+    assert sources['Tavily ATS']['relevance_rate'] == 1 and 'Tavily LinkedIn identify' not in sources
+    assert len(goals['discovery']['overlaps']) == 1
     assert goals['writing']['recommendation'] == 'Tie'
     assert goals['writing']['arms']['llm']['blocked'] == 1
     assert goals['writing']['arms']['llm']['reverted'] == 0
@@ -227,9 +230,9 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert remote.count('verify_rewrite_claims') == 3
     report = (out / 'report.md').read_text()
     assert all(text in report for text in ('Goal 1', 'Goal 2', 'Goal 3', "What I'd change", 'HTTP 404',
-                                           'Tavily LinkedIn identify', 'Which sources scale', 'Human relevance review'))
+                                           'Boards auto-added this run', 'Which sources scale', 'Human relevance review'))
     assert report.index('Goal 1') < report.index('Goal 2') < report.index('Goal 3')
-    assert remote.count('extract') == 2
+    assert remote.count('extract') == 1
 
 
 def test_missing_resume_and_budget_stop(workspace, remote):
@@ -347,7 +350,7 @@ def judge_reply(monkeypatch):
 def test_relevance_explanation_limit(judge_reply, length):
     evaluate, events = judge_reply
     text = 'x' * length
-    decision = evaluate(finder.Relevance, {'score': 2, 'reason': text})
+    decision = evaluate(finder.Relevance, {'tier': 'fit', 'score': 2, 'reason': text})
     assert decision['score'] == 2 and decision['reason'] == (text if length <= 800 else 'x' * 799 + '…')
     expected = {'tool': 'test_tool', 'field': 'reason', 'original_length': length, 'max_length': 800}
     assert events == ([] if length <= 800 else [('judge_reason_truncated', expected)])
@@ -390,7 +393,7 @@ def test_rejudge_from_checkpoint_only(workspace, remote, monkeypatch):
             data = reply(store, scope, rid, provider, tool, context, *args)
             if 'Python' in context['posting']['description']:
                 raise ValueError('Invalid relevance judgment')
-            return {**data, 'score': 0}
+            return {**data, 'tier': 'out', 'score': 0}
         initial.setattr(finder, 'structured_result', legacy_result)
         assert runner.run(inputs, out, runner.STAGES, 1, 1, False) == 0
 
@@ -398,7 +401,7 @@ def test_rejudge_from_checkpoint_only(workspace, remote, monkeypatch):
     [failed] = [e['identity'] for e in before['errors'] if e['reason'] == 'Invalid relevance judgment']
     assert len(before['judgments']) == 1 and failed not in before['judgments']
     assert before['arms']['boards']['judged'] == 1
-    assert before['linkedin'] == {'identified': 1, 'resolved': 0}
+    assert before['linkedin'] == {'identified': 0, 'resolved': 0}
     forms = (out / 'forms.json').read_bytes()
     spent = read(out / 'costs.json')['committed_usd']
     remote.clear()
@@ -419,9 +422,9 @@ def test_rejudge_from_checkpoint_only(workspace, remote, monkeypatch):
         assert state['stages']['rejudge'] == 'complete'
         assert state['cap_usd'] == 1
         after = read(out / 'finder.json')
-        for key in ('observations', 'verified', 'queries', 'boards', 'targets', 'overlap'):
+        for key in ('observations', 'queries', 'boards', 'targets', 'overlap'):
             assert after[key] == before[key]
-        assert after['judgments'] == {**before['judgments'], failed: {'score': 3, 'reason': 'Target role in Chicago.'}}
+        assert after['judgments'] == {**before['judgments'], failed: {'tier': 'fit', 'score': 3, 'reason': 'Target role in Chicago.', 'stretch_evidence': [], 'gaps': []}}
         assert after['errors'] == [e for e in before['errors'] if e.get('identity') != failed]
         assert after['arms']['boards']['judged'] == 2
         sources_report = read(out / 'goals.json')['discovery']['sources']
@@ -483,8 +486,7 @@ def test_level_preferences(workspace):
     inputs, _ = workspace
     defaults = runner.targets_at(inputs)
     assert defaults['candidate_level'] == ''
-    assert defaults['exclude_levels'] == ['senior', 'staff', 'principal', 'lead', 'director',
-                                          'manager of managers', 'internship']
+    assert defaults['exclude_levels'] == []
     path = inputs / 'targets.json'
     path.write_text(json.dumps({'candidate_level': 'early career', 'exclude_levels': []}))
     assert runner.targets_at(inputs)['exclude_levels'] == []
@@ -528,11 +530,11 @@ def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
             data = reply(store, scope, rid, provider, tool, context, system, *rest)
             assert context['facts'] == facts and context['candidate_level'] == level
             assert context['exclude_levels'] == ['staff'] and context['roles'] == TARGETS['roles']
-            assert 'Score 0' in system and 'far more years' in system
+            assert 'years alone never justify out' in system and '8 or more years' in system
             if 'Staff' in context['posting']['title']:
-                return dict(score=0, reason='This opening targets staff engineers.', reason_group='Excluded level')
+                return dict(tier='out', score=0, reason='This opening targets staff engineers.', reason_group='Excluded level')
             if '8 years' in context['posting']['description']:
-                return dict(score=0, reason='Requires 8 years versus 1.5 years.', reason_group='Required experience')
+                return dict(tier='out', score=0, reason='Requires 8 years versus 1.5 years.', reason_group='Required experience')
             return data
         monkeypatch.setattr(finder, 'structured_result', rescore)
         before = read(out / 'costs.json')['committed_usd']
@@ -541,7 +543,7 @@ def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
         assert read(out / 'run.json')['stages']['select'] == 'pending'
         assert found['judgments_v1'] == original['judgments']
         assert found['arms']['boards']['relevant'] == 1
-        for key in ('verified', 'queries', 'boards', 'observations'):
+        for key in ('queries', 'boards', 'observations'):
             assert found[key] == original[key]
         assert remote == ['rate_posting'] * 3
         forecast = read(out / 'run.json')['forecasts'][-1]
@@ -610,3 +612,117 @@ def test_explicit_writing_reruns_and_pending_forms(workspace, remote, monkeypatc
     materials.save(out / 'run.json', state)
     assert runner.run(inputs, out, None, 1, 1, True) == 0
     assert called == ['abc'] and not remote
+
+
+def test_finder_report_learns_then_scans_saved_board(workspace, remote, monkeypatch):
+    inputs, out = workspace
+    targets = {**TARGETS, 'boards': {}, 'max_boards_per_run': 0}
+    (inputs / 'targets.json').write_text(json.dumps(targets))
+    assert runner.run(inputs, out, ['finder'], 1, 1, False) == 0
+    first = read(out / 'finder.json')
+    [added] = first['boards_auto_added']
+    assert added['ats'] == 'lever' and added['source_posting'] == URL and added['first_seen']
+    assert not first['boards'] and first['jobs_via_auto_added_boards'] == 0
+    assert not first['verified'] and 'rate_posting' not in remote
+    (inputs / 'targets.json').write_text(json.dumps({**targets, 'max_boards_per_run': 1}))
+
+    def search(query, domains, **kwargs):
+        assert 'jobs.smartrecruiters.com' in domains and 'linkedin.com' not in domains
+        return {'results': [], 'usage': {'credits': 1}}
+    monkeypatch.setattr(tavily_search, 'search', search)
+    feed = sources.public_feed
+    def listings(url, **kwargs):
+        return [*feed(url, **kwargs), {**lever(), 'hostedUrl': URL + '2'},
+                {**lever(), 'hostedUrl': URL + '3', 'categories': {'location': 'Boston'}}]
+    monkeypatch.setattr(sources, 'public_feed', listings)
+    assert runner.run(inputs, out, ['finder'], 1, 1, True) == 0
+    second = read(out / 'finder.json')
+    assert second['boards_auto_added'] == [] and second['jobs_via_auto_added_boards'] == 2
+    assert second['boards'][0]['origin'] == 'discovered'
+    assert second['arms']['tavily']['found'] == 0 and len(second['verified']) == 2
+    assert 'Unique jobs found via auto-added boards: 2' in (out / 'report.md').read_text()
+
+
+@pytest.mark.parametrize('limit', [True, -1, 2.5, 51])
+def test_invalid_board_bound(workspace, limit):
+    inputs, _ = workspace
+    (inputs / 'targets.json').write_text(json.dumps({'max_boards_per_run': limit}))
+    with pytest.raises(runner.ConfigurationError, match='max_boards_per_run'):
+        runner.targets_at(inputs)
+
+
+def test_rejudge_score_only_baseline_keeps_supported_stretches(workspace, remote, monkeypatch):
+    inputs, out = workspace
+    copyfile(FIXTURES / 'resume.txt', inputs / 'resume.txt')
+    feed = sources.public_feed
+    def listings(url, **kwargs):
+        return [*feed(url, **kwargs),
+                {**lever(), 'hostedUrl': URL + '2', 'text': 'Senior Solutions Engineer', 'descriptionPlain': '5–6 years required. SQL.'},
+                {**lever(), 'hostedUrl': URL + '3', 'text': 'Principal Solutions Engineer'}]
+    monkeypatch.setattr(sources, 'public_feed', listings)
+    assert runner.run(inputs, out, ['finder'], 3, 1, False) == 0
+    old = read(out / 'finder.json')
+    # The old rubric judged all three results by score alone.
+    for job in old['verified'].values():
+        for field in ('fit_tier', 'stretch_evidence', 'stretch_gaps', 'judgment'):
+            del job[field]
+    for j in old['judgments'].values():
+        for field in ('tier', 'stretch_evidence', 'gaps'):
+            del j[field]
+    materials.save(out / 'finder.json', old)
+    assert not finder.select(old, 3)
+    fact = next(f for f in materials.qualifications(read(out / 'ingest.json')['facts']) if f['key'] == 'skills.sql')
+    def assess(store, scope, rid, provider, tool, context, system, *args):
+        assert tool['name'] == 'rate_posting'
+        assert context['exclude_levels'] == [] and 'never justify out' in system
+        if 'Senior' in context['posting']['title']:
+            return dict(tier='stretch', score=1, reason='SQL overlaps; greater tenure requested.',
+                        stretch_evidence=[fact['id'], fact['id']], gaps=['5–6 years requested'])
+        if 'Principal' in context['posting']['title']:
+            return dict(tier='out', score=3, reason='Principal-level opening.')
+        return dict(tier='fit', score=1, reason='Realistic duties for this candidate.')
+    monkeypatch.setattr(finder, 'structured_result', assess)
+    assert runner.run(inputs, out, [], 3, 1, True, rejudge_all=True) == 0
+    assert runner.run(inputs, out, ['forms', 'select'], 3, 1, True) == 0
+    after = read(out / 'finder.json')
+    assert after['judgments_v1'] == old['judgments']
+    assert after['observations'] == old['observations']
+    fit, stretch = read(out / 'select.json')
+    assert [fit['fit_tier'], stretch['fit_tier']] == ['fit', 'stretch']
+    assert stretch['stretch_evidence'] == [fact['id']] and stretch['stretch_gaps'] == ['5–6 years requested']
+    assert read(out / 'posting-002/posting.json') == stretch
+    assert after['verified'][stretch['identity']]['fit_tier'] == 'stretch'
+    assert set(read(out / 'forms.json')['jobs']) == {fit['identity'], stretch['identity']}
+    metrics = read(out / 'goals.json')['discovery']['sources']
+    assert metrics['lever/acme']['tier_counts'] == dict(fit=1, stretch=1, out=1, score_only=0, unjudged=0)
+    assert metrics['lever/acme']['previous_tier_counts']['score_only'] == 3
+    assert metrics['Tavily ATS']['tier_counts']['fit'] == 1
+    report = (out / 'report.md').read_text()
+    assert '| lever/acme | Baseline | 0 | 0 | 0 | 3 | 0 |' in report
+    assert '| lever/acme | Current | 1 | 1 | 1 | 0 | 0 |' in report
+
+
+@pytest.mark.parametrize('ids,gaps', [
+    ([], ['Level']), (['known'], []), (['known'], ['   ']), (['invented'], ['Level']),
+])
+def test_stretch_requires_real_overlap_and_gaps(monkeypatch, ids, gaps):
+    job = {**JOB, 'title': 'Mid-level Solutions Engineer'}
+    result = dict(verified={'x': job}, judgments={}, observations={'boards': [], 'tavily': []},
+                  targets=TARGETS, errors=[])
+    def assess(*args):
+        return finder.Relevance(tier='stretch', score=2, reason='Adjacent role.', stretch_evidence=ids, gaps=gaps)
+    monkeypatch.setattr(finder, 'judge', assess)
+    finder.judge_missing(SimpleNamespace(event=lambda *args: None), result, [{'id':'known'}])
+    assert not result['judgments'] and not finder.select(result, 1)
+    assert result['errors'] == [{'identity': 'x', 'reason': 'Invalid relevance judgment'}]
+
+
+def test_fit_precedes_stretch_even_across_employers_and_overlap_breaks_stretch_ties():
+    rows = [('1', 'fit', 1, [], 'A'), ('2', 'stretch', 3, ['f1'], 'B'),
+            ('3', 'stretch', 1, ['f2', 'f3'], 'A'), ('4', 'fit', 2, [], 'A'),
+            ('5', 'out', 3, [], 'C')]
+    result = {'verified': {}, 'judgments': {}}
+    for key, tier, score, ids, company in rows:
+        result['verified'][key] = {'company': company}
+        result['judgments'][key] = {'tier': tier, 'score': score, 'stretch_evidence': ids}
+    assert [j['identity'] for j in finder.select(result, 5)] == ['4', '1', '3', '2']

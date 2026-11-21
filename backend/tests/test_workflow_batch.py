@@ -5,6 +5,9 @@ from career_agent.journeys import SCOPE, create, run, resume, save_answers
 
 
 def setup(tmp_path, monkeypatch, count=10, blocked=None, interrupt=None):
+    from career_agent.relevance import Relevance
+    monkeypatch.setattr('career_agent.relevance.rate_queue_job',
+                        lambda *a: Relevance(tier='fit', score=3, reason='Matches the synthetic search.'))
     store=Store(tmp_path);store.start_experiment_budget(1)
     store.put(SCOPE,'document','resume',{'name':'resume.txt','text':'Original resume'})
     calls=[]

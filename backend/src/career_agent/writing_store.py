@@ -190,6 +190,7 @@ def writing_snapshot(store, scope, job, *, resume_variant_id=None, cover_letter_
                 company_sources.append(sid)
     # Exclude incidental assessment dates from work identity, retain the actual job content.
     selected_job = {k: job.get(k) for k in ('id', 'title', 'company', 'url', 'company_url', 'location', 'source_observed_at')}
+    selected_job.update({k: job[k] for k in ('fit_tier', 'stretch_evidence', 'stretch_gaps') if k in job})
     selected_job.update(description=posting_text, discovery_summary=job.get('description'),
                         review_notes=job.get('review_notes', []),
                         description_basis='inspected_posting' if job.get('posting_text') else 'saved_job_description')

@@ -106,7 +106,7 @@ def test_packet_shares_the_proposal_provider_and_stops_after_verifier_error(conf
     store = Store(tmp_path)
     base = Path(__file__).parent / 'fixtures/tailoring/morgan.txt'
     import_document(store, 'candidate', base.read_bytes(), base.name, 'resume')
-    store.put('candidate', 'job', 'analyst', dict(title='Analyst', company='Example', description='Use SQL.',
+    store.put('candidate', 'job', 'analyst', dict(title='Analyst', company='Example', description='Use SQL.', fit_tier='fit',
                                                   url='https://example.test/jobs/analyst', requirements=['SQL']))
     packet = build_packet(store, 'candidate', 'analyst', BuildPacketRequest(use_model=True))
     original = next(line for line in packet['resume']['diff'] if line['before'] == FACT['value'])

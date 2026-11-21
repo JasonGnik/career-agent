@@ -12,6 +12,10 @@ export type Job = {
   salary_period?: string | null;
   salary_currency?: string | null;
   fit?: JobFit;
+  fit_tier?: 'fit' | 'stretch' | 'out';
+  judgment?: { score: number; reason: string };
+  stretch_evidence?: string[];
+  stretch_gaps?: string[];
   match_label?: string;
   preference_tradeoffs?: string[];
   review_status?: string;

@@ -1,13 +1,15 @@
 from typing import Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 
+from .discovery_targets import DEFAULT_BOARD_LIMIT, EARLY_CAREER_ROLES, MAX_BOARD_LIMIT
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
 class Preferences(StrictModel):
-    target_roles: str = Field(default="AI implementation", min_length=1, max_length=300)
+    target_roles: str = Field(default=', '.join(EARLY_CAREER_ROLES), min_length=1, max_length=300)
     location: str = Field(default="Chicago", max_length=200)
     locations: list[str] | None = Field(default=None, max_length=10)
     industry_options: list[str] | None = Field(default=None, max_length=15)
@@ -17,6 +19,8 @@ class Preferences(StrictModel):
     weekly_target: int = Field(default=100, ge=1, le=500)
     search_days: int = Field(default=5, ge=1, le=7)
     timezone: Literal["America/Chicago"] = "America/Chicago"
+    candidate_level: str = Field(default='', max_length=1000)
+    exclude_levels: list[str] = Field(default_factory=list, max_length=20)
     keywords: str = Field(default="", max_length=1000)
     excluded_keywords: str = Field(default="", max_length=1000)
     experience_levels: list[Literal["internship", "entry", "associate", "mid_senior", "director", "executive"]] = Field(default_factory=list, max_length=6)
@@ -32,6 +36,7 @@ class Preferences(StrictModel):
     unknown_policy: Literal["include_flagged", "exclude"] = "include_flagged"
     source_domains: list[str] = Field(default_factory=list, max_length=10)
     boards: list[str] = Field(default_factory=list, max_length=3)
+    max_boards_per_run: int = Field(default=DEFAULT_BOARD_LIMIT, ge=0, le=MAX_BOARD_LIMIT, strict=True)
     salary_target: int | None = Field(default=None, ge=0, le=10000000)
     discovery_target: Literal[5, 10, 20] = 5
     # None preserves legacy saved filters and immutable historical snapshots.

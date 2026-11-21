@@ -1,9 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { CriteriaMatch } from '../../app/types';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { CriteriaMatch, ReviewPacket } from '../../app/types';
+import { StretchEvidence } from '../../app/review/packet-sections';
 import { criterionSummary, fitSummary, payLabel } from '../../app/review/summary';
 
 type Criterion = CriteriaMatch['items'][number];
+
+test('saved relevance tier takes precedence over historical packet and assessment scores', () => {
+  const fit = { score: 88, label: 'strong_match', reasons: [] };
+  assert.equal(fitSummary({ fit_score: 90 }, fit, 'stretch'), 'Stretch');
+  assert.equal(fitSummary({ fit_score: 0 }, fit, 'fit'), 'Fit');
+});
+
+test('stretch details render the cited fact, source link and gap, including an ID missing from an older packet', () => {
+  const evidence: ReviewPacket['evidence'] = { fact1: { key: 'skills.sql', value: 'SQL', quote: 'Built SQL reports.', source_kind: 'resume',
+    source_ref: 'example', confidence: 1 } };
+  const html = renderToStaticMarkup(createElement(StretchEvidence, {
+    job: { stretch_evidence: ['fact1', 'older-id'], stretch_gaps: ['Customer ownership'] }, packet: { evidence },
+  }));
+  for (const text of ['fact1', 'Built SQL reports.', '/api/documents/example/original', 'older-id', 'Customer ownership'])
+    assert.ok(html.includes(text));
+});
 
 test('an explicit fit score takes priority, including zero; an unscored assessment uses its label', () => {
   const fit = { label: 'strong_match', reasons: [], score: 86 };

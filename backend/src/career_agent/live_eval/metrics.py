@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from itertools import combinations
 
+from ..relevance import TIERS
 from .comparison import METRICS
 from .finder import observation_source
 from .materials import table
@@ -19,9 +20,18 @@ def number(value, places=3):
     return '—' if value is None else f'{value:.{places}f}'
 
 
+def tier_counts(judgments, identities):
+    counts = dict.fromkeys((*TIERS, 'score_only', 'unjudged'), 0)
+    for key in identities:
+        judgment = judgments.get(key)
+        tier = judgment.get('tier', 'score_only') if judgment else 'unjudged'
+        counts[tier] += 1
+    return counts
+
+
 def source_metrics(finder, costs):
     groups = defaultdict(list)
-    scans = Counter(f"{b['ats']}/{b['board']}" for b in finder['boards'])
+    scans = Counter(b.get('source', f"{b['ats']}/{b['board']}") for b in finder['boards'])
     scans.update('Tavily LinkedIn identify' if q['domains'] == ['linkedin.com'] else 'Tavily ATS'
                  for q in finder['queries'])
     for arm, hits in finder['observations'].items():
@@ -33,24 +43,27 @@ def source_metrics(finder, costs):
     rows = {}
     for source, calls in scans.items():
         keys = identities[source]
-        judged = keys & finder['judgments'].keys()
-        relevant = sum(finder['judgments'][k]['score'] >= 2 for k in judged)
+        counts = tier_counts(finder['judgments'], keys & finder['verified'].keys())
+        relevant = counts['fit'] + counts['stretch']
+        judged = relevant + counts['out']
         # Historical traces without source annotations cannot reconstruct a per-source bill.
         usd = None if costs['unallocated_finder_usd'] else costs['source_usd'].get(source, 0.)
         rows[source] = dict(calls=calls, found=len(groups[source]), unique=len(keys),
-                            open=len(keys & finder['verified'].keys()), judged=len(judged), relevant=relevant,
-                            relevance_rate=ratio(relevant, len(judged)), relevant_share_of_unique=ratio(relevant, len(keys)), usd=usd,
+                            open=len(keys & finder['verified'].keys()), judged=judged, relevant=relevant, tier_counts=counts,
+                            relevance_rate=ratio(relevant, judged), relevant_share_of_unique=ratio(relevant, len(keys)), usd=usd,
                             usd_per_relevant=ratio(usd, relevant) if usd is not None else None,
                             relevant_per_usd=ratio(relevant, usd), relevant_per_lookup=relevant/calls)
+        if 'judgments_v1' in finder:
+            rows[source]['previous_tier_counts'] = tier_counts(finder['judgments_v1'], keys & finder['verified'].keys())
     return {'sources': rows, 'overlaps': overlaps}
 
 
 def discovery_sections(metrics):
     sources = metrics['sources']
     ranked = sorted(sources.items(), key=lambda kv: -kv[1]['relevant_per_lookup'])
-    return [table(['Source', 'Queries / boards', 'Found', 'Unique', 'Open', 'Judged', 'Relevant',
+    return [table(['Source', 'Queries / boards', 'Found', 'Unique', 'Open', 'Judged', 'Fit', 'Stretch', 'Out', 'Score only', 'Relevant',
                    'Relevant / judged', 'Relevant / unique', 'USD', 'USD / relevant'], (
-        [s, r['calls'], r['found'], r['unique'], r['open'], r['judged'], r['relevant'],
+        [s, r['calls'], r['found'], r['unique'], r['open'], r['judged'], *[r['tier_counts'][t] for t in (*TIERS, 'score_only')], r['relevant'],
          pct(r['relevance_rate']), pct(r['relevant_share_of_unique']), number(r['usd'], 5), number(r['usd_per_relevant'], 5)]
         for s, r in sources.items())), '### Which sources scale (top five by relevant jobs per lookup)',
         table(['Source', 'Relevant per query or board', 'Relevant per USD'],

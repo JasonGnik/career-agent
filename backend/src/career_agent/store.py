@@ -34,6 +34,10 @@ class Store:
               scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
               payload TEXT NOT NULL, created_at TEXT NOT NULL,
               PRIMARY KEY(scope,kind,id));
+            CREATE TABLE IF NOT EXISTS discovered_boards (
+              scope TEXT NOT NULL, ats TEXT NOT NULL, board TEXT COLLATE NOCASE NOT NULL, eu INTEGER NOT NULL,
+              first_seen TEXT NOT NULL, source_posting TEXT NOT NULL,
+              PRIMARY KEY(scope,ats,board,eu));
             CREATE TABLE IF NOT EXISTS profile_facts (
               id TEXT PRIMARY KEY, scope TEXT NOT NULL, category TEXT NOT NULL, key TEXT NOT NULL,
               value TEXT NOT NULL, source_kind TEXT NOT NULL, source_ref TEXT NOT NULL,

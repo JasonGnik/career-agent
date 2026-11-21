@@ -15,7 +15,9 @@ from ..tracing import redact
 from .comparison import HAIKU, SONNET, compare, writer_model
 from .forms import dry_run
 from .projection import PAID, preflight
-from .boards import DEFAULT_TARGETS, SLUG
+from ..discovery_targets import MAX_BOARD_LIMIT
+from ..employer_boards import SLUG
+from .boards import DEFAULT_TARGETS
 from .finder import SCOPE, benchmark, judge_missing, select, summarize
 from .materials import coverage, ingest, qualifications, save, write_materials
 from .report import read, report
@@ -59,8 +61,8 @@ def configure(cap, data):
     os.environ.update(CAREER_CONFIG_ENV_ONLY='1', CAREER_DATA_DIR=str(data), CAREER_SEARCH_PROVIDER='tavily',
                       CAREER_JUDGMENT_MODEL='claude-haiku-5-5', CAREER_TOTAL_CAP_USD=str(limit),
                       CAREER_RUN_CAP_USD=str(run_limit))
-    os.environ.setdefault('CAREER_OPPORTUNITY_MODEL', 'claude-sonnet-4-6')
-    os.environ.setdefault('CAREER_WRITING_MODEL', 'claude-haiku-5-5')
+    os.environ.setdefault('CAREER_OPPORTUNITY_MODEL', HAIKU)
+    os.environ.setdefault('CAREER_WRITING_MODEL', SONNET)
     models = {os.environ[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
                                       'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL') if os.environ.get(k)}
     for key, floor in [('CAREER_INPUT_USD_PER_MTOK', '0.10'), ('CAREER_OUTPUT_USD_PER_MTOK', '0.50')]:
@@ -89,6 +91,9 @@ def targets_at(inputs):
         if not isinstance(values, list) or not values or not all(isinstance(x, str) and x.strip()
                                                                   and len(x) <= 140 for x in values):
             raise ConfigurationError(f'targets.json needs a nonempty list of {field} (1–140 characters each)')
+    limit = targets['max_boards_per_run']
+    if type(limit) is not int or not 0 <= limit <= MAX_BOARD_LIMIT:
+        raise ConfigurationError(f'max_boards_per_run must be an integer from 0 to {MAX_BOARD_LIMIT}')
     boards = targets['boards']
     if not isinstance(boards, dict) or set(boards) - DEFAULT_TARGETS['boards'].keys() or not all(
         isinstance(items, list) and all(isinstance(b, str) and SLUG.fullmatch(b) for b in items)
@@ -214,18 +219,36 @@ def execute(inputs, out, state, requested, max_postings):
         if stage in runnable and stages[stage] == 'pending' and need not in requested and stages[need] != 'complete':
             raise ConfigurationError(f'{stage} requires a completed {need} checkpoint or --stages including {need}')
     work = [s for s in STAGES[:-1] if s in runnable and stages[s] == 'pending']
+    if set(work) & {'tailor', 'compare', 'gap'} and 'select' not in work and stages['select'] == 'complete':
+        if any(j.get('fit_tier') not in ('fit', 'stretch') for j in read(out / 'select.json')):
+            raise ConfigurationError('This selection needs tier judgments. Run --continue --rejudge-all, then --stages select.')
     missing_jobs = None
     if rejudge:
         if not (out / 'finder.json').is_file():
             raise ConfigurationError('Rescoring requires a saved finder.json checkpoint')
         finder = read(out / 'finder.json')
         missing_jobs = [job for key, job in finder['verified'].items()
-                        if 'rejudge-all' in requested or key not in finder['judgments']]
+                        if 'rejudge-all' in requested or not finder['judgments'].get(key, {}).get('tier')]
         work = list(requested)
     # Keep the original discovery scope when applying new seniority preferences to saved postings.
     if ('rejudge-all' in work or 'finder' in work) and (inputs / 'targets.json').exists():
         current = targets_at(inputs)
         state['targets'].update({key: current[key] for key in ('candidate_level', 'exclude_levels')})
+        if 'finder' in work:
+            state['targets']['max_boards_per_run'] = current['max_boards_per_run']
+    elif (('finder' in work or rejudge) and 'tier_rubric_version' not in state
+          and state['targets'].get('exclude_levels') == ['senior', 'staff', 'principal', 'lead', 'director',
+                                                         'manager of managers', 'internship']):
+        # Old runs materialized this exact default even when targets.json supplied no override.
+        state['targets']['exclude_levels'] = targets_at(inputs)['exclude_levels']
+    if 'finder' in work or rejudge:
+        state['tier_rubric_version'] = 1
+
+    def invalidate_selection():
+        if stages['select'] == 'complete':
+            for dependent in ('select', 'tailor', 'compare', 'gap'):
+                stages[dependent] = 'pending'
+            save(out / 'select.json', [])
     stopped = {'budget stop', 'failed', 'running'}
     if work and not rejudge and stopped.intersection(stages.values()):
         raise ConfigurationError('This run stopped previously. Inspect costs and trace before a fresh benchmark.')
@@ -272,6 +295,7 @@ def execute(inputs, out, state, requested, max_postings):
                 else:
                     skip_writing()
             elif stage == 'finder':
+                invalidate_selection()
                 profile = read(out / 'ingest.json')
                 finder = {}
                 try:
@@ -279,13 +303,17 @@ def execute(inputs, out, state, requested, max_postings):
                 finally:
                     save(out / 'finder.json', finder)
             elif rejudge:
+                if stage == 'rejudge-all' or any('tier' not in j for j in finder['judgments'].values()):
+                    finder.setdefault('judgments_v1', finder['judgments'].copy())
                 if stage == 'rejudge-all':
-                    finder.setdefault('judgments_v1', finder['judgments'])
                     finder['judgments'] = {}
-                    if stages['select'] == 'complete':
-                        stages['select'] = 'pending'
-                    for key in ('candidate_level', 'exclude_levels'):
-                        finder['targets'][key] = state['targets'].get(key, DEFAULT_TARGETS[key])
+                    for job in finder['verified'].values():
+                        for field in ('fit_tier', 'stretch_evidence', 'stretch_gaps', 'judgment'):
+                            job.pop(field, None)
+                if missing_jobs:
+                    invalidate_selection()
+                for key in ('candidate_level', 'exclude_levels'):
+                    finder['targets'][key] = state['targets'].get(key, DEFAULT_TARGETS[key])
                 try:
                     judge_missing(store, finder, qualifications(read(out / 'ingest.json')['facts']))
                 finally:

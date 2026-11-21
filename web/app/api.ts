@@ -39,7 +39,7 @@ export async function loadReviewQueue(signal: AbortSignal): Promise<QueueEntry[]
   const forms = new Map(state.application_reviews.map(review => [review.job_id, review]));
   return heads.map(head => ({
     head, job: jobs.get(head.job_id) ?? null, form: forms.get(head.job_id) ?? null,
-  }));
+  })).filter(entry => entry.job?.fit_tier === 'fit' || entry.job?.fit_tier === 'stretch');
 }
 
 export async function loadQueueItem(entry: QueueEntry, signal: AbortSignal): Promise<QueueItem> {

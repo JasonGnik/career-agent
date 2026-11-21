@@ -3,7 +3,6 @@
 The CLI/OAuth session belongs to the developer; product requests use the project's
 API key. No shell command, private browser session or resume is sent to Tavily.
 """
-import hashlib
 import json
 import math
 import time
@@ -11,6 +10,7 @@ import time
 import httpx
 
 from .config import readiness, settings
+from .job_identity import web_job_id
 from .models import DiscoveredJobs
 from .providers import BudgetStop
 from .store import now, ident
@@ -108,8 +108,11 @@ def web_jobs(provider, query, preferences, store, scope, run_id, *, raw=False):
         'accepted_count': len(observed), 'discarded': discarded,
         'availability': 'Unverified: absence of a closure signal does not establish an open vacancy'})
     store.event(scope, run_id, 'web_sources', {**meta, 'sources': list(observed.values())})
+    # The observed URL can identify a board even when the excerpt is too thin for extraction.
+    from .employer_boards import remember_boards
+    remember_boards(store, scope, observed)
     if raw:
-        return [{**row, 'id': 'web:' + hashlib.sha256(posting_identity(row['url']).encode()).hexdigest()[:24], 'source': 'tavily', 'read_status': 'not_read'} for row in observed.values()], []
+        return [{**row, 'id': web_job_id(row['url']), 'source': 'tavily', 'read_status': 'not_read'} for row in observed.values()], []
     if not observed:
         return [], []
     system = '''Extract individual job postings from the supplied search evidence.
@@ -142,7 +145,7 @@ Schema: ''' + json.dumps(DiscoveredJobs.model_json_schema())
             failures.append({'reason': 'Discarded duplicate or unobserved posting URL'})
             continue
         seen.add(item.url)
-        jobs.append({**item.model_dump(), 'id': 'web:' + hashlib.sha256(posting_identity(item.url).encode()).hexdigest()[:24],
+        jobs.append({**item.model_dump(), 'id': web_job_id(item.url),
                      'source': 'tavily', 'is_fixture': False, 'tags': [], 'last_checked_at': now(),
                      'availability': 'indexed_unverified', 'source_title': observed[item.url]['title'],
                      'evidence_type': 'model_extracted_from_search'})

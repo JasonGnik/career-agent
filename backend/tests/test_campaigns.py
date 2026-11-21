@@ -7,6 +7,23 @@ REPORT = {'status': 'draft_ready', 'resume_text': 'Led customer onboarding proje
           'cover_letter_text': 'My customer onboarding experience is relevant to this role.', 'review_required': True}
 
 
+@pytest.fixture(autouse=True)
+def fake_relevance(monkeypatch):
+    from career_agent.relevance import Relevance
+    monkeypatch.setattr('career_agent.relevance.rate_queue_job', lambda *args: Relevance(tier='fit', score=2, reason='Matches.'))
+
+
+def test_out_campaign_job_never_reaches_the_writer(tmp_path):
+    store = Store(tmp_path)
+    campaign = setup(store, 2)
+    first, second = jobs(2)
+    store.finish('local-candidate', campaign['discovery_run_id'], 'completed', {'jobs': [{**first, 'fit_tier': 'out'}, second]})
+    advance_campaigns(store)
+    saved = store.get('local-candidate', 'campaign', campaign['id'])
+    assert [item['job_id'] for item in saved['jobs']] == [second['id']]
+    assert saved['jobs'][0]['job_snapshot']['fit_tier'] == 'fit'
+
+
 def setup(store, count):
     store.put('local-candidate', 'document', 'resume1', {'name': 'resume.txt', 'text': 'Led customer onboarding projects and trained users on workflow software.'})
     return create_campaign(store, 'local-candidate', {'source': 'web', 'max_results': count, 'cover_letter': True, 'company_research': False, 'recruiter_research': False})
