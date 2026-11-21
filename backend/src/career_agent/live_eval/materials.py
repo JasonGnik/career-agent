@@ -113,8 +113,8 @@ def write_materials(store, job, folder, profile):
         (folder / 'cover.txt').write_text(letter['text'] + '\n', encoding='utf-8')
         with (folder / 'diff.md').open('a', encoding='utf-8') as stream:
             stream.write('\n## Cover letter checks\n\n' + table(
-                ['Paragraph', 'Sentence', 'Attempt', 'Text', 'Verdict', 'Reason', 'Fact IDs'],
-                ([a['paragraph_index'] + 1, a['sentence_index'] + 1, a['attempt'], a['text'], a['verdict'],
+                ['Draft', 'Paragraph', 'Sentence', 'Attempt', 'Text', 'Verdict', 'Reason', 'Fact IDs'],
+                ([a.get('draft_attempt', 1), a['paragraph_index'] + 1, a['sentence_index'] + 1, a['attempt'], a['text'], a['verdict'],
                   a.get('omitted_reason') or a['reason'], ', '.join(a['fact_ids'])] for a in letter['attempts'])) + '\n')
     return {'folder': folder.name, 'identity': identity, 'changes': resume['summary'],
             'resume_flags': resume['flags'], 'cover_flags': letter['flags']}

@@ -1,4 +1,5 @@
 """Bounded drafting -> independent review -> optional revision -> PDF artifacts."""
+from datetime import date
 import json
 import difflib
 import time
@@ -21,11 +22,15 @@ class IncompleteStructuredResponse(ValueError):
 
 def structured_result(store, scope, run_id, provider, tool, context, system, stage, output_limit):
     """Force a single named output and keep the tool call in the existing writing trace."""
-    reply = provider.generate([{'role': 'user', 'content': json.dumps(context)}], [tool], system,
+    system = f"Today's date is {date.today().isoformat()}. Dates up to today are past or current, not future. Use it when assessing dates and tenure.\n{system}"
+    content = json.dumps(context, ensure_ascii=False, separators=(',', ':'))
+    reply = provider.generate([{'role': 'user', 'content': content}], [tool], system,
                               stage=stage, output_limit=output_limit)
     calls = [b for b in reply.blocks if b.get('type') == 'tool_use' and b.get('name') == tool['name']]
-    if reply.stop_reason == 'max_tokens' or len(calls) != 1:
-        raise IncompleteStructuredResponse('Incomplete or ambiguous structured response')
+    if reply.stop_reason == 'max_tokens':
+        raise IncompleteStructuredResponse(f"{tool['name']} reached max_tokens ({output_limit}).")
+    if len(calls) != 1:
+        raise IncompleteStructuredResponse(f"Expected one {tool['name']} tool call, received {len(calls)}.")
     store.event(scope, run_id, 'tool_started', {'tool': tool['name'], 'tool_call_id': calls[0]['id'], 'stage': stage})
     return calls[0]['input']
 

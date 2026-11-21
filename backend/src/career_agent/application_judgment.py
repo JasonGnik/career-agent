@@ -160,7 +160,7 @@ def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,c
     if cover_letter:
         sources.append({'id':'draft:cover_letter','kind':'draft_not_verified_facts','text':cover_letter})
     store.event(scope,rid,'answer_evidence_retrieved',{'questions':questions,'source_ids':[s['id'] for s in sources]})
-    request={'questions':questions,'options':question_options or {},'sources':sources,'judgment_policy':policy,
+    request={'today':basis['date'],'questions':questions,'options':question_options or {},'sources':sources,'judgment_policy':policy,
              'option_contract':'Offered options come from single-choice controls. Return exactly one offered label, even if the employer text says select all. The answer must agree with your explanation.'}
     for attempt in range(2):
         reply=provider.generate([{'role':'user','content':json.dumps(request)}],[JUDGE],SYSTEM,stage='application_answer_judgment',output_limit=4000)

@@ -317,7 +317,12 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
                                         {'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'claude-haiku-5-5'})
     assert len({rid for rid, key in calls}) == 1
     assert w.store.get_run(SCOPE, calls[0][0])['status'] == 'completed'
-    assert len(w.store.events(SCOPE, calls[0][0])) == (0 if truncated else 8)
+    events = w.store.events(SCOPE, calls[0][0])
+    if truncated:
+        assert [e['kind'] for e in events] == ['invalid_structured_response'] * 2
+        assert all('max_tokens' in e['payload']['reason'] for e in events)
+    else:
+        assert [e['kind'] for e in events] == ['tool_started'] * 8
     state = w.client.get('/state').json()
     assert not state['runs'][0]['stale'] and not state['writing_runs']
 

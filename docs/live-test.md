@@ -100,8 +100,10 @@ With a completed selection, use the original private input and output directorie
 
 ```sh
 uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --cap-usd "$CAP" --continue --stages ingest
-uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --cap-usd "$CAP" --continue --stages tailor
+uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --cap-usd "$CAP" --continue --stages tailor gap costs
 ```
+
+The second command repeats both blind judges on the frozen selection. Check the count of scored letters alongside their mean, then compare each posting’s writing, review and gap costs. On a continued ledger, subtract the prior stage totals to measure the new run. In the private trace, `invalid_structured_response` records the tool, stage and schema error or token stop. A format retry appears under the same run ID. In `cover.json`, `draft_attempt` distinguishes the checked sentences of a redraft.
 
 To recover missing relevance scores, use the same input and output directories as the original run.
 
@@ -113,6 +115,8 @@ uv run python scripts/live_test.py --inputs "$HOME/career-eval/inputs" \
 `--rejudge` runs only relevance scoring, using the verified postings, observations, targets and profile facts already saved. The forecast covers one Haiku call per verified identity missing a tier judgment, including historical score-only postings. A second invocation after all verified postings have tiers makes zero calls. The finder summaries, costs and report are rebuilt. The report flags newly relevant postings outside the saved form measurements. The trace records a `judge_reason_truncated` event when a judge explanation exceeds 800 characters.
 
 For an existing finder run that now has a resume, add the documents and edit the seniority fields in `inputs/targets.json`. Run these commands from `backend` with the paths to the original directories.
+
+Relevance now compares mandatory graduation windows with the candidate’s dated education. A reported conflict makes the posting out and records the deciding dates. Use the full rejudge and selection steps below to apply that rule to existing tiers.
 
 ```sh
 uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --continue --stages ingest
@@ -130,7 +134,7 @@ For a failed stage, look for the exception type and redacted diagnostic in the r
 
 Before the first paid stage, and again before each later paid stage, the CLI prints the projected USD for **all remaining requested work** and the allowance left after settled charges and held reservations. If the projection exceeds the balance, the harness stops before that stage. The stage estimates and balance are saved in `run.json`, the trace and the Markdown report. Actual provider reservations continue to guard every request. For a smaller forecast, use fewer role/location combinations or select fewer postings.
 
-The forecast uses the configured token rates with the provider’s model floors. Its workload assumptions are five verified results per query and per planned board scan, a 10,000-character posting until selection, one Tavily basic-search credit per query, fixed representative response lengths, and up to one revision plus re-verification per proposed line. Profile and sample lengths and the number of resume bullets influence prompt and verification estimates. After selection, the exact selected count and longest selected posting replace those planning assumptions. For each letter the forecast budgets instruction extraction, a whole draft, twelve initial sentence checks, five high-risk rechecks and two revisions with re-verification. It includes both blind judges. The forecast assumes complete checker responses. A malformed or incomplete review can incur one extra metered call per proposed line. Actual search yield, token usage and revision counts can differ.
+The forecast uses the configured token rates with the provider’s model floors. Its workload assumptions are five verified results per query and per planned board scan, a 10,000-character posting until selection, one Tavily basic-search credit per query, fixed representative response lengths, and up to one revision plus re-verification per proposed line. Profile and sample lengths and the number of resume bullets influence prompt and verification estimates. After selection, the exact selected count and longest selected posting replace those planning assumptions. For each letter the forecast budgets instruction extraction, a whole draft, twelve initial sentence checks, five high-risk rechecks and two revisions with re-verification. It includes both blind judges. The forecast assumes a complete draft and checker responses. A malformed draft can incur one additional writer call. A letter with no surviving sentences can incur a second draft and its checks. An incomplete checker pass can incur one extra metered call per proposed line. Actual search yield, token usage and revision counts can differ.
 
 ## Reading the three goals
 

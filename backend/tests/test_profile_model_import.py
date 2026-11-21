@@ -120,6 +120,36 @@ def test_identical_bytes_reconcile_removed_new_restored_and_corrected(tmp_path, 
     assert restored.keys() == rows.keys()
 
 
+def test_current_ingest_replaces_a_withdrawn_summary_with_an_editable_bullet(tmp_path, model):
+    from career_agent.tailoring import tailor_resume
+
+    store = Store(tmp_path)
+    anchors = [row(ROLE + '.company', 'Signal Lab'), row(ROLE + '.title', 'Test Engineer')]
+    data = b'Experience\nTest Engineer at Signal Lab\nDocumented calibration.\nSkills: SQL'
+    model.facts = [*anchors, SKILL, row('profile.summary', SECOND['value'])]
+    doc = import_document(store, LOCAL_SCOPE, data, 'lab.txt', 'resume')
+    model.facts = [*anchors, SECOND]
+    assert import_document(store, LOCAL_SCOPE, data, 'lab.txt', 'resume')['id'] == doc['id']
+    rows = profile_facts(store, LOCAL_SCOPE)
+    [active] = [f for f in rows if f['value'] == SECOND['value'] and f['status'] == 'active']
+    assert any(f['key'] == 'profile.summary' and f['status'] == 'superseded' for f in rows)
+
+    def write(step, ctx):
+        if step.name == 'map_requirements':
+            return dict(requirements=[])
+        if step.name == 'propose_resume_edits':
+            [line] = [line for line in ctx['base_lines'] if line['editable']]
+            assert line['fact_ids'] == [active['id']]
+            return dict(edits=[dict(old_index=line['old_index'], after='Recorded calibration.',
+                                    fact_ids=line['fact_ids'])], ordering=[])
+        assert step.name == 'check_atomic_claims'
+        return dict(claims=[dict(text=ctx['line'], types=['plain'], fact_ids=[active['id']],
+                                 analysis='Equivalent wording. CONCLUSION: supported', verdict='supported')])
+
+    result = tailor_resume(store, LOCAL_SCOPE, {'description': 'Calibration'}, resume_id=doc['id'], call=write)
+    assert result['summary']['reworded'] == 1 and result['summary']['dropped'] == 0 and not result['flags']
+
+
 def test_startup_upgrades_preversioned_import_once_and_preserves_corrections(tmp_path, model, monkeypatch):
     store = Store(tmp_path)
     with monkeypatch.context() as offline:

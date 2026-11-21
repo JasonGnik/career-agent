@@ -4,9 +4,10 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .claim_checker import HAIKU, Step, check_line
+from .claim_checker import HAIKU, Step, check_line, response_issue
 from .models import StrictModel
 from .packet_revision import Index, revise_wording
+from .profile_model_import import source_span
 from .writing_structured import IncompleteStructuredResponse
 
 STATES = ('evidenced', 'undersold', 'lacks', 'unknown')
@@ -53,11 +54,14 @@ WRITE = Step('propose_resume_edits', ResumeProposal,
     'first within each role. For a stretch role, surface the verified undersold requirements early. Prioritize '
     'bullets with the strongest overlap and use stretch_evidence to identify finder-highlighted supporting facts. '
     'Finder hints never authorize strengthening. Return the complete permutation of editable bullet indices per role; preserve ties. '
-    'Return only changed lines, each anchored to its own index with all and only the fact IDs used. Preserve '
+    'Rewrite the bullets that best demonstrate the core requirements. Lead with the relevant work and trim '
+    'incidental detail from long bullets. Return only changed lines, each anchored to its own index with all '
+    'and only the fact IDs used. Preserve '
     'original attribution, level of ownership, dates, units and qualifiers. Only undersold requirements authorize '
     'adding or strengthening a qualification, and only using the allowed IDs for that line. Summary/skills can '
     'summarize evidence across roles without transferring it. Do not introduce lines or change history. '
-    'On revision only repair the rejected indices using their reasons. Omit an edit if the original works.',
+    'On revision, replace unsupported clauses with the closest evidenced wording. Address each rejected index '
+    'once when a truthful edit is possible. For example, if only testing is supported, drop configuration.',
     None, 4000, 'structured_writing')
 
 
@@ -87,10 +91,12 @@ def requirement_map(call, posting, lines, facts):
     by_index = {line['old_index']: line for line in lines}
     for item in items:
         row = item.model_dump()
-        if not any(item.quote in part for part in posting) or any(r['quote'] == item.quote for r in mapped['requirements']):
+        span = next((span for part in posting if (span := source_span(part, item.quote))), None)
+        if not span or any(r['quote'] == span for r in mapped['requirements']):
             flags.append('A duplicate or untraceable posting quote was excluded.')
             mapped['status'] = 'incomplete'
             continue
+        row['quote'] = span
         if (not set(item.fact_ids) <= facts.keys() or not set(item.base_indices) <= by_index.keys()
                 or (item.state != 'unknown' and not item.fact_ids)
                 or (item.state == 'evidenced' and not any(
@@ -118,7 +124,7 @@ def run_agent(call, job, base, specs, facts):
             roles[spec.group].append(i)
     mapped, flags = requirement_map(call, posting, lines, facts)
     changes, attempts, positions = {}, defaultdict(list), {}
-    if not call or mapped['status'] == 'incomplete':
+    if not call or (mapped['status'] == 'incomplete' and not mapped['requirements']):
         return mapped, changes, attempts, positions, flags
 
     attribution = defaultdict(set)
@@ -147,9 +153,9 @@ def run_agent(call, job, base, specs, facts):
     pending = set(allowed)
     for attempt in (1, 2):
         try:
-            proposal = WRITE.run(call, context)
-        except (ValidationError, IncompleteStructuredResponse):
-            flags.append('The writer returned an invalid proposal. Original wording was retained for pending edits.')
+            proposal = WRITE.run(call, context, retry_invalid=attempt == 1)
+        except (ValidationError, IncompleteStructuredResponse) as exc:
+            flags.append(f'Invalid resume proposal ({response_issue(exc)}). Original wording retained for pending edits.')
             break
         if attempt == 1:
             order_counts = Counter(o.role for o in proposal.ordering)
@@ -189,8 +195,11 @@ def run_agent(call, job, base, specs, facts):
         if not retry:
             break
         pending = retry
+        eligible = set.union(*(allowed[i] for i in retry))
         context = {**context, 'base_lines': [l for l in lines if l['old_index'] in retry],
-                   'rejected_edits': [attempts[i][-1] for i in sorted(retry)]}
+                   'facts': [facts[fid] for fid in sorted(eligible)],
+                   'rejected_edits': [{k: attempts[i][-1][k] for k in ('old_index', 'after', 'reason')}
+                                      for i in sorted(retry)]}
     if tier == 'stretch':
         # Rank the retained wording. A reverted claim cannot promote its bullet.
         def overlap(i):

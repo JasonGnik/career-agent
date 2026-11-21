@@ -17,6 +17,10 @@ Gap = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_
 RUBRIC = """Assess this opening against the requested roles, geography, candidate_level and supplied
 qualification facts. Distinguish mandatory requirements from preferences, alternative qualification
 paths, and the titles or tenure of colleagues. Read the duties as well as the title.
+Compare mandatory graduation windows (including "Expected Graduation" for entry-level cohorts) with
+the candidate's dated education facts before assessing skills. Use out when the dates rule them out
+and explain both dates in graduation_window_conflict. Check alternative degrees and eligibility paths.
+A preferred window or an unknown graduation date alone does not establish ineligibility.
 Use fit for work realistic for the candidate now. Use stretch for a plausible step up, typically
 around 5–6 years requested or one level above the candidate (including a Senior individual
 contributor or mid-level solutions engineer), with strong overlap in actual responsibilities.
@@ -39,6 +43,9 @@ class UnknownQualificationFact(ValueError):
 
 
 class Relevance(StrictModel):
+    graduation_window_conflict: str | None = Field(default=None, max_length=300, description=(
+        'State the mandatory graduation window and the incompatible profile graduation date. '
+        'Return null if no conflict is established.'))
     tier: Tier
     score: int = Field(strict=True, ge=0, le=3)
     reason: str = Field(min_length=1, max_length=800)
@@ -49,6 +56,10 @@ class Relevance(StrictModel):
     @model_validator(mode='after')
     def grounded_stretch(self):
         self.stretch_evidence = list(dict.fromkeys(self.stretch_evidence))
+        if self.graduation_window_conflict:
+            self.tier, self.score = 'out', 0
+            self.reason, self.reason_group = self.graduation_window_conflict, 'Role fit'
+            self.stretch_evidence, self.gaps = [], []
         if self.tier == 'stretch' and not (self.stretch_evidence and self.gaps):
             raise ValueError('Stretch requires overlapping evidence and main gaps')
         return self
@@ -110,7 +121,7 @@ def queue_candidates(store, scope, run_id, jobs, *, prefs, queue_id):
             continue
         key = f"{queue_id}:{run_id}:{job['id']}"
         context = relevance_context(job, targets, facts)
-        digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps([RUBRIC, context], sort_keys=True).encode()).hexdigest()
         cached = store.get(scope, 'queue_judgment', key)
         if cached and cached.get('input_hash') == digest:
             decision = cached['judgment']

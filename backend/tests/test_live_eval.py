@@ -118,6 +118,9 @@ def remote(monkeypatch):
         context = json.loads(messages[0]['content'])
         name = tools[0]['name'] if tools else 'extract'
         calls.append(name)
+        if name not in ('extract', 'extract_profile_facts'):
+            from datetime import date
+            assert date.today().isoformat() in kwargs['system']
         if name == 'extract':
             assert kwargs['model'] == 'claude-haiku-5-5'
             item = {**JOB, 'url': context['sources'][0]['url']}
@@ -739,6 +742,27 @@ def test_fit_precedes_stretch_even_across_employers_and_overlap_breaks_stretch_t
         result['verified'][key] = {'company': company}
         result['judgments'][key] = {'tier': tier, 'score': score, 'stretch_evidence': ids}
     assert [j['identity'] for j in finder.select(result, 5)] == ['4', '1', '3', '2']
+
+
+@pytest.mark.parametrize('required', [True, False])
+def test_relevance_selection_respects_required_graduation_window(monkeypatch, required):
+    window = 'Expected graduation: May 2027' if required else 'Graduation in 2027 preferred'
+    job = dict(JOB, description=window, title='Entry-level consultant')
+    result = dict(verified={'x': job}, judgments={}, observations={'boards': [], 'tavily': []},
+                  targets=TARGETS, errors=[])
+    fact = dict(id='degree', key='education.college.dates', value='2024', quote='Graduated 2024')
+    conflict = 'The cohort requires May 2027 graduation and the degree was completed in 2024.'
+    def assess(store, rid, schema, name, rubric, context, limit):
+        assert context['facts'] == [fact] and context['posting']['description'] == window
+        assert 'mandatory graduation windows' in rubric
+        return schema(tier='fit', score=3, reason='Strong skills overlap.',
+                      graduation_window_conflict=conflict if required else None)
+    monkeypatch.setattr(finder, 'judge', assess)
+    finder.judge_missing(SimpleNamespace(event=lambda *args: None), result, [fact])
+    assert bool(finder.select(result, 1)) != required
+    judgment = result['judgments']['x']
+    if required:
+        assert judgment['tier'] == 'out' and judgment['reason'] == conflict
 
 
 @pytest.mark.parametrize('cli,total,expected', [(10, 10, 10), (12, 15, 10), (9, 7, 7), (6, 8, 6)])

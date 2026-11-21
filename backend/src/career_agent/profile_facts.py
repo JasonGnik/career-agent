@@ -24,6 +24,25 @@ def profile_facts(store, scope):
         return _rows(db, scope)
 
 
+def resume_fact_snapshot(store, scope, resume_id=None):
+    """Read the selected extraction and its fact ledger at the same revision."""
+    with store.db() as db:
+        db.execute('BEGIN')
+        rows = _rows(db, scope)
+        if resume_id is None:
+            resume_id = next((f['source_ref'] for f in rows if f['source_kind'] == 'resume'), None)
+        if resume_id is None:
+            return rows, [f for f in rows if usable(f)]
+        # Only the importer withdraws IDs. User edits and disputed observations
+        # remain part of the selected base so the diff can explain what was withheld.
+        withdrawn = {r[0] for r in db.execute("""
+            SELECT w.value FROM records d, json_each(d.payload, '$.withdrawn_fact_ids') w
+            WHERE d.scope=? AND d.kind='document' AND d.id=?""", (scope, resume_id))}
+        source = [f for f in rows if f['source_kind'] == 'resume' and f['source_ref'] == resume_id
+                  and not (f['status'] == 'superseded' and f['id'] in withdrawn)]
+        return rows, source
+
+
 def candidate_profile(store, scope) -> CandidateProfile:
     return project_candidate(profile_facts(store, scope))
 
@@ -148,7 +167,7 @@ def save_compatibility_profile(store, scope, profile, *, supplied_only=False):
     return result
 
 
-def _comparable(key, value):
+def comparable_value(key, value):
     """Ignore display-only differences. Never case-fold URL paths or change date precision."""
     if not isinstance(value, str):
         return value
@@ -175,13 +194,13 @@ def _merge_observation(db, scope, fact, stamp):
     peers = db.execute("""SELECT value, source_kind, status FROM profile_facts
         WHERE scope=? AND key=? AND status!='superseded'""", (scope, fact['key'])).fetchall()
     key = fact['key']
-    incoming = _comparable(key, fact['value'])
-    different = [p for p in peers if _comparable(key, json.loads(p['value'])) != incoming]
+    incoming = comparable_value(key, fact['value'])
+    different = [p for p in peers if comparable_value(key, json.loads(p['value'])) != incoming]
     if different:
         chosen = [p for p in peers if p['source_kind'] in ('user_edit', 'interview')
                   and p['status'] in ('active', 'declined')]
         if chosen:
-            if not any(_comparable(key, json.loads(p['value'])) == incoming for p in chosen):
+            if not any(comparable_value(key, json.loads(p['value'])) == incoming for p in chosen):
                 fact = {**fact, 'status': 'conflict'}
         else:
             db.execute("""UPDATE profile_facts SET status='conflict', updated_at=?
@@ -222,9 +241,9 @@ def _resolve_import_conflicts(db, scope, keys, stamp):
         choices = [p for p in peers if p['source_kind'] in ('user_edit', 'interview')
                    and p['status'] in ('active', 'declined') and
                    (p['confidence'] >= 0.8 or p['status'] == 'declined')]
-        values = {_comparable(key, p['value']) for p in choices or observed}
+        values = {comparable_value(key, p['value']) for p in choices or observed}
         for fact in observed:
-            agrees = _comparable(key, fact['value']) in values if choices else len(values) == 1
+            agrees = comparable_value(key, fact['value']) in values if choices else len(values) == 1
             status = 'active' if agrees else 'conflict'
             if status != fact['status']:
                 db.execute('UPDATE profile_facts SET status=?, updated_at=? WHERE id=?',

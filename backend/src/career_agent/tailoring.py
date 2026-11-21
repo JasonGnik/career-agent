@@ -3,7 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .profile_facts import profile_facts, truthfulness_lookup
+from .profile_facts import comparable_value, resume_fact_snapshot, truthfulness_lookup
 from .profile_projection import usable
 from .tailoring_agent import fact_role, run_agent
 from .tailoring_keywords import extract_keywords, keyword_hits
@@ -24,7 +24,11 @@ class Entry:
 
 def _entries(rows):
     """Recover roles as units. Global keyword sorting could move a bullet to the wrong employer."""
-    by_key = {row['key']: row for row in rows if isinstance(row['value'], str)}
+    by_key = {}
+    for row in rows:
+        key = row['key']
+        if isinstance(row['value'], str) and (key not in by_key or usable(row) or not usable(by_key[key])):
+            by_key[key] = row
     entries = []
 
     def add(section, keys, separator='', group='', bullet=False):
@@ -72,7 +76,9 @@ def _read_entry(entry, evidence):
     for fact in entry.parts:
         # A correction can be a more specific version of the old wording. Only
         # an active observation of the selected value can establish the base.
-        rows = [row for row in evidence(fact['key']) if row['value'] == fact['value']]
+        key = fact['key']
+        selected = comparable_value(key, fact['value'])
+        rows = [row for row in evidence(key) if comparable_value(key, row['value']) == selected]
         observed = [row['id'] for row in rows]
         ids.extend(observed)
         claims.append(dict(text=fact['value'], kind='source', fact_ids=observed, grounded=bool(observed)))
@@ -92,13 +98,7 @@ def qualification_facts(rows, invalid_groups=()):
 
 def tailor_resume(store, scope, job, *, resume_id=None, call=None):
     """Build a structured base, output, and reversible diff using one scoped fact snapshot."""
-    rows = profile_facts(store, scope)
-    if resume_id is None:
-        resume_id = next((f['source_ref'] for f in rows if f['source_kind'] == 'resume'), None)
-    if resume_id is None:
-        source = [f for f in rows if usable(f)]
-    else:
-        source = [f for f in rows if f['source_kind'] == 'resume' and f['source_ref'] == resume_id]
+    rows, source = resume_fact_snapshot(store, scope, resume_id)
     specs = _entries(source)
     # PR2 migrated contacts alone. They cannot reconstruct the rest of an old resume.
     if not any(spec.section != 'Contact' for spec in specs):
