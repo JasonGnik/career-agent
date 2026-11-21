@@ -137,7 +137,7 @@ class AnthropicProvider:
         args = {"model": self.model, "system": system, "messages": messages, "tools": tools}
         if stage == "application_navigation":
             args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
-        if stage in ('rubric','profile_import','structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
+        if stage in ('rubric','resume_gate','profile_import','structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
             if self.model == 'claude-haiku-5-5':
                 args['thinking'] = {'type':'disabled'}
             args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}
@@ -176,7 +176,7 @@ class AnthropicProvider:
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise BudgetStop('Invalid provider token estimate; no generation sent')
         max_output = output_limit if output_limit is not None else (4000 if search_uses else 1800)
-        limit = 8000 if stage in ("rubric", "structured_writing", "writing_review", "writing_revision") else 4000
+        limit = 8000 if stage in ("rubric", "resume_gate", "structured_writing", "writing_review", "writing_revision") else 4000
         if stage == 'profile_import':
             limit = 32000
         if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1 <= max_output <= limit:

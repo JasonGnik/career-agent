@@ -70,7 +70,7 @@ def write_matrix_report(out, configs, pending, unfinished, usage):
         return '—' if value is None else f'{value:.2f}{suffix}'
 
     parts = [f'# Cost matrix rubric grades ({RUBRIC}, {status})',
-             'Each application combines the tailored resume and cover letter. '
+             'Each application combines the shipped resume and cover letter. '
              'An omitted or missing document earns zero application points with its full denominator.',
              table(['Configuration', 'Applications', 'Mean earned', 'Mean possible', 'Mean posting %',
                     'Writing USD/app', 'Points/writing USD'], [

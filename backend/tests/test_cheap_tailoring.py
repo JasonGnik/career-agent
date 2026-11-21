@@ -176,7 +176,8 @@ def test_feedback_preflight_refuses_small_run_or_total_before_cases(capsys):
     assert 'allowance forecast' in capsys.readouterr().out
 
 
-def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, monkeypatch):
+@pytest.mark.parametrize('uncertain_grade', [False, True])
+def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, monkeypatch, uncertain_grade):
     import os
     from unittest.mock import patch
     script = run_path(str(SCRIPTS / 'cost_matrix.py'))
@@ -196,6 +197,7 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
     (inputs / 'cover-1.txt').write_text('Thank you for your time.')
     (inputs / 'voice.json').write_text('{"preferred":["cover-1.txt"]}')
     calls = []
+    gate_phase = True
     def generate(model, messages, tools, system, **kw):
         ctx = json.loads(messages[0]['content'])
         name = tools[0]['name']
@@ -204,6 +206,8 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
             assert ctx == {'description': 'Test devices.'}
             data = dict(must=[dict(name='Test devices', quote='Test devices')], nice=[], term=[])
         elif name == 'grade_document_rubric':
+            if uncertain_grade and gate_phase and calls.count((model, name)) == 3:
+                raise RuntimeError('Synthetic loss of provider response')
             assert model == HAIKU and 'temperature' not in kw
             data = dict(items=[dict(id=i['id'], evidence='none', verdict='No evidence', points=0, fact_ids=[])
                                for i in ctx['items']])
@@ -251,26 +255,45 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
             'cover.json', 'resume.txt', 'cover.txt', 'diff.md'))
         row = applications[folder.name]
         assert row['estimated_usd'] == pytest.approx(sum(stage['usd'] for stage in row['stages'].values()))
-        assert row['changes']['reworded'] == 1 and row['status'] == 'complete' and row['reserved_usd'] == 0
+        gate = json.loads((root / folder.name / 'gate.json').read_text())
+        failed = uncertain_grade and name == 'haiku-write+sonnet-check'
+        assert gate['selected'] == 'base' and gate['reason'] == 'rubric_gate'
+        if failed:
+            assert gate['status'] == 'incomplete' and gate['tailored_points'] is None
+            assert row['stages']['resume_gate']['held_usd'] == row['reserved_usd'] > 0
+        else:
+            assert gate['status'] == 'complete' and gate['tailored_points'] == gate['base_points']
+            assert row['stages']['resume_gate']['usd'] > 0 and row['reserved_usd'] == 0
+        summary = json.loads((out / 'summary.json').read_text())[name]
+        assert summary['mean_usd'] == pytest.approx(row['estimated_usd'] + row['reserved_usd'])
+        assert gate['base_cached'] == (name != 'haiku-all')
+        assert row['changes']['reworded'] == 0 and row['status'] == 'complete'
+        assert (root / folder.name / 'resume.txt').read_bytes() == (root / folder.name / 'base-resume.txt').read_bytes()
         print(f"{name}: synthetic metered USD {row['estimated_usd']:.6f}")
         if name == 'haiku-all':
             assert 0 < row['estimated_usd'] <= .10
         total += row['estimated_usd']
     assert Store(out / 'data').usage(SCOPE)['actual'] == pytest.approx(total)
 
+    # One base grade across all configs, plus a proposal grade per application.
+    assert calls.count((HAIKU, 'grade_document_rubric')) == 4
+    calls.clear()
+    gate_phase = False
     # Grade the producer's real layout on a separate ledger, including the shared original.
     from career_agent.rubrics.cli import main as rubric_main
     grades = tmp_path / 'grades'
     with patch.dict(os.environ):
         live_fake(monkeypatch)
         assert rubric_main(['grade', '--run', str(out), '--inputs', str(inputs), '--out', str(grades)]) == 0
-    assert calls.count((HAIKU, 'extract_posting_rubric')) == 1
+    assert calls.count((HAIKU, 'extract_posting_rubric')) == 0
     assert calls.count((HAIKU, 'grade_document_rubric')) == 7
     matrix = json.loads((grades / 'rubric-matrix.json').read_text())
     measured = json.loads((out / 'summary.json').read_text())
     assert matrix['status'] == 'complete' and matrix['configs'].keys() == measured.keys()
     for name, summary in matrix['configs'].items():
         docs = json.loads((grades / name / folder.name / 'rubric.json').read_text())['documents']
+        assert docs['resume']['run_id'] != docs['base-resume']['run_id']
+        assert docs['resume']['cost_usd'] > 0 and docs['resume']['run_id'].startswith('rubric-document-')
         earned = docs['resume']['earned'] + docs['cover']['earned']
         assert summary['postings'][0]['folder'] == 'posting-007'
         assert summary['mean_earned'] == earned

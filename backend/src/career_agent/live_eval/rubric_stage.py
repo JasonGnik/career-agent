@@ -106,13 +106,21 @@ def posting_job(folder):
 
 
 def frozen_criteria(folder, fingerprint):
-    source = folder / 'rubric.json'
-    if source.is_file():
-        prior = read(source)
-        # Both scoring editions use the same description-only extraction contract.
-        if prior.get('version') in {'rubric.v1', RUBRIC} and prior.get('description_sha256') == fingerprint:
-            return prior.get('criteria')
+    # Selection may freeze the denominator. Its document scores are private to the gate.
+    for name in ('gate.json', 'rubric.json'):
+        source = folder / name
+        if source.is_file():
+            prior = read(source)
+            if (prior.get('version') in {'rubric.v1', RUBRIC} and prior.get('description_sha256') == fingerprint
+                    and prior.get('criteria') is not None):
+                return prior['criteria']
     return None
+
+
+def reuse_eval_baseline(folder, name, kind, text, original):
+    # Gated shipments get their own independent observation, including base fallbacks.
+    return (kind == 'resume' and text.rstrip('\n') == original.rstrip('\n') and
+            not (name == 'resume' and (folder / 'gate.json').is_file()))
 
 
 def context_hashes(profile, job):
@@ -160,7 +168,7 @@ def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=No
     for name, (kind, text) in docs.items():
         if name == baseline and baselines is not None and key in baselines:
             doc = {**baselines[key], 'cost_usd': 0., 'reused': True}
-        elif name != baseline and kind == 'resume' and text.rstrip('\n') == original.rstrip('\n'):
+        elif name != baseline and reuse_eval_baseline(folder, name, kind, text, original):
             doc = {**result['documents'][baseline], 'cost_usd': 0., 'reused': True}
         elif text.strip():
             doc = grade(store, kind, text, original, job, criteria, facts, samples)

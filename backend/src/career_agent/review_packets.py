@@ -142,9 +142,8 @@ def build_packet(store, scope, job_id, request, *, resume_call=None, cover_call=
     job['description'] = application_job_context(job)['posting_text']
     if not job['description'] or len(job['description']) > 100_000:
         raise ValueError('Job needs a readable posting of at most 100,000 characters')
-    run_id = None
+    run_id = ident()
     if not job.get('fit_tier') and request.use_model and readiness(require_search=False)['ready']:
-        run_id = ident()
         queue_candidates(store, scope, run_id, [job],
                          prefs=store.preferences(scope), queue_id='review-packet')
         inputs = packet_inputs(store, scope, job_id)
@@ -158,7 +157,7 @@ def build_packet(store, scope, job_id, request, *, resume_call=None, cover_call=
     criteria = match_criteria(job, criteria_from_facts(facts)).model_dump()
     with packet_writers(store, scope, job, inputs, request.use_model, run_id=run_id) as call:
         resume = tailor_resume(store, scope, job, resume_id=doc['source_id'],
-                               call=resume_call or call)
+                               call=resume_call or call, run_id=run_id)
         letter = build_cover_letter(store, scope, job, resume, call=cover_call or call, include=request.include_cover_letter,
                                     base_id=request.cover_letter_base_id)
     files = {'resume': 'resume.' + request.resume_format}

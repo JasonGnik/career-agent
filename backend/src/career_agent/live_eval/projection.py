@@ -1,5 +1,6 @@
 """Operator-visible forecasting. Actual spending is still guarded by provider reservations."""
 import json
+import os
 from math import ceil
 
 from ..employer_boards import board_plan
@@ -33,6 +34,10 @@ def application_forecast(config, profile, posting_chars):
     add('resume_writer', writer, fact_tokens + 2200, 1000, 2)
     add('resume_check', config.get('CAREER_CHECK_MODEL') or HAIKU, 1600 + changed * 180, changed * 180, 2)
     add('resume_recheck', checker, 1000 + changed * 90, changed * 90, 2)
+    if config.get('CAREER_RESUME_GATE', os.getenv('CAREER_RESUME_GATE')) != '0':
+        # Cold posting, base and final proposal. Cache hits reduce actual charges.
+        add('resume_gate', HAIKU, 8000, 1800, 2)
+        add('resume_gate_posting', HAIKU, 3500, 900)
     add('letter_instructions', HAIKU, posting + 500, 300)
     add('cover_writer', cover, min(posting, 2200) + fact_tokens + voice + 1500, 1500)
     add('cover_repair', cover, min(posting, 2200) + 1500, 140, 2)

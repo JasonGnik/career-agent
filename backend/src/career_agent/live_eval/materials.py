@@ -97,11 +97,14 @@ def render_diff(resume):
 
 def revert_reasons(resume):
     """Retain the last actionable reason and line identity even when a writer omits its revision."""
-    return [dict(old_index=row['old_index'], fact_ids=row['fact_ids'],
-                 reason=('Rubric guard preserved ' + ', '.join(row['guard_reverted']) + '.'
-                         if row.get('guard_reverted') else next(
-                             (a['reason'] for a in reversed(row['attempts']) if a.get('reason')),
-                             'No checked replacement.')))
+    def reason(row):
+        if row.get('revert_reason'):
+            return row['revert_reason']
+        if row.get('guard_reverted'):
+            return 'Rubric guard preserved ' + ', '.join(row['guard_reverted']) + '.'
+        return next((a['reason'] for a in reversed(row['attempts']) if a.get('reason')), 'No checked replacement.')
+
+    return [dict(old_index=row['old_index'], fact_ids=row['fact_ids'], reason=reason(row))
             for row in resume['diff'] if row.get('verdict') == 'reverted']
 
 
@@ -112,7 +115,8 @@ def write_materials(store, job, folder, profile, *, run_id=None):
         if call is None:
             raise ValueError('Live packet writers unavailable')
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'tailor', 'posting': identity})
-        resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'], call=call)
+        resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'], call=call, run_id=rid)
+        save(folder / 'gate.json', resume['gate'])
         save(folder / 'resume.json', resume)
         base = [line for line in resume['base_lines'] if line['grounded']]
         (folder / 'base-resume.txt').write_text(resume_text(base) + '\n', encoding='utf-8')
@@ -129,7 +133,8 @@ def write_materials(store, job, folder, profile, *, run_id=None):
                 ([a.get('draft_attempt', 1), a['paragraph_index'] + 1, a['sentence_index'] + 1, a['attempt'], a['text'], a['verdict'],
                   a.get('omitted_reason') or a['reason'], ', '.join(a['fact_ids'])] for a in letter['attempts'])) + '\n')
     cost = store.run_cost(SCOPE, rid)
-    store.event(SCOPE, rid, 'application_cost', dict(posting=identity, stages=cost['stages'], usd=cost['estimated_usd']))
+    store.event(SCOPE, rid, 'application_cost', dict(posting=identity, stages=cost['stages'], usd=cost['estimated_usd'],
+                                                         held_usd=cost['reserved_usd']))
     return {'reverts': revert_reasons(resume), 'cost_usd': cost['estimated_usd'], 'stages': cost['stages'], 'folder': folder.name, 'identity': identity, 'changes': resume['summary'],
             'resume_flags': resume['flags'], 'cover_flags': letter['flags']}
 

@@ -81,7 +81,8 @@ def test_nested_quotes_in_writer_tool_and_one_bad_requirement(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize('repair', [True, False])
-def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair):
+def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair, monkeypatch):
+    monkeypatch.setenv('CAREER_RESUME_GATE', '0')
     store = Store(tmp_path)
     header = 'Experience\nAnalyst at Example Mill\n2021 - Present\n'
     base = import_document(store, 'a', (header + '- ' + SOURCE + '\n- ' + SECOND +

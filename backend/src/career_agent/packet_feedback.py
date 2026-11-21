@@ -49,6 +49,10 @@ def _refresh_document(packet, document, replacements):
             packet['evidence']['posting'] = posting_evidence(dict(packet['job'], id=packet['job_id']))
         return
     resume = packet['resume']
+    # The immutable build version retains its gate scores. An owner edit changes
+    # the document those scores describe.
+    if gate := resume.pop('gate', None):
+        resume['flags'] = [flag for flag in resume['flags'] if flag != gate.get('message')]
     for change in resume['diff']:
         i = change['new_index']
         if i not in replacements:

@@ -133,7 +133,7 @@ def guard_edits(base, changes, order):
     return rejected
 
 
-def tailor_resume(store, scope, job, *, resume_id=None, call=None):
+def tailor_resume(store, scope, job, *, resume_id=None, call=None, run_id=None):
     """Build a structured base, output, and reversible diff using one scoped fact snapshot."""
     rows, source = resume_fact_snapshot(store, scope, resume_id)
     specs = _entries(source)
@@ -177,12 +177,29 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None):
     rejected = guard_edits(base, changes, order)
     if 'order' in rejected:
         flags.append('Kept base ordering to preserve ' + ', '.join(rejected['order']) + '.')
+    gate = None
+    gate_reverts = set()
+    if call and run_id is not None:
+        # The grader also supports cover letters, whose writer imports this module.
+        from .rubrics.resume_gate import select_resume
+        indices = [order.get(i, i) for i in range(len(base))]
+        proposed = [changes.get(i, base[i]) for i in indices if base[i]['grounded']]
+        original = [line for line in base if line['grounded']]
+        gate = select_resume(store, scope, run_id, job, list(facts.values()),
+                             resume_text(original), resume_text(proposed))
+        if gate['selected'] == 'base':
+            gate_reverts = set(changes)
+            changes.clear()
+            order.clear()
+            flags.insert(0, gate['message'])
     reviewed = []
     for index, original in enumerate(base):
         line = changes.get(index, original)
         if attempts[index] and index not in changes:
             reason = ('Rubric guard preserved ' + ', '.join(rejected[index]) + '.' if index in rejected
                       else attempts[index][-1]['reason'])
+            if index in gate_reverts:
+                reason = 'The document did not pass the resume rubric gate.'
             line = {**original, 'flags': [*original['flags'], 'Kept the original wording. ' + reason],
                     'verdict': 'reverted'}
         reviewed.append(line)
@@ -204,6 +221,7 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None):
             status = 'unchanged' if new == old else 'reordered'
         counts[status] += 1
         diff.append(dict(status=status, before=base[old]['text'], after=output[new]['text'] if new is not None else None,
+                         **({'revert_reason': 'rubric_gate'} if old in gate_reverts else {}),
                          **({'guard_reverted': rejected[old]} if old in rejected else {}),
                          section=line['section'], old_index=old, new_index=new, fact_ids=line['fact_ids'],
                          claims=line['claims'], keywords_hit=keyword_hits(line['text'], keywords),
@@ -218,7 +236,7 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None):
     values = [f['value'] for f in rows if usable(f) and isinstance(f['value'], str)
               and f['key'].startswith(('experience.', 'education.', 'profile.',
                                        'skills.', 'certifications.', 'languages.'))]
-    return {'base_lines': base, 'lines': output, 'diff': diff, 'keywords': keywords,
+    return {**({'gate': gate} if gate is not None else {}), 'base_lines': base, 'lines': output, 'diff': diff, 'keywords': keywords,
             'summary': counts, 'requirement_map': requirement_map, 'withheld_roles': sorted(invalid_groups),
             'missing_keywords': [k for k in keywords if not any(keyword_hits(v, [k]) for v in values)],
             'coverage': {'before': coverage(base), 'after': coverage(output)},

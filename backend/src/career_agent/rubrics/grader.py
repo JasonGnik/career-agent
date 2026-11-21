@@ -138,7 +138,8 @@ def score(kind, text, original, items, decisions, facts, samples, *, job):
                 items=rows, unexpected_ids=sorted(by_id))
 
 
-def repair_citations(store, rid, instructions, context, model_items, levels, decisions, text, facts):
+def repair_citations(store, rid, instructions, context, model_items, levels, decisions, text, facts, *,
+                     scope=SCOPE, stage='rubric', application_job_id=None):
     """One bounded repair turn for positive decisions whose quote is not in the graded document or whose
     fact IDs are unknown. Graders sometimes quote the original resume supplied for comparison."""
     allowed = {f['id'] for f in facts}
@@ -146,7 +147,7 @@ def repair_citations(store, rid, instructions, context, model_items, levels, dec
         (d['evidence'] != 'none' and not quote_found(d['evidence'], text)) or not allowed.issuperset(d['fact_ids']))]
     if not bad:
         return decisions
-    store.event(SCOPE, rid, 'rubric_citation_repair', {'items': bad})
+    store.event(scope, rid, 'rubric_citation_repair', {'items': bad})
     retry = dict(context, items=[i for i in model_items if i['id'] in bad],
                  repair_instruction=('Your previous evidence for these IDs was not an exact quote from `document` (the '
                                      'version being graded; never quote original_resume) or cited unknown fact IDs. '
@@ -154,14 +155,15 @@ def repair_citations(store, rid, instructions, context, model_items, levels, dec
                                      'profile_facts IDs, or give 0 with evidence "none".'))
     try:
         reply = judge(store, rid, Decisions, 'grade_document_rubric', instructions, retry,
-                      min(8000, 450 + len(bad) * 180), model=HAIKU, stage='rubric')
+                      min(8000, 450 + len(bad) * 180), model=HAIKU, stage=stage, scope=scope,
+                      application_job_id=application_job_id)
     except (ValidationError, IncompleteStructuredResponse):
         return decisions
     fixed = {r.id: r.model_dump() for r in reply.items if r.id in bad and r.points in levels[r.id]}
     return [fixed.get(d['id'], d) for d in decisions]
 
 
-def grade(store, kind, text, original, job, criteria, facts, samples):
+def grade(store, kind, text, original, job, criteria, facts, samples, *, scope=SCOPE, run_id=None):
     items = items_for(kind, criteria)
     if not text.strip() or not original.strip():
         raise ValueError('Grading requires a document and its original resume baseline')
@@ -177,8 +179,11 @@ def grade(store, kind, text, original, job, criteria, facts, samples):
         context['original_resume'] = without_contacts(original)
     else:
         context['voice_samples'] = voice_context(samples)
-    rid = 'rubric-document-' + ident()
-    store.event(SCOPE, rid, 'eval_unit', {'stage': 'quality', 'posting': job['identity']})
+    rid = run_id or 'rubric-document-' + ident()
+    stage = 'resume_gate' if run_id else 'rubric'
+    application_job_id = job['identity'] if run_id else None
+    before = store.run_cost(scope, rid)['estimated_usd'] if run_id else 0.
+    store.event(scope, rid, 'eval_unit', {'stage': stage if run_id else 'quality', 'posting': job['identity']})
     instructions = (
         'Score each supplied ID independently at its unweighted integer level; points must be one of that item\'s scale values (levels[i] describes scale[i]). Give a short verdict and one '
         'exact contiguous document quote, or "none" for missing evidence. Positive levels require a quote, '
@@ -199,13 +204,14 @@ def grade(store, kind, text, original, job, criteria, facts, samples):
     for attempt in (1, 2):
         try:
             reply = judge(store, rid, Decisions, 'grade_document_rubric', instructions, context,
-                          min(8000, 450 + len(model_items) * 180), model=HAIKU, stage='rubric')
+                          min(8000, 450 + len(model_items) * 180), model=HAIKU, stage=stage,
+                          scope=scope, application_job_id=application_job_id)
             if (len(reply.items) != len(levels) or {r.id for r in reply.items} != levels.keys()
                     or any(r.points not in levels[r.id] for r in reply.items)):
                 raise IncompleteStructuredResponse('Return each supplied ID once with an allowed level.')
         except (ValidationError, IncompleteStructuredResponse) as exc:
             reason = response_issue(exc)
-            store.event(SCOPE, rid, 'invalid_structured_response', dict(tool='grade_document_rubric', stage='rubric',
+            store.event(scope, rid, 'invalid_structured_response', dict(tool='grade_document_rubric', stage=stage,
                         attempt=attempt, error_type=type(exc).__name__, reason=reason))
             context['previous_response_error'] = reason
             context['retry_instruction'] = ('Return a complete native items array, exactly one row per supplied ID. '
@@ -213,10 +219,11 @@ def grade(store, kind, text, original, job, criteria, facts, samples):
                 '600 characters and arrays of fact IDs.')
             continue
         decisions = [r.model_dump() for r in reply.items]
-        decisions = repair_citations(store, rid, instructions, context, model_items, levels, decisions, text, facts)
+        decisions = repair_citations(store, rid, instructions, context, model_items, levels, decisions, text, facts,
+                                     scope=scope, stage=stage, application_job_id=application_job_id)
         result.update(score(kind, text, original, items, decisions,
                             facts, samples, job=job), status='complete')
         break
     else:
         result.update(status='incomplete', reason='Invalid structured grading response')
-    return {**result, 'attempts': attempt, 'cost_usd': store.run_cost(SCOPE, rid)['estimated_usd']}
+    return {**result, 'attempts': attempt, 'cost_usd': store.run_cost(scope, rid)['estimated_usd'] - before}
