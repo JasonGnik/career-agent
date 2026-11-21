@@ -7,6 +7,7 @@ from .finder import ARMS, SCOPE
 from .materials import save, table
 from .metrics import (source_metrics, tier_counts, discovery_sections, form_sections, weak_points)
 from .rubric_stage import score_text, write_report
+from ..rubrics.catalog import RUBRIC
 
 
 def read(path):
@@ -191,14 +192,14 @@ def report(out, store, state):
     parts.append('## Goal 3 · Writing rubric')
     pairs = artifact('compare', [])
     # Older compare checkpoints contain a different instrument and cannot be converted.
-    current = [r for r in pairs if r.get('version') == 'rubric.v1']
-    writing = [{'posting': r['identity'], 'document': name, 'score': score_text(doc),
-                'earned': doc['earned'], 'possible': doc['possible'], 'grading_usd': doc['cost_usd']}
-               for r in current for name, doc in r['documents'].items() if 'earned' in doc]
+    current = [r for r in pairs if r.get('version') in {'rubric.v1', RUBRIC}]
+    writing = [{'posting': r['identity'], 'document': name, 'version': r['version'], 'score': score_text(doc),
+                'earned': doc.get('earned'), 'possible': doc.get('possible'), 'grading_usd': doc.get('cost_usd', 0.)}
+               for r in current for name, doc in r['documents'].items()]
     if current:
         write_report(out, current, store.usage(SCOPE))
-        parts.extend([table(['Posting', 'Document', 'Earned/possible (%)', 'Grading USD'],
-                            ([r['posting'], r['document'], r['score'], f"{r['grading_usd']:.6f}"] for r in writing)),
+        parts.extend([table(['Posting', 'Document', 'Rubric', 'Earned/possible (%)', 'Grading USD'],
+                            ([r['posting'], r['document'], r['version'], r['score'], f"{r['grading_usd']:.6f}"] for r in writing)),
                       'See [rubric-report.md](rubric-report.md) for verdicts, evidence and weighted points.'])
     else:
         parts.append('No additive rubric grades for this selection. Run the compare stage to grade its documents.')

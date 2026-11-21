@@ -15,7 +15,7 @@ from ..live_eval.runner import ConfigurationError, configure_limits, configure_r
 from ..providers import BudgetStop, token_rates
 from ..store import Store
 from .calibration import agreement, cases_from
-from .catalog import DIRECTORY, RubricInputError, digest
+from .catalog import DIRECTORY, RUBRIC, RubricInputError, digest
 from .grader import grade
 from .matrix import config_result, matrix_configs, write_matrix_report
 from .posting import cache_file, description_hash
@@ -30,7 +30,7 @@ def saved_results(root, inputs=None):
     index = root / 'rubric-index.json'
     if index.is_file():
         manifest = read(index)
-        if manifest['status'] != 'complete':
+        if manifest['status'] not in ('complete', 'incomplete'):
             raise ConfigurationError('Incomplete grading pass. Inspect the ledger before rerunning grade.')
         files = [root / name / 'rubric.json' for name in manifest['folders']]
     else:
@@ -45,7 +45,7 @@ def saved_results(root, inputs=None):
                 result = read(source.parent / 'rubric.json')
                 basis = context_hashes(profile, job)
                 docs = variants(source.parent, profile[0])
-                if (result.get('status') != 'complete' or result.get('identity') != job['identity']
+                if (result.get('status') not in ('complete', 'incomplete') or result.get('identity') != job['identity']
                         or result.get('description_sha256') != description_hash(job['description'])
                         or set(result['documents']) != set(docs)):
                     return None
@@ -56,7 +56,7 @@ def saved_results(root, inputs=None):
     if not files:
         return None
     results = [read(p) for p in files]
-    if any(r['status'] != 'complete' for r in results):
+    if any(r['status'] not in ('complete', 'incomplete') for r in results):
         raise RubricInputError('Incomplete rubric results. Inspect the private ledger and rerun grade.')
     return results
 
@@ -73,7 +73,8 @@ def forecast(store, docs, descriptions, cap):
     usage = store.usage(SCOPE)
     balance = min(cap - usage['actual'] - usage['held'], float(config['CAREER_RUN_CAP_USD']))
     print(f'Forecast {docs} document calls and {descriptions} posting extractions at '
-          f'${amount:.6f}. Remaining allowance ${balance:.6f}.', flush=True)
+          f'${amount:.6f}. One format retry per document would add an estimated '
+          f'${docs * estimate(8000, 1800):.6f}. Remaining allowance ${balance:.6f}.', flush=True)
     if usage['held']:
         raise BudgetStop('Unsettled reservation on this ledger. Review provider billing before retrying.')
     if amount > balance:
@@ -98,14 +99,15 @@ def run_grades(store, plan, output, cache, frozen, baselines=None):
     profile, folders = plan
     output.mkdir(parents=True, exist_ok=True)
     index = output / 'rubric-index.json'
-    manifest = dict(status='partial', folders=[folder.name for folder, _, _ in folders])
+    manifest = dict(version=RUBRIC, status='partial', folders=[folder.name for folder, _, _ in folders])
     save(index, manifest)
     results = []
     try:
         for folder, description, _ in folders:
             results.append(grade_posting(store, folder, output / folder.name, cache, profile,
                                          frozen.get(description_hash(description)), baselines))
-        save(index, {**manifest, 'status': 'complete'})
+        status = 'incomplete' if any(r['status'] == 'incomplete' for r in results) else 'complete'
+        save(index, {**manifest, 'status': status})
     finally:
         # Include any documents checkpointed before a stop; never silently include stale folders.
         partial = list(results)
@@ -127,14 +129,16 @@ def calibrate(store, out, fixtures, cap):
     cases = cases_from(read(path))
     forecast(store, len(cases), 0, cap)
     results = []
-    save(out / 'calibration.json', dict(status='partial', results=results))
+    checkpoint = dict(version=RUBRIC, status='partial', results=results)
+    save(out / 'calibration.json', checkpoint)
     for case, job, profile in cases:
         doc = grade(store, case['kind'], case['document'], profile['original'], job, job['criteria'],
                     profile['facts'], profile['voice_samples'])
         results.append(dict(id=case['id'], expected=case['expected'], grade=doc))
-        save(out / 'calibration.json', dict(status='partial', results=results))
+        save(out / 'calibration.json', checkpoint)
     metrics = agreement(results)
-    save(out / 'calibration.json', dict(status='complete', metrics=metrics, results=results, cost=store.usage(SCOPE)))
+    status = 'incomplete' if metrics['incomplete_documents'] else 'complete'
+    save(out / 'calibration.json', {**checkpoint, 'status': status, 'metrics': metrics, 'cost': store.usage(SCOPE)})
     print(json.dumps(metrics, indent=2))
 
 

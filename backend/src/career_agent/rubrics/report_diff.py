@@ -12,17 +12,17 @@ def comparison(before, after):
                 key = (posting['identity'], name)
                 if key in indexed:
                     raise RubricInputError('Duplicate posting identity and variant')
-                indexed[key] = doc
+                indexed[key] = {**doc, 'edition': posting['version']}
         return indexed
     left, right = index(before), index(after)
     rows, details = [], []
     for identity, name in sorted(left.keys() | right.keys()):
         a, b = left.get((identity, name)), right.get((identity, name))
         def display(doc):
-            return score_text(doc) if doc and 'items' in doc else 'Omitted' if doc else 'Missing'
+            return f"{score_text(doc)} · {doc['edition']}" if doc else 'Missing'
         delta = 'Unpaired'
         if all(doc and 'items' in doc for doc in (a, b)):
-            if (a['rubric_hash'], a['description_sha256']) != (b['rubric_hash'], b['description_sha256']):
+            if (a['edition'], a['rubric_hash'], a['description_sha256']) != (b['edition'], b['rubric_hash'], b['description_sha256']):
                 delta = 'Posting or rubric changed'
             elif a.get('basis_hash') != b.get('basis_hash'):
                 delta = 'Original or grading context changed'

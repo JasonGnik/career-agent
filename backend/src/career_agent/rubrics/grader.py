@@ -2,16 +2,17 @@
 import re
 from collections import defaultdict
 
-from pydantic import Field, StrictInt
+from pydantic import Field, StrictInt, ValidationError
 
-from ..claim_checker import HAIKU
+from ..claim_checker import HAIKU, response_issue
 from ..cover_letter import voice_context
 from ..live_eval.finder import SCOPE, judge
 from ..models import StrictModel
 from ..profile_import import EMAIL, PHONE
 from ..store import ident
-from .catalog import digest, items_for
-from .deterministic import measurements
+from ..writing_structured import IncompleteStructuredResponse
+from .catalog import VERSION, digest, items_for
+from .deterministic import SHORT_LETTER_WORDS, literal, measurements
 from .posting import description_hash
 
 
@@ -49,8 +50,8 @@ def term_in_quote(term, quote, document):
                for m in re.finditer(pattern, document, re.I) for start, end in spans)
 
 
-def score(kind, text, original, items, decisions, facts, samples):
-    observed = measurements(kind, text, original)
+def score(kind, text, original, items, decisions, facts, samples, *, job):
+    observed = measurements(kind, text, original, items, facts)
     by_id = defaultdict(list)
     for decision in decisions:
         by_id[decision['id']].append(decision)
@@ -87,6 +88,15 @@ def score(kind, text, original, items, decisions, facts, samples):
             decision['flags'] = flags
             if flags:
                 decision['points'] = 0
+            if key == 'why':
+                aliases = job.get('company_aliases') or []
+                names = [job.get('company'), *(aliases if isinstance(aliases, list) else [])]
+                if not any(isinstance(n, str) and n.strip() and literal(n).search(text) for n in names):
+                    flags.append('posting_company_absent')
+                    decision.update(points=0, evidence='none', verdict='No posting company name or supplied alias in the letter.')
+            if key == 'examples' and decision['points'] > 1 and observed['length']['words'] < SHORT_LETTER_WORDS:
+                flags.append('short_letter_examples_cap')
+                decision.update(points=1, verdict=decision['verdict'] + ' Below 150 words, examples earn at most level 1.')
         rows.append({**decision, 'id': key, 'title': item['title'], 'method': item['method'],
                      'scale_max': max(item['scale']), 'weight': item['weight'],
                      'earned': decision['points'] * item['weight'], 'possible': max(item['scale']) * item['weight'],
@@ -101,11 +111,11 @@ def grade(store, kind, text, original, job, criteria, facts, samples):
     items = items_for(kind, criteria)
     if not text.strip() or not original.strip():
         raise ValueError('Grading requires a document and its original resume baseline')
-    model_items = [{k: item[k] for k in ('id', 'title', 'levels', 'evidence', 'positive', 'negative', 'requires_facts',
+    model_items = [{k: item[k] for k in ('id', 'title', 'scale', 'levels', 'evidence', 'positive', 'negative', 'requires_facts',
                                          'posting_quote') if k in item} for item in items if item['method'] == 'model']
     document = without_contacts(text)
     facts = relevant_facts(facts, document, job['description'])
-    context = dict(document=document, posting={k: job[k] for k in ('description', 'title', 'company') if k in job},
+    context = dict(document=document, posting={k: job[k] for k in ('description', 'title', 'company', 'company_aliases') if k in job},
                    profile_facts=facts, items=model_items)
     if kind == 'resume':
         context['original_resume'] = without_contacts(original)
@@ -113,17 +123,39 @@ def grade(store, kind, text, original, job, criteria, facts, samples):
         context['voice_samples'] = voice_context(samples)
     rid = 'rubric-document-' + ident()
     store.event(SCOPE, rid, 'eval_unit', {'stage': 'quality', 'posting': job['identity']})
-    decisions = judge(store, rid, Decisions, 'grade_document_rubric',
-                      'Grade only document, once per supplied item ID. Levels are indexed from zero. Return the '
-                      'unweighted integer level, a brief verdict, one exact contiguous quote from document '
-                      '(or "none" for missing evidence), and supporting profile fact IDs. A positive level requires '
-                      'a document quote. For requires_facts, positive levels also require supporting IDs. Only '
-                      'profile_facts establish candidate qualifications. Verify each qualification, role boundary, '
-                      'scope, negation and causal link. The original is a comparison, and voice samples are style '
-                      'evidence only. No verified evidence for a criterion earns zero. For key terms cite the '
-                      'literal term in its candidate context. Never treat an employer requirement as experience.',
-                      context, min(8000, 450 + len(model_items) * 180), model=HAIKU, stage='rubric')
-    return {**score(kind, text, original, items, [r.model_dump() for r in decisions.items], facts, samples),
-            'kind': kind, 'version': f'{kind}.v1', 'rubric_hash': digest(items),
-            'description_sha256': description_hash(job['description']), 'model': HAIKU, 'run_id': rid,
-            'cost_usd': store.run_cost(SCOPE, rid)['estimated_usd']}
+    instructions = (
+        'Score each supplied ID independently at its unweighted integer level; points must be one of that item\'s scale values (levels[i] describes scale[i]). Give a short verdict and one '
+        'exact contiguous document quote, or "none" for missing evidence. Positive levels require a quote, '
+        'and for requires_facts also cite supporting profile fact IDs. For must.N use its exact posting_quote. '
+        'Search the whole document including Skills for supported direct or equivalent evidence. A named skill '
+        'alone cannot establish a required activity or duration. For term.N quote the literal term in candidate '
+        'context. For grounding only profile_facts establish candidate claims. Check every role, actor, scope, '
+        'negation and causal link. Unsupported self-endorsements count. Employer details, a missing close and '
+        'proposed actions are outside grounding. The original is a comparison and voice samples establish style. '
+        'For why, addressing another employer earns zero even when both firms are mentioned. Distinguish past '
+        'employers in work stories. Evaluate supported examples on their own merits.')
+    levels = {i['id']: i['scale'] for i in items if i['method'] == 'model'}
+    result = dict(kind=kind, version=f'{kind}.{VERSION}', rubric_hash=digest(items), model=HAIKU,
+                  run_id=rid, description_sha256=description_hash(job['description']))
+    for attempt in (1, 2):
+        try:
+            reply = judge(store, rid, Decisions, 'grade_document_rubric', instructions, context,
+                          min(8000, 450 + len(model_items) * 180), model=HAIKU, stage='rubric')
+            if (len(reply.items) != len(levels) or {r.id for r in reply.items} != levels.keys()
+                    or any(r.points not in levels[r.id] for r in reply.items)):
+                raise IncompleteStructuredResponse('Return each supplied ID once with an allowed level.')
+        except (ValidationError, IncompleteStructuredResponse) as exc:
+            reason = response_issue(exc)
+            store.event(SCOPE, rid, 'invalid_structured_response', dict(tool='grade_document_rubric', stage='rubric',
+                        attempt=attempt, error_type=type(exc).__name__, reason=reason))
+            context['previous_response_error'] = reason
+            context['retry_instruction'] = ('Return a complete native items array, exactly one row per supplied ID. '
+                'Use allowed integer levels, verdicts of at most 450 characters, verbatim quotes of at most '
+                '600 characters and arrays of fact IDs.')
+            continue
+        result.update(score(kind, text, original, items, [r.model_dump() for r in reply.items],
+                            facts, samples, job=job), status='complete')
+        break
+    else:
+        result.update(status='incomplete', reason='Invalid structured grading response')
+    return {**result, 'attempts': attempt, 'cost_usd': store.run_cost(SCOPE, rid)['estimated_usd']}

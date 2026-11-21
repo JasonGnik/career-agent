@@ -1,4 +1,4 @@
-"""The v1 rubric files use the JSON subset of YAML 1.2."""
+"""Versioned rubric data in the JSON subset of YAML 1.2."""
 import hashlib
 import json
 from functools import cache
@@ -6,6 +6,8 @@ from functools import cache
 from ..config import ROOT
 
 DIRECTORY = ROOT / 'evals' / 'rubrics'
+VERSION = 'v2'
+RUBRIC = f'rubric.{VERSION}'
 
 
 class RubricInputError(ValueError):
@@ -21,7 +23,7 @@ def digest(value):
 def definitions(kind):
     if kind not in ('resume', 'cover', 'posting'):
         raise ValueError('Unknown rubric kind')
-    return json.loads((DIRECTORY / f'{kind}.v1.yaml').read_text(encoding='utf-8'))['items']
+    return json.loads((DIRECTORY / f'{kind}.{VERSION}.yaml').read_text(encoding='utf-8'))['items']
 
 
 def items_for(kind, criteria):

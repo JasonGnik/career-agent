@@ -36,14 +36,16 @@ def test_versioned_items_and_independent_deterministic_labels():
     assert len(SET['postings']) == 2
     for kind in ('cover', 'resume'):
         assert len({c['document'] for c, _, _ in CASES if c['kind'] == kind}) >= 8
-    for case, _, profile in CASES:
-        measured = measurements(case['kind'], case['document'], profile['original'])
+    for case, job, profile in CASES:
+        measured = measurements(case['kind'], case['document'], profile['original'],
+                                items_for(case['kind'], job['criteria']), profile['facts'])
         for key, row in measured.items():
             assert row['points'] == case['expected'][key][0], (case['id'], key)
             assert row['evidence'] == 'none' or row['evidence'] in case['document']
 
 
-@pytest.mark.parametrize('words,expected', [(249, 0), (250, 1), (400, 1), (401, 0)])
+@pytest.mark.parametrize('words,expected', [(65, 0), (149, 0), (150, 1), (249, 1), (250, 2),
+                                            (400, 2), (401, 1), (450, 1), (451, 0)])
 def test_letter_length_endpoints(words, expected):
     assert measurements('cover', 'work ' * words, '')['length']['points'] == expected
 
@@ -61,6 +63,7 @@ def test_resume_deterministic_boundaries_and_unmarked_packet_bullets():
         assert measurements('resume', original + '\n' + hazard, original)['parser']['points'] == 0
     assert measurements('resume', original.replace('Experience', 'Portfolio').replace('Skills', 'Tools'), original)['parser']['points'] == 0
     long = '- ' + 'word ' * 36 + '\n'
+    assert measurements('resume', original.replace('Skills', '- ' + 'word ' * 35 + '\nSkills'), original)['brevity']['points'] == 2
     result = measurements('resume', original.replace('Skills', long + 'Skills'), original)
     assert result['brevity']['points'] == 1
     assert measurements('resume', original.replace('Skills', long * 100 + 'Skills'), original)['brevity']['points'] == 0
@@ -74,14 +77,14 @@ def test_exact_key_term_in_quoted_document_span():
 
 def test_quote_validation_and_complete_weighted_denominator():
     items = items_for('cover', JOB['criteria'])
-    text = 'I used SQL.'
+    text = 'Kite Ledger interests me. I used SQL.'
     def decision(key, points=1, evidence=text, ids=('sql',)):
         return dict(id=key, points=points, verdict='Checked', evidence=evidence, fact_ids=list(ids))
     rows = [decision('why', 2), decision('examples', 2, 'Absent'), decision('voice'),
             decision('filler'), decision('filler'), decision('close', 3),
             decision('grounding', ids=['invented']), decision('must.1', 2),
             decision('term.1', evidence='I used'), decision('extra')]
-    doc = score('cover', text, '', items, rows, PROFILE['facts'], [])
+    doc = score('cover', text, '', items, rows, PROFILE['facts'], [], job=JOB)
     by_id = {r['id']: r for r in doc['items']}
     assert by_id['why']['earned'] == by_id['must.1']['earned'] == 4
     assert doc['earned'] == 8 and doc['possible'] == sum(max(i['scale']) * i['weight'] for i in items)
@@ -136,7 +139,7 @@ def live_fake(monkeypatch):
             data = JOB['criteria']
         else:
             assert not {'expected', 'labels', 'rationale', 'variant'} & context.keys()
-            assert not {i['id'] for i in context['items']} & {'length', 'history', 'parser', 'duplicates', 'brevity'}
+            assert not {i['id'] for i in context['items']} & {'length', 'history', 'parser', 'duplicates', 'brevity', 'lead'}
             assert all(f['id'] != 'unrelated' for f in context['profile_facts'])
             data = dict(items=[dict(id=i['id'], evidence='none', verdict='No evidence.', fact_ids=[], points=0)
                                for i in context['items']])
@@ -178,7 +181,7 @@ def test_standalone_grade_readonly_source_and_compare(tmp_path, live_fake, capsy
     assert result['status'] == 'complete' and len(result['documents']) == 5
     assert result['documents']['cover']['cost_usd'] == pytest.approx(.00018)
     report = (out / 'rubric-report.md').read_text()
-    assert 'original-resume' in report and 'llm-cover' in report and 'Document quote' in report
+    assert 'rubric.v2' in report and 'original-resume' in report and 'llm-cover' in report and 'Document quote' in report
     assert 'Led months of preparation' in report and 'Level × weight' in report
     changed = tmp_path / 'grades2'
     assert cli.main([str(changed) if arg == str(out) else arg for arg in cmd]) == 0
@@ -227,10 +230,107 @@ def test_matrix_means_weight_each_posting_once_and_keep_omitted_denominators():
     a = dict(identity='a', folder='posting-002', criteria=criteria, documents={
         'original-resume': doc(28, 28), 'resume': doc(17, 28), 'cover': dict(status='omitted')})
     b = dict(identity='b', folder='posting-004', criteria=JOB['criteria'], documents={
-        'original-resume': doc(34, 34), 'resume': doc(30, 34), 'cover': doc(20, 25)})
+        'original-resume': doc(34, 34), 'resume': doc(30, 34), 'cover': doc(20, 28)})
     result = config_result([a, b], .04)
-    assert result['mean_earned'] == 33.5 and result['mean_possible'] == 53
-    assert result['mean_pct'] == pytest.approx(50 * (17/47 + 50/59))
+    assert result['mean_earned'] == 33.5 and result['mean_possible'] == 56
+    assert result['mean_pct'] == pytest.approx(50 * (17/50 + 50/62))
     assert result['points_per_writing_usd'] == pytest.approx(33.5/.04)
     assert result['postings'][0]['documents']['cover']['status'] == 'omitted'
     assert config_result([a], 0)['points_per_writing_usd'] is None
+
+
+def test_lead_counts_only_roles_with_supported_must_have_terms():
+    original = PROFILE['original']
+    both = dict(JOB['criteria'], must=JOB['criteria']['must'] + SET['postings']['rollout']['criteria']['must'])
+    items = items_for('resume', both)
+    def lead(text, facts=PROFILE['facts']):
+        return measurements('resume', text, original, items, facts)['lead']
+    # Only Clover moves its audit to the front. Test the unmarked text export as well.
+    top = '- Used SQL to audit pilot records and flagged duplicate entries.'
+    guide = '- Wrote a field guide for the audit handoff.'
+    text = original.replace(guide + '\n' + top, top + '\n' + guide)
+    for exported in (text, text.replace('\n- ', '\n')):
+        result = lead(exported)
+        assert result['points'] == 1 and '1/2 matching roles' in result['verdict']
+        assert result['evidence'] in exported and len(result['fact_ids']) == 2
+    # Unrelated roles, skills lists and unsupported copies cannot supply a role's source.
+    no_evidence = [f for f in PROFILE['facts'] if '.bullet.' not in f['key']]
+    assert lead(text, no_evidence)['points'] == 0
+
+
+def test_cover_code_gates_against_positive_model_verdicts():
+    for case, job, profile in CASES:
+        if case['id'] not in ('wrong-employer', 'short-65', 'rollout-letter'):
+            continue
+        items = items_for('cover', job['criteria'])
+        quote = case['document'].split('.')[0]
+        replies = [dict(id=key, points=2, evidence=quote, verdict='Supported', fact_ids=['lantern-bullet.1'])
+                   for key in ('why', 'examples')]
+        def scored(text, target):
+            doc = score('cover', text, profile['original'], items, replies, profile['facts'], [], job=target)
+            return {i['id']: i for i in doc['items']}
+        rows = scored(case['document'], job)
+        assert rows['why']['points'] == case['expected']['why'][0]
+        assert rows['examples']['points'] == case['expected']['examples'][0]
+        if case['id'] == 'wrong-employer':
+            assert 'posting_company_absent' in rows['why']['flags']
+            assert scored(case['document'] + ' Thimble InstrumentsLab', job)['why']['points'] == 0
+            assert scored(case['document'] + ' THIMBLE.', dict(job, company_aliases=['Thimble']))['why']['points'] == 2
+        if case['id'] == 'short-65':
+            assert 'short_letter_examples_cap' in rows['examples']['flags']
+            assert rows['length']['possible'] == 4
+
+
+@pytest.mark.parametrize('malformation,times', [('schema', 1), ('schema', 2), ('ids', 2), ('max_tokens', 2)])
+def test_format_retry_is_bounded_costed_and_continues_calibration(tmp_path, live_fake, monkeypatch, malformation, times):
+    messages = anthropic.Anthropic().messages
+    generate = messages.create
+    def create(**kwargs):
+        reply = generate(**kwargs)
+        if len(live_fake) <= times:
+            block = reply.content[0].model_dump()
+            if malformation == 'schema':
+                block['input']['items'][0]['points'] = 'two'
+            elif malformation == 'ids':
+                block['input']['items'].pop()
+            else:
+                reply.stop_reason = 'max_tokens'
+        return reply
+    messages.create = create
+    monkeypatch.setattr(anthropic, 'Anthropic', lambda **kw: SimpleNamespace(messages=messages))
+    fixtures = tmp_path / 'labels.json'
+    fixtures.write_text(json.dumps(dict(SET, cases=SET['cases'][-2:])))
+    out = tmp_path / 'output'
+    assert cli.main(['calibrate', '--labels', str(fixtures), '--out', str(out)]) == 0
+    result = read(out / 'calibration.json')
+    first, second = [r['grade'] for r in result['results']]
+    assert len(live_fake) == 3 and first['attempts'] == 2 and second['attempts'] == 1
+    assert first['cost_usd'] == pytest.approx(2 * second['cost_usd'])
+    assert result['cost']['actual'] == pytest.approx(first['cost_usd'] + second['cost_usd'])
+    assert result['metrics']['documents'] == 2 - (times == 2)
+    assert result['metrics']['incomplete_documents'] == (times == 2)
+    assert result['metrics']['by_item']['why']['graded'] == result['metrics']['documents']
+    assert result['version'] == 'rubric.v2' and first['version'] == 'cover.v2'
+    if times == 2:
+        assert result['status'] == first['status'] == 'incomplete'
+        assert 'earned' not in first and score_text(first) == 'Incomplete'
+        assert agreement([result['results'][0]])['exact_pct'] is None
+    else:
+        assert first['status'] == 'complete'
+
+
+def test_matrix_and_comparison_distinguish_incomplete_from_omitted(tmp_path):
+    from career_agent.rubrics.matrix import write_matrix_report
+    packet = dict(identity='p', folder='posting-001', version='rubric.v2', criteria=JOB['criteria'],
+                  documents=dict(resume=dict(earned=20, possible=34, pct=58.82, items=[],
+                                             rubric_hash='same', description_sha256='same'),
+                                 cover=dict(status='incomplete', cost_usd=.001)))
+    config = config_result([packet], .03)
+    assert config['postings'][0]['status'] == 'incomplete'
+    assert config['points_per_writing_usd'] is config['mean_pct'] is None
+    write_matrix_report(tmp_path, {'test': config}, [], [], {'actual': .001, 'held': 0})
+    assert read(tmp_path / 'rubric-matrix.json')['status'] == 'incomplete'
+    assert 'Incomplete' in (tmp_path / 'rubric-report.md').read_text()
+    display = comparison([dict(packet, version='rubric.v1')], [packet])
+    assert 'rubric.v2' in display and 'rubric.v1' in display
+    assert 'Posting or rubric changed' in display and 'Incomplete' in display

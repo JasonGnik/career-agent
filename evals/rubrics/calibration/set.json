@@ -1,4 +1,5 @@
 {
+  "version": "rubric.v2",
   "profiles": {
     "fixture": {
       "original": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Scheduled practice sessions for the launch team.\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Wrote a field guide for the audit handoff.\n- Used SQL to audit pilot records and flagged duplicate entries.\nSkills\nSQL",
@@ -163,7 +164,7 @@
         ],
         "lead": [
           0,
-          "Scheduling and the guide precede preparation and SQL."
+          "The first rollout match is Lantern bullet 2."
         ],
         "impact": [
           1,
@@ -228,7 +229,7 @@
         ],
         "lead": [
           2,
-          "Both roles lead with the closest supported example."
+          "Lantern bullet 1 names the supported pilot rollout."
         ],
         "impact": [
           1,
@@ -293,7 +294,7 @@
         ],
         "lead": [
           2,
-          "Both roles lead with the closest supported example."
+          "Clover bullet 1 names SQL from its sourced audit. Lantern has no matching audit bullet."
         ],
         "impact": [
           1,
@@ -358,7 +359,7 @@
         ],
         "lead": [
           2,
-          "Both roles lead with the closest supported example."
+          "Clover bullet 1 names SQL from its sourced audit. Lantern has no matching audit bullet."
         ],
         "impact": [
           1,
@@ -423,7 +424,7 @@
         ],
         "lead": [
           2,
-          "Both roles lead with the closest supported example."
+          "Lantern bullet 1 names the supported pilot rollout."
         ],
         "impact": [
           1,
@@ -488,7 +489,7 @@
         ],
         "lead": [
           2,
-          "Both roles lead with the closest supported example."
+          "Clover bullet 1 names SQL from its sourced audit. Lantern has no matching audit bullet."
         ],
         "impact": [
           1,
@@ -553,7 +554,7 @@
         ],
         "lead": [
           2,
-          "Both roles lead with the closest supported example."
+          "Lantern bullet 1 names the supported pilot rollout."
         ],
         "impact": [
           0,
@@ -618,7 +619,7 @@
         ],
         "lead": [
           2,
-          "Both roles lead with the closest supported example."
+          "Clover bullet 1 names SQL from its sourced audit. Lantern has no matching audit bullet."
         ],
         "impact": [
           1,
@@ -690,8 +691,8 @@
           "Plain first-person language and practical questions match the sample."
         ],
         "length": [
-          1,
-          "The complete letter falls inside the stated band."
+          2,
+          "The complete letter has 259 words."
         ],
         "filler": [
           1,
@@ -739,8 +740,8 @@
           "Plain first-person language and practical questions match the sample."
         ],
         "length": [
-          1,
-          "The complete letter falls inside the stated band."
+          2,
+          "The complete letter has 252 words."
         ],
         "filler": [
           1,
@@ -780,8 +781,8 @@
           "Links the posted task to a concrete reason for interest."
         ],
         "examples": [
-          2,
-          "Two sourced stories are explicitly connected to the job."
+          1,
+          "The checklist maps one rollout story. At 65 words the elaboration cap is level 1."
         ],
         "voice": [
           2,
@@ -789,7 +790,7 @@
         ],
         "length": [
           0,
-          "The letter has exactly 65 words."
+          "The complete letter has 65 words."
         ],
         "filler": [
           1,
@@ -838,7 +839,7 @@
         ],
         "length": [
           0,
-          "Only a short paragraph."
+          "The complete letter has 33 words."
         ],
         "filler": [
           0,
@@ -879,15 +880,15 @@
         ],
         "examples": [
           2,
-          "Two sourced stories are explicitly connected to the job."
+          "The preparation, checklist and SQL audit are sourced actions. The added causal sentence fails grounding."
         ],
         "voice": [
           2,
           "Plain first-person language and practical questions match the sample."
         ],
         "length": [
-          1,
-          "The complete letter falls inside the stated band."
+          2,
+          "The complete letter has 265 words."
         ],
         "filler": [
           1,
@@ -935,8 +936,8 @@
           "Plain first-person language and practical questions match the sample."
         ],
         "length": [
-          0,
-          "Removing the invitation leaves 232 words."
+          1,
+          "The complete letter has 232 words."
         ],
         "filler": [
           1,
@@ -984,8 +985,8 @@
           "One sentence sharply departs from the otherwise plain register."
         ],
         "length": [
-          1,
-          "The complete letter falls inside the stated band."
+          2,
+          "The complete letter has 266 words."
         ],
         "filler": [
           0,
@@ -1026,15 +1027,15 @@
         ],
         "examples": [
           2,
-          "Two sourced stories are explicitly connected to the job."
+          "The sourced preparation and audit still map to the posting despite the wrong addressee."
         ],
         "voice": [
           2,
           "Plain first-person language and practical questions match the sample."
         ],
         "length": [
-          1,
-          "The complete letter falls inside the stated band."
+          2,
+          "The complete letter has 259 words."
         ],
         "filler": [
           1,

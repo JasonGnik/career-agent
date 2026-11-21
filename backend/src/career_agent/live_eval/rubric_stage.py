@@ -8,7 +8,7 @@ from contextlib import closing
 from ..job_identity import canonical_posting
 from ..profile_import import _read_document
 from ..rubrics.grader import grade
-from ..rubrics.catalog import RubricInputError, digest
+from ..rubrics.catalog import RUBRIC, RubricInputError, digest
 from ..rubrics.posting import posting_rubric, description_hash
 from ..tailoring import qualification_facts
 from .finder import SCOPE
@@ -96,7 +96,8 @@ def frozen_criteria(folder, fingerprint):
     source = folder / 'rubric.json'
     if source.is_file():
         prior = read(source)
-        if prior.get('version') == 'rubric.v1' and prior.get('description_sha256') == fingerprint:
+        # Both scoring editions use the same description-only extraction contract.
+        if prior.get('version') in {'rubric.v1', RUBRIC} and prior.get('description_sha256') == fingerprint:
             return prior.get('criteria')
     return None
 
@@ -106,7 +107,10 @@ def context_hashes(profile, job):
     # Fact IDs can change after reimport. Compare the actual qualification evidence.
     evidence = sorted(digest([f['key'], f['value'], f['quote']]) for f in facts)
     common = [original, evidence, job.get('title'), job.get('company')]
-    return {'resume': digest(common), 'cover': digest([*common, samples])}
+    cover = [*common, samples]
+    if job.get('company_aliases'):
+        cover.append(job['company_aliases'])
+    return {'resume': digest(common), 'cover': digest(cover)}
 
 
 def baseline_key(job):
@@ -121,7 +125,7 @@ def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=No
     fingerprint = description_hash(job['description'])
     if frozen is None:
         frozen = frozen_criteria(folder, fingerprint)
-    result = dict(version='rubric.v1', identity=job['identity'], folder=folder.name,
+    result = dict(version=RUBRIC, identity=job['identity'], folder=folder.name,
                   description_sha256=fingerprint, extraction_cost_usd=0., documents={}, status='partial')
     result['posting'] = {k: job[k] for k in ('title', 'company', 'url') if k in job}
     resume_path = folder / 'resume.json'
@@ -149,20 +153,23 @@ def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=No
             doc = {'kind': kind, 'status': 'omitted'}
         result['documents'][name] = {**doc, 'basis_hash': hashes[kind], 'document_hash': digest(text)}
         save(path, result)
-    result['status'] = 'complete'
+    result['status'] = ('incomplete' if any(d.get('status') == 'incomplete' for d in result['documents'].values())
+                        else 'complete')
     save(path, result)
     return result
 
 
 def score_text(doc):
+    if 'earned' not in doc:
+        return doc['status'].capitalize()
     return f"{doc['earned']}/{doc['possible']} ({doc['pct']:.1f}%)"
 
 
 def write_report(out, results, usage):
     parts = ['# Writing rubric report',
              f"Whole ledger spend ${usage['actual']:.6f}, held ${usage['held']:.6f}.",
-             table(['Posting', 'Document', 'Earned/possible (%)', 'Grading USD'], (
-                 [r['identity'], name, score_text(doc) if 'earned' in doc else 'Omitted',
+             table(['Posting', 'Document', 'Rubric', 'Earned/possible (%)', 'Grading USD'], (
+                 [r['identity'], name, r['version'], score_text(doc),
                   f"{doc.get('cost_usd', 0):.6f}"] for r in results for name, doc in r['documents'].items()))]
     for result in results:
         parts.extend([f"## {result['folder']} ({result['status']})",
