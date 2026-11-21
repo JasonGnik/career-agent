@@ -106,7 +106,7 @@ def writing_metrics(results, costs):
     for arm in (results[0]['scores'] if results else ('agent', 'base')):
         stages = ARM_STAGES[arm]
         scores = {m: ratio(sum(r['scores'][arm][m] for r in results), len(results)) for m in METRICS}
-        arms[arm] = dict(scores=scores, average=sum(scores.values()) / len(METRICS) if results else None,
+        arms[arm] = dict(scores=scores, average=sum(scores.values()) if results else None,
                          usd=sum(costs['stages'].get(s, {}).get('usd', 0.) for s in stages),
                          **{k: sum(r['stats'][arm][k] for r in results) for k in ('changed', 'blocked', 'reverted')})
     recommendation = 'Insufficient paired scores'
@@ -116,7 +116,7 @@ def writing_metrics(results, costs):
         recommendation = 'Tie' if delta == 0 else second if delta > 0 else first
     covers = [r['cover'] for r in results if r.get('cover')]
     return {'paired_postings': len(results), 'arms': arms, 'recommendation': recommendation,
-            'cover': {'scored': len(covers), 'mean': ratio(sum(r['mean'] for r in covers), len(covers))}}
+            'cover': {'scored': len(covers), 'mean': ratio(sum(r['points'] for r in covers), len(covers))}}
 
 
 def writing_sections(results, metrics, costs):
@@ -124,7 +124,7 @@ def writing_sections(results, metrics, costs):
         stages = costs['per_posting_stages'].get(identity, {})
         return sum(stages.get(s, {}).get('usd', 0.) for s in ARM_STAGES[arm])
     labels = ['Job relevance', 'Naturalness / readability', 'Truthfulness', 'Recruiter preference']
-    sections = [table(['Arm', 'Lines changed', 'Lines blocked', 'Lines reverted', *labels, 'Mean', 'Arm USD'],
+    sections = [table(['Arm', 'Lines changed', 'Lines blocked', 'Lines reverted', *labels, 'Points / 4', 'Arm USD'],
                   ([arm, r['changed'], r['blocked'], r['reverted'], *[number(r['scores'][m], 2) for m in METRICS],
                     number(r['average'], 2), number(r['usd'], 5)] for arm, r in metrics['arms'].items())),
             table(['Posting', 'Arm', 'Changed / blocked / reverted', *labels, 'Arm USD', 'Judge rationale'],
@@ -138,8 +138,8 @@ def writing_sections(results, metrics, costs):
     if cover['scored']:
         sections.extend([f"Cover letter mean across {cover['scored']} letters: {cover['mean']:.2f}/5.",
                          table(['Posting', 'Relevance', 'Specificity', 'Voice match', 'Truthfulness',
-                                'Recruiter preference', 'Mean', 'Rationale'],
-                               ([r['identity'], *[r['cover'][k] for k in LETTER_METRICS], r['cover']['mean'],
+                                'Role connection', 'Points / 5', 'Rationale'],
+                               ([r['identity'], *[r['cover'][k] for k in LETTER_METRICS], r['cover']['points'],
                                  r['cover']['rationale']] for r in results if r.get('cover')))])
     return sections
 
@@ -158,7 +158,7 @@ def weak_points(metrics, forms, writing, costs, n):
             notes.append(f"{platform} accounts for {count}/{forms['relevant']} relevant jobs with unconfirmed support.")
     if writing['recommendation'] in writing['arms']:
         lower = next(arm for arm in writing['arms'] if arm != writing['recommendation'])
-        notes.append(f"The {lower} arm had the lower mean blind score ({writing['arms'][lower]['average']:.2f}/5).")
+        notes.append(f"The {lower} arm had the lower mean blind score ({writing['arms'][lower]['average']:.2f}/4).")
     if n:
         ranked = sorted(((s, v['usd']/n) for s, v in costs['stages'].items() if v['usd']),
                         key=lambda pair: -pair[1])

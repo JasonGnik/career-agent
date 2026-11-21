@@ -106,7 +106,7 @@ def apply_feedback(store, scope, job_id, request):
                             grounded=True, verdict='supported', flags=[])
                 if doc == 'cover':
                     unit.pop('attempt', None)  # The original generation attempts remain in the packet audit.
-                    unit.update(kind=change['kind'], reason=change['reason'], retried_step=change['retried_step'])
+                    unit.update(kind=change['kind'], classification=change['classification'], reason=change['reason'], retried_step=change['retried_step'])
                 replacements[i] = unit
             _refresh_document(content, doc, replacements)
         event = dict(id=rid, base_version=base_version(packet), instruction=request.instruction, scope=request.scope,

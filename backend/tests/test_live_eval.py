@@ -140,25 +140,25 @@ def remote(monkeypatch):
                 assert kwargs['model'] == 'claude-haiku-5-5'
                 data = {'requirements': []}
             elif name == 'propose_resume_edits':
-                assert kwargs['model'] == 'claude-sonnet-4-6'
+                assert kwargs['model'] == 'claude-haiku-5-5'
                 line = next(line for line in context['base_lines'] if line['editable'])
-                data = {'ordering': [], 'edits': [{'old_index': line['old_index'], 'fact_ids': line['fact_ids'],
+                data = {'ordering': [], 'edits': [{'old_index': line['old_index'], 'source_fact_id': line['source_fact_id'], 'fact_ids': line['fact_ids'],
                                                   'after': 'Built 50 new submarines.'}]}
-            elif name in ('read_letter_instructions', 'write_cover_letter', 'check_atomic_claims'):
+            elif name in ('read_letter_instructions', 'write_cover_letter', 'check_atomic_claims', 'check_atomic_claims_batch'):
                 if name == 'write_cover_letter':
                     assert context['voice_samples']['target'][0]['excerpt']
-                    assert kwargs['model'] == 'claude-sonnet-4-6'
+                    assert kwargs['model'] == 'claude-haiku-5-5'
                 data = cover_response(name, context)
             elif name == 'score_cover_letter':
-                assert kwargs['model'] == 'claude-sonnet-4-6'
+                assert kwargs['model'] == 'claude-haiku-5-5'
                 assert set(context) == {'letter', 'posting', 'facts', 'voice_samples'}
-                data = dict(relevance=4, specificity=3, voice_match=4, truthfulness=5,
-                            recruiter_preference=4, rationale='Specific letter.')
+                data = dict(relevance=1, specificity=0, voice_match=1, truthfulness=1,
+                            recruiter_preference=1, rationale='Specific letter.')
             elif name == 'score_documents':
-                assert kwargs['model'] == 'claude-sonnet-4-6'
+                assert kwargs['model'] == 'claude-haiku-5-5'
                 assert set(context['documents']) == {'A', 'B'} and 'mapping' not in context
                 assert 'strict' not in json.dumps(context['documents']).lower()
-                data = {k: dict(relevance=4, readability=4, truthfulness=5, recruiter_preference=3,
+                data = {k: dict(relevance=1, readability=1, truthfulness=1, recruiter_preference=0,
                                 rationale='Grounded qualifications.') for k in ('A', 'B')}
             elif name == 'extract_requirements':
                 assert 'facts' not in context and 'qualification_facts' not in context
@@ -223,7 +223,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert 0 < discovery_cost < before
     assert sum(costs['arms_usd'].values()) == pytest.approx(discovery_cost)
     assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
-    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 13*60
+    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 11*60
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')
     sources = goals['discovery']['sources']
@@ -242,7 +242,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert all(text in report for text in ('Goal 1', 'Goal 2', 'Goal 3', "What I'd change", 'HTTP 404',
                                            'Boards auto-added this run', 'Which sources scale', 'Human relevance review'))
     assert report.index('Goal 1') < report.index('Goal 2') < report.index('Goal 3')
-    assert remote.count('extract') == 1
+    assert remote.count('extract') == 0
 
 
 def test_missing_resume_and_budget_stop(workspace, remote):
@@ -277,7 +277,7 @@ def test_aggregate_held_and_settled_costs():
     charges = [dict(id='s', actual=.008), dict(id='m', actual=.02), dict(id='h', actual=None, reserved=.1)]
     costs = aggregate(events, charges, [{'identity': 'p'}], 1)
     assert costs['committed_usd'] == .128 and costs['remaining_usd'] == .872
-    assert costs['per_posting']['p'] == dict(input_tokens=64, output_tokens=16, usd=.02, held_usd=.1)
+    assert costs['per_posting']['p'] == dict(input_tokens=64, cache_creation_input_tokens=0, cache_read_input_tokens=0, output_tokens=16, usd=.02, held_usd=.1)
     assert costs['finder_usd_per_selected'] == .008
 
 
@@ -296,7 +296,7 @@ def test_verifier_budget_stop_prevents_further_calls(workspace, remote, monkeypa
             return {'requirements': []}
         if tool['name'] == 'propose_resume_edits':
             line = next(row for row in context['base_lines'] if row['editable'])
-            return {'ordering': [], 'edits': [{'old_index': line['old_index'], 'fact_ids': line['fact_ids'],
+            return {'ordering': [], 'edits': [{'old_index': line['old_index'], 'source_fact_id': line['source_fact_id'], 'fact_ids': line['fact_ids'],
                                                'after': line['text'] + ' updated'}]}
         assert tool['name'] == 'check_atomic_claims'
         raise BudgetStop('Verifier reservation exceeded the cap')
@@ -374,7 +374,7 @@ def test_judge_clips_nested_explanations_only(judge_reply):
     evaluate, events = judge_reply
     long = 'a' * 902
     short = long[:799] + '…'
-    ratings = dict.fromkeys(comparison.METRICS, 4)
+    ratings = dict.fromkeys(comparison.METRICS, 1)
     pair = dict(A={**ratings, 'rationale': long[:800]}, B={**ratings, 'rationale': long})
     assert evaluate(comparison.PairedReview, pair) == {**pair, 'B': {**ratings, 'rationale': short}}
     row = dict(requirement_quote=long[:900], category='C', reason=long,

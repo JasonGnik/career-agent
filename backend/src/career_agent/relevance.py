@@ -7,6 +7,7 @@ from pydantic import Field, StringConstraints, ValidationError, model_validator
 
 from .models import StrictModel
 from .profile_projection import usable
+from .postings import requirement_excerpt
 from .store import now
 
 Tier = Literal['fit', 'stretch', 'out']
@@ -78,7 +79,7 @@ def qualifications(facts):
 
 def relevance_context(job, targets, facts):
     posting = {k: job.get(k) or 'Unknown' for k in ('title', 'company', 'location')}
-    posting['description'] = job.get('posting_text') or job.get('description', '')
+    posting['description'] = requirement_excerpt(job.get('posting_text') or job.get('description', ''))
     return {'roles': targets['roles'], 'locations': targets['locations'], 'facts': facts,
             'candidate_level': targets.get('candidate_level', ''), 'exclude_levels': targets.get('exclude_levels', []),
             'posting': posting, 'workplace': job.get('remote_status')}

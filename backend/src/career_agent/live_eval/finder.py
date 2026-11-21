@@ -130,7 +130,8 @@ def benchmark(store, targets, facts, result):
                     learned_jobs.add(canonical_posting(job['url']))
             result['jobs_via_auto_added_boards'] = len(learned_jobs)
 
-        provider = AnthropicProvider(store, SCOPE, rid)
+        known_jobs = set(result['verified'])
+        provider = AnthropicProvider(store, SCOPE, rid, model_key='CAREER_FINDER_MODEL')
         for role, location in product(targets['roles'], targets['locations']):
             query, domains = f'{role} jobs {location}', DOMAINS
             source = 'Tavily ATS'
@@ -138,7 +139,7 @@ def benchmark(store, targets, facts, result):
             prefs = {'source_domains': domains, 'locations': targets['locations'], 'roles': targets['roles']}
             result['queries'].append({'query': query, 'domains': domains})
             try:
-                jobs, errors = tavily_search.web_jobs(provider, query, prefs, store, SCOPE, rid)
+                jobs, errors = tavily_search.web_jobs(provider, query, prefs, store, SCOPE, rid, known_jobs=known_jobs)
             except BudgetStop:
                 raise
             except ValueError:
@@ -147,7 +148,13 @@ def benchmark(store, targets, facts, result):
             result['errors'].extend({'query': query, **error} for error in errors)
             remember_boards(store, SCOPE, (j['url'] for j in jobs))
             for job in jobs:
-                listing, method = index.verify(job)
+                identity = canonical_posting(job['url'])
+                known_jobs.add(identity)
+                listing = result['verified'].get(identity)
+                if listing:
+                    method = 'Canonical identity already verified in this run'
+                else:
+                    listing, method = index.verify(job)
                 if listing:
                     details.populate(listing)
                 record('tavily', source, job, query, listing, method)

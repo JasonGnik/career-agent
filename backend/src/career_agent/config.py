@@ -6,7 +6,8 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[3]
-KEYS = ('CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
+HAIKU = 'claude-haiku-5-5'
+KEYS = ('CAREER_MODEL_PROVIDER', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
         'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'TAVILY_API_KEY', 'CAREER_SEARCH_PROVIDER', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
         'CAREER_TOTAL_CAP_USD', 'CAREER_RUN_CAP_USD', 'CAREER_INPUT_USD_PER_MTOK',
         'CAREER_OUTPUT_USD_PER_MTOK')
@@ -21,10 +22,12 @@ def settings():
         values.update({key: value for key, value in file_values.items()
                        if key in KEYS and value is not None and value.strip()})
     resolved = {key: os.getenv(key, str(values.get(key, ''))) for key in KEYS}
+    resolved['CAREER_MODEL_PROVIDER'] = resolved['CAREER_MODEL_PROVIDER'] or 'anthropic'
+    resolved['CAREER_OPPORTUNITY_MODEL'] = resolved['CAREER_OPPORTUNITY_MODEL'] or HAIKU
     resolved['CAREER_INTERVIEW_MODEL'] = resolved['CAREER_INTERVIEW_MODEL'] or resolved['CAREER_OPPORTUNITY_MODEL']
-    resolved['CAREER_PROFILE_IMPORT_MODEL'] = resolved['CAREER_PROFILE_IMPORT_MODEL'] or 'claude-haiku-5-5'
-    resolved['CAREER_TAILOR_MODEL'] = resolved['CAREER_TAILOR_MODEL'] or 'claude-sonnet-4-6'
-    resolved['CAREER_COVER_MODEL'] = resolved['CAREER_COVER_MODEL'] or 'claude-sonnet-4-6'
+    for key in ('CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'CAREER_PROFILE_IMPORT_MODEL',
+                'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL'):
+        resolved[key] = resolved[key] or HAIKU
     return resolved
 
 

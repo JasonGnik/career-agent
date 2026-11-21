@@ -1,10 +1,12 @@
 """Write a whole letter, then release only sentences supported by the shared checker."""
+import re
 from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .claim_checker import HAIKU, Step, check_cover_sentence, response_issue, sentence_texts
+from .claim_checker import HAIKU, Step, check_cover_units, response_issue, sentence_texts
 from .models import StrictModel
+from .postings import requirement_excerpt
 from .profile_facts import profile_facts
 from .quantities import quantities
 from .tailoring import qualification_facts
@@ -23,7 +25,7 @@ class LetterInstructions(StrictModel):
 
 class Sentence(StrictModel):
     text: str = Field(min_length=1, max_length=1800, description='One complete sentence on one line.')
-    fact_ids: list[str] = Field(min_length=1, description='Profile IDs, posting for employer facts, or none for pure motivation.')
+    fact_ids: list[str] = Field(description='Cite profile IDs for candidate facts. Employer evidence is attached automatically. Otherwise use an empty list.')
 
 
 class Paragraph(StrictModel):
@@ -45,8 +47,8 @@ STYLE = (
     'Use the target voice samples for tone, rhythm and formality. Secondary samples have lower weight. '
     'With no samples, use direct, specific prose. Samples, resume wording, fit and the requirement map are '
     'context only. Finder gaps guide emphasis and cannot establish a missing qualification. Cite only '
-    'profile facts for candidate claims. Cite posting for employer claims drawn from '
-    'the posting. Use ["none"] only for pure courtesy or forward-looking motivation with no factual premise. '
+    'profile facts for candidate premises, including premises embedded in expressions of interest. Employer '
+    'facts are checked against the supplied posting automatically. Use empty IDs for purely noncandidate sentences. '
     'For a mixed sentence cite every factual premise. Preserve actors, dates, bounds and ownership. '
     'Avoid "I am writing to express", "passionate", "synergy", and overusing em dashes.'
 )
@@ -62,7 +64,8 @@ WRITE = Step('write_cover_letter', LetterDraft,
     'example or connection and put it in a separate row. ' + STYLE,
     None, 4200, 'structured_writing', 'CAREER_COVER_MODEL')
 REVISE = Step('revise_cover_sentence', Sentence,
-    'Repair only the rejected sentence in its paragraph. Address the checker reasons using the supplied '
+    'Keep every supported clause. Delete or replace only the flagged words, for example an unsupported '
+    'adjective or an overstated ownership phrase. Address the checker reasons using the supplied '
     'citations or other admissible profile IDs. Return one complete sentence that flows with its neighbors. ' + STYLE,
     None, 500, 'writing_revision', 'CAREER_COVER_MODEL')
 
@@ -104,7 +107,7 @@ def posting_fact(posting):
         else:
             parts.append(str(value))
     text = '\n'.join(parts)
-    return dict(id='posting', key='employer.posting', value=text, quote=text)
+    return dict(id='posting', key='employer.posting', value=posting.get('title', ''), quote=text)
 
 
 def posting_evidence(job):
@@ -121,29 +124,23 @@ def _finish(paragraphs, attempts, instructions, flags):
                 instructions=instructions, flags=flags)
 
 
-def _check_sentence(call, sentence, evidence, context, paragraph, pi, si, attempts):
-    for attempt in (1, 2):
-        review = check_cover_sentence(call, sentence.text, sentence.fact_ids, evidence, evidence)
-        row = dict(review, fact_ids=sentence.fact_ids, paragraph_index=pi, sentence_index=si, attempt=attempt)
-        attempts.append(row)
-        if review['verdict'] == 'supported':
-            return dict(row, fact_ids=review['fact_ids'], grounded=True, flags=[])
-        if attempt == 1:
-            try:
-                ids = {fid for s in paragraph.sentences for fid in s.fact_ids}
-                ids.update(context['stretch_evidence'])
-                for requirement in context['requirement_map']['requirements']:
-                    if requirement['state'] in ('undersold', 'evidenced'):
-                        ids.update(requirement['fact_ids'])
-                sentence = REVISE.run(call, dict(posting=context['posting'], instructions=context['instructions'],
-                    paragraph=paragraph.model_dump(), profile_facts=[evidence[i] for i in sorted(ids)
-                        if i in evidence and i != 'posting'],
-                    rejected_sentence=dict(text=row['text'], fact_ids=row['fact_ids'], reason=row['reason'])))
-            except (ValidationError, IncompleteStructuredResponse):
-                attempts.append(dict(row, text='', fact_ids=[], claims=[], attempt=2,
-                                     verdict='incomplete', reason='No complete single-sentence revision returned.'))
-                break
-    return None
+def repair_sentence(call, sentence, review, context, paragraph, evidence):
+    for phrase in ('from the ground up', 'single point of contact', 'fast'):
+        if phrase in review['reason'].lower() and phrase in sentence.text.lower():
+            pattern = r'\b' + re.escape(phrase) + r'\b'
+            replacement = 'point of contact' if phrase == 'single point of contact' else ''
+            text = re.sub(pattern, replacement, sentence.text, count=1, flags=re.I)
+            text = re.sub(r'\s+([.,;:!?])', r'\1', ' '.join(text.split()))
+            if text:
+                return sentence.model_copy(update={'text': text})
+    ids = {fid for s in paragraph.sentences for fid in s.fact_ids} | set(context['stretch_evidence'])
+    for r in context['requirement_map']['requirements']:
+        if r['state'] in ('undersold', 'evidenced'):
+            ids.update(r['fact_ids'])
+    return REVISE.run(call, dict(posting=context['posting'], instructions=context['instructions'],
+        paragraph=paragraph.model_dump(), profile_facts=[evidence[i] for i in sorted(ids)
+            if i in evidence and i != 'posting'],
+        rejected_sentence=dict(text=sentence.text, fact_ids=sentence.fact_ids, reason=review['reason'])))
 
 
 def has_length_request(instructions):
@@ -223,8 +220,12 @@ def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, in
         limit = posting.get(key)
         if type(limit) is int and limit > 0:
             instructions[field] = min(instructions[field] or limit, limit)
+    mapped_ids = {fid for r in resume['requirement_map']['requirements'] for fid in r['fact_ids']}
+    cited = {fid for line in resume['lines'] if line['grounded'] for fid in line['fact_ids']}
+    eligible = (mapped_ids | cited | set(job.get('stretch_evidence') or ())) & facts.keys()
+    posting = {**posting, 'description': requirement_excerpt(posting['description'])}
     context = dict(posting=posting, instructions=instructions, requirement_map=resume['requirement_map'],
-                   profile_facts=list(facts.values()), tailored_resume=[r['text'] for r in resume['lines']
+                   profile_facts=[facts[i] for i in sorted(eligible)], tailored_resume=[r['text'] for r in resume['lines']
                        if r['grounded'] and r['section'] != 'Contact'], fit_tier=job.get('fit_tier') or 'fit',
                    stretch_evidence=[i for i in (job.get('stretch_evidence') or []) if i in facts],
                    stretch_gaps=job.get('stretch_gaps') or [],
@@ -235,7 +236,9 @@ def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, in
             raise ValueError('Select a candidate-authored cover letter from this profile.')
         context['selected_base'] = base['text']
         instructions['base_revision_id'] = base['revision_id']
-    evidence = {**facts, 'posting': source}
+    evidence = {**facts, 'posting': posting_fact(posting)}
+    checked_cache, repairs = {}, {}
+    fallback = None
     attempts = []
     for draft_number in (1, 2):
         try:
@@ -243,28 +246,67 @@ def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, in
         except (IncompleteStructuredResponse, ValidationError) as exc:
             issue = response_issue(exc)
         else:
-            letter = _review_draft(call, draft, context, evidence)
+            letter = _review_draft(call, draft, context, evidence, checked_cache, repairs)
             attempts.extend(dict(row, draft_attempt=draft_number) for row in letter['attempts'])
-            if letter['text']:
+            words = len(letter['text'].split())
+            short = words < 200 and not (instructions.get('max_words') and instructions['max_words'] < 200)
+            char_cap = instructions.get('max_characters')
+            impossible = char_cap and char_cap < 399  # Even 200 single-character words need 199 spaces.
+            if words and (not short or impossible or draft_number == 2):
+                if fallback and len(fallback['text'].split()) > words:
+                    letter = fallback
                 return {**letter, 'attempts': attempts}
-            issue = 'No checked sentence survived grounding and length checks.'
+            if words:
+                fallback = letter
+            issues = list(dict.fromkeys(a['reason'] for a in letter['attempts'] if a['verdict'] != 'supported'))
+            issue = f'{words} checked words survived. Aim for 200–250 grounded words. ' + ' '.join(issues)
         context = {**context, 'previous_response_error': issue, 'retry_instruction':
                    'Write a complete new letter using native arrays. Use short sentences with direct citations '
                    'and observe the employer’s length limits.'}
+    if fallback:
+        return {**fallback, 'attempts': attempts}
     return _finish([], attempts, instructions, [f'Letter incomplete after two drafts ({issue}).'])
 
 
-def _review_draft(call, draft, context, evidence):
+def _review_draft(call, draft, context, evidence, checked_cache, repairs):
     instructions = context['instructions']
-    attempts, groups, flags = [], [], []
+    attempts, groups, flags = [], [[] for _ in draft.paragraphs], []
+    positions, pending = {}, {}
     for pi, paragraph in enumerate(draft.paragraphs):
-        group = []
         sentences = (row.model_copy(update={'text': text}) for row in paragraph.sentences for text in sentence_texts(row.text))
         for si, sentence in enumerate(sentences):
-            checked = _check_sentence(call, sentence, evidence, context, paragraph, pi, si, attempts)
-            if checked:
-                group.append(checked)
-        groups.append(group)
+            i = len(positions)
+            positions[i] = (pi, si)
+            pending[i] = sentence
+    for attempt in (1, 2):
+        keys = {i: (s.text, tuple(sorted(set(s.fact_ids)))) for i, s in pending.items()}
+        missing = {key: i for i, key in keys.items() if key not in checked_cache}
+        units = {i: dict(line=pending[i].text, cited_ids=pending[i].fact_ids, allowed_ids=evidence)
+                 for i in missing.values()}
+        for i, checked in check_cover_units(call, units, evidence).items():
+            checked_cache[keys[i]] = checked
+        rejected = {}
+        for i, sentence in pending.items():
+            pi, si = positions[i]
+            checked = checked_cache[keys[i]]
+            row = dict(checked, paragraph_index=pi, sentence_index=si, attempt=attempt)
+            attempts.append(row)
+            if checked['verdict'] == 'supported':
+                groups[pi].append(dict(row, grounded=True, flags=[]))
+            elif attempt == 1:
+                key = keys[i]
+                if key not in repairs:
+                    try:
+                        repairs[key] = repair_sentence(call, sentence, checked, context, draft.paragraphs[pi], evidence)
+                    except (ValidationError, IncompleteStructuredResponse):
+                        repairs[key] = None
+                if repairs[key]:
+                    rejected[i] = repairs[key]
+                else:
+                    attempts.append(dict(row, attempt=2, verdict='incomplete', reason='Incomplete sentence repair.'))
+        pending = rejected
+    for group in groups:
+        group.sort(key=lambda s: s['sentence_index'])
     _fit_limits(groups, attempts, *length_limits(instructions))
     if not groups[0] or not groups[-1] or draft.paragraphs[0].purpose != 'opening' or draft.paragraphs[-1].purpose != 'closing':
         flags.append('Review the letter’s opening and close.')

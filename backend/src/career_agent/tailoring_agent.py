@@ -4,8 +4,9 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .claim_checker import HAIKU, Step, check_line, response_issue
+from .claim_checker import HAIKU, Step, check_document, response_issue
 from .models import StrictModel
+from .postings import requirement_excerpt
 from .packet_revision import Index, revise_wording
 from .profile_model_import import source_span
 from .writing_structured import IncompleteStructuredResponse
@@ -27,6 +28,7 @@ class RequirementMap(StrictModel):
 
 
 class ResumeEdit(StrictModel):
+    source_fact_id: str = Field(description="Copy the target line’s source_fact_id before reordering.")
     old_index: Index
     after: str = Field(min_length=1, max_length=1300)
     fact_ids: list[str]
@@ -55,9 +57,9 @@ WRITE = Step('propose_resume_edits', ResumeProposal,
     'bullets with the strongest overlap and use stretch_evidence to identify finder-highlighted supporting facts. '
     'Finder hints never authorize strengthening. Return the complete permutation of editable bullet indices per role; preserve ties. '
     'Rewrite the bullets that best demonstrate the core requirements. Lead with the relevant work and trim '
-    'incidental detail from long bullets. Return only changed lines, each anchored to its own index with all '
+    'incidental detail from long bullets. Return only changed lines, each anchored to its original old_index AND source_fact_id before ordering, with all '
     'and only the fact IDs used. Preserve '
-    'original attribution, level of ownership, dates, units and qualifiers. Only undersold requirements authorize '
+    'the target bullet’s main work, ownership verbs, duration, scope and every quantity. Do not replace it with a sibling accomplishment. Only undersold requirements authorize '
     'adding or strengthening a qualification, and only using the allowed IDs for that line. Summary/skills can '
     'summarize evidence across roles without transferring it. Do not introduce lines or change history. '
     'On revision, replace unsupported clauses with the closest evidenced wording. Address each rejected index '
@@ -83,6 +85,7 @@ def requirement_map(call, posting, lines, facts):
         return mapped, flags
     context = dict(posting=posting, base_lines=lines, profile_facts=list(facts.values()))
     try:
+        context['posting'] = [requirement_excerpt(part) for part in posting]
         items = MAP.run(call, context).requirements
     except (ValidationError, IncompleteStructuredResponse):
         mapped['status'] = 'incomplete'
@@ -122,6 +125,9 @@ def run_agent(call, job, base, specs, facts):
                           fact_ids=line['fact_ids'], editable=editable))
         if spec.bullet:
             roles[spec.group].append(i)
+    for line in lines:
+        if line['editable']:
+            line['source_fact_id'] = line['fact_ids'][0]
     mapped, flags = requirement_map(call, posting, lines, facts)
     changes, attempts, positions = {}, defaultdict(list), {}
     if not call or (mapped['status'] == 'incomplete' and not mapped['requirements']):
@@ -133,17 +139,21 @@ def run_agent(call, job, base, specs, facts):
             attribution[line['role']].update(line['fact_ids'])
     allowed = {}
     undersold = [r for r in mapped['requirements'] if r['state'] == 'undersold']
+    sibling_ids = {fid for line in lines if line['role'] and line['editable'] for fid in line['fact_ids']}
     for line in lines:
         if not line['editable']:
             continue
         extra = {fid for r in undersold for fid in r['fact_ids']
-                 if not line['role'] or fact_role(facts[fid]) == line['role']}
+                 if (not r['base_indices'] or line['old_index'] in r['base_indices'] or not line['role'])
+                 and (not line['role'] or (fact_role(facts[fid]) == line['role'] and fid not in sibling_ids))}
         allowed[line['old_index']] = set(line['fact_ids']) | extra | attribution[line['role']]
         line['allowed_fact_ids'] = sorted(allowed[line['old_index']])
     if not allowed:
         return mapped, changes, attempts, positions, flags
 
-    context = dict(posting=posting, requirements=mapped['requirements'], base_lines=lines, facts=list(facts.values()))
+    relevant = set.union(*allowed.values()) | {fid for r in mapped['requirements'] for fid in r['fact_ids']}
+    context = dict(posting=[job.get('title', ''), *[r['quote'] for r in mapped['requirements']]],
+                   requirements=mapped['requirements'], base_lines=lines, facts=[facts[i] for i in sorted(relevant)])
     tier = job.get('fit_tier') or 'fit'
     context['fit_tier'] = tier
     if tier == 'stretch':
@@ -151,6 +161,7 @@ def run_agent(call, job, base, specs, facts):
         stretch_ids = undersold_ids.intersection(job.get('stretch_evidence') or [])
         context['stretch_evidence'] = sorted(stretch_ids)
     pending = set(allowed)
+    previous_checks = {}
     for attempt in (1, 2):
         try:
             proposal = WRITE.run(call, context, retry_invalid=attempt == 1)
@@ -166,7 +177,7 @@ def run_agent(call, job, base, specs, facts):
                 else:
                     flags.append('An invalid within-role ordering was ignored.')
         counts = Counter(e.old_index for e in proposal.edits)
-        retry = set()
+        retry, units, checked_edits = set(), {}, {}
         for edit in proposal.edits:
             i = edit.old_index
             if i not in pending:
@@ -178,13 +189,29 @@ def run_agent(call, job, base, specs, facts):
                 continue
             if counts[i] > 1:
                 checked = dict(verdict='unsupported', claims=[], reason='Multiple edits targeted this line.')
+            elif edit.source_fact_id != base[i]['fact_ids'][0]:
+                checked = dict(verdict='unsupported', claims=[], reason='Source fact does not match the target index.')
             elif edit.after == base[i]['text']:
                 continue
             else:
                 additions = [dict(quote=r['quote'], fact_ids=sorted(set(r['fact_ids']) & set(edit.fact_ids)))
                              for r in undersold if set(r['fact_ids']).intersection(edit.fact_ids)]
                 policy = dict(original=base[i]['text'], role=specs[i].group, authorized_additions=additions)
-                checked = check_line(call, edit.after, edit.fact_ids, facts, allowed[i], edit_policy=policy)
+                key = (i, edit.after, tuple(sorted(edit.fact_ids)))
+                if key in previous_checks:
+                    checked_edits[i] = previous_checks[key]
+                    continue
+                units[i] = dict(line=edit.after, cited_ids=edit.fact_ids, allowed_ids=allowed[i], edit_policy=policy)
+                continue
+            checked_edits[i] = checked
+        for i, checked in check_document(call, units, facts).items():
+            key = (i, units[i]['line'], tuple(sorted(units[i]['cited_ids'])))
+            previous_checks[key] = checked_edits[i] = checked
+        for edit in proposal.edits:
+            i = edit.old_index
+            if i not in checked_edits:
+                continue
+            checked = checked_edits.pop(i)
             attempts[i].append({**edit.model_dump(), 'attempt': attempt, **checked})
             if checked['verdict'] == 'supported':
                 changes[i] = {**base[i], 'text': edit.after, 'claims': checked['claims'],
@@ -223,9 +250,11 @@ def _feedback_policy(resume, line, change, facts):
                      any(f['key'] == 'profile.summary' or f['key'].startswith('skills.') for f in anchors))
     additions = []
     if qualification:
+        sibling_ids = {fid for other in resume['base_lines'] if other is not original for fid in other['fact_ids']}
         for row in (resume.get('requirement_map') or {}).get('requirements', []):
             eligible = [fid for fid in row['fact_ids'] if fid in facts and
-                        (role is None or fact_role(facts[fid]) == role)]
+                        (role is None or (fact_role(facts[fid]) == role and fid not in sibling_ids
+                         and (not row.get('base_indices') or change['old_index'] in row['base_indices'])))]
             if row['state'] == 'undersold' and eligible:
                 additions.append(dict(quote=row['quote'], fact_ids=eligible))
                 ids.update(eligible)

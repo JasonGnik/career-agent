@@ -95,8 +95,16 @@ def render_diff(resume):
             + '\n'.join(cell(f) for f in resume['flags']) + '\n')
 
 
-def write_materials(store, job, folder, profile):
-    rid = f'writing-{folder.name}-{ident()}'
+def revert_reasons(resume):
+    """Retain the last actionable reason and line identity even when a writer omits its revision."""
+    return [dict(old_index=row['old_index'], fact_ids=row['fact_ids'],
+                 reason=next((a['reason'] for a in reversed(row['attempts']) if a.get('reason')),
+                             'No checked replacement.'))
+            for row in resume['diff'] if row.get('verdict') == 'reverted']
+
+
+def write_materials(store, job, folder, profile, *, run_id=None):
+    rid = run_id or f'writing-{folder.name}-{ident()}'
     identity = job['identity']
     with packet_writers(store, SCOPE, job, profile['document']['id'], True, run_id=rid) as call:
         if call is None:
@@ -116,7 +124,9 @@ def write_materials(store, job, folder, profile):
                 ['Draft', 'Paragraph', 'Sentence', 'Attempt', 'Text', 'Verdict', 'Reason', 'Fact IDs'],
                 ([a.get('draft_attempt', 1), a['paragraph_index'] + 1, a['sentence_index'] + 1, a['attempt'], a['text'], a['verdict'],
                   a.get('omitted_reason') or a['reason'], ', '.join(a['fact_ids'])] for a in letter['attempts'])) + '\n')
-    return {'folder': folder.name, 'identity': identity, 'changes': resume['summary'],
+    cost = store.run_cost(SCOPE, rid)
+    store.event(SCOPE, rid, 'application_cost', dict(posting=identity, stages=cost['stages'], usd=cost['estimated_usd']))
+    return {'reverts': revert_reasons(resume), 'cost_usd': cost['estimated_usd'], 'stages': cost['stages'], 'folder': folder.name, 'identity': identity, 'changes': resume['summary'],
             'resume_flags': resume['flags'], 'cover_flags': letter['flags']}
 
 

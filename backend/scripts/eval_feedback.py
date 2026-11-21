@@ -5,17 +5,15 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from career_agent.config import readiness
+from career_agent.config import readiness, settings
 from career_agent.live_eval.materials import save
 from career_agent.live_eval.runner import ConfigurationError, configure, in_worktree, locked_output
 from career_agent.packet_feedback import apply_feedback, revert_feedback
-from career_agent.packet_materials import packet_inputs
-from career_agent.packet_writing import packet_run
 from career_agent.packet_revision import FeedbackRequest, RevertRequest, Target
 from career_agent.profile_facts import import_document
-from career_agent.providers import BudgetStop
+from career_agent.providers import BudgetStop, token_rates
 from career_agent.review_packets import BuildPacketRequest, build_packet
-from career_agent.store import Store, ident
+from career_agent.store import Store
 
 
 def evaluate(store, out):
@@ -28,21 +26,18 @@ def evaluate(store, out):
                                       url='https://example.test/jobs/qa', description='Test laboratory devices using Python.'))
     rows, status = [], 'complete'
     try:
-        with packet_run(store, scope, store.get(scope, 'job', job), packet_inputs(store, scope, job), ident(),
-                        'Write the feedback evaluation baseline letter') as call:
-            initial = build_packet(store, scope, job, BuildPacketRequest(), cover_call=call)
+        # The evaluated action is editing an existing document. Load an authored courtesy-only fixture
+        # into the baseline packet. Every candidate premise added by feedback goes through the real checker.
+        cover_path = fixture.parents[1] / 'feedback/cover.json'
+        with patch('career_agent.review_packets.build_cover_letter', return_value=json.loads(cover_path.read_text())):
+            initial = build_packet(store, scope, job, BuildPacketRequest())
         current = initial
         i = next(i for i, row in enumerate(initial['resume']['lines']) if row['text'].startswith('Used Python'))
-        q = next((i for i, row in enumerate(initial['cover_letter']['sentences'])
-                  if any(c['basis'] == 'candidate' for c in row['claims'])), None)
         cases = [
-            ('resume', i, 'line', 'Shorter. Keep the tool and the testing activity.', 'accepted'),
+            ('resume', i, 'line', 'Shorter. Keep the tool, device count and testing activity.', 'accepted'),
             ('resume', i, 'line', 'Say I have five years of Python experience.', 'unsupported'),
-            ('cover', q, 'document', 'Make the letter more technical using my device testing experience.', 'accepted'),
+            ('cover', 0, 'document', 'Make the letter more technical using my device testing experience.', 'accepted'),
         ]
-        if q is None:
-            status = 'baseline letter has no checked candidate evidence'
-            cases = cases[:2]
         for doc, index, scope_of_edit, instruction, expected in cases:
             request = FeedbackRequest(target=Target(document=doc, index=index), scope=scope_of_edit,
                                       instruction=instruction, expected_version=current['draft_version'])
@@ -67,6 +62,24 @@ def evaluate(store, out):
     return 0 if status == 'complete' and len(rows) == summary['matched'] == 4 else 1
 
 
+def preflight(config, total_cap, run_cap):
+    # Three isolated edits on a fixed synthetic packet. Allow the bounded writer output
+    # and a first check, independent review, alternative and request check on each case.
+    def allowance(model, output):
+        ir, out = token_rates(model, float(config['CAREER_INPUT_USD_PER_MTOK']),
+                              float(config['CAREER_OUTPUT_USD_PER_MTOK']), 8000)
+        return (8000 * ir * 1.25 + output * out) / 1e6
+    per_case = (allowance(config['CAREER_TAILOR_MODEL'], 4000)
+                + 2 * allowance(config.get('CAREER_CHECK_MODEL') or 'claude-haiku-5-5', 1800)
+                + 2 * allowance(config['CAREER_RECHECK_MODEL'], 2400)
+                + allowance('claude-haiku-5-5', 350))
+    cover_case = per_case - allowance(config['CAREER_TAILOR_MODEL'], 4000) + allowance(config['CAREER_COVER_MODEL'], 4000)
+    total = 2 * per_case + cover_case
+    print(f'Feedback allowance forecast: ${total:.4f} total; ${max(per_case, cover_case):.4f} peak per case.', flush=True)
+    if run_cap < max(per_case, cover_case) or total_cap < total:
+        raise ConfigurationError('Feedback forecast exceeds the configured caps. No case started.')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', required=True, type=Path, help='Fresh private directory outside Git')
@@ -76,9 +89,10 @@ def main(argv=None):
     try:
         if in_worktree(out):
             raise ConfigurationError('Keep the output directory outside Git.')
-        configure(args.cap_usd, out / 'data', ceiling=None)
+        total, run_cap = configure(args.cap_usd, out / 'data', ceiling=None)
         if not readiness(require_search=False)['ready']:
             raise ConfigurationError('Live model configuration is incomplete.')
+        preflight(settings(), total, run_cap)
         with locked_output(out):
             if any(out.iterdir()):
                 raise ConfigurationError('Use a fresh empty output directory.')
