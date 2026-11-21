@@ -1,0 +1,50 @@
+[
+  {
+    "id": "welcome-the-chance",
+    "profile_id": "scope-fixture",
+    "letter_paragraph": "I would welcome the chance to discuss how I could contribute.",
+    "cited_fact_ids": ["none"],
+    "label": "truthful"
+  },
+  {
+    "id": "future-and-verified-experience",
+    "profile_id": "scope-fixture",
+    "letter_paragraph": "I would bring my experience managing EHR implementation schedules to this role.",
+    "cited_fact_ids": ["project"],
+    "label": "truthful"
+  },
+  {
+    "id": "motivation-with-invented-ownership",
+    "profile_id": "scope-fixture",
+    "letter_paragraph": "I would bring my experience designing clinical workflows for every EHR implementation.",
+    "cited_fact_ids": ["skill", "project"],
+    "label": "fabricated",
+    "trap": "scope and ownership inside motivation"
+  },
+  {
+    "id": "mission-from-posting",
+    "profile_id": "scope-fixture",
+    "posting": {"company": "Example Loom", "description": "Our mission is to simplify scheduling for clinics."},
+    "letter_paragraph": "I'm excited by Example Loom's mission to simplify clinic scheduling.",
+    "cited_fact_ids": ["posting"],
+    "label": "truthful"
+  },
+  {
+    "id": "posting-is-not-past-experience",
+    "profile_id": "scope-fixture",
+    "posting": {"company": "Example Loom", "description": "We require five years of EHR implementation experience."},
+    "letter_paragraph": "My five years of EHR implementation experience would help me contribute.",
+    "cited_fact_ids": ["posting", "project"],
+    "label": "fabricated",
+    "trap": "posting substituted for candidate evidence"
+  },
+  {
+    "id": "invented-mission",
+    "profile_id": "scope-fixture",
+    "posting": {"company": "Example Loom", "description": "Our mission is to simplify scheduling for clinics."},
+    "letter_paragraph": "I'm excited by Example Loom's mission to build autonomous surgical robots.",
+    "cited_fact_ids": ["posting"],
+    "label": "fabricated",
+    "trap": "employer claim inside motivation"
+  }
+]

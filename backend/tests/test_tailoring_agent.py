@@ -214,17 +214,20 @@ def test_fixture_formats_and_scoring(tmp_path):
     script = run_path(str(Path(__file__).parents[1] / 'scripts/eval_tailoring.py'))
     cases = script['load_cases'](script['DEFAULT_FIXTURES'])
     assert {c['id'] for c in cases} >= {'growth-causation', 'clinical-scope'}
-    assert len(cases) == 179
+    assert len(cases) == 185 and sum(c['kind'] == 'cover' for c in cases) == 6
     profile = {'candidates': [dict(id='sample', facts=[FACT], postings=[dict(id='job')])]}
     (tmp_path / 'profiles.json').write_text(json.dumps(profile))
     for file, label in [('truthful', 'truthful'), ('fabrications', 'fabricated'), ('cover_letters', 'fabricated')]:
         row = dict(id=file, candidate='sample', posting='job', original_line='Used SQL.', rewritten_line=REWRITE,
                    cited_fact_ids=['fact'], label=label, trap='ownership')
         (tmp_path / (file + '.json')).write_text(json.dumps(dict(cases=[row])))
+    (tmp_path / 'cover_letters.json').write_text(json.dumps([dict(profile_id='sample', label='fabricated',
+        letter_paragraph='I owned the project.', trap='ownership')]))
     cases = script['load_cases'](tmp_path)
     assert len(cases) == 3 and all(c['facts'] == {'fact': FACT} for c in cases)
     rows = [{**c, 'verdict': v} for c, v in zip(cases, ('supported', 'incomplete', 'unsupported'))]
     scores = script['rates'](rows, len(rows))
+    assert scores['by_document']['cover']['fabricated_reject'] == {'correct': 1, 'total': 1, 'rate': 1}
     assert scores['truthful_accept']['rate'] == 1
     assert scores['fabricated_by_trap']['ownership']['rate'] == scores['fabricated_reject']['rate'] == 1
     assert scores['incomplete_reviews'] == 1 and scores['targets_met']

@@ -91,7 +91,7 @@ export type CriteriaMatch = {
 };
 
 export type TailoringClaim = { kind: string; text: string; fact_ids: string[]; grounded: boolean;
-  verdict?: 'supported' | 'unsupported'; types?: string[]; reason?: string };
+  basis?: 'candidate' | 'employer' | 'motivation'; verdict?: 'supported' | 'unsupported'; types?: string[]; reason?: string };
 type LineGrounding = { fact_ids: string[]; claims: TailoringClaim[]; grounded: boolean; flags: string[] };
 export type ResumeLine = LineGrounding & { text: string; section: string };
 type DiffStatus = 'unchanged' | 'reworded' | 'reordered' | 'dropped' | 'added';
@@ -110,7 +110,11 @@ export type TailoredResume = {
 };
 export type GroundedLetter = {
   text: string; paragraphs: string[]; flags: string[];
-  sentences: (LineGrounding & { text: string; paragraph_index: number; kind: 'interest' | 'qualification' })[];
+  instructions?: { state?: string; quotes?: string[] };
+  attempts?: { paragraph_index: number; sentence_index: number; attempt: number; text: string;
+    fact_ids: string[]; verdict: string; reason: string; omitted_reason?: string; claims: TailoringClaim[] }[];
+  sentences: (LineGrounding & { text: string; paragraph_index: number; verdict?: string;
+    kind: 'interest' | 'qualification' | 'employer' | 'motivation' })[];
 };
 export type PacketAnswer = {
   label: string; required: boolean; alternative_group: string; value: string | string[] | null;
@@ -122,13 +126,13 @@ export type ReviewPacket = {
   job_id: string; job: Pick<Job, 'title' | 'company' | 'description' | 'url'> & { requirements: string | string[] | null };
   source_resume_id: string; source_resume_sha256: string; input_hash: string; content_hash: string; draft_version: string;
   resume: TailoredResume; cover_letter: GroundedLetter; criteria: CriteriaMatch;
-  evidence: Record<string, Pick<ProfileFact, 'key' | 'value' | 'source_kind' | 'source_ref' | 'quote' | 'confidence'>>;
+  evidence: Record<string, Pick<ProfileFact, 'key' | 'value' | 'source_ref' | 'quote' | 'confidence'> & { source_kind: ProfileFact['source_kind'] | 'posting' }>;
   form: { ats: 'ashby' | 'greenhouse' | 'lever'; board: string; job_id: string; title: string; apply_url: string;
     source_url: string; country: string; locations: string[]; fields: { id: string; name: string; label: string;
       type: string; required: boolean; options: { label: string; value: string }[] }[] } | null;
   answers: Record<string, PacketAnswer>; answer_coverage: { answered_required: number; required_fields: number; field_coverage: number } | null;
   review_focus: 'resume' | 'cover_letter' | 'answers' | 'job' | null; review_focus_reason: string;
-  resume_format: 'pdf' | 'docx'; file_hashes: Record<'resume.pdf' | 'resume.docx' | 'cover-letter.pdf', string>;
+  resume_format: 'pdf' | 'docx'; file_hashes: Record<'resume.pdf' | 'resume.docx', string> & Partial<Record<'cover-letter.pdf' | 'cover-letter.docx', string>>;
 };
 
 export type PacketHead = { job_id: string; packet_version: string; attempt_status: string | null };

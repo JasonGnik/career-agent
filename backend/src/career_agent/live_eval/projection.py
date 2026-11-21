@@ -43,9 +43,15 @@ def forecast(stages, config, targets, profile, n, posting_chars=10000, *, board_
         estimate['tailor'] = n * (model_cost(HAIKU, posting_tokens + 2*fact_tokens + 900, 1600)
                                   + 2*model_cost(r, posting_tokens + 2*fact_tokens + 2200, 1000)
                                   + 2*editable*(model_cost(HAIKU, 1000, 350) + model_cost(SONNET, 800, 160))
-                                  + model_cost(c, 1000 + voice, 600) + 4*model_cost(HAIKU, 700, 180))
+                                  + model_cost(HAIKU, posting_tokens + 500, 300)
+                                  + model_cost(c, posting_tokens + 2*fact_tokens + voice + 1500, 1500)
+                                  + 10*model_cost(HAIKU, 1000, 350) + 2*model_cost(HAIKU, 1000 + 2*posting_tokens, 350)
+                                  + 5*model_cost(SONNET, 800, 200)
+                                  + 2*(model_cost(c, posting_tokens + 2*fact_tokens + voice + 1800, 140)
+                                       + model_cost(HAIKU, 1000, 350) + model_cost(SONNET, 800, 200)))
     if 'compare' in stages:
-        estimate['compare'] = n * model_cost(SONNET, 1700 + posting_tokens + fact_tokens*2, 700)
+        estimate['compare'] = n * (model_cost(SONNET, 1700 + posting_tokens + fact_tokens*2, 700)
+                                   + model_cost(SONNET, 1000 + posting_tokens + fact_tokens + voice, 400))
     if 'gap' in stages:
         estimate['gap'] = n * (model_cost(HAIKU, 700 + posting_tokens, 900) +
                                model_cost(HAIKU, 2000 + fact_tokens*2, 1500))

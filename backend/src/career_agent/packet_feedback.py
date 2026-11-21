@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 
 from .cover_feedback import refresh_paragraphs, revise_cover
+from .cover_letter import posting_evidence, voice_samples
 from .packet_materials import editable_applications, packet_inputs, read_packet, save_packet
 from .packet_revision import base_version, units
 from .packet_writing import packet_run
@@ -43,7 +44,9 @@ def _refresh_document(packet, document, replacements):
     retained = [flag for flag in material['flags'] if flag not in replaced_flags]
     material['flags'] = list(dict.fromkeys([*retained, *(flag for row in rows for flag in row['flags'])]))
     if document == 'cover':
-        refresh_paragraphs(packet['cover_letter'], replacements)
+        refresh_paragraphs(material)
+        if 'posting' not in packet['evidence'] and any('posting' in row['fact_ids'] for row in rows):
+            packet['evidence']['posting'] = posting_evidence(dict(packet['job'], id=packet['job_id']))
         return
     resume = packet['resume']
     for change in resume['diff']:
@@ -80,11 +83,6 @@ def _publish(store, scope, current, content, event):
     return dict(packet=packet, feedback={**event, 'version': packet['draft_version']})
 
 
-def revise_unit(call, packet, request, facts, cost):
-    revise = revise_resume if request.target.document == 'resume' else revise_cover
-    return revise(call, packet, request, facts, cost)
-
-
 def apply_feedback(store, scope, job_id, request):
     packet = _current(store, scope, job_id, request.expected_version, request.target)
     facts = {f['id']: f for f in profile_facts(store, scope) if usable(f) and f['id'] in packet['evidence']}
@@ -92,14 +90,24 @@ def apply_feedback(store, scope, job_id, request):
     with packet_run(store, scope, {**packet['job'], 'id': job_id}, packet['input_hash'], rid, 'Review packet feedback') as call:
         def cost():
             return store.run_cost(scope, rid)['estimated_usd']
-        rows = revise_unit(call, packet, request, facts, cost)
+        doc = request.target.document
+        if doc == 'cover':
+            rows = revise_cover(call, packet, request, facts, cost, samples=voice_samples(store, scope))
+        else:
+            rows = revise_resume(call, packet, request, facts, cost)
         verdict = rows[0]['verdict']
         content = deepcopy(packet)
         if verdict == 'accepted':
-            doc = request.target.document
             originals = units(packet, doc)
-            replacements = {r['index']: {**originals[r['index']], 'text': r['after'], 'claims': r['claims'],
-                            'fact_ids': r['fact_ids'], 'grounded': True, 'verdict': 'supported', 'flags': []} for r in rows}
+            replacements = {}
+            for change in rows:
+                i = change['index']
+                unit = dict(originals[i], text=change['after'], claims=change['claims'], fact_ids=change['fact_ids'],
+                            grounded=True, verdict='supported', flags=[])
+                if doc == 'cover':
+                    unit.pop('attempt', None)  # The original generation attempts remain in the packet audit.
+                    unit.update(kind=change['kind'], reason=change['reason'], retried_step=change['retried_step'])
+                replacements[i] = unit
             _refresh_document(content, doc, replacements)
         event = dict(id=rid, base_version=base_version(packet), instruction=request.instruction, scope=request.scope,
                      target=request.target.model_dump(), verdict=verdict, changes=rows, cost_usd=cost())

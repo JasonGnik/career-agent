@@ -5,7 +5,7 @@ from zipfile import ZipFile
 import pytest
 from pypdf import PdfReader
 
-from career_agent.tailoring_render import render_cover_pdf, render_resume
+from career_agent.tailoring_render import render_cover, render_cover_pdf, render_resume
 
 
 def line(section, text):
@@ -53,14 +53,17 @@ def test_cover_pdf_selectable_deterministic_and_grounded():
         {'text': t, 'grounded': True, 'paragraph_index': i} for i, t in enumerate(paragraphs)]}
     pdf = render_cover_pdf(cover)
     assert PdfReader(BytesIO(pdf)).pages[0].extract_text().splitlines() == paragraphs
-    assert render_cover_pdf(cover) == pdf
+    assert render_cover(cover) == pdf
+    with ZipFile(BytesIO(render_cover(cover, 'docx'))) as archive:
+        root = ElementTree.fromstring(archive.read('word/document.xml'))
+        assert [p.find('.//{*}t').text for p in root.findall('.//{*}p')] == paragraphs
     cover['sentences'][1]['grounded'] = False
     with pytest.raises(ValueError, match='supported sentences'):
-        render_cover_pdf(cover)
+        render_cover(cover)
     cover['sentences'][1]['grounded'] = True
     cover['paragraphs'][1] = 'An unreviewed replacement.'
     with pytest.raises(ValueError, match='differ from'):
-        render_cover_pdf(cover)
+        render_cover(cover)
 
 
 @pytest.mark.parametrize('format', ['pdf', 'docx'])

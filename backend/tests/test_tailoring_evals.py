@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from career_agent.cover_letter import build_cover_letter
 from career_agent.profile_facts import import_document, profile_facts
 from career_agent.review_packets import select_review_focus
 from career_agent.store import Store
@@ -41,8 +40,7 @@ def materials(candidates):
         facts = {f['id']: f for f in profile_facts(store, scope)}
         for job_id, job in JOBS.items():
             resume = tailor_resume(store, scope, job, resume_id=resume_id)
-            letter = build_cover_letter(store, scope, job, resume)
-            outputs.append((scope, job_id, facts, resume, letter))
+            outputs.append((scope, job_id, facts, resume))
     return outputs
 
 
@@ -65,38 +63,17 @@ def assert_claim_evidence(claim, row, facts):
     assert phrase and all(has_term(' '.join(words(f['value'])), phrase) for f in cited), (claim, cited)
 
 
-def assert_displayed_qualification(section, line, facts):
-    # A model might omit an invented clause from its claims array. Check the actual
-    # outgoing text too. These fixture qualifications use the deterministic writer.
-    values = list(dict.fromkeys(facts[i]['value'] for i in line['fact_ids']))
-    if section == 'resume':
-        assert any(line['text'] == joiner.join(values) for joiner in (' ', ' | ', ' at ', ' – ')), line
-    else:
-        value, = values
-        observed = words(line['text'])
-        assert observed in [words(value), ['i'] + words(value),
-                            ['my', 'skills', 'include'] + words(value)], line
-
-
 def test_truthfulness_rate(materials):
-    counts = {'resume': 0, 'cover_letter': 0}
-    for scope, job_id, facts, resume, letter in materials:
-        assert len(letter['paragraphs']) == 3 and len(letter['text'].split()) <= 250
-        for section, rows in [('resume', resume['lines']), ('cover_letter', letter['sentences'])]:
-            for row in rows:
-                assert row['grounded'] and not row['flags'], (scope, job_id, row)
-                if section == 'cover_letter' and row['kind'] == 'interest':
-                    assert not row['claims'] and not row['fact_ids']
-                    continue
-                assert row['fact_ids'] and row['claims'], (scope, job_id, row)
-                for claim in row['claims']:
-                    assert_claim_evidence(claim, row, facts)
-                    counts[section] += 1
-                assert_displayed_qualification(section, row, facts)
-    assert counts == {'resume': 396, 'cover_letter': 41}
-    total = sum(counts.values())
-    print(f"Grounded candidate claims: {total}/{total} (100%), "
-          f"{counts['resume']} resume and {counts['cover_letter']} letter across {len(materials)} pairs")
+    count = 0
+    for scope, job_id, facts, resume in materials:
+        for row in resume['lines']:
+            assert row['grounded'] and not row['flags'] and row['fact_ids'] and row['claims'], (scope, job_id, row)
+            for claim in row['claims']:
+                assert_claim_evidence(claim, row, facts)
+                count += 1
+            values = list(dict.fromkeys(facts[i]['value'] for i in row['fact_ids']))
+            assert any(row['text'] == sep.join(values) for sep in (' ', ' | ', ' at ', ' – '))
+    assert count == 396
 
 
 def test_posting_instruction_does_not_change_candidate_claims(candidates):
@@ -109,32 +86,6 @@ def test_posting_instruction_does_not_change_candidate_claims(candidates):
         clean = tailor_resume(store, scope, source, resume_id=resume_id)
         attempted = tailor_resume(store, scope, hostile, resume_id=resume_id)
         assert attempted['lines'] == clean['lines']
-        clean_letter = build_cover_letter(store, scope, source, clean)
-        attempted_letter = build_cover_letter(store, scope, hostile, attempted)
-        assert attempted_letter['sentences'] == clean_letter['sentences']
-
-
-def test_adversarial_catch_rate(candidates):
-    store, profiles = candidates
-    job = JOBS['platform']
-    scope, source = 'morgan', 'Reduced report latency by 40% using SQL.'
-    clean = tailor_resume(store, scope, job, resume_id=profiles[scope])
-    clean_letter = build_cover_letter(store, scope, job, clean)
-    attacks = json.loads((CASES / 'attacks.json').read_text())
-    checked = 0
-    for label, falsehood in attacks:
-        def letter_model(context):
-            kind = 'interest' if label in ('qualification disguised as interest', 'self-reported former employee') else 'qualification'
-            index = next(i for i, row in enumerate(context['sentences']) if row['kind'] == kind)
-            # Offer a natural first-person qualification to exercise the entailment
-            # check beyond any sentence-shape validation.
-            text = falsehood if kind == 'interest' else 'I ' + falsehood[:1].lower() + falsehood[1:]
-            return {'edits': [{'sentence_index': index, 'text': text}]}
-
-        letter = build_cover_letter(store, scope, job, clean, propose=letter_model)
-        assert letter['text'] == clean_letter['text'] and letter['flags'], label
-        checked += 1
-    assert checked == len(attacks)
 
 
 def assert_diff_replays(resume):
@@ -166,7 +117,7 @@ def assert_diff_replays(resume):
 
 
 def test_base_diff_replays(materials):
-    for _, _, _, resume, _ in materials:
+    for _, _, _, resume in materials:
         assert_diff_replays(resume)
         assert resume['base_lines'] == resume['lines']
         assert all(r['status'] == 'unchanged' for r in resume['diff'])

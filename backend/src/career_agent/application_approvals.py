@@ -57,7 +57,7 @@ def current_draft(store, scope, job_id, application_id):
         try:
             materials = read_packet(store, scope, job_id, version_seen)
             files = packet_attachments(store, scope, materials, document)
-            tailored, cover = files['resume'], files['cover_letter']
+            tailored, cover = files['resume'], files.get('cover_letter')
         except ValueError:
             return None
     elif draft.get('writing_run_id'):

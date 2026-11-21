@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 
+from ..ats_schema import ApplicationForm
+from ..cover_letter import cover_fields
 from ..config import ROOT, readiness, settings
 from ..providers import BudgetStop
 from ..store import Store, now
@@ -54,7 +56,7 @@ def positive(name, raw):
     raise ConfigurationError(f'{name} must be set to a finite, positive number')
 
 
-def configure_limits(cap, data, *, ceiling=5.):
+def configure_limits(cap, data, *, ceiling=10.):
     if os.environ.get('CAREER_ALLOW_LIVE') != '1':
         raise ConfigurationError('Set CAREER_ALLOW_LIVE=1 to authorize this benchmark')
     limit = min(positive('--cap-usd', cap), positive('CAREER_TOTAL_CAP_USD', os.getenv('CAREER_TOTAL_CAP_USD')))
@@ -73,7 +75,7 @@ def configure_rates(models):
         positive(key, os.getenv(key))
 
 
-def configure(cap, data, *, ceiling=5.):
+def configure(cap, data, *, ceiling=10.):
     limits = configure_limits(cap, data, ceiling=ceiling)
     os.environ.update(CAREER_SEARCH_PROVIDER='tavily', CAREER_JUDGMENT_MODEL='claude-haiku-5-5')
     os.environ.setdefault('CAREER_OPPORTUNITY_MODEL', HAIKU)
@@ -191,6 +193,19 @@ def input_documents(inputs):
     return resumes, samples
 
 
+def preferred_samples(inputs, samples):
+    path = inputs / 'voice.json'
+    if path.is_symlink():
+        raise ConfigurationError('voice.json must be inside --inputs')
+    if not path.exists():
+        return []
+    data = read(path)
+    names = data.get('preferred') if isinstance(data, dict) else None
+    if not isinstance(names, list) or any(not isinstance(n, str) or n not in {s.name for s in samples} for n in names):
+        raise ConfigurationError('voice.json must list preferred filenames present among the cover samples.')
+    return names
+
+
 def save_selection(out, selected):
     # A repeated selection can change rank. Keep previously written documents bound to their job.
     folders = {read(path)['identity']: path.parent for path in out.glob('posting-[0-9]*/posting.json')}
@@ -216,6 +231,7 @@ def execute(inputs, out, state, requested, max_postings):
     resumes, samples = ([], []) if rejudge else input_documents(inputs)
     if requested & {'finder', 'ingest'} and stages['ingest'] == 'pending':
         requested.add('ingest')
+    preferred = preferred_samples(inputs, samples) if 'ingest' in requested and stages['ingest'] == 'pending' else []
     has_resume = bool(resumes)
     if stages['ingest'] in ('complete', 'skipped'):
         profile = read(out / 'ingest.json')
@@ -279,7 +295,7 @@ def execute(inputs, out, state, requested, max_postings):
     store = Store(out / 'data')
     if not has_resume:
         if stages['ingest'] == 'pending' and 'ingest' in requested:
-            save(out / 'ingest.json', ingest(store, None, samples))
+            save(out / 'ingest.json', ingest(store, None, samples, preferred))
             stages['ingest'] = 'skipped'
         skip_writing()
     config = settings()
@@ -304,7 +320,7 @@ def execute(inputs, out, state, requested, max_postings):
                 preflight(store, state, [s for s in work[position:] if stages[s] != 'skipped'], config,
                           read(out / 'ingest.json') if (out / 'ingest.json').exists() else {}, max_postings, selected)
             if stage == 'ingest':
-                profile = ingest(store, resumes[0] if resumes else None, samples)
+                profile = ingest(store, resumes[0] if resumes else None, samples, preferred)
                 save(out / 'ingest.json', profile)
                 has_resume = bool(profile['document'] and qualifications(profile['facts']))
                 if has_resume:
@@ -348,9 +364,12 @@ def execute(inputs, out, state, requested, max_postings):
             else:
                 selected = read(out / 'select.json')
                 profile = read(out / 'ingest.json')
+                forms = read(out / 'forms.json')['jobs'] if stages['forms'] == 'complete' else {}
                 written, gaps, totals = [], {}, Counter()
                 try:
                     for i, job in enumerate(selected, 1):
+                        if schema := forms.get(job['identity'], {}).get('schema'):
+                            job['letter_fields'] = cover_fields(ApplicationForm.model_validate(schema))
                         folder = out / f"posting-{job.get('slot', i):03d}"
                         if stage == 'tailor':
                             written.append(write_materials(store, job, folder, profile))

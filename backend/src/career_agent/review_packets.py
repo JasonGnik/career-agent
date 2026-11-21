@@ -13,7 +13,7 @@ from .ats_drafting import draft_evidence, draft_form
 from .ats_forms import read_form
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, parse_posting
-from .cover_letter import build_cover_letter
+from .cover_letter import build_cover_letter, cover_fields, posting_context, posting_evidence
 from .config import readiness
 from .criteria import criteria_from_facts, match_criteria
 from .models import StrictModel
@@ -24,13 +24,15 @@ from .profile_projection import ADEQUATE_CONFIDENCE, project_application
 from .relevance import queue_candidates
 from .store import ident
 from .tailoring import tailor_resume
-from .tailoring_render import render_cover_pdf, render_resume
+from .tailoring_render import render_cover, render_resume
 
 
 class BuildPacketRequest(StrictModel):
     document_id: str | None = Field(default=None, min_length=1, max_length=200)
     form: ApplicationForm | None = None
     resume_format: Literal['pdf', 'docx'] = 'pdf'
+    include_cover_letter: bool = True
+    cover_letter_base_id: str | None = Field(default=None, min_length=1, max_length=200)
     use_model: bool = False
     refresh_form: bool = False
 
@@ -97,13 +99,13 @@ def job_form(store, scope, job, form, previous):
     return form
 
 
-def packet_answers(store, scope, job, facts, form, resume_name):
+def packet_answers(store, scope, job, facts, form, files):
     if form is None:
         return {}, None
     profile = project_application(facts)
     profile['answers'] = answers_for_job(store, scope, job['id'])
     job_answers = (store.get(scope, 'job_answers', job['id']) or {}).get('answers', {})
-    draft = draft_form(form, profile, {'resume': resume_name, 'cover_letter': 'cover-letter.pdf'},
+    draft = draft_form(form, profile, files,
                        job={**job, 'country': posting_country(form)}, job_answers=job_answers,
                        fact_evidence=draft_evidence(facts, profile))
     answers = {}
@@ -121,12 +123,13 @@ def packet_answers(store, scope, job, facts, form, resume_name):
 
 
 def render_packet_files(resume, letter):
-    rendered = {'resume.pdf': render_resume(resume, 'pdf'), 'resume.docx': render_resume(resume, 'docx'),
-                'cover-letter.pdf': render_cover_pdf(letter)}
+    rendered = {f'resume.{fmt}': render_resume(resume, fmt) for fmt in ('pdf', 'docx')}
+    if letter['sentences']:
+        rendered.update({f'cover-letter.{fmt}': render_cover(letter, fmt) for fmt in ('pdf', 'docx')})
     return rendered, {name: hashlib.sha256(raw).hexdigest() for name, raw in rendered.items()}
 
 
-def build_packet(store, scope, job_id, request, *, resume_call=None, propose_cover=None):
+def build_packet(store, scope, job_id, request, *, resume_call=None, cover_call=None):
     previous = read_packet(store, scope, job_id)
     inputs = packet_inputs(store, scope, job_id)
     job = store.get(scope, 'job', job_id)
@@ -150,22 +153,31 @@ def build_packet(store, scope, job_id, request, *, resume_call=None, propose_cov
         job['description'] = application_job_context(job)['posting_text']
     form = job_form(store, scope, job, request.form, None if request.refresh_form else previous)
     facts = profile_facts(store, scope)
-    answers, coverage = packet_answers(store, scope, job, facts, form, 'resume.' + request.resume_format)
+    if form:
+        job['letter_fields'] = cover_fields(form)
     criteria = match_criteria(job, criteria_from_facts(facts)).model_dump()
-    with packet_writers(store, scope, job, inputs, request.use_model, run_id=run_id) as (resume_writer, letter_writer):
+    with packet_writers(store, scope, job, inputs, request.use_model, run_id=run_id) as call:
         resume = tailor_resume(store, scope, job, resume_id=doc['source_id'],
-                               call=resume_call or resume_writer)
-        letter = build_cover_letter(store, scope, job, resume,
-                                    propose=propose_cover or letter_writer.propose, verify=letter_writer.verify)
+                               call=resume_call or call)
+        letter = build_cover_letter(store, scope, job, resume, call=cover_call or call, include=request.include_cover_letter,
+                                    base_id=request.cover_letter_base_id)
+    files = {'resume': 'resume.' + request.resume_format}
+    if letter['sentences']:
+        files['cover_letter'] = 'cover-letter.pdf'
+    answers, coverage = packet_answers(store, scope, job, facts, form, files)
     focus, reason = select_review_focus(resume, letter, answers, criteria, form_available=form is not None)
-    cited = {fid for line in [*resume['diff'], *letter['sentences']] for fid in line['fact_ids']}
+    cited = {fid for line in [*resume['diff'], *letter['attempts']] for fid in line['fact_ids']}
     cited.update(job.get('stretch_evidence', []))
     cited.update(fid for r in resume['requirement_map']['requirements'] for fid in r['fact_ids'])
     # Bundle only cited evidence so the reviewer can inspect a quote without loading the whole profile.
     evidence = {f['id']: {k: f[k] for k in ('key', 'value', 'source_kind', 'source_ref', 'quote', 'confidence')}
                 for f in facts if f['id'] in cited}
+    if letter['sentences'] or 'posting' in cited:
+        evidence['posting'] = posting_evidence(job)
     rendered, hashes = render_packet_files(resume, letter)
-    content = dict(job_id=job_id, job={k: job.get(k) for k in ('title', 'company', 'description', 'requirements', 'url')},
+    job_snapshot = posting_context(job)
+    job_snapshot.update({k: job.get(k) for k in ('title', 'company', 'requirements', 'url', 'fit_tier', 'stretch_evidence')})
+    content = dict(job_id=job_id, job=job_snapshot,
                    input_hash=inputs, source_resume_id=doc['source_id'], source_resume_sha256=doc['original_file']['sha256'],
                    resume=resume, cover_letter=letter, evidence=evidence, form=form.model_dump() if form else None, answers=answers,
                    answer_coverage=coverage, criteria=criteria, review_focus=focus, review_focus_reason=reason,

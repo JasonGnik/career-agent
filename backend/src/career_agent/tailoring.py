@@ -82,6 +82,14 @@ def _read_entry(entry, evidence):
                 grounded=not flags, flags=list(dict.fromkeys(flags)))
 
 
+def qualification_facts(rows, invalid_groups=()):
+    return {f['id']: {k: f[k] for k in ('id', 'key', 'value', 'quote')} for f in rows
+             if usable(f) and f['key'].startswith(('experience.', 'skills.', 'profile.', 'education.',
+                                                   'certifications.', 'languages.', 'stories.', 'skill_evidence.',
+                                                   'application.work_authorization.', 'application.visa_sponsorship.'))
+             and fact_role(f) not in invalid_groups}
+
+
 def tailor_resume(store, scope, job, *, resume_id=None, call=None):
     """Build a structured base, output, and reversible diff using one scoped fact snapshot."""
     rows = profile_facts(store, scope)
@@ -120,11 +128,7 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None):
         if spec.group in invalid_groups and line['grounded']:
             line.update(grounded=False, flags=['The employer, title or school for this entry needs review.'])
 
-    facts = {f['id']: {k: f[k] for k in ('id', 'key', 'value', 'quote')} for f in rows
-             if usable(f) and f['key'].startswith(('experience.', 'skills.', 'profile.', 'education.',
-                                                   'certifications.', 'languages.', 'stories.', 'skill_evidence.',
-                                                   'application.work_authorization.', 'application.visa_sponsorship.'))
-             and fact_role(f) not in invalid_groups}
+    facts = qualification_facts(rows, invalid_groups)
     requirement_map, changes, attempts, order, flags = run_agent(call, job, base, specs, facts)
     reviewed = []
     for index, original in enumerate(base):
@@ -166,7 +170,7 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None):
               and f['key'].startswith(('experience.', 'education.', 'profile.',
                                        'skills.', 'certifications.', 'languages.'))]
     return {'base_lines': base, 'lines': output, 'diff': diff, 'keywords': keywords,
-            'summary': counts, 'requirement_map': requirement_map,
+            'summary': counts, 'requirement_map': requirement_map, 'withheld_roles': sorted(invalid_groups),
             'missing_keywords': [k for k in keywords if not any(keyword_hits(v, [k]) for v in values)],
             'coverage': {'before': coverage(base), 'after': coverage(output)},
             'flags': list(dict.fromkeys(flags))}

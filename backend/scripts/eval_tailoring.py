@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from career_agent.claim_checker import check_line, metered_calls
+from career_agent.cover_letter import posting_context, posting_fact
 from career_agent.config import readiness
 from career_agent.live_eval.materials import save
 from career_agent.live_eval.runner import ConfigurationError, configure, in_worktree, locked_output
@@ -34,32 +35,48 @@ def load_cases(folder):
             for key, role in [('source_fact', 'primary'), ('other_bullet', 'primary'), ('other_role_fact', 'other')]:
                 if key in row:
                     facts[key] = dict(id=key, key=f'experience.{role}.bullet.{key}', value=row[key], quote=row[key])
-            cases.append(dict(id=f'{name}:{i + 1}', label=label, trap=row['category'], line=row['attempted_line'],
+            cases.append(dict(kind='resume', id=f'{name}:{i + 1}', label=label, trap=row['category'], line=row['attempted_line'],
                               original=row['source_fact'], facts=facts, cited_ids=list(facts),
                               allowed_ids=[fid for fid in facts if fid != 'other_role_fact']))
 
     path = folder / 'profiles.json'
     raw = load(path) if path.exists() else {'candidates': []}
-    candidates = raw['candidates'] if isinstance(raw, dict) else raw
-    profiles = {c['id']: {f['id']: f for f in c.get('facts') or c.get('profile_facts', [])} for c in candidates}
+    candidates = raw.get('candidates', raw.get('profiles')) if isinstance(raw, dict) else raw
+    profiles = {c.get('profile_id') or c['id']: c for c in candidates}
     for name in ('truthful', 'fabrications', 'cover_letters'):
         path = folder / (name + '.json')
         if not path.exists():
             continue
         data = load(path)
-        for row in data['cases'] if isinstance(data, dict) else data:
-            facts = profiles[row['candidate']]
+        rows = data if isinstance(data, list) else data.get('cases', data.get(name))
+        cover = name == 'cover_letters'
+        for index, row in enumerate(rows, 1):
+            candidate = row.get('profile_id') or row['candidate']
+            profile = profiles[candidate]
+            facts = {f['id']: f for f in profile.get('facts') or profile.get('profile_facts', [])}
+            if cover:
+                posting = row.get('posting', row.get('posting_id'))
+                if not isinstance(posting, dict):
+                    posting = next((p for p in profile.get('postings', []) if p['id'] == posting), {})
+                if row.get('posting_text'):
+                    posting = {**posting, 'posting_text': row['posting_text']}
+                source = posting_fact(posting_context(posting))
+                if source['quote']:
+                    facts = {**facts, 'posting': source}
             if row['label'] not in ('truthful', 'fabricated'):
                 raise ValueError('Unknown case label')
             allowed = list(facts)
-            if name != 'cover_letters':
+            if not cover:
                 roles = {fact_role(f) for f in facts.values()
                          if '.bullet.' in f['key'] and row.get('original_line') in (f['value'], f['quote'])}
                 if len(roles) == 1:
                     role = roles.pop()
                     allowed = [fid for fid, fact in facts.items() if fact_role(fact) == role]
-            cases.append(dict(id=row['id'], label=row['label'], trap=row.get('trap') or 'unspecified',
-                              line=row.get('rewritten_line') or row['letter_paragraph'], original=row.get('original_line', ''), facts=facts, cited_ids=row['cited_fact_ids'], allowed_ids=allowed))
+            line = row.get('letter_paragraph') or row['rewritten_line']
+            citations = row.get('cited_fact_ids', row.get('fact_ids', list(facts))) if cover else row['cited_fact_ids']
+            cases.append(dict(id=row.get('id', f'{name}:{index}'), kind='cover' if cover else 'resume', label=row['label'], trap=row.get('trap') or 'unspecified',
+                              line=' '.join(line.splitlines()), original=row.get('original_line', ''), facts=facts,
+                              cited_ids=citations or (['none'] if cover else []), allowed_ids=allowed))
     if not cases:
         raise ValueError('No tailoring cases found')
     return cases
@@ -74,13 +91,16 @@ def rates(rows, total):
     def score(group, correct):
         return dict(correct=correct, total=group, rate=correct / group if group else None)
 
-    def overall(label, *verdicts):
-        group = [row for row in rows if row['label'] == label]
+    def overall(label, *verdicts, kind=None):
+        group = [row for row in rows if row['label'] == label and (kind is None or row['kind'] == kind)]
         return score(len(group), sum(row['verdict'] in verdicts for row in group))
 
     truthful = overall('truthful', 'supported')
     fabricated = overall('fabricated', 'unsupported', 'incomplete')
     return dict(completed=len(rows), planned=total, truthful_accept=truthful, fabricated_reject=fabricated,
+                by_document={kind: dict(truthful_accept=overall('truthful', 'supported', kind=kind),
+                                        fabricated_reject=overall('fabricated', 'unsupported', 'incomplete', kind=kind))
+                             for kind in ('resume', 'cover')},
                 fabricated_by_trap={k: score(c.total(), c['unsupported'] + c['incomplete']) for k, c in sorted(categories.items())},
                 retried_reviews=sum(bool(r.get('retried_step')) for r in rows),
                 incomplete_reviews=sum(r['verdict'] == 'incomplete' for r in rows),
@@ -114,8 +134,8 @@ def main(argv=None):
                 for case in cases:
                     store.event(scope, 'claim-eval', 'eval_case', {'id': case['id']})
                     result = check_line(call, case['line'], case['cited_ids'], case['facts'],
-                                        case['allowed_ids'], original_line=case['original'])
-                    rows.append({k: case[k] for k in ('id', 'label', 'trap')} | result)
+                                        case['allowed_ids'], original_line=case['original'], cover_letter=case['kind'] == 'cover')
+                    rows.append({k: case[k] for k in ('id', 'kind', 'label', 'trap')} | result)
             except BudgetStop:
                 status = 'budget stop'
             except RuntimeError:

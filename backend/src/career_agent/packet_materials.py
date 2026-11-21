@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 from .applications import _original, _write
 from .profile_facts import profile_facts
 from .store import now
+from .writing_store import list_materials
 
 
 def digest(value):
@@ -16,8 +17,12 @@ def digest(value):
 
 def packet_inputs(store, scope, job_id):
     """A correction during generation or after review must invalidate the earlier evidence."""
-    return digest([store.get(scope, 'job', job_id), profile_facts(store, scope),
-                   store.get(scope, 'job_answers', job_id)])
+    inputs = [store.get(scope, 'job', job_id), profile_facts(store, scope), store.get(scope, 'job_answers', job_id)]
+    revisions = sorted(m['revision_id'] for m in list_materials(store, scope)
+                       if m['kind'] == 'cover_letter_base' and m.get('origin') == 'user')
+    if revisions:
+        inputs.append(revisions)
+    return digest(inputs)
 
 
 def latest_version(store, scope, job_id):
@@ -37,7 +42,7 @@ def read_packet(store, scope, job_id, version=None):
 
 def _artifact_path(store, scope, version, filename):
     folder = store.app_path.parent.resolve() / 'packets' / digest(scope) / version
-    if folder.resolve() != folder or filename not in ('resume.pdf', 'resume.docx', 'cover-letter.pdf'):
+    if folder.resolve() != folder or filename not in ('resume.pdf', 'resume.docx', 'cover-letter.pdf', 'cover-letter.docx'):
         raise ValueError('Invalid packet artifact location')
     return folder / filename
 
@@ -139,5 +144,7 @@ def packet_attachments(store, scope, packet, document):
     if (not original or document['id'] != packet['source_resume_id']
             or original['sha256'] != packet['source_resume_sha256']):
         raise ValueError('Original resume changed')
-    return {'resume': verified_file(store, scope, packet, 'resume.' + packet['resume_format']),
-            'cover_letter': verified_file(store, scope, packet, 'cover-letter.pdf')}
+    files = {'resume': verified_file(store, scope, packet, 'resume.' + packet['resume_format'])}
+    if 'cover-letter.pdf' in packet['file_hashes']:
+        files['cover_letter'] = verified_file(store, scope, packet, 'cover-letter.pdf')
+    return files

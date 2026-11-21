@@ -82,7 +82,15 @@ Packet generation reads a selected structured resume and active, sufficiently co
 
 A shared Haiku checker decomposes each proposed line into claims, cites observations and tags claim types. Sonnet independently rechecks claims about causation, scope, time, ownership, metrics and people assignments. Each reviewer compares the claim to its cited facts before recording a conclusion and verdict. A disagreement between those fields in Haiku’s review requires Sonnet to decide independently. A disagreement in Sonnet’s review withholds the claim. Both reviews treat cited profile observations as ground truth and accept an entailed weakening or generalization. The host checks citations, normalized quantities and units, and the indices of reviewed claims. An incomplete response permits one retry of the affected checker pass per line. Provider errors and budget stops propagate immediately. A rejected line gets one revision opportunity. The final packet stores a reversible diff, the model assessments, the requirement counts and source references. With model writing disabled, the packet uses the structured base in order. Superseded or disputed source lines are still withheld. Both export formats use the packet’s final order and the existing approval flow pins their hashes.
 
-This implementation runs on the review-packet and live benchmark paths. The existing cover writer retains its own legacy grounding package. Standalone structured writing and employer-side file parsing are separate paths. Live acceptance and rejection rates require an operator run. [Benchmark instructions](live-test.md#claim-checker-benchmark)
+## Review-packet cover letters (CA-12)
+
+Haiku reads the posting and available letter-field instructions before drafting. The packet records the quoted prompt, letter state and length limits. Prohibited and personally written letters produce no generated attachment. Packet requests can omit an optional letter with `include_cover_letter: false` or select a candidate-authored starting point with `cover_letter_base_id`. With model writing disabled, the packet can still use the grounded base resume and leaves the letter empty.
+
+Sonnet writes the letter as paragraphs of individual sentences. It receives the tailored resume, requirement map, fit tier, stretch evidence and active qualification facts. Uploaded letters supply tone and rhythm. A preferred sample becomes a target voice, and multiple preferred samples share that role. Without a preference all examples carry equal weight. The upload endpoint accepts `POST /documents?kind=cover_letter&preferred=true`. The versioned `PUT /materials` request also accepts `preferred` and preserves the previous choice when the field is omitted on an edit.
+
+Each sentence goes through the shared checker. Candidate premises need profile citations, employer premises need the posting, and a pure expression of interest can cite `none`. The checker separates any factual premise embedded in motivation. An unsupported sentence gets one targeted revision. The packet keeps both attempts and removes wording that still fails. Exports use the surviving sentences in paragraph order, with whole sentences removed if necessary to meet the length ceiling. A missing evidence paragraph or a letter under 180 words requests candidate input. Review shows verdicts, claims and source quotes alongside the text. Present letters have immutable PDF and DOCX artifacts. The approved ATS letter attachment is the reviewed PDF.
+
+These writers run on the packet and live benchmark paths. Standalone structured writing and employer-side parsing have separate paths. Live accuracy and writing quality require an operator run. [Benchmark instructions](live-test.md#claim-checker-benchmark)
 
 ## Review-packet feedback (CA-12)
 
@@ -91,9 +99,10 @@ The zero-based target indexes the current resume export order or cover sentence 
 The client includes its displayed packet version. Sonnet receives the requested scope,
 current wording, requirement map and eligible profile observations. The resume path
 preserves each line’s role and allowed additions. The cover adapter keeps the current
-sentence and paragraph positions. Both paths use the shared claim checker. For a
-citation-free interest sentence it checks that the sentence only expresses interest in
-the identified opening. A final Haiku check compares explicitly requested factual
+sentence and paragraph positions. It uses the stored posting, letter instructions and
+preferred voice samples when proposing edits. Each changed sentence receives the same
+candidate, employer and motivation checks as the original letter. An over-limit
+revision leaves the entire letter at its previous version. A final Haiku check compares explicitly requested factual
 claims with the checked rewrites and their evidence, including when the writer silently
 softened the request.
 

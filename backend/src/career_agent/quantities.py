@@ -1,5 +1,5 @@
 """Compare numeric evidence before semantic review of the measured object and claim."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 import re
 
@@ -19,7 +19,8 @@ SPELLED = re.compile(rf"\b(?:{GROUP}|a)(?: (?:billion|million|thousand)(?: (?:an
 
 def _digits(match):
     words = match[0].lower().replace('-', ' ').split()
-    if words == ['a']:
+    if words == ['a'] or (words == ['one'] and re.match(r"\s+I(?:\s|['’])", match.string[match.end():])):
+        # In "this is one I would welcome", one is a pronoun.
         return match[0]
     # Preserve a shared magnitude in "two to three thousand" just as in "2–3K".
     suffix = ''
@@ -62,7 +63,7 @@ BOUNDS = {
 PREFIX = re.compile(r"\b(" + '|'.join(sorted(BOUNDS, key=len, reverse=True)) + r")\s*$", re.I)
 # For counts, retain the counted noun in phrases such as "12 sample stores".
 END_NOUN = set('and or to of in at for on per a an by with using from across as during through than over into '
-               'before after alongside while that who which working against each'.split())
+               'before after alongside while that who which working against each i we my our were was are is'.split())
 
 
 def _unit(tail):
@@ -96,6 +97,8 @@ class Quantity:
     # Keep range endpoints together so separate facts cannot manufacture a range.
     end: Decimal | None = None
     precision: Decimal = field(default=Decimal(1), compare=False)
+    # A hyphenated modifier is not the head noun in "14 test-driven cases".
+    modifier: bool = field(default=False, compare=False)
 
     def supports(self, claim):
         if self.unit != claim.unit:
@@ -170,13 +173,51 @@ def quantities(text):
                 results.append(Quantity(value, unit, kind, precision=precision))
         else:
             results.append(Quantity(value, unit, kind, precision=precision))
+        if unit and re.match(r'[-‑–][a-z]', tail[length:]):
+            results[-1] = replace(results[-1], modifier=True)
         previous_end = match.end() + length
         previous_scale = scale
     return results
 
 
+# These are actual units, in contrast to a best guess at a count noun from the
+# following words. A coincidental mention of both hours and days proves no conversion.
+MEASURED_UNITS = set(UNITS.values()) | {'millisecond', 'second', 'minute', 'hour', 'day', 'week',
+                                       'month', 'quarter', 'year', 'gb', 'mb', 'kb', 'tb', '‰', '‱'}
+
+
+def _supports_quantity(claim, observed, nouns):
+    if any(source.supports(claim) for source in observed):
+        return True
+    if claim.unit in MEASURED_UNITS:
+        return False
+    year = 1900 <= claim.value <= 2100 and claim.bound == 'exact' and claim.end is None
+    if year and any(source.bound == 'range' and source.unit not in MEASURED_UNITS and
+                    source.end is not None and 1900 <= source.value <= source.end <= 2100 and
+                    claim.value in (source.value, source.end) for source in observed):
+        return True
+    # If a noun is directly quantified, a different count in the same fact
+    # cannot support that noun ("14 tests and 8 devices" -> "14 devices").
+    if claim.unit and any(source.unit == claim.unit for source in observed):
+        return False
+    for source in observed:
+        if source.unit in MEASURED_UNITS or source.value != claim.value:
+            continue
+        possible_noun = claim.modifier or source.modifier or claim.unit in nouns or not claim.unit
+        if (possible_noun or (year and not source.unit)) and replace(source, unit=claim.unit).supports(claim):
+            return True
+    return False
+
+
 def unsupported_quantities(proposed, facts):
-    if not proposed:
-        return []
-    observed = {q for f in facts for key in ('quote', 'value') for q in quantities(str(f[key]))}
-    return [q for q in proposed if not any(source.supports(q) for source in observed)]
+    missing = list(proposed)
+    if missing:
+        for fact in facts:
+            for key in ('value', 'quote'):
+                text = str(fact[key])
+                nouns = {w.removesuffix('s') for w in re.findall(r'[a-z]+', text.casefold())}
+                observed = quantities(text)
+                missing = [q for q in missing if not _supports_quantity(q, observed, nouns)]
+                if not missing:
+                    return []
+    return missing

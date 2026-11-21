@@ -6,8 +6,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from ..claim_checker import HAIKU
-from ..cover_letter import CoverProposal, build_cover_letter
+from ..cover_letter import build_cover_letter
 from ..models import StrictModel
 from ..packet_writing import packet_writers
 from ..profile_facts import import_document, profile_facts
@@ -33,7 +32,7 @@ def read_bytes(path):
         return stream.read(MAX_FILE_BYTES + 1)
 
 
-def ingest(store, resume, samples):
+def ingest(store, resume, samples, preferred=()):
     report = dict(document=None, fact_count=0, by_kind={}, errors=[], warnings=[], voice_samples=[])
     if resume:
         try:
@@ -57,7 +56,7 @@ def ingest(store, resume, samples):
     for sample in samples:
         try:
             content = _read_document(read_bytes(sample), sample.suffix, 'voice')
-            report['voice_samples'].append({'file': sample.name, 'excerpt': content[:2000]})
+            report['voice_samples'].append({'file': sample.name, 'excerpt': content[:2000], 'preferred': sample.name in preferred})
         except (ValueError, OSError):
             report['warnings'].append(f'Voice sample could not be read: {sample.name}')
     return report
@@ -96,70 +95,27 @@ def render_diff(resume):
             + '\n'.join(cell(f) for f in resume['flags']) + '\n')
 
 
-def cover_diff(letter, base, raw):
-    rows = []
-    try:
-        edits = CoverProposal.model_validate(raw).edits
-        indices = {e.sentence_index for e in edits}
-        valid = len(indices) == len(edits) and all(i < len(base) for i in indices)
-    except ValueError:
-        valid = False
-    proposed = raw.get('edits') if isinstance(raw, dict) else None
-    for edit in proposed if isinstance(proposed, list) else []:
-        edit = edit if isinstance(edit, dict) else {'text': edit}
-        i = edit.get('sentence_index')
-        anchored = type(i) is int and 0 <= i < len(base)
-        final = letter['sentences'][i] if anchored else {}
-        flags = final.get('flags', []) if valid else ['Invalid proposal or sentence index.']
-        rows.append([i, base[i]['text'] if anchored else '', edit.get('text'), final.get('text'),
-                     'Blocked' if flags else 'Allowed', ' '.join(flags)])
-    return '\n## Cover letter proposals\n\n' + table(
-        ['Sentence', 'Original', 'Proposed', 'Final', 'Verdict', 'Reason / flags'], rows) + '\n'
-
-
 def write_materials(store, job, folder, profile):
     rid = f'writing-{folder.name}-{ident()}'
     identity = job['identity']
-    with packet_writers(store, SCOPE, job, profile['document']['id'], True, run_id=rid,
-                        verifier_model=HAIKU) as (rw, cw):
-        if rw is None or not cw.propose:
+    with packet_writers(store, SCOPE, job, profile['document']['id'], True, run_id=rid) as call:
+        if call is None:
             raise ValueError('Live packet writers unavailable')
-        # The existing cover verifier retains its fallback on provider errors. Report the stop after saving it.
-        stopped = []
-
-        def checked(verify):
-            def call(context):
-                try:
-                    return verify(context)
-                except Exception as exc:
-                    stopped.append(exc)
-                    raise
-            return call
-
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'tailor', 'posting': identity})
-        resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'], call=rw)
+        resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'], call=call)
         save(folder / 'resume.json', resume)
         (folder / 'resume.txt').write_text('\n'.join(t for t, _ in resume_paragraphs(resume)) + '\n', encoding='utf-8')
         (folder / 'diff.md').write_text(render_diff(resume), encoding='utf-8')
 
-        base_sentences, cover_proposal = [], None
-
-        def propose_cover(context):
-            nonlocal base_sentences, cover_proposal
-            base_sentences = context['sentences']
-            cover_proposal = cw.propose({**context, 'voice_only_examples': profile['voice_samples'],
-                                         'style_guidance': 'Use only the tone and rhythm of the samples. '
-                                                           'They supply no candidate evidence.'})
-            return cover_proposal
-
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'cover', 'posting': identity})
-        letter = build_cover_letter(store, SCOPE, job, resume, propose=propose_cover, verify=checked(cw.verify))
-        save(folder / 'cover.json', {**letter, 'proposal': cover_proposal, 'base_sentences': base_sentences})
+        letter = build_cover_letter(store, SCOPE, job, resume, call=call, samples=profile['voice_samples'])
+        save(folder / 'cover.json', letter)
         (folder / 'cover.txt').write_text(letter['text'] + '\n', encoding='utf-8')
         with (folder / 'diff.md').open('a', encoding='utf-8') as stream:
-            stream.write(cover_diff(letter, base_sentences, cover_proposal))
-        if stopped:
-            raise stopped[0]
+            stream.write('\n## Cover letter checks\n\n' + table(
+                ['Paragraph', 'Sentence', 'Attempt', 'Text', 'Verdict', 'Reason', 'Fact IDs'],
+                ([a['paragraph_index'] + 1, a['sentence_index'] + 1, a['attempt'], a['text'], a['verdict'],
+                  a.get('omitted_reason') or a['reason'], ', '.join(a['fact_ids'])] for a in letter['attempts'])) + '\n')
     return {'folder': folder.name, 'identity': identity, 'changes': resume['summary'],
             'resume_flags': resume['flags'], 'cover_flags': letter['flags']}
 

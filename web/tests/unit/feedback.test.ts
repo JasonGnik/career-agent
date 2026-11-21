@@ -37,3 +37,26 @@ test('the inline editor exposes a labeled input, document scope, and all four ke
   assert.match(html, /type="checkbox".*Apply across the resume/);
   assert.match(html, /type="submit" disabled="">Revise/);
 });
+
+test('every cover sentence has its own editor, checked claims and citation details', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { FeedbackContext, usePacketFeedback } = await import('../../app/review/line-editor');
+  const { PacketSection } = await import('../../app/review/packet-sections');
+  const { makePacket } = await import('../fixtures/workspace');
+  const { packet, job, review } = makePacket('clear', 0);
+  function Cover() {
+    const controller = usePacketFeedback(packet, false);
+    return createElement(FeedbackContext.Provider, { value: controller }, createElement(PacketSection, {
+      section: 'cover_letter', packet, job, review, flagged: new Set<string>(),
+    }));
+  }
+  const html = renderToStaticMarkup(createElement(Cover));
+  for (const [i, sentence] of packet.cover_letter.sentences.entries()) {
+    assert.ok(html.includes('aria-label="Edit cover sentence ' + (i + 1) + '"'));
+    assert.ok(html.includes('Sentence ' + (i + 1) + ' · supported'));
+    assert.ok(html.includes(sentence.claims[0].basis + ' · supported'));
+  }
+  assert.match(html, />Employer posting<\/a>/);
+  assert.match(html, />Original resume<\/a>/);
+});

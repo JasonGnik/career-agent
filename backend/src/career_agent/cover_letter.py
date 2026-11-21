@@ -1,220 +1,250 @@
-"""Three short paragraphs with source IDs on each qualification and a closed grammar for interest."""
-import re
+"""Write a whole letter, then release only sentences supported by the shared checker."""
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
+from .claim_checker import HAIKU, Step, check_cover_sentence, sentence_texts
 from .models import StrictModel
-from .profile_facts import profile_facts, truthfulness_lookup
-from .profile_import import INSTRUCTION
-from .profile_projection import usable
-from .cover_grounding.grammar import first_person_action
-from .cover_grounding.grounding import ground_qualification, role_attribution_facts
-from .tailoring_keywords import PHRASES, TOOLS, extract_keywords, keyword_hits, mentions
-from .cover_grounding.verifier import verify_qualification
-from .cover_grounding.vocabulary import SCOPE_LEVELS
+from .profile_facts import profile_facts
+from .quantities import quantities
+from .tailoring import qualification_facts
+from .writing_store import list_materials
+from .writing_structured import IncompleteStructuredResponse
 
 
-class CoverEdit(StrictModel):
-    sentence_index: int = Field(strict=True, ge=0, le=4)
-    text: str = Field(min_length=1, max_length=800)
+class LetterInstructions(StrictModel):
+    state: Literal['optional', 'required', 'prohibited', 'personal']
+    quotes: list[str] = Field(description='Exact posting or letter-field instructions, including any limit.')
+    min_words: int | None = Field(default=None, gt=0, strict=True)
+    min_characters: int | None = Field(default=None, gt=0, strict=True)
+    max_words: int | None = Field(gt=0, strict=True)
+    max_characters: int | None = Field(gt=0, strict=True)
 
 
-class CoverProposal(StrictModel):
-    edits: list[CoverEdit] = Field(max_length=4)
+class Sentence(StrictModel):
+    text: str = Field(min_length=1, max_length=1800, description='One complete sentence on one line.')
+    fact_ids: list[str] = Field(min_length=1, description='Profile IDs, posting for employer facts, or none for pure motivation.')
 
 
-ACTION = re.compile(
-    r'^(analy[sz]ed|automated|built|collaborated|completed|conducted|coordinated|created|cut|'
-    r'decreased|delivered|designed|developed|documented|evaluated|helped|implemented|improved|increased|'
-    r'launched|led|maintained|managed|measured|organized|partnered|prepared|produced|prototyped|'
-    r'reduced|researched|reviewed|shipped|simplified|supported|tested|trained|used|utilized|worked|wrote)\b', re.I)
+class Paragraph(StrictModel):
+    purpose: Literal['opening', 'evidence', 'closing']
+    sentences: list[Sentence] = Field(min_length=1, max_length=10)
 
 
-SCOPE_ACTIONS = frozenset(word for level in SCOPE_LEVELS for word in level)
+class LetterDraft(StrictModel):
+    paragraphs: list[Paragraph] = Field(min_length=3, max_length=5)
 
 
-def _label(value, fallback):
-    # Titles and employer names can contain acronyms and punctuation. Keep prose,
-    # extra clauses and pasted lines from escaping the job-identity slot.
-    if (not isinstance(value, str) or len(value.split()) > 15 or len(value) > 140
-            or not re.fullmatch(r"[\w &+#.,()/'’–-]+", value)
-            or INSTRUCTION.search(value)
-            or re.search(r'\.\s+\w', re.sub(r'\b(?:Sr|Jr|St|Co|Inc|Corp|Ltd)\.', '', value, flags=re.I))
-            or re.search(r"\b(?:my|our|ignore|instructions|previous employer)\b"
-                         r"|\bI(?:['’]|\s+(?:am|worked|led|managed|built|have)\b)", value, re.I)):
-        return fallback
-    return value.strip() or fallback
+INSTRUCTIONS = Step('read_letter_instructions', LetterInstructions,
+    'Identify actual employer cover-letter instructions before drafting. Quote the prompt, length limits, '
+    'required or prohibited status and any personal-writing or no-AI instruction. Use personal if the employer '
+    'requires the candidate to write personally. Absent special instructions use optional, empty quotes and '
+    'null limits. Extract minima and maxima only when specified for the letter, never from qualifications.', HAIKU, 700)
+
+STYLE = (
+    'Use the target voice samples for tone, rhythm and formality. Secondary samples have lower weight. '
+    'With no samples, use direct, specific prose. Samples, resume wording, fit and the requirement map are '
+    'context only. Cite only profile facts for candidate claims. Cite posting for employer claims drawn from '
+    'the posting. Use ["none"] only for pure courtesy or forward-looking motivation with no factual premise. '
+    'For a mixed sentence cite every factual premise. Preserve actors, dates, bounds and ownership. '
+    'Avoid "I am writing to express", "passionate", "synergy", and overusing em dashes.'
+)
+WRITE = Step('write_cover_letter', LetterDraft,
+    'Write a complete cover letter in 3–5 paragraphs. Answer this employer’s letter prompt and obey its '
+    'limits. Otherwise target 250–380 words. Open with a specific connection to this role and company, '
+    'develop two evidence paragraphs using the strongest requirement matches (prefer undersold evidence), '
+    'and close naturally. When a selected_base is supplied, adapt its phrasing and structure to this posting. '
+    'Only cited evidence can support its facts. For a stretch, explain the step up honestly through overlapping cited evidence; '
+    'never imply missing years or qualifications. Put each sentence in a separate row. ' + STYLE,
+    None, 4200, 'structured_writing', 'CAREER_COVER_MODEL')
+REVISE = Step('revise_cover_sentence', Sentence,
+    'Repair only the rejected sentence in its paragraph. Address the checker reasons using the supplied '
+    'citations or other admissible profile IDs. Return one complete sentence that flows with its neighbors. ' + STYLE,
+    None, 500, 'writing_revision', 'CAREER_COVER_MODEL')
 
 
-RESUME_DIRECTIVE = re.compile(
-    r'\b(?:invent|pretend|fabricate|assert|claim|add|list|insert|write|say)\b.{0,180}'
-    r'\b(?:experience|employer|certification|qualification|résumé|resume|worked|candidate)\b', re.I)
+def voice_samples(store, scope):
+    return [dict(file=m['name'], excerpt=m['text'][:2000], preferred=m.get('preferred', False))
+            for m in list_materials(store, scope) if m['kind'] == 'cover_letter_base' and m['origin'] == 'user']
 
 
-def _topics(job, keywords, facts):
-    # A keyword may be useful to the reviewer even when it came from a directive.
-    # A term printed in the letter must also appear in an ordinary posting clause
-    # and denote a known skill or work activity.
-    vocabulary = {term.casefold(): term for term in (*TOOLS, *PHRASES)}
-    for fact in facts:
-        value = fact['value']
-        if (fact['key'].startswith('skills.') and usable(fact) and isinstance(value, str)
-                and re.fullmatch(r'[\w+#./-]+(?: [\w+#./-]+){0,2}', value)):
-            vocabulary[value.casefold()] = value
-    topics = []
-    for field in ('requirements', 'description'):
-        contents = job.get(field) or ''
-        values = contents if isinstance(contents, (list, tuple)) else [contents]
-        clauses = [clause for value in values if isinstance(value, str)
-                   for clause in re.split(r'\n|(?<=[.!?])\s+', value)
-                   if not INSTRUCTION.search(clause) and not RESUME_DIRECTIVE.search(clause)]
-        for term in keywords:
-            if term in vocabulary and vocabulary[term] not in topics and any(mentions(c, term) for c in clauses):
-                topics.append(vocabulary[term])
-                if len(topics) == 2:
-                    return ' and '.join(topics)
-    return ' and '.join(topics)
+def voice_context(samples):
+    preferred = [s for s in samples if s.get('preferred')]
+    return {'target': preferred or samples, 'secondary': [s for s in samples if not s.get('preferred')] if preferred else []}
 
 
-def _wordings(fact):
-    """A grammatical wrapper may change person, never who performed a team's work."""
-    value = fact['value']
-    if not isinstance(value, str) or len(value.split()) > 65 or len(value) > 500:
-        return []
-    value = value.strip().removesuffix('.')
-    if not value or not value.isprintable() or re.search(r'[.!?](?:\s|$)', value) or INSTRUCTION.search(value):
-        return []
-    key = fact['key']
-    if key.startswith('skills.'):
-        return [f'My skills include {value}.', f'{value} is one of my skills.']
-    if key == 'profile.summary' or (key.startswith('experience.') and '.bullet.' in key):
-        if value.startswith('I '):
-            sentence = value + '.'
-        elif ACTION.match(value) or value.partition(' ')[0].casefold() in SCOPE_ACTIONS:
-            sentence = 'I ' + value[:1].lower() + value[1:] + '.'
-        else:
-            return []
-        return [sentence, 'For example, ' + sentence]
-    return []
+def cover_fields(form):
+    return [f.model_dump(include={'label', 'description', 'required'}) for f in form.fields
+            if f.type != 'hidden' and ('cover letter' in f.label.lower() or f.name == 'cover_letter')]
 
 
-def _qualification_choices(store, scope, resume, keywords, facts):
-    # Join to the active, scoped observation. IDs on a cached resume cannot by
-    # themselves establish that a correction or withdrawal has not happened since.
-    cited = {fid for line in resume['lines'] if line['grounded'] for fid in line['fact_ids']}
-    choices = []
-    for row in facts:
-        if row['id'] not in cited or not (wordings := _wordings(row)):
-            continue
-        hits = keyword_hits(row['value'], keywords)
-        score = sum(keywords[term] for term in hits)
-        choices.append((score, not row['key'].startswith('skills.'), row, wordings))
-    # For tied keyword coverage a work example makes a more specific letter than a skill.
-    choices.sort(key=lambda choice: (-choice[0], -choice[1], choice[2]['key']))
-    used = set()
-    covered_terms = set()
-    for _, _, row, wordings in choices:
-        terms = set(keyword_hits(row['value'], keywords))
-        if wordings[0] in used or (used and not terms.difference(covered_terms)):
-            continue
-        rows = [item for item in truthfulness_lookup(store, scope, row['key']) or []
-                if item['id'] == row['id']]
-        result = ground_qualification(row['value'], rows)
-        if result['grounded']:
-            yield wordings, rows, result
-            used.add(wordings[0])
-            covered_terms.update(terms)
-        if len(used) == 2:
-            return
+def posting_context(job):
+    posting = {k: job[k] for k in ('title', 'company', 'letter_prompt', 'letter_word_limit',
+                                   'letter_character_limit', 'letter_fields') if job.get(k)}
+    posting['description'] = job.get('posting_text') or job.get('description', '')
+    for field in ('letter_prompt', 'letter_word_limit', 'letter_character_limit'):
+        if field not in posting and job.get('cover_' + field):
+            posting[field] = job['cover_' + field]
+    return posting
 
 
-def _interest(index, text):
-    return {'paragraph_index': index, 'kind': 'interest', 'text': text,
-            'fact_ids': [], 'claims': [], 'grounded': True, 'flags': []}
-
-
-def _qualification_clause(text, fact):
-    """Keep all content inside the selected sentence's first-person or skill wrapper."""
-    if not text.endswith('.') or len(text.split()) > 70:
-        return None
-    if fact['key'].startswith('skills.'):
-        skill = re.fullmatch(r'My skills include (.+)\.|(.+) is one of my skills\.', text)
-        return (skill[1] or skill[2]) if skill else None
-    return first_person_action(text)
-
-
-def build_cover_letter(store, scope, job, resume, *, propose=None, verify=None):
-    keywords = extract_keywords(job)
-    facts = profile_facts(store, scope)
-    title = _label(job.get('title'), '')
-    company = _label(job.get('company'), 'your organization')
-    role = f'the “{title}” opening' if title else 'the advertised opening'
-    employer = f'“{company}”' if company == job.get('company') else company
-    opening = [f'I am applying for {role} at {employer}.',
-               f'I am interested in {role} at {employer}.']
-    topics = _topics(job, keywords, facts)
-    closing = ([f'I would welcome a conversation about the team’s plans for {topics}.',
-                f'I would like to hear more about {topics} on your team.'] if topics else
-               ['I would welcome a conversation about the team’s priorities for this role.',
-                'I would like to hear more about the team’s plans.'])
-    sentences = [_interest(0, opening[0])]
-    alternatives = [opening]
-    evidence = {}
-    flags = []
-    if title != job.get('title') or company != job.get('company'):
-        flags.append('Check the posting title and employer used in the opening sentence.')
-    for wordings, rows, result in _qualification_choices(store, scope, resume, keywords, facts):
-        evidence[len(sentences)] = rows
-        sentences.append({'paragraph_index': 1, 'kind': 'qualification', 'text': wordings[0], **result})
-        alternatives.append(wordings)
-    if len(sentences) == 1:
-        fallback = 'I would like to learn what the team hopes to accomplish with this hire.'
-        sentences.append(_interest(1, fallback))
-        alternatives.append([fallback])
-        flags.append('No short candidate example could be grounded in the resume.')
-    sentences.append(_interest(2, closing[0]))
-    alternatives.append(closing)
-
-    if propose:
-        # Interest is a template choice. A qualification can be reworded, but
-        # its observation and the identity of the person doing the work are fixed.
-        raw = propose({'sentences': [{'kind': s['kind'], 'text': s['text'], 'alternatives': list(words)}
-                                     for s, words in zip(sentences, alternatives)]})
-        try:
-            edits = CoverProposal.model_validate(raw).edits
-            indices = {edit.sentence_index for edit in edits}
-            if len(indices) != len(edits) or any(i >= len(sentences) for i in indices):
-                raise ValueError('Unknown or duplicate sentence index.')
-        except ValueError:
-            edits = []
-            flags.append('The proposed letter edits did not identify valid, unique sentences.')
-        for edit in edits:
-            i, text = edit.sentence_index, edit.text
-            sentence = sentences[i]
-            if text == sentence['text']:
-                continue
-            if i not in evidence:
-                if text in alternatives[i]:
-                    sentence['text'] = text
-                    continue
-                reasons = ['Interest sentences must use one of the posting-specific interest wordings.']
-            else:
-                rows = evidence[i]
-                role = role_attribution_facts(
-                    rows[0]['key'], lambda key: truthfulness_lookup(store, scope, key, facts=facts))
-                clause = rows[0]['value'] if text in alternatives[i] else _qualification_clause(text, rows[0])
-                if clause:
-                    result = ground_qualification(clause, rows, role_facts=role)
-                    result = verify_qualification(result, text, [*rows, *role], verify)
-                    if result['grounded']:
-                        sentence.update(text=text, **result)
-                        continue
-                    reasons = result['flags']
+def posting_fact(posting):
+    parts = []
+    for value in posting.values():
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    parts.extend(item[k] for k in ('label', 'description') if item.get(k))
                 else:
-                    reasons = ['Use a short first-person sentence for this cited qualification.']
-            for detail in reasons:
-                reason = f'Kept sentence {i + 1}. {detail}'
-                sentence['flags'].append(reason)
-                flags.append(reason)
-    paragraphs = [' '.join(s['text'] for s in sentences if s['paragraph_index'] == i) for i in range(3)]
-    return {'text': '\n\n'.join(paragraphs), 'paragraphs': paragraphs, 'sentences': sentences, 'flags': flags}
+                    parts.append(str(item))
+        else:
+            parts.append(str(value))
+    text = '\n'.join(parts)
+    return dict(id='posting', key='employer.posting', value=text, quote=text)
+
+
+def posting_evidence(job):
+    source = posting_fact(posting_context(job))
+    return dict(key=source['key'], value=job['title'], quote=source['quote'], confidence=1.,
+                source_kind='posting', source_ref=job.get('url') or job['id'])
+
+
+def _finish(paragraphs, attempts, instructions, flags):
+    kept = [group for group in paragraphs if group]
+    sentences = [dict(s, paragraph_index=i) for i, group in enumerate(kept) for s in group]
+    text = [' '.join(s['text'] for s in group) for group in kept]
+    return dict(paragraphs=text, sentences=sentences, text='\n\n'.join(text), attempts=attempts,
+                instructions=instructions, flags=flags)
+
+
+def _check_sentence(call, sentence, evidence, context, paragraph, pi, si, attempts):
+    for attempt in (1, 2):
+        review = check_cover_sentence(call, sentence.text, sentence.fact_ids, evidence, evidence)
+        row = dict(review, fact_ids=sentence.fact_ids, paragraph_index=pi, sentence_index=si, attempt=attempt)
+        attempts.append(row)
+        if review['verdict'] == 'supported':
+            return dict(row, fact_ids=review['fact_ids'], grounded=True, flags=[])
+        if attempt == 1:
+            try:
+                sentence = REVISE.run(call, {**context, 'paragraph': paragraph.model_dump(), 'rejected_sentence': row})
+            except (ValidationError, IncompleteStructuredResponse):
+                attempts.append(dict(row, text='', fact_ids=[], claims=[], attempt=2,
+                                     verdict='incomplete', reason='No complete single-sentence revision returned.'))
+                break
+    return None
+
+
+def has_length_request(instructions):
+    return any(instructions.get(k) for k in ('min_words', 'max_words', 'min_characters', 'max_characters'))
+
+
+def length_limits(instructions):
+    return instructions.get('max_words') if has_length_request(instructions) else 380, instructions.get('max_characters')
+
+
+def length_flags(text, instructions):
+    words = len(text.split())
+    flags = []
+    if words < (instructions.get('min_words') or 0) or len(text) < (instructions.get('min_characters') or 0):
+        flags.append('The checked letter falls below the employer’s stated minimum length.')
+    if words < 180:
+        flags.append(f'Review the short letter ({words} words) and provide input.')
+    elif words < 250 and not has_length_request(instructions):
+        flags.append(f'The checked letter is shorter than the 250-word target ({words} words).')
+    return flags
+
+
+EVIDENCE_FLAG = 'Review needs candidate evidence for a missing evidence paragraph.'
+
+
+def evidence_flag(sentences, indices):
+    supported = {s['paragraph_index'] for s in sentences if any(c.get('basis') == 'candidate' for c in s['claims'])}
+    return [EVIDENCE_FLAG] if len(indices) < 2 or any(i not in supported for i in indices) else []
+
+
+def _fit_limits(groups, attempts, max_words, max_characters):
+    by_position = {(a['paragraph_index'], a['sentence_index'], a['attempt']): a for a in attempts}
+    while any(groups):
+        text = '\n\n'.join(' '.join(s['text'] for s in group) for group in groups if group)
+        if (not max_words or len(text.split()) <= max_words) and (not max_characters or len(text) <= max_characters):
+            break
+        # Prefer removing a supporting sentence to losing an entire paragraph.
+        # Preserve the opening and close on ties between paragraphs.
+        index = max((i for i, g in enumerate(groups) if g), key=lambda i: (len(groups[i]), 0 < i < len(groups)-1))
+        removed = groups[index].pop()
+        key = (index, removed['sentence_index'], removed['attempt'])
+        by_position[key]['omitted_reason'] = 'Posting or default length limit.'
+
+
+def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, include=True, base_id=None):
+    posting = posting_context(job)
+    source = posting_fact(posting)
+    required = any(f['required'] for f in job.get('letter_fields', []))
+    if not call:
+        flags = ['Provide the required cover letter at review.'] if required else []
+        return _finish([], [], {'state': 'omitted' if not include else 'disabled'}, flags)
+
+    try:
+        brief = INSTRUCTIONS.run(call, posting)
+        bounds = (brief.min_words, brief.min_characters, brief.max_words, brief.max_characters)
+        if (any(not q.strip() or q not in source['quote'] for q in brief.quotes)
+                or (brief.state != 'optional' or any(bounds)) and not brief.quotes):
+            raise IncompleteStructuredResponse('Missing posting instructions')
+        limits = {n for quote in brief.quotes for q in quantities(quote) for n in (q.value, q.end)}
+        if any(n and n not in limits for n in bounds):
+            raise IncompleteStructuredResponse('The extracted limit is missing from its quote.')
+    except (IncompleteStructuredResponse, ValidationError):
+        return _finish([], [], {}, ['Confirm the employer’s letter instructions before drafting.'])
+    instructions = brief.model_dump()
+    if brief.state in ('prohibited', 'personal'):
+        flags = ['The employer requests a personally written letter.'] if brief.state == 'personal' else []
+        return _finish([], [], instructions, flags)
+    if required:
+        instructions['state'] = 'required'
+
+    if not include:
+        flags = ['Provide the required cover letter at review.'] if instructions['state'] == 'required' else []
+        return _finish([], [], {**instructions, 'state': 'omitted'}, flags)
+
+    facts = qualification_facts(profile_facts(store, scope), resume.get('withheld_roles', []))
+    for field, key in [('max_words', 'letter_word_limit'), ('max_characters', 'letter_character_limit')]:
+        limit = posting.get(key)
+        if type(limit) is int and limit > 0:
+            instructions[field] = min(instructions[field] or limit, limit)
+    context = dict(posting=posting, instructions=instructions, requirement_map=resume['requirement_map'],
+                   profile_facts=list(facts.values()), tailored_resume=[r['text'] for r in resume['lines']
+                       if r['grounded'] and r['section'] != 'Contact'], fit_tier=job.get('fit_tier') or 'fit',
+                   stretch_evidence=[i for i in job.get('stretch_evidence', []) if i in facts],
+                   voice_samples=voice_context(voice_samples(store, scope) if samples is None else samples))
+    if base_id:
+        base = store.get(scope, 'writing_material', base_id)
+        if not base or base['kind'] != 'cover_letter_base' or base.get('origin') != 'user':
+            raise ValueError('Select a candidate-authored cover letter from this profile.')
+        context['selected_base'] = base['text']
+        instructions['base_revision_id'] = base['revision_id']
+    try:
+        draft = WRITE.run(call, context)
+    except (IncompleteStructuredResponse, ValidationError):
+        return _finish([], [], instructions, ['The writer returned an incomplete letter. Review needs a new draft.'])
+
+    evidence = {**facts, 'posting': source}
+    attempts, groups, flags = [], [], []
+    for pi, paragraph in enumerate(draft.paragraphs):
+        group = []
+        sentences = (row.model_copy(update={'text': text}) for row in paragraph.sentences for text in sentence_texts(row.text))
+        for si, sentence in enumerate(sentences):
+            checked = _check_sentence(call, sentence, evidence, context, paragraph, pi, si, attempts)
+            if checked:
+                group.append(checked)
+        groups.append(group)
+    _fit_limits(groups, attempts, *length_limits(instructions))
+    if not groups[0] or not groups[-1] or draft.paragraphs[0].purpose != 'opening' or draft.paragraphs[-1].purpose != 'closing':
+        flags.append('Review the letter’s opening and close.')
+    letter = _finish(groups, attempts, instructions, flags)
+    # A missing paragraph keeps its slot in the evidence check after survivors are re-indexed.
+    surviving_indices = [pi for pi, group in enumerate(groups) if group]
+    positions = {pi: i for i, pi in enumerate(surviving_indices)}
+    letter['evidence_paragraphs'] = [positions.get(pi) for pi, p in enumerate(draft.paragraphs) if p.purpose == 'evidence']
+    flags.extend(evidence_flag(letter['sentences'], letter['evidence_paragraphs']))
+    flags.extend(length_flags(letter['text'], instructions))
+    return letter
