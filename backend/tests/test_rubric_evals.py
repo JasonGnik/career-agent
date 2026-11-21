@@ -343,3 +343,20 @@ def test_posting_clean_drops_duplicates_and_non_verbatim():
                                 {'name': 'Go', 'quote': 'Must know Go'}],
                        'nice': [{'name': 'Python', 'quote': 'Nice: Python'}], 'term': []})
     assert [c['name'] for c in got['must']] == ['SQL'] and len(got['nice']) == 1
+
+
+def test_quote_found_normalizes_wrapping_and_segments():
+    from career_agent.rubrics.grader import quote_found
+    text = "Experience\n\u2022 Built Power BI dashboards that gave 500+ employees\nvisibility into contracts.\nSkills: Project management"
+    assert quote_found('"Built Power BI dashboards that gave 500+ employees visibility into contracts."', text)
+    assert quote_found('Skills: "Project management"; "Built Power BI dashboards"', text)
+    assert not quote_found('"Built Tableau dashboards for 900 employees"', text)
+    assert not quote_found('Skills: "Project management"; "Led a 12-person team"', text)
+
+
+def test_quote_found_accepts_heading_joined_with_punctuation():
+    from career_agent.rubrics.grader import quote_found
+    text = "Skills\nProject management, Power BI, python\nEducation\nState University | Business School\nMay 2024"
+    assert quote_found('Skills: Project management, Power BI, python', text)
+    assert quote_found('State University | Business School May 2024', text)
+    assert not quote_found('Skills: Project management, Tableau, python', text)

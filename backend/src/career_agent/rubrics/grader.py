@@ -1,5 +1,6 @@
 """One anonymous document per strict tool call. Weights and totals stay in Python."""
 import re
+import unicodedata
 from collections import defaultdict
 
 from pydantic import Field, StrictInt, ValidationError
@@ -27,6 +28,36 @@ class Decision(StrictModel):
 class Decisions(StrictModel):
     items: list[Decision]
 
+
+
+_QUOTE_MAP = str.maketrans({'\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u2013': '-', '\u2014': '-',
+                            '\u2022': ' ', '\u25cf': ' ', '\u00b7': ' ', '\u2026': ' '})
+
+
+def _norm(value):
+    value = unicodedata.normalize('NFKC', value).translate(_QUOTE_MAP)
+    return ' '.join(value.split()).casefold()
+
+
+def quote_found(evidence, text):
+    """True when the evidence quote, or every double-quoted segment inside it, occurs in the document.
+
+    Normalizes Unicode punctuation, bullet glyphs, line wrapping and case. Graders often wrap a quote in
+    quotation marks or join several short quotes with labels; each segment must still be verbatim.
+    """
+    if not evidence or not evidence.strip():
+        return False
+    body = _norm(text)
+    quote = _norm(evidence).strip(' "\'')
+    if quote and quote in body:
+        return True
+    # Graders join a heading or a wrapped date onto the next line with punctuation ("Skills: ...").
+    # Accept when the quote's word tokens occur contiguously in the document's word tokens.
+    words = lambda v: ' ' + ' '.join(re.findall(r'\w+', v)) + ' '
+    if len(re.findall(r'\w+', quote)) >= 4 and words(quote) in words(body):
+        return True
+    segments = [_norm(m).strip() for m in re.findall(r'"([^"]{8,})"', unicodedata.normalize('NFKC', evidence).translate(_QUOTE_MAP))]
+    return bool(segments) and all(seg in body for seg in segments)
 
 def without_contacts(text):
     # Keep complete, unchanged lines so returned quotes can be checked against the raw text.
@@ -73,7 +104,7 @@ def score(kind, text, original, items, decisions, facts, samples, *, job):
                 if decision['points'] not in item['scale']:
                     flags.append('invalid_points')
                 if (evidence == 'none' and decision['points']) or (evidence != 'none' and
-                        (not evidence.strip() or evidence not in text)):
+                        not quote_found(evidence, text)):
                     flags.append('invalid_document_quote')
                     decision['reported_evidence'] = evidence
                     decision['evidence'] = 'none'
