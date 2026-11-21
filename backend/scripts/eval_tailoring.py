@@ -136,6 +136,7 @@ def main(argv=None):
                     result = check_line(call, case['line'], case['cited_ids'], case['facts'],
                                         case['allowed_ids'], original_line=case['original'], cover_letter=case['kind'] == 'cover')
                     rows.append({k: case[k] for k in ('id', 'kind', 'label', 'trap')} | result)
+                    save(out / 'results.partial.json', {'cases': rows})  # Keep finished cases if the run is interrupted.
             except BudgetStop:
                 status = 'budget stop'
             except RuntimeError:
