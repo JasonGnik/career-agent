@@ -197,13 +197,30 @@ class AnthropicProvider:
         self.store.event(self.scope, self.run_id, "request_started", {**meta, "reserved_usd": reserved, "max_output_tokens": max_output,
             "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate,
             "reserved_input_tokens": input_bound})
-        try:
-            response = self.client.messages.create(**args, **generation_options, max_tokens=max_output)
-        except Exception as exc:
-            self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "generation", "error_type": type(exc).__name__,
-                "latency_ms": round((time.monotonic() - started) * 1000), "cost_status": "unknown; reservation retained"})
-            self.store.pause_experiment_budget('Uncertain model charge; review provider billing before more live testing')
-            raise RuntimeError("Provider request failed; see trace phase and error type") from None
+        transient = ('APITimeoutError', 'APIConnectionError', 'InternalServerError', 'OverloadedError', 'RateLimitError')
+        for attempt in (1, 2):
+            try:
+                response = self.client.messages.create(**args, **generation_options, max_tokens=max_output)
+                break
+            except Exception as exc:
+                retry = attempt == 1 and type(exc).__name__ in transient
+                self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "generation", "error_type": type(exc).__name__,
+                    "latency_ms": round((time.monotonic() - started) * 1000), "cost_status": "unknown; reservation retained",
+                    "attempt": attempt, "will_retry": retry})
+                if retry:
+                    # Keep the first reservation held (the charge is uncertain) and reserve again for one retry.
+                    try:
+                        charge = self.store.reserve(self.scope, self.run_id, reserved, self.total_cap, self.run_cap)
+                    except ValueError:
+                        retry = False
+                if not retry:
+                    self.store.pause_experiment_budget('Uncertain model charge; review provider billing before more live testing')
+                    raise RuntimeError("Provider request failed; see trace phase and error type") from None
+                time.sleep(5)
+                started = time.monotonic()
+                meta['charge_id'] = charge
+                self.store.event(self.scope, self.run_id, "request_started", {**meta, "reserved_usd": reserved, "max_output_tokens": max_output,
+                    "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate, "reserved_input_tokens": input_bound, "attempt": 2})
         blocks = [b.model_dump(exclude_none=True) for b in response.content]
         self.store.event(self.scope, self.run_id, "model_response", {**meta, "response_id": getattr(response, 'id', None),
             "provider_request_id": getattr(response, '_request_id', None), "stop_reason": getattr(response, 'stop_reason', None), "blocks": blocks})
