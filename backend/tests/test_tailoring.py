@@ -69,6 +69,9 @@ def test_keyword_weights_token_boundaries_and_posting_instructions():
     assert keyword_hits('Built C++ data visualization.', keywords) == ['c++', 'data visualization']
     assert keyword_hits('Did not use SQL or C++, but built pumps.', keywords) == ['pumps']
     assert not keyword_hits('SQL experience is not needed.', keywords)
+    dense = dict(requirements=[' '.join(f'alpha{i}' for i in range(90)) + ' Wet milling'])
+    assert 'milling' not in extract_keywords(dense)
+    assert extract_keywords(dense, named_terms=['Wet milling', 'Forging']) == {'Wet milling': 4}
 
 
 def test_removed_employer_does_not_reassign_bullets_to_a_neighbour(tmp_path):
@@ -131,3 +134,70 @@ def test_correction_cannot_reinstate_superseded_base_wording(tmp_path):
     resume = tailor_resume(store, SCOPE, {}, resume_id=doc['id'])
     line = next(row for row in resume['diff'] if row['before'] == 'Built dashboards.')
     assert line['status'] == 'dropped' and line['flags'] and not line['grounded']
+
+
+def test_export_guard_reverts_only_regressing_changes():
+    from career_agent.tailoring import guard_edits
+
+    def line(text, section='Experience'):
+        return dict(text=text, section=section, grounded=True)
+    base = [line('Tester at Test Foundry'), line('2020 – 2022'), line('Calibrated gauges.'),
+            line('Measured dye samples.'), line('Recorded results.'), line('Rust', 'Skills')]
+    safe = line('Recorded the results.')
+    for index, edit, item in [
+        (0, line('Lead Tester at Test Foundry'), 'history'),
+        (2, base[3], 'duplicates'),
+        (2, line('calibrated ' * 36 + 'gauges.'), 'brevity'),
+        (2, line('Calibrated   gauges.'), 'parser'),
+        (5, line('Rustic design', 'Skills'), 'skills'),
+    ]:
+        changes = {index: edit, 4: safe}
+        assert item in guard_edits(base, changes, {})[index]
+        assert changes == {4: safe}
+
+
+def test_checked_skill_addition_preserves_inventory_and_required_evidence(tmp_path):
+    from career_agent.tailoring_agent import MAP, WRITE
+    from cover_fake import batch_response
+    from test_tailoring_agent import claim
+
+    store = Store(tmp_path)
+    skills = ['Proofing', 'Typesetting', 'Imposition', 'Binding', 'Kerning', 'Preflight', 'Inking',
+              'Gilding', 'Stitching', 'Stenciling', 'Lithography']
+    bullet = 'Measured print density using a densitometer.'
+    resume = ('Experience\nAnalyst at Sample Press\n2020 – 2022\n- ' + bullet +
+              '\nEducation\nSample College\nBA in Printing\nSkills: ' + ', '.join(skills))
+    doc = import_document(store, SCOPE, resume.encode(), 'resume.txt', 'resume')
+    signals = {}
+
+    def writer(step, ctx):
+        if step == MAP:
+            signals.update({row['text']: row for row in ctx['base_lines']})
+            row = signals[bullet]
+            return dict(requirements=[dict(priority='required', state='undersold', quote='Densitometer',
+                         base_indices=[row['old_index']], fact_ids=row['fact_ids'], reason='Buried in experience.')])
+        if step == WRITE:
+            if 'rejected_edits' in ctx:
+                return dict(edits=[], ordering=[])
+            def edit(source, after, ids):
+                row = signals[source]
+                return dict(old_index=row['old_index'], source_fact_id=row['fact_ids'][0], after=after, fact_ids=ids)
+            return dict(ordering=[], edits=[
+                edit(bullet, 'Measured samples.', signals[bullet]['fact_ids']),
+                edit('Lithography', 'Lithography, densitometer', signals['Lithography']['fact_ids'] + signals[bullet]['fact_ids']),
+                edit('Binding', 'Binding, fictitious press', signals['Binding']['fact_ids']),
+                edit('BA in Printing', 'BA', signals['BA in Printing']['fact_ids']),
+            ])
+        assert step.name == 'check_atomic_claims_batch'
+        def review(unit):
+            verdict = 'unsupported' if 'fictitious' in unit['line'] else 'supported'
+            return dict(claims=[claim(unit['line'], [f['id'] for f in unit['cited_facts']], ['tool'], verdict)])
+        return batch_response(ctx, review)
+
+    result = tailor_resume(store, SCOPE, dict(description='Lithography required. Densitometer'),
+                           resume_id=doc['id'], call=writer)
+    inventory = [line for line in result['lines'] if line['section'] == 'Skills']
+    assert [line['text'] for line in inventory] == ['Lithography, densitometer', *skills[:-1]]
+    assert inventory[0]['verdict'] == 'supported' and len(inventory[0]['fact_ids']) == 2
+    assert {bullet, 'BA in Printing'} <= {line['text'] for line in result['lines']}
+    assert all(row['verdict'] == 'reverted' for row in result['diff'] if row['before'] in (bullet, 'BA in Printing', 'Binding'))

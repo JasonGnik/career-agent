@@ -2,19 +2,14 @@
 import re
 from dataclasses import dataclass
 
-from .profile_import import BULLET_MARKER, DATE, HEADINGS, INSTRUCTION, PERIOD, TITLE, _company_title, _slug
+from .profile_import import (BULLET_MARKER, DATE, HEADINGS, INSTRUCTION, PERIOD, SKILL_HEADINGS, SKILL_LABEL,
+                             TITLE, _company_title, _slug)
 
 
 DATE_ON_LINE = re.compile(rf'\b{DATE}\b', re.I)
-SKILL_LABEL = re.compile(r'\b(?:(?:(?:technical|professional|core|key|additional|top) )?skills'
-                         r'(?:\s*(?:&|and)\s*interests)?|technologies|tech stack|technical proficiencies|'
-                         r'core competencies|tools(?: and technologies)?)(?:\s*[:|–—]\s*|\s+-\s+)', re.I)
 SCHOOL = re.compile(r'\b(?:university|college|polytechnic|academy|institute)\b', re.I)
 DEGREE = re.compile(r"^(?:bachelor|master|doctor|associate|B\.?[AS]\.?\b|M\.?[AS]\.?\b|Ph\.?D\b)", re.I)
-EXTRA_SECTIONS = {'technologies': 'skills', 'tech stack': 'skills', 'technical proficiencies': 'skills',
-                  'key skills': 'skills', 'skills & interests': 'skills', 'skills and interests': 'skills',
-                  'professional skills': 'skills', 'core skills': 'skills', 'additional skills': 'skills',
-                  'tools and technologies': 'skills', 'tools': 'skills'}
+EXTRA_SECTIONS = dict.fromkeys(SKILL_HEADINGS | {'skills & interests', 'skills and interests'}, 'skills')
 
 
 @dataclass(frozen=True)

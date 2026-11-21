@@ -82,6 +82,10 @@ def resume_paragraphs(resume):
     return paragraphs
 
 
+def resume_text(lines):
+    return '\n'.join(text for text, _ in resume_paragraphs({'lines': lines}))
+
+
 def render_resume(resume, format='pdf'):
     paragraphs = resume_paragraphs(resume)
     if format == 'pdf':

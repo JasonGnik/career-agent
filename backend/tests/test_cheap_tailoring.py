@@ -234,10 +234,11 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
     base = ['--inputs', str(inputs), '--run', str(previous)]
     with patch.dict(os.environ):
         assert script['main'](base + ['--out', str(tmp_path / 'forecast'), '--forecast-only']) == 0
+        assert json.loads((tmp_path / 'forecast/forecast.json').read_text()).keys() == {'haiku-all'}
         assert not calls
         live_fake(monkeypatch)
         out = tmp_path / 'matrix'
-        assert script['main'](base + ['--out', str(out)]) == 0
+        assert script['main'](base + ['--out', str(out), '--configs', ','.join(script['CONFIGS'])]) == 0
     assert store.usage(SCOPE) == {'actual': 0., 'held': .5}
     assert [model for model, name in calls if name == 'propose_resume_edits'] == [HAIKU, HAIKU, SONNET]
     assert [model for model, name in calls if name == 'check_atomic_claims_batch'] == [HAIKU, SONNET, HAIKU]
@@ -297,6 +298,31 @@ def test_batch_retries_only_unit_with_another_units_citation():
     assert calls == ['check_atomic_claims_batch', 'check_atomic_claims']
     assert reviewed[0]['verdict'] == 'supported'
     assert reviewed[1]['verdict'] == 'incomplete' and 'citations' in reviewed[1]['reason']
+
+
+def test_replay_repairs_printed_skills_on_copy_and_respects_owner_edits(tmp_path):
+    from career_agent.profile_facts import edit_fact, profile_facts
+    previous, inputs = tmp_path / 'archive', tmp_path / 'inputs'
+    inputs.mkdir()
+    source = inputs / 'resume.txt'
+    source.write_text('Skills & Interests\nSkills: Weaving, Felting, Dyeing, Carding | Interests: Hiking')
+    original = Store(previous / 'data')
+    doc = import_document(original, SCOPE, source.read_bytes(), source.name, 'resume')
+    ids = {f['value']: f['id'] for f in profile_facts(original, SCOPE)}
+    edit_fact(original, SCOPE, ids['Felting'])
+    with original.db() as db:
+        db.execute("UPDATE profile_facts SET status='superseded' WHERE id=?", (ids['Dyeing'],))
+        db.execute("UPDATE records SET payload=json_set(payload,'$.withdrawn_fact_ids',json_array(?)) WHERE id=?",
+                   (ids['Dyeing'], doc['id']))
+        db.execute('DELETE FROM profile_facts WHERE id=?', (ids['Carding'],))
+    before = profile_facts(original, SCOPE)
+    copy = Store(tmp_path / 'copy')
+    profile = run_path(str(SCRIPTS / 'cost_matrix.py'))['saved_profile'](previous, inputs, copy)
+    active = {f['value']: f for f in profile['facts'] if f['status'] == 'active' and f['category'] == 'skills'}
+    assert set(active) == {'Weaving', 'Dyeing', 'Carding'}
+    assert active['Dyeing']['id'] == ids['Dyeing']
+    assert all(f['quote'] in source.read_text() and f['source_ref'] == doc['id'] for f in active.values())
+    assert profile_facts(original, SCOPE) == before
 
 
 def test_cache_accounting_uses_total_context_for_haiku_price_tier(tmp_path, monkeypatch):

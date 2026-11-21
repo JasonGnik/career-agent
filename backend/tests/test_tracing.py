@@ -144,3 +144,24 @@ def test_fatal_tool_errors_keep_arguments(tmp_path):
     assert error['arguments'] == {'query': 'AI'} and error['terminal'] is True
     assert error['tool_call_id'] == 'search-error'
     assert 'private-provider-body' not in json.dumps(events)
+
+
+def test_transient_timeout_retries_once_and_keeps_first_reservation(tmp_path, monkeypatch):
+    configure(monkeypatch, tmp_path)
+    monkeypatch.setattr('career_agent.providers.time.sleep', lambda s: None)
+    class APITimeoutError(Exception):
+        pass
+    calls = []
+    def create(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise APITimeoutError('private-provider-body')
+        return response([{'type': 'text', 'text': 'ok'}])
+    monkeypatch.setattr('anthropic.Anthropic', lambda **kw: NS(messages=NS(count_tokens=lambda **k: NS(input_tokens=100), create=create)))
+    store = Store(tmp_path)
+    AnthropicProvider(store, 'one', 'run').generate([], [], 'test')
+    assert len(calls) == 2
+    cost = store.run_cost('one', 'run')
+    assert cost['unsettled_calls'] == 1
+    kinds = [e['kind'] for e in store.events('one', 'run')]
+    assert kinds.count('request_error') == 1 and 'model_response' in kinds

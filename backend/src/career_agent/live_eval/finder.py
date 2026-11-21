@@ -28,7 +28,7 @@ def clamp_explanations(value, schema, definitions, path=''):
             item = value[key]
             field_path = f'{path}.{key}' if path else key
             limit = field.get('maxLength')
-            if key in ('reason', 'rationale') and isinstance(item, str) and limit and len(item) > limit:
+            if key in ('reason', 'rationale', 'verdict') and isinstance(item, str) and limit and len(item) > limit:
                 value[key] = item[:limit - 1] + '…'
                 yield {'field': field_path, 'original_length': len(item), 'max_length': limit}
             else:

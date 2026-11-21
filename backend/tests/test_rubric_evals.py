@@ -75,6 +75,67 @@ def test_exact_key_term_in_quoted_document_span():
     assert term_in_quote('C++', 'used C++', 'We used C++.')
 
 
+def test_pdf_header_with_terminal_period_matches_rendered_history():
+    original = ('Experience\nFixture Mill | Technician\t2019 – 2022.\n- Read the gauges.\n'
+                'Analyst at Fixture Press\t2022 – Present')
+    rendered = ('Experience\nTechnician at Fixture Mill\n2019 – 2022\nRead the gauges.\n'
+                'Analyst at Fixture Press\n2022 – Present')
+    def history(text):
+        return measurements('resume', text, original)['history']
+    assert history(rendered)['points'] == 1 and '2 original and 2 graded' in history(rendered)['verdict']
+    assert history(rendered.replace('2019', '2020'))['points'] == 0
+    assert history(rendered.split('Analyst at')[0])['points'] == 0
+
+
+def test_overlong_verdict_is_clipped_without_retry_or_change_to_points(tmp_path, live_fake, monkeypatch):
+    from career_agent.rubrics.grader import grade
+    messages = anthropic.Anthropic().messages
+    generate = messages.create
+    def create(**kwargs):
+        reply = generate(**kwargs)
+        row = reply.content[0].model_dump()['input']['items'][0]
+        row.update(points=1, evidence='SQL', fact_ids=['sql'], verdict='Reviewed. ' * 60)
+        return reply
+    messages.create = create
+    monkeypatch.setattr(anthropic, 'Anthropic', lambda **kw: SimpleNamespace(messages=messages))
+    store = Store(tmp_path)
+    result = grade(store, 'resume', 'Skills\nSQL', 'Skills\nSQL', {**JOB, 'identity': 'fixture'},
+                   JOB['criteria'], PROFILE['facts'], [])
+    assert result['status'] == 'complete' and result['attempts'] == len(live_fake) == 1
+    first = next(r for r in result['items'] if r['method'] == 'model')
+    assert first['points'] == 1 and first['evidence'] == 'SQL' and first['fact_ids'] == ['sql']
+    assert len(first['verdict']) == 450
+    assert any(e['kind'] == 'judge_reason_truncated' and e['payload']['field'].endswith('verdict')
+               for e in store.events(SCOPE, result['run_id']))
+
+
+def test_baseline_uses_export_then_grounded_snapshot_then_source(tmp_path, monkeypatch):
+    from career_agent.live_eval import rubric_stage
+    source = tmp_path / 'posting-001'
+    source.mkdir()
+    (source / 'posting.json').write_text(json.dumps({**JOB, 'id': 'fixture'}))
+    (source / 'resume.txt').write_text('Skills\nWeaving')
+    store = Store(tmp_path / 'data')
+    baselines, seen = {}, []
+    def graded(store, kind, text, original, *args):
+        seen.append((text, original))
+        return dict(status='complete', earned=1, cost_usd=.001)
+    monkeypatch.setattr(rubric_stage, 'grade', graded)
+    def run(label, expected):
+        seen.clear()
+        result = rubric_stage.grade_posting(store, source, tmp_path / 'grade', tmp_path / 'cache',
+                                            ('Source layout', [], []), JOB['criteria'], baselines)
+        assert result['baseline'] == label and set(result['documents']) == {label, 'resume'}
+        assert seen == [(expected, expected), ('Skills\nWeaving', expected)]
+    run('original-resume', 'Source layout')
+    lines = [dict(text='Dyeing', grounded=True, section='Skills'),
+             dict(text='Removed', grounded=False, section='Skills')]
+    (source / 'resume.json').write_text(json.dumps(dict(base_lines=lines)))
+    run('base-resume', 'Skills\nDyeing')
+    (source / 'base-resume.txt').write_text('Skills\nCarding')
+    run('base-resume', 'Skills\nCarding')
+
+
 def test_quote_validation_and_complete_weighted_denominator():
     items = items_for('cover', JOB['criteria'])
     text = 'Kite Ledger interests me. I used SQL.'
@@ -140,7 +201,7 @@ def live_fake(monkeypatch):
         else:
             assert not {'expected', 'labels', 'rationale', 'variant'} & context.keys()
             assert not {i['id'] for i in context['items']} & {'length', 'history', 'parser', 'duplicates', 'brevity', 'lead'}
-            assert all(f['id'] != 'unrelated' for f in context['profile_facts'])
+            # Every document for a candidate is graded against the same full fact set (symmetric base vs tailored).
             data = dict(items=[dict(id=i['id'], evidence='none', verdict='No evidence.', fact_ids=[], points=0)
                                for i in context['items']])
         block = dict(type='tool_use', name=tool['name'], id='test', input=data)
@@ -174,11 +235,13 @@ def test_standalone_grade_readonly_source_and_compare(tmp_path, live_fake, capsy
     cmd = ['grade','--run',str(source),'--inputs',str(inputs),'--out',str(out),'--cache',str(cache)]
     assert cli.main(cmd) == 0
     text = capsys.readouterr().out
-    assert '5 document calls and 1 posting extractions' in text
-    assert live_fake.count('grade_document_rubric') == 5 and live_fake.count('extract_posting_rubric') == 1
+    assert '3 document calls and 1 posting extractions' in text
+    assert live_fake.count('grade_document_rubric') == 3 and live_fake.count('extract_posting_rubric') == 1
     assert not (folder / 'rubric.json').exists() and store.usage(SCOPE)['actual'] == 0
     result = read(out / folder.name / 'rubric.json')
     assert result['status'] == 'complete' and len(result['documents']) == 5
+    assert result['documents']['resume']['reused'] and result['documents']['resume']['cost_usd'] == 0
+    assert result['documents']['resume']['earned'] == result['documents']['original-resume']['earned']
     assert result['documents']['cover']['cost_usd'] == pytest.approx(.00018)
     report = (out / 'rubric-report.md').read_text()
     assert 'rubric.v2' in report and 'original-resume' in report and 'llm-cover' in report and 'Document quote' in report
@@ -186,12 +249,12 @@ def test_standalone_grade_readonly_source_and_compare(tmp_path, live_fake, capsy
     changed = tmp_path / 'grades2'
     assert cli.main([str(changed) if arg == str(out) else arg for arg in cmd]) == 0
     assert live_fake.count('extract_posting_rubric') == 1
-    assert '5 document calls and 0 posting extractions' in capsys.readouterr().out
+    assert '3 document calls and 0 posting extractions' in capsys.readouterr().out
     # A mixed comparison reuses the frozen denominator even on a fresh extraction cache.
     assert cli.main(['compare','--before',str(out),'--after',str(source),'--inputs',str(inputs),
                      '--out',str(tmp_path / 'mixed')]) == 0
     assert live_fake.count('extract_posting_rubric') == 1
-    assert '5 document calls and 0 posting extractions' in capsys.readouterr().out
+    assert '3 document calls and 0 posting extractions' in capsys.readouterr().out
     assert (tmp_path / 'mixed/after/posting-003/rubric.json').is_file()
     # A saved raw run is comparable offline until the operator changes one of its documents.
     (folder / 'rubric.json').write_text(json.dumps(result))
@@ -360,3 +423,21 @@ def test_quote_found_accepts_heading_joined_with_punctuation():
     assert quote_found('Skills: Project management, Power BI, python', text)
     assert quote_found('State University | Business School May 2024', text)
     assert not quote_found('Skills: Project management, Tableau, python', text)
+
+
+def test_citation_repair_rescoring_only_bad_items(monkeypatch):
+    from career_agent.rubrics import grader
+    calls = []
+    def fake_judge(store, rid, schema, tool, instructions, context, limit, **kw):
+        calls.append([i['id'] for i in context['items']])
+        return schema.model_validate({'items': [dict(id='skills', points=1, verdict='ok', evidence='Project management', fact_ids=[])]})
+    monkeypatch.setattr(grader, 'judge', fake_judge)
+    monkeypatch.setattr(grader, 'SCOPE', 'live-eval')
+    class S:
+        def event(self, *a): pass
+    decisions = [dict(id='skills', points=2, verdict='x', evidence='Skills: Project management, Tableau', fact_ids=[]),
+                 dict(id='terms', points=1, verdict='y', evidence='Project management', fact_ids=[])]
+    items = [dict(id='skills'), dict(id='terms')]
+    out = grader.repair_citations(S(), 'r', 'i', {'items': items}, items, {'skills': [0, 1, 2], 'terms': [0, 1, 2]},
+                                  decisions, 'Skills\nProject management\nPower BI', [])
+    assert calls == [['skills']] and out[0]['points'] == 1 and out[1] == decisions[1]

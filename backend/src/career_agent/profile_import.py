@@ -27,6 +27,11 @@ SECTIONS = {
     'other': ('projects', 'awards', 'publications', 'references', 'volunteering', 'interests', 'honors-awards'),
 }
 HEADINGS = {name: key for key, names in SECTIONS.items() for name in names}
+SKILL_HEADINGS = {'technologies', 'tech stack', 'technical proficiencies', 'key skills', 'professional skills',
+                  'core skills', 'additional skills', 'tools and technologies', 'tools'}
+SKILL_LABEL = re.compile(r'\b(?:(?:(?:technical|professional|core|key|additional|top) )?skills'
+                         r'(?:\s*(?:&|and)\s*interests)?|technologies|tech stack|technical proficiencies|'
+                         r'core competencies|tools(?: and technologies)?)(?:\s*[:|–—]\s*|\s+-\s+)', re.I)
 EMAIL = re.compile(r'[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}')
 PHONE = re.compile(r'(?<!\d)(?:(?:\+1|1)[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\d)')
 URL = re.compile(r'(?:https?://|www\.|(?:linkedin|github)\.com/)[^\s|<>]+', re.I)
@@ -181,11 +186,22 @@ def _sections(source, kind):
     sections = defaultdict(list)
     section = 'header'
     for line in lines:
+        # A PDF sidebar can put a labelled list alongside a date. The following
+        # experience bullets still belong to the role.
+        skill = SKILL_LABEL.search(line)
+        if skill and 'interests' not in skill[0].casefold():
+            if skill.start() == 0:
+                section = 'skills'
+                sections[section].append(line)
+                continue
+            if PERIOD.fullmatch(line[:skill.start()].strip()):
+                sections['skills'].append(line[skill.start():])
         heading, colon, remainder = line.partition(':')
-        if heading.strip().casefold() in HEADINGS:
-            section = HEADINGS[heading.strip().casefold()]
+        name = heading.strip().casefold()
+        if name in HEADINGS or name in SKILL_HEADINGS:
+            section = 'skills' if name in SKILL_HEADINGS else HEADINGS[name]
             if colon and remainder.strip():
-                sections[section].append(remainder.strip())
+                sections[section].append(line if section == 'skills' else remainder.strip())
         else:
             sections[section].append(line)
 
@@ -377,6 +393,35 @@ def read_document(data: bytes, filename: str, source_kind: str) -> str:
     return _read_document(data, suffix, source_kind)
 
 
+def skill_entries(line):
+    label = SKILL_LABEL.match(line)
+    entries = line[label.end():] if label else line
+    if not label and HEADINGS.get(line.partition(':')[0].strip().casefold()) == 'skills':
+        entries = line.partition(':')[2]
+    if label and 'interests' in label[0].casefold():
+        return []
+    entries = re.split(r'\b(?:interests|hobbies)\s*:', entries, maxsplit=1, flags=re.I)[0].strip(' |;•')
+    if ':' in entries:
+        return []
+    # A shared qualifier can apply to every entry in a coordinated list.
+    # Keep it attached instead of inventing proficiency in later entries.
+    qualified = re.search(r'\b(?:no|not|never|without|learning|studying)\b', entries, re.I)
+    values = [entries] if qualified else re.split(r'[|;•]|,(?![^()]*\))', entries)
+    return [value for entry in values if (value := entry.lstrip('-* ').strip())]
+
+
+def printed_skills(lines):
+    """One observation per entry in an explicit Skills section, with its source line."""
+    for line in lines:
+        for value in skill_entries(line):
+            if len(value) <= 180:
+                yield dict(category='skills', key='skills.' + _slug(value.split(' (')[0]), value=value, quote=line)
+
+
+def document_skills(text, kind):
+    return list(printed_skills(_sections(text, kind)['skills']))
+
+
 def parse_document(data: bytes, filename: str, source_kind: str, source_ref: str | None = None) -> tuple[str, list[dict]]:
     """Offline parser and legacy migration entry point."""
     source = read_document(data, filename, source_kind)
@@ -403,9 +448,11 @@ def offline_facts(source, source_kind, source_ref):
             emit('profile.summary', ' '.join(summary), match.group())
     _experience(sections['experience'], source_kind, emit)
     _education(sections['education'], emit)
-    for group in ('skills', 'certifications', 'languages'):
+    for skill in printed_skills(sections['skills']):
+        emit(skill['key'], skill['value'], skill['quote'])
+    for group in ('certifications', 'languages'):
         for line in sections[group]:
-            for entry in re.split(r'[|;•]|,' if group == 'skills' else r'[|;•]', line):
+            for entry in re.split(r'[|;•]', line):
                 value = entry.lstrip('-* ').strip()
                 if value and len(value) <= 180:
                     emit(f'{group}.{_slug(value.split(" (")[0])}', value, line)

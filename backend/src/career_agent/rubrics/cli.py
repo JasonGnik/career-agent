@@ -10,7 +10,7 @@ from ..config import readiness, settings
 from ..live_eval.finder import SCOPE
 from ..live_eval.materials import save
 from ..live_eval.rubric_stage import (baseline_key, context_hashes, frozen_criteria, grade_posting, load_profile, posting_job,
-                                      read, variants, write_report)
+                                      read, resume_baseline, variants, write_report)
 from ..live_eval.runner import ConfigurationError, configure_limits, configure_rates, in_worktree, locked_output
 from ..providers import BudgetStop, token_rates
 from ..store import Store
@@ -43,8 +43,8 @@ def saved_results(root, inputs=None):
             for source in sources:
                 job = posting_job(source.parent)
                 result = read(source.parent / 'rubric.json')
-                basis = context_hashes(profile, job)
-                docs = variants(source.parent, profile[0])
+                baseline, docs = variants(source.parent, profile[0])
+                basis = context_hashes((docs[baseline][1], *profile[1:]), job)
                 if (result.get('status') not in ('complete', 'incomplete') or result.get('identity') != job['identity']
                         or result.get('description_sha256') != description_hash(job['description'])
                         or set(result['documents']) != set(docs)):
@@ -88,7 +88,10 @@ def grade_plan(run, profile):
     for posting in posting_files(run, 'posting'):
         folder = posting.parent
         job = posting_job(folder)
-        count = sum(bool(text.strip()) for _, text in variants(folder, profile[0]).values())
+        baseline, docs = variants(folder, profile[0])
+        original = docs[baseline][1].rstrip('\n')
+        count = sum(bool(text.strip()) for name, (kind, text) in docs.items()
+                    if name == baseline or kind != 'resume' or text.rstrip('\n') != original)
         folders.append((folder, job['description'], count))
     if not folders:
         raise RubricInputError('No posting directories with posting.json')
@@ -153,7 +156,8 @@ def plan_forecast(store, plans, cache, cap, frozen, shared_original=False):
                if description_hash(desc) not in frozen and not cache_file(cache, desc).exists()}
     calls = sum(count for _, _, count in folders)
     if shared_original:
-        unique = {baseline_key(posting_job(folder)) for folder, _, _ in folders}
+        unique = {baseline_key(posting_job(folder), resume_baseline(folder, profile[0])[1])
+                  for profile, group in plans for folder, _, _ in group}
         calls -= len(folders) - len(unique)
     forecast(store, calls, len(missing), cap)
 

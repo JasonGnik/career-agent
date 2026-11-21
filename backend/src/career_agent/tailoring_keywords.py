@@ -62,12 +62,16 @@ def keyword_hits(text, keywords):
     return [term for term in keywords if mentions(text, term)]
 
 
-def extract_keywords(job):
+def extract_keywords(job, *, named_terms=None):
     """Weight explicit requirements above the title and descriptive prose. Repeats never add weight."""
     weights = {}
 
     def collect(line, weight):
         if BOILERPLATE.search(line) or INSTRUCTION.search(line):
+            return
+        if named_terms is not None:
+            for term in keyword_hits(line, named_terms):
+                weights[term] = max(weight, weights.get(term, 0))
             return
         remaining = line.casefold()
         for term in (*PHRASES, 'power bi'):
@@ -96,4 +100,6 @@ def extract_keywords(job):
                     in_requirements = False
                 for sentence in re.split(r'(?<=[.!?])\s+', line):
                     collect(sentence, 4 if in_requirements or REQUIRED.search(sentence) else weight)
+    if named_terms is not None:
+        return weights
     return dict(sorted(weights.items(), key=lambda pair: (-pair[1], pair[0]))[:64])

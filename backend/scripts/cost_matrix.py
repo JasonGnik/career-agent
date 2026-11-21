@@ -18,6 +18,8 @@ from career_agent.live_eval.runner import (
     ConfigurationError, configure, in_worktree, input_documents, locked_output, preferred_samples, private_paths,
 )
 from career_agent.providers import BudgetStop
+from career_agent.profile_facts import recover_printed_skills
+from career_agent.profile_import import read_document
 from career_agent.store import Store
 
 # JSON syntax is valid YAML and keeps the experiment free of an extra parser dependency.
@@ -28,7 +30,8 @@ def saved_profile(run, inputs, store):
     resumes, samples = input_documents(inputs)
     if len(resumes) != 1:
         raise ConfigurationError('Use the original resume in --inputs.')
-    digest = sha256(read_bytes(resumes[0])).hexdigest()
+    content = read_bytes(resumes[0])
+    digest = sha256(content).hexdigest()
     path = run / 'data/application.db'
     if not path.is_file():
         raise ConfigurationError('Missing saved data/application.db.')
@@ -46,6 +49,7 @@ def saved_profile(run, inputs, store):
             json(COALESCE(json_extract(payload,'$.withdrawn_fact_ids'),'[]'))),created_at
             FROM original.records WHERE scope=? AND kind='document' AND id=?""", (SCOPE, record[0]))
         db.execute('INSERT INTO profile_facts SELECT * FROM original.profile_facts WHERE scope=? ORDER BY rowid', (SCOPE,))
+        recover_printed_skills(db, SCOPE, record[0], read_document(content, resumes[0].name, 'resume'))
     profile = ingest(store, None, samples, preferred_samples(inputs, samples))
     profile.update(document={'id': record[0]}, warnings=[s for s in profile['warnings'] if not s.startswith('Resume missing.')])
     if not profile['fact_count'] or profile['warnings']:
@@ -105,11 +109,14 @@ def run_matrix(args):
         save(out / 'forecast.json', forecasts)
         if args.forecast_only:
             return 0
-        if sum(amounts) > total or max(amounts) > per_run:
+        run_caps = {name: min(per_run, .10) if name == 'haiku-all' else per_run for name in names}
+        if sum(amounts) > total or any(sum(s['usd'] for s in stages.values()) > run_caps[name]
+                                       for name, group in forecasts.items() for stages in group.values()):
             raise ConfigurationError('Forecast exceeds the total or per-application run cap. No generation sent.')
         results, comparisons = {}, {}
         for name in names:
             os.environ.update(models[name])
+            os.environ['CAREER_RUN_CAP_USD'] = str(run_caps[name])
             dest = out / name
             dest.mkdir(mode=0o700)
             save(dest / 'ingest.json', profile)
@@ -157,7 +164,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ('run', 'inputs', 'out'):
         parser.add_argument('--' + field, required=True, type=Path)
-    parser.add_argument('--configs', default=','.join(CONFIGS))
+    parser.add_argument('--configs', default='haiku-all')
     parser.add_argument('--max-postings', type=int)
     parser.add_argument('--cap-usd', type=float, default=10)
     parser.add_argument('--forecast-only', action='store_true')
