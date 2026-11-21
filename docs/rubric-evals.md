@@ -68,6 +68,10 @@ Run the same grade command with the new run path and a sibling `v3` output for t
 
 The standalone CLI applies the run cap to the combined document and extraction charges for one invocation. The standalone ledger is `--out/data/application.db`. Its charges and events include run IDs for individual documents. An explicit repeated invocation grades the documents again on the original ledger and retains the lower saved cap. A new output directory has a separate allowance. Partial results retain completed item tables. Review held charges before retrying.
 
+### Inspect resume writer changes
+
+Use the five-posting Haiku replay below with fresh output names such as `matrix-writer` and `grade-writer` and the same private posting cache. Compare the weighted `terms`, `skills`, `lead` and individual `must.N` rows against the previous writer on each posting. Moving a must-have from implied to clear earns two more weighted points. Check the signed delta against the rendered base and the points per writing dollar in the matrix grade report. Trace one gained or lost criterion from the rendered resume to the corresponding attempt, requirement and source fact in `resume.json`. The separate claim-checker benchmark measures the 100% fabrication-rejection target. [Benchmark commands](live-test.md#claim-checker-benchmark)
+
 ## Grade a cost matrix
 
 Pass the output root from `cost_matrix.py` to `grade`. Supply the same private inputs used to generate it. The matrix retains the profile facts and document identity, while the original resume comes from the inputs. With `OUT` set to the parent of the matrix directory, run this from `backend`.

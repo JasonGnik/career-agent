@@ -34,7 +34,7 @@ def test_nested_quotes_in_writer_tool_and_one_bad_requirement(tmp_path, monkeypa
     store = Store(tmp_path)
     base = import_document(store, 'test', b'Experience\nAnalyst at Mill\n2022 - Present\n'
                            b'- Audited the "ready for use" records.', 'base.txt', 'resume')
-    prose = 'Audited records marked "ready for use".'
+    prose = 'Audited readiness records marked "ready for use".'
     names = []
 
     class Provider:
@@ -50,11 +50,13 @@ def test_nested_quotes_in_writer_tool_and_one_bad_requirement(tmp_path, monkeypa
             if name == MAP.name:
                 [line] = [line for line in ctx['base_lines'] if line['editable']]
                 req = dict(priority='required', state='evidenced', reason='Cited audit.',
-                           base_indices=[line['old_index']], fact_ids=line['fact_ids'])
+                           base_evidence=[dict(old_index=line['old_index'], phrase='ready for use', posting_term='readiness')],
+                           fact_ids=line['fact_ids'])
                 raw = dict(requirements=[dict(req, quote='Audit readiness'), dict(req, quote='Invented domain')])
             elif name == WRITE.name:
                 [line] = [line for line in ctx['base_lines'] if line['editable']]
-                edits = [dict(old_index=line['old_index'], source_fact_id=line['source_fact_id'], after=prose, fact_ids=line['fact_ids'])]
+                edits = [dict(old_index=line['old_index'], source_fact_id=line['source_fact_id'], after=prose,
+                              requirement_id='req.1', posting_term='readiness', fact_ids=line['fact_ids'])]
                 assert tool['input_schema']['properties']['edits']['type'] == 'array'
                 if 'retry_instruction' in ctx:
                     assert ctx['previous_response_error'] == 'edits (list_type)'
@@ -105,7 +107,8 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair, m
                 ('French preferred.', 'unknown', [], []),
             ]:
                 rows.append(dict(quote=quote, priority='preferred' if 'preferred' in quote else 'required', state=state,
-                                 fact_ids=ids, base_indices=indices, reason=state))
+                                 fact_ids=ids, base_evidence=[dict(old_index=i, phrase='Tested releases',
+                                                                  posting_term='Testing') for i in indices], reason=state))
             return dict(requirements=rows)
         if step == WRITE:
             lines = {l['text']: l for l in ctx['base_lines']}
@@ -123,7 +126,8 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair, m
                 assert allowed.isdisjoint({facts['Used Python.'], facts['No Docker experience.'], facts[SECOND]})
                 text = 'Owned reporting with SQL.'
                 ordering = [dict(role=anchor['role'], indices=[lines[SECOND]['old_index'], anchor['old_index']])]
-            return dict(edits=[dict(old_index=anchor['old_index'], source_fact_id=anchor['source_fact_id'], after=text, fact_ids=[facts[SUPPLEMENT]])],
+            return dict(edits=[dict(old_index=anchor['old_index'], source_fact_id=anchor['source_fact_id'], after=text,
+                                    requirement_id='req.1', posting_term='SQL', fact_ids=[facts[SUPPLEMENT]])],
                         ordering=ordering)
         if step == ANALYZE:
             assert ctx['resume_edit_policy']['authorized_additions'][0]['quote'] == 'SQL required.'
@@ -146,7 +150,8 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair, m
     assert row['after'] == (REWRITE if repair else SOURCE)
     assert row['verdict'] == ('supported' if repair else 'reverted')
     assert row['attempts'][1]['verdict'] == ('supported' if repair else 'unsupported')
-    assert row['new_index'] == row['old_index'] + 1 and resume['lines'][row['old_index']]['text'] == SECOND
+    assert row['new_index'] == row['old_index'] + int(not repair)
+    assert resume['lines'][row['old_index']]['text'] == (REWRITE if repair else SECOND)
     assert all(r['before'] == r['after'] for r in resume['diff'] if r != row)
     assert calls == [MAP, WRITE, ANALYZE, RECHECK, WRITE] + ([ANALYZE] if repair else [])
     assert MAP.model == HAIKU and ANALYZE.model_key == 'CAREER_CHECK_MODEL'
@@ -297,11 +302,7 @@ def test_malformed_map_unknown_and_invalid_role_moves_cannot_authorize_edits(tmp
         calls.append(step)
         if step == MAP:
             return dict(requirements=[dict(quote='Python', priority='preferred', state='undersold',
-                                           fact_ids=['not-a-fact'], base_indices=[], reason='Missing citation')])
-        if step == ANALYZE:
-            assert ctx['valid_fact_ids'] == [f['id'] for f in ctx['cited_facts']]
-            assert not any('Python' in f['quote'] for f in ctx['cited_facts'])
-            return dict(claims=[claim(ctx['line'], [], ['tool'], 'unsupported')])
+                                           fact_ids=['not-a-fact'], base_evidence=[], reason='Missing citation')])
         assert step == WRITE
         if 'rejected_edits' in ctx:
             return dict(edits=[], ordering=[])
@@ -311,14 +312,45 @@ def test_malformed_map_unknown_and_invalid_role_moves_cannot_authorize_edits(tmp
         assert not set(donor['fact_ids']).intersection(dest['allowed_fact_ids'])
         headers = [l for l in lines.values() if l['section'] == 'Experience' and not l['editable']]
         return dict(ordering=[dict(role=dest['role'], indices=[j]), dict(role=donor['role'], indices=[i])],
-                    edits=[dict(old_index=i, source_fact_id=dest['source_fact_id'], after='Built reports with Python.', fact_ids=donor['fact_ids']),
-                           *[dict(old_index=l['old_index'], source_fact_id=l['fact_ids'][0], after='Replacement', fact_ids=l['fact_ids']) for l in headers]])
+                    edits=[dict(old_index=i, source_fact_id=dest['source_fact_id'], after='Built reports with Python.',
+                                requirement_id='req.1', posting_term='Python', fact_ids=donor['fact_ids']),
+                           *[dict(old_index=l['old_index'], source_fact_id=l['fact_ids'][0], after='Replacement',
+                                  requirement_id='req.1', posting_term='Python', fact_ids=l['fact_ids']) for l in headers]])
     resume = tailor_resume(store, 'a', {'description': 'Python'}, resume_id=doc['id'], call=fake)
-    assert calls == [MAP, WRITE, ANALYZE, WRITE]
+    assert calls == [MAP, WRITE, WRITE]
     assert resume['requirement_map']['counts']['unknown'] == 1
     assert all(r['old_index'] == r['new_index'] and r['before'] == r['after'] for r in resume['diff'])
     assert any('immutable' in f for f in resume['flags'])
     assert any('ordering' in f for f in resume['flags'])
+
+
+def test_untraceable_phrases_cannot_create_a_mapping_and_duplicate_edits_cannot_compete(tmp_path):
+    store = Store(tmp_path)
+    source = 'Used R for sampling.'
+    doc = import_document(store, 'a', ('Experience\nTester at Loom Mill\n2020 - Present\n- ' + source).encode(),
+                          'base.txt', 'resume')
+    def fake(step, ctx):
+        line = next(l for l in ctx['base_lines'] if l['editable'])
+        if step == MAP:
+            def mapping(quote, phrase, term):
+                return dict(quote=quote, state='evidenced', priority='required', reason='Proposed match.',
+                            fact_ids=line['fact_ids'], base_evidence=[
+                                dict(old_index=line['old_index'], phrase=phrase, posting_term=term)])
+            return dict(requirements=[mapping('sampling', 'sampling', 'sampling'),
+                                      mapping('SQL', 'report automation', 'SQL'),
+                                      mapping('PostgreSQL', 'R', 'SQL'),
+                                      mapping('Postgre', 'R', 'Postgre')])
+        assert step == WRITE
+        assert [r['state'] for r in ctx['requirements']] == ['evidenced', 'unknown', 'unknown']
+        if 'rejected_edits' in ctx:
+            return dict(edits=[], ordering=[])
+        return dict(ordering=[], edits=[dict(old_index=line['old_index'], source_fact_id=line['source_fact_id'],
+                    requirement_id='req.1', posting_term='sampling', after=after, fact_ids=line['fact_ids'])
+                    for after in ('Performed sampling with R.', 'Used R in sampling.')])
+    result = tailor_resume(store, 'a', dict(description='Use sampling, SQL and PostgreSQL.'), resume_id=doc['id'], call=fake)
+    assert result['requirement_map']['status'] == 'incomplete'
+    assert 'Multiple edits' in result['diff'][-1]['attempts'][0]['reason']
+    assert result['lines'][-1]['text'] == source
 
 
 def test_checker_eval_cli_uses_provider_ledger_and_reports_measured_cost(tmp_path, monkeypatch):
@@ -419,10 +451,11 @@ def test_passes_have_bounded_repairs_and_terminal_errors_propagate():
         assert calls == [ANALYZE]
 
 
-@pytest.mark.parametrize(('tier', 'approved', 'promoted'), [
-    ('stretch', True, True), ('stretch', False, False), (None, True, False), ('out', True, False),
+@pytest.mark.parametrize(('tier', 'approved', 'verbose'), [
+    ('stretch', True, False), ('stretch', False, False), ('stretch', True, True),
+    (None, True, False), ('out', True, False),
 ])
-def test_stretch_prioritizes_only_retained_undersold_evidence(tmp_path, tier, approved, promoted):
+def test_each_tier_prioritizes_only_retained_must_have_evidence(tmp_path, tier, approved, verbose):
     from career_agent.profile_facts import profile_facts
     from career_agent.tailoring import tailor_resume
 
@@ -432,13 +465,14 @@ def test_stretch_prioritizes_only_retained_undersold_evidence(tmp_path, tier, ap
     import_document(store, 'a', (role + '- ' + SUPPLEMENT + '\n- Hosted meetings.').encode(), 'extra.txt', 'resume')
     facts = {f['value']: f['id'] for f in profile_facts(store, 'a') if isinstance(f['value'], str)}
     job = dict(description='SQL required.', stretch_evidence=[facts[SUPPLEMENT], facts['Hosted meetings.'], 'unknown'])
+    rewrite = 'Built ' + 'reporting ' * 34 + 'with SQL.' if verbose else REWRITE
     if tier:
         job['fit_tier'] = tier
 
     def fake(step, ctx):
         if step == MAP:
             return dict(requirements=[dict(quote=job['description'], priority='required', state='undersold',
-                                           reason='Tool omitted.', fact_ids=[facts[SUPPLEMENT]], base_indices=[])])
+                                           reason='Tool omitted.', fact_ids=[facts[SUPPLEMENT]], base_evidence=[])])
         if step == WRITE:
             assert ctx['fit_tier'] == (tier or 'fit')
             if tier == 'stretch':
@@ -450,7 +484,8 @@ def test_stretch_prioritizes_only_retained_undersold_evidence(tmp_path, tier, ap
             bullets = [l for l in ctx['base_lines'] if l['editable']]
             anchor = next(l for l in bullets if l['text'] == SOURCE)
             assert facts['Hosted meetings.'] not in anchor['allowed_fact_ids']
-            return dict(edits=[dict(old_index=anchor['old_index'], source_fact_id=anchor['source_fact_id'], after=REWRITE, fact_ids=[facts[SUPPLEMENT]])],
+            return dict(edits=[dict(old_index=anchor['old_index'], source_fact_id=anchor['source_fact_id'], after=rewrite,
+                                    requirement_id='req.1', posting_term='SQL', fact_ids=[facts[SUPPLEMENT]])],
                         ordering=[dict(role=anchor['role'], indices=[l['old_index'] for l in bullets])])
         assert step == ANALYZE
         assert ctx['resume_edit_policy']['authorized_additions'] == [dict(quote=job['description'], fact_ids=[facts[SUPPLEMENT]])]
@@ -458,5 +493,106 @@ def test_stretch_prioritizes_only_retained_undersold_evidence(tmp_path, tier, ap
                                   verdict='supported' if approved else 'unsupported')])
     result = tailor_resume(store, 'a', job, resume_id=base['id'], call=fake)
     row = next(r for r in result['diff'] if r['before'] == SOURCE)
-    assert row['after'] == (REWRITE if approved else SOURCE)
-    assert row['new_index'] == row['old_index'] - int(promoted)
+    retained = approved and not verbose
+    assert row['after'] == (REWRITE if retained else SOURCE)
+    assert row['new_index'] == row['old_index'] - int(retained)
+    if verbose:
+        assert row['guard_reverted'] == ['brevity']
+
+
+STOCK = 'Built stock summaries for shift leads with SQL at 3 depots.'
+INVENTORY = STOCK.replace('stock summaries', 'inventory reports')
+
+
+@pytest.mark.parametrize(('after', 'term', 'req', 'veto', 'reason'), [
+    (INVENTORY, 'inventory reports', 'req.1', '', ''),
+    (INVENTORY.replace(' for shift leads', ''), 'inventory reports', 'req.1', '', 'for shift leads'),
+    (INVENTORY.replace(' with SQL', ''), 'inventory reports', 'req.1', '', 'sql'),
+    (INVENTORY.replace(' at 3 depots', ''), 'inventory reports', 'req.1', '', 'quantity'),
+    (INVENTORY, 'inventory reports', 'req.99', '', 'mapped'),
+    (INVENTORY, 'inventory report', 'req.1', '', 'exact term'),
+    (INVENTORY.replace('inventory', 'daily'), 'inventory reports', 'req.1', '', 'exact term'),
+    (INVENTORY[:-1] + ' via webhooks.', 'inventory reports', 'req.1', 'Unverified mechanism.', 'mechanism'),
+    (INVENTORY[:-1] + ', increasing sales.', 'inventory reports', 'req.1', 'Unverified outcome.', 'outcome'),
+    (INVENTORY[:-1] + ' after interviewing staff.', 'inventory reports', 'req.1', 'New activity.', 'activity'),
+    (INVENTORY[:-1] + ' using R.', 'inventory reports', 'req.1', 'Skill has no role-specific use.', 'role-specific'),
+])
+def test_writer_checks_the_substitution_and_preserves_other_evidence(tmp_path, after, term, req, veto, reason):
+    from career_agent.tailoring_render import resume_text
+
+    store = Store(tmp_path)
+    doc = import_document(store, 'a', ('Experience\nAnalyst at Loom Mill\n2020 - Present\n- ' + STOCK +
+                                      '\nSkills\nR').encode(), 'base.txt', 'resume')
+    checked = []
+
+    def fake(step, ctx):
+        if step == MAP:
+            line = next(l for l in ctx['base_lines'] if l['text'] == STOCK)
+            def requirement(quote, phrase, term):
+                return dict(quote=quote, state='evidenced', priority='required', fact_ids=line['fact_ids'],
+                            reason='Visible support.', base_evidence=[dict(old_index=line['old_index'],
+                            phrase=phrase, posting_term=term)])
+            return dict(requirements=[requirement('inventory reports', 'stock summaries', 'inventory reports'),
+                                      requirement('SQL and supervisor communication', 'for shift leads', 'supervisor communication')])
+        if step == WRITE:
+            if 'rejected_edits' in ctx:
+                return dict(edits=[], ordering=[])
+            line = next(l for l in ctx['base_lines'] if l['text'] == STOCK)
+            return dict(ordering=[], edits=[dict(old_index=line['old_index'], source_fact_id=line['source_fact_id'],
+                        after=after, posting_term=term, requirement_id=req, fact_ids=line['fact_ids'])])
+        if step == ANALYZE:
+            checked.append(step)
+            [source] = ctx['cited_facts']
+            assert source['value'] == STOCK and ctx['resume_edit_policy']['authorized_additions'] == []
+            assessment = claim(after, [source['id']], ['metric'], 'unsupported' if veto else 'supported')
+            return dict(claims=[{**assessment, 'reason': veto or 'Same quantities and work.'}])
+        assert step == RECHECK and not veto
+        return dict(decisions=[dict(index=0, **decision(ctx['claims'][0]['fact_ids']))])
+
+    job = dict(description='Produce inventory reports. SQL and supervisor communication required.')
+    resume = tailor_resume(store, 'a', job, resume_id=doc['id'], call=fake)
+    diff = next(d for d in resume['diff'] if d['before'] == STOCK)
+    [attempt] = diff['attempts']
+    assert (attempt['requirement_id'], attempt['posting_term']) == (req, term)
+    assert bool(checked) == (bool(veto) or not reason)
+    assert reason.casefold() in attempt['reason'].casefold()
+    assert diff['after'] == (STOCK if reason else INVENTORY)
+    assert diff['after'] in resume_text(resume['lines']).splitlines()
+
+
+def test_first_must_have_leads_each_rendered_role_without_a_writer_reorder(tmp_path):
+    from io import BytesIO
+    from pypdf import PdfReader
+    from career_agent.rubrics.deterministic import measurements
+    from career_agent.tailoring_render import render_resume, resume_text
+    from career_agent.profile_facts import profile_facts
+
+    store = Store(tmp_path)
+    roles = ('Analyst at Sand Mill\n2021 - Present', 'Tester at Loom Mill\n2018 - 2020')
+    source = 'Experience\n' + '\n'.join(
+        f'{role}\n- Filed notes.\n- Wrote PostgreSQL queries.\n- Tested Python scripts.\n- Used SQL.' for role in roles)
+    doc = import_document(store, 'a', source.encode(), 'base.txt', 'resume')
+    def fake(step, ctx):
+        if step == WRITE:
+            return dict(edits=[], ordering=[])
+        assert step == MAP
+        rows = []
+        for term in ('Python', 'SQL'):  # Mapper returns the reverse of posting order.
+            lines = [l for l in ctx['base_lines'] if term in l['text']]
+            rows.append(dict(quote=term, priority='required', state='evidenced', reason='Same tool.',
+                        fact_ids=[fid for l in lines for fid in l['fact_ids']],
+                        base_evidence=[dict(old_index=l['old_index'], posting_term=term,
+                                            phrase='PostgreSQL queries' if 'PostgreSQL' in l['text'] else term)
+                                       for l in lines]))
+        return dict(requirements=rows)
+    result = tailor_resume(store, 'a', dict(description='SQL required. Python required.'), resume_id=doc['id'], call=fake)
+    before, after = (resume_text(result[k]) for k in ('base_lines', 'lines'))
+    items = [dict(id=f'must.{n}', title=t, posting_quote=t) for n, t in enumerate(('SQL', 'Python'))]
+    for document, points in [(before, 0), (after, 2)]:
+        lead = measurements('resume', document, before, items, profile_facts(store, 'a'))['lead']
+        assert lead['points'] == points and len(lead['role_matches']) == 2
+    pdf = PdfReader(BytesIO(render_resume(result))).pages[0].extract_text()
+    for role in roles:
+        header = role.replace(' - ', ' – ')
+        assert header + '\nUsed SQL.' in after
+        assert header + '\nUsed SQL.' in pdf

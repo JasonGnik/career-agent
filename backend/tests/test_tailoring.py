@@ -156,14 +156,13 @@ def test_export_guard_reverts_only_regressing_changes():
         assert changes == {4: safe}
 
 
-def test_checked_skill_addition_preserves_inventory_and_required_evidence(tmp_path):
+def test_only_equivalent_whole_skill_renames_pass_and_sort_by_the_posted_name(tmp_path):
     from career_agent.tailoring_agent import MAP, WRITE
-    from cover_fake import batch_response
     from test_tailoring_agent import claim
 
     store = Store(tmp_path)
     skills = ['Proofing', 'Typesetting', 'Imposition', 'Binding', 'Kerning', 'Preflight', 'Inking',
-              'Gilding', 'Stitching', 'Stenciling', 'Lithography']
+              'Gilding', 'Stitching', 'Power BI', 'project management', 'Postgres']
     bullet = 'Measured print density using a densitometer.'
     resume = ('Experience\nAnalyst at Sample Press\n2020 – 2022\n- ' + bullet +
               '\nEducation\nSample College\nBA in Printing\nSkills: ' + ', '.join(skills))
@@ -173,31 +172,40 @@ def test_checked_skill_addition_preserves_inventory_and_required_evidence(tmp_pa
     def writer(step, ctx):
         if step == MAP:
             signals.update({row['text']: row for row in ctx['base_lines']})
-            row = signals[bullet]
-            return dict(requirements=[dict(priority='required', state='undersold', quote='Densitometer',
-                         base_indices=[row['old_index']], fact_ids=row['fact_ids'], reason='Buried in experience.')])
+            rows = []
+            for source, phrase, term in [(bullet, 'densitometer', 'Densitometer'),
+                                         ('Postgres', 'Postgres', 'PostgreSQL'),
+                                         ('Power BI', 'Power BI', 'Power BI (retail forecasting)'),
+                                         ('project management', 'project management', 'project management')]:
+                row = signals[source]
+                rows.append(dict(priority='required', state='evidenced', quote=term, reason='Source match.',
+                                 base_evidence=[dict(old_index=row['old_index'], phrase=phrase, posting_term=term)],
+                                 fact_ids=row['fact_ids']))
+            return dict(requirements=rows)
         if step == WRITE:
             if 'rejected_edits' in ctx:
                 return dict(edits=[], ordering=[])
-            def edit(source, after, ids):
+            def edit(source, after, term):
                 row = signals[source]
-                return dict(old_index=row['old_index'], source_fact_id=row['fact_ids'][0], after=after, fact_ids=ids)
+                req = next(r for r in ctx['requirements'] if r['quote'] == term)
+                return dict(old_index=row['old_index'], source_fact_id=row['fact_ids'][0], after=after,
+                            requirement_id=req['id'], posting_term=term, fact_ids=row['fact_ids'])
             return dict(ordering=[], edits=[
-                edit(bullet, 'Measured samples.', signals[bullet]['fact_ids']),
-                edit('Lithography', 'Lithography, densitometer', signals['Lithography']['fact_ids'] + signals[bullet]['fact_ids']),
-                edit('Binding', 'Binding, fictitious press', signals['Binding']['fact_ids']),
-                edit('BA in Printing', 'BA', signals['BA in Printing']['fact_ids']),
+                edit(bullet, 'Measured samples.', 'Densitometer'),
+                edit('Postgres', 'PostgreSQL', 'PostgreSQL'),
+                edit('Power BI', 'Power BI (retail forecasting)', 'Power BI (retail forecasting)'),
+                edit('project management', 'project management', 'project management'),
+                edit('BA in Printing', 'BA', 'Densitometer'),
             ])
-        assert step.name == 'check_atomic_claims_batch'
-        def review(unit):
-            verdict = 'unsupported' if 'fictitious' in unit['line'] else 'supported'
-            return dict(claims=[claim(unit['line'], [f['id'] for f in unit['cited_facts']], ['tool'], verdict)])
-        return batch_response(ctx, review)
+        assert step.name == 'check_atomic_claims' and ctx['line'] == 'PostgreSQL'
+        assert [f['value'] for f in ctx['cited_facts']] == ['Postgres']
+        return dict(claims=[claim(ctx['line'], signals['Postgres']['fact_ids'], ['tool'])])
 
-    result = tailor_resume(store, SCOPE, dict(description='Lithography required. Densitometer'),
+    job = dict(description='PostgreSQL required. Power BI (retail forecasting) and project management. Densitometer.')
+    result = tailor_resume(store, SCOPE, job,
                            resume_id=doc['id'], call=writer)
     inventory = [line for line in result['lines'] if line['section'] == 'Skills']
-    assert [line['text'] for line in inventory] == ['Lithography, densitometer', *skills[:-1]]
-    assert inventory[0]['verdict'] == 'supported' and len(inventory[0]['fact_ids']) == 2
+    assert [line['text'] for line in inventory] == ['PostgreSQL', 'Power BI', 'project management', *skills[:-3]]
+    assert inventory[0]['verdict'] == 'supported' and len(inventory[0]['fact_ids']) == 1
     assert {bullet, 'BA in Printing'} <= {line['text'] for line in result['lines']}
-    assert all(row['verdict'] == 'reverted' for row in result['diff'] if row['before'] in (bullet, 'BA in Printing', 'Binding'))
+    assert all(row['verdict'] == 'reverted' for row in result['diff'] if row['before'] in (bullet, 'BA in Printing', 'Power BI'))

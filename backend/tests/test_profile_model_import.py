@@ -140,12 +140,15 @@ def test_current_ingest_replaces_a_withdrawn_summary_with_an_editable_bullet(tmp
 
     def write(step, ctx):
         if step.name == 'map_requirements':
-            return dict(requirements=[])
+            line = next(l for l in ctx['base_lines'] if l['text'] == SECOND['value'])
+            return dict(requirements=[dict(quote='Calibration', priority='required', state='evidenced',
+                        fact_ids=line['fact_ids'], reason='Calibration records.', base_evidence=[
+                            dict(old_index=line['old_index'], phrase='calibration', posting_term='Calibration')])])
         if step.name == 'propose_resume_edits':
             [line] = [line for line in ctx['base_lines'] if line['editable'] and line['section'] == 'Experience']
             assert line['fact_ids'] == [active['id']]
             return dict(edits=[dict(old_index=line['old_index'], source_fact_id=line['source_fact_id'], after='Recorded calibration.',
-                                    fact_ids=line['fact_ids'])], ordering=[])
+                                    requirement_id='req.1', posting_term='Calibration', fact_ids=line['fact_ids'])], ordering=[])
         assert step.name == 'check_atomic_claims'
         return dict(claims=[dict(text=ctx['line'], types=['plain'], fact_ids=[active['id']],
                                  reason='Equivalent wording.', verdict='supported')])

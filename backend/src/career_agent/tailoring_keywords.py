@@ -19,6 +19,16 @@ TOOLS = (
     'Figma', 'Tableau', 'Go', 'Rust', 'Docker', 'PostgreSQL', 'Excel', 'Terraform',
     'AWS', 'Git', 'Power BI', 'CI/CD', 'Snowflake', 'Airflow', 'React',
 )
+# Whole-entry synonyms only. Qualifiers on either side make it a different entry.
+SKILL_NAMES = {'postgres': 'postgresql', 'js': 'javascript', 'ms excel': 'microsoft excel',
+               'excel': 'microsoft excel', 'amazon web services': 'aws'}
+
+
+def same_skill(original, proposed):
+    left, right = (' '.join(s.casefold().split()) for s in (original, proposed))
+    return SKILL_NAMES.get(left, left) == SKILL_NAMES.get(right, right)
+
+
 STOP = set("""
 a about across add all an and any apply are as at be benefits building build by can candidate
 candidates collaborate company contributing demonstrate demonstrated do duties employer essential

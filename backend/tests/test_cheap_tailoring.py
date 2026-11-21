@@ -98,14 +98,18 @@ def test_wrong_sibling_index_after_reorder_and_lost_scope_are_rejected(tmp_path)
     doc = import_document(store, 'a', source, 'resume.txt', 'resume')
     def fake(step, ctx):
         if step.name == 'map_requirements':
-            return dict(requirements=[])
+            a = next(l for l in ctx['base_lines'] if l['editable'])
+            return dict(requirements=[dict(quote='preparation', priority='preferred', state='evidenced',
+                        fact_ids=a['fact_ids'], reason='Named activity.', base_evidence=[
+                            dict(old_index=a['old_index'], phrase='preparation', posting_term='preparation')])])
         assert step.name == 'propose_resume_edits'
         a, b = [l for l in ctx['base_lines'] if l['editable']]
         return dict(ordering=[dict(role=a['role'], indices=[b['old_index'], a['old_index']])], edits=[
             dict(old_index=b['old_index'], source_fact_id=a['source_fact_id'], after='Directed preparation.',
-                 fact_ids=a['fact_ids']), dict(old_index=a['old_index'], source_fact_id=a['source_fact_id'],
-                 after='Prepared for the project.', fact_ids=a['fact_ids'])])
-    resume = tailor_resume(store, 'a', dict(description='Prepare and test records.'), resume_id=doc['id'], call=fake)
+                 requirement_id='req.1', posting_term='preparation', fact_ids=a['fact_ids']),
+            dict(old_index=a['old_index'], source_fact_id=a['source_fact_id'], requirement_id='req.1',
+                 posting_term='preparation', after='Completed project preparation.', fact_ids=a['fact_ids'])])
+    resume = tailor_resume(store, 'a', dict(description='Project preparation preferred.'), resume_id=doc['id'], call=fake)
     first, second = resume['diff'][-2:]
     assert 'ownership or scope' in first['attempts'][0]['reason']
     assert 'Source fact' in second['attempts'][0]['reason']
@@ -213,12 +217,16 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
                                for i in ctx['items']])
         elif name == 'map_requirements':
             assert any(f['value'] == 'Wrote manuals.' for f in ctx['profile_facts'])
-            data = dict(requirements=[])
+            old = next(l for l in ctx['base_lines'] if l['text'] == 'Tested 12 devices.')
+            data = dict(requirements=[dict(quote='Test devices', priority='required', state='evidenced',
+                        fact_ids=old['fact_ids'], reason='Counted devices.', base_evidence=[
+                            dict(old_index=old['old_index'], phrase='devices', posting_term='devices')])])
         elif name == 'propose_resume_edits':
             assert all(f['value'] != 'Wrote manuals.' for f in ctx['facts'])
             old = next(l for l in ctx['base_lines'] if l['text'] == 'Tested 12 devices.')
             data = dict(ordering=[], edits=[dict(old_index=old['old_index'], source_fact_id=old['source_fact_id'],
-                        after='Completed tests on 12 devices.', fact_ids=old['fact_ids'])])
+                        after='Completed tests on 12 devices.', requirement_id='req.1', posting_term='devices',
+                        fact_ids=old['fact_ids'])])
         elif name == 'check_atomic_claims' and not ctx.get('cover_letter'):
             data = dict(claims=[dict(text=ctx['line'], types=['metric'], fact_ids=[ctx['cited_facts'][0]['id']],
                         reason='Same count.', verdict='supported')])
