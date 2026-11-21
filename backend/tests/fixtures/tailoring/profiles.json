@@ -5,9 +5,9 @@
       "facts": [
         {
           "id": "growth",
-          "key": "experience.dateful.bullet.growth",
-          "value": "Grew Dateful to 300+ registered users and ran a marketing campaign that generated 600K+ views",
-          "quote": "Grew Dateful to 300+ registered users and ran a marketing campaign that generated 600K+ views"
+          "key": "experience.pathwise.bullet.growth",
+          "value": "Grew Pathwise to 250+ registered users and ran a marketing campaign that generated 450K+ views",
+          "quote": "Grew Pathwise to 250+ registered users and ran a marketing campaign that generated 450K+ views"
         }
       ],
       "postings": []
@@ -24,8 +24,8 @@
         {
           "id": "project",
           "key": "experience.epic.bullet.schedules",
-          "value": "Managed Epic implementation project schedules.",
-          "quote": "Managed Epic implementation project schedules."
+          "value": "Managed EHR implementation project schedules.",
+          "quote": "Managed EHR implementation project schedules."
         }
       ],
       "postings": []

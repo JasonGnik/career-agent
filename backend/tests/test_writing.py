@@ -295,7 +295,7 @@ def test_source_bound_excerpt_ids_expand_to_complete_original_quotes(tmp_path):
 def test_normalized_pdf_restores_role_heading_boundaries_without_word_changes():
     words = ('EXPERIENCE Alpha | Coordinator 2023–2024 ● ' + 'Coordinated useful projects across many teams. ' * 5
              + 'NYPA (New York Power Authority) | Supply Intern 2022 ● Built reporting tools for users. '
-             + 'SELECTED PROJECTS Dateful | Founder 2025 ● Built a planner for users.')
+             + 'SELECTED PROJECTS Pathwise | Founder 2025 ● Built a planner for users.')
     raw = '\n \n'.join(words.split())
     result = document_source({'id': 'pdf', 'name': 'resume.pdf', 'text': raw})
     assert '\n\nNYPA (New York Power Authority) |' in result['text']

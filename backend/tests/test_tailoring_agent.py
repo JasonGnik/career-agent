@@ -213,7 +213,7 @@ def test_missing_or_ambiguous_analysis_conclusion_retries_and_withholds(broken, 
 def test_fixture_formats_and_scoring(tmp_path):
     script = run_path(str(Path(__file__).parents[1] / 'scripts/eval_tailoring.py'))
     cases = script['load_cases'](script['DEFAULT_FIXTURES'])
-    assert {c['id'] for c in cases} >= {'dateful-causation', 'clinical-scope'}
+    assert {c['id'] for c in cases} >= {'growth-causation', 'clinical-scope'}
     assert len(cases) == 179
     profile = {'candidates': [dict(id='sample', facts=[FACT], postings=[dict(id='job')])]}
     (tmp_path / 'profiles.json').write_text(json.dumps(profile))
