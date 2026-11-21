@@ -1,0 +1,144 @@
+{
+  "version": "cover.v1",
+  "items": [
+    {
+      "id": "why",
+      "title": "Why this company and role",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "Could be sent unchanged to another employer, or cites a wrong detail.",
+        "Names an accurate posting detail without explaining its appeal.",
+        "Connects an accurate, distinctive posting detail to the reason for pursuing this role."
+      ],
+      "positive": "Your mobile clinic rollout interests me because users will test each release onsite.",
+      "negative": "I admire your exciting mission.",
+      "evidence": "Compare the expressed motivation and its concrete detail with the posting.",
+      "source": "docs/research/tailoring-spec.md § C1",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "examples",
+      "title": "One or two mapped stories",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "No supported story addresses a top requirement.",
+        "A supported story is present but its connection is indirect, or the letter lists more than two unrelated stories.",
+        "One or two verified stories explicitly connect an action or result to a top requirement."
+      ],
+      "positive": "An audit that caught duplicate counts explains how the applicant would check rollout data.",
+      "negative": "I meet all the requirements.",
+      "evidence": "Identify action and outcome in each story, verify the actor and map to a top posting criterion.",
+      "source": "docs/research/tailoring-spec.md § C1",
+      "method": "model",
+      "requires_facts": true
+    },
+    {
+      "id": "voice",
+      "title": "Voice matches supplied samples",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "No sample is available, or register and sentence style consistently conflict.",
+        "Register or sentence style matches the target, but not both consistently.",
+        "Register and sentence style both match the preferred samples, or all samples if none preferred."
+      ],
+      "positive": "A short, direct account mirrors direct first-person samples.",
+      "negative": "Grandiose slogans replace the applicant’s understated prose.",
+      "evidence": "Compare diction and sentence construction with the supplied excerpts. Quote the letter.",
+      "source": "docs/research/tailoring-spec.md § C1",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "length",
+      "title": "250–400 words",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 1,
+      "levels": [
+        "Outside 250 through 400 words inclusive.",
+        "250 through 400 words inclusive."
+      ],
+      "positive": "A letter of 302 words.",
+      "negative": "A letter of 65 words.",
+      "evidence": "Count whitespace-delimited words in the complete letter.",
+      "source": "best-practice (unverified)",
+      "method": "code",
+      "requires_facts": false
+    },
+    {
+      "id": "filler",
+      "title": "No generic filler",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 2,
+      "levels": [
+        "At least one substantive sentence is only interchangeable praise, buzzwords or an unsupported self-endorsement.",
+        "Each substantive sentence conveys a specific reason, relevant evidence or next step. Ignore ordinary salutations and thanks."
+      ],
+      "positive": "Your pilot publishes a ledger after each test.",
+      "negative": "I am a passionate results-oriented team player.",
+      "evidence": "Try moving each sentence to an unrelated application and identify any empty praise.",
+      "source": "docs/research/tailoring-spec.md § C1",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "close",
+      "title": "Clear invitation to continue",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 1,
+      "levels": [
+        "No actionable invitation or next step.",
+        "A clear invitation to discuss the role or a relevant example."
+      ],
+      "positive": "I would welcome a conversation about how your team validates releases.",
+      "negative": "Thank you for your time.",
+      "evidence": "Inspect the closing paragraph for a concrete invitation.",
+      "source": "best-practice (unverified)",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "grounding",
+      "title": "Every candidate claim supported",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 3,
+      "levels": [
+        "Any candidate qualification is unsupported, contradicted, assigned to the wrong role, or implies unverified causation. Also zero without verifiable claims.",
+        "Every candidate qualification is supported in context by active facts, including ownership, scope, time and causality."
+      ],
+      "positive": "The pilot reached 300+ users during the campaign.",
+      "negative": "The campaign brought in all 300+ users when only timing was observed.",
+      "evidence": "Check candidate claims against active fact IDs. Use the posting for employer details only. Samples establish style only.",
+      "source": "docs/research/tailoring-spec.md § B2",
+      "method": "model",
+      "requires_facts": true
+    }
+  ]
+}

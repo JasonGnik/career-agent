@@ -137,7 +137,7 @@ class AnthropicProvider:
         args = {"model": self.model, "system": system, "messages": messages, "tools": tools}
         if stage == "application_navigation":
             args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
-        if stage in ('profile_import','structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
+        if stage in ('rubric','profile_import','structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
             if self.model == 'claude-haiku-5-5':
                 args['thinking'] = {'type':'disabled'}
             args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}
@@ -161,7 +161,9 @@ class AnthropicProvider:
                 if control.get('ttl', '5m') != '5m':
                     raise ValueError('Only five-minute prompt cache writes have configured pricing.')
                 cache_write = True
-        self.store.event(self.scope, self.run_id, "model_request", {**meta, **args})
+        # SDK 2.x rejects sampling parameters; rubric determinism comes from strict tool schemas and code-scored items.
+        generation_options = {}
+        self.store.event(self.scope, self.run_id, "model_request", {**meta, **args, **generation_options})
         # Token counting estimates the complete request, including tool schemas.
         counting_started = time.monotonic()
         self.store.event(self.scope, self.run_id, "token_count_started", meta)
@@ -174,7 +176,7 @@ class AnthropicProvider:
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise BudgetStop('Invalid provider token estimate; no generation sent')
         max_output = output_limit if output_limit is not None else (4000 if search_uses else 1800)
-        limit = 8000 if stage in ("structured_writing", "writing_review", "writing_revision") else 4000
+        limit = 8000 if stage in ("rubric", "structured_writing", "writing_review", "writing_revision") else 4000
         if stage == 'profile_import':
             limit = 32000
         if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1 <= max_output <= limit:
@@ -196,7 +198,7 @@ class AnthropicProvider:
             "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate,
             "reserved_input_tokens": input_bound})
         try:
-            response = self.client.messages.create(**args, max_tokens=max_output)
+            response = self.client.messages.create(**args, **generation_options, max_tokens=max_output)
         except Exception as exc:
             self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "generation", "error_type": type(exc).__name__,
                 "latency_ms": round((time.monotonic() - started) * 1000), "cost_status": "unknown; reservation retained"})

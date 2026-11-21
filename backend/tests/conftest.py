@@ -23,6 +23,7 @@ def offline_models(request):
     with pytest.MonkeyPatch.context() as env:
         if not any(item.get_closest_marker('live') for item in request.session.items):
             env.setenv('CAREER_ALLOW_LIVE', '0')
+            env.delenv('CAREER_RUBRIC_CACHE', raising=False)
         yield
 
 

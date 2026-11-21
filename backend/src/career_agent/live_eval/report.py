@@ -5,8 +5,9 @@ from collections import Counter
 from ..relevance import QUEUE_TIERS, TIERS
 from .finder import ARMS, SCOPE
 from .materials import save, table
-from .metrics import (source_metrics, tier_counts, discovery_sections, form_sections, writing_metrics,
-                      writing_sections, weak_points)
+from .metrics import (source_metrics, tier_counts, discovery_sections, form_sections, weak_points)
+from .rubric_stage import score_text, write_report
+from ..rubrics.catalog import RUBRIC
 
 
 def read(path):
@@ -135,7 +136,7 @@ def report(out, store, state):
     profile = artifact('ingest', {})
     if profile:
         parts.extend(['## Profile import', f"{profile['fact_count']} stored observations. "
-                      f"{len(profile['voice_samples'])} voice samples available to the cover writer and blind letter judge.",
+                      f"{len(profile['voice_samples'])} voice samples available to the cover writer and rubric grader.",
                       table(['Fact kind', 'Count'], profile['by_kind'].items()),
                       *profile['warnings'], *profile['errors']])
     finder = artifact('finder', {})
@@ -188,18 +189,29 @@ def report(out, store, state):
             parts.append('The saved form measurements include postings outside the current relevant set. '
                          'Refresh them with `--continue --stages forms`.')
     parts.extend(form_sections(forms) if forms else ['Form coverage has not been measured.'])
-    parts.append('## Goal 3 · Resume comparison')
-    pairs = [row for row in artifact('compare', []) if row.get('rubric') == 'binary-criteria-v1']
-    writing = writing_metrics(pairs, costs)
-    parts.extend(writing_sections(pairs, writing, costs))
+    parts.append('## Goal 3 · Writing rubric')
+    pairs = artifact('compare', [])
+    # Older compare checkpoints contain a different instrument and cannot be converted.
+    current = [r for r in pairs if r.get('version') in {'rubric.v1', RUBRIC}]
+    writing = [{'posting': r['identity'], 'document': name, 'version': r['version'], 'score': score_text(doc),
+                'earned': doc.get('earned'), 'possible': doc.get('possible'), 'grading_usd': doc.get('cost_usd', 0.)}
+               for r in current for name, doc in r['documents'].items()]
+    if current:
+        write_report(out, current, store.usage(SCOPE))
+        parts.extend([table(['Posting', 'Document', 'Rubric', 'Earned/possible (%)', 'Grading USD'],
+                            ([r['posting'], r['document'], r['version'], r['score'], f"{r['grading_usd']:.6f}"] for r in writing)),
+                      'See [rubric-report.md](rubric-report.md) for verdicts, evidence and weighted points.'])
+    else:
+        parts.append('No additive rubric grades for this selection. Run the compare stage to grade its documents.')
     if selected:
         parts.extend(['### Selected postings', table(['Posting', 'Employer', 'Title', 'Location', 'Tier', 'Score', 'Judge reason', 'Source URL'],
                      ([j.get('slot', i), j['company'], j['title'], j['location'], j.get('fit_tier', 'Score only'), j['judgment']['score'], j['judgment']['reason'], j['url']]
                       for i, j in enumerate(selected, 1)))])
     tailoring = artifact('tailor', [])
     if tailoring:
-        parts.extend(['### Packet writing checks', table(['Posting directory', 'Reworded', 'Resume flags', 'Letter flags'],
-                      ([w['folder'], w['changes']['reworded'], len(w['resume_flags']), len(w['cover_flags'])]
+        parts.extend(['### Packet writing checks', table(['Posting directory', 'Reworded', 'Resume flags', 'Letter flags', 'Writing USD/app'],
+                      ([w['folder'], w['changes']['reworded'], len(w['resume_flags']), len(w['cover_flags']),
+                        f"{w['cost_usd']:.6f}" if 'cost_usd' in w else '—']
                        for w in tailoring))])
     gaps = artifact('gap', {})
     if gaps:
@@ -209,9 +221,9 @@ def report(out, store, state):
         parts.extend(['### Final resume requirement coverage', table(['Posting', 'A • lacking evidence', 'B • undersold',
                       'C • covered', 'Citation errors'], rows)])
     def cost_rows(items):
-        return ([k, v['input_tokens'], v['output_tokens'], f"{v['usd']:.6f}", f"{v['held_usd']:.6f}"]
+        return ([k, v['input_tokens'], v['cache_creation_input_tokens'], v['cache_read_input_tokens'], v['output_tokens'], f"{v['usd']:.6f}", f"{v['held_usd']:.6f}"]
                 for k, v in items)
-    headings = ['Stage', 'Input tokens', 'Output tokens', 'Estimated USD', 'Held USD']
+    headings = ['Stage', 'Uncached input', 'Cache write', 'Cache read', 'Output tokens', 'Estimated USD', 'Held USD']
     parts.extend(['## Costs', table(headings, cost_rows([*costs['stages'].items(), ('Total', costs['total'])])),
                   f"Committed ${costs['committed_usd']:.6f} of ${costs['cap_usd']:.6f}."])
     if selected:
@@ -221,7 +233,7 @@ def report(out, store, state):
         parts.extend(['### Spend forecasts', table(['Remaining paid stages', 'Projected USD', 'Remaining USD'],
                      [(', '.join(f['stages']), f"{f['projected_usd']:.5f}", f"{f['remaining_usd']:.5f}")
                       for f in state['forecasts']])])
-    notes = weak_points(discovery, forms, writing, costs, len(selected))
+    notes = weak_points(discovery, forms, costs, len(selected))
     parts.extend(["## What I'd change", *(notes or ['More measurements are needed.']), 'Operator notes: __________'])
     save(out / 'goals.json', {'discovery': discovery, 'writing': writing, 'weak_points': notes})
     (out / 'report.md').write_text('\n\n'.join(parts) + '\n', encoding='utf-8')

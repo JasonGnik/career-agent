@@ -1,0 +1,64 @@
+{
+  "version": "posting.v1",
+  "items": [
+    {
+      "id": "must",
+      "title": "Required criterion",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "Missing or unsupported.",
+        "Implied by a supported example but incomplete or indirect.",
+        "Clearly and fully evidenced by a specific supported qualification."
+      ],
+      "positive": "A cited SQL audit demonstrates required SQL work.",
+      "negative": "A job ad alone says SQL is required.",
+      "evidence": "Compare the cited posting clause with the document and profile facts. Respect alternatives and minimums.",
+      "source": "docs/research/screening-landscape.md § Employer-side ATS and AI (Lever Talent Fit); docs/research/tailoring-spec.md § A2, B1",
+      "method": "model",
+      "requires_facts": true
+    },
+    {
+      "id": "nice",
+      "title": "Preferred criterion",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 1,
+      "levels": [
+        "No supported evidence.",
+        "A supported qualification meets the preference."
+      ],
+      "positive": "A verified workshop meets the facilitation preference.",
+      "negative": "Interest in workshops alone.",
+      "evidence": "Find profile and document evidence for the preferred clause.",
+      "source": "docs/research/tailoring-spec.md § B1",
+      "method": "model",
+      "requires_facts": true
+    },
+    {
+      "id": "term",
+      "title": "Key term coverage",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 1,
+      "levels": [
+        "Absent, used only about the employer, or unsupported.",
+        "The exact term occurs as a supported candidate qualification."
+      ],
+      "positive": "I used SQL to validate records.",
+      "negative": "Your team uses SQL.",
+      "evidence": "Check a literal, case-insensitive token match in the candidate evidence quote, and verify the meaning against profile facts.",
+      "source": "docs/research/tailoring-spec.md § B1",
+      "method": "model",
+      "requires_facts": true
+    }
+  ]
+}

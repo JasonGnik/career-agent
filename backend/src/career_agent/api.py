@@ -563,7 +563,10 @@ def create_app(data_dir=None):
         run = next((r for r in store.runs(LOCAL_SCOPE) if r["id"] == id), None)
         if not run or run["status"] not in ("completed", "partial") or run.get("mode") != "anthropic":
             raise HTTPException(409, "Review a completed live run")
-        result = store.put(LOCAL_SCOPE, "quality_review", id, {**body.model_dump(), "agent": run.get("agent", "opportunity"), "rubric": run.get("harness_version", "opportunity-v1"), "reviewer": "human"})
+        result = store.put(LOCAL_SCOPE, "quality_review", id, {
+            **body.model_dump(), "agent": run.get("agent", "opportunity"), "rubric": "run-review.v1",
+            "earned": body.relevance + body.grounding, "possible": 2, "reviewer": "human",
+        })
         store.event(LOCAL_SCOPE, id, "quality_review", result)
         return result
 

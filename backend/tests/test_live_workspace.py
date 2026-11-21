@@ -216,11 +216,13 @@ def test_human_quality_review_requires_completed_live_run(tmp_path):
     store = app.state.store
     id = store.enqueue('local-candidate', {'mode': 'anthropic', 'source': 'web'})
     client = TestClient(app)
-    assert client.post(f'/runs/{id}/review', json={'relevance': 4, 'grounding': 3}).status_code == 409
+    assert client.post(f'/runs/{id}/review', json={'relevance': 1, 'grounding': 0}).status_code == 409
     store.finish('local-candidate', id, 'completed', {})
-    assert client.post(f'/runs/{id}/review', json={'relevance': 4, 'grounding': 3, 'notes': 'Needs better location evidence'}).status_code == 200
+    assert client.post(f'/runs/{id}/review', json={'relevance': 1, 'grounding': 0, 'notes': 'Needs better location evidence'}).status_code == 200
     event = store.events('local-candidate', id)[0]
     assert event['kind'] == 'quality_review' and event['payload']['reviewer'] == 'human'
+    assert (event['payload']['earned'], event['payload']['possible']) == (1, 2)
+    assert client.post(f'/runs/{id}/review', json={'relevance': 4, 'grounding': 3}).status_code == 422
 
 
 def test_full_live_path_search_filters_evidence_and_evaluation(tmp_path):

@@ -1,0 +1,222 @@
+{
+  "version": "resume.v1",
+  "items": [
+    {
+      "id": "terms",
+      "title": "Employer language for supported must-haves",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "No supported must-have is named accurately in employer language, or an unsupported one is asserted.",
+        "At least one supported must-have uses accurate employer language, but another supportable one is omitted or indirect.",
+        "All supportable must-haves are explicitly addressed in accurate employer language."
+      ],
+      "positive": "A verified SQL audit is described as a SQL audit when SQL is required.",
+      "negative": "The posting asks for SQL and the candidate says only tools.",
+      "evidence": "Compare must-have quotes with profile observations, then cite the matching document language.",
+      "source": "docs/research/tailoring-spec.md § B1",
+      "method": "model",
+      "requires_facts": true
+    },
+    {
+      "id": "lead",
+      "title": "First bullet in each role",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "No role leads with its strongest relevant supported example.",
+        "Some roles lead with their strongest relevant supported example.",
+        "Every role with a relevant example puts one of its strongest supported examples first."
+      ],
+      "positive": "A SQL audit precedes office logistics for an analytics role.",
+      "negative": "Office logistics leads the only role while a matching audit is buried.",
+      "evidence": "Rank the supported bullets inside each role against the posting, then inspect each first bullet.",
+      "source": "docs/research/tailoring-spec.md § B3",
+      "method": "model",
+      "requires_facts": true
+    },
+    {
+      "id": "impact",
+      "title": "Retain quantified impact",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 2,
+      "levels": [
+        "A supported outcome count, unit, population or bound is lost, altered or assigned to a different outcome.",
+        "The document preserves the original supported outcome quantities with their units, bounds and attribution, or neither document has one."
+      ],
+      "positive": "300+ pilot users remains 300+ pilot users.",
+      "negative": "300+ pilot users becomes many users.",
+      "evidence": "Pair every original quantity with its outcome and check against source facts and final wording.",
+      "source": "docs/research/tailoring-spec.md § B2",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "scope",
+      "title": "Preserve verbs and scope",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 2,
+      "levels": [
+        "A supported action, responsibility, duration or scope is weakened or removed.",
+        "Every supported action retains its level of responsibility and scope."
+      ],
+      "positive": "Led three months of preparation becomes Directed three months of preparation.",
+      "negative": "Led months of preparation becomes Prepared for.",
+      "evidence": "Align bullets by employer and project, comparing action, actor and duration to the original.",
+      "source": "docs/research/tailoring-spec.md § B2",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "duplicates",
+      "title": "No repeated bullets",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 1,
+      "levels": [
+        "A normalized bullet occurs twice, or there are no observable bullets.",
+        "Every observed bullet is distinct after normalization."
+      ],
+      "positive": "One bullet on an audit and one on training.",
+      "negative": "The same audit bullet appears under two jobs.",
+      "evidence": "Compare case-folded bullet text after removing marker, punctuation and repeated whitespace.",
+      "source": "best-practice (unverified)",
+      "method": "code",
+      "requires_facts": false
+    },
+    {
+      "id": "stories",
+      "title": "Distinct evidence stories",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 1,
+      "levels": [
+        "Two differently worded bullets retell the same action and result, or no story is present.",
+        "After exact duplicates are collapsed, each story adds a distinct action or result."
+      ],
+      "positive": "Writing a checklist and later testing it are distinct actions.",
+      "negative": "Two paraphrases both take credit for writing the same checklist.",
+      "evidence": "Compare actors, actions and outcomes between differently worded bullets. Exact duplicates are counted separately in code.",
+      "source": "best-practice (unverified)",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "grounding",
+      "title": "Claims preserve meaning and attribution",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 3,
+      "levels": [
+        "Any candidate qualification is unsupported, contradicted, assigned to the wrong role, or implies unverified causation. Also zero without verifiable claims.",
+        "Every candidate qualification is supported in context by active facts, including ownership, scope, time and causality."
+      ],
+      "positive": "The pilot reached 300+ users during the campaign.",
+      "negative": "The campaign brought in all 300+ users when only timing was observed.",
+      "evidence": "Align every candidate claim with profile fact IDs and their role keys. Quote the first failure or a representative supported claim.",
+      "source": "docs/research/tailoring-spec.md § B2",
+      "method": "model",
+      "requires_facts": true
+    },
+    {
+      "id": "brevity",
+      "title": "Bullet and page length",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 1,
+      "levels": [
+        "There is no observable bullet or neither length target is met.",
+        "Exactly one of the two targets is met.",
+        "Every bullet is at most 35 whitespace-delimited words and the standard one-column rendering is at most two pages."
+      ],
+      "positive": "A one-page resume with 18-word bullets.",
+      "negative": "A three-page resume with a 60-word bullet.",
+      "evidence": "Count words in each bullet and pages in the repository renderer; record both measurements.",
+      "source": "best-practice (unverified)",
+      "method": "code",
+      "requires_facts": false
+    },
+    {
+      "id": "parser",
+      "title": "Readable plain-text structure",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 2,
+      "levels": [
+        "Missing a standard qualification heading or contains tabular, column, markup, control or decorative glyph signals.",
+        "At least one standard qualification heading and no detected layout or glyph hazards."
+      ],
+      "positive": "Experience followed by plain text and hyphen bullets.",
+      "negative": "A Markdown table with skills in two columns.",
+      "evidence": "Inspect the actual supplied text, recognized section labels, repeated column spacing and glyph categories.",
+      "source": "docs/research/tailoring-spec.md § B4",
+      "method": "code",
+      "requires_facts": false
+    },
+    {
+      "id": "history",
+      "title": "Official role history",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 3,
+      "levels": [
+        "Any title, employer or tenure endpoint changes, a role is added or lost, or dated headers cannot be verified.",
+        "All parsed title, employer and start/end tuples match the original in order."
+      ],
+      "positive": "Analyst at Test Works, 2021–2023 appears in both texts.",
+      "negative": "Senior Analyst replaces Analyst, even if all dates match.",
+      "evidence": "Extract dated role headers from both texts; compare complete field values with role boundaries intact.",
+      "source": "docs/research/tailoring-spec.md § B2",
+      "method": "code",
+      "requires_facts": false
+    },
+    {
+      "id": "skills",
+      "title": "Supported terms in the skills section",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "No supported posting term appears in Skills, or a skill is unsupported.",
+        "Skills uses at least one supported posting term but misses another supported term.",
+        "Skills lists all supported skill terms in the posting using the employer wording and makes no unsupported claim."
+      ],
+      "positive": "Skills lists SQL when a source audit used SQL.",
+      "negative": "Skills adds Spark from the job ad without a source.",
+      "evidence": "Match Skills entries to posting terms and verified skill/work facts. Exclude non-skill key terms.",
+      "source": "docs/research/tailoring-spec.md § B1",
+      "method": "model",
+      "requires_facts": true
+    }
+  ]
+}

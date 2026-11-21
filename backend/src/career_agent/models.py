@@ -115,8 +115,8 @@ class Assessments(StrictModel):
 
 
 class QualityReview(StrictModel):
-    relevance: int = Field(ge=1, le=5)
-    grounding: int = Field(ge=1, le=5)
+    relevance: int = Field(strict=True, ge=0, le=1, description="1 if the output addresses the requested target; otherwise 0.")
+    grounding: int = Field(strict=True, ge=0, le=1, description="1 if every material claim has supporting source evidence; otherwise 0.")
     notes: str = Field(default="", max_length=2000)
 
 
