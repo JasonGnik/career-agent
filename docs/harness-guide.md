@@ -411,6 +411,10 @@ These numbers come from live runs on Jason's private inputs and five saved real 
 
 In the last row the shipped text was identical to the base on 4 of 5 postings, so the gap is grader variance, not a change in the resume. The tailored resume does not yet beat its base. The writer makes 0–1 accepted edits per posting. Sonnet as the resume writer proposed no edits at all.
 
+**Honest findings.** The resume writer barely changes anything: 1 reworded line and 5 reorders across 5 postings, 0 changes on the other 4. The gate therefore falls back to the base resume on 4 of 5 postings (one because gate grading was incomplete). On 3 of those 4, the "tailored" text the gate graded was byte-identical to the base yet scored −4 to +1 points differently, which is grader noise. Covers improved a lot (26 → 129 points). Cost is $0.030 per application for all-Haiku and $0.082 with Sonnet writing the resume. All-Haiku with the gate stays the default (`config.py` falls back to Haiku for every model key).
+
+**Why resume tailoring yields about zero** (from the #23 run logs). Of 13 rejected proposals, 6 were the checker refusing an added qualifier or framing not stated in the fact (for example "for corporate teams" or "for non-technical audiences"), 4 were the exact-posting-term rule, 2 were other mapping rules and 1 was the gate. The base resume lost about 165 of 358 points. Per-posting must-haves account for 91 of those points. About 70% of the must-have loss is items scored 0 because no fact exists at all (REST/OAuth, NetSuite, TCP/IP, travel, US work authorization), so truthful rewording cannot recover it. The rest are "implied, not explicit" partials, and those are exactly the edits the qualifier rule blocks. The deterministic `lead` item scored 0 of 4 on every posting because no bullet shares a literal must-have term. The writer only rewords existing bullets one term at a time, so it rarely moves these items.
+
 **Cost per application** (resume, letter and all checks; finder not included):
 
 | Configuration | USD per application |

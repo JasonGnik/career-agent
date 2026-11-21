@@ -41,3 +41,6 @@ docs/discovery-reliability-*.md
 docs/harness-review-*.md
 docs/harness-upgrade-*.md
 docs/next-milestone.md
+
+# venv symlinks
+.venv
