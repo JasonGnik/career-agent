@@ -24,6 +24,24 @@ class Criteria(StrictModel):
     term: list[Clause]
 
 
+def clean(description, criteria):
+    """Drop extracted clauses that are duplicates, empty or not verbatim; never invent replacements."""
+    seen, out = set(), {}
+    for group, clauses in Criteria.model_validate(criteria).model_dump().items():
+        out[group] = []
+        for clause in clauses:
+            name, quote = clause['name'], clause['quote']
+            key = ('term' if group == 'term' else 'criterion', name.strip().casefold())
+            if (not name.strip() or not quote.strip() or quote not in description or key in seen
+                    or (group == 'term' and name not in quote)):
+                continue
+            seen.add(key)
+            out[group].append(clause)
+    if not out['must']:
+        raise RubricInputError('No valid must-have criterion extracted. Inspect the extraction trace.')
+    return out
+
+
 def validate(description, criteria):
     seen = set()
     for group, clauses in Criteria.model_validate(criteria).model_dump().items():
@@ -74,7 +92,11 @@ def posting_rubric(store, directory, description, identity, frozen=None):
                          'list distinctive skill or methodology names verbatim. Give every item a short contiguous '
                          'verbatim posting quote. Keep importance order within each group. Use empty arrays when absent.',
                          {'description': description}, 4000, model=HAIKU, stage='rubric').model_dump()
-        validate(description, criteria)
+        dropped = sum(map(len, criteria.values()))
+        criteria = clean(description, criteria)
+        dropped -= sum(map(len, criteria.values()))
+        if dropped:
+            store.event(SCOPE, rid, 'rubric_clauses_dropped', {'count': dropped})
         cost = store.run_cost(SCOPE, rid)['estimated_usd']
         save(path, dict(description_sha256=description_hash(description), criteria=criteria,
                         model=HAIKU, run_id=rid, cost_usd=cost))

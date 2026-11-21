@@ -334,3 +334,12 @@ def test_matrix_and_comparison_distinguish_incomplete_from_omitted(tmp_path):
     display = comparison([dict(packet, version='rubric.v1')], [packet])
     assert 'rubric.v2' in display and 'rubric.v1' in display
     assert 'Posting or rubric changed' in display and 'Incomplete' in display
+
+
+def test_posting_clean_drops_duplicates_and_non_verbatim():
+    from career_agent.rubrics.posting import clean
+    desc = 'Must know SQL. Must know SQL well. Nice: Python.'
+    got = clean(desc, {'must': [{'name': 'SQL', 'quote': 'Must know SQL'}, {'name': 'sql', 'quote': 'Must know SQL well'},
+                                {'name': 'Go', 'quote': 'Must know Go'}],
+                       'nice': [{'name': 'Python', 'quote': 'Nice: Python'}], 'term': []})
+    assert [c['name'] for c in got['must']] == ['SQL'] and len(got['nice']) == 1
