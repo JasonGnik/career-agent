@@ -201,7 +201,7 @@ def live_fake(monkeypatch):
         else:
             assert not {'expected', 'labels', 'rationale', 'variant'} & context.keys()
             assert not {i['id'] for i in context['items']} & {'length', 'history', 'parser', 'duplicates', 'brevity', 'lead'}
-            assert all(f['id'] != 'unrelated' for f in context['profile_facts'])
+            # Every document for a candidate is graded against the same full fact set (symmetric base vs tailored).
             data = dict(items=[dict(id=i['id'], evidence='none', verdict='No evidence.', fact_ids=[], points=0)
                                for i in context['items']])
         block = dict(type='tool_use', name=tool['name'], id='test', input=data)
@@ -423,3 +423,21 @@ def test_quote_found_accepts_heading_joined_with_punctuation():
     assert quote_found('Skills: Project management, Power BI, python', text)
     assert quote_found('State University | Business School May 2024', text)
     assert not quote_found('Skills: Project management, Tableau, python', text)
+
+
+def test_citation_repair_rescoring_only_bad_items(monkeypatch):
+    from career_agent.rubrics import grader
+    calls = []
+    def fake_judge(store, rid, schema, tool, instructions, context, limit, **kw):
+        calls.append([i['id'] for i in context['items']])
+        return schema.model_validate({'items': [dict(id='skills', points=1, verdict='ok', evidence='Project management', fact_ids=[])]})
+    monkeypatch.setattr(grader, 'judge', fake_judge)
+    monkeypatch.setattr(grader, 'SCOPE', 'live-eval')
+    class S:
+        def event(self, *a): pass
+    decisions = [dict(id='skills', points=2, verdict='x', evidence='Skills: Project management, Tableau', fact_ids=[]),
+                 dict(id='terms', points=1, verdict='y', evidence='Project management', fact_ids=[])]
+    items = [dict(id='skills'), dict(id='terms')]
+    out = grader.repair_citations(S(), 'r', 'i', {'items': items}, items, {'skills': [0, 1, 2], 'terms': [0, 1, 2]},
+                                  decisions, 'Skills\nProject management\nPower BI', [])
+    assert calls == [['skills']] and out[0]['points'] == 1 and out[1] == decisions[1]

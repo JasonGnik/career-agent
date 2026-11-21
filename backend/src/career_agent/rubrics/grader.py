@@ -138,6 +138,29 @@ def score(kind, text, original, items, decisions, facts, samples, *, job):
                 items=rows, unexpected_ids=sorted(by_id))
 
 
+def repair_citations(store, rid, instructions, context, model_items, levels, decisions, text, facts):
+    """One bounded repair turn for positive decisions whose quote is not in the graded document or whose
+    fact IDs are unknown. Graders sometimes quote the original resume supplied for comparison."""
+    allowed = {f['id'] for f in facts}
+    bad = [d['id'] for d in decisions if d['points'] and (
+        (d['evidence'] != 'none' and not quote_found(d['evidence'], text)) or not allowed.issuperset(d['fact_ids']))]
+    if not bad:
+        return decisions
+    store.event(SCOPE, rid, 'rubric_citation_repair', {'items': bad})
+    retry = dict(context, items=[i for i in model_items if i['id'] in bad],
+                 repair_instruction=('Your previous evidence for these IDs was not an exact quote from `document` (the '
+                                     'version being graded; never quote original_resume) or cited unknown fact IDs. '
+                                     'Re-score only these IDs: quote verbatim from `document`, cite only listed '
+                                     'profile_facts IDs, or give 0 with evidence "none".'))
+    try:
+        reply = judge(store, rid, Decisions, 'grade_document_rubric', instructions, retry,
+                      min(8000, 450 + len(bad) * 180), model=HAIKU, stage='rubric')
+    except (ValidationError, IncompleteStructuredResponse):
+        return decisions
+    fixed = {r.id: r.model_dump() for r in reply.items if r.id in bad and r.points in levels[r.id]}
+    return [fixed.get(d['id'], d) for d in decisions]
+
+
 def grade(store, kind, text, original, job, criteria, facts, samples):
     items = items_for(kind, criteria)
     if not text.strip() or not original.strip():
@@ -145,7 +168,9 @@ def grade(store, kind, text, original, job, criteria, facts, samples):
     model_items = [{k: item[k] for k in ('id', 'title', 'scale', 'levels', 'evidence', 'positive', 'negative', 'requires_facts',
                                          'posting_quote') if k in item} for item in items if item['method'] == 'model']
     document = without_contacts(text)
-    facts = relevant_facts(facts, document, job['description'])
+    # Same evidence set for every document graded against this candidate, so base and tailored versions
+    # are judged symmetrically (a lexical filter on the document made citations valid for one and not the other).
+    facts = list(facts)
     context = dict(document=document, posting={k: job[k] for k in ('description', 'title', 'company', 'company_aliases') if k in job},
                    profile_facts=facts, items=model_items)
     if kind == 'resume':
@@ -187,7 +212,9 @@ def grade(store, kind, text, original, job, criteria, facts, samples):
                 'Use allowed integer levels, verdicts of at most 450 characters, verbatim quotes of at most '
                 '600 characters and arrays of fact IDs.')
             continue
-        result.update(score(kind, text, original, items, [r.model_dump() for r in reply.items],
+        decisions = [r.model_dump() for r in reply.items]
+        decisions = repair_citations(store, rid, instructions, context, model_items, levels, decisions, text, facts)
+        result.update(score(kind, text, original, items, decisions,
                             facts, samples, job=job), status='complete')
         break
     else:
