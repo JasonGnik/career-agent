@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from career_agent.api import create_app, LOCAL_SCOPE
-from career_agent.claim_checker import check_line
+from career_agent.claim_checker import LETTER_ANALYZE, LETTER_RECHECK, check_cover_sentence, check_line
 from career_agent.cover_letter import build_cover_letter, voice_samples, voice_context, WRITE
 from career_agent.profile_facts import import_document, profile_facts
 from career_agent.providers import BudgetStop
@@ -71,7 +71,7 @@ def test_one_targeted_revision_drops_and_reflows(candidate, repair):
         if ctx.get('line') == 'I built submarines.':
             # Even a faulty positive verdict cannot cite "none" for a candidate fact.
             return dict(claims=[dict(text=ctx['line'], basis='candidate', types=['plain'], fact_ids=[],
-                                     analysis='No evidence. CONCLUSION: supported', verdict='supported')])
+                                     reason='No evidence.', verdict='supported')])
         return cover_call(step, ctx)
     letter = build_cover_letter(store, 'candidate', JOB, resume, call=call)
     assert len(letter['attempts']) == 10 and 'submarines' not in letter['text']
@@ -88,10 +88,38 @@ def test_embedded_premise_in_motivation_requires_correct_source(basis, ids, expe
     facts = {i: dict(id=i, key=i, value='Test devices', quote='Test devices') for i in ids}
     def checker(step, ctx):
         return dict(claims=[dict(text=t, basis=b, fact_ids=refs, types=['plain'],
-            analysis='Compared the premise. CONCLUSION: supported', verdict='supported')
+            reason='Compared the premise.', verdict='supported')
             for t, b, refs in [('I am excited', 'motivation', []), ('Your mission is testing devices', basis, ids)]])
     result = check_line(checker, "I'm excited by your mission to test devices.", ids, facts, facts, cover_letter=True)
     assert result['verdict'] == expected
+
+
+@pytest.mark.parametrize(('verdict', 'reason'), [
+    ('supported', 'The inventory record lists this many kits.'),
+    ('unsupported', 'The inventory record gives no count for assemblies.'),
+    ('maybe', 'The counted object is unclear.'),
+    ('supported', '  '),
+])
+def test_cover_tool_decision_needs_a_valid_enum_reason_and_citation(verdict, reason):
+    fact = dict(id='inventory', key='experience.shop.bullet.audit',
+                value='I audited five kits.', quote='I audited five kits.')
+    line = fact['quote'] if verdict == 'supported' else 'I audited five assemblies.'
+    calls = []
+
+    def model(step, ctx):
+        calls.append(step)
+        decision = dict(fact_ids=['inventory'], reason=reason, verdict=verdict)
+        if step == LETTER_ANALYZE:
+            return dict(claims=[dict(text=line, types=['metric'], basis='candidate', **decision)])
+        return dict(decisions=[dict(index=0, **decision)])
+
+    result = check_cover_sentence(model, line, ['inventory'], {'inventory': fact}, ['inventory'])
+    if verdict == 'maybe' or not reason.strip():
+        assert result['verdict'] == 'incomplete' and result['retried_step'] == LETTER_ANALYZE.name
+        assert calls == [LETTER_ANALYZE, LETTER_ANALYZE]
+    else:
+        assert result['verdict'] == verdict and result['retried_step'] is None
+        assert calls == ([LETTER_ANALYZE, LETTER_RECHECK] if verdict == 'supported' else [LETTER_ANALYZE])
 
 
 @pytest.mark.parametrize('key,limit', [('max_words', 20), ('max_characters', 120)])
@@ -230,7 +258,7 @@ def test_numeric_intention_and_numeric_candidate_premise(factual):
     fact = dict(id='project', key='experience.a.bullet.1', value='Managed projects.', quote='Managed projects.')
     ids = ['project'] if factual else []
     def model(step, ctx):
-        evidence = dict(fact_ids=ids, verdict='supported', analysis='Checked the assertion. CONCLUSION: supported')
+        evidence = dict(fact_ids=ids, verdict='supported', reason='Checked the assertion.')
         if step.name == 'check_atomic_claims':
             return dict(claims=[dict(text=text, basis='candidate' if factual else 'motivation', types=['metric'], **evidence)])
         return dict(decisions=[dict(index=0, **evidence)])

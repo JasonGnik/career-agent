@@ -77,7 +77,7 @@ def test_metered_doc_batch_sends_shared_facts_once_and_checks_each_citation():
         samples.append(tokens([step.prompt, transform_schema(step.schema), ctx]))
         def analyze(unit):
             return dict(claims=[dict(text=unit['line'], fact_ids=['sql'], types=['tool'],
-                     analysis='Same tool. CONCLUSION: supported', verdict='supported')])
+                     reason='Same tool.', verdict='supported')])
         if step.name.endswith('_batch'):
             assert ctx['cited_facts'] == [fact]
             return batch_response(ctx, analyze)
@@ -131,7 +131,7 @@ def test_quote_boundaries_and_minimal_repair_before_short_redraft(tmp_path):
             checks.append(u['line'])
             if 'fast' in u['line']:
                 return dict(claims=[dict(text='fast', basis='candidate', fact_ids=[fid], types=['plain'],
-                     analysis='No support for fast. CONCLUSION: unsupported', verdict='unsupported')])
+                     reason='No support for fast.', verdict='unsupported')])
             return cover_response('check_atomic_claims', u)
         if step.name.endswith('_batch'):
             return batch_response(ctx, analyze)
@@ -210,10 +210,10 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
                         after='Completed tests on 12 devices.', fact_ids=old['fact_ids'])])
         elif name == 'check_atomic_claims' and not ctx.get('cover_letter'):
             data = dict(claims=[dict(text=ctx['line'], types=['metric'], fact_ids=[ctx['cited_facts'][0]['id']],
-                        analysis='Same count. CONCLUSION: supported', verdict='supported')])
+                        reason='Same count.', verdict='supported')])
         elif name == 'recheck_risky_claims':
             data = dict(decisions=[dict(index=0, fact_ids=ctx['claims'][0]['fact_ids'],
-                        analysis='Count and object match. CONCLUSION: supported', verdict='supported')])
+                        reason='Count and object match.', verdict='supported')])
         else:
             if name == 'write_cover_letter':
                 assert ctx['voice_samples']['target'][0]['preferred']
@@ -259,7 +259,7 @@ def test_batch_retries_only_unit_with_another_units_citation():
         calls.append(step.name)
         def review(u):
             return dict(claims=[dict(text=u['line'], types=['tool'], fact_ids=['sql'],
-                        analysis='Reviewed tool. CONCLUSION: supported', verdict='supported')])
+                        reason='Reviewed tool.', verdict='supported')])
         if step.name.endswith('_batch'):
             return batch_response(ctx, review)
         assert ctx['line'] == 'Used python.' and 'retry_instruction' in ctx
@@ -320,10 +320,10 @@ def test_independent_check_sees_risky_relation_even_if_decomposition_drops_it():
             calls.append(step.name)
             if step.name == 'check_atomic_claims':
                 return dict(claims=[dict(text='Contributed to the work.', types=['plain'], fact_ids=case['cited_ids'],
-                            analysis='Participation is supported. CONCLUSION: supported', verdict='supported')])
+                            reason='Participation is supported.', verdict='supported')])
             assert ctx['line'] == case['line']
             return dict(decisions=[dict(index=0, fact_ids=case['cited_ids'], verdict='unsupported',
-                        analysis='The line adds an unsupported relation. CONCLUSION: unsupported')])
+                        reason='The line adds an unsupported relation.')])
         result = check_line(fake, case['line'], case['cited_ids'], case['facts'], case['allowed_ids'])
         assert result['verdict'] == 'unsupported'
         assert calls == ['check_atomic_claims', 'recheck_risky_claims']

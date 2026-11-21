@@ -144,7 +144,7 @@ def test_current_ingest_replaces_a_withdrawn_summary_with_an_editable_bullet(tmp
                                     fact_ids=line['fact_ids'])], ordering=[])
         assert step.name == 'check_atomic_claims'
         return dict(claims=[dict(text=ctx['line'], types=['plain'], fact_ids=[active['id']],
-                                 analysis='Equivalent wording. CONCLUSION: supported', verdict='supported')])
+                                 reason='Equivalent wording.', verdict='supported')])
 
     result = tailor_resume(store, LOCAL_SCOPE, {'description': 'Calibration'}, resume_id=doc['id'], call=write)
     assert result['summary']['reworded'] == 1 and result['summary']['dropped'] == 0 and not result['flags']

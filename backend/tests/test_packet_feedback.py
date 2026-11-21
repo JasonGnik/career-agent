@@ -58,7 +58,7 @@ def fake(monkeypatch):
                 raw = feedback_baseline(name, ctx)
             elif name == 'recheck_risky_claims':
                 raw = dict(decisions=[dict(index=c['index'], fact_ids=c['fact_ids'],
-                           verdict='supported', analysis='Same measure. CONCLUSION: supported') for c in ctx['claims']])
+                           verdict='supported', reason='Same measure.') for c in ctx['claims']])
             else:
                 assert name in ('check_atomic_claims', 'check_atomic_claims_batch') and self.model == 'claude-haiku-5-5'
                 def atomic(ctx):
@@ -68,7 +68,7 @@ def fake(monkeypatch):
                     reason = 'The observation records this work.' if supported else 'The evidence does not establish ownership.'
                     ids = [f['id'] for f in ctx['cited_facts']]
                     claim = dict(text=ctx['line'], types=['plain'], verdict=verdict, fact_ids=ids,
-                                 analysis=f'{reason} CONCLUSION: {verdict}')
+                                 reason=reason)
                     if ctx.get('cover_letter'):
                         claim['basis'], claim['fact_ids'] = cover_basis(ctx['line'], ids)
                         if script.basis:
