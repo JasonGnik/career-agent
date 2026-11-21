@@ -770,3 +770,10 @@ def test_total_ceiling_and_lower_operator_caps(workspace, monkeypatch, cli, tota
     _, out = workspace
     monkeypatch.setenv('CAREER_TOTAL_CAP_USD', str(total))
     assert runner.configure(cli, out / 'data') == (expected, 2)
+
+
+def test_judge_decodes_stringified_nested_objects():
+    from career_agent.live_eval.finder import decode_stringified
+    schema = {'properties': {'A': {'$ref': '#/$defs/Ratings'}, 'note': {'type': 'string'}}}
+    raw = {'A': '{"relevance": 4}', 'note': '{not json'}
+    assert decode_stringified(raw, schema, {'Ratings': {}}) == {'A': {'relevance': 4}, 'note': '{not json'}
