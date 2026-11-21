@@ -1,5 +1,6 @@
 """Map requirements, propose anchored edits, then check and (once) repair rejected lines."""
 from collections import Counter, defaultdict
+import re
 from typing import Literal
 
 from pydantic import Field, ValidationError
@@ -9,6 +10,8 @@ from .models import StrictModel
 from .postings import requirement_excerpt
 from .packet_revision import Index, revise_wording
 from .profile_model_import import source_span
+from .rubrics.deterministic import literal, must_phrases
+from .tailoring_keywords import extract_keywords, keyword_hits
 from .writing_structured import IncompleteStructuredResponse
 
 STATES = ('evidenced', 'undersold', 'lacks', 'unknown')
@@ -57,7 +60,10 @@ WRITE = Step('propose_resume_edits', ResumeProposal,
     'bullets with the strongest overlap and use stretch_evidence to identify finder-highlighted supporting facts. '
     'Finder hints never authorize strengthening. Return the complete permutation of editable bullet indices per role; preserve ties. '
     'Rewrite the bullets that best demonstrate the core requirements. Lead with the relevant work and trim '
-    'incidental detail from long bullets. Return only changed lines, each anchored to its original old_index AND source_fact_id before ordering, with all '
+    'incidental detail from long bullets. Keep the original wording of lines supporting required qualifications '
+    'intact. You may append a grounded clarification. Preserve each complete original Skills entry, including '
+    'its qualifiers. Append an employer term to the relevant skill when the allowed observations support it. '
+    'Return only changed lines, each anchored to its original old_index AND source_fact_id before ordering, with all '
     'and only the fact IDs used. Preserve '
     'the target bullet’s main work, ownership verbs, duration, scope and every quantity. Do not replace it with a sibling accomplishment. Only undersold requirements authorize '
     'adding or strengthening a qualification, and only using the allowed IDs for that line. Summary/skills can '
@@ -76,6 +82,13 @@ def fact_role(fact):
     if key.startswith('skill_evidence.') and isinstance(value, dict) and len(value.get('roles', [])) == 1:
         return value['roles'][0]
     return None
+
+
+def evidence_words(text):
+    # Allow reordering and additions while retaining named work, qualifiers,
+    # negations and quantities on a line already supporting a required criterion.
+    return Counter(w for w in re.findall(r'[\w+#]+(?:[.-][\w+#]+)*', text.casefold())
+                   if w not in ('a', 'an', 'the'))
 
 
 def requirement_map(call, posting, lines, facts):
@@ -162,6 +175,14 @@ def run_agent(call, job, base, specs, facts):
         context['stretch_evidence'] = sorted(stretch_ids)
     pending = set(allowed)
     previous_checks = {}
+    required = [r for r in mapped['requirements'] if r['priority'] == 'required'
+                and r['state'] in ('evidenced', 'undersold')]
+    protected = {i for r in required for i in r['base_indices']}
+    supporting_ids = {fid for r in required for fid in r['fact_ids']}
+    protected.update(l['old_index'] for l in lines if supporting_ids.intersection(l['fact_ids']))
+    terms = extract_keywords(job)
+    phrases = must_phrases([dict(id=f'must.{n}', title=r['quote'], posting_quote=r['quote'])
+                            for n, r in enumerate(required)])
     for attempt in (1, 2):
         try:
             proposal = WRITE.run(call, context, retry_invalid=attempt == 1)
@@ -193,6 +214,12 @@ def run_agent(call, job, base, specs, facts):
                 checked = dict(verdict='unsupported', claims=[], reason='Source fact does not match the target index.')
             elif edit.after == base[i]['text']:
                 continue
+            elif ((specs[i].section == 'Skills' and not literal(base[i]['text']).search(edit.after))
+                  or (i in protected and not evidence_words(base[i]['text']) <= evidence_words(edit.after))
+                  or any(p.search(base[i]['text']) and not p.search(edit.after) for _, p in phrases)
+                  or set(keyword_hits(base[i]['text'], terms)) - set(keyword_hits(edit.after, terms))):
+                checked = dict(verdict='reverted', claims=[],
+                               reason='Keep the original skill or mapped requirement evidence intact.')
             else:
                 additions = [dict(quote=r['quote'], fact_ids=sorted(set(r['fact_ids']) & set(edit.fact_ids)))
                              for r in undersold if set(r['fact_ids']).intersection(edit.fact_ids)]

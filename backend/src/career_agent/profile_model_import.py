@@ -5,8 +5,8 @@ from collections import defaultdict
 
 from .applications import ApplicationProfile
 from .config import settings
-from .profile_import import BULLET_MARKER, _slug, offline_facts
-from .profile_import_coverage import SKILL_LABEL, candidate_lines, excerpts, roles_at_headers, uncovered_lines
+from .profile_import import BULLET_MARKER, _slug, document_skills, offline_facts, skill_entries
+from .profile_import_coverage import candidate_lines, excerpts, roles_at_headers, uncovered_lines
 from .profile_import_schema import TOOL, observation_fields
 from .providers import AnthropicProvider
 from .store import ident
@@ -203,9 +203,7 @@ def _add_proposals(rows, text, allowed, candidates, facts, summaries, dropped, a
                 continue
         values = [value]
         if key.startswith('skills.'):
-            label = SKILL_LABEL.match(value)
-            entries = value[label.end():] if label else value
-            values = [entry.strip() for entry in entries.split(',') if entry.strip()]
+            values = skill_entries(value)
             if not values:
                 dropped.append({**detail, 'reason': 'Empty skill list'})
         for entry in values:
@@ -252,7 +250,9 @@ def extract(store, scope, text, kind, doc_id, version):
     store.event(scope, run_id, 'profile_import_started', {'document_id': doc_id, 'source_kind': kind})
     candidates = candidate_lines(text)
     missing = candidates
-    facts, dropped, summaries, attempts = [], [], [], []
+    # A model citation for one entry covers the physical line in the coverage
+    # report. Preserve the complete printed inventory even on a partial response.
+    facts, dropped, summaries, attempts = document_skills(text, kind), [], [], []
     for attempt in range(1, MAX_FOLLOWUPS + 2):
         if attempt == 1:
             context, allowed = {'document_text': text}, [text]

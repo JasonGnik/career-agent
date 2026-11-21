@@ -78,15 +78,35 @@ CAREER_ALLOW_LIVE=1 CAREER_RUN_CAP_USD=.25 CAREER_TOTAL_CAP_USD=.25 \
   --out "$OUT/matrix-grades" --cap-usd .25
 ```
 
-Open `matrix-grades/rubric-report.md` for the config comparison. `rubric-matrix.json` contains the same numbers for analysis. Each config has its own subdirectory with the per-document grades, evidence and flags. The original baseline is graded once per distinct posting and shared across configs. For three configs and five postings with both documents present, the cold-cache forecast at the Haiku floor is **$0.0635** for 35 document grades and five posting extractions. This estimate uses ordinary input prices. Actual cache creation, cache hits, context length and response lengths affect settled spend.
+Open `matrix-grades/rubric-report.md` for the config comparison. `rubric-matrix.json` contains the same numbers for analysis. Each config has its own subdirectory with the per-document grades, evidence and flags. Configs share a baseline grade when the posting and baseline text match. A resume identical to its baseline reuses that grade. The per-posting table names the baseline and shows the signed resume point difference. For three configs and five postings with both documents present, the cold-cache forecast at the Haiku floor is **$0.0635** for 35 document grades and five posting extractions. This estimate uses ordinary input prices. Actual cache creation, cache hits, context length and response lengths affect settled spend.
 
-The application score adds the tailored resume and cover letter points. Original baselines appear separately. An omitted or missing output contributes zero earned points and keeps its possible points in the combined score. Its status appears beside the score so the operator can inspect deliberate omissions. Each config shows mean earned points, mean possible points and the arithmetic mean of individual posting percentages. **Points per writing dollar** divides mean earned application points by `summary.json`’s measured `mean_usd` for that config. A zero-dollar cost gives an undefined ratio. A grading failure on either final document leaves that application and the config means and efficiency unscored. Grading spend is reported separately. Compare configs on the same postings. A config whose writing run stopped before producing its summary is listed as unfinished.
+The application score adds the tailored resume and cover letter points. Baseline grades appear separately. An omitted or missing output contributes zero earned points and keeps its possible points in the combined score. Its status appears beside the score so the operator can inspect deliberate omissions. Each config shows mean earned points, mean possible points and the arithmetic mean of individual posting percentages. **Points per writing dollar** divides mean earned application points by `summary.json`’s measured `mean_usd` for that config. A zero-dollar cost gives an undefined ratio. A grading failure on either final document leaves that application and the config means and efficiency unscored. Grading spend is reported separately. Compare configs on the same postings. A config whose writing run stopped before producing its summary is listed as unfinished.
+
+### Five-posting Haiku tailoring replay
+
+Run these commands from the repository root with the operator's Anthropic key already in the environment. Use fresh matrix and grade directories. The replay verifies the original upload hash and reconciles its explicit Skills list on the private ledger copy. The posting cache keeps the earlier grading criteria fixed.
+
+```sh
+cd backend
+WORK=/workspace/career-agent
+RUN="$WORK/live-test/2026-11-20-v2"
+V3="$WORK/live-test/2026-11-21-v3"
+export CAREER_ALLOW_LIVE=1
+CAREER_RUN_CAP_USD=.10 CAREER_TOTAL_CAP_USD=.50 uv run python scripts/cost_matrix.py \
+  --run "$RUN" --inputs "$WORK/live-inputs" --out "$V3/matrix-tailorfix" \
+  --configs haiku-all --max-postings 5 --cap-usd .50
+CAREER_RUN_CAP_USD=.10 CAREER_TOTAL_CAP_USD=.10 uv run python scripts/rubric_eval.py grade \
+  --run "$V3/matrix-tailorfix" --inputs "$WORK/live-inputs" --out "$V3/grade-tailorfix" \
+  --cache "$V3/rubric-posting-cache" --cap-usd .10
+```
+
+For a private writing forecast without generation, add `--forecast-only` to the matrix command and use a separate fresh `--out`. At the Haiku floor, 15 document grades forecast $0.0255 with five cached descriptions. Five cache misses add $0.0040. Identical resumes, output length and format retries change actual spend. Check each resume delta in `grade-tailorfix/rubric-report.md`, then open that posting’s item table for the evidence. The free writing guard covers four deterministic rubric items and retained skills. Full additive point changes require the paired grade.
 
 ## Reading reports and comparisons
 
 Open `rubric-report.md` for document totals and grading USD, then find the item that changed. Each row gives the raw level, weight, earned/possible, verdict, exact document quote, fact IDs, validation flags and, for posting-specific items, the employer quote. The posting extraction cost appears once per posting on a cold cache. Whole-ledger spend includes earlier attempts. `posting-NNN/rubric.json` contains the expanded criteria and machine-readable results.
 
-For example, a positive must-have verdict with a quote absent from the document is reduced to **0/4** and flagged `invalid_document_quote`. A malformed or truncated tool response, missing/duplicate/unexpected item ID or out-of-scale level triggers one metered format retry on the same document trace. Two invalid replies mark that document incomplete. Reports show its spend and the run continues with the next document. Budget stops and uncertain provider charges still stop the run. An entirely empty letter is marked omitted and incurs no document call. A missing file is absent from the variant list. The untouched original comes from the supplied input or the stored imported document. A reconstructed grounded base, when present as `base-resume.txt`, counts as its own variant.
+For example, a positive must-have verdict with a quote absent from the document is reduced to **0/4** and flagged `invalid_document_quote`. A malformed or truncated tool response, missing/duplicate/unexpected item ID or out-of-scale level triggers one metered format retry on the same document trace. Two invalid replies mark that document incomplete. Reports show its spend and the run continues with the next document. Budget stops and uncertain provider charges still stop the run. An entirely empty letter is marked omitted and incurs no document call. A missing file is absent from the variant list. The `base-resume` baseline uses `base-resume.txt` or the grounded `base_lines` in an older `resume.json`, rendered with the same headings as the tailored export. If neither exists, `original-resume` uses the supplied input or stored original. The selected baseline supplies the comparison text for every resume item. Verdict prose longer than 450 characters is clipped and traced locally. Citation, scale, item coverage and token-stop validation still apply.
 
 The live benchmark keeps its `compare` stage name. It grades the frozen selection with the same scorer and saves the item report alongside `report.md`. An older checkpoint can be regraded without rerunning the writers using `live_test.py --continue --stages compare` with the original input, output and cap arguments. Historical quality ratings have no conversion to points. The separate human run review now records one point for addressing the requested target and one for supporting every material claim, under `run-review.v1`.
 

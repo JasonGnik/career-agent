@@ -30,8 +30,15 @@ def roles(text):
         if TITLE.search(line) and (' at ' in line or ' | ' in line) and not line.endswith('.'):
             header_starts.add(index)
         dates = PERIOD.search(line)
-        if not dates or line.endswith('.'):
+        # A terminal period after the end date is ordinary header punctuation.
+        # Keep ignoring prose sentences with a date buried in their body.
+        if not dates:
             continue
+        if line.endswith('.'):
+            prefix = line[:dates.start()].strip()
+            if (line[dates.end():].strip() != '.' or
+                    (prefix and not (TITLE.search(prefix) and (' at ' in prefix or '|' in prefix)))):
+                continue
         pair = _company_title(lines, index, dates, 'resume', grouped)
         if pair:
             company, title, start, grouped = pair

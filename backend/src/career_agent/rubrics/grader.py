@@ -157,7 +157,10 @@ def grade(store, kind, text, original, job, criteria, facts, samples):
     instructions = (
         'Score each supplied ID independently at its unweighted integer level; points must be one of that item\'s scale values (levels[i] describes scale[i]). Give a short verdict and one '
         'exact contiguous document quote, or "none" for missing evidence. Positive levels require a quote, '
-        'and for requires_facts also cite supporting profile fact IDs. For must.N use its exact posting_quote. '
+        'and for requires_facts also cite supporting profile fact IDs. Keep each verdict to one short sentence. '
+        'For must.N use posting_quote as the criterion. Copy evidence ONLY from document, including for '
+        'must.N, impact and scope. Copy a short exact span from one line without joining lines, inserting '
+        'ellipses, or quoting the comparison resume, posting or fact instead. '
         'Search the whole document including Skills for supported direct or equivalent evidence. A named skill '
         'alone cannot establish a required activity or duration. For term.N quote the literal term in candidate '
         'context. For grounding only profile_facts establish candidate claims. Check every role, actor, scope, '

@@ -11,6 +11,7 @@ from ..rubrics.grader import grade
 from ..rubrics.catalog import RUBRIC, RubricInputError, digest
 from ..rubrics.posting import posting_rubric, description_hash
 from ..tailoring import qualification_facts
+from ..tailoring_render import resume_text
 from .finder import SCOPE
 from .materials import read_bytes, save, table
 
@@ -55,21 +56,34 @@ def load_profile(run, inputs=None):
                             original = read_bytes(path).decode('utf-8-sig')
     else:
         raw = snapshot.get('facts', [])
-    if not original.strip():
-        raise RubricInputError('Original resume unavailable or ambiguous. Supply --inputs.')
     facts = list(qualification_facts(raw).values())
     if not facts:
         raise RubricInputError('No active qualification profile_facts in the saved live-eval scope')
     return original, facts, samples
 
 
+def resume_baseline(folder, original):
+    path = folder / 'base-resume.txt'
+    if path.is_file() and (text := path.read_text(encoding='utf-8')).strip():
+        return 'base-resume', text
+    snapshot = folder / 'resume.json'
+    if snapshot.is_file():
+        lines = [line for line in read(snapshot).get('base_lines', []) if line['grounded']]
+        if lines:
+            return 'base-resume', resume_text(lines)
+    if original.strip():
+        return 'original-resume', original
+    raise RubricInputError('No rendered base or original resume available. Supply --inputs.')
+
+
 def variants(folder, original):
-    docs = {'original-resume': ('resume', original)}
+    baseline, text = resume_baseline(folder, original)
+    docs = {baseline: ('resume', text)}
     for path in sorted(folder.glob('*.txt')):
         tokens = re.split('[-_.]', path.stem.lower())
         kind = next((k for k in ('resume', 'cover') if k in tokens), None)
-        if kind:
-            if path.stem in docs:
+        if kind and path.name != 'base-resume.txt':
+            if path.stem == 'original-resume':
                 raise RubricInputError('Reserved variant name original-resume')
             docs[path.stem] = (kind, path.read_text(encoding='utf-8'))
     for kind in ('resume', 'cover'):
@@ -79,9 +93,8 @@ def variants(folder, original):
             if kind == 'cover':
                 docs[kind] = (kind, data['text'] or '')
             else:
-                from ..tailoring_render import resume_paragraphs
-                docs[kind] = (kind, '\n'.join(t for t, _ in resume_paragraphs(data)))
-    return docs
+                docs[kind] = (kind, resume_text(data['lines']))
+    return baseline, docs
 
 
 def posting_job(folder):
@@ -113,20 +126,22 @@ def context_hashes(profile, job):
     return {'resume': digest(common), 'cover': digest(cover)}
 
 
-def baseline_key(job):
+def baseline_key(job, text):
     # Used only within a single matrix invocation sharing one frozen profile and posting cache.
-    return (job['identity'], job.get('title'), job.get('company'), description_hash(job['description']))
+    return (job['identity'], job.get('title'), job.get('company'), description_hash(job['description']), digest(text))
 
 
 def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=None):
     original, facts, samples = profile
     job = posting_job(folder)
-    docs = variants(folder, original)
+    baseline, docs = variants(folder, original)
+    original = docs[baseline][1]
+    key = baseline_key(job, original)
     fingerprint = description_hash(job['description'])
     if frozen is None:
         frozen = frozen_criteria(folder, fingerprint)
     result = dict(version=RUBRIC, identity=job['identity'], folder=folder.name,
-                  description_sha256=fingerprint, extraction_cost_usd=0., documents={}, status='partial')
+                  description_sha256=fingerprint, baseline=baseline, extraction_cost_usd=0., documents={}, status='partial')
     result['posting'] = {k: job[k] for k in ('title', 'company', 'url') if k in job}
     resume_path = folder / 'resume.json'
     if resume_path.is_file():
@@ -141,14 +156,16 @@ def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=No
     criteria, cost = posting_rubric(store, cache, job['description'], job['identity'], frozen)
     result.update(criteria=criteria, extraction_cost_usd=cost)
     save(path, result)
-    hashes = context_hashes(profile, job)
+    hashes = context_hashes((original, facts, samples), job)
     for name, (kind, text) in docs.items():
-        if name == 'original-resume' and baselines is not None and baseline_key(job) in baselines:
-            doc = {**baselines[baseline_key(job)], 'cost_usd': 0., 'reused': True}
+        if name == baseline and baselines is not None and key in baselines:
+            doc = {**baselines[key], 'cost_usd': 0., 'reused': True}
+        elif name != baseline and kind == 'resume' and text.rstrip('\n') == original.rstrip('\n'):
+            doc = {**result['documents'][baseline], 'cost_usd': 0., 'reused': True}
         elif text.strip():
             doc = grade(store, kind, text, original, job, criteria, facts, samples)
-            if name == 'original-resume' and baselines is not None:
-                baselines[baseline_key(job)] = doc
+            if name == baseline and baselines is not None:
+                baselines[key] = doc
         else:
             doc = {'kind': kind, 'status': 'omitted'}
         result['documents'][name] = {**doc, 'basis_hash': hashes[kind], 'document_hash': digest(text)}
@@ -174,6 +191,9 @@ def write_report(out, results, usage):
     for result in results:
         parts.extend([f"## {result['folder']} ({result['status']})",
                       f"Posting extraction this pass ${result['extraction_cost_usd']:.6f}."])
+        if baseline := result.get('baseline'):
+            label = 'rendered untouched base' if baseline == 'base-resume' else 'original source text'
+            parts.append(f'Resume baseline is {baseline} ({label}).')
         parts.append(table(['Title', 'Employer', 'Source URL'], [
             [result['posting'].get(k, '') for k in ('title', 'company', 'url')]]))
         if edits := result.get('edits'):

@@ -89,7 +89,8 @@ def test_model_extracts_whole_bullets_and_drops_unverified_proposals(tmp_path, m
     assert 'Test Engineer Signal Lab rowan@example.test' in source and 'Send the application' in source
     assert result['extractor_version'] == MODEL_VERSION and len(result['dropped_quotes']) == 5
     rows = [f for f in profile_facts(store, LOCAL_SCOPE) if f['category'] != 'document']
-    assert len(rows) == 6 and all(f['quote'] in source and f['source_ref'] == result['id'] for f in rows)
+    assert len(rows) == 7 and all(f['quote'] in source and f['source_ref'] == result['id'] for f in rows)
+    assert {f['value'] for f in rows if f['category'] == 'skills'} == {'SQL', 'Python'}
     bullets = [f for f in rows if '.bullet.' in f['key']]
     assert [f['value'] for f in bullets] == [BULLET['value'], SECOND['value']]
     assert bullets[0]['quote'] == '● Measured 12 devices with Python\nacross two shifts.'
@@ -100,6 +101,8 @@ def test_model_extracts_whole_bullets_and_drops_unverified_proposals(tmp_path, m
 def test_identical_bytes_reconcile_removed_new_restored_and_corrected(tmp_path, model):
     store = Store(tmp_path)
     del model.facts[-1]
+    headline = row('profile.headline', 'Test Engineer')
+    model.facts.append(headline)
     original = upload(store)
     by_key = {f['key']: f for f in profile_facts(store, LOCAL_SCOPE)}
     correction = edit_fact(store, LOCAL_SCOPE, by_key[EMAIL['key']]['id'], 'corrected@example.test')
@@ -109,14 +112,15 @@ def test_identical_bytes_reconcile_removed_new_restored_and_corrected(tmp_path, 
     rows = {f['id']: f for f in profile_facts(store, LOCAL_SCOPE)}
     assert rows[correction['id']] == correction
     assert rows[by_key[EMAIL['key']]['id']]['status'] == 'superseded'
-    assert rows[by_key[SKILL['key']]['id']]['status'] == 'superseded'
+    assert rows[by_key[headline['key']]['id']]['status'] == 'superseded'
+    assert rows[by_key[SKILL['key']]['id']]['status'] == 'active'
     assert all(f['id'] in rows for f in by_key.values())
     assert len(rows) == len(by_key) + 2
-    model.facts.append(SKILL)
+    model.facts.append(headline)
     upload(store)
     assert len(model.initial_calls) == 3
     restored = {f['id']: f for f in profile_facts(store, LOCAL_SCOPE)}
-    assert restored[by_key[SKILL['key']]['id']]['status'] == 'active'
+    assert restored[by_key[headline['key']]['id']]['status'] == 'active'
     assert restored.keys() == rows.keys()
 
 
@@ -138,7 +142,7 @@ def test_current_ingest_replaces_a_withdrawn_summary_with_an_editable_bullet(tmp
         if step.name == 'map_requirements':
             return dict(requirements=[])
         if step.name == 'propose_resume_edits':
-            [line] = [line for line in ctx['base_lines'] if line['editable']]
+            [line] = [line for line in ctx['base_lines'] if line['editable'] and line['section'] == 'Experience']
             assert line['fact_ids'] == [active['id']]
             return dict(edits=[dict(old_index=line['old_index'], source_fact_id=line['source_fact_id'], after='Recorded calibration.',
                                     fact_ids=line['fact_ids'])], ordering=[])
@@ -199,7 +203,7 @@ def test_budget_and_unrecovered_truncation_preserve_prior_facts(tmp_path, model,
     model.followups = [({}, 'max_tokens'), ({}, 'max_tokens')]
     retry = upload(store)
     assert retry['id'] == first['id'] and retry['truncated']
-    assert len(retry['extraction_attempts']) == 3 and retry['coverage']['covered_lines'] == 0
+    assert len(retry['extraction_attempts']) == 3 and retry['coverage']['covered_lines'] == 1
     assert rows == profile_facts(store, LOCAL_SCOPE)
 
 
@@ -224,7 +228,7 @@ def test_eval_uses_private_output_and_reports_coverage(tmp_path, model, monkeypa
         os.umask(previous)
     report = json.loads((tmp_path / 'eval/import.json').read_text())
     assert report['bullet_count'] == report['bullet_looking_lines'] == 2
-    assert report['by_category'] == dict(experience=2, identity=1, skills=1)
+    assert report['by_category'] == dict(experience=2, identity=1, skills=2)
     assert report['dropped_quotes'][0]['quote'] == 'missing quote'
     assert report['drop_reasons'] == {'Quote absent from document': 2, 'Interests have no supported profile field': 1}
     output = capsys.readouterr().out
@@ -331,7 +335,7 @@ Certification: Lab Basics
     old = {f['key']: f['id'] for f in profile_facts(store, LOCAL_SCOPE) if f['category'] != 'document'}
     role = 'experience.acme~founder'
     assert set(old) == {role + '.company', role + '.bullet.built-a-scheduling-engine-for-shared-labs',
-                        'skills.css', 'links.https-acme-example-test'}
+                        'skills.css', 'skills.c-plus-plus', 'links.https-acme-example-test'}
 
     subject = dict(category='experience', company='Acme', title='Founder')
     model.facts = [
@@ -383,7 +387,7 @@ def test_structured_fields_require_grounded_subjects_and_permitted_fields(tmp_pa
         'Quote absent from document', 'Experience company absent from document', 'Missing experience field: title',
         'Experience company disagrees with value', 'Unsupported identity field', 'Invalid skills key']
     facts = [f for f in profile_facts(store, LOCAL_SCOPE) if f['category'] != 'document']
-    assert [f['key'] for f in facts] == ['profile.headline']
+    assert {f['key'] for f in facts} == {'profile.headline', 'skills.sql', 'skills.python'}
 
 
 @pytest.mark.parametrize('first_stop', ['tool_use', 'max_tokens'])
@@ -424,8 +428,7 @@ def test_six_role_coverage_recovers_later_founders_and_skills(tmp_path, model, f
         ({'facts': [row for group in rows[3:] for row in group] +
                    [dict(category='education', school='Foxtrot College', field='school',
                          value='Foxtrot College', quote='Foxtrot College')]}, 'tool_use'),
-        ({'facts': [dict(category='named_entry', field='skill', name='Project management, CSS, C++', quote=skills),
-                    dict(category='education', school='Foxtrot College', field='degree',
+        ({'facts': [dict(category='education', school='Foxtrot College', field='degree',
                          value='BS in Mathematics', quote='BS in Mathematics')]}, 'tool_use'),
     ]
     store = Store(tmp_path)
@@ -433,7 +436,7 @@ def test_six_role_coverage_recovers_later_founders_and_skills(tmp_path, model, f
     facts = profile_facts(store, LOCAL_SCOPE)
     assert len(model.calls) == 3 and not result['dropped_quotes']
     assert [a['stop_reason'] for a in result['extraction_attempts']] == [first_stop, 'tool_use', 'tool_use']
-    assert [a['remaining_lines'] for a in result['extraction_attempts']] == [10, 2, 0]
+    assert [a['remaining_lines'] for a in result['extraction_attempts']] == [9, 1, 0]
     assert result['coverage'] == dict(candidate_lines=19, covered_lines=19, ratio=1.0, uncovered_lines=[])
     assert result['truncated'] == (first_stop == 'max_tokens')
     assert model.calls[0]['max_tokens'] >= 12000
@@ -455,7 +458,7 @@ def test_six_role_coverage_recovers_later_founders_and_skills(tmp_path, model, f
     assert all(word not in json.dumps(second) for word in ('private@example.test', 'Amber Lab', 'Copper Lab'))
     elm_bullet = next(e for e in second['uncovered_lines'] if e['text'].startswith('● Built the Elm'))
     assert elm_bullet['header'] == 'Co-Founder at Elm Studio\n\n2021 – Present'
-    assert [e['text'] for e in third['uncovered_lines']] == ['BS in Mathematics', skills]
+    assert [e['text'] for e in third['uncovered_lines']] == ['BS in Mathematics']
     assert third['uncovered_lines'][0]['header'] == 'Foxtrot College'
 
 

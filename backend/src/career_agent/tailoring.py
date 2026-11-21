@@ -5,8 +5,10 @@ from dataclasses import dataclass
 
 from .profile_facts import comparable_value, resume_fact_snapshot, truthfulness_lookup
 from .profile_projection import usable
+from .rubrics.deterministic import measurements
 from .tailoring_agent import fact_role, run_agent
-from .tailoring_keywords import extract_keywords, keyword_hits
+from .tailoring_keywords import extract_keywords, keyword_hits, mentions
+from .tailoring_render import resume_text
 
 
 @dataclass
@@ -96,6 +98,41 @@ def qualification_facts(rows, invalid_groups=()):
              and fact_role(f) not in invalid_groups}
 
 
+def guard_edits(base, changes, order):
+    """Compare the actual export with its grounded base. Keep independent passing edits."""
+    rejected = {}
+    if not changes and all(i == j for i, j in order.items()):
+        return rejected
+    grounded = [line for line in base if line['grounded']]
+    original = resume_text(grounded)
+    items = ('history', 'duplicates', 'parser', 'brevity')
+    before = measurements('resume', original, original)
+    skills = [line['text'] for line in grounded if line['section'] == 'Skills']
+
+    def losses(edits):
+        indices = [order.get(slot, slot) for slot in range(len(base))]
+        lines = [edits.get(i, base[i]) for i in indices if base[i]['grounded']]
+        scores = measurements('resume', resume_text(lines), original)
+        lost = [k for k in items if scores[k]['points'] < before[k]['points']]
+        inventory = [line['text'] for line in lines if line['section'] == 'Skills']
+        if any(not any(mentions(entry, skill) for entry in inventory) for skill in skills):
+            lost.append('skills')
+        return lost
+
+    if not losses(changes):
+        return rejected
+    if order and (lost := losses({})):
+        order.clear()
+        rejected['order'] = lost
+    kept = {}
+    for i, line in list(changes.items()):
+        kept[i] = line
+        if lost := losses(kept):
+            del kept[i], changes[i]
+            rejected[i] = lost
+    return rejected
+
+
 def tailor_resume(store, scope, job, *, resume_id=None, call=None):
     """Build a structured base, output, and reversible diff using one scoped fact snapshot."""
     rows, source = resume_fact_snapshot(store, scope, resume_id)
@@ -130,11 +167,22 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None):
 
     facts = qualification_facts(rows, invalid_groups)
     requirement_map, changes, attempts, order, flags = run_agent(call, job, base, specs, facts)
+    if call:
+        slots = [i for i, line in enumerate(base) if line['section'] == 'Skills' and line['grounded']]
+        named = extract_keywords(job, named_terms=[base[i]['text'] for i in slots])
+        def skill_weight(i):
+            text = base[i]['text']
+            return named.get(text, 0), sum(keywords[k] for k in keyword_hits(text, keywords))
+        order.update(zip(slots, sorted(slots, key=skill_weight, reverse=True)))
+    rejected = guard_edits(base, changes, order)
+    if 'order' in rejected:
+        flags.append('Kept base ordering to preserve ' + ', '.join(rejected['order']) + '.')
     reviewed = []
     for index, original in enumerate(base):
         line = changes.get(index, original)
         if attempts[index] and index not in changes:
-            reason = attempts[index][-1]['reason']
+            reason = ('Rubric guard preserved ' + ', '.join(rejected[index]) + '.' if index in rejected
+                      else attempts[index][-1]['reason'])
             line = {**original, 'flags': [*original['flags'], 'Kept the original wording. ' + reason],
                     'verdict': 'reverted'}
         reviewed.append(line)
@@ -156,6 +204,7 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None):
             status = 'unchanged' if new == old else 'reordered'
         counts[status] += 1
         diff.append(dict(status=status, before=base[old]['text'], after=output[new]['text'] if new is not None else None,
+                         **({'guard_reverted': rejected[old]} if old in rejected else {}),
                          section=line['section'], old_index=old, new_index=new, fact_ids=line['fact_ids'],
                          claims=line['claims'], keywords_hit=keyword_hits(line['text'], keywords),
                          grounded=line['grounded'], flags=line['flags'], attempts=attempts[old],

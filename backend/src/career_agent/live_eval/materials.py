@@ -16,7 +16,7 @@ from ..providers import BudgetStop
 from ..store import ident
 from ..tailoring import tailor_resume
 from ..tailoring_keywords import extract_keywords
-from ..tailoring_render import resume_paragraphs
+from ..tailoring_render import resume_text
 from ..writing_structured import IncompleteStructuredResponse
 from .finder import SCOPE, judge
 
@@ -98,8 +98,10 @@ def render_diff(resume):
 def revert_reasons(resume):
     """Retain the last actionable reason and line identity even when a writer omits its revision."""
     return [dict(old_index=row['old_index'], fact_ids=row['fact_ids'],
-                 reason=next((a['reason'] for a in reversed(row['attempts']) if a.get('reason')),
-                             'No checked replacement.'))
+                 reason=('Rubric guard preserved ' + ', '.join(row['guard_reverted']) + '.'
+                         if row.get('guard_reverted') else next(
+                             (a['reason'] for a in reversed(row['attempts']) if a.get('reason')),
+                             'No checked replacement.')))
             for row in resume['diff'] if row.get('verdict') == 'reverted']
 
 
@@ -112,7 +114,9 @@ def write_materials(store, job, folder, profile, *, run_id=None):
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'tailor', 'posting': identity})
         resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'], call=call)
         save(folder / 'resume.json', resume)
-        (folder / 'resume.txt').write_text('\n'.join(t for t, _ in resume_paragraphs(resume)) + '\n', encoding='utf-8')
+        base = [line for line in resume['base_lines'] if line['grounded']]
+        (folder / 'base-resume.txt').write_text(resume_text(base) + '\n', encoding='utf-8')
+        (folder / 'resume.txt').write_text(resume_text(resume['lines']) + '\n', encoding='utf-8')
         (folder / 'diff.md').write_text(render_diff(resume), encoding='utf-8')
 
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'cover', 'posting': identity})

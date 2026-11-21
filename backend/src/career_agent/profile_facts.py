@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .applications import ApplicationProfile, _write
-from .profile_import import BULLET_MARKER
+from .profile_import import BULLET_MARKER, document_skills
 from .profile_projection import (CandidateProfile, application_evidence, country_name, flatten_application, project_application,
                                  project_candidate, usable)
 from .store import ident, now
@@ -250,9 +250,9 @@ def _resolve_import_conflicts(db, scope, keys, stamp):
                            (status, stamp, fact['id']))
 
 
-def _reconcile(db, scope, doc_id, kind, facts, saved, stamp, *, truncated):
+def _reconcile(db, scope, doc_id, kind, facts, saved, stamp, *, truncated, category=None):
     history = [f for f in _rows(db, scope) if f['source_kind'] == kind and f['source_ref'] == doc_id
-               and f['category'] != 'document']
+               and f['category'] != 'document' and (category is None or f['category'] == category)]
     withdrawn = set(saved.get('withdrawn_fact_ids', []))
     by_value, by_quote, by_first_line = defaultdict(list), defaultdict(list), defaultdict(list)
     for old in history:
@@ -277,7 +277,9 @@ def _reconcile(db, scope, doc_id, kind, facts, saved, stamp, *, truncated):
             evidence = _quote_identity(fact)
             candidates = [old for old in by_quote[evidence] if old['id'] not in used]
             same_key = [old for old in candidates if old['key'] == fact['key']]
-            unique_quote = len(by_quote[evidence]) == 1 and incoming_quotes[evidence] == 1
+            # A shared list quote cannot identify a renamed individual skill.
+            unique_quote = (fact['category'] != 'skills' and len(by_quote[evidence]) == 1
+                            and incoming_quotes[evidence] == 1)
             if same_key or (unique_quote and candidates):
                 matched[i] = (same_key or candidates)[0]
                 used.add(matched[i]['id'])
@@ -314,6 +316,20 @@ def _reconcile(db, scope, doc_id, kind, facts, saved, stamp, *, truncated):
                        (fact['key'], json.dumps(fact['value']), fact['quote'], status, stamp, old['id']))
     _resolve_import_conflicts(db, scope, {f['key'] for f in facts + history}, stamp)
     return sorted(withdrawn)
+
+
+def recover_printed_skills(db, scope, doc_id, text):
+    """Backfill a saved resume inside the caller's transaction using only its explicit inventory."""
+    facts = document_skills(text, 'resume')
+    if not facts:
+        return
+    record = db.execute("SELECT payload FROM records WHERE scope=? AND kind='document' AND id=?",
+                        (scope, doc_id)).fetchone()
+    saved = json.loads(record[0])
+    withdrawn = _reconcile(db, scope, doc_id, 'resume', facts, saved, now(), truncated=True, category='skills')
+    if withdrawn != sorted(saved.get('withdrawn_fact_ids', [])):
+        db.execute("""UPDATE records SET payload=json_set(payload,'$.withdrawn_fact_ids',json(?))
+                      WHERE scope=? AND kind='document' AND id=?""", (json.dumps(withdrawn), scope, doc_id))
 
 
 def _save_extraction(db, scope, record_kind, doc_id, saved, text, facts, report, stamp):
@@ -396,6 +412,10 @@ def refresh_imports(store, scope):
         for doc in store.all(scope, record_kind):
             previous = doc.get('extractor_version')
             if previous == version or (version == OFFLINE_VERSION and doc.get('model')):
+                if source_kind == 'resume' and doc.get('text'):
+                    with store.db() as db:
+                        db.execute('BEGIN IMMEDIATE')
+                        recover_printed_skills(db, scope, doc['id'], doc['text'])
                 continue
             text = normalize_document_text(doc['text'])
             doc_id = doc['id']

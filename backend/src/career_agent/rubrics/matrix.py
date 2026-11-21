@@ -36,6 +36,11 @@ def packet_points(posting):
             documents[name] = dict(earned=0, possible=sum(max(i['scale']) * i['weight'] for i in items),
                                    pct=0., status='omitted' if doc else 'missing')
     packet = dict(identity=posting['identity'], folder=posting['folder'], documents=documents)
+    baseline = posting.get('baseline', 'original-resume')
+    base = posting['documents'].get(baseline, {})
+    packet['baseline'] = baseline
+    if 'earned' in base and 'earned' in documents['resume'] and 'status' not in documents['resume']:
+        packet['resume_delta'] = documents['resume']['earned'] - base['earned']
     if any('earned' not in d for d in documents.values()):
         return {**packet, 'status': 'incomplete'}
     earned = sum(d['earned'] for d in documents.values())
@@ -84,7 +89,10 @@ def write_matrix_report(out, configs, pending, unfinished, usage):
         for packet in result['postings']:
             scores = [score_text(d) + (f" ({d['status']})" if 'status' in d and 'earned' in d else '')
                       for d in packet['documents'].values()]
-            rows.append([packet['folder'], packet['identity'], *scores, score_text(packet)])
-        parts.extend([f'## {name}', table(['Directory', 'Posting', 'Resume', 'Cover letter', 'Combined'], rows),
+            delta = packet.get('resume_delta')
+            rows.append([packet['folder'], packet['identity'], packet['baseline'],
+                         f'{delta:+d}' if delta is not None else '—', *scores, score_text(packet)])
+        parts.extend([f'## {name}', table(['Directory', 'Posting', 'Baseline', 'Resume Δ points',
+                                           'Resume', 'Cover letter', 'Combined'], rows),
                       f'[Document grades and evidence]({name}/rubric-report.md)'])
     (out / 'rubric-report.md').write_text('\n\n'.join(parts) + '\n', encoding='utf-8')
