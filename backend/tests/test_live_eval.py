@@ -143,6 +143,7 @@ def remote(monkeypatch):
                 assert kwargs['model'] == 'claude-haiku-5-5'
                 line = next(line for line in context['base_lines'] if line['editable'])
                 data = {'ordering': [], 'edits': [{'old_index': line['old_index'], 'source_fact_id': line['source_fact_id'], 'fact_ids': line['fact_ids'],
+                                                  'requirement_id': 'unknown', 'posting_term': 'submarines',
                                                   'after': 'Built 50 new submarines.'}]}
             elif name in ('read_letter_instructions', 'write_cover_letter', 'check_atomic_claims', 'check_atomic_claims_batch'):
                 if name == 'write_cover_letter':
@@ -290,11 +291,15 @@ def test_verifier_budget_stop_prevents_further_calls(workspace, remote, monkeypa
     copyfile(FIXTURES / 'resume.docx', inputs / 'resume.docx')
     def structured(store, scope, rid, provider, tool, context, *args):
         if tool['name'] == 'map_requirements':
-            return {'requirements': []}
+            line = next(row for row in context['base_lines'] if row['text'] == 'Published a synthetic data guide.')
+            return dict(requirements=[dict(quote='analysis', state='evidenced', priority='required',
+                        fact_ids=line['fact_ids'], reason='Data guide.', base_evidence=[
+                            dict(old_index=line['old_index'], phrase='data guide', posting_term='analysis')])])
         if tool['name'] == 'propose_resume_edits':
-            line = next(row for row in context['base_lines'] if row['editable'])
+            line = next(row for row in context['base_lines'] if row['text'] == 'Published a synthetic data guide.')
             return {'ordering': [], 'edits': [{'old_index': line['old_index'], 'source_fact_id': line['source_fact_id'], 'fact_ids': line['fact_ids'],
-                                               'after': line['text'] + ' updated'}]}
+                                               'requirement_id': 'req.1', 'posting_term': 'analysis',
+                                               'after': 'Published a synthetic data analysis guide.'}]}
         assert tool['name'] == 'check_atomic_claims'
         raise BudgetStop('Verifier reservation exceeded the cap')
 
