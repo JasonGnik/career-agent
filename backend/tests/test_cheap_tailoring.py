@@ -252,9 +252,9 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
         out = tmp_path / 'matrix'
         assert script['main'](base + ['--out', str(out), '--configs', ','.join(script['CONFIGS'])]) == 0
     assert store.usage(SCOPE) == {'actual': 0., 'held': .5}
-    assert [model for model, name in calls if name == 'propose_resume_edits'] == [HAIKU, HAIKU, SONNET]
-    assert [model for model, name in calls if name == 'check_atomic_claims_batch'] == [HAIKU, SONNET, HAIKU]
-    assert [model for model, name in calls if name == 'recheck_risky_claims'] == [HAIKU, SONNET, HAIKU]
+    assert [model for model, name in calls if name == 'propose_resume_edits'] == [HAIKU, HAIKU, SONNET, SONNET]
+    assert [model for model, name in calls if name == 'check_atomic_claims_batch'] == [HAIKU, SONNET, HAIKU, HAIKU]
+    assert [model for model, name in calls if name == 'recheck_risky_claims'] == [HAIKU, SONNET, HAIKU, HAIKU]
     total = 0
     for name, applications in json.loads((out / 'costs.json').read_text()).items():
         root = out / name
@@ -284,7 +284,7 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
     assert Store(out / 'data').usage(SCOPE)['actual'] == pytest.approx(total)
 
     # One base grade across all configs, plus a proposal grade per application.
-    assert calls.count((HAIKU, 'grade_document_rubric')) == 4
+    assert calls.count((HAIKU, 'grade_document_rubric')) == 1 + len(script['CONFIGS'])
     calls.clear()
     gate_phase = False
     # Grade the producer's real layout on a separate ledger, including the shared original.
@@ -294,7 +294,7 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
         live_fake(monkeypatch)
         assert rubric_main(['grade', '--run', str(out), '--inputs', str(inputs), '--out', str(grades)]) == 0
     assert calls.count((HAIKU, 'extract_posting_rubric')) == 0
-    assert calls.count((HAIKU, 'grade_document_rubric')) == 7
+    assert calls.count((HAIKU, 'grade_document_rubric')) == 1 + 2 * len(script['CONFIGS'])
     matrix = json.loads((grades / 'rubric-matrix.json').read_text())
     measured = json.loads((out / 'summary.json').read_text())
     assert matrix['status'] == 'complete' and matrix['configs'].keys() == measured.keys()
