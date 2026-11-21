@@ -51,6 +51,11 @@ def quote_found(evidence, text):
     quote = _norm(evidence).strip(' "\'')
     if quote and quote in body:
         return True
+    # Graders join a heading or a wrapped date onto the next line with punctuation ("Skills: ...").
+    # Accept when the quote's word tokens occur contiguously in the document's word tokens.
+    words = lambda v: ' ' + ' '.join(re.findall(r'\w+', v)) + ' '
+    if len(re.findall(r'\w+', quote)) >= 4 and words(quote) in words(body):
+        return True
     segments = [_norm(m).strip() for m in re.findall(r'"([^"]{8,})"', unicodedata.normalize('NFKC', evidence).translate(_QUOTE_MAP))]
     return bool(segments) and all(seg in body for seg in segments)
 

@@ -352,3 +352,11 @@ def test_quote_found_normalizes_wrapping_and_segments():
     assert quote_found('Skills: "Project management"; "Built Power BI dashboards"', text)
     assert not quote_found('"Built Tableau dashboards for 900 employees"', text)
     assert not quote_found('Skills: "Project management"; "Led a 12-person team"', text)
+
+
+def test_quote_found_accepts_heading_joined_with_punctuation():
+    from career_agent.rubrics.grader import quote_found
+    text = "Skills\nProject management, Power BI, python\nEducation\nState University | Business School\nMay 2024"
+    assert quote_found('Skills: Project management, Power BI, python', text)
+    assert quote_found('State University | Business School May 2024', text)
+    assert not quote_found('Skills: Project management, Tableau, python', text)
