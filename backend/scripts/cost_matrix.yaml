@@ -1,5 +1,6 @@
 {
   "haiku-all": {"writer": "claude-haiku-5-5", "checker": "claude-haiku-5-5"},
   "haiku-write+sonnet-check": {"writer": "claude-haiku-5-5", "checker": "claude-sonnet-4-6"},
-  "sonnet-write+haiku-check": {"writer": "claude-sonnet-4-6", "checker": "claude-haiku-5-5"}
+  "sonnet-write+haiku-check": {"writer": "claude-sonnet-4-6", "checker": "claude-haiku-5-5"},
+  "sonnet-resume+haiku-rest": {"writer": "claude-sonnet-4-6", "cover_writer": "claude-haiku-5-5", "checker": "claude-haiku-5-5"}
 }

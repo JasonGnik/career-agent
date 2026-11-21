@@ -101,7 +101,7 @@ def run_matrix(args):
         forecasts, models = {}, {}
         for name in names:
             writer, checker = CONFIGS[name]['writer'], CONFIGS[name]['checker']
-            models[name] = dict(CAREER_TAILOR_MODEL=writer, CAREER_COVER_MODEL=writer, CAREER_CHECK_MODEL=checker, CAREER_RECHECK_MODEL=checker)
+            models[name] = dict(CAREER_TAILOR_MODEL=writer, CAREER_COVER_MODEL=CONFIGS[name].get('cover_writer', writer), CAREER_CHECK_MODEL=checker, CAREER_RECHECK_MODEL=checker)
             forecasts[name] = {folder.name: application_forecast(base_config | models[name], profile, len(job['description']))
                                for folder, job in jobs}
         amounts = [sum(s['usd'] for s in stages.values()) for group in forecasts.values() for stages in group.values()]
