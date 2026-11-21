@@ -161,7 +161,8 @@ class AnthropicProvider:
                 if control.get('ttl', '5m') != '5m':
                     raise ValueError('Only five-minute prompt cache writes have configured pricing.')
                 cache_write = True
-        generation_options = {"temperature": 0} if stage == "rubric" else {}
+        # SDK 2.x rejects sampling parameters; rubric determinism comes from strict tool schemas and code-scored items.
+        generation_options = {}
         self.store.event(self.scope, self.run_id, "model_request", {**meta, **args, **generation_options})
         # Token counting estimates the complete request, including tool schemas.
         counting_started = time.monotonic()

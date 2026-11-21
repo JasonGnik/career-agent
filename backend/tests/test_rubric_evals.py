@@ -129,7 +129,7 @@ def live_fake(monkeypatch):
     def create(**kwargs):
         context = json.loads(kwargs['messages'][0]['content'])
         tool = kwargs['tools'][0]
-        assert kwargs['temperature'] == 0 and kwargs['model'] == 'claude-haiku-5-5' and tool['strict']
+        assert 'temperature' not in kwargs and kwargs['model'] == 'claude-haiku-5-5' and tool['strict']
         calls.append(tool['name'])
         if tool['name'] == 'extract_posting_rubric':
             assert context == {'description': JOB['description']}

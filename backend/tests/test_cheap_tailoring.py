@@ -204,7 +204,7 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
             assert ctx == {'description': 'Test devices.'}
             data = dict(must=[dict(name='Test devices', quote='Test devices')], nice=[], term=[])
         elif name == 'grade_document_rubric':
-            assert model == HAIKU and kw['temperature'] == 0
+            assert model == HAIKU and 'temperature' not in kw
             data = dict(items=[dict(id=i['id'], evidence='none', verdict='No evidence', points=0, fact_ids=[])
                                for i in ctx['items']])
         elif name == 'map_requirements':

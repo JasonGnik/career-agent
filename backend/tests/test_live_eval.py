@@ -151,10 +151,10 @@ def remote(monkeypatch):
                 data = cover_response(name, context)
             elif name == 'extract_posting_rubric':
                 assert set(context) == {'description'}
-                assert kwargs['temperature'] == 0 and tools[0]['strict']
+                assert 'temperature' not in kwargs and tools[0]['strict']
                 data = dict(must=[dict(name='SQL', quote='SQL')], nice=[], term=[])
             elif name == 'grade_document_rubric':
-                assert kwargs['model'] == 'claude-haiku-5-5' and kwargs['temperature'] == 0
+                assert kwargs['model'] == 'claude-haiku-5-5' and 'temperature' not in kwargs
                 assert tools[0]['strict'] and 'variant' not in context
                 assert ('original_resume' in context) != ('voice_samples' in context)
                 data = {'items': [dict(id=i['id'], points=0, verdict='Missing', evidence='none', fact_ids=[])
