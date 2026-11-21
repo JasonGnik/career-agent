@@ -23,8 +23,8 @@ def settings():
     resolved = {key: os.getenv(key, str(values.get(key, ''))) for key in KEYS}
     resolved['CAREER_INTERVIEW_MODEL'] = resolved['CAREER_INTERVIEW_MODEL'] or resolved['CAREER_OPPORTUNITY_MODEL']
     resolved['CAREER_PROFILE_IMPORT_MODEL'] = resolved['CAREER_PROFILE_IMPORT_MODEL'] or 'claude-haiku-5-5'
-    for key in ('CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL'):
-        resolved[key] = resolved[key] or resolved['CAREER_WRITING_MODEL'] or resolved['CAREER_OPPORTUNITY_MODEL']
+    resolved['CAREER_TAILOR_MODEL'] = resolved['CAREER_TAILOR_MODEL'] or 'claude-sonnet-4-6'
+    resolved['CAREER_COVER_MODEL'] = resolved['CAREER_COVER_MODEL'] or resolved['CAREER_WRITING_MODEL'] or resolved['CAREER_OPPORTUNITY_MODEL']
     return resolved
 
 

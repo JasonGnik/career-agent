@@ -98,20 +98,22 @@ def form_sections(forms):
             table(['Field label', 'Missing required groups'], list(forms['missing_labels'].items())[:10])]
 
 
-ARM_STAGES = {'strict': ('tailor', 'cover'), 'llm': ('llm_resume', 'llm_cover')}
+ARM_STAGES = {'agent': ('tailor',), 'base': (), 'strict': ('tailor', 'cover'), 'llm': ('llm_resume', 'llm_cover')}
 
 
 def writing_metrics(results, costs):
     arms = {}
-    for arm, stages in ARM_STAGES.items():
+    for arm in (results[0]['scores'] if results else ('agent', 'base')):
+        stages = ARM_STAGES[arm]
         scores = {m: ratio(sum(r['scores'][arm][m] for r in results), len(results)) for m in METRICS}
         arms[arm] = dict(scores=scores, average=sum(scores.values()) / len(METRICS) if results else None,
                          usd=sum(costs['stages'].get(s, {}).get('usd', 0.) for s in stages),
                          **{k: sum(r['stats'][arm][k] for r in results) for k in ('changed', 'blocked', 'reverted')})
     recommendation = 'Insufficient paired scores'
     if results:
-        delta = sum(r['scores']['llm'][m] - r['scores']['strict'][m] for r in results for m in METRICS)
-        recommendation = 'Tie' if delta == 0 else 'llm' if delta > 0 else 'strict'
+        first, second = arms
+        delta = sum(r['scores'][second][m] - r['scores'][first][m] for r in results for m in METRICS)
+        recommendation = 'Tie' if delta == 0 else second if delta > 0 else first
     return {'paired_postings': len(results), 'arms': arms, 'recommendation': recommendation}
 
 
@@ -126,7 +128,7 @@ def writing_sections(results, metrics, costs):
             table(['Posting', 'Arm', 'Changed / blocked / reverted', *labels, 'Arm USD', 'Judge rationale'],
                   ([r['identity'], arm, ' / '.join(str(r['stats'][arm][k]) for k in ('changed','blocked','reverted')),
                     *[r['scores'][arm][m] for m in METRICS], number(arm_cost(r['identity'], arm), 5), r['scores'][arm]['rationale']]
-                   for r in results for arm in ('strict', 'llm'))),
+                   for r in results for arm in r['scores'])),
             f"Score-based recommendation across {len(results)} paired postings: {metrics['recommendation']}. "
             "The operator makes the final choice. Counts and scores use completed pairs. Arm USD includes partial attempts. Blind judging costs appear under quality."]
 
@@ -143,8 +145,8 @@ def weak_points(metrics, forms, writing, costs, n):
         gaps = Counter(j['platform'] for j in forms.get('jobs', {}).values() if not j['supported'])
         for platform, count in gaps.most_common(3):
             notes.append(f"{platform} accounts for {count}/{forms['relevant']} relevant jobs with unconfirmed support.")
-    if writing['recommendation'] in ('strict', 'llm'):
-        lower = 'strict' if writing['recommendation'] == 'llm' else 'llm'
+    if writing['recommendation'] in writing['arms']:
+        lower = next(arm for arm in writing['arms'] if arm != writing['recommendation'])
         notes.append(f"The {lower} arm had the lower mean blind score ({writing['arms'][lower]['average']:.2f}/5).")
     if n:
         ranked = sorted(((s, v['usd']/n) for s, v in costs['stages'].items() if v['usd']),

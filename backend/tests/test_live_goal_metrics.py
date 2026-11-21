@@ -68,65 +68,6 @@ def test_coverage_counts_all_relevant_jobs_once_even_with_unavailable_schemas(mo
     assert result['jobs']['0']['required_groups'] == 2 and result['missing_labels'] == {'Consent': 1, 'Choose either': 1}
 
 
-def test_verification_reverts_missing_claims_bad_citations_and_wrong_role(monkeypatch):
-    facts = {key: dict(id=key, key='experience.' + key, value='Used SQL', quote='Used SQL') for key in ('a','b')}
-    seen = []
-    def judge(store, rid, schema, tool, rubric, context, limit, *, model):
-        seen.append(tool)
-        if tool == 'verify_rewrite_claims':
-            assert context['cited_facts'] == [facts['a']]
-            return comparison.Verification(claims=[comparison.Claim(span='Used SQL', reason='Matches',
-                                                                    verdict='supported')])
-        return comparison.Proposal(edits=[
-            comparison.Edit(index=0, text='Used SQL and invented rockets.', fact_ids=['a']),
-            comparison.Edit(index=1, text='Supported a team.', fact_ids=['b']),
-            comparison.Edit(index=2, text='Built a rocket.', fact_ids=['invented']),
-        ])
-    monkeypatch.setattr(comparison, 'judge', judge)
-    job = dict(title='Engineer', company='Example', description='SQL')
-    originals = ['Used SQL.', 'Original two.', 'Original three.']
-    result = comparison.rewrite(None, 'r', 'resume', job, originals, dict.fromkeys(range(3), {'a'}), facts, [])
-    assert result['lines'] == originals and result['changed'] == 0 and result['blocked'] == result['reverted'] == 3
-    assert seen == ['rewrite_resume', 'verify_rewrite_claims'] * 2
-    assert len(result['attempts']) == 6
-    assert 'entire' in result['attempts'][0]['reason']
-
-
-@pytest.mark.parametrize(('line', 'spans', 'blocked'), [
-    ('I reviewed the team’s “pilot”.', ['I reviewed the team\'s "pilot".'], ''),
-    ('I built APIs—then tested them.', ['I built APIs - then tested them.'], ''),
-    ('I tested the release.', ['I tested the release'], ''),
-    ('I built ＡＰＩs,  then tested them.', ['i built apis', 'THEN  tested them!'], ''),
-    ('I audited the teamʼs A−B tests.', ["I audited the team's A-B tests."], ''),
-    ('I built APIs, trained the team, and shipped.', ['I built APIs', 'and shipped'],
-     'Verifier span differs from the proposed line'),
-    ('I built APIs and shipped.', ['and shipped', 'I built APIs'],
-     'Verifier span differs from the proposed line'),
-    ('I built APIs and shipped.', ['I built APIs'],
-     'Verifier did not cover the entire proposed line'),
-    ('I built a long report.', ['I built along report.'], 'Verifier span differs from the proposed line'),
-])
-def test_claim_spans_cover_the_proposed_line(monkeypatch, line, spans, blocked):
-    verification = comparison.Verification(claims=[
-        comparison.Claim(span=span, verdict='supported', reason='Supported by the cited fact.') for span in spans])
-    monkeypatch.setattr(comparison, 'judge', lambda *args, **kw: verification)
-    edit = comparison.Edit(index=0, text=line, fact_ids=['a'])
-    claims, reason = comparison.check_line(None, 'r', edit, {'a': {'id': 'a'}}, {'a'})
-    assert reason == blocked
-    assert [claim['span'] for claim in claims] == spans
-
-
-@pytest.mark.parametrize('phrase', ['real-time', 'optimal', 'consultative pre-sales'])
-def test_unsupported_claim_still_blocks_after_normalization(monkeypatch, phrase):
-    verification = comparison.Verification(claims=[
-        comparison.Claim(span='My role included', verdict='supported', reason='Role is cited.'),
-        comparison.Claim(span=phrase + ' work', verdict='unsupported', reason=f'No evidence for {phrase}.')])
-    monkeypatch.setattr(comparison, 'judge', lambda *args, **kw: verification)
-    edit = comparison.Edit(index=0, text=f'My role included “{phrase}” work.', fact_ids=['a'])
-    _, reason = comparison.check_line(None, 'r', edit, {'a': {'id': 'a'}}, {'a'})
-    assert reason == f'No evidence for {phrase}.'
-
-
 def test_paired_metrics_and_measured_weak_points():
     scores = {arm: dict.fromkeys(comparison.METRICS, score) for arm, score in [('strict', 3), ('llm', 4)]}
     stats = {arm: dict(changed=2, blocked=1, reverted=1) for arm in scores}
@@ -166,15 +107,15 @@ def test_blind_review_keeps_the_key_out_of_the_payload_and_maps_scores(monkeypat
         assert set(context['documents']) == {'A', 'B'}
         scores = {}
         for arm, pair in context['documents'].items():
-            assert set(pair) == {'resume', 'cover'} and 'private@example.test' not in pair['resume']
-            score = 4 if 'Improved' in pair['resume'] else 3
+            assert 'private@example.test' not in pair
+            score = 4 if 'Improved' in pair else 3
             scores[arm] = {**dict.fromkeys(comparison.METRICS, score), 'rationale': 'Readable.'}
         return schema.model_validate(scores)
     monkeypatch.setattr(comparison, 'judge', judge)
     contact = dict(section='Contact', text='private@example.test', grounded=True)
     def version(text):
-        return ([contact, dict(section='Experience', text=text, grounded=True)], 'Letter')
+        return [contact, dict(section='Experience', text=text, grounded=True)]
     mapping, scores = comparison.blind_review(None, 'run', dict(title='Job', company='Example', description='SQL'), {},
-        {'strict': version('Original wording'), 'llm': version('Improved wording')})
-    assert mapping['A'] == ('llm' if reverse else 'strict')
-    assert scores['llm']['readability'] == 4 and scores['strict']['readability'] == 3
+        {'agent': version('Improved wording'), 'base': version('Original wording')})
+    assert mapping['A'] == ('base' if reverse else 'agent')
+    assert scores['agent']['readability'] == 4 and scores['base']['readability'] == 3

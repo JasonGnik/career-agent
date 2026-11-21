@@ -7,11 +7,11 @@ from .models import StrictModel
 from .profile_facts import profile_facts, truthfulness_lookup
 from .profile_import import INSTRUCTION
 from .profile_projection import usable
-from .tailoring_grammar import first_person_action
-from .tailoring_grounding import ground_qualification, role_attribution_facts
+from .cover_grounding.grammar import first_person_action
+from .cover_grounding.grounding import ground_qualification, role_attribution_facts
 from .tailoring_keywords import PHRASES, TOOLS, extract_keywords, keyword_hits, mentions
-from .tailoring_verifier import verify_qualification
-from .tailoring_vocabulary import SCOPE_LEVELS
+from .cover_grounding.verifier import verify_qualification
+from .cover_grounding.vocabulary import SCOPE_LEVELS
 
 
 class CoverEdit(StrictModel):

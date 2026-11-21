@@ -49,6 +49,11 @@ test('packet focus opens its diff and a clean packet starts collapsed', async ({
   await expect(diff.getByRole('heading', { name: /lines? (?:changed|rewritten) for this role/i })).toBeVisible();
   await expect(diff.locator('ins').first()).toBeVisible();
   await expect(diff.locator('del').first()).toBeVisible();
+  const map = diff.getByText(/Base resume requirement map/);
+  await expect(map).toContainText('1 evidenced');
+  await map.click();
+  await expect(diff.getByText('Model assessment · required · evidenced')).toBeVisible();
+  await expect(diff.getByText('Line verdict · supported')).toBeVisible();
   const context = diff.locator('details.rv-unchanged').first();
   await expect(context).not.toHaveAttribute('open', '');
   await context.locator(':scope > summary').click();
@@ -58,6 +63,7 @@ test('packet focus opens its diff and a clean packet starts collapsed', async ({
   const evidence = diff.getByRole('button', { name: 'Evidence', exact: true });
   await expect(evidence).toHaveAttribute('aria-expanded', 'false');
   await evidence.click();
+  await expect(diff.locator('.rv-line-quotes').getByText('resume-fact-2')).toBeVisible();
   await expect(diff.locator('.rv-change blockquote').first()).toBeVisible();
 
   await page.keyboard.press('s');

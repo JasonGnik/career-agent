@@ -76,6 +76,14 @@ With live execution disabled, explicit uploads use the offline parser. Offline s
 preserves existing model extractions. The live benchmark instructions include a standalone
 evaluation for checking bullet coverage. [Live evaluation](live-test.md#evaluate-profile-import-alone)
 
+## Review-packet resume tailoring (CA-12)
+
+Packet generation reads a selected structured resume and active, sufficiently confident profile observations in the same candidate scope. With model writing enabled, Haiku quotes posting requirements and classifies them against the base as evidenced, undersold, lacks or unknown. Only an undersold item can authorize strengthening a line. Sonnet can edit role bullets, skills and summary text, and permute bullets within their original role. It must cite admissible fact IDs. A stretch posting prioritizes undersold requirements. Within each role, the final ordering ranks retained bullets by the number of those requirements their evidence supports, with finder-highlighted evidence breaking ties before the writer’s order. Missing fit tiers use the ordinary fit behavior. Linked interview stories and skill evidence can supply role-specific support.
+
+A shared Haiku checker decomposes each proposed line into claims, cites observations and tags claim types. Sonnet independently rechecks causal, scope, temporal and ownership claims. Both reviews treat cited profile observations as ground truth and accept an entailed weakening or generalization. The host checks citations, normalized quantities and units, and the indices of reviewed claims. An incomplete response permits one retry of the affected checker pass per line. Provider errors and budget stops propagate immediately. A rejected line gets one revision opportunity. The final packet stores a reversible diff, the model assessments, the requirement counts and source references. With model writing disabled, the packet uses the structured base in order. Superseded or disputed source lines are still withheld. Both export formats use the packet’s final order and the existing approval flow pins their hashes.
+
+This implementation runs on the review-packet and live benchmark paths. The existing cover writer retains its own legacy grounding package. Standalone structured writing, feedback revisions and employer-side file parsing are separate paths. Live acceptance and rejection rates require an operator run. [Benchmark instructions](live-test.md#claim-checker-benchmark)
+
 ## Proposed next workflow — 2026-11-09, not implemented
 
 Discovery and application preparation should be separate persisted stages:

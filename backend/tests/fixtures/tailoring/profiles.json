@@ -1,0 +1,34 @@
+{
+  "candidates": [
+    {
+      "id": "causal-fixture",
+      "facts": [
+        {
+          "id": "growth",
+          "key": "experience.dateful.bullet.growth",
+          "value": "Grew Dateful to 300+ registered users and ran a marketing campaign that generated 600K+ views",
+          "quote": "Grew Dateful to 300+ registered users and ran a marketing campaign that generated 600K+ views"
+        }
+      ],
+      "postings": []
+    },
+    {
+      "id": "scope-fixture",
+      "facts": [
+        {
+          "id": "skill",
+          "key": "skills.workflows",
+          "value": "Workflow design and testing",
+          "quote": "Workflow design and testing"
+        },
+        {
+          "id": "project",
+          "key": "experience.epic.bullet.schedules",
+          "value": "Managed Epic implementation project schedules.",
+          "quote": "Managed Epic implementation project schedules."
+        }
+      ],
+      "postings": []
+    }
+  ]
+}

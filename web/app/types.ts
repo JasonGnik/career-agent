@@ -90,15 +90,20 @@ export type CriteriaMatch = {
   items: { criterion: string; status: 'met' | 'miss' | 'unknown'; detail: string; job_evidence: string | null }[];
 };
 
-export type TailoringClaim = { kind: string; text: string; fact_ids: string[]; grounded: boolean };
+export type TailoringClaim = { kind: string; text: string; fact_ids: string[]; grounded: boolean;
+  verdict?: 'supported' | 'unsupported'; types?: string[]; reason?: string };
 type LineGrounding = { fact_ids: string[]; claims: TailoringClaim[]; grounded: boolean; flags: string[] };
 export type ResumeLine = LineGrounding & { text: string; section: string };
 type DiffStatus = 'unchanged' | 'reworded' | 'reordered' | 'dropped' | 'added';
 export type ResumeChange = LineGrounding & {
   status: DiffStatus; section: string; before: string | null; after: string | null;
+  verdict?: string;
+  attempts?: { attempt: number; after: string; fact_ids: string[]; verdict: string; reason: string; claims: TailoringClaim[] }[];
   old_index: number | null; new_index: number | null; keywords_hit: string[];
 };
 export type TailoredResume = {
+  requirement_map?: { status: string; counts: Record<'evidenced' | 'undersold' | 'lacks' | 'unknown', number>;
+    requirements: { quote: string; state: string; priority: string; reason: string; fact_ids: string[]; base_indices: number[] }[] };
   base_lines: ResumeLine[]; lines: ResumeLine[]; diff: ResumeChange[];
   keywords: Record<string, number>; missing_keywords: string[]; coverage: { before: number; after: number };
   summary: Record<DiffStatus, number>; flags: string[];

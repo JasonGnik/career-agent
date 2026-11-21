@@ -120,7 +120,7 @@ def packet_answers(store, scope, job, facts, form, resume_name):
     return answers, draft.model_dump(exclude={'answers'})
 
 
-def build_packet(store, scope, job_id, request, *, propose_resume=None, propose_cover=None):
+def build_packet(store, scope, job_id, request, *, resume_call=None, propose_cover=None):
     previous = read_packet(store, scope, job_id)
     inputs = packet_inputs(store, scope, job_id)
     job = store.get(scope, 'job', job_id)
@@ -148,12 +148,13 @@ def build_packet(store, scope, job_id, request, *, propose_resume=None, propose_
     criteria = match_criteria(job, criteria_from_facts(facts)).model_dump()
     with packet_writers(store, scope, job, inputs, request.use_model, run_id=run_id) as (resume_writer, letter_writer):
         resume = tailor_resume(store, scope, job, resume_id=doc['source_id'],
-                               propose=propose_resume or resume_writer.propose, verify=resume_writer.verify)
+                               call=resume_call or resume_writer)
         letter = build_cover_letter(store, scope, job, resume,
                                     propose=propose_cover or letter_writer.propose, verify=letter_writer.verify)
     focus, reason = select_review_focus(resume, letter, answers, criteria, form_available=form is not None)
     cited = {fid for line in [*resume['diff'], *letter['sentences']] for fid in line['fact_ids']}
     cited.update(job.get('stretch_evidence', []))
+    cited.update(fid for r in resume['requirement_map']['requirements'] for fid in r['fact_ids'])
     # Bundle only cited evidence so the reviewer can inspect a quote without loading the whole profile.
     evidence = {f['id']: {k: f[k] for k in ('key', 'value', 'source_kind', 'source_ref', 'quote', 'confidence')}
                 for f in facts if f['id'] in cited}

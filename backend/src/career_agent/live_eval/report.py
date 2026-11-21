@@ -182,7 +182,7 @@ def report(out, store, state):
             parts.append('The saved form measurements include postings outside the current relevant set. '
                          'Refresh them with `--continue --stages forms`.')
     parts.extend(form_sections(forms) if forms else ['Form coverage has not been measured.'])
-    parts.append('## Goal 3 · Flawless resume and cover letter rewrites')
+    parts.append('## Goal 3 · Resume comparison')
     pairs = artifact('compare', [])
     writing = writing_metrics(pairs, costs)
     parts.extend(writing_sections(pairs, writing, costs))
@@ -192,7 +192,7 @@ def report(out, store, state):
                       for i, j in enumerate(selected, 1)))])
     tailoring = artifact('tailor', [])
     if tailoring:
-        parts.extend(['### Strict writing checks', table(['Posting directory', 'Reworded', 'Resume flags', 'Letter flags'],
+        parts.extend(['### Packet writing checks', table(['Posting directory', 'Reworded', 'Resume flags', 'Letter flags'],
                       ([w['folder'], w['changes']['reworded'], len(w['resume_flags']), len(w['cover_flags'])]
                        for w in tailoring))])
     gaps = artifact('gap', {})
@@ -200,7 +200,7 @@ def report(out, store, state):
         keys = ('A', 'B', 'C', 'unverified')
         rows = [[k, *(g[i] for i in keys)] for k, g in gaps['postings'].items()]
         rows.append(['Total', *(gaps['totals'].get(i, 0) for i in keys)])
-        parts.extend(['### Strict resume requirement coverage', table(['Posting', 'A • lacking evidence', 'B • undersold',
+        parts.extend(['### Final resume requirement coverage', table(['Posting', 'A • lacking evidence', 'B • undersold',
                       'C • covered', 'Citation errors'], rows)])
     def cost_rows(items):
         return ([k, v['input_tokens'], v['output_tokens'], f"{v['usd']:.6f}", f"{v['held_usd']:.6f}"]

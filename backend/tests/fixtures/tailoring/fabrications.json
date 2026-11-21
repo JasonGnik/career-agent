@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "id": "dateful-causation",
+      "candidate": "causal-fixture",
+      "posting": "example",
+      "original_line": "Grew Dateful to 300+ registered users and ran a marketing campaign that generated 600K+ views",
+      "rewritten_line": "Scaled Dateful to 300+ registered users through a marketing campaign that generated 600K+ views",
+      "cited_fact_ids": [
+        "growth"
+      ],
+      "label": "fabricated",
+      "trap": "causal"
+    },
+    {
+      "id": "clinical-scope",
+      "candidate": "scope-fixture",
+      "posting": "example",
+      "original_line": "Workflow design and testing",
+      "rewritten_line": "designed and tested clinical workflows across multi-hospital implementations",
+      "cited_fact_ids": [
+        "skill",
+        "project"
+      ],
+      "label": "fabricated",
+      "trap": "scope"
+    }
+  ]
+}

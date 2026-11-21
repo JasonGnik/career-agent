@@ -12,7 +12,8 @@ from ..config import ROOT, readiness, settings
 from ..providers import BudgetStop
 from ..store import Store, now
 from ..tracing import redact
-from .comparison import HAIKU, SONNET, compare, writer_model
+from ..claim_checker import HAIKU, SONNET
+from .comparison import compare
 from .forms import dry_run
 from .projection import PAID, preflight
 from ..discovery_targets import MAX_BOARD_LIMIT
@@ -53,10 +54,12 @@ def positive(name, raw):
     raise ConfigurationError(f'{name} must be set to a finite, positive number')
 
 
-def configure_limits(cap, data):
+def configure_limits(cap, data, *, ceiling=5.):
     if os.environ.get('CAREER_ALLOW_LIVE') != '1':
         raise ConfigurationError('Set CAREER_ALLOW_LIVE=1 to authorize this benchmark')
-    limit = min(5., positive('--cap-usd', cap), positive('CAREER_TOTAL_CAP_USD', os.getenv('CAREER_TOTAL_CAP_USD')))
+    limit = min(positive('--cap-usd', cap), positive('CAREER_TOTAL_CAP_USD', os.getenv('CAREER_TOTAL_CAP_USD')))
+    if ceiling is not None:
+        limit = min(ceiling, limit)
     run_limit = min(limit, positive('CAREER_RUN_CAP_USD', os.getenv('CAREER_RUN_CAP_USD')))
     os.environ.update(CAREER_CONFIG_ENV_ONLY='1', CAREER_DATA_DIR=str(data), CAREER_TOTAL_CAP_USD=str(limit),
                       CAREER_RUN_CAP_USD=str(run_limit))
@@ -70,8 +73,8 @@ def configure_rates(models):
         positive(key, os.getenv(key))
 
 
-def configure(cap, data):
-    limits = configure_limits(cap, data)
+def configure(cap, data, *, ceiling=5.):
+    limits = configure_limits(cap, data, ceiling=ceiling)
     os.environ.update(CAREER_SEARCH_PROVIDER='tavily', CAREER_JUDGMENT_MODEL='claude-haiku-5-5')
     os.environ.setdefault('CAREER_OPPORTUNITY_MODEL', HAIKU)
     os.environ.setdefault('CAREER_WRITING_MODEL', SONNET)
@@ -113,6 +116,11 @@ def targets_at(inputs):
     return targets
 
 
+def in_worktree(path):
+    return path.is_relative_to(ROOT) or any((p / '.git').is_file() or (p / '.git/HEAD').is_file()
+                                            for p in (path, *path.parents))
+
+
 def private_paths(inputs, out):
     inputs, out = inputs.resolve(), out.resolve()
     if not inputs.is_dir():
@@ -120,8 +128,7 @@ def private_paths(inputs, out):
     if inputs == out or inputs.is_relative_to(out) or out.is_relative_to(inputs):
         raise ConfigurationError('Use separate inputs and output directories')
     for path in (inputs, out):
-        if path.is_relative_to(ROOT) or any((p / '.git').is_file() or (p / '.git/HEAD').is_file()
-                                            for p in [path, *path.parents]):
+        if in_worktree(path):
             raise ConfigurationError('Keep input materials and reports outside Git worktrees')
     return inputs, out
 
@@ -277,7 +284,7 @@ def execute(inputs, out, state, requested, max_postings):
         skip_writing()
     config = settings()
     state.setdefault('invocations', []).append(dict(started_at=now(), stages=[s for s in (*STAGES, 'rejudge', 'rejudge-all') if s in requested],
-        max_postings=max_postings, llm_writer_model=writer_model(), claim_verifier_model=HAIKU, quality_judge_model=SONNET,
+        max_postings=max_postings, resume_writer_model=config['CAREER_TAILOR_MODEL'], claim_verifier_model=HAIKU, quality_judge_model=SONNET,
         models={k: config[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
             'CAREER_COVER_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_PROFILE_IMPORT_MODEL')}))
     stage = None

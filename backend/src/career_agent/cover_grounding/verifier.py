@@ -4,8 +4,8 @@ from typing import Literal
 
 from pydantic import Field
 
-from .config import readiness
-from .models import StrictModel
+from ..config import readiness
+from ..models import StrictModel
 
 
 class Verification(StrictModel):

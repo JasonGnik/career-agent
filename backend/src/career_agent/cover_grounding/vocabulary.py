@@ -1,7 +1,6 @@
 """Closed English vocabulary for resume entailment. No stemming or inferred tool families."""
 import re
 
-from .tailoring_keywords import mentions
 
 # Keep contextual verb readings out of the noun table (e.g. "lead" the title vs the metal).
 # Each tuple is interchangeable in the action/fragment grammar used by tailoring_claims.
@@ -131,13 +130,6 @@ def term_rewrites():
 
 def replacements_for(term):
     return tuple(target for source, target in term_rewrites() if source.casefold() == term.casefold())
-
-
-def term_supported(source_text, term):
-    return mentions(source_text, term) or any(
-        mentions(target, term) and mentions(source_text, source)
-        for source, target in term_rewrites()
-    )
 
 
 def phrase_pattern(terms):
