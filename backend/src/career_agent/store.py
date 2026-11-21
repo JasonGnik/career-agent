@@ -326,8 +326,21 @@ class Store:
     def run_cost(self, scope, run_id):
         with self.db() as db:
             rows = db.execute("SELECT id,reserved,actual,created_at FROM charges WHERE scope=? AND run_id=? ORDER BY created_at,id", (scope, run_id)).fetchall()
+            stages = db.execute("""SELECT json_extract(payload,'$.charge_id'),
+                                 COALESCE(json_extract(payload,'$.application_stage'),json_extract(payload,'$.tool')),
+                                 json_extract(payload,'$.stage') FROM events
+                                 WHERE scope=? AND run_id=? AND kind='request_started'""", (scope, run_id)).fetchall()
+        names = {charge: tool or stage for charge, tool, stage in stages}
+        breakdown = {}
         charges = [dict(r) for r in rows]
-        return {"estimated_usd": sum(r['actual'] or 0 for r in charges),
+        for charge in charges:
+            stage = names.get(charge['id'], 'other')
+            row = breakdown.setdefault(stage, dict(usd=0., held_usd=0.))
+            if charge['actual'] is None:
+                row['held_usd'] += charge['reserved']
+            else:
+                row['usd'] += charge['actual']
+        return {"stages": breakdown, "estimated_usd": sum(r['actual'] or 0 for r in charges),
                 "reserved_usd": sum(r['reserved'] for r in charges if r['actual'] is None),
                 "unsettled_calls": sum(r['actual'] is None for r in charges), "charges": charges}
 

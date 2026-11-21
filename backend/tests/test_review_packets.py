@@ -281,10 +281,10 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
         monkeypatch.setenv(key, '')
     monkeypatch.setenv('CAREER_OPPORTUNITY_MODEL', 'discovery-test')
     monkeypatch.setenv('CAREER_WRITING_MODEL', '')
-    assert settings()['CAREER_COVER_MODEL'] == 'claude-sonnet-4-6'
+    assert settings()['CAREER_COVER_MODEL'] == 'claude-haiku-5-5'
     monkeypatch.setenv('CAREER_WRITING_MODEL', 'writing-test')
     monkeypatch.setenv('CAREER_COVER_MODEL', 'letter-test')
-    assert settings()['CAREER_TAILOR_MODEL'] == 'claude-sonnet-4-6' and settings()['CAREER_COVER_MODEL'] == 'letter-test'
+    assert settings()['CAREER_TAILOR_MODEL'] == 'claude-haiku-5-5' and settings()['CAREER_COVER_MODEL'] == 'letter-test'
     calls = []
 
     class FakeProvider:
@@ -314,7 +314,7 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
     assert bool(packet['resume']['flags']) == truncated
     assert bool(packet['cover_letter']['sentences']) != truncated
     assert {key for _, key in calls} == ({'claude-haiku-5-5'} if truncated else
-                                        {'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'claude-haiku-5-5'})
+                                        {'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL', 'claude-haiku-5-5'})
     assert len({rid for rid, key in calls}) == 1
     assert w.store.get_run(SCOPE, calls[0][0])['status'] == 'completed'
     events = w.store.events(SCOPE, calls[0][0])
@@ -322,7 +322,7 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
         assert [e['kind'] for e in events] == ['invalid_structured_response'] * 2
         assert all('max_tokens' in e['payload']['reason'] for e in events)
     else:
-        assert [e['kind'] for e in events] == ['tool_started'] * 8
+        assert [e['kind'] for e in events] == ['tool_started'] * 6
     state = w.client.get('/state').json()
     assert not state['runs'][0]['stale'] and not state['writing_runs']
 

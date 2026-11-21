@@ -1,0 +1,18 @@
+{
+  "paragraphs": ["Thank you for considering my application."],
+  "text": "Thank you for considering my application.",
+  "sentences": [{
+    "paragraph_index": 0,
+    "text": "Thank you for considering my application.",
+    "classification": "courtesy",
+    "kind": "motivation",
+    "fact_ids": ["none"],
+    "claims": [],
+    "grounded": true,
+    "verdict": "supported",
+    "flags": []
+  }],
+  "attempts": [],
+  "instructions": {"state": "optional"},
+  "flags": []
+}

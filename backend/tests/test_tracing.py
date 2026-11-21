@@ -89,7 +89,7 @@ def test_full_trace_correlates_nested_calls_and_ledger(tmp_path, monkeypatch):
     assert 'test-anthropic' not in exported.text and 'test-tavily' not in exported.text
 
 
-@pytest.mark.parametrize('phase', ['count', 'generation', 'cache', 'budget'])
+@pytest.mark.parametrize('phase', ['count', 'generation', 'invalid_cache', 'budget'])
 def test_failures_never_look_like_free_success(tmp_path, monkeypatch, phase):
     configure(monkeypatch, tmp_path)
     def count(**kwargs):
@@ -101,7 +101,7 @@ def test_failures_never_look_like_free_success(tmp_path, monkeypatch, phase):
             pytest.fail('Budget must stop before generation')
         if phase == 'generation':
             raise TimeoutError('private-provider-body')
-        return response([{'type': 'text', 'text': 'Visible output'}], cache=10)
+        return response([{'type': 'text', 'text': 'Visible output'}], cache=-1)
     monkeypatch.setattr('anthropic.Anthropic', lambda **kw: NS(messages=NS(count_tokens=count, create=create)))
     if phase == 'budget':
         monkeypatch.setenv('CAREER_RUN_CAP_USD', '.00001')
@@ -110,7 +110,7 @@ def test_failures_never_look_like_free_success(tmp_path, monkeypatch, phase):
         AnthropicProvider(store, 'one', 'run').generate([], [], 'test')
     cost = store.run_cost('one', 'run')
     assert cost['estimated_usd'] == 0
-    assert cost['unsettled_calls'] == (1 if phase in ('generation', 'cache') else 0)
+    assert cost['unsettled_calls'] == (1 if phase in ('generation', 'invalid_cache') else 0)
     events = store.events('one', 'run')
     assert events[-1]['kind'] in ('request_error', 'request_blocked')
     assert 'private-provider-body' not in json.dumps(events)

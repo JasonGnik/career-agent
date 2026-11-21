@@ -1,6 +1,7 @@
 """Provider-neutral message boundary. Live Anthropic access is explicit opt-in.
 Only real Anthropic generation is available at runtime. Test fakes live in tests/.
 """
+import hashlib
 import json
 import math
 import time
@@ -21,6 +22,8 @@ class ModelReply:
     cost: float = 0
     stop_reason: str = "end_turn"
     call_id: str | None = None
+    cache_creation_input_tokens: int = 0
+    cache_read_input_tokens: int = 0
 
 
 def token_rates(model, input_rate, output_rate, tokens):
@@ -38,10 +41,15 @@ class AnthropicProvider:
     def __init__(self, store, scope, run_id, *, search_required=True, model_key="CAREER_OPPORTUNITY_MODEL", model=None):
         self.search_required = search_required
         config = settings()
+        if config.get('CAREER_MODEL_PROVIDER') == 'muse-ember':
+            raise NotImplementedError('Muse Ember is a reserved provider slot. No client or pricing is implemented.')
+        if config.get('CAREER_MODEL_PROVIDER') not in (None, '', 'anthropic'):
+            raise ValueError('Unknown model provider')
         self.readiness_model = model_key if config.get(model_key) else 'CAREER_OPPORTUNITY_MODEL'
         state = readiness(config, require_search=search_required, model_key=self.readiness_model)
         if not state["ready"]:
             raise ValueError("Live calls are disabled: " + "; ".join(state["missing"]))
+        self.cache_enabled = config.get('CAREER_PROMPT_CACHE') != '0'
         self.total_cap = float(config["CAREER_TOTAL_CAP_USD"])
         self.run_cap = float(config["CAREER_RUN_CAP_USD"])
         self.model = model or config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
@@ -53,6 +61,62 @@ class AnthropicProvider:
 
     def respond(self, messages, tools, system, context):
         return self.generate(messages, tools, system, output_limit=4000 if any(t.get("name") == "submit_jobs" for t in tools) else None)
+
+    def prepare_cache(self, args, meta):
+        """Admit a 5-minute prefix only after observed reuse and an actual prefix token count."""
+        messages, system = args['messages'], args['system']
+        if (not self.cache_enabled or len(messages) != 1 or
+                not isinstance(messages[0].get('content'), str) or not isinstance(system, str)):
+            return False
+        try:
+            context = json.loads(messages[0]['content'])
+        except ValueError:
+            return False
+        if not isinstance(context, dict):
+            return False
+        stable = ('profile_facts', 'facts', 'cited_facts', 'voice_samples', 'posting')
+        blocks = [dict(type='text', text=json.dumps({k: context[k]}, ensure_ascii=False, separators=(',', ':')))
+                  for k in stable if k in context]
+        suffix = {k: v for k, v in context.items() if k not in stable}
+        encode = lambda v: json.dumps(v, sort_keys=True, ensure_ascii=False).encode()
+        prefix = hashlib.sha256(encode([self.scope, self.model, args['tools'], system]))
+        size = len(encode([args['tools'], system]))
+        # Scope the reuse history to this store instance. Retain only digests and times.
+        history = getattr(self.store, '_cache_prefixes', {})
+        now = time.monotonic()
+        history = {k: t for k, t in history.items() if now - t < 300}
+        self.store._cache_prefixes = history
+        repeated = None
+        for n in range(len(blocks) + 1):
+            if n:
+                data = encode(blocks[n - 1])
+                prefix.update(data)
+                size += len(data)
+            key = prefix.hexdigest()
+            if key in history and size >= 4096:
+                repeated = n
+            history[key] = now
+        meta['stable_prefix_bytes'] = size
+        if repeated is None:
+            return False
+        head = blocks[:repeated]
+        count_args = {**args, 'messages': [{'role': 'user', 'content': head or '.'}]}
+        try:
+            count = self.client.messages.count_tokens(**count_args).input_tokens
+        except Exception:
+            return False
+        eligible = type(count) is int and count >= 4096 + (0 if head else 8)
+        self.store.event(self.scope, self.run_id, 'cache_prefix', {**meta, 'prefix_tokens': count, 'eligible': eligible})
+        if not eligible:
+            return False
+        if head:
+            blocks[repeated - 1]['cache_control'] = {'type': 'ephemeral'}
+        else:
+            args['system'] = [dict(type='text', text=system, cache_control={'type': 'ephemeral'})]
+        if suffix:
+            blocks.append(dict(type='text', text=json.dumps(suffix, ensure_ascii=False, separators=(',', ':'))))
+        args['messages'] = [{'role': 'user', 'content': blocks or messages[0]['content']}]
+        return True
 
     def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
         current = readiness(require_search=self.search_required, model_key=self.readiness_model)
@@ -79,7 +143,24 @@ class AnthropicProvider:
             args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}
         call_id = ident()
         meta = {"call_id": call_id, "parent_tool_call_id": getattr(self, 'parent_tool_call_id', None),
-                "stage": stage or ("web_search" if search_uses else "reasoning"), "model": self.model}
+                "stage": stage or ("web_search" if search_uses else "reasoning"), "model": self.model,
+                "tool": tools[0].get("name") if len(tools) == 1 else None}
+        if job_id := getattr(self, 'application_job_id', None):
+            meta['application_job_id'] = job_id
+            meta['application_stage'] = self.application_stage
+        cache_write = self.prepare_cache(args, meta)
+        # Also reserve existing explicit SDK breakpoints from callers.
+        blocks = list(tools)
+        if isinstance(args['system'], list):
+            blocks.extend(args['system'])
+        for message in args['messages']:
+            if isinstance(message.get('content'), list):
+                blocks.extend(message['content'])
+        for block in blocks:
+            if isinstance(block, dict) and (control := block.get('cache_control')):
+                if control.get('ttl', '5m') != '5m':
+                    raise ValueError('Only five-minute prompt cache writes have configured pricing.')
+                cache_write = True
         self.store.event(self.scope, self.run_id, "model_request", {**meta, **args})
         # Token counting estimates the complete request, including tool schemas.
         counting_started = time.monotonic()
@@ -103,7 +184,7 @@ class AnthropicProvider:
         # accidentally reserve the cheaper tier then bill at the higher tier.
         input_bound = math.ceil(count * 1.20 + 1024 + (40000 if search_uses else 0))
         input_rate, output_rate = token_rates(self.model, self.input_rate, self.output_rate, input_bound)
-        reserved = (input_bound * input_rate + max_output * output_rate) / 1_000_000 + search_uses * .01
+        reserved = (input_bound * (1.25 if cache_write else 1) * input_rate + max_output * output_rate) / 1_000_000 + search_uses * .01
         try:
             charge = self.store.reserve(self.scope, self.run_id, reserved, self.total_cap, self.run_cap)
         except ValueError as exc:
@@ -125,27 +206,30 @@ class AnthropicProvider:
         self.store.event(self.scope, self.run_id, "model_response", {**meta, "response_id": getattr(response, 'id', None),
             "provider_request_id": getattr(response, '_request_id', None), "stop_reason": getattr(response, 'stop_reason', None), "blocks": blocks})
         usage = response.usage
-        # Prompt caching is not requested by this harness. Do not silently underbill
-        # if a future provider configuration starts returning unpriced cache usage.
-        if (getattr(usage, 'cache_creation_input_tokens', 0) or 0) + (getattr(usage, 'cache_read_input_tokens', 0) or 0):
-            self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'phase': 'accounting',
-                'cost_status': 'unknown; reservation retained', 'reason': 'Unexpected cache tokens; pricing needs configuration',
-                'usage': usage.model_dump() if hasattr(usage, 'model_dump') else vars(usage)})
-            self.store.pause_experiment_budget('Unexpected cache usage; pricing review required')
-            raise BudgetStop('Unexpected cache usage; stopped for pricing review')
+        creation = getattr(usage, 'cache_creation_input_tokens', None)
+        read = getattr(usage, 'cache_read_input_tokens', None)
+        creation = 0 if creation is None else creation
+        read = 0 if read is None else read
         server_usage = getattr(usage, "server_tool_use", None)
         used = (server_usage.get("web_search_requests", 0) if isinstance(server_usage, dict) else getattr(server_usage, "web_search_requests", 0)) or 0
-        if any(isinstance(n, bool) or not isinstance(n, int) or n < 0 for n in (usage.input_tokens, usage.output_tokens, used)):
+        if any(isinstance(n, bool) or not isinstance(n, int) or n < 0 for n in (usage.input_tokens, usage.output_tokens, creation, read, used)):
+            self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'phase': 'accounting',
+                             'reason': 'Invalid usage', 'cost_status': 'unknown; reservation retained'})
             self.store.pause_experiment_budget('Invalid usage accounting; reservation retained')
             raise BudgetStop('Invalid provider usage; reservation retained')
-        input_rate, output_rate = token_rates(self.model, self.input_rate, self.output_rate, usage.input_tokens)
-        cost = (usage.input_tokens * input_rate + usage.output_tokens * output_rate) / 1_000_000 + used * .01
+        input_rate, output_rate = token_rates(self.model, self.input_rate, self.output_rate, usage.input_tokens + creation + read)
+        billed_input = usage.input_tokens + 1.25 * creation + .1 * read
+        cost = (billed_input * input_rate + usage.output_tokens * output_rate) / 1_000_000 + used * .01
         self.store.settle(self.scope, charge, cost)
         self.store.event(self.scope, self.run_id, "usage", {**meta, "input_tokens": usage.input_tokens,
                          "output_tokens": usage.output_tokens, "estimated_usd": cost, "reserved_usd": reserved, "latency_ms": round((time.monotonic() - started) * 1000), "search_requests": used,
-                         "input_usd": usage.input_tokens * input_rate / 1_000_000, "output_usd": usage.output_tokens * output_rate / 1_000_000,
+                         "cache_creation_input_tokens": creation, "cache_read_input_tokens": read,
+                         "cache_savings_usd": (.9 * read - .25 * creation) * input_rate / 1_000_000,
+                         "cache_creation_usd": creation * 1.25 * input_rate / 1_000_000,
+                         "cache_read_usd": read * .1 * input_rate / 1_000_000,
+                         "input_usd": billed_input * input_rate / 1_000_000, "output_usd": usage.output_tokens * output_rate / 1_000_000,
                          "search_usd": used * .01, "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate,
                          "pricing_basis": "Provider-reported usage × configured token rates; estimate, not invoice"})
         if cost > reserved:
             raise BudgetStop("Token estimate exceeded reservation; run stopped for budget review")
-        return ModelReply(blocks, usage.input_tokens, usage.output_tokens, cost, getattr(response, "stop_reason", "end_turn"), call_id)
+        return ModelReply(blocks, usage.input_tokens, usage.output_tokens, cost, getattr(response, "stop_reason", "end_turn"), call_id, creation, read)

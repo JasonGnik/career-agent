@@ -15,7 +15,7 @@ def read(path):
 
 def aggregate(events, charges, selected, cap):
     def empty():
-        return dict(input_tokens=0, output_tokens=0, usd=0., held_usd=0.)
+        return dict(input_tokens=0, cache_creation_input_tokens=0, cache_read_input_tokens=0, output_tokens=0, usd=0., held_usd=0.)
     stages = {k: empty() for k in ('ingest', 'finder', 'forms', 'select', 'tailor', 'cover', 'llm_resume', 'llm_cover', 'quality', 'gap', 'costs')}
     apps = {job['identity']: empty() for job in selected}
     posting_stages = {}
@@ -60,6 +60,8 @@ def aggregate(events, charges, selected, cap):
             by_charge[charge] = unit
         if kind in ('usage', 'search_usage'):
             add(unit, dict(input_tokens=data.get('input_tokens', 0), output_tokens=data.get('output_tokens', 0),
+                           cache_creation_input_tokens=data.get('cache_creation_input_tokens', 0),
+                           cache_read_input_tokens=data.get('cache_read_input_tokens', 0),
                            usd=data['estimated_usd']))
             charged_ids.add(charge)
     for charge in charges:
@@ -117,6 +119,8 @@ def report(out, store, state):
         return read(file) if file.exists() else default
     selected = artifact('select', []) if state['stages']['select'] != 'pending' else []
     costs = aggregate(events, charges, selected, state['cap_usd'])
+    verified = len(artifact('finder', {}).get('verified', {}))
+    costs['finder_usd_per_verified_job'] = costs['stages']['finder']['usd'] / verified if verified else None
     save(out / 'costs.json', costs)
     parts = ['# Career Agent live evaluation', state['outcome'], f"Started {state['started_at']}.",
              table(['Targets', 'Values'], [(k.title(), ', '.join(state['targets'][k])) for k in ('roles', 'locations')]),
@@ -137,6 +141,8 @@ def report(out, store, state):
     finder = artifact('finder', {})
     parts.append('## Goal 1 · Find a plethora of matching jobs')
     discovery = source_metrics(finder, costs) if finder else {}
+    if verified:
+        parts.append(f"Finder cost per verified job: ${costs['finder_usd_per_verified_job']:.6f} ({verified} unique jobs).")
     if finder:
         parts.extend(discovery_sections(discovery))
         if 'judgments_v1' in finder:
@@ -183,7 +189,7 @@ def report(out, store, state):
                          'Refresh them with `--continue --stages forms`.')
     parts.extend(form_sections(forms) if forms else ['Form coverage has not been measured.'])
     parts.append('## Goal 3 · Resume comparison')
-    pairs = artifact('compare', [])
+    pairs = [row for row in artifact('compare', []) if row.get('rubric') == 'binary-criteria-v1']
     writing = writing_metrics(pairs, costs)
     parts.extend(writing_sections(pairs, writing, costs))
     if selected:

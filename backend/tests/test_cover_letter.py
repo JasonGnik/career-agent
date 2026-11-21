@@ -38,14 +38,12 @@ def test_checked_sentences_receive_map_stretch_voice_and_only_cited_evidence(can
             assert ctx['requirement_map'] == resume['requirement_map'] and ctx['tailored_resume']
             assert ctx['voice_samples'] == {'target': samples[:2], 'secondary': samples[2:]}
             assert 'undersold' in step.prompt and 'missing years' in step.prompt
-        if step.name == 'check_atomic_claims':
-            inspected.append(ctx['line'])
+        if step.name == 'check_atomic_claims_batch':
+            inspected.extend(u['line'] for u in ctx['units'])
             assert 'voice_samples' not in ctx
-            if ctx['line'].startswith('Your posting'):
-                [posting] = ctx['cited_facts']
-                assert posting['id'] == 'posting' and JOB['description'] in posting['quote']
-            if ctx['line'].startswith("I'd"):
-                assert ctx['cited_facts'] == []
+            [posting] = [f for f in ctx['cited_facts'] if f['id'] == 'posting']
+            assert JOB['description'] in posting['quote']
+            assert all('posting' in u['eligible_ids'] for u in ctx['units'])
         return cover_call(step, ctx)
     letter = build_cover_letter(store, 'candidate', dict(JOB, fit_tier='stretch', stretch_evidence=[skill, 'bad'],
                                 stretch_gaps=['Device calibration']),
@@ -76,7 +74,7 @@ def test_one_targeted_revision_drops_and_reflows(candidate, repair):
                                      analysis='No evidence. CONCLUSION: supported', verdict='supported')])
         return cover_call(step, ctx)
     letter = build_cover_letter(store, 'candidate', JOB, resume, call=call)
-    assert len(letter['attempts']) == 5 and 'submarines' not in letter['text']
+    assert len(letter['attempts']) == 10 and 'submarines' not in letter['text']
     assert len(letter['paragraphs']) == (4 if repair else 3)
     assert [s['paragraph_index'] for s in letter['sentences']] == list(range(len(letter['paragraphs'])))
     assert any('evidence paragraph' in f for f in letter['flags']) != repair
@@ -125,7 +123,7 @@ def test_respect_personal_writing_before_writer(candidate, state):
 def test_budget_stops_entire_letter(candidate):
     store, resume = candidate
     def call(step, ctx):
-        if step.name == 'check_atomic_claims':
+        if step.name.startswith('check_atomic_claims'):
             raise BudgetStop('Cap reached')
         return cover_call(step, ctx)
     with pytest.raises(BudgetStop):
@@ -196,14 +194,15 @@ def test_default_length_after_independent_sentence_checks(candidate, extras, cap
                                                 "I'd like to hear more about this opportunity.", 'none')] * (4 + extras))
             skill = next(f for f in ctx['profile_facts'] if f['key'] == 'skills.sql')
             raw['paragraphs'][2]['sentences'][0] = sentence('My skills include SQL.', skill['id'])
-        if step.name == 'check_atomic_claims':
-            inspected.append(ctx['line'])
+        if step.name == 'check_atomic_claims_batch':
+            inspected.extend(u['line'] for u in ctx['units'])
         return raw
     letter = build_cover_letter(store, 'candidate', JOB, resume, call=call)
     assert 250 <= len(letter['text'].split()) <= 380 and len(letter['paragraphs']) == 4
     assert not letter['flags']
     assert all("priorities. I'd" not in text for text in inspected)
-    assert len(inspected) == len(letter['attempts'])
+    assert set(inspected) == {row['text'] for row in letter['attempts']}
+    assert len(inspected) < len(letter['attempts'])
     assert any(a.get('omitted_reason') for a in letter['attempts']) == capped
 
 

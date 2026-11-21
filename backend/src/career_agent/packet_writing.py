@@ -16,7 +16,7 @@ def packet_run(store, scope, job, inputs, rid, summary):
         db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (rid, scope, 'running', json.dumps(payload), now()))
 
     try:
-        yield metered_calls(store, scope, rid)
+        yield metered_calls(store, scope, rid, job_id=job.get('identity') or job.get('id'))
     except Exception as exc:
         store.finish(scope, rid, 'failed', {'summary': summary, 'error_type': type(exc).__name__})
         raise

@@ -85,7 +85,7 @@ def test_projection_counts_outstanding_reservations_and_pending_stages(tmp_path,
     store = Store(tmp_path)
     store.reserve(SCOPE, 'uncertain', .99, 1, 1)
     state = dict(cap_usd=1., targets={'roles':['engineer'], 'locations':['US'], 'boards':{}})
-    config = dict(CAREER_OPPORTUNITY_MODEL=comparison.SONNET, CAREER_INPUT_USD_PER_MTOK='.1',
+    config = dict(CAREER_OPPORTUNITY_MODEL=comparison.HAIKU, CAREER_INPUT_USD_PER_MTOK='.1',
                   CAREER_OUTPUT_USD_PER_MTOK='.5')
     with pytest.raises(BudgetStop, match='Projected spend'):
         preflight(store, state, ['finder', 'forms'], config, {'facts': []}, 1, None)
@@ -102,13 +102,13 @@ def test_blind_review_keeps_the_key_out_of_the_payload_and_maps_scores(monkeypat
                 arms.reverse()
     monkeypatch.setattr(comparison, 'SystemRandom', Order)
     def judge(store, rid, schema, tool, rubric, context, limit, *, model):
-        assert model == comparison.SONNET
+        assert model == comparison.HAIKU
         assert set(context) == {'posting', 'facts', 'documents'}
         assert set(context['documents']) == {'A', 'B'}
         scores = {}
         for arm, pair in context['documents'].items():
             assert 'private@example.test' not in pair
-            score = 4 if 'Improved' in pair else 3
+            score = int('Improved' in pair)
             scores[arm] = {**dict.fromkeys(comparison.METRICS, score), 'rationale': 'Readable.'}
         return schema.model_validate(scores)
     monkeypatch.setattr(comparison, 'judge', judge)
@@ -118,4 +118,4 @@ def test_blind_review_keeps_the_key_out_of_the_payload_and_maps_scores(monkeypat
     mapping, scores = comparison.blind_review(None, 'run', dict(title='Job', company='Example', description='SQL'), {},
         {'agent': version('Improved wording'), 'base': version('Original wording')})
     assert mapping['A'] == ('base' if reverse else 'agent')
-    assert scores['agent']['readability'] == 4 and scores['base']['readability'] == 3
+    assert scores['agent']['readability'] == 1 and scores['base']['readability'] == 0

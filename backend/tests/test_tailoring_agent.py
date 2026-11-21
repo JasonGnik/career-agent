@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from career_agent.claim_checker import ANALYZE, HAIKU, RECHECK, SONNET, check_line, metered_calls
+from career_agent.claim_checker import ANALYZE, HAIKU, RECHECK, check_line, metered_calls
 from career_agent.profile_facts import import_document
 from career_agent.review_packets import BuildPacketRequest, build_packet, read_packet
 from career_agent.store import Store
@@ -54,7 +54,7 @@ def test_nested_quotes_in_writer_tool_and_one_bad_requirement(tmp_path, monkeypa
                 raw = dict(requirements=[dict(req, quote='Audit readiness'), dict(req, quote='Invented domain')])
             elif name == WRITE.name:
                 [line] = [line for line in ctx['base_lines'] if line['editable']]
-                edits = [dict(old_index=line['old_index'], after=prose, fact_ids=line['fact_ids'])]
+                edits = [dict(old_index=line['old_index'], source_fact_id=line['source_fact_id'], after=prose, fact_ids=line['fact_ids'])]
                 assert tool['input_schema']['properties']['edits']['type'] == 'array'
                 if 'retry_instruction' in ctx:
                     assert ctx['previous_response_error'] == 'edits (list_type)'
@@ -122,7 +122,7 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair):
                 assert allowed.isdisjoint({facts['Used Python.'], facts['No Docker experience.'], facts[SECOND]})
                 text = 'Owned reporting with SQL.'
                 ordering = [dict(role=anchor['role'], indices=[lines[SECOND]['old_index'], anchor['old_index']])]
-            return dict(edits=[dict(old_index=anchor['old_index'], after=text, fact_ids=[facts[SUPPLEMENT]])],
+            return dict(edits=[dict(old_index=anchor['old_index'], source_fact_id=anchor['source_fact_id'], after=text, fact_ids=[facts[SUPPLEMENT]])],
                         ordering=ordering)
         if step == ANALYZE:
             assert ctx['resume_edit_policy']['authorized_additions'][0]['quote'] == 'SQL required.'
@@ -148,7 +148,8 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair):
     assert row['new_index'] == row['old_index'] + 1 and resume['lines'][row['old_index']]['text'] == SECOND
     assert all(r['before'] == r['after'] for r in resume['diff'] if r != row)
     assert calls == [MAP, WRITE, ANALYZE, RECHECK, WRITE] + ([ANALYZE] if repair else [])
-    assert MAP.model == ANALYZE.model == HAIKU and RECHECK.model == SONNET
+    assert MAP.model == HAIKU and ANALYZE.model_key == 'CAREER_CHECK_MODEL'
+    assert RECHECK.model_key == 'CAREER_RECHECK_MODEL'
 
 
 @pytest.mark.parametrize(('text', 'ids', 'allowed'), [
@@ -327,8 +328,8 @@ def test_malformed_map_unknown_and_invalid_role_moves_cannot_authorize_edits(tmp
         assert not set(donor['fact_ids']).intersection(dest['allowed_fact_ids'])
         headers = [l for l in lines.values() if l['section'] == 'Experience' and not l['editable']]
         return dict(ordering=[dict(role=dest['role'], indices=[j]), dict(role=donor['role'], indices=[i])],
-                    edits=[dict(old_index=i, after='Built reports with Python.', fact_ids=donor['fact_ids']),
-                           *[dict(old_index=l['old_index'], after='Replacement', fact_ids=l['fact_ids']) for l in headers]])
+                    edits=[dict(old_index=i, source_fact_id=dest['source_fact_id'], after='Built reports with Python.', fact_ids=donor['fact_ids']),
+                           *[dict(old_index=l['old_index'], source_fact_id=l['fact_ids'][0], after='Replacement', fact_ids=l['fact_ids']) for l in headers]])
     resume = tailor_resume(store, 'a', {'description': 'Python'}, resume_id=doc['id'], call=fake)
     assert calls == [MAP, WRITE, WRITE]
     assert resume['requirement_map']['counts']['unknown'] == 1
@@ -382,9 +383,9 @@ def test_checker_eval_cli_uses_provider_ledger_and_reports_measured_cost(tmp_pat
     with patch.dict(os.environ):
         assert script['main'](['--out', str(out), '--fixtures', str(fixture), '--cap-usd', '1']) == 0
     report = json.loads((out / 'results.json').read_text())['summary']
-    assert models == [HAIKU, HAIKU, SONNET]
+    assert models == [HAIKU, HAIKU, HAIKU]
     assert report['cost_usd']['held'] == 0
-    assert report['cost_usd']['actual'] == pytest.approx((2*(40*.1 + 20*.5) + 40*3 + 20*15) / 1e6)
+    assert report['cost_usd']['actual'] == pytest.approx((3*(40*.1 + 20*.5)) / 1e6)
     assert report['targets_met'] and report['fabricated_by_trap']['temporal']['rate'] == 1
 
 
@@ -464,7 +465,7 @@ def test_stretch_prioritizes_only_retained_undersold_evidence(tmp_path, tier, ap
             bullets = [l for l in ctx['base_lines'] if l['editable']]
             anchor = next(l for l in bullets if l['text'] == SOURCE)
             assert facts['Hosted meetings.'] not in anchor['allowed_fact_ids']
-            return dict(edits=[dict(old_index=anchor['old_index'], after=REWRITE, fact_ids=[facts[SUPPLEMENT]])],
+            return dict(edits=[dict(old_index=anchor['old_index'], source_fact_id=anchor['source_fact_id'], after=REWRITE, fact_ids=[facts[SUPPLEMENT]])],
                         ordering=[dict(role=anchor['role'], indices=[l['old_index'] for l in bullets])])
         assert step == ANALYZE
         assert ctx['resume_edit_policy']['authorized_additions'] == [dict(quote=job['description'], fact_ids=[facts[SUPPLEMENT]])]

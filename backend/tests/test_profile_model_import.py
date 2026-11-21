@@ -140,7 +140,7 @@ def test_current_ingest_replaces_a_withdrawn_summary_with_an_editable_bullet(tmp
         if step.name == 'propose_resume_edits':
             [line] = [line for line in ctx['base_lines'] if line['editable']]
             assert line['fact_ids'] == [active['id']]
-            return dict(edits=[dict(old_index=line['old_index'], after='Recorded calibration.',
+            return dict(edits=[dict(old_index=line['old_index'], source_fact_id=line['source_fact_id'], after='Recorded calibration.',
                                     fact_ids=line['fact_ids'])], ordering=[])
         assert step.name == 'check_atomic_claims'
         return dict(claims=[dict(text=ctx['line'], types=['plain'], fact_ids=[active['id']],

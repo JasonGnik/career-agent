@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cover_fake import cover_call, cover_response, sentence
+from cover_fake import batch_response, cover_basis, cover_call, cover_response, sentence
 from career_agent.config import settings
 from career_agent.review_packets import BuildPacketRequest, build_packet
 from career_agent.application_approvals import approve_application, approval_for, claim_approved_attempt, current_draft
@@ -48,7 +48,7 @@ def fake(monkeypatch):
             charge = self.store.reserve(self.scope, self.run_id, .01, 1, 1)
             self.store.settle(self.scope, charge, .001)
             if name == 'revise_packet_units':
-                assert self.model == 'claude-sonnet-4-6'
+                assert self.model == 'claude-haiku-5-5'
                 raw = script.propose(ctx)
             elif name == 'check_feedback_request':
                 assert self.model == 'claude-haiku-5-5'
@@ -60,19 +60,21 @@ def fake(monkeypatch):
                 raw = dict(decisions=[dict(index=c['index'], fact_ids=c['fact_ids'],
                            verdict='supported', analysis='Same measure. CONCLUSION: supported') for c in ctx['claims']])
             else:
-                assert name == 'check_atomic_claims' and self.model == 'claude-haiku-5-5'
-                assert 'owner_feedback' not in ctx
-                supported = script.review is None or script.review(ctx)
-                verdict = 'supported' if supported else 'unsupported'
-                reason = 'The observation records this work.' if supported else 'The evidence does not establish ownership.'
-                ids = [f['id'] for f in ctx['cited_facts']]
-                claim = dict(text=ctx['line'], types=['plain'], verdict=verdict, fact_ids=ids,
-                             analysis=f'{reason} CONCLUSION: {verdict}')
-                if ctx.get('cover_letter'):
-                    claim['basis'] = 'employer' if ids == ['posting'] else 'candidate' if ids else 'motivation'
-                    if script.basis:
-                        claim['basis'] = script.basis
-                raw = dict(claims=[claim])
+                assert name in ('check_atomic_claims', 'check_atomic_claims_batch') and self.model == 'claude-haiku-5-5'
+                def atomic(ctx):
+                    assert 'owner_feedback' not in ctx
+                    supported = script.review is None or script.review(ctx)
+                    verdict = 'supported' if supported else 'unsupported'
+                    reason = 'The observation records this work.' if supported else 'The evidence does not establish ownership.'
+                    ids = [f['id'] for f in ctx['cited_facts']]
+                    claim = dict(text=ctx['line'], types=['plain'], verdict=verdict, fact_ids=ids,
+                                 analysis=f'{reason} CONCLUSION: {verdict}')
+                    if ctx.get('cover_letter'):
+                        claim['basis'], claim['fact_ids'] = cover_basis(ctx['line'], ids)
+                        if script.basis:
+                            claim['basis'] = script.basis
+                    return dict(claims=[claim])
+                raw = batch_response(ctx, atomic) if name.endswith('_batch') else atomic(ctx)
             return SimpleNamespace(stop_reason='tool_use', blocks=[dict(type='tool_use', id='test', name=name, input=raw)])
 
     monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', Provider)
@@ -98,18 +100,18 @@ def test_feedback_updates_exports_history_and_invalidates_prepared_approval(mate
     app_id, draft, _ = prepare_employer(w, monkeypatch)
     approve_application(w.store, SCOPE, JOB, app_id, draft['draft_version'], 'tester')
 
-    fake.propose = propose('Tested devices with Python.')
+    fake.propose = propose('Tested 12 synthetic devices with Python.')
     result = send(w, index, expected_version=version).json()
     packet, event = result['packet'], result['feedback']
     change, = event['changes']
-    assert change['after'] == packet['resume']['lines'][index]['text'] == 'Tested devices with Python.'
+    assert change['after'] == packet['resume']['lines'][index]['text'] == 'Tested 12 synthetic devices with Python.'
     assert change['before'] == original['resume']['lines'][index]['text']
     diff = next(d for d in packet['resume']['diff'] if d['new_index'] == index)
     assert diff['after'] == change['after'] and diff['verdict'] == 'supported'
     assert packet['resume']['summary']['reworded'] == 1
     assert change['claims'][0]['grounded'] and set(change['fact_ids']) <= packet['evidence'].keys()
     assert event['timestamp'] and event['instruction'] == 'Shorter' and event['verdict'] == 'accepted'
-    assert event['cost_usd'] == change['cost_usd'] == .003
+    assert event['cost_usd'] == change['cost_usd'] == .004
     assert {c[0] for c in fake.calls} == {event['id']}
     assert w.client.get(API + '/history').json()['events'] == [event]
     assert read_packet(w.store, SCOPE, JOB, version) == original
@@ -118,7 +120,7 @@ def test_feedback_updates_exports_history_and_invalidates_prepared_approval(mate
     assert current_draft(w.store, SCOPE, JOB, app_id) is None and selected_version(w.store, SCOPE, JOB) is None
     assert not approval_for(w.store, SCOPE, draft)
     assert not claim_approved_attempt(w.store, SCOPE, JOB, app_id, draft['draft_version'])
-    assert send(w, index, expected_version=version).status_code == 409 and len(fake.calls) == 3
+    assert send(w, index, expected_version=version).status_code == 409 and len(fake.calls) == 4
 
     restored = w.client.post(API + '/revert', json=dict(version=version)).json()['packet']
     assert restored['file_hashes'] == original['file_hashes']
@@ -138,7 +140,7 @@ def test_refuses_fabrication_and_only_offers_checked_alternative(material, fake,
         assert ctx['owner_feedback'] == instruction and 'requirement_map' in ctx
         unit, = ctx['units']
         fact = unit['fact_ids']
-        alternative = dict(text='Tested devices using Python.', fact_ids=fact)
+        alternative = dict(text='Tested 12 synthetic devices using Python.', fact_ids=fact)
         draft = (alternative if writer_refuses else dict(text='Used Python for 5 years.', fact_ids=fact, alternative=alternative))
         return dict(refusal='No fact establishes five years of Python.' if writer_refuses else '',
                     edits=[dict(index=index, **draft)])
@@ -150,7 +152,7 @@ def test_refuses_fabrication_and_only_offers_checked_alternative(material, fake,
     change, = event['changes']
     assert event['verdict'] == 'unsupported' and change['reason']
     assert change['before'] == change['after'] and change['alternative']['verdict'] == 'supported'
-    assert change['alternative']['claims'] and change['alternative']['text'] == 'Tested devices using Python.'
+    assert change['alternative']['claims'] and change['alternative']['text'] == 'Tested 12 synthetic devices using Python.'
     assert w.client.get(API + '/history').json()['events'] == [event]
     fake.review = lambda ctx: False
     assert 'alternative' not in send(w, index, instruction).json()['feedback']['changes'][0]
@@ -158,7 +160,7 @@ def test_refuses_fabrication_and_only_offers_checked_alternative(material, fake,
 
 def test_truthful_substitute_does_not_fulfill_an_unsupported_request(material, fake):
     w, original, index = material
-    fake.propose = propose('Tested devices using Python.')
+    fake.propose = propose('Tested 12 synthetic devices using Python.')
     fake.request_reason = 'The facts establish Python testing, but give no duration.'
     result = send(w, index, 'Say I have five years of Python experience.').json()
     change, = result['feedback']['changes']
@@ -182,11 +184,11 @@ def test_letter_wide_edit_and_line_revert_preserve_other_work(material, fake):
     edited = send(w, q, 'More technical', document='cover', scope='document').json()
     assert edited['feedback']['verdict'] == 'accepted'
     assert [c['index'] for c in edited['feedback']['changes']] == [q, end]
-    assert sum(c['cost_usd'] for c in edited['feedback']['changes']) == pytest.approx(.004)
+    assert sum(c['cost_usd'] for c in edited['feedback']['changes']) == pytest.approx(.003)
     cover = edited['packet']['cover_letter']
     assert cover['text'] == '\n\n'.join(cover['paragraphs']) and cover['sentences'][0] == sentences[0]
     assert cover['sentences'][q]['text'] in cover['text']
-    fake.propose = propose('Tested devices with Python.')
+    fake.propose = propose('Tested 12 synthetic devices with Python.')
     current = send(w, index).json()['packet']
     target = dict(document='cover', index=q)
     result = w.client.post(API + '/revert', json=dict(target=target, version=original['draft_version'],
@@ -207,7 +209,7 @@ def test_document_with_one_failed_check_is_atomic(material, fake):
     fake.propose = lambda ctx: dict(refusal='', edits=[
         dict(index=0, text='I am interested in the opening.', fact_ids=[]),
         dict(index=q, text='I owned the testing program.', fact_ids=ctx['units'][q]['fact_ids'])])
-    fake.review = lambda ctx: not ctx['cited_facts']
+    fake.review = lambda ctx: all(f['id'] == 'posting' for f in ctx['cited_facts'])
     result = send(w, q, document='cover', scope='document').json()
     assert result['packet'] == original
     first, second = result['feedback']['changes']
@@ -232,10 +234,10 @@ def test_out_of_scope_target_stale_facts_and_interrupted_request(material, fake)
 
     def race(ctx):
         w.store.put(SCOPE, 'job_answers', JOB, {'answers': {'notice': 'Updated'}})
-        return propose('Tested devices.')(ctx)
+        return propose('Tested 12 synthetic devices.')(ctx)
     fake.propose = race
     assert send(w, index).status_code == 409
-    assert send(w, index).status_code == 409 and len(fake.calls) == 5
+    assert send(w, index).status_code == 409 and len(fake.calls) == 6
     assert w.client.get(ROUTE).json() == original
 
 
@@ -243,13 +245,13 @@ def test_simultaneous_edits_compare_the_head_before_publishing(material, fake):
     w, original, index = material
 
     def race(ctx):
-        fake.propose = propose('Tested devices.')
+        fake.propose = propose('Tested 12 synthetic devices.')
         assert send(w, index, expected_version=original['draft_version']).json()['feedback']['verdict'] == 'accepted'
-        return propose('Used Python for device tests.')(ctx)
+        return propose('Used Python for tests on 12 synthetic devices.')(ctx)
 
     fake.propose = race
     assert send(w, index).status_code == 409
-    assert w.client.get(ROUTE).json()['resume']['lines'][index]['text'] == 'Tested devices.'
+    assert w.client.get(ROUTE).json()['resume']['lines'][index]['text'] == 'Tested 12 synthetic devices.'
     assert len(w.client.get(API + '/history').json()['events']) == 1
 
 
@@ -281,8 +283,9 @@ def test_operator_eval_exercises_the_normal_feedback_path_with_a_fake_provider(t
         unit = next(u for u in ctx['units'] if u['index'] == ctx['target'])
         if 'five years' in ctx['owner_feedback']:
             return dict(refusal='No Python tenure is recorded.', edits=[])
-        text = 'Tested devices with Python.' if ctx['document'] == 'resume' else 'I used Python for device tests.'
-        return dict(refusal='', edits=[dict(index=unit['index'], text=text, fact_ids=unit['fact_ids'])])
+        text = 'Tested 12 synthetic devices with Python.' if ctx['document'] == 'resume' else 'I used Python for device tests.'
+        fid = next(f['id'] for f in ctx['profile_facts'] if 'Used Python to test' in str(f['value']))
+        return dict(refusal='', edits=[dict(index=unit['index'], text=text, fact_ids=[fid])])
 
     fake.propose = writer
     evaluate = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/eval_feedback.py'))['evaluate']
@@ -290,6 +293,7 @@ def test_operator_eval_exercises_the_normal_feedback_path_with_a_fake_provider(t
     report = json.loads((tmp_path / 'results.json').read_text())
     assert [e['verdict'] for e in report['events']] == ['accepted', 'unsupported', 'accepted', 'reverted']
     assert report['summary']['cost_usd']['actual'] > 0 and report['summary']['matched'] == 4
+    assert all(c[1] not in ('write_cover_letter', 'read_letter_instructions') for c in fake.calls)
 
 
 def test_cover_sentence_can_change_kind_only_with_matching_evidence(material, fake):
@@ -305,7 +309,7 @@ def test_cover_sentence_can_change_kind_only_with_matching_evidence(material, fa
     assert edited[0]['kind'] == 'qualification' and edited[0]['claims'][0]['grounded']
     assert edited[q]['kind'] == 'motivation' and edited[q]['fact_ids'] == ['none']
     assert edited[q]['claims'][0]['basis'] == 'motivation' and edited[q]['claims'][0]['fact_ids'] == []
-    assert sum(name == 'check_atomic_claims' for _, name, _, _ in fake.calls) == 2
+    assert sum(name == 'check_atomic_claims_batch' for _, name, _, _ in fake.calls) == 1
 
 
 def test_sentence_edit_checks_employer_against_posting_and_restores_exports(material, fake):

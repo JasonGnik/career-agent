@@ -1,5 +1,6 @@
 """Source-neutral posting evidence; deterministic checks do not need an LLM."""
 import re
+from html import unescape
 from .store import now
 from .filters import check_filters, contains_term
 from .search_policy import rejection_reason
@@ -8,6 +9,26 @@ from .search_policy import rejection_reason
 def main_content(text):
     # LinkedIn's suggested jobs belong to different postings.
     return re.split(r'(?im)^\s*#{1,6}\s+(?:Similar jobs|People also viewed|Explore top content)\b', text)[0].strip()
+
+
+def requirement_excerpt(text, limit=6500):
+    """Use the duties and qualifications ahead of site chrome in bounded model inputs."""
+    text = re.sub(r'(?is)<(script|style)\b[^>]*>.*?</\1>', '', text)
+    text = re.sub(r'(?i)</?(?:p|br|li|div|h[1-6])\b[^>]*>', '\n', text)
+    text = unescape(re.sub(r'<[a-zA-Z/][^>]*>', '', text))
+    rows = [r.strip() for r in main_content(text).splitlines() if r.strip()]
+    rows = [r for r in rows if not re.fullmatch(r'(?i)(?:apply now|sign in|cookie settings|privacy policy|share this job)', r)]
+    headings = re.compile(r"(?i)^(?:minimum |preferred |basic |required )?(?:qualifications|requirements|responsibilities|what you.ll (?:do|bring)|what we.re looking for)\b")
+    cleaned = '\n'.join(rows)
+    if len(cleaned) <= limit:
+        return cleaned
+    start = next((i for i, r in enumerate(rows) if headings.match(r)), 0)
+    excerpt = []
+    for r in rows[start:]:
+        if excerpt and re.fullmatch(r'(?i)(?:benefits|perks|equal opportunity|about (?:our company|us))[: ]*', r):
+            break
+        excerpt.append(r)
+    return '\n'.join(excerpt)[:limit]
 
 
 def inspect_posting(lead, text):
