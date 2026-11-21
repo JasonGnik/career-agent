@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from cover_fake import cover_response
 from career_agent import ats_forms, config, sources, tavily_search
 from career_agent.ats_schema import ApplicationForm, FormField
-from career_agent.live_eval import boards, comparison, finder, materials, runner
+from career_agent.live_eval import boards, finder, materials, runner
 from career_agent.live_eval.materials import render_diff
 from career_agent.tailoring_agent import ResumeProposal
 from career_agent.live_eval.report import aggregate, read
@@ -149,17 +149,16 @@ def remote(monkeypatch):
                     assert context['voice_samples']['target'][0]['excerpt']
                     assert kwargs['model'] == 'claude-haiku-5-5'
                 data = cover_response(name, context)
-            elif name == 'score_cover_letter':
-                assert kwargs['model'] == 'claude-haiku-5-5'
-                assert set(context) == {'letter', 'posting', 'facts', 'voice_samples'}
-                data = dict(relevance=1, specificity=0, voice_match=1, truthfulness=1,
-                            recruiter_preference=1, rationale='Specific letter.')
-            elif name == 'score_documents':
-                assert kwargs['model'] == 'claude-haiku-5-5'
-                assert set(context['documents']) == {'A', 'B'} and 'mapping' not in context
-                assert 'strict' not in json.dumps(context['documents']).lower()
-                data = {k: dict(relevance=1, readability=1, truthfulness=1, recruiter_preference=0,
-                                rationale='Grounded qualifications.') for k in ('A', 'B')}
+            elif name == 'extract_posting_rubric':
+                assert set(context) == {'description'}
+                assert kwargs['temperature'] == 0 and tools[0]['strict']
+                data = dict(must=[dict(name='SQL', quote='SQL')], nice=[], term=[])
+            elif name == 'grade_document_rubric':
+                assert kwargs['model'] == 'claude-haiku-5-5' and kwargs['temperature'] == 0
+                assert tools[0]['strict'] and 'variant' not in context
+                assert ('original_resume' in context) != ('voice_samples' in context)
+                data = {'items': [dict(id=i['id'], points=0, verdict='Missing', evidence='none', fact_ids=[])
+                                  for i in context['items']]}
             elif name == 'extract_requirements':
                 assert 'facts' not in context and 'qualification_facts' not in context
                 data = {'quotes': ['Python experience required.', 'SQL required.', 'Use R for analysis.',
@@ -223,7 +222,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert 0 < discovery_cost < before
     assert sum(costs['arms_usd'].values()) == pytest.approx(discovery_cost)
     assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
-    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 11*60
+    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 13*60
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')
     sources = goals['discovery']['sources']
@@ -231,13 +230,10 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert sum(r['usd'] for r in sources.values()) == pytest.approx(discovery_cost)
     assert sources['Tavily ATS']['relevance_rate'] == 1 and 'Tavily LinkedIn identify' not in sources
     assert len(goals['discovery']['overlaps']) == 1
-    assert goals['writing']['recommendation'] == 'Tie'
-    assert goals['writing']['cover'] == {'mean': 4, 'scored': 1}
-    assert 'Cover letter mean' in (out / 'report.md').read_text()
-    assert goals['writing']['arms']['base']['blocked'] == 0
-    assert goals['writing']['arms']['agent']['reverted'] == 1
-    assert 'submarines' not in (posting / 'base-resume.txt').read_text()
-    assert remote.count('score_documents') == 1
+    assert {r['document'] for r in goals['writing']} == {'cover', 'original-resume', 'resume'}
+    assert 'rubric-report.md' in (out / 'report.md').read_text()
+    assert remote.count('grade_document_rubric') == 3
+    assert remote.count('extract_posting_rubric') == 1
     report = (out / 'report.md').read_text()
     assert all(text in report for text in ('Goal 1', 'Goal 2', 'Goal 3', "What I'd change", 'HTTP 404',
                                            'Boards auto-added this run', 'Which sources scale', 'Human relevance review'))
@@ -374,14 +370,11 @@ def test_judge_clips_nested_explanations_only(judge_reply):
     evaluate, events = judge_reply
     long = 'a' * 902
     short = long[:799] + '…'
-    ratings = dict.fromkeys(comparison.METRICS, 1)
-    pair = dict(A={**ratings, 'rationale': long[:800]}, B={**ratings, 'rationale': long})
-    assert evaluate(comparison.PairedReview, pair) == {**pair, 'B': {**ratings, 'rationale': short}}
     row = dict(requirement_quote=long[:900], category='C', reason=long,
                fact_id=long, fact_quote=long, resume_quote=long)
     assert evaluate(materials.Coverage, {'requirements': [row]}) == {'requirements': [{**row, 'reason': short}]}
     assert [payload['field'] for kind, payload in events if kind == 'judge_reason_truncated'] == [
-        'B.rationale', 'requirements[0].reason']
+        'requirements[0].reason']
 
     for schema, raw in [
         (finder.Relevance, {'score': '2', 'reason': 'Valid explanation.'}),
@@ -610,9 +603,9 @@ def test_explicit_writing_reruns_and_pending_forms(workspace, remote, monkeypatc
     assert runner.run(inputs, out, None, 1, 1, False) == 0
     remote.clear()
     assert runner.run(inputs, out, ['tailor'], 1, 1, True) == 0
-    assert remote.count('score_documents') == 1 and remote.count('propose_resume_edits') == 2
+    assert remote.count('grade_document_rubric') == 3 and remote.count('propose_resume_edits') == 2
     assert runner.run(inputs, out, ['compare'], 1, 1, True) == 0
-    assert remote.count('score_documents') == 2 and remote.count('propose_resume_edits') == 2
+    assert remote.count('grade_document_rubric') == 6 and remote.count('propose_resume_edits') == 2
 
     remote.clear()
     called = []

@@ -200,7 +200,14 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
         ctx = json.loads(messages[0]['content'])
         name = tools[0]['name']
         calls.append((model, name))
-        if name == 'map_requirements':
+        if name == 'extract_posting_rubric':
+            assert ctx == {'description': 'Test devices.'}
+            data = dict(must=[dict(name='Test devices', quote='Test devices')], nice=[], term=[])
+        elif name == 'grade_document_rubric':
+            assert model == HAIKU and kw['temperature'] == 0
+            data = dict(items=[dict(id=i['id'], evidence='none', verdict='No evidence', points=0, fact_ids=[])
+                               for i in ctx['items']])
+        elif name == 'map_requirements':
             assert any(f['value'] == 'Wrote manuals.' for f in ctx['profile_facts'])
             data = dict(requirements=[])
         elif name == 'propose_resume_edits':
@@ -248,6 +255,28 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
         if name == 'haiku-all':
             assert 0 < row['estimated_usd'] <= .10
         total += row['estimated_usd']
+    assert Store(out / 'data').usage(SCOPE)['actual'] == pytest.approx(total)
+
+    # Grade the producer's real layout on a separate ledger, including the shared original.
+    from career_agent.rubrics.cli import main as rubric_main
+    grades = tmp_path / 'grades'
+    with patch.dict(os.environ):
+        live_fake(monkeypatch)
+        assert rubric_main(['grade', '--run', str(out), '--inputs', str(inputs), '--out', str(grades)]) == 0
+    assert calls.count((HAIKU, 'extract_posting_rubric')) == 1
+    assert calls.count((HAIKU, 'grade_document_rubric')) == 7
+    matrix = json.loads((grades / 'rubric-matrix.json').read_text())
+    measured = json.loads((out / 'summary.json').read_text())
+    assert matrix['status'] == 'complete' and matrix['configs'].keys() == measured.keys()
+    for name, summary in matrix['configs'].items():
+        docs = json.loads((grades / name / folder.name / 'rubric.json').read_text())['documents']
+        earned = docs['resume']['earned'] + docs['cover']['earned']
+        assert summary['postings'][0]['folder'] == 'posting-007'
+        assert summary['mean_earned'] == earned
+        assert summary['writing_usd_per_application'] == measured[name]['mean_usd']
+        assert summary['points_per_writing_usd'] == pytest.approx(earned / measured[name]['mean_usd'])
+        assert not (out / name / folder.name / 'rubric.json').exists()
+    assert 'Points/writing USD' in (grades / 'rubric-report.md').read_text()
     assert Store(out / 'data').usage(SCOPE)['actual'] == pytest.approx(total)
 
 

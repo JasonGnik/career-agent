@@ -7,9 +7,9 @@ import pytest
 
 from career_agent import ats_forms
 from career_agent.ats_schema import ApplicationForm, FormField, parse_posting
-from career_agent.live_eval import comparison, forms
+from career_agent.live_eval import forms
 from career_agent.live_eval.finder import SCOPE
-from career_agent.live_eval.metrics import weak_points, writing_metrics
+from career_agent.live_eval.metrics import weak_points
 from career_agent.live_eval.projection import preflight
 from career_agent.providers import BudgetStop
 from career_agent.store import Store
@@ -68,54 +68,22 @@ def test_coverage_counts_all_relevant_jobs_once_even_with_unavailable_schemas(mo
     assert result['jobs']['0']['required_groups'] == 2 and result['missing_labels'] == {'Consent': 1, 'Choose either': 1}
 
 
-def test_paired_metrics_and_measured_weak_points():
-    scores = {arm: dict.fromkeys(comparison.METRICS, score) for arm, score in [('strict', 3), ('llm', 4)]}
-    stats = {arm: dict(changed=2, blocked=1, reverted=1) for arm in scores}
+def test_measured_weak_points():
     costs = {'stages': {'cover': {'usd': .1}, 'llm_cover': {'usd': .2}, 'quality': {'usd': .05}}}
-    result = writing_metrics([dict(scores=scores, stats=stats)], costs)
-    assert result['recommendation'] == 'llm' and result['arms']['strict']['usd'] == .1
-    assert result['arms']['llm']['usd'] == .2
     notes = weak_points({'sources': {'Test': dict(judged=10, relevant=1, relevance_rate=.1)}},
-                        {'relevant': 3, 'supported': 2}, result, costs, 2)
+                        {'relevant': 3, 'supported': 2}, costs, 2)
     assert any('Test' in n for n in notes) and any('33.3%' in n for n in notes)
-    assert any('strict' in n for n in notes) and any('llm_cover' in n for n in notes)
+    assert any('llm_cover' in n for n in notes)
 
 
 def test_projection_counts_outstanding_reservations_and_pending_stages(tmp_path, capsys):
     store = Store(tmp_path)
     store.reserve(SCOPE, 'uncertain', .99, 1, 1)
     state = dict(cap_usd=1., targets={'roles':['engineer'], 'locations':['US'], 'boards':{}})
-    config = dict(CAREER_OPPORTUNITY_MODEL=comparison.HAIKU, CAREER_INPUT_USD_PER_MTOK='.1',
+    config = dict(CAREER_OPPORTUNITY_MODEL='claude-haiku-5-5', CAREER_INPUT_USD_PER_MTOK='.1',
                   CAREER_OUTPUT_USD_PER_MTOK='.5')
     with pytest.raises(BudgetStop, match='Projected spend'):
         preflight(store, state, ['finder', 'forms'], config, {'facts': []}, 1, None)
     assert state['forecasts'][0]['remaining_usd'] == pytest.approx(.01)
     assert set(state['forecasts'][0]['stages']) == {'finder'} and 'Projected spend' in capsys.readouterr().out
     assert store.usage(SCOPE) == {'actual': 0., 'held': .99}
-
-
-@pytest.mark.parametrize('reverse', [True, False])
-def test_blind_review_keeps_the_key_out_of_the_payload_and_maps_scores(monkeypatch, reverse):
-    class Order:
-        def shuffle(self, arms):
-            if reverse:
-                arms.reverse()
-    monkeypatch.setattr(comparison, 'SystemRandom', Order)
-    def judge(store, rid, schema, tool, rubric, context, limit, *, model):
-        assert model == comparison.HAIKU
-        assert set(context) == {'posting', 'facts', 'documents'}
-        assert set(context['documents']) == {'A', 'B'}
-        scores = {}
-        for arm, pair in context['documents'].items():
-            assert 'private@example.test' not in pair
-            score = int('Improved' in pair)
-            scores[arm] = {**dict.fromkeys(comparison.METRICS, score), 'rationale': 'Readable.'}
-        return schema.model_validate(scores)
-    monkeypatch.setattr(comparison, 'judge', judge)
-    contact = dict(section='Contact', text='private@example.test', grounded=True)
-    def version(text):
-        return [contact, dict(section='Experience', text=text, grounded=True)]
-    mapping, scores = comparison.blind_review(None, 'run', dict(title='Job', company='Example', description='SQL'), {},
-        {'agent': version('Improved wording'), 'base': version('Original wording')})
-    assert mapping['A'] == ('base' if reverse else 'agent')
-    assert scores['agent']['readability'] == 1 and scores['base']['readability'] == 0

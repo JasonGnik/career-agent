@@ -45,7 +45,6 @@ def forecast(stages, config, targets, profile, n, posting_chars=10000, *, board_
     facts = qualifications(profile.get('facts', []))
     fact_tokens = ceil(len(json.dumps(facts)) / 3)
     posting_tokens = ceil(posting_chars / 3)
-    voice = ceil(len(json.dumps(profile.get('voice_samples', []))) / 3)
     def model_cost(model, input_tokens, output_tokens):
         ir, out = token_rates(model, float(config['CAREER_INPUT_USD_PER_MTOK']),
                               float(config['CAREER_OUTPUT_USD_PER_MTOK']), input_tokens)
@@ -68,8 +67,8 @@ def forecast(stages, config, targets, profile, n, posting_chars=10000, *, board_
     if 'tailor' in stages:
         estimate['tailor'] = n * sum(s['usd'] for s in application_forecast(config, profile, posting_chars).values())
     if 'compare' in stages:
-        estimate['compare'] = n * (model_cost(HAIKU, 1700 + posting_tokens + fact_tokens*2, 700)
-                                   + model_cost(HAIKU, 1000 + posting_tokens + fact_tokens + voice, 400))
+        # Original, tailored resume and letter, plus one description-only extraction on a cold cache.
+        estimate['compare'] = n * (model_cost(HAIKU, 3500, 900) + 3 * model_cost(HAIKU, 8000, 1800))
     if 'gap' in stages:
         estimate['gap'] = n * (model_cost(HAIKU, 700 + posting_tokens, 900) +
                                model_cost(HAIKU, 2000 + fact_tokens*2, 1500))

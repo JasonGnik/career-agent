@@ -1,0 +1,78 @@
+"""Join additive application grades to the writing costs recorded by cost_matrix.py."""
+import math
+from statistics import mean
+
+from ..live_eval.materials import save, table
+from ..live_eval.rubric_stage import read, score_text
+from .catalog import RubricInputError, items_for
+
+
+def matrix_configs(root):
+    """The writer publishes a summary row only after completing a whole config."""
+    summary = read(root / 'summary.json')
+    directories = {p.name: p for p in root.iterdir() if p.is_dir() and not p.is_symlink()
+                   and any(p.glob('posting-[0-9]*/posting.json'))}
+    if not summary or not isinstance(summary, dict) or summary.keys() - directories.keys():
+        raise RubricInputError('Matrix summary and configuration directories do not match.')
+    for name, row in summary.items():
+        count = len(list(directories[name].glob('posting-[0-9]*/posting.json')))
+        cost = row.get('mean_usd')
+        if (type(row.get('applications')) is not int or row['applications'] != count
+                or type(cost) not in (float, int) or not math.isfinite(cost) or cost < 0):
+            raise RubricInputError('Check matrix summary application counts and mean_usd before grading.')
+    return summary, sorted(directories.keys() - summary.keys())
+
+
+def packet_points(posting):
+    documents = {}
+    for name in ('resume', 'cover'):
+        doc = posting['documents'].get(name)
+        if doc and 'earned' in doc:
+            documents[name] = {k: doc[k] for k in ('earned', 'possible', 'pct')}
+        else:
+            items = items_for(name, posting['criteria'])
+            documents[name] = dict(earned=0, possible=sum(max(i['scale']) * i['weight'] for i in items),
+                                   pct=0., status='omitted' if doc else 'missing')
+    earned = sum(d['earned'] for d in documents.values())
+    possible = sum(d['possible'] for d in documents.values())
+    return dict(identity=posting['identity'], folder=posting['folder'], documents=documents,
+                earned=earned, possible=possible, pct=100 * earned / possible)
+
+
+def config_result(postings, writing_cost):
+    packets = [packet_points(p) for p in postings]
+    earned = mean(p['earned'] for p in packets)
+    return dict(postings=packets, applications=len(packets), mean_earned=earned,
+                mean_possible=mean(p['possible'] for p in packets), mean_pct=mean(p['pct'] for p in packets),
+                writing_usd_per_application=writing_cost,
+                points_per_writing_usd=earned / writing_cost if writing_cost else None)
+
+
+def write_matrix_report(out, configs, pending, unfinished, usage):
+    summary = dict(status='partial' if pending or unfinished else 'complete', configs=configs, pending=pending,
+                   unfinished_writing_configs=unfinished, grading_ledger=usage)
+    save(out / 'rubric-matrix.json', summary)
+    parts = ['# Cost matrix rubric grades',
+             'Each application combines the tailored resume and cover letter. '
+             'An omitted or missing document earns zero application points with its full denominator.',
+             table(['Configuration', 'Applications', 'Mean earned', 'Mean possible', 'Mean posting %',
+                    'Writing USD/app', 'Points/writing USD'], [
+                 [name, r['applications'], f"{r['mean_earned']:.2f}", f"{r['mean_possible']:.2f}",
+                  f"{r['mean_pct']:.2f}%", f"{r['writing_usd_per_application']:.6f}",
+                  f"{r['points_per_writing_usd']:.2f}" if r['points_per_writing_usd'] is not None else '—']
+                 for name, r in configs.items()]),
+             f"Grading ledger spend ${usage['actual']:.6f}, held ${usage['held']:.6f}. "
+             'Writing USD/app comes from the source matrix summary. Each posting counts once in the means.']
+    if pending:
+        parts.append('Grading pending for ' + ', '.join(pending) + '.')
+    if unfinished:
+        parts.append('Writing cost summary pending for ' + ', '.join(unfinished) + '.')
+    for name, result in configs.items():
+        rows = []
+        for packet in result['postings']:
+            scores = [score_text(d) + (f" ({d['status']})" if 'status' in d else '')
+                      for d in packet['documents'].values()]
+            rows.append([packet['folder'], packet['identity'], *scores, score_text(packet)])
+        parts.extend([f'## {name}', table(['Directory', 'Posting', 'Resume', 'Cover letter', 'Combined'], rows),
+                      f'[Document grades and evidence]({name}/rubric-report.md)'])
+    (out / 'rubric-report.md').write_text('\n\n'.join(parts) + '\n', encoding='utf-8')

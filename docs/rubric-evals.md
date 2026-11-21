@@ -1,0 +1,109 @@
+# Grading resumes and letters
+
+A document earns points for identifiable evidence. The score is the sum of each item’s raw level times its weight. For example, a resume with two must-haves, one preferred criterion and three key terms can earn 28 + 8 + 1 + 3 = 40 points. A result of **30/40 (75.0%)** means the document earned 30 of those points. Compare variants within the same posting. A high total grants no approval to submit. Claim checking and human approval remain separate steps.
+
+## What earns points
+
+| Resume item | Maximum | What to inspect and why it counts |
+| --- | ---: | --- |
+| Employer language | 4 | Supportable must-haves are stated in the employer’s terms. Literal searches and criterion-by-criterion reviews can surface these qualifications. |
+| First bullet per role | 4 | Inspect the first accomplishment within each role. Leading with the strongest supported example makes it visible on a skim. |
+| Quantified impact | 2 | Original numbers, units, populations and bounds stay attached to the correct outcome. |
+| Verbs and scope | 2 | A rewrite preserves responsibility and duration. Changing “led months of preparation” to “prepared for” loses both. |
+| Repeated bullet text | 1 | Code looks for the same bullet after normalizing case, markers, punctuation and whitespace. Repetition consumes space. |
+| Repeated story | 1 | After exact duplicates are counted by code, the grader checks differently worded accounts for the same action and result. |
+| Grounding | 3 | All candidate qualifications must follow from active profile facts for the correct role. Turning “during the campaign” into “caused by the campaign” loses the item. |
+| Concision | 2 | One point each for a longest bullet of at most 35 words and at most two pages in the project’s standard rendering. A document needs an observable bullet to earn either point. |
+| Parser-safe text | 2 | Code checks for a recognized qualification heading and signs of tables, columns, markup and decorative or control characters. |
+| Official history | 3 | Code compares the ordered title, employer, start and end fields in dated role headers against the original. An unverified history receives zero. |
+| Skills wording | 4 | The skills section names supported posting terms and avoids unsupported additions. |
+
+| Cover item | Maximum | What to inspect and why it counts |
+| --- | ---: | --- |
+| Why this employer and role | 4 | A verifiable detail from the posting explains the candidate’s interest. |
+| Mapped stories | 4 | One or two supported stories connect an action or result to a leading requirement. |
+| Voice | 4 | Compare register and sentence construction with the preferred samples, or with all samples when there is no preference. With no sample the result is zero and flagged. |
+| Length | 1 | The full text has 250–400 whitespace-delimited words, inclusive. An employer’s explicit writing limit still governs the packet. |
+| Filler | 2 | Substantive sentences contribute a reason, evidence or a next step. Interchangeable praise loses this item. |
+| Close | 1 | The ending invites a discussion or gives another concrete next step. |
+| Grounding | 3 | Every factual claim about the candidate has profile support. Employer details come from the posting. |
+
+The versioned files give every level, examples and research references. The weights, the length targets and the standard rendering are hypotheses for calibration. The parser test observes text structure. It cannot observe how an employer parsed an attachment. Official titles and dates outside the supported header grammar may need manual inspection. PDF and DOCX originals use extracted text. For a plain-text original, supply `--inputs` to preserve its original layout whitespace. [Rubric definitions](../evals/rubrics/README.md)
+
+## Posting-specific criteria
+
+Haiku receives the description alone and returns mandatory qualifications including explicit eligibility gates, preferred qualifications and literal key terms. Each has a short verbatim posting quote. The strict response is checked before caching. Invalid quotes stop extraction. The v2 `requirements.json` has quotes without priorities or a key-term list, so it cannot reproduce this denominator. The separate gap stage continues to use it.
+
+Each must-have earns raw 0 for missing or unsupported, 1 for implied and 2 for clearly evidenced, with weight 2. These levels mirror Lever’s missing, partial and full credit. Each preferred criterion and each key term earns 0 or 1. A key term must occur in the document quote as a supported candidate qualification. An unknown eligibility answer earns zero evidence points. It cannot establish a disqualification. A letter can earn its story points while leaving some posting criteria to the resume.
+
+The posting cache uses the SHA-256 of the exact description and an extraction version. A file lock protects concurrent extractions. Set `CAREER_RUBRIC_CACHE` once to share the private cache across writer configurations, output directories and the live pipeline. The CLI also accepts `--cache`. With neither setting, the cache lives under the output directory. A cold comparison of two raw runs shares one cache. Comparing completed grades makes zero calls.
+
+## Operator commands
+
+From the project root, set `WORK` to the operator directory that contains `live-inputs` and `live-test`. Supply the Anthropic key through the environment. The following example authorizes at most $0.25 per fresh evaluation ledger. The CLI also requires both positive, finite environment caps, clamps to their minimum and the benchmark ceiling, and uses only environment configuration.
+
+```sh
+cd backend
+export WORK=/workspace/career-agent
+export CAREER_ALLOW_LIVE=1 CAREER_RUN_CAP_USD=0.25 CAREER_TOTAL_CAP_USD=0.25
+export CAREER_RUBRIC_CACHE="$WORK/rubric-results/posting-cache"
+
+uv run python scripts/rubric_eval.py calibrate \
+  --out "$WORK/rubric-results/calibration" --cap-usd 0.25
+
+uv run python scripts/rubric_eval.py grade \
+  --run "$WORK/live-test/2026-11-20-v2" --inputs "$WORK/live-inputs" \
+  --out "$WORK/rubric-results/v2" --cap-usd 0.25
+
+uv run python scripts/rubric_eval.py compare \
+  --before "$WORK/rubric-results/v2" --after "$WORK/rubric-results/v3" \
+  --out "$WORK/rubric-results/comparison"
+```
+
+Run the same grade command with the new run path and a sibling `v3` output for the last command. To compare against an ungraded run directly, pass its run directory as `--after` and include `--inputs`, a fresh `--out`, and `--cap-usd`. The CLI also accepts two raw runs. It places newly graded copies under `before/` and `after/`. Use a private directory outside Git for each run, cache and report.
+
+**Forecast at the Haiku floor.** The planning estimate assumes 8,000 input and 1,800 output tokens per document ($0.00170), and 3,500 input and 900 output tokens per uncached description ($0.00080). The 16-document calibration forecasts **$0.0272**. Five cold postings with four nonempty variants plus the original each forecast **$0.0465**. Two such raw runs with identical descriptions forecast **$0.0890** on a cold shared cache. Actual token counts, rates, long-context pricing and existing cache entries change the bill. The script prints its forecast and remaining allowance before generation. The provider separately counts tokens, reserves an upper bound, settles actual usage and traces each request.
+
+The standalone CLI applies the run cap to the combined document and extraction charges for one invocation. The standalone ledger is `--out/data/application.db`. Its charges and events include run IDs for individual documents. An explicit repeated invocation grades the documents again on the original ledger and retains the lower saved cap. A new output directory has a separate allowance. Partial results retain completed item tables. Review held charges before retrying.
+
+## Grade a cost matrix
+
+Pass the output root from `cost_matrix.py` to `grade`. Supply the same private inputs used to generate it. The matrix retains the profile facts and document identity, while the original resume comes from the inputs. With `OUT` set to the parent of the matrix directory, run this from `backend`.
+
+```sh
+CAREER_ALLOW_LIVE=1 CAREER_RUN_CAP_USD=.25 CAREER_TOTAL_CAP_USD=.25 \
+  uv run python scripts/rubric_eval.py grade --run "$OUT/matrix" --inputs "$INPUTS" \
+  --out "$OUT/matrix-grades" --cap-usd .25
+```
+
+Open `matrix-grades/rubric-report.md` for the config comparison. `rubric-matrix.json` contains the same numbers for analysis. Each config has its own subdirectory with the per-document grades, evidence and flags. The original baseline is graded once per distinct posting and shared across configs. For three configs and five postings with both documents present, the cold-cache forecast at the Haiku floor is **$0.0635** for 35 document grades and five posting extractions. This estimate uses ordinary input prices. Actual cache creation, cache hits, context length and response lengths affect settled spend.
+
+The application score adds the tailored resume and cover letter points. Original baselines appear separately. An omitted or missing output contributes zero earned points and keeps its possible points in the combined score. Its status appears beside the score so the operator can inspect deliberate omissions. Each config shows mean earned points, mean possible points and the arithmetic mean of individual posting percentages. **Points per writing dollar** divides mean earned application points by `summary.json`’s measured `mean_usd` for that config. A zero-dollar cost gives an undefined ratio. Grading spend is reported separately. Compare configs on the same postings. A config whose writing run stopped before producing its summary is listed as unfinished.
+
+## Reading reports and comparisons
+
+Open `rubric-report.md` for document totals and grading USD, then find the item that changed. Each row gives the raw level, weight, earned/possible, verdict, exact document quote, fact IDs, validation flags and, for posting-specific items, the employer quote. The posting extraction cost appears once per posting on a cold cache. Whole-ledger spend includes earlier attempts. `posting-NNN/rubric.json` contains the expanded criteria and machine-readable results.
+
+For example, a positive must-have verdict with a quote absent from the document is reduced to **0/4** and flagged `invalid_document_quote`. A missing or duplicate item also earns zero. An entirely empty letter is marked omitted and incurs no document call. A missing file is absent from the variant list. The untouched original comes from the supplied input or the stored imported document. A reconstructed grounded base, when present as `base-resume.txt`, counts as its own variant.
+
+The live benchmark keeps its `compare` stage name. It grades the frozen selection with the same scorer and saves the item report alongside `report.md`. An older checkpoint can be regraded without rerunning the writers using `live_test.py --continue --stages compare` with the original input, output and cap arguments. Historical quality ratings have no conversion to points. The separate human run review now records one point for addressing the requested target and one for supporting every material claim, under `run-review.v1`.
+
+The standalone comparison pairs posting identity and variant name, shows signed weighted-point differences and item-level changes, and identifies omissions and unpaired documents. A changed description, scoring definition or original/evidence context prevents a numeric delta. Writing costs belong to the source run’s `costs.json`. Grading costs belong to the evaluation ledger. To assess a more expensive writer, compare its point change on the same postings with the change in writing spend.
+
+## Calibration and uncertainty
+
+The checked-in set has eight synthetic resumes and eight synthetic letters against two postings. It includes an untouched resume, a repeated bullet, a launch edit applied to the wrong employer’s field-guide bullet, lost leadership, inflated causality, a changed title, a 65-word letter, generic praise, a voice mismatch and good controls. Fixed posting criteria keep extraction variability out of the agreement measurement. The model never sees the expected levels, rationales or case names.
+
+For a private set, copy the structure of `evals/rubrics/calibration/set.json` outside Git. Each posting defines its description and quoted `must`, `nice` and `term` arrays. A profile contains the original text, relevant active qualification observations with `id`, `key`, `value`, `quote`, and `voice_samples`. Each case references a posting and profile, supplies a `resume` or `cover` document, and gives `expected[item_id] = [raw level, one-line rationale]` for every item. Dynamic IDs follow frozen array order beginning with `must.1`, `nice.1`, and `term.1`. Label the private originals and v2 drafts before looking at predictions.
+
+```sh
+uv run python scripts/rubric_eval.py calibrate \
+  --fixtures "$WORK/private-labels/set.json" \
+  --out "$WORK/rubric-results/private-calibration" --cap-usd 0.25
+```
+
+The console prints the metrics. `calibration.json` retains labels, judgments, quotes, flags and spend. Exact agreement is the share of item levels matching the label. Within-one agreement allows an absolute difference of one raw level, so every binary decision qualifies. Binary Cohen’s kappa pools binary items and corrects observed agreement for chance. A degenerate marginal distribution gives `null`. Document MAE averages the absolute difference between predicted and labeled **weighted point totals**. The extra `model_exact_pct` excludes code items to expose model disagreement. The built-in set has 192 labeled decisions, including 40 deterministic decisions.
+
+Offline checks exercise the scorer and metrics. Live model agreement, private-set transfer, the precision of requirement extraction, support for unseen layouts and paraphrases, actual cost, and any effect on screening outcomes remain unmeasured. No Sonnet uplift has been established by this evaluation. For a first private audit, inspect the grounding verdict for a causal edit and trace its fact ID back to the source.
+
+**Provider slot for Muse Ember.** A future provider would need the same strict extraction and document-decision contracts, price-aware reservations and trace accounting. Its adapter, pricing and credentials are pending. Anthropic Haiku is the only configured rubric grader.

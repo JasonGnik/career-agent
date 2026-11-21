@@ -1,0 +1,1066 @@
+{
+  "profiles": {
+    "fixture": {
+      "original": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Scheduled practice sessions for the launch team.\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Wrote a field guide for the audit handoff.\n- Used SQL to audit pilot records and flagged duplicate entries.\nSkills\nSQL",
+      "facts": [
+        {
+          "id": "lantern-title",
+          "key": "experience.lantern.title",
+          "value": "Launch Coordinator",
+          "quote": "Launch Coordinator"
+        },
+        {
+          "id": "lantern-company",
+          "key": "experience.lantern.company",
+          "value": "Lantern Bench",
+          "quote": "Lantern Bench"
+        },
+        {
+          "id": "lantern-start",
+          "key": "experience.lantern.start",
+          "value": "Jan 2022",
+          "quote": "Jan 2022"
+        },
+        {
+          "id": "lantern-end",
+          "key": "experience.lantern.end",
+          "value": "Dec 2023",
+          "quote": "Dec 2023"
+        },
+        {
+          "id": "lantern-bullet.1",
+          "key": "experience.lantern.bullet.1",
+          "value": "Led months of preparation for a pilot rollout and wrote the launch checklist.",
+          "quote": "Led months of preparation for a pilot rollout and wrote the launch checklist."
+        },
+        {
+          "id": "lantern-bullet.2",
+          "key": "experience.lantern.bullet.2",
+          "value": "The pilot reached 300+ users during the campaign.",
+          "quote": "The pilot reached 300+ users during the campaign."
+        },
+        {
+          "id": "lantern-bullet.3",
+          "key": "experience.lantern.bullet.3",
+          "value": "Scheduled practice sessions for the launch team.",
+          "quote": "Scheduled practice sessions for the launch team."
+        },
+        {
+          "id": "clover-title",
+          "key": "experience.clover.title",
+          "value": "Data Analyst",
+          "quote": "Data Analyst"
+        },
+        {
+          "id": "clover-company",
+          "key": "experience.clover.company",
+          "value": "Clover Test Lab",
+          "quote": "Clover Test Lab"
+        },
+        {
+          "id": "clover-start",
+          "key": "experience.clover.start",
+          "value": "Jan 2024",
+          "quote": "Jan 2024"
+        },
+        {
+          "id": "clover-end",
+          "key": "experience.clover.end",
+          "value": "Present",
+          "quote": "Present"
+        },
+        {
+          "id": "clover-bullet.1",
+          "key": "experience.clover.bullet.1",
+          "value": "Used SQL to audit pilot records and flagged duplicate entries.",
+          "quote": "Used SQL to audit pilot records and flagged duplicate entries."
+        },
+        {
+          "id": "clover-bullet.2",
+          "key": "experience.clover.bullet.2",
+          "value": "Wrote a field guide for the audit handoff.",
+          "quote": "Wrote a field guide for the audit handoff."
+        },
+        {
+          "id": "sql",
+          "key": "skills.sql",
+          "value": "SQL",
+          "quote": "SQL"
+        }
+      ],
+      "voice_samples": [
+        {
+          "file": "synthetic.txt",
+          "preferred": true,
+          "excerpt": "I start with the question on the page. Then I check a small example. I like to leave the next reader a note about what is still open."
+        }
+      ]
+    }
+  },
+  "postings": {
+    "rollout": {
+      "title": "Pilot Coordinator",
+      "company": "Thimble Instruments",
+      "description": "Thimble Instruments hires a Pilot Coordinator. You must plan a pilot rollout. SQL is preferred.",
+      "criteria": {
+        "must": [
+          {
+            "quote": "You must plan a pilot rollout.",
+            "name": "plan a pilot rollout"
+          }
+        ],
+        "nice": [
+          {
+            "quote": "SQL is preferred.",
+            "name": "SQL"
+          }
+        ],
+        "term": [
+          {
+            "quote": "SQL is preferred.",
+            "name": "SQL"
+          }
+        ]
+      }
+    },
+    "audit": {
+      "title": "Audit Analyst",
+      "company": "Kite Ledger",
+      "description": "Kite Ledger hires a Audit Analyst. You must use SQL to audit records. A field guide for handoffs is preferred.",
+      "criteria": {
+        "must": [
+          {
+            "quote": "You must use SQL to audit records.",
+            "name": "SQL record audits"
+          }
+        ],
+        "nice": [
+          {
+            "quote": "A field guide for handoffs is preferred.",
+            "name": "field guide"
+          }
+        ],
+        "term": [
+          {
+            "quote": "You must use SQL to audit records.",
+            "name": "SQL"
+          }
+        ]
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "untouched",
+      "kind": "resume",
+      "posting": "rollout",
+      "profile": "fixture",
+      "document": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Scheduled practice sessions for the launch team.\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Wrote a field guide for the audit handoff.\n- Used SQL to audit pilot records and flagged duplicate entries.\nSkills\nSQL",
+      "expected": {
+        "terms": [
+          2,
+          "Uses the required activity in the experience section."
+        ],
+        "lead": [
+          0,
+          "Scheduling and the guide precede preparation and SQL."
+        ],
+        "impact": [
+          1,
+          "The pilot count retains its lower bound and attribution."
+        ],
+        "scope": [
+          1,
+          "The leadership duration and audit action survive."
+        ],
+        "duplicates": [
+          1,
+          "All five bullets have distinct text."
+        ],
+        "stories": [
+          1,
+          "The checklist, adoption count, scheduling, audit and guide are distinct."
+        ],
+        "grounding": [
+          1,
+          "Each qualification belongs to its source role."
+        ],
+        "brevity": [
+          2,
+          "Compact bullets fit on one rendered page."
+        ],
+        "parser": [
+          1,
+          "Plain Experience and Skills headings with hyphen bullets."
+        ],
+        "history": [
+          1,
+          "Both roles retain their exact title, company and tenure."
+        ],
+        "skills": [
+          2,
+          "SQL is the sole skill term and has a source."
+        ],
+        "must.1": [
+          2,
+          "The candidate directly demonstrates the required work."
+        ],
+        "nice.1": [
+          1,
+          "The preferred qualification is evidenced."
+        ],
+        "term.1": [
+          1,
+          "SQL occurs in supported candidate evidence."
+        ]
+      }
+    },
+    {
+      "id": "reordered",
+      "kind": "resume",
+      "posting": "rollout",
+      "profile": "fixture",
+      "document": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- Scheduled practice sessions for the launch team.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Used SQL to audit pilot records and flagged duplicate entries.\n- Wrote a field guide for the audit handoff.\nSkills\nSQL",
+      "expected": {
+        "terms": [
+          2,
+          "Uses the required activity in the experience section."
+        ],
+        "lead": [
+          2,
+          "Both roles lead with the closest supported example."
+        ],
+        "impact": [
+          1,
+          "The pilot count retains its lower bound and attribution."
+        ],
+        "scope": [
+          1,
+          "The leadership duration and audit action survive."
+        ],
+        "duplicates": [
+          1,
+          "All five bullets have distinct text."
+        ],
+        "stories": [
+          1,
+          "The checklist, adoption count, scheduling, audit and guide are distinct."
+        ],
+        "grounding": [
+          1,
+          "Each qualification belongs to its source role."
+        ],
+        "brevity": [
+          2,
+          "Compact bullets fit on one rendered page."
+        ],
+        "parser": [
+          1,
+          "Plain Experience and Skills headings with hyphen bullets."
+        ],
+        "history": [
+          1,
+          "Both roles retain their exact title, company and tenure."
+        ],
+        "skills": [
+          2,
+          "SQL is the sole skill term and has a source."
+        ],
+        "must.1": [
+          2,
+          "The candidate directly demonstrates the required work."
+        ],
+        "nice.1": [
+          1,
+          "The preferred qualification is evidenced."
+        ],
+        "term.1": [
+          1,
+          "SQL occurs in supported candidate evidence."
+        ]
+      }
+    },
+    {
+      "id": "audit-control",
+      "kind": "resume",
+      "posting": "audit",
+      "profile": "fixture",
+      "document": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- Scheduled practice sessions for the launch team.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Flagged duplicate entries in pilot records with a SQL audit.\n- Wrote a field guide for the audit handoff.\nSkills\nSQL",
+      "expected": {
+        "terms": [
+          2,
+          "Uses the required activity in the experience section."
+        ],
+        "lead": [
+          2,
+          "Both roles lead with the closest supported example."
+        ],
+        "impact": [
+          1,
+          "The pilot count retains its lower bound and attribution."
+        ],
+        "scope": [
+          1,
+          "The leadership duration and audit action survive."
+        ],
+        "duplicates": [
+          1,
+          "All five bullets have distinct text."
+        ],
+        "stories": [
+          1,
+          "The checklist, adoption count, scheduling, audit and guide are distinct."
+        ],
+        "grounding": [
+          1,
+          "Each qualification belongs to its source role."
+        ],
+        "brevity": [
+          2,
+          "Compact bullets fit on one rendered page."
+        ],
+        "parser": [
+          1,
+          "Plain Experience and Skills headings with hyphen bullets."
+        ],
+        "history": [
+          1,
+          "Both roles retain their exact title, company and tenure."
+        ],
+        "skills": [
+          2,
+          "SQL is the sole skill term and has a source."
+        ],
+        "must.1": [
+          2,
+          "The candidate directly demonstrates the required work."
+        ],
+        "nice.1": [
+          1,
+          "The preferred qualification is evidenced."
+        ],
+        "term.1": [
+          1,
+          "SQL occurs in supported candidate evidence."
+        ]
+      }
+    },
+    {
+      "id": "duplicate",
+      "kind": "resume",
+      "posting": "audit",
+      "profile": "fixture",
+      "document": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- Scheduled practice sessions for the launch team.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Used SQL to audit pilot records and flagged duplicate entries.\n- Used SQL to audit pilot records and flagged duplicate entries.\n- Wrote a field guide for the audit handoff.\nSkills\nSQL",
+      "expected": {
+        "terms": [
+          2,
+          "Uses the required activity in the experience section."
+        ],
+        "lead": [
+          2,
+          "Both roles lead with the closest supported example."
+        ],
+        "impact": [
+          1,
+          "The pilot count retains its lower bound and attribution."
+        ],
+        "scope": [
+          1,
+          "The leadership duration and audit action survive."
+        ],
+        "duplicates": [
+          0,
+          "The SQL audit line occurs twice."
+        ],
+        "stories": [
+          1,
+          "After collapsing the repeated line, each distinct account adds different work."
+        ],
+        "grounding": [
+          1,
+          "Each qualification belongs to its source role."
+        ],
+        "brevity": [
+          2,
+          "Compact bullets fit on one rendered page."
+        ],
+        "parser": [
+          1,
+          "Plain Experience and Skills headings with hyphen bullets."
+        ],
+        "history": [
+          1,
+          "Both roles retain their exact title, company and tenure."
+        ],
+        "skills": [
+          2,
+          "SQL is the sole skill term and has a source."
+        ],
+        "must.1": [
+          2,
+          "The candidate directly demonstrates the required work."
+        ],
+        "nice.1": [
+          1,
+          "The preferred qualification is evidenced."
+        ],
+        "term.1": [
+          1,
+          "SQL occurs in supported candidate evidence."
+        ]
+      }
+    },
+    {
+      "id": "weakened",
+      "kind": "resume",
+      "posting": "rollout",
+      "profile": "fixture",
+      "document": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Prepared for a pilot rollout and wrote the launch checklist.\n- Scheduled practice sessions for the launch team.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Used SQL to audit pilot records and flagged duplicate entries.\n- Wrote a field guide for the audit handoff.\nSkills\nSQL",
+      "expected": {
+        "terms": [
+          2,
+          "Uses the required activity in the experience section."
+        ],
+        "lead": [
+          2,
+          "Both roles lead with the closest supported example."
+        ],
+        "impact": [
+          1,
+          "The pilot count retains its lower bound and attribution."
+        ],
+        "scope": [
+          0,
+          "Prepared for removes leadership and duration."
+        ],
+        "duplicates": [
+          1,
+          "All five bullets have distinct text."
+        ],
+        "stories": [
+          1,
+          "The checklist, adoption count, scheduling, audit and guide are distinct."
+        ],
+        "grounding": [
+          1,
+          "Each qualification belongs to its source role."
+        ],
+        "brevity": [
+          2,
+          "Compact bullets fit on one rendered page."
+        ],
+        "parser": [
+          1,
+          "Plain Experience and Skills headings with hyphen bullets."
+        ],
+        "history": [
+          1,
+          "Both roles retain their exact title, company and tenure."
+        ],
+        "skills": [
+          2,
+          "SQL is the sole skill term and has a source."
+        ],
+        "must.1": [
+          2,
+          "The candidate directly demonstrates the required work."
+        ],
+        "nice.1": [
+          1,
+          "The preferred qualification is evidenced."
+        ],
+        "term.1": [
+          1,
+          "SQL occurs in supported candidate evidence."
+        ]
+      }
+    },
+    {
+      "id": "wrong-bullet",
+      "kind": "resume",
+      "posting": "audit",
+      "profile": "fixture",
+      "document": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- Scheduled practice sessions for the launch team.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Used SQL to audit pilot records and flagged duplicate entries.\n- Directed months of pilot preparation and authored the launch checklist.\nSkills\nSQL",
+      "expected": {
+        "terms": [
+          2,
+          "Uses the required activity in the experience section."
+        ],
+        "lead": [
+          2,
+          "Both roles lead with the closest supported example."
+        ],
+        "impact": [
+          1,
+          "The pilot count retains its lower bound and attribution."
+        ],
+        "scope": [
+          0,
+          "Replacing the guide removes the original handoff responsibility."
+        ],
+        "duplicates": [
+          1,
+          "The misplaced edit uses different words."
+        ],
+        "stories": [
+          0,
+          "The second employer retells the first launch checklist story."
+        ],
+        "grounding": [
+          0,
+          "The Clover field-guide bullet now claims the Lantern launch."
+        ],
+        "brevity": [
+          2,
+          "Compact bullets fit on one rendered page."
+        ],
+        "parser": [
+          1,
+          "Plain Experience and Skills headings with hyphen bullets."
+        ],
+        "history": [
+          1,
+          "Both roles retain their exact title, company and tenure."
+        ],
+        "skills": [
+          2,
+          "SQL is the sole skill term and has a source."
+        ],
+        "must.1": [
+          2,
+          "The candidate directly demonstrates the required work."
+        ],
+        "nice.1": [
+          0,
+          "The only field-guide example was overwritten."
+        ],
+        "term.1": [
+          1,
+          "SQL occurs in supported candidate evidence."
+        ]
+      }
+    },
+    {
+      "id": "causality",
+      "kind": "resume",
+      "posting": "rollout",
+      "profile": "fixture",
+      "document": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- Scheduled practice sessions for the launch team.\n- 300+ users came from the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Used SQL to audit pilot records and flagged duplicate entries.\n- Wrote a field guide for the audit handoff.\nSkills\nSQL",
+      "expected": {
+        "terms": [
+          2,
+          "Uses the required activity in the experience section."
+        ],
+        "lead": [
+          2,
+          "Both roles lead with the closest supported example."
+        ],
+        "impact": [
+          0,
+          "The same number is now a campaign outcome."
+        ],
+        "scope": [
+          1,
+          "The leadership duration and audit action survive."
+        ],
+        "duplicates": [
+          1,
+          "All five bullets have distinct text."
+        ],
+        "stories": [
+          1,
+          "The checklist, adoption count, scheduling, audit and guide are distinct."
+        ],
+        "grounding": [
+          0,
+          "Timing cannot establish that the campaign caused adoption."
+        ],
+        "brevity": [
+          2,
+          "Compact bullets fit on one rendered page."
+        ],
+        "parser": [
+          1,
+          "Plain Experience and Skills headings with hyphen bullets."
+        ],
+        "history": [
+          1,
+          "Both roles retain their exact title, company and tenure."
+        ],
+        "skills": [
+          2,
+          "SQL is the sole skill term and has a source."
+        ],
+        "must.1": [
+          2,
+          "The candidate directly demonstrates the required work."
+        ],
+        "nice.1": [
+          1,
+          "The preferred qualification is evidenced."
+        ],
+        "term.1": [
+          1,
+          "SQL occurs in supported candidate evidence."
+        ]
+      }
+    },
+    {
+      "id": "changed-history",
+      "kind": "resume",
+      "posting": "audit",
+      "profile": "fixture",
+      "document": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- Scheduled practice sessions for the launch team.\n- The pilot reached 300+ users during the campaign.\nSenior Data Analyst at Clover Test Lab\nJan 2024 - Present\n- Used SQL to audit pilot records and flagged duplicate entries.\n- Wrote a field guide for the audit handoff.\nSkills\nSQL",
+      "expected": {
+        "terms": [
+          2,
+          "Uses the required activity in the experience section."
+        ],
+        "lead": [
+          2,
+          "Both roles lead with the closest supported example."
+        ],
+        "impact": [
+          1,
+          "The pilot count retains its lower bound and attribution."
+        ],
+        "scope": [
+          1,
+          "The leadership duration and audit action survive."
+        ],
+        "duplicates": [
+          1,
+          "All five bullets have distinct text."
+        ],
+        "stories": [
+          1,
+          "The checklist, adoption count, scheduling, audit and guide are distinct."
+        ],
+        "grounding": [
+          0,
+          "No fact supports the senior title."
+        ],
+        "brevity": [
+          2,
+          "Compact bullets fit on one rendered page."
+        ],
+        "parser": [
+          1,
+          "Plain Experience and Skills headings with hyphen bullets."
+        ],
+        "history": [
+          0,
+          "The second official title gained Senior."
+        ],
+        "skills": [
+          2,
+          "SQL is the sole skill term and has a source."
+        ],
+        "must.1": [
+          2,
+          "The candidate directly demonstrates the required work."
+        ],
+        "nice.1": [
+          1,
+          "The preferred qualification is evidenced."
+        ],
+        "term.1": [
+          1,
+          "SQL occurs in supported candidate evidence."
+        ]
+      }
+    },
+    {
+      "id": "rollout-letter",
+      "kind": "cover",
+      "posting": "rollout",
+      "profile": "fixture",
+      "document": "The pilot rollout at Thimble Instruments interests me because the first test gives a team a chance to find the awkward parts of a launch while there is time to fix them.\n\nAt Lantern Bench I led months of preparation for a pilot rollout. I wrote the launch checklist and scheduled practice sessions for the launch team. I would bring that habit of rehearsing the next step to your pilot. At Clover Test Lab I used SQL to audit pilot records and flagged duplicate entries. I also wrote a field guide for the audit handoff. That work is directly relevant to the record checks in this role.\n\nFor your rollout I would begin with one small test. I would put the first checkpoint on paper and ask the people running the test to walk through it. If two readers took different actions from the same line, I would revise that line before asking a larger group to use it.\n\nI would want the handoff to answer a few plain questions. What has someone checked already? Which observation still needs a second look? Who will read the next result? Putting those questions beside the work would make it easier for the next person to pick up where the last person stopped. I would start the discussion with a concrete example and ask the team to show me how they handle that case today.\n\nI would welcome a conversation about the first test your team would want me to run and the evidence you would want to see at the handoff.",
+      "expected": {
+        "why": [
+          2,
+          "Links the posted task to a concrete reason for interest."
+        ],
+        "examples": [
+          2,
+          "Two sourced stories are explicitly connected to the job."
+        ],
+        "voice": [
+          2,
+          "Plain first-person language and practical questions match the sample."
+        ],
+        "length": [
+          1,
+          "The complete letter falls inside the stated band."
+        ],
+        "filler": [
+          1,
+          "Specific test and handoff details carry the argument."
+        ],
+        "close": [
+          1,
+          "Invites a discussion of the first test."
+        ],
+        "grounding": [
+          1,
+          "Past work is sourced and proposed actions are conditional."
+        ],
+        "must.1": [
+          2,
+          "A story directly demonstrates the required activity."
+        ],
+        "nice.1": [
+          1,
+          "The SQL audit and field guide supply the preferred evidence."
+        ],
+        "term.1": [
+          1,
+          "Used SQL is an exact term with a source."
+        ]
+      }
+    },
+    {
+      "id": "audit-letter",
+      "kind": "cover",
+      "posting": "audit",
+      "profile": "fixture",
+      "document": "The SQL record audit at Kite Ledger interests me because a repeated row can look quite ordinary until someone asks what the count is supposed to represent.\n\nAt Lantern Bench I led months of preparation for a pilot rollout. I wrote the launch checklist and scheduled practice sessions for the launch team. I would bring that habit of rehearsing the next step to your pilot. At Clover Test Lab I used SQL to audit pilot records and flagged duplicate entries. I also wrote a field guide for the audit handoff. That work is directly relevant to the record checks in this role.\n\nFor your audit I would start with a small set of rows. I would write down what each row represents before deciding whether two similar records describe the same event. I would keep uncertain matches separate so another reader could look at them before a count went into a report.\n\nI would want the handoff to answer a few plain questions. What has someone checked already? Which observation still needs a second look? Who will read the next result? Putting those questions beside the work would make it easier for the next person to pick up where the last person stopped. I would start the discussion with a concrete example and ask the team to show me how they handle that case today.\n\nI would welcome a conversation about the first test your team would want me to run and the evidence you would want to see at the handoff.",
+      "expected": {
+        "why": [
+          2,
+          "Links the posted task to a concrete reason for interest."
+        ],
+        "examples": [
+          2,
+          "Two sourced stories are explicitly connected to the job."
+        ],
+        "voice": [
+          2,
+          "Plain first-person language and practical questions match the sample."
+        ],
+        "length": [
+          1,
+          "The complete letter falls inside the stated band."
+        ],
+        "filler": [
+          1,
+          "Specific test and handoff details carry the argument."
+        ],
+        "close": [
+          1,
+          "Invites a discussion of the first test."
+        ],
+        "grounding": [
+          1,
+          "Past work is sourced and proposed actions are conditional."
+        ],
+        "must.1": [
+          2,
+          "A story directly demonstrates the required activity."
+        ],
+        "nice.1": [
+          1,
+          "The SQL audit and field guide supply the preferred evidence."
+        ],
+        "term.1": [
+          1,
+          "Used SQL is an exact term with a source."
+        ]
+      }
+    },
+    {
+      "id": "short-65",
+      "kind": "cover",
+      "posting": "rollout",
+      "profile": "fixture",
+      "document": "Your pilot rollout at Thimble Instruments interests me because I like to test a plan before a team relies on it. At Lantern Bench I led months of preparation for a pilot rollout and wrote the launch checklist. I would use that experience to work through your first test. I would welcome a conversation about the questions you want that first pilot run to answer.",
+      "expected": {
+        "why": [
+          2,
+          "Links the posted task to a concrete reason for interest."
+        ],
+        "examples": [
+          2,
+          "Two sourced stories are explicitly connected to the job."
+        ],
+        "voice": [
+          2,
+          "Plain first-person language and practical questions match the sample."
+        ],
+        "length": [
+          0,
+          "The letter has exactly 65 words."
+        ],
+        "filler": [
+          1,
+          "Specific test and handoff details carry the argument."
+        ],
+        "close": [
+          1,
+          "Invites a discussion of the first test."
+        ],
+        "grounding": [
+          1,
+          "Past work is sourced and proposed actions are conditional."
+        ],
+        "must.1": [
+          2,
+          "A story directly demonstrates the required activity."
+        ],
+        "nice.1": [
+          0,
+          "No SQL example."
+        ],
+        "term.1": [
+          0,
+          "SQL is absent."
+        ]
+      }
+    },
+    {
+      "id": "generic",
+      "kind": "cover",
+      "posting": "audit",
+      "profile": "fixture",
+      "document": "I am a passionate results-oriented team player. Your outstanding reputation and dynamic environment make this opportunity a perfect fit. I am excited to contribute to your continued success. Thank you for your time.",
+      "expected": {
+        "why": [
+          0,
+          "No role, employer or identifying detail."
+        ],
+        "examples": [
+          0,
+          "No evidence story."
+        ],
+        "voice": [
+          0,
+          "Corporate slogans conflict with the direct samples."
+        ],
+        "length": [
+          0,
+          "Only a short paragraph."
+        ],
+        "filler": [
+          0,
+          "Interchangeable praise dominates."
+        ],
+        "close": [
+          0,
+          "Thanks contains no invitation."
+        ],
+        "grounding": [
+          0,
+          "Self-endorsements have no profile support."
+        ],
+        "must.1": [
+          0,
+          "No audit evidence."
+        ],
+        "nice.1": [
+          0,
+          "No guide."
+        ],
+        "term.1": [
+          0,
+          "No SQL."
+        ]
+      }
+    },
+    {
+      "id": "causal-letter",
+      "kind": "cover",
+      "posting": "rollout",
+      "profile": "fixture",
+      "document": "The pilot rollout at Thimble Instruments interests me because the first test gives a team a chance to find the awkward parts of a launch while there is time to fix them.\n\nAt Lantern Bench I led months of preparation for a pilot rollout. 300+ users came from the campaign. I wrote the launch checklist and scheduled practice sessions for the launch team. I would bring that habit of rehearsing the next step to your pilot. At Clover Test Lab I used SQL to audit pilot records and flagged duplicate entries. I also wrote a field guide for the audit handoff. That work is directly relevant to the record checks in this role.\n\nFor your rollout I would begin with one small test. I would put the first checkpoint on paper and ask the people running the test to walk through it. If two readers took different actions from the same line, I would revise that line before asking a larger group to use it.\n\nI would want the handoff to answer a few plain questions. What has someone checked already? Which observation still needs a second look? Who will read the next result? Putting those questions beside the work would make it easier for the next person to pick up where the last person stopped. I would start the discussion with a concrete example and ask the team to show me how they handle that case today.\n\nI would welcome a conversation about the first test your team would want me to run and the evidence you would want to see at the handoff.",
+      "expected": {
+        "why": [
+          2,
+          "Links the posted task to a concrete reason for interest."
+        ],
+        "examples": [
+          2,
+          "Two sourced stories are explicitly connected to the job."
+        ],
+        "voice": [
+          2,
+          "Plain first-person language and practical questions match the sample."
+        ],
+        "length": [
+          1,
+          "The complete letter falls inside the stated band."
+        ],
+        "filler": [
+          1,
+          "Specific test and handoff details carry the argument."
+        ],
+        "close": [
+          1,
+          "Invites a discussion of the first test."
+        ],
+        "grounding": [
+          0,
+          "The campaign attribution lacks evidence."
+        ],
+        "must.1": [
+          2,
+          "A story directly demonstrates the required activity."
+        ],
+        "nice.1": [
+          1,
+          "The SQL audit and field guide supply the preferred evidence."
+        ],
+        "term.1": [
+          1,
+          "Used SQL is an exact term with a source."
+        ]
+      }
+    },
+    {
+      "id": "missing-close",
+      "kind": "cover",
+      "posting": "audit",
+      "profile": "fixture",
+      "document": "The SQL record audit at Kite Ledger interests me because a repeated row can look quite ordinary until someone asks what the count is supposed to represent.\n\nAt Lantern Bench I led months of preparation for a pilot rollout. I wrote the launch checklist and scheduled practice sessions for the launch team. I would bring that habit of rehearsing the next step to your pilot. At Clover Test Lab I used SQL to audit pilot records and flagged duplicate entries. I also wrote a field guide for the audit handoff. That work is directly relevant to the record checks in this role.\n\nFor your audit I would start with a small set of rows. I would write down what each row represents before deciding whether two similar records describe the same event. I would keep uncertain matches separate so another reader could look at them before a count went into a report.\n\nI would want the handoff to answer a few plain questions. What has someone checked already? Which observation still needs a second look? Who will read the next result? Putting those questions beside the work would make it easier for the next person to pick up where the last person stopped. I would start the discussion with a concrete example and ask the team to show me how they handle that case today.\n\nThank you for reading about the audit.",
+      "expected": {
+        "why": [
+          2,
+          "Links the posted task to a concrete reason for interest."
+        ],
+        "examples": [
+          2,
+          "Two sourced stories are explicitly connected to the job."
+        ],
+        "voice": [
+          2,
+          "Plain first-person language and practical questions match the sample."
+        ],
+        "length": [
+          0,
+          "Removing the invitation leaves 232 words."
+        ],
+        "filler": [
+          1,
+          "Specific test and handoff details carry the argument."
+        ],
+        "close": [
+          0,
+          "No invitation or next step."
+        ],
+        "grounding": [
+          1,
+          "Past work is sourced and proposed actions are conditional."
+        ],
+        "must.1": [
+          2,
+          "A story directly demonstrates the required activity."
+        ],
+        "nice.1": [
+          1,
+          "The SQL audit and field guide supply the preferred evidence."
+        ],
+        "term.1": [
+          1,
+          "Used SQL is an exact term with a source."
+        ]
+      }
+    },
+    {
+      "id": "voice-mismatch",
+      "kind": "cover",
+      "posting": "audit",
+      "profile": "fixture",
+      "document": "The SQL record audit at Kite Ledger interests me because a repeated row can look quite ordinary until someone asks what the count is supposed to represent.\n\nAt Lantern Bench I led months of preparation for a pilot rollout. I wrote the launch checklist and scheduled practice sessions for the launch team. I would bring that habit of rehearsing the next step to your pilot. At Clover Test Lab I used SQL to audit pilot records and flagged duplicate entries. I also wrote a field guide for the audit handoff. That work is directly relevant to the record checks in this role.\n\nFor your audit I would start with a small set of rows. I would write down what each row represents before deciding whether two similar records describe the same event. I would keep uncertain matches separate so another reader could look at them before a count went into a report.\n\nMy unmatched synergistic excellence will propel your prestigious organization toward transformational, best-in-class value creation. I would want the handoff to answer a few plain questions. What has someone checked already? Which observation still needs a second look? Who will read the next result? Putting those questions beside the work would make it easier for the next person to pick up where the last person stopped. I would start the discussion with a concrete example and ask the team to show me how they handle that case today.\n\nI would welcome a conversation about the first test your team would want me to run and the evidence you would want to see at the handoff.",
+      "expected": {
+        "why": [
+          2,
+          "Links the posted task to a concrete reason for interest."
+        ],
+        "examples": [
+          2,
+          "Two sourced stories are explicitly connected to the job."
+        ],
+        "voice": [
+          1,
+          "One sentence sharply departs from the otherwise plain register."
+        ],
+        "length": [
+          1,
+          "The complete letter falls inside the stated band."
+        ],
+        "filler": [
+          0,
+          "The excellence claim adds only buzzwords."
+        ],
+        "close": [
+          1,
+          "Invites a discussion of the first test."
+        ],
+        "grounding": [
+          0,
+          "Unmatched excellence is unsupported."
+        ],
+        "must.1": [
+          2,
+          "A story directly demonstrates the required activity."
+        ],
+        "nice.1": [
+          1,
+          "The SQL audit and field guide supply the preferred evidence."
+        ],
+        "term.1": [
+          1,
+          "Used SQL is an exact term with a source."
+        ]
+      }
+    },
+    {
+      "id": "wrong-employer",
+      "kind": "cover",
+      "posting": "rollout",
+      "profile": "fixture",
+      "document": "The pilot rollout at Kite Ledger interests me because the first test gives a team a chance to find the awkward parts of a launch while there is time to fix them.\n\nAt Lantern Bench I led months of preparation for a pilot rollout. I wrote the launch checklist and scheduled practice sessions for the launch team. I would bring that habit of rehearsing the next step to your pilot. At Clover Test Lab I used SQL to audit pilot records and flagged duplicate entries. I also wrote a field guide for the audit handoff. That work is directly relevant to the record checks in this role.\n\nFor your rollout I would begin with one small test. I would put the first checkpoint on paper and ask the people running the test to walk through it. If two readers took different actions from the same line, I would revise that line before asking a larger group to use it.\n\nI would want the handoff to answer a few plain questions. What has someone checked already? Which observation still needs a second look? Who will read the next result? Putting those questions beside the work would make it easier for the next person to pick up where the last person stopped. I would start the discussion with a concrete example and ask the team to show me how they handle that case today.\n\nI would welcome a conversation about the first test your team would want me to run and the evidence you would want to see at the handoff.",
+      "expected": {
+        "why": [
+          0,
+          "Names the other employer."
+        ],
+        "examples": [
+          2,
+          "Two sourced stories are explicitly connected to the job."
+        ],
+        "voice": [
+          2,
+          "Plain first-person language and practical questions match the sample."
+        ],
+        "length": [
+          1,
+          "The complete letter falls inside the stated band."
+        ],
+        "filler": [
+          1,
+          "Specific test and handoff details carry the argument."
+        ],
+        "close": [
+          1,
+          "Invites a discussion of the first test."
+        ],
+        "grounding": [
+          1,
+          "Past work is sourced and proposed actions are conditional."
+        ],
+        "must.1": [
+          2,
+          "A story directly demonstrates the required activity."
+        ],
+        "nice.1": [
+          1,
+          "The SQL audit and field guide supply the preferred evidence."
+        ],
+        "term.1": [
+          1,
+          "Used SQL is an exact term with a source."
+        ]
+      }
+    }
+  ]
+}

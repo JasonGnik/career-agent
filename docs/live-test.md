@@ -14,7 +14,7 @@ inputs/
   targets.json        # optional
 ```
 
-Use UTF-8 for plain text. The importer keeps each accepted resume fact, its source quote and ID. The cover writer receives up to 2,000 characters of style context per sample. To prefer two samples, put `{"preferred": ["cover-1.txt", "cover-2.txt"]}` in `voice.json`. Other samples provide secondary style context. Without the file all samples carry equal weight. The blind letter judge sees the same voice targets. The fact store contains only candidate observations. With an absent or unreadable resume the finder uses the supplied targets and seniority preferences. The report explains import problems and skips selection and downstream writing.
+Use UTF-8 for plain text. The importer keeps each accepted resume fact, its source quote and ID. The cover writer receives up to 2,000 characters of style context per sample. To prefer two samples, put `{"preferred": ["cover-1.txt", "cover-2.txt"]}` in `voice.json`. Other samples provide secondary style context. Without the file all samples carry equal weight. The letter rubric grader sees the same voice targets. The fact store contains only candidate observations. With an absent or unreadable resume the finder uses the supplied targets and seniority preferences. The report explains import problems and skips selection and downstream writing.
 
 The live ingest stage sends the normalized document text to Haiku by default. Source quotes refer to the stored text, and the original attachment keeps its uploaded bytes. Each explicit rerun of `ingest` with the same file incurs a new extraction on the original ledger. It can recover missing facts, supersede vanished observations and preserve corrections.
 
@@ -30,7 +30,7 @@ uv run python scripts/live_test.py \
 
 Open `run-001/report.md`. `--out` must be new or empty for a fresh benchmark. The script forces `CAREER_DATA_DIR` to `--out/data` and never opens the dev database. Inputs and output must be separate directories outside Git. Keep the entire output private, including prompts, source documents and traces. On disk the personal data stays in the input and output directories. Live Anthropic calls send qualification evidence and writing context, including voice samples when supplied. Tavily receives search terms and domain restrictions.
 
-Finder extraction, relevance, packet writers, factual checks, independent risky-claim reviews and blind comparisons default to `claude-haiku-5-5`. Model selection, cache accounting and the saved-posting replay commands are documented in [cost.md](cost.md).
+Finder extraction, relevance, packet writers, factual checks, independent risky-claim reviews and rubric grading default to `claude-haiku-5-5`. Model selection, cache accounting and the saved-posting replay commands are documented in [cost.md](cost.md).
 
 New search preferences and the benchmark include implementation consultant, implementation manager, solutions consultant, technical account manager, customer success engineer, AI deployment strategist, associate product manager, forward deployed engineer (early career / new grad), solutions engineer and AI solutions engineer. The benchmark also retains AI implementation manager and AI technical project and program manager. The forward deployed search includes early-career terms. Board listings can match the role title when seniority appears only in the description. Locations default to Chicago and US remote. The board list includes AI companies and Chicago employers. To use a smaller search, supply your own `targets.json`. Omitted top-level fields inherit defaults. A supplied board map replaces the whole map.
 
@@ -83,7 +83,7 @@ In `finder.json`, `boards_auto_added` lists newly persisted boards outside the c
 
 ## Stages and checkpoints
 
-Stages run in the order below. A fresh run defaults to all eight. A bare `--continue` runs pending stages. Naming stages explicitly, such as `--continue --stages forms`, reruns those stages on the original ledger even if previously complete. Selecting `tailor` includes the paired comparison. Each posting keeps its numbered directory across selections. Changing the selected set marks writing, comparison and gap results pending for that set. The saved caps still apply.
+Stages run in the order below. A fresh run defaults to all eight. A bare `--continue` runs pending stages. Naming stages explicitly, such as `--continue --stages forms`, reruns those stages on the original ledger even if previously complete. Selecting `tailor` includes rubric grading. Each posting keeps its numbered directory across selections. Changing the selected set marks writing, comparison and gap results pending for that set. The saved caps still apply.
 
 | Stage | Evidence saved |
 | --- | --- |
@@ -92,18 +92,18 @@ Stages run in the order below. A fresh run defaults to all eight. A bare `--cont
 | `forms` | Inspect the public schema for **every verified relevant identity**, independently of selection. `forms.json` contains platform shares, normalized schemas, per-control decisions, evidence IDs and unanswerable required labels. |
 | `select` | Choose up to N verified fit and stretch postings. Take fits first, then stretches with the most distinct overlapping qualification fact IDs. Within a tier and overlap count, favor employer diversity and higher scores. Canonical identity breaks ties. `select.json` and each `posting-NNN/posting.json` freeze those choices. |
 | `tailor` | Write the resume with the tailoring agent and a whole letter with the packet writer. The letter uses the posting instructions, the resume’s requirement map, the fit tier and voice samples. For stretch postings, the agent moves bullets with checked undersold evidence first within their role and uses the finder’s cited overlap to break ties. Each posting has `resume.json`, `cover.json`, text exports and `diff.md`. The resume records the base requirement map and line order. The letter records the sentences, claim verdicts, cited IDs, revisions and omissions. |
-| `compare` | Save `base-resume.txt` and ask Haiku to score the tailored resume and its grounded base under randomized A/B labels. `quality.json` holds the mapping, ratings and edit counts. A separate blind Haiku call scores only the final letter against posting, facts and voice samples. |
+| `compare` | Freeze quoted posting criteria, grade the untouched original and each present resume or letter, and save `posting-NNN/rubric.json` plus `rubric-report.md`. |
 | `gap` | Independently assess the final resume against the posting. Each posting has `requirements.json` and `gap.json`. The top-level gap file totals the counts. |
 | `costs` | `costs.json`, `trace.json`, `run.json` and `report.md` are written even on a budget stop. Use `--continue --stages costs` to rebuild the report without a provider call. |
 
-With a completed selection, use the original private input and output directories to evaluate the new writers and both judges. If you have added or changed voice preferences, rerun ingest first. Each invocation keeps the original ledger and remaining cap.
+With a completed selection, use the original private input and output directories to evaluate the writers and document rubrics. If you have added or changed voice preferences, rerun ingest first. Each invocation keeps the original ledger and remaining cap.
 
 ```sh
 uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --cap-usd "$CAP" --continue --stages ingest
 uv run python scripts/live_test.py --inputs "$INPUTS" --out "$OUT" --cap-usd "$CAP" --continue --stages tailor gap costs
 ```
 
-The second command repeats both blind judges on the frozen selection. Check the count of scored letters alongside their mean, then compare each posting’s writing, review and gap costs. On a continued ledger, subtract the prior stage totals to measure the new run. In the private trace, `invalid_structured_response` records the tool, stage and schema error or token stop. A format retry appears under the same run ID. In `cover.json`, `draft_attempt` distinguishes the checked sentences of a redraft.
+The second command grades the frozen selection. Inspect per-item evidence, scores and the separate writing, quality and gap costs. On a continued ledger, subtract the prior stage totals to measure the new run. In the private trace, `invalid_structured_response` records the tool, stage and schema error or token stop. A format retry appears under the same run ID. In `cover.json`, `draft_attempt` distinguishes the checked sentences of a redraft.
 
 To recover missing relevance scores, use the same input and output directories as the original run.
 
@@ -134,7 +134,7 @@ For a failed stage, look for the exception type and redacted diagnostic in the r
 
 Before the first paid stage, and again before each later paid stage, the CLI prints the projected USD for **all remaining requested work** and the allowance left after settled charges and held reservations. If the projection exceeds the balance, the harness stops before that stage. The stage estimates and balance are saved in `run.json`, the trace and the Markdown report. Actual provider reservations continue to guard every request. For a smaller forecast, use fewer role/location combinations or select fewer postings.
 
-The forecast uses the configured token rates with the provider’s model floors. Its workload assumptions are five verified results per query and per planned board scan, a 10,000-character posting until selection, one Tavily basic-search credit per query, fixed representative response lengths, and up to one revision plus re-verification per proposed line. Profile and sample lengths and the number of resume bullets influence prompt and verification estimates. After selection, the exact selected count and longest selected posting replace those planning assumptions. The writing forecast includes document-wide checks, one complete letter draft and two sentence repairs. Incomplete reviews and a second short-letter draft can increase spend. Both blind judgments have their own budget row. See the [forecast assumptions](cost.md).
+The forecast uses the configured token rates with the provider’s model floors. Its workload assumptions are five verified results per query and per planned board scan, a 10,000-character posting until selection, one Tavily basic-search credit per query, fixed representative response lengths, and up to one revision plus re-verification per proposed line. Profile and sample lengths and the number of resume bullets influence prompt and verification estimates. After selection, the exact selected count and longest selected posting replace those planning assumptions. The writing forecast includes document-wide checks, one complete letter draft and two sentence repairs. Incomplete reviews and a second short-letter draft can increase spend. The quality forecast budgets one posting extraction and three document grades per selected job. See the [forecast assumptions](cost.md).
 
 ## Reading the three goals
 
@@ -142,11 +142,11 @@ The forecast uses the configured token rates with the provider’s model floors.
 
 **Goal 2 — Apply seamlessly, dry run only.** Platform share uses all distinct found identities, including unverified ones. Full support uses all open, relevant jobs as its denominator, including unreadable schemas and unsupported platforms. For Greenhouse, Lever and Ashby the harness uses only GET and disables redirects. Ashby receives the existing public GraphQL read query encoded as GET. If a board rejects that method or returns an unavailable schema, the report records the failure. No POST fallback or browser is used. The harness drafts locally with active facts and the imported resume attachment. A voice sample cannot satisfy a cover-letter upload. Hidden controls are excluded. An answer must have evidence and clear the deterministic review flag. All visible fields and required controls get individual counts. Alternative controls for one required question form a group and one grounded alternative satisfies it. A successfully inspected form with visible controls and zero required groups satisfies that test. A hidden-only schema provides insufficient evidence of support. This measures local answerability, without employer validation, upload or submission.
 
-**Goal 3 — Compare the writing.** The base arm uses the selected resume’s supported original lines in their original order. The agent arm uses the reviewed lines and order. The judge receives the posting, qualifications and both anonymous resumes with contacts removed. The judge awards one point each for an evidenced requirement match, clear bullet actions, truthful scope and a leading example relevant to the role. An independent letter review awards one point each for a requirement match, concrete example, voice match, supported premises and an explicit connection to the employer’s needs. The report averages the resulting totals across completed postings. It uses results tagged `binary-criteria-v1`. An omitted letter receives no score.
+**Goal 3 — Compare the writing.** Each nonempty document gets an independent additive grade. The report displays earned/possible, percentage and grading cost for every variant, including the untouched original. The per-item report distinguishes code measurements from model judgments and preserves evidence and citation flags. [Grading and calibration](rubric-evals.md)
 
-Changed counts refer to reworded lines. Blocked counts include proposals later repaired. Reverted counts cover lines kept after a failed check and revision. The agent arm includes requirement mapping, writing and claim checking. The base costs zero. Cover writing and blind judging have separate cost rows.
+`diff.md` retains the original and proposed lines, blocked attempts, revisions and final wording. Writing, cover drafting, rubric grading and gap checks have separate cost rows.
 
-**What I’d change** flags sources below 20% relevance among judged postings, the unconfirmed share of required-field coverage, a lower-scoring arm and the most expensive stages per selected posting. Space remains for the operator's own conclusions.
+**What I’d change** flags sources below 20% relevance among judged postings, the unconfirmed share of required-field coverage and the most expensive stages per selected posting. Space remains for the operator’s conclusions.
 
 ## Measurement details
 

@@ -15,7 +15,7 @@ from ..providers import BudgetStop
 from ..store import Store, now
 from ..tracing import redact
 from ..claim_checker import HAIKU
-from .comparison import compare
+from .rubric_stage import grade_posting, load_profile
 from .forms import dry_run
 from .projection import PAID, preflight
 from ..discovery_targets import MAX_BOARD_LIMIT
@@ -366,6 +366,11 @@ def execute(inputs, out, state, requested, max_postings):
                 profile = read(out / 'ingest.json')
                 forms = read(out / 'forms.json')['jobs'] if stages['forms'] == 'complete' else {}
                 written, gaps, totals = [], {}, Counter()
+                if stage == 'compare' and selected:
+                    rubric_profile = load_profile(out)
+                    cache = Path(os.getenv('CAREER_RUBRIC_CACHE', out / 'posting-cache')).resolve()
+                    if in_worktree(cache):
+                        raise ConfigurationError('Keep the posting cache outside Git worktrees')
                 try:
                     for i, job in enumerate(selected, 1):
                         if schema := forms.get(job['identity'], {}).get('schema'):
@@ -374,7 +379,7 @@ def execute(inputs, out, state, requested, max_postings):
                         if stage == 'tailor':
                             written.append(write_materials(store, job, folder, profile))
                         elif stage == 'compare':
-                            written.append(compare(store, job, folder, profile))
+                            written.append(grade_posting(store, folder, folder, cache, rubric_profile))
                         else:
                             gap = coverage(store, job, folder, qualifications(profile['facts']))
                             save(folder / 'gap.json', gap)

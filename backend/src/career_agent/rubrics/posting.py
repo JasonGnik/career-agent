@@ -1,0 +1,81 @@
+"""Freeze the denominator before any candidate evidence enters the grader."""
+import fcntl
+import hashlib
+import json
+
+from pydantic import Field
+
+from ..claim_checker import HAIKU
+from ..live_eval.finder import SCOPE, judge
+from .catalog import RubricInputError
+from ..live_eval.materials import save
+from ..models import StrictModel
+from ..store import ident
+
+
+class Clause(StrictModel):
+    name: str = Field(min_length=1, max_length=180)
+    quote: str = Field(min_length=1, max_length=450)
+
+
+class Criteria(StrictModel):
+    must: list[Clause]
+    nice: list[Clause]
+    term: list[Clause]
+
+
+def validate(description, criteria):
+    seen = set()
+    for group, clauses in Criteria.model_validate(criteria).model_dump().items():
+        for clause in clauses:
+            name, quote = clause['name'], clause['quote']
+            key = ('term' if group == 'term' else 'criterion', name.strip().casefold())
+            if (not name.strip() or not quote.strip() or quote not in description or key in seen
+                    or (group == 'term' and name not in quote)):
+                raise RubricInputError('Invalid or duplicate posting criterion. Inspect the extraction trace.')
+            seen.add(key)
+    return criteria
+
+
+def description_hash(description):
+    return hashlib.sha256(description.encode('utf-8')).hexdigest()
+
+
+def cache_file(directory, description):
+    return directory / f'posting.v1-{description_hash(description)}.json'
+
+
+def posting_rubric(store, directory, description, identity, frozen=None):
+    if not description.strip():
+        raise RubricInputError('Missing posting description')
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = cache_file(directory, description)
+    with path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            entry = json.loads(path.read_text(encoding='utf-8'))
+            if entry['description_sha256'] != description_hash(description):
+                raise RubricInputError('Cached posting description hash differs')
+            cached = validate(description, entry['criteria'])
+            if frozen is not None and frozen != cached:
+                raise RubricInputError('Frozen posting criteria disagree with the shared cache. Use the original comparison cache.')
+            return cached, 0.
+        rid = f'rubric-posting-{ident()}'
+        store.event(SCOPE, rid, 'eval_unit', {'stage': 'quality', 'posting': identity})
+        if frozen is not None:
+            criteria = validate(description, frozen)
+            save(path, dict(description_sha256=description_hash(description), criteria=criteria,
+                            model=HAIKU, run_id=rid, cost_usd=0., origin='prior rubric'))
+            store.event(SCOPE, rid, 'rubric_reused', {'description_sha256': description_hash(description)})
+            return criteria, 0.
+        criteria = judge(store, rid, Criteria, 'extract_posting_rubric',
+                         'Extract distinct mandatory qualifications and explicit eligibility gates under must, '
+                         'and preferred qualifications under nice. Keep OR alternatives together. Under term '
+                         'list distinctive skill or methodology names verbatim. Give every item a short contiguous '
+                         'verbatim posting quote. Keep importance order within each group. Use empty arrays when absent.',
+                         {'description': description}, 4000, model=HAIKU, stage='rubric').model_dump()
+        validate(description, criteria)
+        cost = store.run_cost(SCOPE, rid)['estimated_usd']
+        save(path, dict(description_sha256=description_hash(description), criteria=criteria,
+                        model=HAIKU, run_id=rid, cost_usd=cost))
+        return criteria, cost
