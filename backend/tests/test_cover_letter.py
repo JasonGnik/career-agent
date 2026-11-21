@@ -66,7 +66,7 @@ def test_one_targeted_revision_drops_and_reflows(candidate, repair):
                                     paragraph('evidence', sentence('I know SQL.', skill)),
                                     paragraph('closing', sentence('Thank you.', 'none'))])
         if step.name == 'revise_cover_sentence':
-            assert 'out-of-scope' in ctx['rejected_sentence']['reason']
+            assert 'claim basis' in ctx['rejected_sentence']['reason']
             return sentence('I work with SQL.', skill) if repair else sentence('I built submarines.', 'none')
         if ctx.get('line') == 'I built submarines.':
             # Even a faulty positive verdict cannot cite "none" for a candidate fact.
@@ -81,8 +81,8 @@ def test_one_targeted_revision_drops_and_reflows(candidate, repair):
     assert any('short letter' in f for f in letter['flags'])
 
 
-@pytest.mark.parametrize('basis,ids,expected', [('candidate', ['posting'], 'unsupported'),
-                                              ('employer', ['candidate'], 'unsupported'),
+@pytest.mark.parametrize('basis,ids,expected', [('candidate', ['posting'], 'incomplete'),
+                                              ('employer', ['candidate'], 'incomplete'),
                                               ('employer', ['posting'], 'supported')])
 def test_embedded_premise_in_motivation_requires_correct_source(basis, ids, expected):
     facts = {i: dict(id=i, key=i, value='Test devices', quote='Test devices') for i in ids}
@@ -187,6 +187,10 @@ def test_empty_checked_letter_gets_one_new_draft(candidate):
         if step == WRITE and 'retry_instruction' not in ctx:
             return dict(paragraphs=[paragraph(purpose, sentence('I built meters.', 'unknown'))
                                     for purpose in ('opening', 'evidence', 'closing')])
+        if step == LETTER_ANALYZE and ctx['line'] == 'I built meters.':
+            assert ctx['valid_fact_ids'] and 'unknown' not in ctx['valid_fact_ids']
+            return dict(claims=[dict(text=ctx['line'], basis='candidate', types=['plain'], fact_ids=[],
+                                     verdict='unsupported', reason='No meter-building evidence.')])
         if step.name == 'revise_cover_sentence':
             return sentence('I built meters.', 'unknown')
         return cover_call(step, ctx)

@@ -153,7 +153,7 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair):
 
 
 @pytest.mark.parametrize(('text', 'ids', 'allowed'), [
-    ('Built reports.', [], ['fact']), ('Built reports.', ['unknown'], ['unknown']),
+    ('Built reports.', [], []), ('Built reports.', ['unknown'], ['unknown']),
     ('Built reports.', ['fact'], ['other-role']), ('Built 12 reports.', ['fact'], ['fact']),
     ('Built reports.\nAnother line.', ['fact'], ['fact']), ('Shipped v98.', ['fact'], ['fact']),
 ])
@@ -185,6 +185,9 @@ def test_recheck_shares_fact_text_but_enforces_each_claims_own_citations():
             return dict(claims=[claim('Built reports.', ['fact'], ['ownership']),
                                 claim(SECOND, ['other'], ['ownership'])])
         assert step == RECHECK and step.limit > 800
+        if 'retry_instruction' in ctx:
+            assert ctx['cited_facts'] == [FACT] and ctx['valid_fact_ids'] == ['fact']
+            return dict(decisions=[dict(index=0, **decision(['other']))])
         assert ctx['cited_facts'] == [FACT, other]
         assert [c['fact_ids'] for c in ctx['claims']] == [['fact'], ['other']]
         return dict(decisions=[dict(index=i, **decision(['other'])) for i in (0, 1)])
@@ -294,6 +297,10 @@ def test_malformed_map_unknown_and_invalid_role_moves_cannot_authorize_edits(tmp
         if step == MAP:
             return dict(requirements=[dict(quote='Python', priority='preferred', state='undersold',
                                            fact_ids=['not-a-fact'], base_indices=[], reason='Missing citation')])
+        if step == ANALYZE:
+            assert ctx['valid_fact_ids'] == [f['id'] for f in ctx['cited_facts']]
+            assert not any('Python' in f['quote'] for f in ctx['cited_facts'])
+            return dict(claims=[claim(ctx['line'], [], ['tool'], 'unsupported')])
         assert step == WRITE
         if 'rejected_edits' in ctx:
             return dict(edits=[], ordering=[])
@@ -306,7 +313,7 @@ def test_malformed_map_unknown_and_invalid_role_moves_cannot_authorize_edits(tmp
                     edits=[dict(old_index=i, source_fact_id=dest['source_fact_id'], after='Built reports with Python.', fact_ids=donor['fact_ids']),
                            *[dict(old_index=l['old_index'], source_fact_id=l['fact_ids'][0], after='Replacement', fact_ids=l['fact_ids']) for l in headers]])
     resume = tailor_resume(store, 'a', {'description': 'Python'}, resume_id=doc['id'], call=fake)
-    assert calls == [MAP, WRITE, WRITE]
+    assert calls == [MAP, WRITE, ANALYZE, WRITE]
     assert resume['requirement_map']['counts']['unknown'] == 1
     assert all(r['old_index'] == r['new_index'] and r['before'] == r['after'] for r in resume['diff'])
     assert any('immutable' in f for f in resume['flags'])
@@ -370,7 +377,7 @@ def test_checker_eval_cli_uses_provider_ledger_and_reports_measured_cost(tmp_pat
     (ANALYZE, True, [ANALYZE, ANALYZE, RECHECK]),
     (RECHECK, True, [ANALYZE, RECHECK, RECHECK]),
     (ANALYZE, False, [ANALYZE, ANALYZE]),
-    (RECHECK, False, [ANALYZE, RECHECK, RECHECK]),
+    (RECHECK, False, [ANALYZE, RECHECK, RECHECK, RECHECK]),
 ])
 def test_retry_only_the_incomplete_pass(broken, recover, expected):
     from career_agent.writing_structured import IncompleteStructuredResponse
@@ -390,7 +397,7 @@ def test_retry_only_the_incomplete_pass(broken, recover, expected):
     assert checked['verdict'] == ('supported' if recover else 'incomplete')
 
 
-def test_retry_allowance_shared_across_passes_and_terminal_errors_propagate():
+def test_passes_have_bounded_repairs_and_terminal_errors_propagate():
     from career_agent.providers import BudgetStop
 
     calls = []
@@ -400,7 +407,7 @@ def test_retry_allowance_shared_across_passes_and_terminal_errors_propagate():
             return dict(claims=[claim('Owned the work.', ['fact'], ['ownership'])])
         return {}
     assert check_line(fake, REWRITE, ['fact'], {'fact': FACT}, ['fact'])['verdict'] == 'incomplete'
-    assert calls == [ANALYZE, ANALYZE, RECHECK]
+    assert calls == [ANALYZE, ANALYZE, RECHECK, RECHECK, RECHECK]
     for error in (BudgetStop('cap'), RuntimeError('provider error')):
         calls.clear()
         def stop(step, ctx):
