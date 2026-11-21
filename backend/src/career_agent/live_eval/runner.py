@@ -366,11 +366,12 @@ def execute(inputs, out, state, requested, max_postings):
                 profile = read(out / 'ingest.json')
                 forms = read(out / 'forms.json')['jobs'] if stages['forms'] == 'complete' else {}
                 written, gaps, totals = [], {}, Counter()
-                if stage == 'compare' and selected:
-                    rubric_profile = load_profile(out)
+                if selected and (stage == 'compare' or (stage == 'tailor' and os.getenv('CAREER_RESUME_GATE') != '0')):
                     cache = Path(os.getenv('CAREER_RUBRIC_CACHE', out / 'posting-cache')).resolve()
                     if in_worktree(cache):
                         raise ConfigurationError('Keep the posting cache outside Git worktrees')
+                if stage == 'compare' and selected:
+                    rubric_profile = load_profile(out)
                 try:
                     for i, job in enumerate(selected, 1):
                         if schema := forms.get(job['identity'], {}).get('schema'):

@@ -1,5 +1,6 @@
 """Packet generation, exact attachment selection, and the PR1 refusal path, entirely offline."""
 import hashlib
+import json
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -300,8 +301,13 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
                 data = {'requirements': []}
             if tool['name'] == 'propose_resume_edits':
                 data['ordering'] = []
-            if tool['name'] not in ('map_requirements', 'propose_resume_edits') and not truncated:
-                import json
+            if tool['name'] == 'extract_posting_rubric':
+                data = dict(must=[dict(name='Internal tools', quote='internal tools')], nice=[], term=[])
+            elif tool['name'] == 'grade_document_rubric':
+                context = json.loads(messages[0]['content'])
+                data = dict(items=[dict(id=item['id'], points=0, verdict='Missing.', evidence='none', fact_ids=[])
+                                   for item in context['items']])
+            elif tool['name'] not in ('map_requirements', 'propose_resume_edits') and not truncated:
                 data = cover_response(tool['name'], json.loads(messages[0]['content']))
             if truncated:
                 return SimpleNamespace(stop_reason='max_tokens', blocks=[])
@@ -310,14 +316,20 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
 
     monkeypatch.setattr(packet_writing, 'readiness', lambda **kwargs: {'ready': True})
     monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', FakeProvider)
+    monkeypatch.setattr('career_agent.live_eval.finder.AnthropicProvider', FakeProvider)
     packet = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form, use_model=True))
-    assert bool(packet['resume']['flags']) == truncated
+    gate = packet['resume']['gate']
+    assert gate['selected'] == 'base' and packet['resume']['flags'][0] == gate['message']
+    assert gate['status'] == ('incomplete' if truncated else 'complete')
     assert bool(packet['cover_letter']['sentences']) != truncated
     assert {key for _, key in calls} == ({'claude-haiku-5-5'} if truncated else
                                         {'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL', 'claude-haiku-5-5'})
     assert len({rid for rid, key in calls}) == 1
     assert w.store.get_run(SCOPE, calls[0][0])['status'] == 'completed'
     events = w.store.events(SCOPE, calls[0][0])
+    assert any(e['kind'] == 'resume_gate' and e['payload']['status'] == gate['status'] for e in events)
+    events = [e for e in events if e['kind'] not in ('eval_unit', 'resume_gate') and
+              e['payload'].get('stage') != 'resume_gate']
     if truncated:
         assert [e['kind'] for e in events] == ['invalid_structured_response'] * 2
         assert all('max_tokens' in e['payload']['reason'] for e in events)

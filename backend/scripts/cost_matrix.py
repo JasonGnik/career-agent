@@ -86,6 +86,9 @@ def run_matrix(args):
         raise ConfigurationError('No saved posting directories found.')
     if not args.forecast_only:
         total, per_run = configure(args.cap_usd, out / 'data', ceiling=None)
+        if (os.getenv('CAREER_RESUME_GATE') != '0' and os.getenv('CAREER_RUBRIC_CACHE') and
+                in_worktree(Path(os.environ['CAREER_RUBRIC_CACHE']).resolve())):
+            raise ConfigurationError('Keep the posting cache outside Git worktrees')
         if not readiness(require_search=False)['ready']:
             raise ConfigurationError('Incomplete Anthropic configuration.')
     with locked_output(out):
@@ -149,13 +152,15 @@ def run_matrix(args):
                     save(dest / 'costs.json', results[name])
                     save(out / 'costs.json', results)
             applications = list(results[name].values())
-            usd = sum(a['estimated_usd'] for a in applications)
+            # A gate failure may still ship the base while its provider charge is held.
+            committed = [a['estimated_usd'] + a['reserved_usd'] for a in applications]
+            usd = sum(committed)
             comparisons[name] = dict(applications=len(applications), mean_usd=usd / len(applications),
-                max_usd=max(a['estimated_usd'] for a in applications),
-                within_target=sum(a['estimated_usd'] <= .10 for a in applications),
+                max_usd=max(committed), held_usd=sum(a['reserved_usd'] for a in applications),
+                within_target=sum(amount <= .10 for amount in committed),
                 baseline_revert_reasons=baseline_reasons.most_common(), revert_reasons=reasons.most_common())
             save(out / 'summary.json', comparisons)
-            print(f"{name}: measured ${usd / len(applications):.4f}/app; "
+            print(f"{name}: committed ${usd / len(applications):.4f}/app; "
                   f"{comparisons[name]['within_target']}/{len(applications)} at or below $0.10.", flush=True)
         return 0
 

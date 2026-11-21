@@ -10,7 +10,7 @@ from ..config import readiness, settings
 from ..live_eval.finder import SCOPE
 from ..live_eval.materials import save
 from ..live_eval.rubric_stage import (baseline_key, context_hashes, frozen_criteria, grade_posting, load_profile, posting_job,
-                                      read, resume_baseline, variants, write_report)
+                                      read, resume_baseline, reuse_eval_baseline, variants, write_report)
 from ..live_eval.runner import ConfigurationError, configure_limits, configure_rates, in_worktree, locked_output
 from ..providers import BudgetStop, token_rates
 from ..store import Store
@@ -91,7 +91,7 @@ def grade_plan(run, profile):
         baseline, docs = variants(folder, profile[0])
         original = docs[baseline][1].rstrip('\n')
         count = sum(bool(text.strip()) for name, (kind, text) in docs.items()
-                    if name == baseline or kind != 'resume' or text.rstrip('\n') != original)
+                    if name == baseline or not reuse_eval_baseline(folder, name, kind, text, original))
         folders.append((folder, job['description'], count))
     if not folders:
         raise RubricInputError('No posting directories with posting.json')

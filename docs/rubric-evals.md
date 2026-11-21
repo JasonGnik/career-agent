@@ -78,29 +78,39 @@ CAREER_ALLOW_LIVE=1 CAREER_RUN_CAP_USD=.25 CAREER_TOTAL_CAP_USD=.25 \
   --out "$OUT/matrix-grades" --cap-usd .25
 ```
 
-Open `matrix-grades/rubric-report.md` for the config comparison. `rubric-matrix.json` contains the same numbers for analysis. Each config has its own subdirectory with the per-document grades, evidence and flags. Configs share a baseline grade when the posting and baseline text match. A resume identical to its baseline reuses that grade. The per-posting table names the baseline and shows the signed resume point difference. For three configs and five postings with both documents present, the cold-cache forecast at the Haiku floor is **$0.0635** for 35 document grades and five posting extractions. This estimate uses ordinary input prices. Actual cache creation, cache hits, context length and response lengths affect settled spend.
+Open `matrix-grades/rubric-report.md` for the config comparison. `rubric-matrix.json` contains the same numbers for analysis. Each config has its own subdirectory with the per-document grades, evidence and flags. Configs share a baseline grade when the posting and baseline text match. Each gated shipment gets a fresh document call, including a base fallback. Legacy runs can reuse an evaluation baseline for identical text. The per-posting table names the baseline and shows the signed resume point difference. For three configs and five postings with both documents present, the cold-cache forecast at the Haiku floor is **$0.0635** for 35 document grades and five posting extractions. This estimate uses ordinary input prices. Actual cache creation, cache hits, context length and response lengths affect settled spend.
 
-The application score adds the tailored resume and cover letter points. Baseline grades appear separately. An omitted or missing output contributes zero earned points and keeps its possible points in the combined score. Its status appears beside the score so the operator can inspect deliberate omissions. Each config shows mean earned points, mean possible points and the arithmetic mean of individual posting percentages. **Points per writing dollar** divides mean earned application points by `summary.json`’s measured `mean_usd` for that config. A zero-dollar cost gives an undefined ratio. A grading failure on either final document leaves that application and the config means and efficiency unscored. Grading spend is reported separately. Compare configs on the same postings. A config whose writing run stopped before producing its summary is listed as unfinished.
+The application score adds the shipped resume and cover letter points. Baseline grades appear separately. An omitted or missing output contributes zero earned points and keeps its possible points in the combined score. Its status appears beside the score so the operator can inspect deliberate omissions. Each config shows mean earned points, mean possible points and the arithmetic mean of individual posting percentages. **Points per writing dollar** divides mean earned application points by `summary.json`’s `mean_usd` for that config, including gate charges and any outstanding reservations. A zero-dollar cost gives an undefined ratio. A grading failure on either final document leaves that application and the config means and efficiency unscored. Grading spend is reported separately. Compare configs on the same postings. A config whose writing run stopped before producing its summary is listed as unfinished.
 
 ### Five-posting Haiku tailoring replay
 
-Run these commands from the repository root with the operator's Anthropic key already in the environment. Use fresh matrix and grade directories. The replay verifies the original upload hash and reconciles its explicit Skills list on the private ledger copy. The posting cache keeps the earlier grading criteria fixed.
+The reported fair regrade on five private postings found resume deltas of −9, −6, −1, 0 and +8. With those exact scores the default two-point margin would keep four rendered bases. The margin rounds up the reported calibration mean absolute error of about 1.4 points per document. It is a decision rule. A repeat grade can differ, even for identical text.
+
+For model-written packets, the grade follows the deterministic export guard and claim checks. Both grades use the same rendered, grounded base as their reference, the same posting criteria and the same qualification facts. The gate caches a completed base score under `resume-gate-bases/` inside the private posting cache. Share `CAREER_RUBRIC_CACHE` across replays to reuse this score. The default cache for packet builds lives beside the writing database. Its key covers candidate scope, posting identity and context, rendered base, evidence, model and weighted rubric. Simultaneous builds lock the entry. The entry retains the first completed base judgment while those inputs match. Identical proposal text can use the same score during selection. A provider failure, invalid margin, incomplete grade or unresolved item validation flag selects the base.
+
+Each matrix posting records the selection, margin and available scores in `gate.json`. Review, cover drafting, `resume.txt` and attachments use the selected text. An owner-requested edit creates its own packet version. The build’s scores apply to the build version.
+
+**Independent evaluation.** Using the winning gate score to report quality would favor favorable grading noise. The evaluator reads only the frozen posting criteria from the gate artifact and makes a new anonymous grading call for the shipped resume, even when the base won. It also obtains an independent baseline on the evaluation ledger and grades each present letter. Inspect `rubric-report.md` for the resulting delta, then open the posting’s item table for evidence. A negative fresh delta on identical text measures repeat-grading variation.
+
+Run from the repository root. Set `WORK` to the private parent of `live-inputs` and `live-test`, provide the Anthropic key in the environment and choose fresh matrix and grade directories. Point the posting cache at the earlier fair regrade’s cache when available to preserve its denominator.
 
 ```sh
 cd backend
 WORK=/workspace/career-agent
 RUN="$WORK/live-test/2026-11-20-v2"
 V3="$WORK/live-test/2026-11-21-v3"
-export CAREER_ALLOW_LIVE=1
+export CAREER_ALLOW_LIVE=1 CAREER_RESUME_GATE=1 CAREER_RESUME_GATE_MARGIN=2
+export CAREER_RUBRIC_CACHE="$V3/rubric-posting-cache"
+
 CAREER_RUN_CAP_USD=.10 CAREER_TOTAL_CAP_USD=.50 uv run python scripts/cost_matrix.py \
-  --run "$RUN" --inputs "$WORK/live-inputs" --out "$V3/matrix-tailorfix" \
+  --run "$RUN" --inputs "$WORK/live-inputs" --out "$V3/matrix-gate" \
   --configs haiku-all --max-postings 5 --cap-usd .50
+
 CAREER_RUN_CAP_USD=.10 CAREER_TOTAL_CAP_USD=.10 uv run python scripts/rubric_eval.py grade \
-  --run "$V3/matrix-tailorfix" --inputs "$WORK/live-inputs" --out "$V3/grade-tailorfix" \
-  --cache "$V3/rubric-posting-cache" --cap-usd .10
+  --run "$V3/matrix-gate" --inputs "$WORK/live-inputs" --out "$V3/grade-gate" --cap-usd .10
 ```
 
-For a private writing forecast without generation, add `--forecast-only` to the matrix command and use a separate fresh `--out`. At the Haiku floor, 15 document grades forecast $0.0255 with five cached descriptions. Five cache misses add $0.0040. Identical resumes, output length and format retries change actual spend. Check each resume delta in `grade-tailorfix/rubric-report.md`, then open that posting’s item table for the evidence. The free writing guard covers four deterministic rubric items and retained skills. Full additive point changes require the paired grade.
+**Forecast at Haiku floors.** Five cold gates add $0.0210 to writing for five description extractions and ten document grades. Five repetitions of the short synthetic application forecast about $0.065 for all writing including the gates. Run the matrix command with `--forecast-only` and a different fresh `--out` to obtain the forecast for the private inputs without generation. With frozen criteria, five present letters and first-attempt responses, the independent evaluation forecasts $0.0255 for fifteen document grades. A missing denominator adds $0.0008 per extraction. Cache hits, response lengths, context tiers, format retries and citation repairs change actual spend. The matrix and evaluator each have their own capped ledger.
 
 ## Reading reports and comparisons
 
