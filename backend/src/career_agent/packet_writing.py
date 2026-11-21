@@ -20,17 +20,28 @@ class SectionWriter:
 
 
 @contextmanager
+def packet_run(store, scope, job, inputs, rid, summary):
+    payload = dict(agent='writing', result_type='review_packet', mode='anthropic', source='profile',
+                   harness_version='review-packet-v3', job={k: job.get(k) for k in ('id', 'title', 'company')},
+                   snapshot={'input_hash': inputs}, summary=summary, assessments=[], jobs=[])
+    with store.db() as db:
+        db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (rid, scope, 'running', json.dumps(payload), now()))
+
+    try:
+        yield metered_calls(store, scope, rid)
+    except Exception as exc:
+        store.finish(scope, rid, 'failed', {'summary': summary, 'error_type': type(exc).__name__})
+        raise
+    else:
+        store.finish(scope, rid, 'completed', {'summary': summary})
+
+
+@contextmanager
 def packet_writers(store, scope, job, inputs, use_model, *, run_id=None, verifier_model=None):
     if not use_model or not readiness(require_search=False)['ready']:
         yield None, SectionWriter()
         return
     rid = run_id or ident()
-    payload = dict(agent='writing', result_type='review_packet', mode='anthropic', source='profile',
-                   harness_version='review-packet-v3', job={k: job.get(k) for k in ('id', 'title', 'company')},
-                   snapshot={'input_hash': inputs}, summary='Proposing packet wording', assessments=[], jobs=[])
-    with store.db() as db:
-        db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (rid, scope, 'running', json.dumps(payload), now()))
-
     verifier_failed = False
 
     def writer(key, name, schema):
@@ -77,12 +88,6 @@ def packet_writers(store, scope, job, inputs, use_model, *, run_id=None, verifie
 
         return SectionWriter(propose, verify)
 
-    try:
+    with packet_run(store, scope, job, inputs, rid, 'Generated proposals for grounding checks') as call:
         checker = AnthropicProvider(store, scope, rid, search_required=False, model=verifier_model) if verifier_model else None
-        yield (metered_calls(store, scope, rid),
-               writer('CAREER_COVER_MODEL', 'propose_letter_edits', CoverProposal))
-    except Exception as exc:
-        store.finish(scope, rid, 'failed', {'summary': 'Packet generation stopped', 'error_type': type(exc).__name__})
-        raise
-    else:
-        store.finish(scope, rid, 'completed', {'summary': 'Generated proposals for grounding checks'})
+        yield call, writer('CAREER_COVER_MODEL', 'propose_letter_edits', CoverProposal)

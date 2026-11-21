@@ -120,6 +120,12 @@ def packet_answers(store, scope, job, facts, form, resume_name):
     return answers, draft.model_dump(exclude={'answers'})
 
 
+def render_packet_files(resume, letter):
+    rendered = {'resume.pdf': render_resume(resume, 'pdf'), 'resume.docx': render_resume(resume, 'docx'),
+                'cover-letter.pdf': render_cover_pdf(letter)}
+    return rendered, {name: hashlib.sha256(raw).hexdigest() for name, raw in rendered.items()}
+
+
 def build_packet(store, scope, job_id, request, *, resume_call=None, propose_cover=None):
     previous = read_packet(store, scope, job_id)
     inputs = packet_inputs(store, scope, job_id)
@@ -158,9 +164,7 @@ def build_packet(store, scope, job_id, request, *, resume_call=None, propose_cov
     # Bundle only cited evidence so the reviewer can inspect a quote without loading the whole profile.
     evidence = {f['id']: {k: f[k] for k in ('key', 'value', 'source_kind', 'source_ref', 'quote', 'confidence')}
                 for f in facts if f['id'] in cited}
-    rendered = {'resume.pdf': render_resume(resume, 'pdf'), 'resume.docx': render_resume(resume, 'docx'),
-                'cover-letter.pdf': render_cover_pdf(letter)}
-    hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in rendered.items()}
+    rendered, hashes = render_packet_files(resume, letter)
     content = dict(job_id=job_id, job={k: job.get(k) for k in ('title', 'company', 'description', 'requirements', 'url')},
                    input_hash=inputs, source_resume_id=doc['source_id'], source_resume_sha256=doc['original_file']['sha256'],
                    resume=resume, cover_letter=letter, evidence=evidence, form=form.model_dump() if form else None, answers=answers,

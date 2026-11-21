@@ -206,3 +206,23 @@ CAREER_LIVE_TESTS=1 CAREER_LIVE_INPUTS="$HOME/career-eval/inputs" \
 The smoke test clamps the cap to $1 and selects at most one posting. Pytest stores its report under its private temporary directory. Keep that directory outside Git. The default suite excludes the live marker and uses synthetic materials and fake transports.
 
 The harness performs public search, GET-only ATS inspection, local field drafting and document generation. Candidate answers stay local. It never launches a browser, fills an employer form, submits an application, sends a message or creates an account.
+
+## Evaluate review-packet feedback
+
+From `backend`, provide the Anthropic key through the environment and set
+`CAREER_ALLOW_LIVE=1`, `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD` to the
+authorized limits. Set `CAP` to the approved dollar amount and `OUT` to a fresh
+private directory outside Git.
+
+```sh
+uv run python scripts/eval_feedback.py --out "$OUT" --cap-usd "$CAP"
+```
+
+The script builds a synthetic packet locally and runs the same feedback and revert
+operations as the review API. It requests a shorter resume bullet, an unsupported
+Python tenure claim and a more technical letter, then compares the restored file
+hashes to the original hashes. Sonnet writes and Haiku checks under the provider
+ledger. High-risk claims also receive the shared checker's Sonnet review. The
+script saves decisions, reasons, checked alternatives, costs and partial results
+in `results.json`. It exits zero when all four cases match their expected outcomes.
+Inspect the claims and source quotes in the private trace to judge the actual wording.

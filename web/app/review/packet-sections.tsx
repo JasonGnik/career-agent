@@ -1,6 +1,7 @@
 import { ArrowUpRight, Check, ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { ApplicationReview, Job, PacketAnswer, ProfileFact, ResumeChange, ReviewPacket, TailoringClaim } from '../types';
+import { LineEditor } from './line-editor';
 import type { Section } from './status';
 import { criterionSummary, payLabel } from './summary';
 
@@ -94,6 +95,7 @@ function ChangedLine({ line, packet }: { line: ResumeChange; packet: ReviewPacke
       <span className="rv-kicker">{line.status === 'added' ? 'Added' : 'Tailored'}{moved && <small>Line {line.new_index! + 1}</small>}</span>
       <ins>{line.after}</ins>{toggle}
     </div>}
+    {line.new_index !== null && <LineEditor document="resume" index={line.new_index} />}
     {line.status === 'dropped' && <div className="rv-annotation">Removed from tailored resume</div>}
     {line.flags.map(reason => <p key={reason} className="rv-annotation">{reason}</p>)}
     {line.verdict && <p className="rv-annotation">Line verdict · {line.verdict}</p>}
@@ -120,6 +122,7 @@ function Resume({ packet }: { packet: ReviewPacket }) {
         {changed.length > 0 && (i === 0 ? ' above' : i === groups.length - 1 ? ' below' : '')}</summary>
       <ul>{group.map(line => <li key={line.old_index}>{line.before}
         {line.flags.map(flag => <small key={flag}>{flag}</small>)}
+        {line.new_index !== null && <LineEditor document="resume" index={line.new_index} />}
         <Attempts line={line} />
         <SourceQuotes ids={citedIds(line.fact_ids, packet)} packet={packet} shownText={line.before} />
       </li>)}</ul>
@@ -130,9 +133,18 @@ function Resume({ packet }: { packet: ReviewPacket }) {
 function CoverLetter({ packet }: { packet: ReviewPacket }) {
   const letter = packet.cover_letter;
   const ids = citedIds(letter.sentences.flatMap(sentence => sentence.fact_ids), packet);
+  const paragraphs = new Map<number, number[]>();
+  letter.sentences.forEach((sentence, index) => {
+    const group = paragraphs.get(sentence.paragraph_index);
+    if (group) group.push(index);
+    else paragraphs.set(sentence.paragraph_index, [index]);
+  });
   return <div className="rv-panel-stack">
     <h2 className="rv-kicker">Tailored cover letter</h2>
-    <div className="rv-letter">{(letter.paragraphs.length ? letter.paragraphs : [letter.text]).map((part, i) => <p key={i}>{part}</p>)}</div>
+    <div className="rv-letter">{paragraphs.size ? [...paragraphs].sort(([a], [b]) => a - b).map(([paragraph, indices]) =>
+      <div className="rv-letter-paragraph" key={paragraph}>{indices.map(i =>
+        <div key={i}>{letter.sentences[i].text}<LineEditor document="cover" index={i} /></div>)}</div>
+    ) : (letter.paragraphs.length ? letter.paragraphs : [letter.text]).map((text, i) => <p key={i}>{text}</p>)}</div>
     {letter.flags.length > 0 && <ul className="rv-notes">{letter.flags.map(flag => <li key={flag}>{flag}</li>)}</ul>}
     {ids.length > 0 && <details className="rv-evidence"><summary>Source evidence ({ids.length})</summary>
       <SourceQuotes ids={ids} packet={packet} />

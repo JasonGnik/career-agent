@@ -52,7 +52,20 @@ def verified_file(store, scope, packet, filename):
     return {'path': str(path), 'filename': filename, 'sha256': expected}
 
 
-def save_packet(store, scope, content, rendered, previous):
+def editable_applications(db, scope, job_id):
+    rows = db.execute("""SELECT a.id, json_extract(a.payload, '$.status') status, attempt.id attempted
+        FROM records a LEFT JOIN records attempt ON attempt.scope=a.scope
+            AND attempt.kind='submission_attempt' AND attempt.id=a.id
+        WHERE a.scope=? AND a.kind='application' AND json_extract(a.payload, '$.job_id')=?""", (scope, job_id))
+    result = []
+    for row in rows:
+        if row['attempted'] or row['status'] not in ('prepared', 'needs_input'):
+            raise ValueError('This application is closed or has a submission attempt.')
+        result.append(row['id'])
+    return result
+
+
+def save_packet(store, scope, content, rendered, previous, *, feedback=None):
     version = digest(content)
     job_id = content['job_id']
     with store.db() as db:
@@ -60,6 +73,21 @@ def save_packet(store, scope, content, rendered, previous):
         head = latest_version(store, scope, job_id)
         if head not in (previous, version) or packet_inputs(store, scope, job_id) != content['input_hash']:
             raise ValueError('Inputs or packet changed during preparation. Build the packet again.')
+        stamp = now()
+        if feedback is not None:
+            if head != previous:
+                raise ValueError('Packet changed. Reload the packet before editing.')
+            app_ids = editable_applications(db, scope, job_id)
+            _write(db, scope, 'packet_feedback', feedback['id'],
+                   {**feedback, 'version': version}, stamp)
+            if version == previous:
+                return {**content, 'content_hash': version, 'draft_version': version}
+            # Rebuilding identical historical materials must never revive their prepared form or approval.
+            for app_id in app_ids:
+                db.execute("""UPDATE records SET payload=json_set(payload, '$.invalidated_at', ?)
+                    WHERE scope=? AND id=? AND kind IN ('application_review','application_approval')""",
+                           (stamp, scope, app_id))
+            db.execute("DELETE FROM records WHERE scope=? AND kind='packet_selection' AND id=?", (scope, job_id))
         # Publish complete, immutable files before making the new version visible in SQLite.
         for name, raw in rendered.items():
             path = _artifact_path(store, scope, version, name)
@@ -74,7 +102,6 @@ def save_packet(store, scope, content, rendered, previous):
                     os.replace(temp.name, path)
                 finally:
                     Path(temp.name).unlink(missing_ok=True)
-        stamp = now()
         _write(db, scope, 'review_packet', version, {'content': content}, stamp)
         _write(db, scope, 'review_packet_head', job_id, {'draft_version': version}, stamp)
     return {**content, 'content_hash': version, 'draft_version': version}
