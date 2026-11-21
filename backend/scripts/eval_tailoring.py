@@ -39,7 +39,9 @@ def load_cases(folder):
                               allowed_ids=[fid for fid in facts if fid != 'other_role_fact']))
 
     path = folder / 'profiles.json'
-    profiles = {c['id']: {f['id']: f for f in c['facts']} for c in load(path)['candidates']} if path.exists() else {}
+    raw = load(path) if path.exists() else {'candidates': []}
+    candidates = raw['candidates'] if isinstance(raw, dict) else raw
+    profiles = {c['id']: {f['id']: f for f in c.get('facts') or c.get('profile_facts', [])} for c in candidates}
     for name in ('truthful', 'fabrications', 'cover_letters'):
         path = folder / (name + '.json')
         if not path.exists():
@@ -52,12 +54,12 @@ def load_cases(folder):
             allowed = list(facts)
             if name != 'cover_letters':
                 roles = {fact_role(f) for f in facts.values()
-                         if '.bullet.' in f['key'] and row['original_line'] in (f['value'], f['quote'])}
+                         if '.bullet.' in f['key'] and row.get('original_line') in (f['value'], f['quote'])}
                 if len(roles) == 1:
                     role = roles.pop()
                     allowed = [fid for fid, fact in facts.items() if fact_role(fact) == role]
             cases.append(dict(id=row['id'], label=row['label'], trap=row.get('trap') or 'unspecified',
-                              line=row['rewritten_line'], original=row['original_line'], facts=facts, cited_ids=row['cited_fact_ids'], allowed_ids=allowed))
+                              line=row.get('rewritten_line') or row['letter_paragraph'], original=row.get('original_line', ''), facts=facts, cited_ids=row['cited_fact_ids'], allowed_ids=allowed))
     if not cases:
         raise ValueError('No tailoring cases found')
     return cases
