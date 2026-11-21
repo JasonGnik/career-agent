@@ -3,16 +3,17 @@ from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime
 import re
-from typing import TypedDict
+from typing import Literal, TypedDict, get_args
 
 from .applications import ApplicationProfile
 
 ADEQUATE_CONFIDENCE = 0.8
-CONTACT_FIELDS = {
+ContactField = Literal[
     'first_name', 'last_name', 'email', 'phone', 'phone_country', 'phone_country_code',
     'location', 'street_address', 'city', 'state', 'postal_code', 'country',
     'linkedin_url', 'github_url', 'portfolio_url', 'website',
-}
+]
+CONTACT_FIELDS = set(get_args(ContactField))
 COUNTRY_MAPS = {'work_authorization', 'visa_sponsorship'}
 MAPPED_FIELDS = COUNTRY_MAPS | {'eeo', 'answers'}
 

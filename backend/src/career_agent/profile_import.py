@@ -15,6 +15,7 @@ MAX_FILE_BYTES = 5_000_000
 MAX_CHARACTERS = 40_000
 WORD = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 BULLET_PREFIXES = ('-', '•', '●', '*')
+BULLET_MARKER = re.compile(r'^(?:[●•▪◦‣]|[-*](?=\s))\s*')
 SECTIONS = {
     'contact': ('contact', 'contact information', 'contact details'),
     'summary': ('summary', 'professional summary', 'professional profile', 'about me', 'about'),
@@ -368,13 +369,21 @@ def _education(lines, emit):
             emit(key + '.degree', details, line)
 
 
-def parse_document(data: bytes, filename: str, source_kind: str, source_ref: str | None = None) -> tuple[str, list[dict]]:
-    """Return the untrusted text and quoted facts. The store merges matching paths across sources."""
+def read_document(data: bytes, filename: str, source_kind: str) -> str:
     suffix = Path(filename).suffix.lower()
     formats = {'resume': {'.pdf', '.docx', '.txt', '.md', '.markdown'}, 'linkedin': {'.pdf'}}
     if suffix not in formats.get(source_kind, set()):
         raise ValueError('Upload a PDF, DOCX, TXT or Markdown resume, or a LinkedIn PDF export.')
-    source = _read_document(data, suffix, source_kind)
+    return _read_document(data, suffix, source_kind)
+
+
+def parse_document(data: bytes, filename: str, source_kind: str, source_ref: str | None = None) -> tuple[str, list[dict]]:
+    """Offline parser and legacy migration entry point."""
+    source = read_document(data, filename, source_kind)
+    return source, offline_facts(source, source_kind, source_ref or filename)
+
+
+def offline_facts(source, source_kind, source_ref):
     sections = _sections(source, source_kind)
     facts = {}
 
@@ -383,7 +392,7 @@ def parse_document(data: bytes, filename: str, source_kind: str, source_ref: str
         # Only literal observations enter the store. Even normalized URL values retain the original span.
         if value and quote in source:
             facts[key, value, quote] = dict(category=key.split('.')[0], key=key, value=value,
-                                            source_kind=source_kind, source_ref=source_ref or filename,
+                                            source_kind=source_kind, source_ref=source_ref,
                                             quote=quote, confidence=0.95, status='active')
 
     _identity(sections, emit)
@@ -400,4 +409,4 @@ def parse_document(data: bytes, filename: str, source_kind: str, source_ref: str
                 value = entry.lstrip('-* ').strip()
                 if value and len(value) <= 180:
                     emit(f'{group}.{_slug(value.split(" (")[0])}', value, line)
-    return source, list(facts.values())
+    return list(facts.values())

@@ -160,10 +160,10 @@ def test_old_contact_extraction_is_migrated_with_original_document_quote(tmp_pat
 
 def test_unsupported_quote_rolls_back_without_publishing_an_attachment(tmp_path, monkeypatch):
     store = Store(tmp_path)
-    monkeypatch.setattr('career_agent.profile_import.parse_document',
-                        lambda *args: ('Untrusted input', [{'quote': 'Absent quote'}]))
+    monkeypatch.setattr('career_agent.profile_model_import.offline_facts',
+                        lambda *args: [{'quote': 'Absent quote'}])
     with pytest.raises(ValueError, match='quote'):
-        import_document(store, SCOPE, b'Untrusted input', 'example.txt', 'resume')
+        import_document(store, SCOPE, b'Untrusted sample resume input', 'example.txt', 'resume')
     assert store.all(SCOPE, 'document') == candidate_profile(store, SCOPE)['facts'] == []
     assert not (tmp_path / 'uploads').exists()
 

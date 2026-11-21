@@ -9,7 +9,7 @@ from .comparison import HAIKU, SONNET, writer_model
 from .finder import SCOPE
 from .materials import qualifications
 
-PAID = {'finder', 'rejudge', 'rejudge-all', 'tailor', 'compare', 'gap'}
+PAID = {'ingest', 'finder', 'rejudge', 'rejudge-all', 'tailor', 'compare', 'gap'}
 
 
 def forecast(stages, config, targets, profile, n, posting_chars=10000, *, board_count=None):
@@ -24,6 +24,9 @@ def forecast(stages, config, targets, profile, n, posting_chars=10000, *, board_
         return (input_tokens * ir + output_tokens * out) / 1e6
 
     estimate = {}
+    if 'ingest' in stages:
+        model = config['CAREER_PROFILE_IMPORT_MODEL']
+        estimate['ingest'] = model_cost(model, 2500, 5000) + 2 * model_cost(model, 1500, 2000)
     level_tokens = ceil(len(json.dumps([targets.get('candidate_level', ''), targets.get('exclude_levels', [])])) / 3)
     relevance_cost = model_cost(HAIKU, 600 + posting_tokens + fact_tokens + level_tokens, 350)
     for stage in ('rejudge', 'rejudge-all'):
