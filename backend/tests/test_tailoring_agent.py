@@ -2,13 +2,15 @@
 import json
 from pathlib import Path
 from runpy import run_path
+from types import SimpleNamespace
 
 import pytest
 
-from career_agent.claim_checker import ANALYZE, HAIKU, RECHECK, SONNET, check_line
+from career_agent.claim_checker import ANALYZE, HAIKU, RECHECK, SONNET, check_line, metered_calls
 from career_agent.profile_facts import import_document
 from career_agent.review_packets import BuildPacketRequest, build_packet, read_packet
 from career_agent.store import Store
+from career_agent.tailoring import tailor_resume
 from career_agent.tailoring_agent import MAP, WRITE
 
 SOURCE = 'Built reports.'
@@ -25,6 +27,57 @@ def decision(ids, verdict='supported', reason='Checked the cited work.', *, conc
 
 def claim(text, ids, types=None, verdict='supported'):
     return dict(text=text, types=types or ['plain'], **decision(ids, verdict))
+
+
+@pytest.mark.parametrize('repair', [False, True])
+def test_nested_quotes_in_writer_tool_and_one_bad_requirement(tmp_path, monkeypatch, repair):
+    store = Store(tmp_path)
+    base = import_document(store, 'test', b'Experience\nAnalyst at Mill\n2022 - Present\n'
+                           b'- Audited the "ready for use" records.', 'base.txt', 'resume')
+    prose = 'Audited records marked "ready for use".'
+    names = []
+
+    class Provider:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def generate(self, messages, tools, system, **kwargs):
+            tool, = tools
+            assert tool['strict'] is True
+            name = tool['name']
+            names.append(name)
+            ctx = json.loads(messages[0]['content'])
+            if name == MAP.name:
+                [line] = [line for line in ctx['base_lines'] if line['editable']]
+                req = dict(priority='required', state='evidenced', reason='Cited audit.',
+                           base_indices=[line['old_index']], fact_ids=line['fact_ids'])
+                raw = dict(requirements=[dict(req, quote='Audit readiness'), dict(req, quote='Invented domain')])
+            elif name == WRITE.name:
+                [line] = [line for line in ctx['base_lines'] if line['editable']]
+                edits = [dict(old_index=line['old_index'], after=prose, fact_ids=line['fact_ids'])]
+                assert tool['input_schema']['properties']['edits']['type'] == 'array'
+                if 'retry_instruction' in ctx:
+                    assert ctx['previous_response_error'] == 'edits (list_type)'
+                if names.count(name) == 1 or not repair:
+                    # Live shape: a stringified array with bare quotes inside the prose.
+                    edits = json.dumps(edits).replace(r'\"', '"')
+                raw = dict(edits=edits, ordering=[])
+            else:
+                assert name == ANALYZE.name and ctx['line'] == prose
+                raw = dict(claims=[claim(prose, [ctx['cited_facts'][0]['id']])])
+            return SimpleNamespace(stop_reason='tool_use', blocks=[dict(id='test', type='tool_use', name=name, input=raw)])
+
+    monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', Provider)
+    result = tailor_resume(store, 'test', {'description': 'Audit\nreadiness'}, resume_id=base['id'],
+                           call=metered_calls(store, 'test', 'test-run'))
+    assert [r['quote'] for r in result['requirement_map']['requirements']] == ['Audit\nreadiness']
+    assert names == [MAP.name, WRITE.name, WRITE.name] + ([ANALYZE.name] if repair else [])
+    errors = [e['payload']['reason'] for e in store.events('test', 'test-run') if e['kind'] == 'invalid_structured_response']
+    assert errors == ['edits (list_type)'] * (1 if repair else 2)
+    assert any('edits (list_type)' in f for f in result['flags']) != repair
+    assert result['summary']['reworded'] == int(repair)
+    if repair:
+        assert result['lines'][-1]['text'] == prose
 
 
 @pytest.mark.parametrize('repair', [True, False])
@@ -59,13 +112,14 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair):
             facts = {f['value']: f['id'] for f in ctx['facts']}
             allowed = set(anchor['allowed_fact_ids'])
             assert {facts[SOURCE], facts[SUPPLEMENT], facts['Example Mill']} <= allowed
-            assert allowed.isdisjoint({facts['Used Python.'], facts['No Docker experience.'], facts[SECOND]})
             if 'rejected_edits' in ctx:
                 assert ctx['rejected_edits'][0]['reason'] == 'The facts do not establish ownership.'
                 assert list(lines) == [SOURCE]
+                assert {f['id'] for f in ctx['facts']} == allowed
                 text = REWRITE if repair else 'Used SQL on 900 products.'
                 ordering = []
             else:
+                assert allowed.isdisjoint({facts['Used Python.'], facts['No Docker experience.'], facts[SECOND]})
                 text = 'Owned reporting with SQL.'
                 ordering = [dict(role=anchor['role'], indices=[lines[SECOND]['old_index'], anchor['old_index']])]
             return dict(edits=[dict(old_index=anchor['old_index'], after=text, fact_ids=[facts[SUPPLEMENT]])],
@@ -123,6 +177,22 @@ def test_second_review_must_cover_each_tagged_claim_and_use_its_citations(decisi
     assert check_line(fake, 'Used SQL daily.', ['fact'], {'fact': FACT}, ['fact'])['verdict'] == 'incomplete'
 
 
+def test_recheck_shares_fact_text_but_enforces_each_claims_own_citations():
+    other = dict(id='other', key='experience.example.bullet.tests', value=SECOND, quote=SECOND)
+    def fake(step, ctx):
+        if step == ANALYZE:
+            return dict(claims=[claim('Built reports.', ['fact'], ['ownership']),
+                                claim(SECOND, ['other'], ['ownership'])])
+        assert step == RECHECK and step.limit > 800
+        assert ctx['cited_facts'] == [FACT, other]
+        assert [c['fact_ids'] for c in ctx['claims']] == [['fact'], ['other']]
+        return dict(decisions=[dict(index=i, **decision(['other'])) for i in (0, 1)])
+
+    facts = {'fact': FACT, 'other': other}
+    result = check_line(fake, 'Built reports and tested releases.', list(facts), facts, facts)
+    assert result['verdict'] == 'incomplete' and 'citations' in result['reason']
+
+
 @pytest.mark.parametrize(('first_conclusion', 'first_verdict', 'second_conclusion', 'second_verdict', 'expected'), [
     ('unsupported', 'supported', 'unsupported', 'unsupported', 'unsupported'),
     ('supported', 'unsupported', 'supported', 'supported', 'supported'),
@@ -143,8 +213,8 @@ def test_mismatch_routes_even_plain_claims_and_only_a_consistent_recheck_can_rel
             return dict(claims=[dict(text=line, types=['plain'],
                                      **decision(['fact'], first_verdict, conclusion=first_conclusion))])
         assert ctx['resume_edit_policy'] == policy
-        assert ctx['claims'] == [dict(index=0, claim=line, types=['plain'], facts=[fact])]
-        assert 'cited_facts' not in ctx
+        assert ctx['claims'] == [dict(index=0, claim=line, types=['plain'], fact_ids=['fact'])]
+        assert ctx['cited_facts'] == [fact]
         return dict(decisions=[dict(index=0, **decision(['fact'], second_verdict, conclusion=second_conclusion))])
 
     result = check_line(fake, line, ['fact', 'other'], {'fact': fact, 'other': other},
@@ -171,7 +241,7 @@ def test_even_consistent_first_pass_metric_and_people_claims_get_independent_rev
         calls.append(step)
         if step == ANALYZE:
             return dict(claims=[claim(line, ['fact'], [tag])])
-        assert ctx['line'] == line and ctx['claims'][0]['facts'] == [fact]
+        assert ctx['line'] == line and ctx['claims'][0]['fact_ids'] == ['fact'] and ctx['cited_facts'] == [fact]
         return dict(decisions=[dict(index=0, **decision([], 'unsupported', 'The relation changed.'))])
 
     result = check_line(fake, line, ['fact'], {'fact': fact}, ['fact'])
@@ -181,12 +251,11 @@ def test_even_consistent_first_pass_metric_and_people_claims_get_independent_rev
 
 def test_consistent_first_pass_rejection_remains_a_veto():
     def fake(step, ctx):
-        if step == ANALYZE:
-            return dict(claims=[claim('Owned the work.', [], ['ownership'], 'unsupported')])
-        return dict(decisions=[dict(index=0, **decision(['fact']))])
+        assert step == ANALYZE
+        return dict(claims=[claim('Owned the work.', [], ['ownership'], 'unsupported')])
 
     result = check_line(fake, 'Owned the work.', ['fact'], {'fact': FACT}, ['fact'])
-    assert result['claims'][0]['second_pass']['verdict'] == 'supported'
+    assert 'second_pass' not in result['claims'][0]
     assert result['verdict'] == 'unsupported'
 
 

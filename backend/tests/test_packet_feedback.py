@@ -57,7 +57,7 @@ def fake(monkeypatch):
             elif name in ('read_letter_instructions', 'write_cover_letter'):
                 raw = feedback_baseline(name, ctx)
             elif name == 'recheck_risky_claims':
-                raw = dict(decisions=[dict(index=c['index'], fact_ids=[f['id'] for f in c['facts']],
+                raw = dict(decisions=[dict(index=c['index'], fact_ids=c['fact_ids'],
                            verdict='supported', analysis='Same measure. CONCLUSION: supported') for c in ctx['claims']])
             else:
                 assert name == 'check_atomic_claims' and self.model == 'claude-haiku-5-5'

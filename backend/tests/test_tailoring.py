@@ -86,6 +86,19 @@ def test_removed_employer_does_not_reassign_bullets_to_a_neighbour(tmp_path):
     assert result['flags'] and all(line['grounded'] for line in result['lines'])
 
 
+def test_equivalent_active_role_anchor_keeps_its_bullets_grounded(tmp_path):
+    store = Store(tmp_path)
+    doc = import_document(store, SCOPE, b'Experience\nAnalyst at Sample Mill\n2022 - Present\n'
+                          b'- Audited stock.', 'base.txt', 'resume')
+    old, = truthfulness_lookup(store, SCOPE, 'Sample Mill')
+    current = edit_fact(store, SCOPE, old['id'], 'Sample MILL')
+    resume = tailor_resume(store, SCOPE, {}, resume_id=doc['id'])
+    assert not resume['flags'] and not resume['withheld_roles']
+    [header] = [r for r in resume['base_lines'] if 'Sample Mill' in r['text']]
+    assert current['id'] in header['fact_ids'] and old['id'] not in header['fact_ids']
+    assert any(line['text'] == 'Audited stock.' for line in resume['lines'])
+
+
 def test_only_scoped_active_skill_can_surface(tmp_path):
     store = Store(tmp_path)
     base = import_document(store, SCOPE, b'Skills\nPrototyping, SQL', 'base.txt', 'resume')['id']

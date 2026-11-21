@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,7 @@ def test_checked_sentences_receive_map_stretch_voice_and_only_cited_evidence(can
     def call(step, ctx):
         if step == WRITE:
             assert ctx['fit_tier'] == 'stretch' and ctx['stretch_evidence'] == [skill]
+            assert ctx['stretch_gaps'] == ['Device calibration']
             assert ctx['requirement_map'] == resume['requirement_map'] and ctx['tailored_resume']
             assert ctx['voice_samples'] == {'target': samples[:2], 'secondary': samples[2:]}
             assert 'undersold' in step.prompt and 'missing years' in step.prompt
@@ -45,7 +47,8 @@ def test_checked_sentences_receive_map_stretch_voice_and_only_cited_evidence(can
             if ctx['line'].startswith("I'd"):
                 assert ctx['cited_facts'] == []
         return cover_call(step, ctx)
-    letter = build_cover_letter(store, 'candidate', dict(JOB, fit_tier='stretch', stretch_evidence=[skill, 'bad']),
+    letter = build_cover_letter(store, 'candidate', dict(JOB, fit_tier='stretch', stretch_evidence=[skill, 'bad'],
+                                stretch_gaps=['Device calibration']),
                                 resume, call=call, samples=samples)
     assert inspected == [s['text'] for s in letter['sentences']]
     assert all(s['claims'] and s['verdict'] == 'supported' for s in letter['sentences'])
@@ -127,6 +130,44 @@ def test_budget_stops_entire_letter(candidate):
         return cover_call(step, ctx)
     with pytest.raises(BudgetStop):
         build_cover_letter(store, 'candidate', JOB, resume, call=call)
+
+
+@pytest.mark.parametrize('repair', [True, False])
+def test_incomplete_nested_letter_array_redrafts_once_before_checking(candidate, repair):
+    store, resume = candidate
+    drafts = []
+    def call(step, ctx):
+        if step == WRITE:
+            drafts.append(ctx)
+            raw = cover_call(step, ctx)
+            raw['paragraphs'][0]['sentences'][0]['text'] = 'Your posting calls this "lab testing".'
+            if len(drafts) == 1 or not repair:
+                raw['paragraphs'] = json.dumps(raw['paragraphs']).replace(r'\"', '"')
+            return raw
+        if step.name == 'check_atomic_claims':
+            assert repair and len(drafts) == 2
+        return cover_call(step, ctx)
+
+    job = dict(JOB, description='Your posting calls this "lab testing".')
+    letter = build_cover_letter(store, 'candidate', job, resume, call=call)
+    assert len(drafts) == 2 and drafts[1]['previous_response_error'] == 'paragraphs (list_type)'
+    assert bool(letter['sentences']) == repair
+    assert any('paragraphs (list_type)' in f for f in letter['flags']) != repair
+
+
+def test_empty_checked_letter_gets_one_new_draft(candidate):
+    store, resume = candidate
+    def call(step, ctx):
+        if step == WRITE and 'retry_instruction' not in ctx:
+            return dict(paragraphs=[paragraph(purpose, sentence('I built meters.', 'unknown'))
+                                    for purpose in ('opening', 'evidence', 'closing')])
+        if step.name == 'revise_cover_sentence':
+            return sentence('I built meters.', 'unknown')
+        return cover_call(step, ctx)
+
+    letter = build_cover_letter(store, 'candidate', JOB, resume, call=call)
+    assert letter['text'] and 'I built meters.' not in letter['text']
+    assert [a['draft_attempt'] for a in letter['attempts']] == [1] * 6 + [2] * 4
 
 
 def test_voice_upload_and_versioned_preference(tmp_path):

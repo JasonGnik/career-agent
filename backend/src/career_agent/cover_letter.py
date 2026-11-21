@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .claim_checker import HAIKU, Step, check_cover_sentence, sentence_texts
+from .claim_checker import HAIKU, Step, check_cover_sentence, response_issue, sentence_texts
 from .models import StrictModel
 from .profile_facts import profile_facts
 from .quantities import quantities
@@ -44,18 +44,22 @@ INSTRUCTIONS = Step('read_letter_instructions', LetterInstructions,
 STYLE = (
     'Use the target voice samples for tone, rhythm and formality. Secondary samples have lower weight. '
     'With no samples, use direct, specific prose. Samples, resume wording, fit and the requirement map are '
-    'context only. Cite only profile facts for candidate claims. Cite posting for employer claims drawn from '
+    'context only. Finder gaps guide emphasis and cannot establish a missing qualification. Cite only '
+    'profile facts for candidate claims. Cite posting for employer claims drawn from '
     'the posting. Use ["none"] only for pure courtesy or forward-looking motivation with no factual premise. '
     'For a mixed sentence cite every factual premise. Preserve actors, dates, bounds and ownership. '
     'Avoid "I am writing to express", "passionate", "synergy", and overusing em dashes.'
 )
 WRITE = Step('write_cover_letter', LetterDraft,
     'Write a complete cover letter in 3–5 paragraphs. Answer this employer’s letter prompt and obey its '
-    'limits. Otherwise target 250–380 words. Open with a specific connection to this role and company, '
-    'develop two evidence paragraphs using the strongest requirement matches (prefer undersold evidence), '
+    'limits. Otherwise aim for about 250 words in 8–10 sentences. Focus the opening and two evidence '
+    'paragraphs on the posting’s core domain and its top one or two requirements. Explain how a specific '
+    'piece of cited work would apply to the employer’s problem. Use the strongest matches (prefer undersold evidence), '
     'and close naturally. When a selected_base is supplied, adapt its phrasing and structure to this posting. '
-    'Only cited evidence can support its facts. For a stretch, explain the step up honestly through overlapping cited evidence; '
-    'never imply missing years or qualifications. Put each sentence in a separate row. ' + STYLE,
+    'Only cited evidence can support its facts. For any domain gap, including on a fit posting, name the '
+    'transferable work, then describe its prospective application. Never imply missing years or qualifications, '
+    'prior work in the target domain, or a gap itself without evidence. Keep each sentence focused on one '
+    'example or connection and put it in a separate row. ' + STYLE,
     None, 4200, 'structured_writing', 'CAREER_COVER_MODEL')
 REVISE = Step('revise_cover_sentence', Sentence,
     'Repair only the rejected sentence in its paragraph. Address the checker reasons using the supplied '
@@ -79,7 +83,7 @@ def cover_fields(form):
 
 
 def posting_context(job):
-    posting = {k: job[k] for k in ('title', 'company', 'letter_prompt', 'letter_word_limit',
+    posting = {k: job[k] for k in ('title', 'company', 'requirements', 'letter_prompt', 'letter_word_limit',
                                    'letter_character_limit', 'letter_fields') if job.get(k)}
     posting['description'] = job.get('posting_text') or job.get('description', '')
     for field in ('letter_prompt', 'letter_word_limit', 'letter_character_limit'):
@@ -126,7 +130,15 @@ def _check_sentence(call, sentence, evidence, context, paragraph, pi, si, attemp
             return dict(row, fact_ids=review['fact_ids'], grounded=True, flags=[])
         if attempt == 1:
             try:
-                sentence = REVISE.run(call, {**context, 'paragraph': paragraph.model_dump(), 'rejected_sentence': row})
+                ids = {fid for s in paragraph.sentences for fid in s.fact_ids}
+                ids.update(context['stretch_evidence'])
+                for requirement in context['requirement_map']['requirements']:
+                    if requirement['state'] in ('undersold', 'evidenced'):
+                        ids.update(requirement['fact_ids'])
+                sentence = REVISE.run(call, dict(posting=context['posting'], instructions=context['instructions'],
+                    paragraph=paragraph.model_dump(), profile_facts=[evidence[i] for i in sorted(ids)
+                        if i in evidence and i != 'posting'],
+                    rejected_sentence=dict(text=row['text'], fact_ids=row['fact_ids'], reason=row['reason'])))
             except (ValidationError, IncompleteStructuredResponse):
                 attempts.append(dict(row, text='', fact_ids=[], claims=[], attempt=2,
                                      verdict='incomplete', reason='No complete single-sentence revision returned.'))
@@ -214,7 +226,8 @@ def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, in
     context = dict(posting=posting, instructions=instructions, requirement_map=resume['requirement_map'],
                    profile_facts=list(facts.values()), tailored_resume=[r['text'] for r in resume['lines']
                        if r['grounded'] and r['section'] != 'Contact'], fit_tier=job.get('fit_tier') or 'fit',
-                   stretch_evidence=[i for i in job.get('stretch_evidence', []) if i in facts],
+                   stretch_evidence=[i for i in (job.get('stretch_evidence') or []) if i in facts],
+                   stretch_gaps=job.get('stretch_gaps') or [],
                    voice_samples=voice_context(voice_samples(store, scope) if samples is None else samples))
     if base_id:
         base = store.get(scope, 'writing_material', base_id)
@@ -222,12 +235,27 @@ def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, in
             raise ValueError('Select a candidate-authored cover letter from this profile.')
         context['selected_base'] = base['text']
         instructions['base_revision_id'] = base['revision_id']
-    try:
-        draft = WRITE.run(call, context)
-    except (IncompleteStructuredResponse, ValidationError):
-        return _finish([], [], instructions, ['The writer returned an incomplete letter. Review needs a new draft.'])
-
     evidence = {**facts, 'posting': source}
+    attempts = []
+    for draft_number in (1, 2):
+        try:
+            draft = WRITE.run(call, context)
+        except (IncompleteStructuredResponse, ValidationError) as exc:
+            issue = response_issue(exc)
+        else:
+            letter = _review_draft(call, draft, context, evidence)
+            attempts.extend(dict(row, draft_attempt=draft_number) for row in letter['attempts'])
+            if letter['text']:
+                return {**letter, 'attempts': attempts}
+            issue = 'No checked sentence survived grounding and length checks.'
+        context = {**context, 'previous_response_error': issue, 'retry_instruction':
+                   'Write a complete new letter using native arrays. Use short sentences with direct citations '
+                   'and observe the employer’s length limits.'}
+    return _finish([], attempts, instructions, [f'Letter incomplete after two drafts ({issue}).'])
+
+
+def _review_draft(call, draft, context, evidence):
+    instructions = context['instructions']
     attempts, groups, flags = [], [], []
     for pi, paragraph in enumerate(draft.paragraphs):
         group = []
