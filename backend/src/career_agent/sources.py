@@ -34,14 +34,15 @@ def public_feed(url, *, params=None, max_bytes=8_000_000):
     return json.loads(body)
 
 
-def greenhouse(boards, query, *, full_board=False):
+def greenhouse(boards, query, *, full_board=False, eu=False):
     jobs, failures = [], []
     words = set(re.findall(r"\w+", query.lower())) - {"roles", "jobs", "and", "the", "a"}
     for board in boards:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", board):
             raise ValueError("Board identifiers must contain only letters, digits, underscores or hyphens")
         try:
-            rows = public_feed(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs",
+            host = "boards-api.eu.greenhouse.io" if eu else "boards-api.greenhouse.io"
+            rows = public_feed(f"https://{host}/v1/boards/{board}/jobs",
                                params={"content": "true"}, max_bytes=40_000_000 if full_board else 8_000_000)["jobs"]
             for job in rows if full_board else rows[:1000]:
                 if not full_board and not words.intersection(re.findall(r"\w+", job["title"].lower())):

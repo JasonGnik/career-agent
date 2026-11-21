@@ -1,8 +1,17 @@
 """Source aliases for the same requisition; never merge on title/company alone."""
+import hashlib
 import re
 from urllib.parse import urlsplit, parse_qs, parse_qsl, urlencode, urlunsplit
 
 TRACKING = {'trk', 'trackingid', 'refid', 'ref', 'source', 'src', 'gh_src', 'lever-source'}
+
+
+# Public SmartRecruiters links can append a human-readable title to the posting ID.
+SMARTRECRUITERS_HOST = 'jobs.smartrecruiters.com'
+SMARTRECRUITERS_PATH = re.compile(
+    r'/([A-Za-z0-9_-]{1,80})/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9]+)'
+    r'(?:-[^/]+)?/?'
+)
 
 
 def canonical_posting(url):
@@ -20,6 +29,8 @@ def canonical_posting(url):
             if m:
                 region = 'eu:' if '.eu.' in host else ''
                 return f'greenhouse:{region}{m[1].casefold()}:{m[2]}'
+        if host == SMARTRECRUITERS_HOST and (m := SMARTRECRUITERS_PATH.fullmatch(path)):
+            return f'smartrecruiters:{m[1].casefold()}:{m[2].casefold()}'
         if host in {'jobs.ashbyhq.com', 'jobs.lever.co', 'jobs.eu.lever.co'}:
             parts = path.strip('/').split('/')
             if len(parts) in {2, 3} and (len(parts) == 2 or parts[2] in {'application', 'apply'}):
@@ -30,6 +41,11 @@ def canonical_posting(url):
         return urlunsplit((p.scheme.lower(), p.netloc.lower(), path, query, ''))
     except (ValueError, TypeError):
         return None
+
+
+def web_job_id(url):
+    """Keep a public posting's source ID stable across index and employer-feed discoveries."""
+    return 'web:' + hashlib.sha256(canonical_posting(url).encode()).hexdigest()[:24]
 
 
 def job_identity_keys(job):

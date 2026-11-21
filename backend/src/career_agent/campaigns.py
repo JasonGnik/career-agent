@@ -6,6 +6,7 @@ so a crash between queueing and checkpointing can safely repeat the advance.
 import hashlib
 import json
 from .store import ident, now
+from .relevance import queue_candidates
 from .models import StrictModel
 from pydantic import Field
 from typing import Literal
@@ -84,7 +85,8 @@ def advance_campaigns(store, scope='local-candidate'):
             campaign['status'] = 'discovering'
         else:
             campaign['status'] = 'preparing'
-            known = {j['job_id'] for j in campaign['jobs']}
+            known = {j['job_id'] for j in campaign['jobs']} | set(campaign.get('assessed_ids', []))
+            candidates = []
             for job in discovery.get('jobs', []):
                 if job['id'] not in known:
                     job = dict(job)
@@ -101,9 +103,21 @@ def advance_campaigns(store, scope='local-candidate'):
                             'observed_at': page.get('observed_at') or page.get('fetched_at'),
                             'content_hash': hashlib.sha256(page['content'].encode()).hexdigest()}
                         store.event(scope, discovery['id'], 'writing_handoff_evidence', {'source_id': job['id'], 'content_hash': job['posting_evidence']['content_hash']})
-                    campaign['jobs'].append({'job_id': job['id'], 'title': job['title'], 'company': job['company'],
-                                             'status': 'pending', 'job_snapshot': job})
+                    candidates.append(job)
                     known.add(job['id'])
+            if candidates:
+                try:
+                    eligible = queue_candidates(store, scope, discovery['id'], candidates,
+                                                prefs=campaign['preferences'], queue_id=campaign['id'])
+                except Exception as exc:
+                    # Repeated worker ticks must not retry uncertain paid calls.
+                    campaign.update(status='partial', stop_reason=f'Relevance assessment stopped ({type(exc).__name__})',
+                                    updated_at=now())
+                    store.put(scope, 'campaign', campaign['id'], campaign)
+                    continue
+                campaign['jobs'].extend({'job_id': j['id'], 'title': j['title'], 'company': j['company'],
+                                         'status': 'pending', 'job_snapshot': j} for j in eligible)
+                campaign['assessed_ids'] = sorted(known)
             for item in campaign['jobs']:
                 try:
                     job = item['job_snapshot']
@@ -148,7 +162,8 @@ def advance_campaigns(store, scope='local-candidate'):
                 except ValueError as exc:
                     item.update(status="needs_attention", reason=str(exc))
             if not campaign['jobs']:
-                campaign.update(status='partial', stop_reason=discovery.get('stop_reason') or discovery['status'])
+                campaign.update(status='partial', stop_reason='No fit or stretch jobs' if campaign.get('assessed_ids')
+                                else discovery.get('stop_reason') or discovery['status'])
             elif all(j['status'] in ('draft_ready', 'needs_attention') for j in campaign['jobs']):
                 complete = len(campaign['jobs']) >= campaign['max_results'] and all(j['status'] == 'draft_ready' for j in campaign['jobs'])
                 campaign.update(status='completed' if complete else 'partial',

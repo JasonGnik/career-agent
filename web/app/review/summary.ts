@@ -4,7 +4,8 @@ const fitLabels: Record<string, string> = {
   strong_match: 'Strong fit', poor_fit: 'Poor fit', stretch: 'Stretch fit', needs_review: 'Check fit',
 };
 
-export function fitSummary(packet: Pick<ReviewPacket, 'fit_score'>, assessment?: JobFit) {
+export function fitSummary(packet: Pick<ReviewPacket, 'fit_score'>, assessment?: JobFit, tier?: Job['fit_tier']) {
+  if (tier) return { fit: 'Fit', stretch: 'Stretch', out: 'Out' }[tier];
   for (const score of [packet.fit_score, assessment?.score]) {
     if (typeof score === 'number' && Number.isFinite(score)) return 'Fit ' + score;
   }

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { approveReview, loadQueueItem, loadReviewQueue, type QueueEntry, type QueueItem } from '../api';
 import { DoneScreen } from '../done/screen';
 import { TopBar } from '../shell';
-import { PacketSection } from './packet-sections';
+import { PacketSection, StretchEvidence } from './packet-sections';
 import { deriveReviewStatus, labels, sections, type Section } from './status';
 import { fitSummary } from './summary';
 import './review.css';
@@ -99,7 +99,7 @@ function ReviewCard({ item, counter, advance, reload }: {
   }, [approve, busy, edit, open, select, skip]);
 
   const criteria = packet.criteria;
-  const why = job?.fit?.reasons?.[0] || job?.reason || (criteria.total ?
+  const why = job?.judgment?.reason || job?.fit?.reasons?.[0] || job?.reason || (criteria.total ?
     criteria.met + ' of your ' + criteria.total + ' criteria matched this posting.' : 'This packet is ready to inspect.');
   const feedback = message || warning;
   return <>
@@ -107,9 +107,10 @@ function ReviewCard({ item, counter, advance, reload }: {
       <header className="rv-intro">
         <div><p className="rv-kicker">{[packet.job.company, job?.location || packet.form?.locations.join(' / ')].filter(Boolean).join(' · ')}</p>
           <h1 id="review-title">{packet.job.title}</h1></div>
-        <span className="rv-fit" title="Saved fit assessment">{fitSummary(packet, job?.fit)}</span>
+        <span className="rv-fit" title={job?.judgment ? 'Model relevance score ' + job.judgment.score + ' of 3' : 'Saved fit assessment'}>{fitSummary(packet, job?.fit, job?.fit_tier)}</span>
       </header>
       <p className="rv-why" title={why}>{why}</p>
+      {job?.fit_tier === 'stretch' && <StretchEvidence job={job} packet={packet} />}
       {status.flag && <p className="rv-flag"><span aria-hidden>!</span>{status.flag}</p>}
       <div className="rv-pills" role="group" aria-label="Packet sections" aria-description="Use left and right arrows to inspect sections. Escape closes a section.">
         {sections.map(section => <button key={section} id={'pill-' + section} ref={el => { pillRefs.current[section] = el; }}

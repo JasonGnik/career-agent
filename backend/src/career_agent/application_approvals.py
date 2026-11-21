@@ -158,19 +158,24 @@ def claim_approved_attempt(store, scope, job_id, application_id, draft_version):
 
 
 def review_queue(store, scope):
+    from .relevance import QUEUE_TIERS, queue_rank
     queue = []
     for review in store.all(scope, 'application_review'):
         app_id, job_id = review['id'], review['job_id']
+        job = store.get(scope, 'job', job_id) or {}
+        if job.get('fit_tier') not in QUEUE_TIERS:
+            continue
         draft = current_draft(store, scope, job_id, app_id)
         if not draft or store.get(scope, 'submission_attempt', app_id):
             continue
         writing = store.get_run(scope, draft['writing_run_id']) if draft['writing_run_id'] else {}
-        queue.append({k: draft[k] for k in ('job_id', 'draft_version', 'page_url', 'fields',
+        item = {k: draft[k] for k in ('job_id', 'draft_version', 'page_url', 'fields',
                       'resume_name', 'resume_text', 'attachments')} | {
             'application_id': app_id, 'job': draft['job'],
             **({'packet_version': draft['ats_packet']['packet_version']} if draft.get('ats_packet', {}).get('packet_version') else {}),
             'model_assessments': draft.get('model_assessments', []),
             'cover_letter_text': draft.get('packet_letter_text') or writing.get('writing_report', {}).get('cover_letter_text'),
             'approval_pending': bool(approval_for(store, scope, draft)),
-        })
-    return queue
+        }
+        queue.append((queue_rank(job), item))
+    return [item for _, item in sorted(queue, key=lambda row: row[0])]

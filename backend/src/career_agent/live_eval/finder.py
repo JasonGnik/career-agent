@@ -1,25 +1,17 @@
 """Run both discovery arms, preserve observations, then judge each verified identity once."""
-import re
-from itertools import product
-from typing import Literal
-
-from pydantic import Field
+from itertools import groupby, product
 
 from .. import tavily_search
+from ..employer_boards import Board, SmartDetails, board_plan, discovered_boards, mark_scanned, matches, remember_boards
+from ..store import now
 from ..job_identity import canonical_posting
-from ..models import StrictModel
+from ..relevance import QUEUE_TIERS, RUBRIC, TIERS, Relevance, queue_rank, relevance_context, tier_fields
 from ..providers import AnthropicProvider, BudgetStop
 from ..writing_structured import structured_result
 from .boards import BoardIndex, DEFAULT_TARGETS, DOMAINS
 
 ARMS = ('boards', 'tavily')
 SCOPE = 'live-eval'
-
-
-class Relevance(StrictModel):
-    score: int = Field(strict=True, ge=0, le=3)
-    reason: str = Field(min_length=1, max_length=800)
-    reason_group: Literal['Excluded level', 'Required experience', 'Role fit', 'Location', 'Other'] | None = None
 
 
 def clamp_explanations(value, schema, definitions, path=''):
@@ -57,33 +49,6 @@ def judge(store, rid, schema, tool_name, rubric, context, output_limit, *, model
     return schema.model_validate(raw)
 
 
-def words(text):
-    tokens = re.findall(r'[a-z0-9]+', text.casefold())
-    singulars = {'solutions': 'solution', 'engineers': 'engineer', 'engineering': 'engineer'}
-    return {singulars.get(t, t) for t in tokens}
-
-
-def matches(job, targets):
-    title = words(job['title'])
-    # AI is often in the department or posting body. Let the relevance judge decide that specialization.
-    if not any((words(role) - {'ai'} or {'ai'}) <= title for role in targets['roles']):
-        return False
-    location = words(job['location'])
-    for target in targets['locations']:
-        requested = words(target)
-        if 'remote' in requested:
-            if 'remote' not in location and job.get('remote_status') != 'remote':
-                continue
-            if requested & {'us', 'usa'}:
-                if location & {'us', 'usa'} or {'united', 'states'} <= location or 'u.s.' in job['location'].lower():
-                    return True
-            elif requested - {'remote'} <= location:
-                return True
-        elif requested <= location or (',' in target and words(target.split(',')[0]) <= location):
-            return True
-    return False
-
-
 def summarize(finder):
     counts = {}
     identities = {}
@@ -92,10 +57,10 @@ def summarize(finder):
         keys = {h['identity'] for h in hits}
         identities[arm] = keys
         open_keys = keys.intersection(finder['verified'])
-        judged = {k for k in open_keys if k in finder['judgments']}
+        judged = {k for k in open_keys if finder['judgments'].get(k, {}).get('tier') in TIERS}
         counts[arm] = dict(found=len(hits), unique=len(keys), duplicates=len(hits)-len(keys),
                            real_open=len(open_keys), judged=len(judged),
-                           relevant=sum(finder['judgments'][k]['score'] >= 2 for k in judged))
+                           relevant=sum(finder['judgments'][k].get('tier') in QUEUE_TIERS for k in judged))
     finder['arms'] = counts
     finder['overlap'] = sorted(identities['boards'] & identities['tavily'])
     linkedin = [hit for hit in finder['observations']['tavily']
@@ -105,9 +70,12 @@ def summarize(finder):
 
 
 def benchmark(store, targets, facts, result):
-    index = BoardIndex()
+    index = BoardIndex(targets.get('max_boards_per_run', DEFAULT_TARGETS['max_boards_per_run']))
+    details = SmartDetails()
+    started = now()
+    configured = {Board(ats, name).key for ats, names in targets['boards'].items() for name in names}
     result.update(observations={arm: [] for arm in ARMS}, verified={}, judgments={}, errors=index.failures,
-                  queries=[], boards=[], targets=targets)
+                  queries=[], boards=[], targets=targets, boards_auto_added=[], jobs_via_auto_added_boards=0)
     rid = 'finder'
 
     def record(arm, source, job, origin, listing, method):
@@ -122,21 +90,27 @@ def benchmark(store, targets, facts, result):
             result['verified'][identity] = listing
 
     try:
-        for ats, boards in targets['boards'].items():
-            for board in boards:
-                jobs = index.get(ats, board)
-                matched = [job for job in jobs if matches(job, targets)]
-                check = {'ats': ats, 'board': board, 'listed': len(jobs), 'matched': len(matched)}
-                result['boards'].append(check)
-                store.event(SCOPE, rid, 'board_read', check)
-                for job in matched:
-                    record('boards', f'{ats}/{board}', job, f'{ats}/{board}', job, 'Listed in public board API')
+        learned_jobs = set()
+        for board, origin in board_plan(store, SCOPE, targets):
+            jobs = index.get(board.ats, board.board, eu=board.eu)
+            matched = [job for job in jobs if matches(job, targets)]
+            remember_boards(store, SCOPE, (j['url'] for j in jobs))
+            mark_scanned(store, SCOPE, board)
+            check = {'ats': board.ats, 'board': board.board, 'eu': board.eu, 'source': board.label,
+                     'origin': origin, 'listed': len(jobs), 'matched': len(matched)}
+            result['boards'].append(check)
+            store.event(SCOPE, rid, 'board_read', check)
+            for job in matched:
+                details.populate(job)
+                record('boards', board.label, job, board.label, job, 'Listed in public board API')
+                if origin == 'discovered':
+                    learned_jobs.add(canonical_posting(job['url']))
+            result['jobs_via_auto_added_boards'] = len(learned_jobs)
 
         provider = AnthropicProvider(store, SCOPE, rid)
-        queries = [(f'{role} jobs {loc}', DOMAINS) for role, loc in product(targets['roles'], targets['locations'])]
-        queries.append((f"{targets['roles'][0]} jobs {targets['locations'][0]}", ['linkedin.com']))
-        for query, domains in queries:
-            source = 'Tavily LinkedIn identify' if domains == ['linkedin.com'] else 'Tavily ATS'
+        for role, location in product(targets['roles'], targets['locations']):
+            query, domains = f'{role} jobs {location}', DOMAINS
+            source = 'Tavily ATS'
             store.event(SCOPE, rid, 'eval_unit', {'stage': 'finder', 'sources': [source], 'arms': ['tavily']})
             prefs = {'source_domains': domains, 'locations': targets['locations'], 'roles': targets['roles']}
             result['queries'].append({'query': query, 'domains': domains})
@@ -148,12 +122,17 @@ def benchmark(store, targets, facts, result):
                 result['errors'].append({'query': query, 'reason': 'Invalid or incomplete search extraction'})
                 continue
             result['errors'].extend({'query': query, **error} for error in errors)
+            remember_boards(store, SCOPE, (j['url'] for j in jobs))
             for job in jobs:
                 listing, method = index.verify(job)
+                if listing:
+                    details.populate(listing)
                 record('tavily', source, job, query, listing, method)
 
         judge_missing(store, result, facts)
     finally:
+        result['boards_auto_added'] = [r for r in discovered_boards(store, SCOPE, since=started)
+                                      if Board(r['ats'], r['board'], bool(r['eu'])).key not in configured]
         summarize(result)
 
 
@@ -169,8 +148,9 @@ def observation_source(arm, hit):
 def judge_missing(store, result, facts):
     rid = 'finder'
     targets = result['targets']
+    fact_ids = {fact['id'] for fact in facts}
     for identity, job in result['verified'].items():
-        if identity in result['judgments']:
+        if result['judgments'].get(identity, {}).get('tier'):
             continue
         arms = [a for a in ARMS if any(x['identity'] == identity for x in result['observations'][a])]
         sources = sorted({observation_source(a, hit) for a in arms for hit in result['observations'][a]
@@ -178,22 +158,11 @@ def judge_missing(store, result, facts):
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'finder', 'arms': arms, 'sources': sources, 'identity': identity})
         invalid = {'identity': identity, 'reason': 'Invalid relevance judgment'}
         try:
-            decision = judge(store, rid, Relevance, 'rate_posting',
-                             'Judge realistic fit using the imported resume qualifications and candidate_level '
-                             'when available, along with role duties and hiring location. Score 0 if the title or '
-                             'description clearly targets an excluded level, or if it requires far more years of '
-                             'experience than the candidate has. Distinguish the level of this opening from titles '
-                             'of colleagues, and required experience from preferences. State the years asked for '
-                             'in the reason when specified. Do not invent candidate tenure or job requirements. '
-                             'Otherwise score 3 for a direct supported match, 2 for plausible adjacent fit with '
-                             'compatible geography, 1 for weak fit or unknown geography, 0 for incompatible. '
-                             'Give the primary reason_group and explain the deciding evidence in reason.',
-                             {'roles': targets['roles'], 'locations': targets['locations'], 'facts': facts,
-                              'candidate_level': targets.get('candidate_level', ''),
-                              'exclude_levels': targets.get('exclude_levels', DEFAULT_TARGETS['exclude_levels']),
-                              'posting': {k: job[k] for k in ('title', 'location', 'company', 'description')},
-                              'workplace': job.get('remote_status')}, 350)
-            result['judgments'][identity] = decision.model_dump(exclude_none=True)
+            decision = judge(store, rid, Relevance, 'rate_posting', RUBRIC,
+                             relevance_context(job, targets, facts), 700)
+            judgment = decision.check_citations(fact_ids)
+            result['judgments'][identity] = judgment
+            result['verified'][identity] = {**job, **tier_fields(judgment), 'judgment': judgment}
             result['errors'] = [error for error in result['errors'] if error != invalid]
         except BudgetStop:
             raise
@@ -203,13 +172,16 @@ def judge_missing(store, result, facts):
 
 
 def select(finder, limit):
-    qualified = sorted((k for k, j in finder['judgments'].items() if j['score'] >= 2 and k in finder['verified']),
-                       key=lambda k: (-finder['judgments'][k]['score'], k))
-    # First take the best from each employer, then fill any remaining slots by score.
-    seen, first, rest = set(), [], []
-    for key in qualified:
-        company = finder['verified'][key]['company'].casefold()
-        (rest if company in seen else first).append(key)
-        seen.add(company)
-    return [{**finder['verified'][k], 'identity': k, 'judgment': finder['judgments'][k]}
-            for k in (first + rest)[:limit]]
+    candidates = [{**finder['verified'][key], **tier_fields(j), 'identity': key, 'judgment': j}
+                  for key, j in finder['judgments'].items() if key in finder['verified'] and j.get('tier') in QUEUE_TIERS]
+    candidates.sort(key=lambda job: (*queue_rank(job), job['identity']))
+    ordered = []
+    # Preserve employer diversity within a tier and overlap band. Keep all fits ahead of stretches.
+    for _, band in groupby(candidates, key=lambda job: queue_rank(job)[:2]):
+        seen, repeats = set(), []
+        for job in band:
+            company = job['company'].casefold()
+            (repeats if company in seen else ordered).append(job)
+            seen.add(company)
+        ordered.extend(repeats)
+    return ordered[:limit]

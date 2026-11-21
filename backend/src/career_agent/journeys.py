@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from .relevance import queue_candidates
 from .store import Store, ident, now
 
 SCOPE='local-candidate'
@@ -19,6 +20,7 @@ def view(store,row):
     runs={r['id']:r for r in store.runs(SCOPE)}
     result={**row, 'jobs':[dict(j) for j in row.get('jobs',[])]}
     result.pop('authorization', None)
+    result.pop('saved_candidates', None)
     if row.get('jobs'):
         _refresh_submission_states(store,result)
         if sum(j['status']=='completed' for j in result['jobs']) >= row.get('max_results',1):
@@ -79,7 +81,8 @@ def create(store,source,*,max_results=1,cover_letter=True):
         raise ValueError('Configure at least one employer board in Search settings')
     if source=='web':
         from .ats_schema import GREENHOUSE, LEVER, ASHBY
-        preferences['preferences']['source_domains'] = sorted(GREENHOUSE | LEVER | {ASHBY})
+        from .job_identity import SMARTRECRUITERS_HOST
+        preferences['preferences']['source_domains'] = sorted(GREENHOUSE | LEVER | {ASHBY, SMARTRECRUITERS_HOST})
         preferences['preferences']['search_note']=(preferences['preferences'].get('search_note','')+' Prefer a direct employer posting. Use a focused role query. For nationwide US remote jobs, do not require the city name in the keyword query; still check hiring geography.').strip()
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -98,10 +101,7 @@ def create_from_discovery(store, discovery_run_id, *, cover_letter=True):
     if not jobs or len(jobs) > 20 or len({j['id'] for j in jobs}) != len(jobs):
         raise ValueError('Saved discovery must contain 1–20 distinct jobs')
     row = create(store, discovery['source'], max_results=len(jobs), cover_letter=cover_letter)
-    row.update(discovery_run_id=discovery_run_id, saved_discovery=True,
-               jobs=[{'job_id':j['id'],'title':j['title'],'company':j.get('company'),
-                      'job_snapshot':j,'status':'pending','stage':'writing' if cover_letter else 'applying'} for j in jobs],
-               stage='writing' if cover_letter else 'applying')
+    row.update(discovery_run_id=discovery_run_id, saved_discovery=True, saved_candidates=jobs)
     store.put(SCOPE, 'journey', row['id'], {k:v for k,v in row.items() if k != 'id'})
     return row
 
@@ -226,6 +226,17 @@ def run(store,jid):
         fresh=store.get(SCOPE,'journey',jid) or {}
         row['run_ids']=list(dict.fromkeys([*row.get('run_ids',[]),*fresh.get('run_ids',[])]))
         row.update(changes,updated_at=now());store.put(SCOPE,'journey',jid,row)
+    def tiered_batch(rid, candidates):
+        from .job_identity import job_identity_keys
+        eligible = queue_candidates(store, SCOPE, rid, candidates,
+                                    prefs=row['preferences_snapshot']['preferences'], queue_id=jid)
+        kept = {j['id'] for j in eligible}
+        excluded = [j for j in candidates if j['id'] not in kept]
+        row['exclude_job_ids'] = sorted(set(row.get('exclude_job_ids', [])) | {j['id'] for j in excluded})
+        row['exclude_identity_keys'] = sorted(set(row.get('exclude_identity_keys', []))
+                                              .union(*(job_identity_keys(j) for j in excluded)))
+        return eligible
+
     def getrun(rid):return next((r for r in store.runs(SCOPE) if r['id']==rid),None)
     activated=False
     try:
@@ -250,9 +261,26 @@ def run(store,jid):
             discovery=getrun(rid)
             if not discovery or discovery['status'] in ('queued','running','interrupted'):
                 raise ValueError('Discovery checkpoint interrupted; inspect and reconcile the run before continuing')
-            if not row.get('jobs'):
-                jobs=discovery.get('jobs',[])[:row.get('max_results',1)]
-                if not jobs:raise ValueError('Discovery found no new eligible jobs. '+discovery.get('summary',''))
+            if row.get('jobs') and not row.get('initial_queue_judged'):
+                # Resume outstanding pre-tier jobs without revisiting started work or receipts.
+                _refresh_submission_states(store, row)
+                pending = {i['job_id']: i for i in row['jobs'] if i['status'] == 'pending'
+                           and not (i.get('application_started') or i.get('writing_run_id') or i.get('application_run_id'))}
+                if pending:
+                    eligible = tiered_batch(rid, [i['job_snapshot'] for i in pending.values()])
+                    row['jobs'] = [i for i in row['jobs'] if i['job_id'] not in pending]
+                    row['jobs'].extend({**pending[j['id']], 'job_snapshot': j} for j in eligible)
+                row['initial_queue_judged'] = True
+                save()
+            if not row.get('jobs') and not row.get('initial_queue_judged'):
+                candidates = row.get('saved_candidates', discovery.get('jobs', []))
+                if not candidates:
+                    raise ValueError('Discovery found no new eligible jobs. '+discovery.get('summary',''))
+                jobs = tiered_batch(rid, candidates)[:row.get('max_results', 1)]
+                row.pop('saved_candidates', None)
+                row['initial_queue_judged'] = True
+                if row.get('saved_discovery') and jobs:
+                    row['max_results'] = len(jobs)
                 row['jobs']=[{'job_id':j['id'],'title':j['title'],'company':j.get('company'),'job_snapshot':j,'status':'pending','stage':'writing' if row.get('cover_letter',True) else 'applying'} for j in jobs]
                 save()
             from .planner import decide, progress, exclusions, fresh_candidates
@@ -376,7 +404,8 @@ def run(store,jid):
                     replacement=getrun(rrid)
                     if not replacement or replacement['status'] in ('queued','running','interrupted'):
                         raise ValueError('Replacement discovery interrupted; reconcile before continuing')
-                fresh=fresh_candidates(row,replacement.get('jobs',[]),decision['count'],owned_jobs)
+                candidates = fresh_candidates(row, replacement.get('jobs', []), len(replacement.get('jobs', [])), owned_jobs)
+                fresh = tiered_batch(rrid, candidates)[:decision['count']]
                 row.pop('replacement_discovery_run_id',None)
                 row['jobs'].extend({'job_id':j['id'],'title':j['title'],'company':j.get('company'),
                                    'job_snapshot':j,'status':'pending','stage':'writing' if row.get('cover_letter',True) else 'applying'} for j in fresh)

@@ -18,6 +18,8 @@ def test_requires_materials_budget_and_only_one_active_journey(tmp_path):
 
 
 def test_routes_one_new_job_to_writer_and_application_without_research(tmp_path,monkeypatch):
+ from career_agent.relevance import Relevance
+ monkeypatch.setattr('career_agent.relevance.rate_queue_job',lambda *args: Relevance(tier='fit',score=3,reason='Matches.'))
  s=prepared(tmp_path);j=create(s,'web');calls=[]
  job={'id':'new','title':'Implementation','company':'Example','url':'https://example.com/job','posting_text':'Implement software with customers','availability':'page_checked'}
  def discovery(store,r):store.finish(SCOPE,r['id'],'completed',{'jobs':[job]})
@@ -64,7 +66,7 @@ def test_saved_discovery_freezes_exact_jobs_without_search(tmp_path):
  job={'id':'saved','title':'Implementation Specialist','company':'Example','url':'https://example.com/jobs/1'}
  s.finish(SCOPE,rid,'completed',{'jobs':[job]})
  row=create_from_discovery(s,rid)
- assert row['jobs'][0]['job_snapshot']==job
+ assert row['saved_candidates']==[job] and not row['jobs']
  assert row['discovery_run_id']==rid and row['saved_discovery']
  assert 'authorization' not in row
  assert row['run_ids']==[]
@@ -103,3 +105,47 @@ def test_new_discovery_skips_jobs_owned_by_unfinished_workflow(tmp_path):
  row=create(s,'web')
  assert row['exclude_job_ids']==['waiting']
  assert 'https://example.com/jobs/waiting' in row['exclude_identity_keys']
+
+
+def test_queue_handoff_judges_with_scoped_facts_and_reuses_decisions(tmp_path, monkeypatch):
+    from career_agent.profile_facts import import_document
+    from career_agent.relevance import queue_candidates
+    from career_agent import providers, writing_structured
+    from career_agent.writing_store import writing_snapshot
+
+    store = prepared(tmp_path)
+    import_document(store, SCOPE, b'Example Candidate\nSkills\nSQL\n', 'resume.txt', 'resume')
+    row = create(store, 'web')
+    roles = ['Senior Solutions Engineer', 'Solutions Engineer', 'Staff Solutions Engineer', 'Uncited stretch']
+    jobs = [dict(id=str(i), title=title, company='Example', url=f'https://example.test/jobs/{i}',
+                 description='SQL and customer implementations', location='Chicago') for i, title in enumerate(roles)]
+    for job in jobs[1:]:
+        store.put(SCOPE, 'job', job['id'], job)
+    def provider(store, scope, run_id, *, model, search_required):
+        assert model == 'claude-haiku-5-5' and scope == SCOPE and run_id == 'discovery' and not search_required
+        return object()
+    calls = []
+    def structured(store, scope, rid, provider, tool, context, system, stage, limit):
+        calls.append(context['posting']['title'])
+        assert context['exclude_levels'] == []
+        if calls[-1].startswith('Senior'):
+            sql = next(f for f in context['facts'] if f['key'] == 'skills.sql')
+            return dict(tier='stretch', score=1, reason='SQL implementation overlap.', stretch_evidence=[sql['id']],
+                        gaps=['Depth of customer deployment experience'])
+        if calls[-1].startswith('Staff'):
+            return dict(tier='out', score=3, reason='Staff level.')
+        if calls[-1] == 'Uncited stretch':
+            return dict(tier='stretch', score=3, reason='Unsupported.', stretch_evidence=['missing'], gaps=['Ownership'])
+        return dict(tier='fit', score=2, reason='Realistic implementation duties.')
+    monkeypatch.setattr(providers, 'AnthropicProvider', provider)
+    monkeypatch.setattr(writing_structured, 'structured_result', structured)
+    context = {'prefs': row['preferences_snapshot']['preferences'], 'queue_id': row['id']}
+    batch = queue_candidates(store, SCOPE, 'discovery', jobs, **context)
+    assert [j['id'] for j in batch] == ['1', '0']
+    assert queue_candidates(store, SCOPE, 'discovery', jobs[:3], **context) == batch and calls == roles
+    assert not queue_candidates(store, SCOPE, 'discovery', [{**jobs[0], 'fit_tier': 'out'}], **context)
+    assert not store.get(SCOPE, 'job', '3').get('fit_tier')
+    stretch = store.get(SCOPE, 'job', '0')
+    assert stretch['fit_tier'] == 'stretch' and store.get(SCOPE, 'job', '2')['fit_tier'] == 'out'
+    snapshot = writing_snapshot(store, SCOPE, stretch)
+    assert snapshot['job']['stretch_evidence'] == stretch['stretch_evidence'] and snapshot['job']['fit_tier'] == 'stretch'

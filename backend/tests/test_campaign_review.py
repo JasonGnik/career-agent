@@ -12,7 +12,9 @@ SCOPE = 'local-candidate'
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
+    from career_agent.relevance import Relevance
+    monkeypatch.setattr('career_agent.relevance.rate_queue_job', lambda *args: Relevance(tier='fit', score=2, reason='Matches.'))
     result = Store(tmp_path)
     result.put(SCOPE, 'document', 'resume', {
         'name': 'resume.txt',

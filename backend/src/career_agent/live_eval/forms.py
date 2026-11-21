@@ -3,6 +3,7 @@ from collections import Counter
 
 import httpx
 
+from ..relevance import QUEUE_TIERS
 from .. import ats_forms
 from ..application_platforms import platform_for
 from ..ats_drafting import draft_evidence, draft_form
@@ -49,7 +50,7 @@ def dry_run(finder, imported):
     evidence = draft_evidence(facts, profile, resume_id=resume_id)
     files = {'resume': 'Imported resume'} if evidence.get('document.resume') else {}
     jobs = {key: inspect(job, profile, evidence, files) for key, job in finder['verified'].items()
-            if finder['judgments'].get(key, {}).get('score', 0) >= 2}
+            if finder['judgments'].get(key, {}).get('tier') in QUEUE_TIERS}
     missing = Counter(label for j in jobs.values() for label in j.get('missing', []))
     return dict(found=len(found), platforms=platforms, jobs=jobs, relevant=len(jobs),
                 supported=sum(j['supported'] for j in jobs.values()), missing_labels=dict(missing.most_common()))

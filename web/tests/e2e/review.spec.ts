@@ -1,6 +1,19 @@
 import { expect, test } from '@playwright/test';
 import { mockWorkspace } from '../fixtures/workspace';
 
+test('a stretch card explains its evidence and gaps', async ({ page }) => {
+  await mockWorkspace(page, { order: ['stretch'] });
+  await page.goto('/review');
+  await expect(page.getByText('Stretch', { exact: true })).toBeVisible();
+  await expect(page.getByText('On-site rollout experience overlaps.')).toBeVisible();
+  await page.getByText('Overlap and gaps').click();
+  const evidence = page.locator('details[open]').filter({ hasText: 'Profile evidence' });
+  await expect(evidence).toContainText('resume-fact-1');
+  await expect(evidence).toContainText('Led on-site installation with customer staff.');
+  await expect(evidence.getByRole('link', { name: 'Original resume' })).toBeVisible();
+  await expect(evidence).toContainText('Owning a full implementation independently');
+});
+
 test('three explicit A presses approve only the three pinned PR1 drafts', async ({ page }) => {
   const { cards, approvals, writes } = await mockWorkspace(page, { order: ['clear', 'resume', 'job'] });
   let queueReads = 0;

@@ -2,9 +2,10 @@
 import json
 from collections import Counter
 
+from ..relevance import QUEUE_TIERS, TIERS
 from .finder import ARMS, SCOPE
 from .materials import save, table
-from .metrics import (source_metrics, discovery_sections, form_sections, writing_metrics,
+from .metrics import (source_metrics, tier_counts, discovery_sections, form_sections, writing_metrics,
                       writing_sections, weak_points)
 
 
@@ -72,11 +73,13 @@ def aggregate(events, charges, selected, cap):
                 finder_usd_per_selected=stages['finder']['usd'] / len(selected) if selected else None)
 
 
-def rejudge_sections(finder):
+def rejudge_sections(finder, discovery):
     previous = finder['judgments_v1']
     current = finder['judgments']
     comparable = current.keys() & previous.keys() & finder['verified'].keys()
-    lost = [current[k] for k in sorted(comparable) if previous[k]['score'] >= 2 > current[k]['score']]
+    def previously_relevant(row):
+        return row['tier'] in QUEUE_TIERS if 'tier' in row else row['score'] >= 2
+    lost = [current[k] for k in sorted(comparable) if previously_relevant(previous[k]) and current[k].get('tier') == 'out']
     reasons = [(row.get('reason_group') or row['reason'], row['reason']) for row in lost]
     groups = Counter(group for group, _ in reasons)
     examples = dict(reasons)
@@ -85,7 +88,14 @@ def rejudge_sections(finder):
                     ('Candidate level', finder['targets']['candidate_level'] or 'Unspecified'),
                     ('Excluded levels', ', '.join(finder['targets']['exclude_levels']) or 'None')]),
                 f'{len(lost)} moved from relevant to not relevant among {len(comparable)} postings with both scores. '
-                f"{len(finder['verified'].keys() - current.keys())} verified postings still need a current score."]
+                f"{sum(current.get(k, {}).get('tier') not in TIERS for k in finder['verified'])} verified postings still need a current score."]
+    columns = (*TIERS, 'score_only', 'unjudged')
+    count_rows = [('All unique', tier_counts(previous, finder['verified']), tier_counts(current, finder['verified']))]
+    count_rows.extend((source, row['previous_tier_counts'], row['tier_counts'])
+                      for source, row in discovery['sources'].items())
+    sections.append(table(['Source', 'Judgment', 'Fit', 'Stretch', 'Out', 'Score only', 'Unjudged'],
+                          ([name, version, *[counts[c] for c in columns]] for name, before, after in count_rows
+                           for version, counts in [('Baseline', before), ('Current', after)])))
     if groups:
         sections.append(table(['Top reasons for the drop', 'Postings', 'Example judge explanation'],
                               [(key, count, examples[key]) for key, count in groups.most_common(5)]))
@@ -128,15 +138,19 @@ def report(out, store, state):
     if finder:
         parts.extend(discovery_sections(discovery))
         if 'judgments_v1' in finder:
-            parts.extend(rejudge_sections(finder))
+            parts.extend(rejudge_sections(finder, discovery))
         parts.extend(['### Discovery arms',
                       table(['Arm', 'Found', 'Unique', 'Duplicates', 'Real + open', 'Judged', 'Relevant', 'USD'],
                             ([a, *[m[k] for k in ('found', 'unique', 'duplicates', 'real_open', 'judged', 'relevant')],
                               f"{costs['arms_usd'][a]:.6f}"] for a, m in finder['arms'].items())),
                       f"Overlap: {len(finder['overlap'])} canonical identities. "
-                      f"LinkedIn index: {finder['linkedin']['identified']} identified, "
-                      f"{finder['linkedin']['resolved']} resolved to a board. "
                       "The finder JSON retains titles, locations, source URLs, verification and judge reasons."])
+        if 'boards_auto_added' in finder:
+            parts.append(f"Boards auto-added this run: {len(finder['boards_auto_added'])}. "
+                         f"Unique jobs found via auto-added boards: {finder['jobs_via_auto_added_boards']}.")
+        if finder['linkedin']['identified']:
+            parts.append(f"LinkedIn index: {finder['linkedin']['identified']} identified, "
+                         f"{finder['linkedin']['resolved']} resolved to a board.")
         decisions = {}
         for hits in finder['observations'].values():
             for hit in hits:
@@ -144,9 +158,10 @@ def report(out, store, state):
                 job = finder['verified'].get(identity, hit['observed'])
                 judgment = finder['judgments'].get(identity, {})
                 decisions[identity] = [job['title'], job['company'], job['location'], job['url'],
-                                       judgment.get('score', '—'), judgment.get('reason', hit['verification'])]
+                                       judgment.get('tier', '—'), judgment.get('score', '—'), ', '.join(judgment.get('stretch_evidence', [])),
+                                       ' · '.join(judgment.get('gaps', [])), judgment.get('reason', hit['verification'])]
         parts.extend(['### Human relevance review',
-                      table(['Title', 'Employer', 'Location', 'URL', 'Score', 'Judge reason or verification status'],
+                      table(['Title', 'Employer', 'Location', 'URL', 'Tier', 'Score', 'Overlap fact IDs', 'Main gaps', 'Judge reason or verification status'],
                             decisions.values())])
         if finder['errors']:
             parts.append(table(['Board / query / posting', 'Problem'], (
@@ -157,7 +172,7 @@ def report(out, store, state):
     forms = artifact('forms', {})
     parts.append('## Goal 2 · Apply seamlessly (dry run only)')
     if forms and finder:
-        relevant = {key for key, score in finder['judgments'].items() if score['score'] >= 2 and key in finder['verified']}
+        relevant = {key for key, score in finder['judgments'].items() if score.get('tier') in QUEUE_TIERS and key in finder['verified']}
         unmeasured = len(relevant - forms['jobs'].keys())
         if unmeasured:
             parts.append(f'The saved form measurements omit {unmeasured} newly relevant posting(s).')
@@ -170,8 +185,8 @@ def report(out, store, state):
     writing = writing_metrics(pairs, costs)
     parts.extend(writing_sections(pairs, writing, costs))
     if selected:
-        parts.extend(['### Selected postings', table(['Posting', 'Employer', 'Title', 'Location', 'Score', 'Judge reason', 'Source URL'],
-                     ([j.get('slot', i), j['company'], j['title'], j['location'], j['judgment']['score'], j['judgment']['reason'], j['url']]
+        parts.extend(['### Selected postings', table(['Posting', 'Employer', 'Title', 'Location', 'Tier', 'Score', 'Judge reason', 'Source URL'],
+                     ([j.get('slot', i), j['company'], j['title'], j['location'], j.get('fit_tier', 'Score only'), j['judgment']['score'], j['judgment']['reason'], j['url']]
                       for i, j in enumerate(selected, 1)))])
     tailoring = artifact('tailor', [])
     if tailoring:

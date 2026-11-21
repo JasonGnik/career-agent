@@ -59,7 +59,7 @@ def test_coverage_counts_all_relevant_jobs_once_even_with_unavailable_schemas(mo
     monkeypatch.setattr(ats_forms, 'read_form', schema)
     hits = [{'identity': k, 'observed': j} for k, j in jobs.items()]
     finder = dict(verified=jobs, observations={'boards': hits, 'tavily': hits[:1]},
-                  judgments={str(i): {'score': 2} for i in range(5)})
+                  judgments={str(i): {'tier': 'fit', 'score': 2} for i in range(5)})
     result = forms.dry_run(finder, {'facts': [], 'document': None})
     assert (result['found'], result['relevant'], result['supported']) == (6, 5, 0)
     assert result['platforms'] == {'greenhouse': 1, 'lever': 2, 'icims': 1, 'workday': 1, 'custom': 1}

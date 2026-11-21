@@ -71,7 +71,7 @@ def workspace(tmp_path, monkeypatch):
     forms = [EmployerForm(key) for key in ('one','two')]
     by_page = {form.page: form for form in forms}
     for key, form in zip(('one','two'), forms):
-        store.put(LOCAL_SCOPE, 'job', key, dict(url=form.url, title='Analyst', company='Example'))
+        store.put(LOCAL_SCOPE, 'job', key, dict(url=form.url, title='Analyst', company='Example', fit_tier='fit'))
     browser = MagicMock()
     browser.contexts[0].pages = [form.page for form in forms]
     chromium = MagicMock()

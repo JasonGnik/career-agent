@@ -20,7 +20,7 @@ class SectionWriter:
 
 
 @contextmanager
-def packet_writers(store, scope, job, inputs, use_model, *, run_id=None):
+def packet_writers(store, scope, job, inputs, use_model, *, run_id=None, verifier_model=None):
     if not use_model or not readiness(require_search=False)['ready']:
         yield SectionWriter(), SectionWriter()
         return
@@ -68,7 +68,7 @@ def packet_writers(store, scope, job, inputs, use_model, *, run_id=None):
                       'If any claim is unsupported or uncertain, return needs_review and identify it. '
                       'Otherwise return supported. Do not generate replacement wording.')
             try:
-                return structured_result(store, scope, rid, provider, tool, context, system, 'writing_review', 250)
+                return structured_result(store, scope, rid, checker or provider, tool, context, system, 'writing_review', 250)
             except Exception as exc:
                 # A timeout can leave a charge outstanding. End all model work on this
                 # run, including the other section, and finish with the grounded fallback.
@@ -79,6 +79,7 @@ def packet_writers(store, scope, job, inputs, use_model, *, run_id=None):
         return SectionWriter(propose, verify)
 
     try:
+        checker = AnthropicProvider(store, scope, rid, search_required=False, model=verifier_model) if verifier_model else None
         yield (writer('CAREER_TAILOR_MODEL', 'propose_resume_edits', ResumeProposal),
                writer('CAREER_COVER_MODEL', 'propose_letter_edits', CoverProposal))
     except Exception as exc:

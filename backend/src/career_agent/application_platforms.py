@@ -6,6 +6,7 @@ HOSTS = {
     'ashby': ('jobs.ashbyhq.com',),
     'greenhouse': tuple(GREENHOUSE),
     'lever': tuple(LEVER),
+    'smartrecruiters': ('jobs.smartrecruiters.com',),
     'workday': ('myworkdayjobs.com',),
     'icims': ('icims.com',),
     'paycom': ('paycomonline.net',),
