@@ -5,16 +5,17 @@ from unittest.mock import Mock
 
 import pytest
 
-from career_agent.claim_checker import check_line
+from career_agent.claim_checker import ANALYZE, RECHECK, check_line
 
 
 def check(source, proposal, accepted):
     fact = dict(id='a', key='experience.example.bullet.work', quote=source, value=source)
-    model = Mock(return_value=dict(claims=[dict(text=proposal, types=['metric'], verdict='supported',
-                                               fact_ids=['a'], reason='Fixture decision.')]))
+    decision = dict(fact_ids=['a'], analysis='Same measure and entailed bound. CONCLUSION: supported', verdict='supported')
+    model = Mock(side_effect=[dict(claims=[dict(text=proposal, types=['metric'], **decision)]),
+                              dict(decisions=[dict(index=0, **decision)])])
     result = check_line(model, proposal, ['a'], {'a': fact}, ['a'])
     assert result['verdict'] == ('supported' if accepted else 'unsupported'), result
-    assert model.call_count == int(accepted)
+    assert [call.args[0] for call in model.call_args_list] == ([ANALYZE, RECHECK] if accepted else [])
 
 
 @pytest.mark.parametrize(('filename', 'case'), [
@@ -38,6 +39,10 @@ def test_numeric_false_rejects_reach_semantic_review(filename, case):
     ('one hundred and twenty-five users', '125 users', True),
     ('one point two million dollars', '$1,200,000', True), ('1 million dollars', '$1M', True),
     ('$76,500', '$76K', True), ('$76,500', '$77K', False), ('$76,500', '$76.000K', False),
+    ('Saved $76,450 on freight.', 'Saved over $76,000 on freight.', True),
+    ('Saved $1.2M in inventory costs.', 'Saved $1M+ in inventory costs.', True),
+    ('Saved $76,450 on freight.', 'Saved over $76,450 on freight.', False),
+    ('Saved up to $1.2M.', 'Saved $1M+.', False),
     ('40%', '40 percentage points', False), ('20%', '20x', False), ('40%', '$40', False),
     ('12 million users', '$12M', False), ('$1M', '€1M', False), ('8 hours', '8 days', False),
     ('between three and five years', '3–5 years', True), ('3 to 5 years', '3–6 years', False),

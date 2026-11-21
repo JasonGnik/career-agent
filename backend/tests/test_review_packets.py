@@ -208,7 +208,7 @@ def test_selected_packet_and_approval_pin_every_section(workspace, monkeypatch, 
                 return {'requirements': []}
             if step.name == 'check_atomic_claims':
                 return {'claims': [dict(text='Used Python for testing.', verdict='supported', types=['tool'],
-                                        reason='Recorded.', fact_ids=[ctx['cited_facts'][0]['id']])]}
+                                        analysis='Recorded. CONCLUSION: supported', fact_ids=[ctx['cited_facts'][0]['id']])]}
             bullet = next(line for line in ctx['base_lines'] if line['text'].startswith('Used Python'))
             return {'edits': [{'old_index': bullet['old_index'], 'fact_ids': bullet['fact_ids'],
                                'after': bullet['text'].replace('Used', 'Utilized', 1)}], 'ordering': []}

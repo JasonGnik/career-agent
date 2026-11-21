@@ -19,8 +19,12 @@ DESCRIPTION = 'SQL required. Testing required. Docker preferred. French preferre
 FACT = dict(id='fact', key='experience.example.bullet.work', value=SUPPLEMENT, quote=SUPPLEMENT)
 
 
+def decision(ids, verdict='supported', reason='Checked the cited work.', *, conclusion=None):
+    return dict(fact_ids=ids, analysis=f'{reason} CONCLUSION: {conclusion or verdict}', verdict=verdict)
+
+
 def claim(text, ids, types=None, verdict='supported'):
-    return dict(text=text, types=types or ['plain'], fact_ids=ids, verdict=verdict, reason='Checked the cited work.')
+    return dict(text=text, types=types or ['plain'], **decision(ids, verdict))
 
 
 @pytest.mark.parametrize('repair', [True, False])
@@ -73,8 +77,7 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair):
             types = ['ownership', 'tool'] if 'Owned' in ctx['line'] else ['tool']
             return dict(claims=[claim('Used SQL for reporting', [fact['id']], types)])
         assert step == RECHECK
-        return dict(decisions=[dict(index=0, verdict='unsupported', fact_ids=[],
-                                    reason='The facts do not establish ownership.')])
+        return dict(decisions=[dict(index=0, **decision([], 'unsupported', 'The facts do not establish ownership.'))])
 
     packet = build_packet(store, 'a', 'job', BuildPacketRequest(document_id=base['id']), resume_call=fake)
     assert packet == read_packet(store, 'a', 'job')
@@ -110,14 +113,101 @@ def test_incomplete_review_withholds_text(response):
     assert check_line(lambda *_: response, REWRITE, ['fact'], {'fact': FACT}, ['fact'])['verdict'] == 'incomplete'
 
 
-@pytest.mark.parametrize('decisions', [[], [dict(index=1, verdict='supported', fact_ids=['fact'], reason='yes')],
-                                       [dict(index=0, verdict='supported', fact_ids=['other'], reason='yes')]])
+@pytest.mark.parametrize('decisions', [[], [dict(index=1, **decision(['fact']))],
+                                       [dict(index=0, **decision(['other']))]])
 def test_second_review_must_cover_each_tagged_claim_and_use_its_citations(decisions):
     def fake(step, ctx):
         if step == ANALYZE:
             return dict(claims=[claim('Did this daily', ['fact'], ['temporal'])])
         return dict(decisions=decisions)
     assert check_line(fake, 'Used SQL daily.', ['fact'], {'fact': FACT}, ['fact'])['verdict'] == 'incomplete'
+
+
+@pytest.mark.parametrize(('first_conclusion', 'first_verdict', 'second_conclusion', 'second_verdict', 'expected'), [
+    ('unsupported', 'supported', 'unsupported', 'unsupported', 'unsupported'),
+    ('supported', 'unsupported', 'supported', 'supported', 'supported'),
+    ('supported', 'unsupported', 'unsupported', 'supported', 'unsupported'),
+    ('unsupported', 'supported', 'supported', 'unsupported', 'unsupported'),
+])
+def test_mismatch_routes_even_plain_claims_and_only_a_consistent_recheck_can_release(
+        first_conclusion, first_verdict, second_conclusion, second_verdict, expected):
+    calls = []
+    policy = dict(original='Documented exceptions for handoffs.', authorized_additions=[])
+    line = 'Documented exceptions.'
+    fact = {**FACT, 'value': policy['original'], 'quote': policy['original']}
+    other = {**fact, 'id': 'other'}
+
+    def fake(step, ctx):
+        calls.append(step)
+        if step == ANALYZE:
+            return dict(claims=[dict(text=line, types=['plain'],
+                                     **decision(['fact'], first_verdict, conclusion=first_conclusion))])
+        assert ctx['resume_edit_policy'] == policy
+        assert ctx['claims'] == [dict(index=0, claim=line, types=['plain'], facts=[fact])]
+        assert 'cited_facts' not in ctx
+        return dict(decisions=[dict(index=0, **decision(['fact'], second_verdict, conclusion=second_conclusion))])
+
+    result = check_line(fake, line, ['fact', 'other'], {'fact': fact, 'other': other},
+                        ['fact', 'other'], edit_policy=policy)
+    assert calls == [ANALYZE, RECHECK] and result['retried_step'] is None
+    [row] = result['claims']
+    assert row['first_pass']['verdict'] == 'unsupported'
+    assert row['first_pass']['analysis_conclusion'] == first_conclusion
+    assert row['first_pass']['reported_verdict'] == first_verdict
+    assert result['verdict'] == row['verdict'] == row['second_pass']['verdict'] == expected
+    assert row['grounded'] == (expected == 'supported')
+
+
+@pytest.mark.parametrize(('source', 'line', 'tag'), [
+    ('Reduced report latency by 40%.', 'Reduced report latency to 40%.', 'metric'),
+    ('Trained eight dispatchers.', 'Supervised eight dispatchers.', 'plain'),
+    ('Supervised shift coordinators.', 'Supervised dispatchers.', 'people_assignment'),
+])
+def test_even_consistent_first_pass_metric_and_people_claims_get_independent_review(source, line, tag):
+    fact = {**FACT, 'value': source, 'quote': source}
+    calls = []
+
+    def fake(step, ctx):
+        calls.append(step)
+        if step == ANALYZE:
+            return dict(claims=[claim(line, ['fact'], [tag])])
+        assert ctx['line'] == line and ctx['claims'][0]['facts'] == [fact]
+        return dict(decisions=[dict(index=0, **decision([], 'unsupported', 'The relation changed.'))])
+
+    result = check_line(fake, line, ['fact'], {'fact': fact}, ['fact'])
+    assert calls == [ANALYZE, RECHECK]
+    assert result['verdict'] == 'unsupported' and result['reason'] == 'The relation changed.'
+
+
+def test_consistent_first_pass_rejection_remains_a_veto():
+    def fake(step, ctx):
+        if step == ANALYZE:
+            return dict(claims=[claim('Owned the work.', [], ['ownership'], 'unsupported')])
+        return dict(decisions=[dict(index=0, **decision(['fact']))])
+
+    result = check_line(fake, 'Owned the work.', ['fact'], {'fact': FACT}, ['fact'])
+    assert result['claims'][0]['second_pass']['verdict'] == 'supported'
+    assert result['verdict'] == 'unsupported'
+
+
+@pytest.mark.parametrize('broken', [ANALYZE, RECHECK])
+@pytest.mark.parametrize('analysis', ['Evidence only.', 'CONCLUSION: supported',
+                                      'Evidence. CONCLUSION: supported CONCLUSION: unsupported'])
+def test_missing_or_ambiguous_analysis_conclusion_retries_and_withholds(broken, analysis):
+    calls = []
+
+    def fake(step, ctx):
+        calls.append(step)
+        response = decision(['fact'])
+        if step == broken:
+            response['analysis'] = analysis
+        if step == ANALYZE:
+            return dict(claims=[dict(text=REWRITE, types=['ownership'], **response)])
+        return dict(decisions=[dict(index=0, **response)])
+
+    result = check_line(fake, REWRITE, ['fact'], {'fact': FACT}, ['fact'])
+    assert calls == ([ANALYZE, ANALYZE] if broken == ANALYZE else [ANALYZE, RECHECK, RECHECK])
+    assert result['verdict'] == 'incomplete' and result['retried_step'] == broken.name
 
 
 def test_fixture_formats_and_scoring(tmp_path):
@@ -196,12 +286,17 @@ def test_checker_eval_cli_uses_provider_ledger_and_reports_measured_cost(tmp_pat
     def answer(model, messages, tools, **kwargs):
         models.append(model)
         tool = tools[0]['name']
+        schema = tools[0]['input_schema']
+        collection = 'claims' if tool == 'check_atomic_claims' else 'decisions'
+        entry = schema['properties'][collection]['items']['$ref'].rsplit('/', 1)[1]
+        fields = schema['$defs'][entry]
+        assert list(fields['properties'])[-2:] == fields['required'][-2:] == ['analysis', 'verdict']
         context = json.loads(messages[0]['content'])
         if tool == 'check_atomic_claims':
             types = ['temporal'] if 'daily' in context['line'] else ['tool']
             data = dict(claims=[claim('Reporting work', ['fact'], types)])
         else:
-            data = dict(decisions=[dict(index=0, verdict='unsupported', reason='No cadence stated.', fact_ids=[])])
+            data = dict(decisions=[dict(index=0, **decision([], 'unsupported', 'No cadence stated.'))])
         block = dict(type='tool_use', name=tool, input=data, id='case')
         return SimpleNamespace(content=[SimpleNamespace(model_dump=lambda **kw: block)], stop_reason='tool_use',
                                usage=SimpleNamespace(input_tokens=40, output_tokens=20))
@@ -239,7 +334,7 @@ def test_retry_only_the_incomplete_pass(broken, recover, expected):
             return dict(decisions=[])
         if step == ANALYZE:
             return dict(claims=[claim('Contributed to reporting', ['fact'], ['ownership'])])
-        return dict(decisions=[dict(index=0, verdict='supported', fact_ids=['fact'], reason='Fact entails contribution.')])
+        return dict(decisions=[dict(index=0, **decision(['fact']))])
     checked = check_line(fake, REWRITE, ['fact'], {'fact': FACT}, ['fact'])
     assert calls == expected and checked['retried_step'] == broken.name
     assert checked['verdict'] == ('supported' if recover else 'incomplete')

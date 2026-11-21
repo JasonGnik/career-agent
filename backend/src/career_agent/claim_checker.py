@@ -1,6 +1,6 @@
 """Shared semantic qualification checks. Only the caller selects admissible profile facts."""
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError
 
@@ -11,9 +11,12 @@ from .writing_structured import IncompleteStructuredResponse, structured_result
 
 HAIKU = 'claude-haiku-5-5'
 SONNET = 'claude-sonnet-4-6'
-HIGH_RISK = {'causal', 'scope', 'temporal', 'ownership'}
-ClaimType = Literal['causal', 'scope', 'temporal', 'ownership', 'metric', 'tool', 'plain']
+HIGH_RISK = {'causal', 'scope', 'temporal', 'ownership', 'metric', 'people_assignment'}
+ClaimType = Literal['causal', 'scope', 'temporal', 'ownership', 'metric', 'people_assignment', 'tool', 'plain']
 Verdict = Literal['supported', 'unsupported']
+EvidenceAnalysis = Annotated[str, Field(description=(
+    'Briefly compare the fact with the claim. End with exactly CONCLUSION: supported or CONCLUSION: unsupported.'
+))]
 
 
 @dataclass(frozen=True)
@@ -44,23 +47,23 @@ def metered_calls(store, scope, run_id):
     return call
 
 
-class Decision(StrictModel):
-    verdict: Verdict
-    fact_ids: list[str]
-    reason: str = Field(min_length=1, pattern=r'\S')
-
-
-class Claim(Decision):
+class Claim(StrictModel):
     text: str = Field(min_length=1, pattern=r'\S')
     types: list[ClaimType] = Field(min_length=1)
+    fact_ids: list[str]
+    analysis: EvidenceAnalysis
+    verdict: Verdict
 
 
 class Analysis(StrictModel):
     claims: list[Claim] = Field(min_length=1)
 
 
-class Recheck(Decision):
+class Recheck(StrictModel):
     index: int = Field(strict=True, ge=0)
+    fact_ids: list[str]
+    analysis: EvidenceAnalysis
+    verdict: Verdict
 
 
 class StrictReview(StrictModel):
@@ -79,8 +82,18 @@ ENTAILMENT = (
     'truth of what remains, such as negation, a team result, a pilot-only result or an upper bound. '
     'Reject unsupported additions, upward ownership, narrowing to an unverified tool, and new causal links, '
     'breadth, frequency or timing. Check each number against the same activity, unit, denominator and direction. '
+    'Distinguish a change BY a percentage from a change TO a final level. Keep each action with its recorded '
+    'actor and recipient, including which group a candidate trained or supervised. '
     'Accept equivalent notation and conservative rounding down of a reported achievement (43% gain to 40%, '
-    '$76,500 saved to $76K). Reject stronger bounds, inflation, or rounding that improves a cost or latency claim.'
+    '$76,500 saved to $76K). A lower bound for the same measure is supported when the cited value satisfies it. '
+    '$76,450 saved entails over $76,000 saved. $1.2M saved entails $1M+ saved. "Over" excludes equality, '
+    'while "+" includes it. Reject stronger bounds, inflation, or rounding that improves a cost or latency claim. '
+    'With a resume edit policy, strengthening needs an authorized undersold requirement with supporting facts. '
+    'Weakening or clarifying the original needs no added authorization. The posting and original supply no evidence. '
+    'For each claim, first compare what the cited facts establish with what the line adds, drops or changes '
+    'in one brief sentence. End the analysis with exactly one of "CONCLUSION: supported" or '
+    '"CONCLUSION: unsupported" without trailing punctuation. Then copy that conclusion into verdict. '
+    'Use unsupported when uncertain.'
 )
 
 
@@ -89,32 +102,44 @@ ANALYZE = Step('check_atomic_claims', Analysis,
     'Paraphrase only what the line asserts. Do not introduce a more specific noun in the decomposition. '
     'Tag ALL applicable types. Tag through, by, resulting in, drove and led to as causal '
     'when they connect an action and an outcome. Tag across, all, multi- and every as scope, real-time and daily '
-    'and durations as temporal, and owned, designed, architected and spearheaded as ownership. Also tag tools and metrics. '
+    'and durations as temporal, and owned, designed, architected and spearheaded as ownership. Tag quantities, '
+    'counts, proportions and changes as metric. Tag who worked with, trained, supervised or assigned whom, '
+    'team membership and role assignments as people_assignment. Keep the actor, action and affected group together. '
+    'Tag tools as tool. '
     'Check each against only the cited profile facts. A tool used for tracking is not a claim that it caused conversions. '
     'A skill alone cannot prove its application in a specific job. Co-occurrence cannot prove causation. '
-    'If a resume edit policy is supplied, a weakening or clarification of the original needs no added authorization. '
-    'A newly surfaced qualification must also be authorized by an undersold requirement with supporting facts. '
-    'With no edit policy, assess entailment alone. The posting and original are never evidence. '
-    'When uncertain mark unsupported and explain the missing evidence. List the supporting fact IDs per claim. ' + ENTAILMENT,
+    'List the relevant fact IDs per claim and identify any missing evidence in the analysis. ' + ENTAILMENT,
     HAIKU, 1800)
 
 RECHECK = Step('recheck_risky_claims', StrictReview,
     'Independently re-evaluate every indexed claim in the context of the FULL line. Use only the facts cited '
-    'for that claim. Check the exact causal link, breadth, time and personal ownership, including implications. '
+    'for that claim. Check the exact causal link, breadth, time, ownership, metric relation and people assignments. '
     'Two independent accomplishments do not establish a causal link. A general skill and project management '
     'experience do not establish hands-on design across implementations. If any part is uncertain mark unsupported. '
-    'Judge the actual line. Check that the indexed paraphrase has not introduced details of its own. '
-    'Return one compact decision per supplied index with fact IDs and a short reason. ' + ENTAILMENT,
+    'Judge the actual line. If the indexed paraphrase added a qualifier absent from the line, assess the '
+    'weaker assertion actually made. Return one compact decision per supplied index with fact IDs. ' + ENTAILMENT,
     SONNET, 800)
 
 
+def _decision(entry, allowed_ids):
+    reason, marker, conclusion = entry.analysis.strip().rpartition('CONCLUSION: ')
+    if (not marker or conclusion not in ('supported', 'unsupported') or not reason.strip()
+            or not reason[-1].isspace() or 'CONCLUSION:' in reason):
+        raise IncompleteStructuredResponse('End a brief analysis with one CONCLUSION: supported or CONCLUSION: unsupported.')
+    if not set(entry.fact_ids) <= allowed_ids:
+        raise IncompleteStructuredResponse('Invalid claim-level citations.')
+    if conclusion != entry.verdict:
+        return dict(verdict='unsupported', fact_ids=entry.fact_ids, analysis_conclusion=conclusion,
+                    reported_verdict=entry.verdict, reason=f'Analysis concluded {conclusion} but the verdict was '
+                    f'{entry.verdict}. {reason.strip()}')
+    if conclusion == 'supported' and not entry.fact_ids:
+        raise IncompleteStructuredResponse('A supported claim needs a cited fact.')
+    return dict(verdict=conclusion, fact_ids=entry.fact_ids, reason=reason.strip())
+
+
 def _analyze(call, context):
-    claims = ANALYZE.run(call, context).claims
     ids = {f['id'] for f in context['cited_facts']}
-    for claim in claims:
-        if not set(claim.fact_ids) <= ids or (claim.verdict == 'supported' and not claim.fact_ids):
-            raise IncompleteStructuredResponse('Invalid claim-level citations.')
-    return claims
+    return [(claim, _decision(claim, ids)) for claim in ANALYZE.run(call, context).claims]
 
 
 def _recheck(call, context):
@@ -122,11 +147,7 @@ def _recheck(call, context):
     expected = {c['index']: {f['id'] for f in c['facts']} for c in context['claims']}
     if sorted(d.index for d in decisions) != sorted(expected):
         raise IncompleteStructuredResponse('The second review did not cover each flagged claim once.')
-    for decision in decisions:
-        if (not set(decision.fact_ids) <= expected[decision.index] or
-                (decision.verdict == 'supported' and not decision.fact_ids)):
-            raise IncompleteStructuredResponse('Invalid citations in the second review.')
-    return decisions
+    return [(d.index, _decision(d, expected[d.index])) for d in decisions]
 
 
 def check_line(call, line, cited_ids, facts, allowed_ids, *, edit_policy=None, original_line=None):
@@ -144,8 +165,9 @@ def check_line(call, line, cited_ids, facts, allowed_ids, *, edit_policy=None, o
             retried_step = step.name
             detail = str(exc) if isinstance(exc, IncompleteStructuredResponse) else ', '.join(
                 '.'.join(map(str, e['loc'])) + ' ' + e['type'] for e in exc.errors()[:4])
-            return run(call, {**payload, 'retry_instruction': 'Complete the required schema with concise reasons, '
-                              'using only supplied fact IDs and indices.', 'previous_response_error': detail})
+            return run(call, {**payload, 'retry_instruction': 'Complete the schema with a brief analysis and final '
+                              'conclusion before each verdict. Use only supplied fact IDs and indices.',
+                              'previous_response_error': detail})
 
     def result(verdict, reason=''):
         return dict(verdict=verdict, claims=claims, reason=reason, retried_step=retried_step)
@@ -168,19 +190,25 @@ def check_line(call, line, cited_ids, facts, allowed_ids, *, edit_policy=None, o
     try:
         analysis = review(_analyze, ANALYZE, context)
         risky = []
-        for index, c in enumerate(analysis):
-            claims.append({**c.model_dump(), 'kind': c.types[0], 'grounded': c.verdict == 'supported'})
-            if HIGH_RISK.intersection(c.types):
+        for index, (c, decision) in enumerate(analysis):
+            row = dict(text=c.text, types=c.types, kind=c.types[0], fact_ids=c.fact_ids, reason=decision['reason'],
+                       verdict=decision['verdict'], grounded=decision['verdict'] == 'supported')
+            claims.append(row)
+            if ('reported_verdict' in decision or HIGH_RISK.intersection(c.types)
+                    or (proposed_numbers and quantities(c.text))):
+                row['first_pass'] = decision
                 risky.append(dict(index=index, claim=c.text, types=c.types,
                                   facts=[f for f in cited if not c.fact_ids or f['id'] in c.fact_ids]))
         if risky:
-            decisions = review(_recheck, RECHECK, {'line': line, 'claims': risky})
-            for d in decisions:
-                c = claims[d.index]
-                c['first_pass'] = {k: c[k] for k in ('verdict', 'reason', 'fact_ids')}
-                c['second_pass'] = d.model_dump(exclude={'index'})
-                if c['grounded']:
-                    c.update(verdict=d.verdict, grounded=d.verdict == 'supported', reason=d.reason, fact_ids=d.fact_ids)
+            # Sonnet sees the same edit policy and only each claim's eligible evidence.
+            review_context = {k: v for k, v in context.items() if k != 'cited_facts'}
+            for index, decision in review(_recheck, RECHECK, {**review_context, 'claims': risky}):
+                row = claims[index]
+                row['second_pass'] = decision
+                # An independent ruling can settle a mismatch. A consistent first-pass veto still stands.
+                if row['grounded'] or 'reported_verdict' in row['first_pass']:
+                    row.update(verdict=decision['verdict'], grounded=decision['verdict'] == 'supported',
+                               reason=decision['reason'], fact_ids=decision['fact_ids'])
     except IncompleteStructuredResponse as exc:
         return result('incomplete', str(exc))
     except ValidationError:
