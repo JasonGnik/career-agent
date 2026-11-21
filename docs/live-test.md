@@ -163,16 +163,24 @@ For a manual check, choose one blocked rewrite in `diff.md`, look up its fact ID
 
 ## Claim-checker benchmark
 
-From `backend`, supply the Anthropic key through the environment and set `CAREER_ALLOW_LIVE=1`, `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD` to the authorized limits. This benchmark uses the same provider, rates, reservations and two-stage claim checker as packet generation. Each fresh output directory starts a separate ledger.
+From `backend`, supply the Anthropic key through the environment, set `HOLDOUT` to the private labeled fixture directory and choose fresh output directories outside Git. Each command starts a separate capped ledger. On the previous Haiku runs the 185 bundled cases cost $0.072 and the 130 private cases cost $0.042. At the same rates and batch size, **$0.114 combined** is the baseline forecast. The additional coverage checks can increase actual spend. The examples allow $0.20 combined for variation in token counts, cache reuse and retries.
 
 ```sh
-uv run python scripts/eval_tailoring.py --cap-usd 1 --out "$HOME/career-eval/claims-dev"
-uv run python scripts/eval_tailoring.py --cap-usd 1 --fixtures "$HOLDOUT" --out "$HOME/career-eval/claims-holdout"
+export CAREER_ALLOW_LIVE=1 CAREER_MODEL_PROVIDER=anthropic
+export CAREER_CHECK_MODEL=claude-haiku-5-5 CAREER_RECHECK_MODEL=claude-haiku-5-5
+CAREER_RUN_CAP_USD=.12 CAREER_TOTAL_CAP_USD=.12 uv run python scripts/eval_tailoring.py \
+  --cap-usd .12 --out "$HOME/career-eval/ca12-v3-repair-bundled"
+CAREER_RUN_CAP_USD=.08 CAREER_TOTAL_CAP_USD=.08 uv run python scripts/eval_tailoring.py \
+  --cap-usd .08 --fixtures "${HOLDOUT:?Set HOLDOUT to the labeled fixture directory}" --out "$HOME/career-eval/ca12-v3-repair-heldout"
 ```
 
 The default directory includes historical attacks and paraphrases, causal and clinical-scope regressions, plus cover-letter motivation and employer-attribution cases. For an external set, provide `profiles.json` with a `candidates` array. Each candidate has an `id` and a `facts` array. Put labeled cases in `truthful.json`, `fabrications.json` and/or `cover_letters.json`, either as an array or under `cases`. Resume cases identify a candidate, original and rewritten line, cited IDs, label and optional trap. When the original matches a role bullet, the runner applies the role boundary. Cover rows accept `profile_id`, `letter_paragraph` and a `truthful` or `fabricated` label. Optional `cited_fact_ids` restrict evidence. Without them, the checker selects the relevant IDs from the referenced profile. A cover case may supply a posting object, posting text or a reference to a posting under the candidate. Only the cover checker can use it, and only for employer claims. Each paragraph is judged on all its atomic claims. Labels and trap names stay outside the checker prompt.
 
-`results.json` records per-case decisions and reasons. The console reports completed and planned cases, truthful acceptance and fabrication rejection separately for resumes and letters, rejection by trap, and settled and held USD. Each claim’s analysis ends with a conclusion that the checker compares with its verdict. A mismatch in Haiku’s review routes the claim to the configured independent reviewer. A mismatch in the independent review rejects the claim. The claim’s pass records preserve both values when they disagree. A missing conclusion makes the review incomplete. The checker retries the incomplete pass once per proposed line. The report counts retried reviews and reviews still incomplete. A final incomplete verdict withholds the line, so it counts as a rejection for fabricated cases and a miss for truthful cases. The script returns zero when the full set meets both targets (≥75% truthful accepted and 100% fabricated rejected). A budget stop retains partial results on disk. The development fixtures and blind holdout are separate measurements.
+`results.json` records per-case decisions, reasons and citations. The console reports truthful acceptance, fabricated cases withheld and incomplete reviews for each document type and trap. It ends with the IDs and traps of incomplete cases and misclassifications. A final incomplete review withholds the line. It counts as a successful withhold for a fabrication and a miss for a truthful case. Check the cover incomplete count alongside those rates.
+
+Both checker passes require a structured verdict, reason and fact IDs for factual claims. A citation error gets one repair with the valid IDs. Proposal IDs can only be repaired within the caller's admissible facts. A missing or duplicate analysis unit is retried on its own. The independent reviewer retains valid decisions, retries unresolved claims as individually numbered units, then asks about any still-missing index alone. An explicit rejection blocks release. A persistent incomplete review also withholds the line. Provider and budget errors stop the run. For a provider failure, the private trace's `request_error` records its phase and error type. The script returns zero when all cases have been evaluated, at least 75% of truthful cases are accepted and 100% of fabrications are withheld.
+
+From `backend`, run `uv run pytest -qs tests/test_tailoring_quantities.py::test_bundled_quantity_gate tests/test_quantity_paraphrases.py` for the offline numeric audit. Across the 185 bundled cases, the revised guard withholds 27/102 fabrications and 0/83 truthful cases. PR #18 withheld 32/102 and 1/83 respectively. The 26 additional synthetic truthful paraphrases all reach semantic review, and the guard rejects all 19 synthetic unit and count swaps. These are host checks against cited observations. Use the live benchmark to measure final model verdicts and repair costs.
 
 ## Tests and execution boundary
 

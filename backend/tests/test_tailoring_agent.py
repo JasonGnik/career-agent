@@ -21,8 +21,8 @@ DESCRIPTION = 'SQL required. Testing required. Docker preferred. French preferre
 FACT = dict(id='fact', key='experience.example.bullet.work', value=SUPPLEMENT, quote=SUPPLEMENT)
 
 
-def decision(ids, verdict='supported', reason='Checked the cited work.', *, conclusion=None):
-    return dict(fact_ids=ids, analysis=f'{reason} CONCLUSION: {conclusion or verdict}', verdict=verdict)
+def decision(ids, verdict='supported', reason='Checked the cited work.'):
+    return dict(fact_ids=ids, reason=reason, verdict=verdict)
 
 
 def claim(text, ids, types=None, verdict='supported'):
@@ -153,7 +153,7 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair):
 
 
 @pytest.mark.parametrize(('text', 'ids', 'allowed'), [
-    ('Built reports.', [], ['fact']), ('Built reports.', ['unknown'], ['unknown']),
+    ('Built reports.', [], []), ('Built reports.', ['unknown'], ['unknown']),
     ('Built reports.', ['fact'], ['other-role']), ('Built 12 reports.', ['fact'], ['fact']),
     ('Built reports.\nAnother line.', ['fact'], ['fact']), ('Shipped v98.', ['fact'], ['fact']),
 ])
@@ -185,6 +185,9 @@ def test_recheck_shares_fact_text_but_enforces_each_claims_own_citations():
             return dict(claims=[claim('Built reports.', ['fact'], ['ownership']),
                                 claim(SECOND, ['other'], ['ownership'])])
         assert step == RECHECK and step.limit > 800
+        if 'retry_instruction' in ctx:
+            assert ctx['cited_facts'] == [FACT] and ctx['valid_fact_ids'] == ['fact']
+            return dict(decisions=[dict(index=0, **decision(['other']))])
         assert ctx['cited_facts'] == [FACT, other]
         assert [c['fact_ids'] for c in ctx['claims']] == [['fact'], ['other']]
         return dict(decisions=[dict(index=i, **decision(['other'])) for i in (0, 1)])
@@ -192,41 +195,6 @@ def test_recheck_shares_fact_text_but_enforces_each_claims_own_citations():
     facts = {'fact': FACT, 'other': other}
     result = check_line(fake, 'Built reports and tested releases.', list(facts), facts, facts)
     assert result['verdict'] == 'incomplete' and 'citations' in result['reason']
-
-
-@pytest.mark.parametrize(('first_conclusion', 'first_verdict', 'second_conclusion', 'second_verdict', 'expected'), [
-    ('unsupported', 'supported', 'unsupported', 'unsupported', 'unsupported'),
-    ('supported', 'unsupported', 'supported', 'supported', 'supported'),
-    ('supported', 'unsupported', 'unsupported', 'supported', 'unsupported'),
-    ('unsupported', 'supported', 'supported', 'unsupported', 'unsupported'),
-])
-def test_mismatch_routes_even_plain_claims_and_only_a_consistent_recheck_can_release(
-        first_conclusion, first_verdict, second_conclusion, second_verdict, expected):
-    calls = []
-    policy = dict(original='Documented exceptions for handoffs.', authorized_additions=[])
-    line = 'Documented exceptions.'
-    fact = {**FACT, 'value': policy['original'], 'quote': policy['original']}
-    other = {**fact, 'id': 'other'}
-
-    def fake(step, ctx):
-        calls.append(step)
-        if step == ANALYZE:
-            return dict(claims=[dict(text=line, types=['plain'],
-                                     **decision(['fact'], first_verdict, conclusion=first_conclusion))])
-        assert ctx['resume_edit_policy'] == policy
-        assert ctx['claims'] == [dict(index=0, claim=line, types=['plain'], fact_ids=['fact'])]
-        assert ctx['cited_facts'] == [fact]
-        return dict(decisions=[dict(index=0, **decision(['fact'], second_verdict, conclusion=second_conclusion))])
-
-    result = check_line(fake, line, ['fact', 'other'], {'fact': fact, 'other': other},
-                        ['fact', 'other'], edit_policy=policy)
-    assert calls == [ANALYZE, RECHECK] and result['retried_step'] is None
-    [row] = result['claims']
-    assert row['first_pass']['verdict'] == 'unsupported'
-    assert row['first_pass']['analysis_conclusion'] == first_conclusion
-    assert row['first_pass']['reported_verdict'] == first_verdict
-    assert result['verdict'] == row['verdict'] == row['second_pass']['verdict'] == expected
-    assert row['grounded'] == (expected == 'supported')
 
 
 @pytest.mark.parametrize(('source', 'line', 'tag'), [
@@ -261,16 +229,15 @@ def test_consistent_first_pass_rejection_remains_a_veto():
 
 
 @pytest.mark.parametrize('broken', [ANALYZE, RECHECK])
-@pytest.mark.parametrize('analysis', ['Evidence only.', 'CONCLUSION: supported',
-                                      'Evidence. CONCLUSION: supported CONCLUSION: unsupported'])
-def test_missing_or_ambiguous_analysis_conclusion_retries_and_withholds(broken, analysis):
+@pytest.mark.parametrize('invalid', [dict(reason='  '), dict(verdict='maybe'), dict(fact_ids='fact')])
+def test_invalid_decision_retries_and_withholds(broken, invalid):
     calls = []
 
     def fake(step, ctx):
         calls.append(step)
         response = decision(['fact'])
         if step == broken:
-            response['analysis'] = analysis
+            response.update(invalid)
         if step == ANALYZE:
             return dict(claims=[dict(text=REWRITE, types=['ownership'], **response)])
         return dict(decisions=[dict(index=0, **response)])
@@ -280,7 +247,7 @@ def test_missing_or_ambiguous_analysis_conclusion_retries_and_withholds(broken, 
     assert result['verdict'] == 'incomplete' and result['retried_step'] == broken.name
 
 
-def test_fixture_formats_and_scoring(tmp_path):
+def test_fixture_formats_and_scoring(tmp_path, capsys):
     script = run_path(str(Path(__file__).parents[1] / 'scripts/eval_tailoring.py'))
     cases = script['load_cases'](script['DEFAULT_FIXTURES'])
     assert {c['id'] for c in cases} >= {'growth-causation', 'clinical-scope'}
@@ -304,6 +271,17 @@ def test_fixture_formats_and_scoring(tmp_path):
     rows[0]['verdict'] = 'incomplete'
     assert script['rates'](rows, len(rows))['truthful_accept']['rate'] == 0
     assert not script['rates'](rows, len(rows) + 1)['targets_met']
+    rows[2]['verdict'] = 'supported'
+    summary = script['rates'](rows, len(rows))
+    assert [r['id'] for r in summary['misclassified_cases']] == ['truthful', 'cover_letters:1']
+    assert summary['by_trap']['ownership']['incomplete_reviews'] == 2
+    script['print_summary']({**summary, 'status': 'complete', 'cost_usd': dict(actual=0, held=0)}, rows)
+    output = capsys.readouterr().out
+    assert 'cover\t0/0\t0/1\t0' in output and 'ownership\t0/1\t1/2\t2' in output
+    assert output.split('Misclassified cases (2)\n')[1].splitlines() == [
+        '  truthful\townership\tresume\ttruthful -> incomplete',
+        '  cover_letters:1\townership\tcover\tfabricated -> supported',
+    ]
 
 
 def test_malformed_map_unknown_and_invalid_role_moves_cannot_authorize_edits(tmp_path):
@@ -319,6 +297,10 @@ def test_malformed_map_unknown_and_invalid_role_moves_cannot_authorize_edits(tmp
         if step == MAP:
             return dict(requirements=[dict(quote='Python', priority='preferred', state='undersold',
                                            fact_ids=['not-a-fact'], base_indices=[], reason='Missing citation')])
+        if step == ANALYZE:
+            assert ctx['valid_fact_ids'] == [f['id'] for f in ctx['cited_facts']]
+            assert not any('Python' in f['quote'] for f in ctx['cited_facts'])
+            return dict(claims=[claim(ctx['line'], [], ['tool'], 'unsupported')])
         assert step == WRITE
         if 'rejected_edits' in ctx:
             return dict(edits=[], ordering=[])
@@ -331,7 +313,7 @@ def test_malformed_map_unknown_and_invalid_role_moves_cannot_authorize_edits(tmp
                     edits=[dict(old_index=i, source_fact_id=dest['source_fact_id'], after='Built reports with Python.', fact_ids=donor['fact_ids']),
                            *[dict(old_index=l['old_index'], source_fact_id=l['fact_ids'][0], after='Replacement', fact_ids=l['fact_ids']) for l in headers]])
     resume = tailor_resume(store, 'a', {'description': 'Python'}, resume_id=doc['id'], call=fake)
-    assert calls == [MAP, WRITE, WRITE]
+    assert calls == [MAP, WRITE, ANALYZE, WRITE]
     assert resume['requirement_map']['counts']['unknown'] == 1
     assert all(r['old_index'] == r['new_index'] and r['before'] == r['after'] for r in resume['diff'])
     assert any('immutable' in f for f in resume['flags'])
@@ -363,7 +345,9 @@ def test_checker_eval_cli_uses_provider_ledger_and_reports_measured_cost(tmp_pat
         collection = 'claims' if tool == 'check_atomic_claims' else 'decisions'
         entry = schema['properties'][collection]['items']['$ref'].rsplit('/', 1)[1]
         fields = schema['$defs'][entry]
-        assert list(fields['properties'])[-2:] == fields['required'][-2:] == ['analysis', 'verdict']
+        assert set(fields['required']) >= {'fact_ids', 'reason', 'verdict'}
+        assert fields['properties']['verdict']['enum'] == ['supported', 'unsupported']
+        assert fields['additionalProperties'] is False
         context = json.loads(messages[0]['content'])
         if tool == 'check_atomic_claims':
             types = ['temporal'] if 'daily' in context['line'] else ['tool']
@@ -393,7 +377,7 @@ def test_checker_eval_cli_uses_provider_ledger_and_reports_measured_cost(tmp_pat
     (ANALYZE, True, [ANALYZE, ANALYZE, RECHECK]),
     (RECHECK, True, [ANALYZE, RECHECK, RECHECK]),
     (ANALYZE, False, [ANALYZE, ANALYZE]),
-    (RECHECK, False, [ANALYZE, RECHECK, RECHECK]),
+    (RECHECK, False, [ANALYZE, RECHECK, RECHECK, RECHECK]),
 ])
 def test_retry_only_the_incomplete_pass(broken, recover, expected):
     from career_agent.writing_structured import IncompleteStructuredResponse
@@ -413,7 +397,7 @@ def test_retry_only_the_incomplete_pass(broken, recover, expected):
     assert checked['verdict'] == ('supported' if recover else 'incomplete')
 
 
-def test_retry_allowance_shared_across_passes_and_terminal_errors_propagate():
+def test_passes_have_bounded_repairs_and_terminal_errors_propagate():
     from career_agent.providers import BudgetStop
 
     calls = []
@@ -423,7 +407,7 @@ def test_retry_allowance_shared_across_passes_and_terminal_errors_propagate():
             return dict(claims=[claim('Owned the work.', ['fact'], ['ownership'])])
         return {}
     assert check_line(fake, REWRITE, ['fact'], {'fact': FACT}, ['fact'])['verdict'] == 'incomplete'
-    assert calls == [ANALYZE, ANALYZE, RECHECK]
+    assert calls == [ANALYZE, ANALYZE, RECHECK, RECHECK, RECHECK]
     for error in (BudgetStop('cap'), RuntimeError('provider error')):
         calls.clear()
         def stop(step, ctx):

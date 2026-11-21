@@ -36,7 +36,7 @@ def cover_response(name, context):
         ids = [f['id'] for f in context['cited_facts']]
         basis, ids = cover_basis(context['line'], ids)
         return dict(claims=[dict(text=context['line'], types=['plain'], basis=basis, fact_ids=ids,
-                                 analysis='Matches the supplied evidence or expresses interest. CONCLUSION: supported',
+                                 reason='Matches the supplied evidence or expresses interest.',
                                  verdict='supported')])
     raise AssertionError(name)
 

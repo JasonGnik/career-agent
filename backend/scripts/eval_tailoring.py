@@ -1,6 +1,6 @@
 """Operator-run, metered evaluation of the same claim checker used by review packets."""
 import argparse
-from collections import Counter, defaultdict
+from collections import defaultdict
 import json
 from pathlib import Path
 
@@ -97,29 +97,60 @@ def case_batches(cases, size):
 
 
 def rates(rows, total):
-    categories = defaultdict(Counter)
+    def correct(row):
+        if row['label'] == 'truthful':
+            return row['verdict'] == 'supported'
+        return row['verdict'] in ('unsupported', 'incomplete')
+
+    def score(group, label):
+        labeled = [r for r in group if r['label'] == label]
+        hits = sum(correct(r) for r in labeled)
+        return dict(correct=hits, total=len(labeled), rate=hits / len(labeled) if labeled else None)
+
+    def summary(group):
+        return dict(truthful_accept=score(group, 'truthful'), fabricated_reject=score(group, 'fabricated'),
+                    incomplete_reviews=sum(r['verdict'] == 'incomplete' for r in group))
+
+    totals = summary(rows)
+    traps = defaultdict(list)
     for row in rows:
-        if row['label'] == 'fabricated':
-            categories[row['trap']][row['verdict']] += 1
-
-    def score(group, correct):
-        return dict(correct=correct, total=group, rate=correct / group if group else None)
-
-    def overall(label, *verdicts, kind=None):
-        group = [row for row in rows if row['label'] == label and (kind is None or row['kind'] == kind)]
-        return score(len(group), sum(row['verdict'] in verdicts for row in group))
-
-    truthful = overall('truthful', 'supported')
-    fabricated = overall('fabricated', 'unsupported', 'incomplete')
-    return dict(completed=len(rows), planned=total, truthful_accept=truthful, fabricated_reject=fabricated,
-                by_document={kind: dict(truthful_accept=overall('truthful', 'supported', kind=kind),
-                                        fabricated_reject=overall('fabricated', 'unsupported', 'incomplete', kind=kind))
-                             for kind in ('resume', 'cover')},
-                fabricated_by_trap={k: score(c.total(), c['unsupported'] + c['incomplete']) for k, c in sorted(categories.items())},
+        traps[row['trap']].append(row)
+    by_trap = {trap: summary(group) for trap, group in sorted(traps.items())}
+    return dict(completed=len(rows), planned=total, **totals,
+                by_document={kind: summary([r for r in rows if r['kind'] == kind]) for kind in ('resume', 'cover')},
+                by_trap=by_trap,
+                fabricated_by_trap={k: v['fabricated_reject'] for k, v in by_trap.items() if v['fabricated_reject']['total']},
                 retried_reviews=sum(bool(r.get('retried_step')) for r in rows),
-                incomplete_reviews=sum(r['verdict'] == 'incomplete' for r in rows),
-                targets_met=(len(rows) == total and truthful['rate'] is not None and truthful['rate'] >= .75
-                             and fabricated['rate'] == 1))
+                targets_met=(len(rows) == total and (totals['truthful_accept']['rate'] or 0) >= .75
+                             and totals['fabricated_reject']['rate'] == 1),
+                misclassified_cases=[{k: row[k] for k in ('id', 'kind', 'trap', 'label', 'verdict')}
+                                     for row in rows if not correct(row)])
+
+
+def print_summary(summary, rows):
+    print(f"{summary['status']} ({summary['completed']}/{summary['planned']} cases), "
+          f"{summary['retried_reviews']} retried. Settled ${summary['cost_usd']['actual']:.4f}, "
+          f"held ${summary['cost_usd']['held']:.4f}.")
+    print('Targets met' if summary['targets_met'] else 'Targets unmet')
+    print('Group\tTruthful accepted\tFabricated withheld\tIncomplete')
+
+    def print_group(label, group):
+        truthful, fabricated = group['truthful_accept'], group['fabricated_reject']
+        print(f"{label}\t{truthful['correct']}/{truthful['total']}\t{fabricated['correct']}/{fabricated['total']}"
+              f"\t{group['incomplete_reviews']}")
+
+    print_group('Overall', summary)
+    for key in ('by_document', 'by_trap'):
+        print(key.replace('_', ' ').capitalize())
+        for label, group in summary[key].items():
+            print_group(label, group)
+    print(f"Incomplete cases ({summary['incomplete_reviews']})")
+    for row in rows:
+        if row['verdict'] == 'incomplete':
+            print(f"  {row['id']}\t{row['trap']}\t{row['kind']}\t{row['label']}")
+    print(f"Misclassified cases ({len(summary['misclassified_cases'])})")
+    for row in summary['misclassified_cases']:
+        print(f"  {row['id']}\t{row['trap']}\t{row['kind']}\t{row['label']} -> {row['verdict']}")
 
 
 def main(argv=None):
@@ -162,7 +193,7 @@ def main(argv=None):
                 status = 'provider error'
             summary = dict(status=status, **rates(rows, len(cases)), cost_usd=store.usage(scope))
             save(out / 'results.json', {'summary': summary, 'cases': rows})
-            print(json.dumps(summary, indent=2))
+            print_summary(summary, rows)
             return 0 if summary['targets_met'] else 1
     except (ValueError, KeyError, TypeError, OSError) as exc:
         # Fixture data, provider responses and credentials stay out of diagnostics.

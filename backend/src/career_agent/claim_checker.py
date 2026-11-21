@@ -2,14 +2,14 @@
 import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from typing import Annotated, Literal
+from typing import Literal
 
 from anthropic import transform_schema
 from pydantic import Field, ValidationError
 
 from .models import StrictModel
 from .providers import AnthropicProvider
-from .quantities import quantities, unsupported_quantities
+from .quantities import dropped_quantities, quantities, quantity_evidence, unsupported_quantities
 from .writing_structured import IncompleteStructuredResponse, structured_result
 
 HAIKU = 'claude-haiku-5-5'
@@ -21,9 +21,6 @@ RISK_LANGUAGE = re.compile(r'\b(?:through|result(?:ed|ing) in|led to|drove|cause
                            r'trained|supervised|mentored|assigned|managed a team|led a team)\b', re.I)
 ClaimType = Literal['causal', 'scope', 'temporal', 'ownership', 'metric', 'people_assignment', 'tool', 'plain']
 Verdict = Literal['supported', 'unsupported']
-EvidenceAnalysis = Annotated[str, Field(description=(
-    'Briefly compare the fact with the claim. End with exactly CONCLUSION: supported or CONCLUSION: unsupported.'
-))]
 
 
 @dataclass(frozen=True)
@@ -81,7 +78,7 @@ def metered_calls(store, scope, run_id, *, job_id=None):
                                     step.stage, step.limit)
             # Batch rows are validated independently below so an invalid sibling cannot
             # force a second generation for rows that already passed.
-            if step.schema in BATCH_ROWS:
+            if step.schema in BATCH_ROWS or step.schema is StrictReview:
                 return raw
             return step.schema.model_validate(raw)
         except (ValidationError, IncompleteStructuredResponse) as exc:
@@ -95,7 +92,7 @@ class Claim(StrictModel):
     text: str = Field(min_length=1, pattern=r'\S')
     types: list[ClaimType] = Field(min_length=1)
     fact_ids: list[str]
-    analysis: EvidenceAnalysis
+    reason: str = Field(min_length=1, pattern=r'\S')
     verdict: Verdict
 
 
@@ -106,7 +103,7 @@ class Analysis(StrictModel):
 class Recheck(StrictModel):
     index: int = Field(strict=True, ge=0)
     fact_ids: list[str]
-    analysis: EvidenceAnalysis
+    reason: str = Field(min_length=1, pattern=r'\S')
     verdict: Verdict
 
 
@@ -129,7 +126,10 @@ ENTAILMENT = (
     'Omitting detail does not assert every member of a broader class. Preserve restrictions that change the '
     'truth of what remains, such as negation, a team result, a pilot-only result or an upper bound. '
     'Reject unsupported additions, upward ownership, narrowing to an unverified tool, and new causal links, '
-    'breadth, frequency or timing. Check each number against the same activity, unit, denominator and direction. '
+    'breadth, frequency or timing. Match each number to its activity, counted unit and denominator in '
+    'the cited fact. Adjectives can move or be abbreviated. For quantity_hints check whether the factual '
+    'meaning survives the paraphrase. Calendar dates identify time. A count of groups or containers is not a count of their contents. Dropping a unit or '
+    'changing a per-person or per-period rate into a total is unsupported even when the numeral is identical. '
     'Distinguish a change BY a percentage from a change TO a final level. Keep each action with its recorded '
     'actor and recipient, including which group a candidate trained or supervised. '
     'Accept equivalent notation and conservative rounding down of a reported achievement (43% gain to 40%, '
@@ -139,10 +139,8 @@ ENTAILMENT = (
     'With a resume edit policy, strengthening needs an authorized undersold requirement with supporting facts. '
     'For resume_edit_policy, reject a rewrite that changes the target accomplishment, weakens its ownership or drops scope. '
     'Only a cited posting pseudo-fact can supply employer evidence; the original supplies no evidence. '
-    'For each claim, first compare what the cited facts establish with what the line adds, drops or changes '
-    'in one brief sentence. End the analysis with exactly one of "CONCLUSION: supported" or '
-    '"CONCLUSION: unsupported" without trailing punctuation. Then copy that conclusion into verdict. '
-    'Identify the specific unsupported addition when rejecting. A wording difference alone is insufficient.'
+    'In reason, briefly compare the claim to the cited facts. Identify the specific unsupported addition '
+    'when rejecting. Record the decision in verdict. A wording difference alone is insufficient.'
 )
 
 
@@ -157,7 +155,7 @@ ANALYZE = Step('check_atomic_claims', Analysis,
     'Tag tools as tool. '
     'Check each against only the cited profile facts. A tool used for tracking is not a claim that it caused conversions. '
     'A skill alone cannot prove its application in a specific job. Co-occurrence cannot prove causation. '
-    'List the relevant fact IDs per claim and identify any missing evidence in the analysis. ' + ENTAILMENT,
+    'List the relevant fact IDs per claim and identify any missing evidence in the reason. ' + ENTAILMENT,
     None, 1800, model_key='CAREER_CHECK_MODEL')
 
 RECHECK = Step('recheck_risky_claims', StrictReview,
@@ -204,40 +202,42 @@ LETTER_RECHECK = Step(RECHECK.name, StrictReview, RECHECK.prompt + ' ' + LETTER_
 
 
 def _decision(entry, allowed_ids, basis=None):
-    reason, marker, conclusion = entry.analysis.strip().rpartition('CONCLUSION: ')
-    if (not marker or conclusion not in ('supported', 'unsupported') or not reason.strip()
-            or not reason[-1].isspace() or 'CONCLUSION:' in reason):
-        raise IncompleteStructuredResponse('End a brief analysis with one CONCLUSION: supported or CONCLUSION: unsupported.')
     if not set(entry.fact_ids) <= allowed_ids:
         raise IncompleteStructuredResponse('Invalid claim-level citations.')
-    if conclusion != entry.verdict:
-        return dict(verdict='unsupported', fact_ids=entry.fact_ids, analysis_conclusion=conclusion,
-                    reported_verdict=entry.verdict, reason=f'Analysis concluded {conclusion} but the verdict was '
-                    f'{entry.verdict}. {reason.strip()}')
-    if conclusion == 'supported' and basis:
+    if entry.verdict == 'supported' and basis:
         ids = set(entry.fact_ids)
         if ((basis == 'employer' and ids != {'posting'}) or (basis == 'candidate' and ('posting' in ids or not ids))
                 or (basis == 'motivation' and ids)):
-            return dict(verdict='unsupported', fact_ids=entry.fact_ids, reason='Citation does not support this claim basis.')
-    if conclusion == 'supported' and not entry.fact_ids and basis != 'motivation':
+            raise IncompleteStructuredResponse('Citation does not support this claim basis. Candidate facts need '
+                                               'profile IDs, employer facts need only posting, and motivation needs no IDs.')
+    if entry.verdict == 'supported' and not entry.fact_ids and basis != 'motivation':
         raise IncompleteStructuredResponse('A supported claim needs a cited fact.')
-    return dict(verdict=conclusion, fact_ids=entry.fact_ids, reason=reason.strip())
+    return dict(verdict=entry.verdict, fact_ids=entry.fact_ids, reason=entry.reason.strip())
 
 
 def _analyze(response, context):
     ids = {f['id'] for f in context['cited_facts']}
     checked = []
+    issue = None
     for claim in response.claims:
         if isinstance(claim, NonfactualSpan):
             if claim.text not in context['line']:
-                raise IncompleteStructuredResponse('Nonfactual classification needs the original span.')
+                issue = IncompleteStructuredResponse('Nonfactual classification needs the original span.')
+                continue
             basis = claim.basis
             reason = 'Classified as ' + basis + '.'
             claim = LetterClaim(text=claim.text, types=['motivation'], basis='motivation', fact_ids=[],
-                                analysis=reason + ' CONCLUSION: supported', verdict='supported')
+                                reason=reason, verdict='supported')
             checked.append((claim, dict(verdict='supported', fact_ids=[], reason=reason, classification=basis)))
         else:
-            checked.append((claim, _decision(claim, ids, getattr(claim, 'basis', None))))
+            try:
+                checked.append((claim, _decision(claim, ids, getattr(claim, 'basis', None))))
+            except IncompleteStructuredResponse as exc:
+                issue = exc
+    if issue is not None:
+        if any(d['verdict'] == 'unsupported' for _, d in checked):
+            return checked
+        raise issue
     if all('classification' in decision for _, decision in checked):
         words = lambda text: re.findall(r'\w+', text.casefold())
         if words(' '.join(c.text for c, _ in checked)) != words(context['line']):
@@ -252,13 +252,39 @@ def _analyze(response, context):
     return checked
 
 
+class MissingReview(IncompleteStructuredResponse):
+    """A requested claim or document unit could not be associated with exactly one row."""
+
+
 def _recheck(response, context):
-    decisions = response.decisions
-    expected = {c['index']: set(c['fact_ids']) for c in context['claims']}
-    if sorted(d.index for d in decisions) != sorted(expected):
-        raise IncompleteStructuredResponse('The second review did not cover each flagged claim once.')
-    bases = {c['index']: c.get('basis') for c in context['claims']}
-    return [(d.index, _decision(d, expected[d.index], bases[d.index])) for d in decisions]
+    claims = context['claims']
+    if isinstance(response, StrictReview):
+        response = response.model_dump()
+    if not isinstance(response, Exception) and (
+            not isinstance(response, dict) or set(response) != {'decisions'} or not isinstance(response['decisions'], list)):
+        response = MissingReview('Missing or malformed second-review decision array.')
+    if isinstance(response, Exception):
+        return {c['index']: response for c in claims}
+
+    rows = defaultdict(list)
+    for row in response['decisions']:
+        index = row.get('index') if isinstance(row, dict) else None
+        rows[index if type(index) is int else None].append(row)
+    unknown = rows.keys() - {c['index'] for c in claims}
+    results = {}
+    for c in claims:
+        i = c['index']
+        if len(rows[i]) != 1:
+            results[i] = MissingReview(f'Missing or duplicate claim index {i}.')
+            continue
+        try:
+            decision = _decision(Recheck.model_validate(rows[i][0]), set(c['fact_ids']), c.get('basis'))
+            if unknown and decision['verdict'] == 'supported':
+                raise MissingReview('Unexpected claim index in second review.')
+            results[i] = decision
+        except (ValidationError, IncompleteStructuredResponse) as exc:
+            results[i] = exc
+    return results
 
 
 class RequestSupport(StrictModel):
@@ -290,7 +316,7 @@ INTEREST = Step('check_interest_sentence', InterestReview,
 
 
 def weakened(original, rewrite):
-    if set(quantities(original)) - set(quantities(rewrite)):
+    if dropped_quantities(original, rewrite):
         return 'The rewrite dropped or changed an original quantity, unit or bound.'
     groups = (r'led|headed|directed|spearheaded|oversaw|managed|supervised',
               r'owned|held ownership of|was responsible for', r'founded|co-founded|established',
@@ -304,7 +330,7 @@ def weakened(original, rewrite):
 
 
 def _line_review(line, cited_ids, facts, allowed_ids, *, edit_policy=None, original_line=None, interest_job=None, cover_letter=False):
-    """Only a supported review can release the line. Retry an incomplete model response once per line."""
+    """Only a complete, grounded review can release the line."""
     claims = []
     retried_step = None
 
@@ -317,10 +343,12 @@ def _line_review(line, cited_ids, facts, allowed_ids, *, edit_policy=None, origi
                     raise response
                 return decode(response, payload)
             except (ValidationError, IncompleteStructuredResponse) as exc:
-                if attempt == 2 or retried_step:
+                if attempt == 2 or retried_step == step.name:
                     raise
                 retried_step = step.name
-                payload = {**payload, 'retry_instruction': 'Complete every requested field, citation and verdict.',
+                payload = {**payload, 'retry_instruction': 'Complete every requested field. Use only the valid_fact_ids '
+                                                'for this unit and cite the correct source for each claim.',
+                           'valid_fact_ids': [f['id'] for f in payload.get('cited_facts', [])],
                            'previous_response_error': response_issue(exc)}
 
     def result(verdict, reason=''):
@@ -335,12 +363,16 @@ def _line_review(line, cited_ids, facts, allowed_ids, *, edit_policy=None, origi
         except (ValidationError, IncompleteStructuredResponse):
             return result('incomplete', 'The interest sentence review was incomplete.')
         return result('supported' if checked.verdict == 'interest_only' else 'unsupported', checked.reason)
+    eligible = set(allowed_ids).intersection(facts)
     if cover_letter and ids == {'none'}:
         ids.clear()
-    elif not ids and not cover_letter:
-        return result('unsupported', 'Missing fact IDs.')
-    if not ids <= set(allowed_ids) or not ids <= facts.keys():
-        return result('unsupported', 'Missing, unknown or out-of-scope fact IDs.')
+    repair_ids = not ids <= eligible or (not ids and not cover_letter)
+    if repair_ids:
+        if not eligible:
+            return result('unsupported', 'Missing, unknown or out-of-scope fact IDs.')
+        # The analysis tool already selects and validates citations per atomic claim.
+        # Give it one selection turn using only the caller's admissible observations.
+        ids = eligible.copy()
     if cover_letter and 'posting' in facts and 'posting' in allowed_ids:
         ids.add('posting')
     cited = [{k: facts[i][k] for k in ('id', 'key', 'value', 'quote')} for i in sorted(ids)]
@@ -349,10 +381,18 @@ def _line_review(line, cited_ids, facts, allowed_ids, *, edit_policy=None, origi
     proposed_numbers = quantities(line)
     # For letters the reviewer must first distinguish factual quantities from
     # invitations such as "I'd welcome fifteen minutes to talk".
-    if not cover_letter and (missing := unsupported_quantities(proposed_numbers, cited)):
+    missing, hints = quantity_evidence(proposed_numbers, cited)
+    if not cover_letter and missing:
         detail = ', '.join(f'{q.value:f} {q.unit}'.strip() for q in missing)
         return result('unsupported', 'Unsupported quantity, unit or bound: ' + detail)
     context = dict(line=line, cited_facts=cited)
+    if hints:
+        context['quantity_hints'] = hints
+    if repair_ids:
+        retried_step = ANALYZE.name
+        context.update(valid_fact_ids=sorted(ids), previous_response_error='Missing, unknown or out-of-scope fact IDs.',
+                       retry_instruction='Select supporting IDs for each claim from valid_fact_ids. '
+                                         'Return unsupported when the evidence does not establish the claim.')
     if cover_letter:
         context['cover_letter'] = True
     if original_line is not None:
@@ -362,7 +402,7 @@ def _line_review(line, cited_ids, facts, allowed_ids, *, edit_policy=None, origi
     try:
         analysis = yield from review(_analyze, LETTER_ANALYZE if cover_letter else ANALYZE, context)
         risky = []
-        risky_line = RISK_LANGUAGE.search(line)
+        risky_line = repair_ids or hints or RISK_LANGUAGE.search(line)
         for index, (c, decision) in enumerate(analysis):
             row = dict(text=c.text, types=c.types, kind=c.types[0], fact_ids=c.fact_ids, reason=decision['reason'],
                        verdict=decision['verdict'], grounded=decision['verdict'] == 'supported')
@@ -373,25 +413,32 @@ def _line_review(line, cited_ids, facts, allowed_ids, *, edit_policy=None, origi
                 if c.basis == 'motivation':
                     row['kind'] = c.basis
             claims.append(row)
-            if ('reported_verdict' in decision or (row.get('basis') != 'motivation' and
-                    (risky_line or HIGH_RISK.intersection(c.types) or (proposed_numbers and quantities(c.text))))):
+            if row.get('basis') != 'motivation' and (
+                    risky_line or HIGH_RISK.intersection(c.types) or (proposed_numbers and quantities(c.text))):
                 row['first_pass'] = decision
                 risky.append(dict(index=index, claim=c.text, types=c.types,
-                                  fact_ids=c.fact_ids or sorted(ids),
+                                  fact_ids=c.fact_ids,
                                   **({'basis': c.basis} if cover_letter else {})))
-        # A consistent first-pass veto already blocks this version of the whole
+        # A first-pass veto already blocks this version of the whole
         # line. Send its actionable reasons to the writer before spending on a
         # second opinion that cannot release it. A revision starts both checks anew.
-        vetoes = [d['reason'] for _, d in analysis if d['verdict'] == 'unsupported' and 'reported_verdict' not in d]
+        vetoes = [d['reason'] for _, d in analysis if d['verdict'] == 'unsupported']
         if vetoes:
             return result('unsupported', ' '.join(vetoes))
         if risky:
             # The independent reviewer sees the same edit policy and only each claim's eligible evidence.
             used = {fid for c in risky for fid in c['fact_ids']}
-            review_context = {**context, 'cited_facts': [f for f in cited if f['id'] in used], 'claims': risky}
-            decisions = yield from review(_recheck, LETTER_RECHECK if cover_letter else RECHECK, review_context)
-            for index, decision in decisions:
+            review_context = {k: v for k, v in context.items()
+                              if k not in ('retry_instruction', 'previous_response_error', 'valid_fact_ids')}
+            review_context.update(cited_facts=[f for f in cited if f['id'] in used], claims=risky)
+            step = LETTER_RECHECK if cover_letter else RECHECK
+            decisions, repaired = yield step, review_context
+            if repaired:
+                retried_step = step.name
+            for index, decision in decisions.items():
                 row = claims[index]
+                if isinstance(decision, Exception):
+                    decision = dict(verdict='incomplete', reason=response_issue(decision), fact_ids=row['fact_ids'])
                 row['second_pass'] = decision
                 row.update(verdict=decision['verdict'], grounded=decision['verdict'] == 'supported',
                            reason=decision['reason'], fact_ids=decision['fact_ids'])
@@ -399,19 +446,21 @@ def _line_review(line, cited_ids, facts, allowed_ids, *, edit_policy=None, origi
         return result('incomplete', str(exc))
     except ValidationError as exc:
         return result('incomplete', 'Incomplete claim review: ' + response_issue(exc))
+    if any(c['verdict'] == 'incomplete' for c in claims) and not any(c['verdict'] == 'unsupported' for c in claims):
+        return result('incomplete', ' '.join(c['reason'] for c in claims if not c['grounded']))
     reasons = [c['reason'] for c in claims if not c['grounded']]
     if reasons:
         return result('unsupported', ' '.join(reasons))
-    if cover_letter:
-        intentions = set()
-        for claim in claims:
-            numbers = quantities(claim['text'])
-            if claim['basis'] == 'motivation':
-                intentions.update(numbers)
-            elif unsupported_quantities(numbers, [facts[fid] for fid in claim['fact_ids']]):
-                claim.update(grounded=False, verdict='unsupported', reason='Quantity lacks support in this claim’s citations.')
-                return result('unsupported', claim['reason'])
-        proposed_numbers = [number for number in proposed_numbers if number not in intentions]
+    for claim in claims:
+        numbers = quantities(claim['text'])
+        if claim.get('basis') == 'motivation':
+            # An invitation exempts only its own occurrence of a quantity.
+            for number in numbers:
+                if number in proposed_numbers:
+                    proposed_numbers.remove(number)
+        elif unsupported_quantities(numbers, [facts[fid] for fid in claim['fact_ids']]):
+            claim.update(grounded=False, verdict='unsupported', reason='Quantity lacks support in this claim’s citations.')
+            return result('unsupported', claim['reason'])
     supported = {fid for c in claims for fid in c['fact_ids']}
     if unsupported_quantities(proposed_numbers, (f for f in cited if f['id'] in supported)):
         return result('unsupported', 'The facts supporting the checked claims do not contain every number.')
@@ -451,7 +500,8 @@ def _review_batch(call, step, contexts):
     try:
         if len(contexts) == 1:
             i, context = next(iter(contexts.items()))
-            return {i: step.run(call, context)}
+            # Validate second-pass decisions individually so a malformed sibling cannot erase a veto.
+            return {i: call(step, context) if step.schema is StrictReview else step.run(call, context)}
         facts = {f['id']: f for ctx in contexts.values() for f in ctx['cited_facts']}
         units = [dict(unit=i, **{k: v for k, v in ctx.items() if k != 'cited_facts'},
                       eligible_ids=[f['id'] for f in ctx['cited_facts']]) for i, ctx in contexts.items()]
@@ -465,7 +515,7 @@ def _review_batch(call, step, contexts):
         if isinstance(raw, schema):
             raw = raw.model_dump()
         if not isinstance(raw, dict) or not isinstance(raw.get('units'), list):
-            raise IncompleteStructuredResponse('The batch response omitted the requested unit array.')
+            raise MissingReview('The batch response omitted the requested unit array.')
         indexed = defaultdict(list)
         for row in raw['units']:
             if isinstance(row, dict) and type(row.get('unit')) is int:
@@ -473,19 +523,67 @@ def _review_batch(call, step, contexts):
         results = {}
         for i in contexts:
             if len(indexed[i]) != 1:
-                results[i] = IncompleteStructuredResponse('Missing or duplicate review unit.')
+                results[i] = MissingReview('Missing or duplicate review unit.')
+                continue
+            row = indexed[i][0]
+            if step.schema is StrictReview:
+                results[i] = {k: v for k, v in row.items() if k != 'unit'}
                 continue
             try:
-                results[i] = BATCH_ROWS[schema].model_validate(indexed[i][0])
+                results[i] = BATCH_ROWS[schema].model_validate(row)
             except ValidationError as exc:
                 results[i] = exc
         return results
     except (ValidationError, IncompleteStructuredResponse) as exc:
+        if step.schema is StrictReview and isinstance(exc, IncompleteStructuredResponse):
+            exc = MissingReview(str(exc))  # No complete tool output for these claims.
         return dict.fromkeys(contexts, exc)
 
 
+def _independent_reviews(call, step, contexts):
+    replies = _review_batch(call, step, contexts)
+    decisions = {i: _recheck(replies[i], ctx) for i, ctx in contexts.items()}
+    repairs, owners = {}, {}
+    for i, ctx in contexts.items():
+        if any(isinstance(d, dict) and d['verdict'] == 'unsupported' for d in decisions[i].values()):
+            continue  # A valid independent veto already withholds the line.
+        for claim in ctx['claims']:
+            index = claim['index']
+            issue = decisions[i][index]
+            if isinstance(issue, Exception):
+                unit = len(repairs)
+                owners[unit] = (i, index)
+                ids = claim['fact_ids']
+                repairs[unit] = dict(ctx, claims=[claim], valid_fact_ids=ids,
+                                     cited_facts=[f for f in ctx['cited_facts'] if f['id'] in ids],
+                                     previous_response_error=response_issue(issue),
+                                     retry_instruction=f'Review only claim index {index}. Return exactly one decision '
+                                                       'with that index and use only its valid_fact_ids.')
+    if repairs:
+        replies = _review_batch(call, step, repairs)
+        vetoed = set()
+        for unit, ctx in repairs.items():
+            i, index = owners[unit]
+            decision = _recheck(replies[unit], ctx)[index]
+            decisions[i][index] = decision
+            if isinstance(decision, dict) and decision['verdict'] == 'unsupported':
+                vetoed.add(i)
+        for unit, (i, index) in owners.items():
+            issue = decisions[i][index]
+            if i not in vetoed and isinstance(issue, MissingReview):
+                # Last coverage attempt is isolated from every other unit and index.
+                single = dict(repairs[unit], previous_response_error=str(issue))
+                response = _review_batch(call, step, {unit: single})[unit]
+                decision = _recheck(response, single)[index]
+                decisions[i][index] = decision
+                if isinstance(decision, dict) and decision['verdict'] == 'unsupported':
+                    vetoed.add(i)
+    retried = {i for i, index in owners.values()}
+    return {i: (rows, i in retried) for i, rows in decisions.items()}
+
+
 def check_document(call, units, facts, *, cover_letter=False):
-    """Advance independent line reviews together so each pass uses one request per document."""
+    """Batch normal passes and isolate repairs to the affected lines or claims."""
     reviews = {i: _line_review(**unit, facts=facts, cover_letter=cover_letter) for i, unit in units.items()}
     replies = dict.fromkeys(units)
     results = {}
@@ -499,7 +597,15 @@ def check_document(call, units, facts, *, cover_letter=False):
                 results[i] = done.value
         replies = {}
         for step, contexts in pending.items():
-            replies.update(_review_batch(call, step, contexts))
+            if step.schema is StrictReview:
+                replies.update(_independent_reviews(call, step, contexts))
+            else:
+                # An invalid analysis unit gets one isolated call with its own eligible IDs.
+                for i in list(contexts):
+                    if 'retry_instruction' in contexts[i]:
+                        replies.update(_review_batch(call, step, {i: contexts.pop(i)}))
+                if contexts:
+                    replies.update(_review_batch(call, step, contexts))
     return results
 
 

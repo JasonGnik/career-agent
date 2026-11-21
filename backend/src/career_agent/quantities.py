@@ -1,4 +1,5 @@
 """Compare numeric evidence before semantic review of the measured object and claim."""
+from calendar import month_abbr, month_name
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 import re
@@ -61,9 +62,58 @@ BOUNDS = {
     'nearly': 'near', 'almost': 'near', 'about': 'approx', 'around': 'approx', 'approximately': 'approx',
 }
 PREFIX = re.compile(r"\b(" + '|'.join(sorted(BOUNDS, key=len, reverse=True)) + r")\s*$", re.I)
-# For counts, retain the counted noun in phrases such as "12 sample stores".
+# Keep modifiers and "of" complements together. A number of packages counts
+# something different from the same number of items inside those packages.
 END_NOUN = set('and or to of in at for on per a an by with using from across as during through than over into '
-               'before after alongside while that who which working against each i we my our were was are is'.split())
+               'before after alongside while that who which working against each every i we my our were was are is '
+               'back about'.split())
+NOUN_WORD = re.compile(r'[ \t\-‑]+([^\W\d_]+)\b')
+COMPLEMENT = re.compile(r'\s*(?:(?P<of>\bof\s+(?:(?:a|an|the)\s+)?)|/|'
+                        r'\b(?:per|an?|(?:(?:for|in|on|to)\s+)?(?:each|every))\s+)')
+MEASURES = set(UNITS.values()) | set(
+    'hour day week month quarter year minute second millisecond gb mb kb tb gram kilogram liter ‰ ‱'.split())
+COLLECTIVES = set('pair dozen set pack box case batch bundle crate carton'.split())
+# Numeric calendar notation would otherwise look like a range or a per-X rate.
+NUMERIC_DATE = re.compile(
+    r'\b(?:(?P<year1>(?:19|20)\d{2})[-/](?P<month1>1[0-2]|0?[1-9])(?:[-/](?P<day1>[0-3]?\d))?'
+    r'|(?P<month2>1[0-2]|0?[1-9])/(?:(?P<day2>[0-3]?\d)/)?(?P<year2>(?:19|20)\d{2}))\b')
+
+
+DATE_PREFIX = re.compile(r'\b(?:class of|graduated in|as of|since|during|fiscal year|'
+                         + '|'.join(m.lower() for m in (*month_name, *month_abbr) if m) + r')\.?$')
+
+
+def _calendar_text(match):
+    month = int(match['month1'] or match['month2'])
+    day = match['day1'] or match['day2']
+    year = match['year1'] or match['year2']
+    return f'{month_name[month]} {int(day)}, {year}' if day else f'{month_name[month]} {year}'
+
+
+def _singular(word):
+    if word == 'people':
+        return 'person'
+    if word in ('series', 'species') or word.endswith(('ss', 'us', 'is')):
+        return word
+    if word.endswith('ies') and len(word) > 3:
+        return word[:-3] + 'y'
+    if word.endswith(('ches', 'shes', 'xes', 'sses')):
+        return word[:-2]
+    return word.removesuffix('s')
+
+
+def _noun_phrase(tail):
+    words = []
+    end = 0
+    while match := NOUN_WORD.match(tail, end):
+        word = match[1]
+        if word in END_NOUN:
+            break
+        words.append(word)
+        end = match.end()
+    if words:
+        words[-1] = _singular(words[-1])
+    return ' '.join(words), end
 
 
 def _unit(tail):
@@ -71,22 +121,32 @@ def _unit(tail):
     if match:
         raw = match[1].lower()
         singular = raw.removesuffix('s')
-        return UNITS.get(raw, UNITS.get(singular, singular)), match.end()
-    # Keep attached units (e.g. 12GB) separate from unitless counts.
-    attached = re.match(r'[a-z]+|[‰‱]', tail, re.I)
-    if attached:
-        return attached[0], attached.end()
-    end = 0
-    head = plural = ''
-    for token in re.finditer(r'\s+([a-z]+)\b', tail, re.I):
-        word = token[1].lower()
-        if token.start() != end or word in END_NOUN:
-            break
-        end = token.end()
-        head = word
-        if word.endswith('s') or word == 'people':
-            plural = word
-    return (plural or head).removesuffix('s'), end
+        base = UNITS.get(raw, UNITS.get(singular, singular))
+        # "3 day passes" counts passes. "3 days" measures time.
+        rest, length = _noun_phrase(tail[match.end():])
+        return (base + ' ' + rest if rest else base), match.end() + length
+    if tail[:1].isalpha():  # e.g. 12GB
+        unit, length = _noun_phrase(' ' + tail)
+        return unit, max(0, length - 1)
+    if tail.startswith(('‰', '‱')):
+        return tail[0], 1
+    return _noun_phrase(tail)
+
+
+def _complements(tail):
+    """Bind package contents and rate denominators to the quantity that governs them."""
+    size = len(tail)
+    parts = []
+    while marker := COMPLEMENT.match(tail):
+        tail = tail[marker.end():].lstrip()
+        amount = AMOUNT.match(tail)
+        if amount:
+            tail = tail[amount.end():].lstrip()
+        noun, length = _unit(' ' + tail)
+        count = amount[0].replace(',', '') + ' ' if amount else ''
+        parts.append((' of ' if marker['of'] else ' per ') + count + noun)
+        tail = tail[max(0, length - 1):]
+    return ''.join(parts), size - len(tail)
 
 
 @dataclass(frozen=True)
@@ -97,13 +157,48 @@ class Quantity:
     # Keep range endpoints together so separate facts cannot manufacture a range.
     end: Decimal | None = None
     precision: Decimal = field(default=Decimal(1), compare=False)
-    # A hyphenated modifier is not the head noun in "14 test-driven cases".
-    modifier: bool = field(default=False, compare=False)
+    compound_measure: str = ''  # A number attached to a unit, as in an eight-pack shipment.
 
-    def supports(self, claim):
-        if self.unit != claim.unit:
-            return False
-        if self == claim:
+    @property
+    def head(self):
+        primary = self.unit.partition(' per ')[0]
+        counted, _, contents = primary.partition(' of ')
+        return (counted or contents).split()[-1] if (counted or contents).strip() else ''
+
+    @property
+    def measure(self):
+        primary, *rates = self.unit.split(' per ')
+        counted, *contents = primary.split(' of ')
+        words = counted.split()
+        measure = self.compound_measure
+        if words:
+            first = _singular(words[0])
+            if words[0] in MEASURES:
+                measure = words[0]
+            elif first == 'dozen':
+                measure = 'dozen' if self.head not in COLLECTIVES or self.head == first else 'dozen ' + self.head
+            elif self.head in COLLECTIVES:
+                measure = self.head
+                # Modified cases can be scenarios or tickets. An explicit "case of"
+                # binds a container to its contents.
+                if measure == 'case' and len(words) > 1 and not contents:
+                    measure = ''
+            elif first in COLLECTIVES and words[0] != first:
+                measure = first  # "seven pairs counted"
+        # Keep explicit divisors, nested package sizes and percent denominators.
+        # Ordinary package contents and their modifiers need a semantic judgment.
+        qualifiers = []
+        for part in contents:
+            if measure in ('%', 'pp', 'bp') or AMOUNT.match(part):
+                qualifiers.append(('of', _rate_head(part)))
+        return measure, tuple(qualifiers), tuple(_rate_head(part) for part in rates)
+
+    def entails_amount(self, claim):
+        if (self.value, self.bound, self.end) == (claim.value, claim.bound, claim.end):
+            return True
+        if (self.bound == 'range' and self.end is not None and not any(self.measure)
+                and (not self.head or self.head != claim.head) and 1900 <= self.value <= self.end <= 2100
+                and claim.bound == 'exact' and claim.end is None and claim.value in (self.value, self.end)):
             return True
         if claim.end is not None or self.bound not in ('exact', 'ge', 'gt', 'range'):
             return False
@@ -115,14 +210,21 @@ class Quantity:
             return self.value > claim.value or (self.value == claim.value and self.bound == 'gt')
         # Bare currency and percentage figures may be truncated at their last significant
         # place. Plain counts, durations, identifiers and dates require exact evidence.
-        if (self.bound == claim.bound == 'exact' and self.unit in ('USD', 'EUR', 'GBP', '%')
+        if (self.bound == claim.bound == 'exact' and self.measure[0] in ('USD', 'EUR', 'GBP', '%')
                 and 0 < claim.value < self.value):
             return self.value - claim.value < claim.precision
         return False
 
 
+def _rate_head(phrase):
+    words = phrase.split()
+    if not words:
+        return ''
+    return ' '.join([words[0], words[-1]]) if len(words) > 1 and AMOUNT.match(words[0]) else words[-1]
+
+
 def quantities(text):
-    text = SPELLED.sub(_digits, text).casefold()
+    text = SPELLED.sub(_digits, NUMERIC_DATE.sub(_calendar_text, text)).casefold()
     matches = list(AMOUNT.finditer(text))
     results = []
     previous_end = 0
@@ -147,7 +249,9 @@ def quantities(text):
         if currency:
             # "a $1M book" has a currency unit; the following noun describes its object.
             unit = currency if unit not in ('USD', 'EUR', 'GBP', '%', 'pp') or unit == currency else currency + unit
-        # Denominators and measured activities still go to the semantic checker.
+        complement, consumed = _complements(text[match.end() + length:])
+        unit += complement
+        length += consumed
         exponent = value.as_tuple().exponent if '.' in digits else value.normalize().as_tuple().exponent
         precision = Decimal(10) ** exponent
         bound = PREFIX.search(prefix)
@@ -166,58 +270,82 @@ def quantities(text):
             if not previous_scale and scale and first_value <= Decimal(digits):
                 first_value = first_value.scaleb(scale)  # $1–2M
             if first.unit in ('USD', 'GBP', 'EUR') and not currency and not UNIT.match(tail):
-                unit = first.unit  # "$1–2M budget" shares both the currency and the scale.
+                # "$1–2M budget" shares currency and scale. An explicit rate
+                # on the upper endpoint applies to the entire range.
+                unit = first.unit + complement
+                first = replace(first, unit=unit)
             if not unit or not first.unit or first.unit == unit:
                 results[-1] = Quantity(first_value, unit or first.unit, 'range', value)
             else:
                 results.append(Quantity(value, unit, kind, precision=precision))
         else:
             results.append(Quantity(value, unit, kind, precision=precision))
-        if unit and re.match(r'[-‑–][a-z]', tail[length:]):
-            results[-1] = replace(results[-1], modifier=True)
-        previous_end = match.end() + length
+        if unit and tail.lstrip().startswith(('-', '‑')):
+            modifier = _singular(unit.split()[0])
+            if modifier in COLLECTIVES:
+                results[-1] = replace(results[-1], compound_measure=modifier)
+        q = results[-1]
+        if (1900 <= value <= 2100 and re.fullmatch(r'\d{4}', match['digits'])
+                and DATE_PREFIX.search(prefix) and not any(q.measure)):
+            results[-1] = replace(q, unit='')  # A word following a dated year is not its counted object.
+        previous_end = match.end() + min(length, len(tail))
         previous_scale = scale
     return results
 
 
-# These are actual units, in contrast to a best guess at a count noun from the
-# following words. A coincidental mention of both hours and days proves no conversion.
-MEASURED_UNITS = set(UNITS.values()) | {'millisecond', 'second', 'minute', 'hour', 'day', 'week',
-                                       'month', 'quarter', 'year', 'gb', 'mb', 'kb', 'tb', '‰', '‱'}
-
-
-def _supports_quantity(claim, observed, nouns):
-    if any(source.supports(claim) for source in observed):
-        return True
-    if claim.unit in MEASURED_UNITS:
-        return False
-    year = 1900 <= claim.value <= 2100 and claim.bound == 'exact' and claim.end is None
-    if year and any(source.bound == 'range' and source.unit not in MEASURED_UNITS and
-                    source.end is not None and 1900 <= source.value <= source.end <= 2100 and
-                    claim.value in (source.value, source.end) for source in observed):
-        return True
-    # If a noun is directly quantified, a different count in the same fact
-    # cannot support that noun ("14 tests and 8 devices" -> "14 devices").
-    if claim.unit and any(source.unit == claim.unit for source in observed):
-        return False
-    for source in observed:
-        if source.unit in MEASURED_UNITS or source.value != claim.value:
+def _match(claim, observed, *, preserve=False):
+    """Return exact, ambiguous, or missing against one observation."""
+    same_head = [q for q in observed if q.head == claim.head and q.measure == claim.measure]
+    possible = False
+    for q in observed:
+        observed_unit, *observed_rates = q.measure
+        claimed_unit, *claimed_rates = claim.measure
+        if observed_rates != claimed_rates:
             continue
-        possible_noun = claim.modifier or source.modifier or claim.unit in nouns or not claim.unit
-        if (possible_noun or (year and not source.unit)) and replace(source, unit=claim.unit).supports(claim):
-            return True
-    return False
+        if observed_unit != claimed_unit and q.unit != claim.unit:
+            # A qualified count can retain the collective as its head while its
+            # packaging sense is ambiguous ("cases" and "labeled cases").
+            if not (q.head == claim.head and {observed_unit, claimed_unit} == {'', q.head}):
+                continue
+        if not q.entails_amount(claim):
+            continue
+        if claim.value not in (q.value, q.end) and not claimed_unit and q.head != claim.head:
+            continue  # A lower threshold needs the same measured object.
+        if preserve and (q.value, q.bound, q.end) != (claim.value, claim.bound, claim.end):
+            continue
+        if q.head == claim.head:
+            return 'exact' if q.unit and q.unit == claim.unit else 'ambiguous'
+        if not q.head or not claim.head:
+            return 'ambiguous'  # No explicit pair of counted objects to swap.
+        possible = True
+    # Only a competing explicit count of the claimed head establishes a swap.
+    # Calendar years can introduce a degree or title and have no counted head.
+    if possible and not same_head:
+        return 'ambiguous'
+    return 'missing'
+
+
+def quantity_evidence(proposed, facts):
+    """Return hard vetoes and the ambiguous quantities to point out to the reviewer."""
+    if not proposed:
+        return [], []
+    observations = [quantities(str(f['quote'] or f['value'])) for f in facts]
+    missing, hints = [], []
+    for claim in proposed:
+        matches = [_match(claim, observed) for observed in observations]
+        if 'exact' in matches:
+            continue
+        if 'ambiguous' in matches:
+            hints.append(f'{claim.value:f} {claim.unit}'.strip())
+        else:
+            missing.append(claim)
+    return missing, hints
 
 
 def unsupported_quantities(proposed, facts):
-    missing = list(proposed)
-    if missing:
-        for fact in facts:
-            for key in ('value', 'quote'):
-                text = str(fact[key])
-                nouns = {w.removesuffix('s') for w in re.findall(r'[a-z]+', text.casefold())}
-                observed = quantities(text)
-                missing = [q for q in missing if not _supports_quantity(q, observed, nouns)]
-                if not missing:
-                    return []
-    return missing
+    return quantity_evidence(proposed, facts)[0]
+
+
+def dropped_quantities(original, rewrite):
+    rewritten = quantities(rewrite)
+    return any(_match(q, rewritten, preserve=True) == 'missing' for q in quantities(original))
