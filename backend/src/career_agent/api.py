@@ -2,6 +2,7 @@ import io
 import hashlib
 import os
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, Request, Query
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -15,7 +16,7 @@ from .registry import catalog, inspect_agent
 from .store import Store
 from .tracing import redact
 from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_document,
-                            profile_facts, record_answer)
+                            profile_facts, record_answer, refresh_imports)
 from .career_interview import next_questions
 from .criteria import criteria_from_facts, match_criteria
 from .learning import save_feedback, replay_saved_jobs
@@ -84,7 +85,12 @@ LOCAL_SCOPE = "local-candidate"
 
 def create_app(data_dir=None):
     store = Store(Path(data_dir or os.getenv("CAREER_DATA_DIR", ROOT / ".data")))
-    app = FastAPI(title="Career Agent — local development", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(app):
+        refresh_imports(store, LOCAL_SCOPE)
+        yield
+
+    app = FastAPI(title="Career Agent — local development", version="0.1.0", lifespan=lifespan)
     app.state.store = store
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 
@@ -165,6 +171,8 @@ def create_app(data_dir=None):
             raise HTTPException(413, 'Maximum upload size is 5 MB')
         try:
             return import_document(store, LOCAL_SCOPE, data, filename, source_kind)
+        except RuntimeError as exc:
+            raise HTTPException(502, 'Profile extraction failed. See the local provider trace.') from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 

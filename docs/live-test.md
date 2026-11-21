@@ -13,9 +13,9 @@ inputs/
   targets.json        # optional
 ```
 
-Use UTF-8 for plain text. The PR3 importer keeps each recognized resume fact, its source quote and ID. The cover writer receives up to 2,000 characters of style context per sample. These samples never enter the fact store. With an absent or unreadable resume the finder uses the supplied targets and seniority preferences. The report explains import problems and skips selection and downstream writing.
+Use UTF-8 for plain text. The importer keeps each accepted resume fact, its source quote and ID. The cover writer receives up to 2,000 characters of style context per sample. These samples never enter the fact store. With an absent or unreadable resume the finder uses the supplied targets and seniority preferences. The report explains import problems and skips selection and downstream writing.
 
-The importer collapses layout whitespace within each extracted line. Source quotes refer to the stored extracted text, and the original attachment keeps its uploaded bytes. Rerunning `ingest` with the same file refreshes whitespace in older stored observations while preserving their IDs and review status.
+The live ingest stage sends the normalized document text to Haiku by default. Source quotes refer to the stored text, and the original attachment keeps its uploaded bytes. Each explicit rerun of `ingest` with the same file incurs a new extraction on the original ledger. It can recover missing facts, supersede vanished observations and preserve corrections.
 
 Supply `ANTHROPIC_API_KEY` and `TAVILY_API_KEY` through the operator environment. The script reads configuration from the environment only. It never prints keys. Both environment spending limits must be present, positive and finite. The CLI cap clamps both limits, with a $5 benchmark ceiling. This example authorizes up to $5 for the whole benchmark.
 
@@ -86,7 +86,7 @@ Stages run in the order below. A fresh run defaults to all eight. A bare `--cont
 
 | Stage | Evidence saved |
 | --- | --- |
-| `ingest` | `ingest.json` contains PR3 observations, categories, errors, warnings and voice excerpts. Finder automatically imports the profile once if available. |
+| `ingest` | `ingest.json` contains quoted observations, categories, extractor version, dropped quotes, errors, warnings and voice excerpts. Finder automatically imports the profile once if available. |
 | `finder` | `finder.json` preserves the targets, queries, board results and failures, observations, verification method, identities and relevance judgments. |
 | `forms` | Inspect the public schema for **every verified relevant identity**, independently of selection. `forms.json` contains platform shares, normalized schemas, per-control decisions, evidence IDs and unanswerable required labels. |
 | `select` | Choose up to N verified fit and stretch postings. Take fits first, then stretches with the most distinct overlapping qualification fact IDs. Within a tier and overlap count, favor employer diversity and higher scores. Canonical identity breaks ties. `select.json` and each `posting-NNN/posting.json` freeze those choices. |
@@ -150,6 +150,36 @@ Sonnet reviews the two finished document pairs under randomly assigned A/B label
 For a manual check, choose one blocked rewrite in `diff.md`, look up its fact ID in `resume.json` and `ingest.json`, and compare the proposed wording with the source quote.
 
 ## Tests and execution boundary
+
+### Evaluate profile import alone
+
+Use a private, empty output directory outside Git. Supply `ANTHROPIC_API_KEY` in the
+environment. The following example authorizes up to $0.10 on a fresh ledger for one
+resume. Adjust all three limits to the amount you approve.
+
+```sh
+cd backend
+CAREER_ALLOW_LIVE=1 CAREER_RUN_CAP_USD=.10 CAREER_TOTAL_CAP_USD=.10 \
+  uv run python scripts/eval_import.py "$HOME/career-eval/inputs/resume.pdf" \
+  --out "$HOME/career-eval/import-001" --cap-usd .10
+```
+
+For an uploaded LinkedIn PDF export add `--source-kind linkedin`. The command uses the
+same provider, model override and quote checks as the API. It prints counts by category,
+experience bullets versus all marked source lines, candidate lines covered versus detected,
+and rejected observations grouped by reason. Coverage counts a wrapped bullet once. It also
+counts date-bearing role headers, skills lines and education entries. One quoted skill can
+cover a line listing several skills, so compare individual entries when reviewing the result.
+
+Each pass prints its stop reason, output tokens used and allowed, and remaining line count.
+A `max_tokens` stop and an early `tool_use` stop can both leave gaps. Up to two further
+calls examine the remaining lines and their headers under the same cap. In `import.json`,
+`extraction_attempts` records the passes and `coverage.uncovered_lines` identifies each
+remaining gap by source line number and text. The file also contains the accepted quotes,
+grouped `drop_reasons` and run cost. The attachment, SQLite trace and report contain private
+resume data.
+
+### Run the test suites
 
 ```sh
 # From backend, run the default offline suite.

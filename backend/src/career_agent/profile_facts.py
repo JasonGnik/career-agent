@@ -3,10 +3,12 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .applications import ApplicationProfile, _write
+from .profile_import import BULLET_MARKER
 from .profile_projection import (CandidateProfile, application_evidence, country_name, flatten_application, project_application,
                                  project_candidate, usable)
 from .store import ident, now
@@ -195,76 +197,164 @@ MEDIA_TYPES = {'.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/mar
                '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
 
 
-def _refresh_import_whitespace(db, scope, kind, doc_id, source_kind, saved, text):
-    from .profile_import import normalize_document_text
+def _quote_identity(fact):
+    # First and last names often share a quote. Only match like fields.
+    parts = fact['key'].split('.')
+    field = parts[2] if parts[0] in ('experience', 'education') else (
+        parts[1] if parts[0] in ('identity', 'profile') else parts[0])
+    return parts[0], field, ' '.join(fact['quote'].split())
 
-    # Reimports reuse their original facts, including IDs referenced by corrections and packets.
-    if saved['text'] == text or normalize_document_text(saved['text']) != text:
-        return
-    stamp = now()
-    _write(db, scope, kind, doc_id, {**saved, 'text': text}, stamp)
-    rows = db.execute("""SELECT id, value, quote FROM profile_facts
-        WHERE scope=? AND source_kind=? AND source_ref=? AND category!='document'""",
-        (scope, source_kind, doc_id)).fetchall()
-    for row in rows:
-        original = json.loads(row['value'])
-        value = normalize_document_text(original)
-        quote = normalize_document_text(row['quote'])
-        if value != original or quote != row['quote']:
-            db.execute('UPDATE profile_facts SET value=?, quote=?, updated_at=? WHERE id=?',
-                       (json.dumps(value), quote, stamp, row['id']))
+
+def _bullet_first_line(fact):
+    role, bullet, _ = fact['key'].partition('.bullet.')
+    if bullet:
+        first = ' '.join(fact['quote'].splitlines()[0].split())
+        return role, BULLET_MARKER.sub('', first)
+
+
+def _resolve_import_conflicts(db, scope, keys, stamp):
+    by_key = defaultdict(list)
+    for row in _rows(db, scope):
+        if row['key'] in keys and row['status'] != 'superseded':
+            by_key[row['key']].append(row)
+    for key, peers in by_key.items():
+        observed = [p for p in peers if p['source_kind'] in ('resume', 'linkedin')]
+        choices = [p for p in peers if p['source_kind'] in ('user_edit', 'interview')
+                   and p['status'] in ('active', 'declined') and
+                   (p['confidence'] >= 0.8 or p['status'] == 'declined')]
+        values = {_comparable(key, p['value']) for p in choices or observed}
+        for fact in observed:
+            agrees = _comparable(key, fact['value']) in values if choices else len(values) == 1
+            status = 'active' if agrees else 'conflict'
+            if status != fact['status']:
+                db.execute('UPDATE profile_facts SET status=?, updated_at=? WHERE id=?',
+                           (status, stamp, fact['id']))
+
+
+def _reconcile(db, scope, doc_id, kind, facts, saved, stamp, *, truncated):
+    history = [f for f in _rows(db, scope) if f['source_kind'] == kind and f['source_ref'] == doc_id
+               and f['category'] != 'document']
+    withdrawn = set(saved.get('withdrawn_fact_ids', []))
+    by_value, by_quote, by_first_line = defaultdict(list), defaultdict(list), defaultdict(list)
+    for old in history:
+        by_value[old['key'], ' '.join(old['value'].split())].append(old)
+        by_quote[_quote_identity(old)].append(old)
+        if first := _bullet_first_line(old):
+            by_first_line[first].append(old)
+
+    # Reserve key/value matches before matching changed slugs by citation.
+    matched, used = {}, set()
+    for i, fact in enumerate(facts):
+        matches = by_value[fact['key'], ' '.join(fact['value'].split())]
+        old = max((f for f in matches if f['id'] not in used),
+                  key=lambda f: (f['status'] != 'superseded', f['quote'] == fact['quote']), default=None)
+        if old:
+            matched[i] = old
+            used.add(old['id'])
+    incoming_quotes = Counter(_quote_identity(f) for f in facts)
+    incoming_bullets = Counter(_bullet_first_line(f) for f in facts)
+    for i, fact in enumerate(facts):
+        if i not in matched:
+            evidence = _quote_identity(fact)
+            candidates = [old for old in by_quote[evidence] if old['id'] not in used]
+            same_key = [old for old in candidates if old['key'] == fact['key']]
+            unique_quote = len(by_quote[evidence]) == 1 and incoming_quotes[evidence] == 1
+            if same_key or (unique_quote and candidates):
+                matched[i] = (same_key or candidates)[0]
+                used.add(matched[i]['id'])
+
+    # The offline parser can store just the first line of a wrapped bullet. An
+    # extension of that same source line must also honor an earlier edit/removal.
+    for i, fact in enumerate(facts):
+        first = _bullet_first_line(fact)
+        if i in matched or not first or incoming_bullets[first] != 1 or len(by_first_line[first]) != 1:
+            continue
+        old, = by_first_line[first]
+        if old['id'] not in used and ('\n' in old['quote']) != ('\n' in fact['quote']):
+            matched[i] = old
+            used.add(old['id'])
+
+    for old in history:
+        if not truncated and old['id'] not in used and old['status'] != 'superseded':
+            db.execute("UPDATE profile_facts SET status='superseded', updated_at=? WHERE id=?", (stamp, old['id']))
+            withdrawn.add(old['id'])
+    for i, fact in enumerate(facts):
+        old = matched.get(i)
+        if old is None:
+            _merge_observation(db, scope, {**fact, 'source_ref': doc_id, 'source_kind': kind,
+                                          'confidence': 0.95}, stamp)
+            continue
+        # Only restore a superseded row if the extractor itself withdrew it.
+        status = 'active' if old['id'] in withdrawn else old['status']
+        withdrawn.discard(old['id'])
+        if status == 'superseded' and (old['key'] != fact['key']
+                                       or old['value'].split() != fact['value'].split()):
+            continue  # Preserve the original observation cited by the user's correction.
+        if status != old['status'] or any(old[k] != fact[k] for k in ('key', 'value', 'quote')):
+            db.execute('UPDATE profile_facts SET key=?, value=?, quote=?, status=?, updated_at=? WHERE id=?',
+                       (fact['key'], json.dumps(fact['value']), fact['quote'], status, stamp, old['id']))
+    _resolve_import_conflicts(db, scope, {f['key'] for f in facts + history}, stamp)
+    return sorted(withdrawn)
+
+
+def _save_extraction(db, scope, record_kind, doc_id, saved, text, facts, report, stamp):
+    # A truncated pass can omit valid fields outside the coverage denominator (e.g. identity).
+    withdrawn = _reconcile(db, scope, doc_id, saved['source_kind'], facts, saved, stamp, truncated=report['truncated'])
+    _write(db, scope, record_kind, doc_id, {**saved, 'text': text, **report, 'withdrawn_fact_ids': withdrawn}, stamp)
 
 
 def import_document(store, scope, data, filename, source_kind):
-    """Commit the local source and all its facts together. An upload retry reuses both."""
-    from .profile_import import parse_document
+    """Re-extract each upload. Reconcile against the latest rows under one writer lock."""
+    from .profile_import import read_document
+    from .profile_model_import import extract, extractor_version
 
     filename = Path(filename.replace('\\', '/')).name
     suffix = Path(filename).suffix.lower()
     if not filename or len(filename) > 255 or suffix not in MEDIA_TYPES:
         raise ValueError('Unsupported profile document name or type')
-    if source_kind not in ('resume', 'linkedin') or (source_kind == 'linkedin' and suffix != '.pdf'):
-        raise ValueError('LinkedIn exports must be PDF files')
-    if len(data) > 5_000_000:
-        raise ValueError('Maximum upload size is 5 MB')
+    text = read_document(data, filename, source_kind)
     digest = hashlib.sha256(data).hexdigest()
-    binding = json.dumps([scope, source_kind, filename, digest]).encode()
-    doc_id = hashlib.sha256(binding).hexdigest()
-    text, facts = parse_document(data, filename, source_kind, doc_id)
-    if any(not f['quote'] or f['quote'] not in text for f in facts):
-        raise ValueError('Extracted fact has no exact quote in the source')
     kind = 'document' if source_kind == 'resume' else 'profile_document'
+
+    def existing(db):
+        # Older uploads included the filename in their ID. Preserve existing references.
+        return db.execute("""SELECT id, payload FROM records WHERE scope=? AND kind=?
+            AND json_extract(payload, '$.original_file.sha256')=?
+            ORDER BY (json_extract(payload, '$.name')=?) DESC, created_at, id LIMIT 1""",
+                          (scope, kind, digest, filename)).fetchone()
+
+    with store.db() as db:
+        prior = existing(db)
+    doc_id = prior['id'] if prior else hashlib.sha256(json.dumps([scope, source_kind, digest]).encode()).hexdigest()
+    facts, report = extract(store, scope, text, source_kind, doc_id, extractor_version())
     folder = store.app_path.parent / 'uploads'
     folder.mkdir(mode=0o700, exist_ok=True)
-    original = folder / (doc_id + suffix)
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
-        exists = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
-                            (scope, kind, doc_id)).fetchone()
-        added = []
-        if exists:
-            _refresh_import_whitespace(db, scope, kind, doc_id, source_kind, json.loads(exists['payload']), text)
+        row = existing(db)
+        stamp = now()
+        before = project_application(_rows(db, scope))
+        if row:
+            doc_id, saved = row['id'], json.loads(row['payload'])
         else:
-            stamp = now()
-            before = project_application(_rows(db, scope))
-            _write(db, scope, kind, doc_id, {'name': filename, 'text': text, 'untrusted': True,
-                   'source_kind': source_kind, 'original_file': {'storage_key': original.name,
-                   'sha256': digest, 'size': len(data), 'media_type': MEDIA_TYPES[suffix]}}, stamp)
-            for fact in facts:
-                _merge_observation(db, scope, fact, stamp)
-            # The original filename is attachment evidence, distinct from claims in the body.
+            saved = {'name': filename, 'untrusted': True, 'original_file': {'storage_key': doc_id + suffix,
+                     'sha256': digest, 'size': len(data), 'media_type': MEDIA_TYPES[suffix]}}
+            # The filename is attachment evidence, distinct from claims in the body.
             _insert(db, scope, dict(category='document', key=f'document.{source_kind}.{doc_id}',
-                    value=filename, source_kind=source_kind, source_ref=doc_id,
-                    quote=filename, confidence=1.0), stamp)
-            after = project_application(_rows(db, scope))
-            added = [key for key in after if not before[key] and after[key]]
+                    value=filename, source_kind=source_kind, source_ref=doc_id, quote=filename, confidence=1.0), stamp)
+        saved['source_kind'] = source_kind
+        _save_extraction(db, scope, kind, doc_id, saved, text, facts, report, stamp)
+        after = project_application(_rows(db, scope))
+        added = [key for key in after if not before[key] and after[key]]
+        storage_key = saved['original_file']['storage_key']
+        if not storage_key or Path(storage_key).name != storage_key:
+            raise ValueError('Invalid upload destination')
+        original = folder / storage_key
         if original.is_symlink():
             raise ValueError('Invalid upload destination')
-        if exists and original.exists() and hashlib.sha256(original.read_bytes()).hexdigest() != digest:
+        if row and original.exists() and hashlib.sha256(original.read_bytes()).hexdigest() != digest:
             raise ValueError('Stored original differs from the uploaded document')
-        if not exists or not original.exists():
-            # Publish complete bytes under the writer lock. If SQLite rolls back, a retry can
-            # safely replace the orphan, whose name is bound to this scope, filename and digest.
+        if not row or not original.exists():
             with NamedTemporaryFile(dir=folder, delete=False) as staged:
                 try:
                     staged.write(data)
@@ -273,7 +363,42 @@ def import_document(store, scope, data, filename, source_kind):
                     os.replace(staged.name, original)
                 finally:
                     Path(staged.name).unlink(missing_ok=True)
-    return {'id': doc_id, 'characters': len(text), 'autofilled_fields': added}
+    return {'id': doc_id, 'characters': len(text), 'autofilled_fields': added, **report}
+
+
+def refresh_imports(store, scope):
+    """Upgrade stored import text on API startup. Each document commits independently."""
+    from .profile_import import normalize_document_text
+    from .profile_model_import import extract, extractor_version, OFFLINE_VERSION
+    from .providers import BudgetStop
+
+    version = extractor_version()
+    for record_kind, source_kind in [('document', 'resume'), ('profile_document', 'linkedin')]:
+        for doc in store.all(scope, record_kind):
+            previous = doc.get('extractor_version')
+            if previous == version or (version == OFFLINE_VERSION and doc.get('model')):
+                continue
+            text = normalize_document_text(doc['text'])
+            doc_id = doc['id']
+            try:
+                facts, report = extract(store, scope, text, source_kind, doc_id, version)
+                with store.db() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    current = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
+                                         (scope, record_kind, doc_id)).fetchone()
+                    if not current:
+                        continue
+                    saved = json.loads(current['payload'])
+                    if saved.get('extractor_version') != previous or saved['text'] != doc['text']:
+                        continue
+                    saved['source_kind'] = source_kind
+                    _save_extraction(db, scope, record_kind, doc_id, saved, text, facts, report, now())
+                    project_application(_rows(db, scope))
+            except (ValueError, RuntimeError) as exc:
+                store.event(scope, 'profile-import-startup', 'profile_import_failed',
+                            {'document_id': doc_id, 'error_type': type(exc).__name__, 'extractor_version': version})
+                if isinstance(exc, (BudgetStop, RuntimeError)):
+                    return
 
 
 def record_answer(store, scope, question_id, answer, *, countries=()):

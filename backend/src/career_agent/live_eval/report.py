@@ -53,6 +53,8 @@ def aggregate(events, charges, selected, cap):
         kind, rid, data = event['kind'], event['run_id'], event['payload']
         if kind == 'eval_unit':
             units[rid] = data
+        elif kind == 'profile_import_started':
+            units[rid] = {'stage': 'ingest'}
         unit = units.get(rid, {'stage': 'unattributed'})
         if charge := data.get('charge_id'):
             by_charge[charge] = unit

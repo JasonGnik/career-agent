@@ -105,7 +105,9 @@ def test_packet_shares_the_proposal_provider_and_stops_after_verifier_error(conf
     monkeypatch.setattr(packet_writing, 'AnthropicProvider', FakeProvider)
     store = Store(tmp_path)
     base = Path(__file__).parent / 'fixtures/tailoring/morgan.txt'
-    import_document(store, 'candidate', base.read_bytes(), base.name, 'resume')
+    with monkeypatch.context() as offline:
+        offline.setenv('CAREER_ALLOW_LIVE', '0')
+        import_document(store, 'candidate', base.read_bytes(), base.name, 'resume')
     store.put('candidate', 'job', 'analyst', dict(title='Analyst', company='Example', description='Use SQL.', fit_tier='fit',
                                                   url='https://example.test/jobs/analyst', requirements=['SQL']))
     packet = build_packet(store, 'candidate', 'analyst', BuildPacketRequest(use_model=True))

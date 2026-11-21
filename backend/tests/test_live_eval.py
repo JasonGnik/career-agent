@@ -121,7 +121,14 @@ def remote(monkeypatch):
             item = {**JOB, 'url': context['sources'][0]['url']}
             block = {'type': 'text', 'text': json.dumps({'jobs': [item]})}
         else:
-            if name == 'rate_posting':
+            if name == 'extract_profile_facts':
+                fixture = 'resume.docx' if 'Robin Fixture' in context['document_text'] else 'resume.txt'
+                reference = json.loads((FIXTURES / (fixture + '.expected.json')).read_text())
+                data = {'facts': [dict(category=k.split('.')[0], key=k, value=v, quote=v)
+                                  for k, v in reference.items()]}
+                assert kwargs['tool_choice'] == dict(type='tool', name=name, disable_parallel_tool_use=True)
+                assert kwargs['model'] == 'claude-haiku-5-5'
+            elif name == 'rate_posting':
                 assert kwargs['model'] == 'claude-haiku-5-5'
                 data = {'tier': 'fit', 'score': 3, 'reason': 'Target role in Chicago.'}
             elif name == 'propose_resume_edits':
@@ -211,14 +218,16 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert 'submarines' not in (posting / 'resume.txt').read_text()
     costs = read(out / 'costs.json')
     assert costs['cap_usd'] == 1 and costs['total']['held_usd'] == 0
-    assert sum(costs['arms_usd'].values()) == pytest.approx(before)
+    discovery_cost = before - costs['stages']['ingest']['usd']
+    assert 0 < discovery_cost < before
+    assert sum(costs['arms_usd'].values()) == pytest.approx(discovery_cost)
     assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
     assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 240 + 7*60
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')
     sources = goals['discovery']['sources']
     assert len(sources) == 3 and sources['lever/gone']['found'] == 0
-    assert sum(r['usd'] for r in sources.values()) == pytest.approx(before)
+    assert sum(r['usd'] for r in sources.values()) == pytest.approx(discovery_cost)
     assert sources['Tavily ATS']['relevance_rate'] == 1 and 'Tavily LinkedIn identify' not in sources
     assert len(goals['discovery']['overlaps']) == 1
     assert goals['writing']['recommendation'] == 'Tie'
@@ -465,7 +474,7 @@ def test_rejudge_requires_checkpoint_and_respects_remaining_budget(workspace, re
     assert not remote
 
 
-def test_text_resume_and_mixed_voice_samples(workspace):
+def test_text_resume_and_mixed_voice_samples(workspace, remote):
     inputs, out = workspace
     copyfile(FIXTURES / 'resume.txt', inputs / 'resume.txt')
     copyfile(FIXTURES / 'resume.pdf', inputs / 'cover-2.pdf')
@@ -522,7 +531,8 @@ def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
         assert not read(out / 'ingest.json')['document']  # bare continuation respects skipped stages
         assert runner.main([*args, '--stages', 'ingest', 'select', '--max-postings', '3']) == 0
         facts = materials.qualifications(read(out / 'ingest.json')['facts'])
-        assert facts and len(read(out / 'select.json')) == 3 and not remote
+        assert facts and len(read(out / 'select.json')) == 3 and remote == ['extract_profile_facts']
+        remote.clear()
         assert 'No usable resume' not in (out / 'report.md').read_text()
 
         reply = finder.structured_result

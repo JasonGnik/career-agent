@@ -21,17 +21,17 @@ def settings():
         values.update({key: value for key, value in file_values.items()
                        if key in KEYS and value is not None and value.strip()})
     resolved = {key: os.getenv(key, str(values.get(key, ''))) for key in KEYS}
-    for key in ('CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL'):
-        resolved[key] = resolved[key] or resolved['CAREER_OPPORTUNITY_MODEL']
+    resolved['CAREER_INTERVIEW_MODEL'] = resolved['CAREER_INTERVIEW_MODEL'] or resolved['CAREER_OPPORTUNITY_MODEL']
+    resolved['CAREER_PROFILE_IMPORT_MODEL'] = resolved['CAREER_PROFILE_IMPORT_MODEL'] or 'claude-haiku-5-5'
     for key in ('CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL'):
         resolved[key] = resolved[key] or resolved['CAREER_WRITING_MODEL'] or resolved['CAREER_OPPORTUNITY_MODEL']
     return resolved
 
 
-def readiness(values=None, *, require_search=True):
+def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY_MODEL'):
     v = values if values is not None else settings()
     missing = []
-    for key, label in [('ANTHROPIC_API_KEY', 'Anthropic API key'), ('CAREER_OPPORTUNITY_MODEL', 'Model ID')]:
+    for key, label in [('ANTHROPIC_API_KEY', 'Anthropic API key'), (model_key, 'Model ID')]:
         if not v.get(key, '').strip():
             missing.append(label)
     search_provider = v.get('CAREER_SEARCH_PROVIDER') or 'tavily'
@@ -56,5 +56,5 @@ def readiness(values=None, *, require_search=True):
         missing.append('Execution is paused until run behavior is reviewed')
     return {'ready': not missing, 'configured': configured, 'key_present': bool(v.get('ANTHROPIC_API_KEY', '').strip()),
             'search_provider': search_provider, 'search_key_present': bool(v.get('TAVILY_API_KEY', '').strip()),
-            'model': v.get('CAREER_OPPORTUNITY_MODEL') or 'Not configured', 'missing': missing,
+            'model': v.get(model_key) or 'Not configured', 'missing': missing,
             'run_cap': numbers.get('CAREER_RUN_CAP_USD', 0), 'total_cap': numbers.get('CAREER_TOTAL_CAP_USD', 0)}

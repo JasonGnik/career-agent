@@ -43,6 +43,39 @@ work interrupted without replaying uncertain paid steps. The fixed local HTTP id
 is not hosted authentication. No applications, messages, schedules or specialist handoffs
 are triggered. The first live run requires configuration and explicit enablement.
 
+## Resume and LinkedIn PDF import (CA-12)
+
+The upload endpoints read the original file locally and normalize whitespace within each line.
+With live execution enabled, AnthropicProvider sends this text as untrusted data to
+`CAREER_PROFILE_IMPORT_MODEL` (default `claude-haiku-5-5`). One forced tool returns
+observations with a category and supporting quote. Role observations specify company, title
+and field, education observations specify school and field, and named entries such as skills
+supply their printed names. The importer builds canonical keys using the offline parser's
+slug rules. It also accepts earlier keys with or without their category prefix. Interests
+have no supported profile field and appear in the drop report if proposed. Each experience
+bullet gets its own fact. The importer checks each quote against the document, allowing only
+whitespace differences, then stores the actual source span. It accepts common skill category
+aliases and checks each value in a comma-separated list against the quote. A summary quoted
+from a marked experience bullet can be reassigned using its position under a role header.
+
+After each call, the importer checks accepted quotes against marked bullets, date-bearing role
+headers, skills lines and education entries. Up to two follow-up calls receive the uncovered
+lines with their nearest headers. Each call uses the same run ID and spending cap. The document
+record and upload response contain the extractor version, coverage, remaining lines, rejected
+observations, and each call's stop reason, output limit and token usage.
+
+Every explicit upload runs extraction again. Identical bytes within a candidate and source
+kind reuse the document, original attachment and matching fact IDs, including after a rename.
+New observations are added and vanished ones are superseded. User corrections and removals
+remain in the history. With live execution enabled, API startup runs the same extraction on
+each stale document's stored text. If a pass reaches its token limit, verified complete rows
+contribute to coverage and remaining candidates go through the same bounded follow-up loop.
+On that import, reconciliation retains unmatched previous facts because the model may also
+have omitted fields outside the coverage check. A provider or budget failure aborts the update.
+With live execution disabled, explicit uploads use the offline parser. Offline startup
+preserves existing model extractions. The live benchmark instructions include a standalone
+evaluation for checking bullet coverage. [Live evaluation](live-test.md#evaluate-profile-import-alone)
+
 ## Proposed next workflow — 2026-11-09, not implemented
 
 Discovery and application preparation should be separate persisted stages:

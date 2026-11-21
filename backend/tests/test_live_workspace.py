@@ -64,7 +64,10 @@ def test_live_api_gates_and_no_sample_modes(tmp_path, monkeypatch):
     assert client.post('/runs', json={'source': 'fixtures'}).status_code == 422
     configure(monkeypatch)
     assert client.post('/runs', json={}).status_code == 202  # discovery needs no resume
-    client.post('/documents', files={'file': ('resume.txt', b'Built Python integrations for customer workflows.', 'text/plain')})
+    with monkeypatch.context() as paused:
+        paused.setenv('CAREER_ALLOW_LIVE', '0')
+        upload = client.post('/documents', files={'file': ('resume.txt', b'Built Python integrations for customer workflows.', 'text/plain')})
+        assert upload.status_code == 200
     assert client.post('/runs', json={}).status_code == 202
     queued = app.state.store.claim()
     assert queued['payload']['source'] == 'web'

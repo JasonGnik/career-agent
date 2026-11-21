@@ -72,7 +72,7 @@ def test_step_model_config_without_live_execution(monkeypatch, tmp_path):
     monkeypatch.setenv('CAREER_PROFILE_IMPORT_MODEL', '')
     monkeypatch.setenv('CAREER_INTERVIEW_MODEL', 'interview-model')
     config = settings()
-    assert config['CAREER_PROFILE_IMPORT_MODEL'] == 'base-model'
+    assert config['CAREER_PROFILE_IMPORT_MODEL'] == 'claude-haiku-5-5'
     assert config['CAREER_INTERVIEW_MODEL'] == 'interview-model'
 
 

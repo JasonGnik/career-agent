@@ -38,7 +38,8 @@ class AnthropicProvider:
     def __init__(self, store, scope, run_id, *, search_required=True, model_key="CAREER_OPPORTUNITY_MODEL", model=None):
         self.search_required = search_required
         config = settings()
-        state = readiness(config, require_search=search_required)
+        self.readiness_model = model_key if config.get(model_key) else 'CAREER_OPPORTUNITY_MODEL'
+        state = readiness(config, require_search=search_required, model_key=self.readiness_model)
         if not state["ready"]:
             raise ValueError("Live calls are disabled: " + "; ".join(state["missing"]))
         self.total_cap = float(config["CAREER_TOTAL_CAP_USD"])
@@ -54,7 +55,7 @@ class AnthropicProvider:
         return self.generate(messages, tools, system, output_limit=4000 if any(t.get("name") == "submit_jobs" for t in tools) else None)
 
     def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
-        current = readiness(require_search=self.search_required)
+        current = readiness(require_search=self.search_required, model_key=self.readiness_model)
         if not current["ready"]:
             raise BudgetStop("Provider execution paused or configuration incomplete")
         self.run_cap = min(self.run_cap, current["run_cap"])
@@ -72,7 +73,7 @@ class AnthropicProvider:
         args = {"model": self.model, "system": system, "messages": messages, "tools": tools}
         if stage == "application_navigation":
             args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
-        if stage in ('structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
+        if stage in ('profile_import','structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
             if self.model == 'claude-haiku-5-5':
                 args['thinking'] = {'type':'disabled'}
             args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}
@@ -92,7 +93,10 @@ class AnthropicProvider:
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise BudgetStop('Invalid provider token estimate; no generation sent')
         max_output = output_limit if output_limit is not None else (4000 if search_uses else 1800)
-        if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1 <= max_output <= (8000 if stage in ("structured_writing", "writing_review", "writing_revision") else 4000):
+        limit = 8000 if stage in ("structured_writing", "writing_review", "writing_revision") else 4000
+        if stage == 'profile_import':
+            limit = 32000
+        if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1 <= max_output <= limit:
             raise ValueError("Invalid output limit")
         # Reserve complete bounded output plus an input margin. Select the price
         # tier from the reservation bound, so near-threshold requests do not

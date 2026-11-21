@@ -12,6 +12,7 @@ from ..packet_writing import packet_writers
 from ..profile_facts import import_document, profile_facts
 from ..profile_import import MAX_FILE_BYTES, _read_document
 from ..relevance import qualifications
+from ..providers import BudgetStop
 from ..store import ident
 from ..tailoring import ResumeProposal, tailor_resume
 from ..tailoring_keywords import extract_keywords
@@ -36,6 +37,14 @@ def ingest(store, resume, samples):
     if resume:
         try:
             report['document'] = import_document(store, SCOPE, read_bytes(resume), resume.name, 'resume')
+            dropped = report['document']['dropped_quotes']
+            if dropped:
+                report['warnings'].append(f'{len(dropped)} proposed observations failed import verification.')
+            coverage = report['document'].get('coverage')
+            if coverage and coverage['uncovered_lines']:
+                report['warnings'].append(f'{len(coverage["uncovered_lines"])} candidate lines lack a quoted observation.')
+        except (BudgetStop, IncompleteStructuredResponse):
+            raise
         except (ValueError, OSError) as exc:
             report['errors'].append(f'Resume import failed: {exc}' if isinstance(exc, ValueError) else 'Resume could not be read')
     else:

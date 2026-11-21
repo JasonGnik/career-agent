@@ -53,23 +53,33 @@ def positive(name, raw):
     raise ConfigurationError(f'{name} must be set to a finite, positive number')
 
 
-def configure(cap, data):
+def configure_limits(cap, data):
     if os.environ.get('CAREER_ALLOW_LIVE') != '1':
         raise ConfigurationError('Set CAREER_ALLOW_LIVE=1 to authorize this benchmark')
     limit = min(5., positive('--cap-usd', cap), positive('CAREER_TOTAL_CAP_USD', os.getenv('CAREER_TOTAL_CAP_USD')))
     run_limit = min(limit, positive('CAREER_RUN_CAP_USD', os.getenv('CAREER_RUN_CAP_USD')))
-    os.environ.update(CAREER_CONFIG_ENV_ONLY='1', CAREER_DATA_DIR=str(data), CAREER_SEARCH_PROVIDER='tavily',
-                      CAREER_JUDGMENT_MODEL='claude-haiku-5-5', CAREER_TOTAL_CAP_USD=str(limit),
+    os.environ.update(CAREER_CONFIG_ENV_ONLY='1', CAREER_DATA_DIR=str(data), CAREER_TOTAL_CAP_USD=str(limit),
                       CAREER_RUN_CAP_USD=str(run_limit))
-    os.environ.setdefault('CAREER_OPPORTUNITY_MODEL', HAIKU)
-    os.environ.setdefault('CAREER_WRITING_MODEL', SONNET)
-    models = {os.environ[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
-                                      'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL') if os.environ.get(k)}
+    return limit, run_limit
+
+
+def configure_rates(models):
     for key, floor in [('CAREER_INPUT_USD_PER_MTOK', '0.10'), ('CAREER_OUTPUT_USD_PER_MTOK', '0.50')]:
         if models <= {'claude-sonnet-4-6', 'claude-haiku-5-5'}:
             os.environ.setdefault(key, floor)  # providers.generate applies the model-specific floors.
         positive(key, os.getenv(key))
-    return limit, run_limit
+
+
+def configure(cap, data):
+    limits = configure_limits(cap, data)
+    os.environ.update(CAREER_SEARCH_PROVIDER='tavily', CAREER_JUDGMENT_MODEL='claude-haiku-5-5')
+    os.environ.setdefault('CAREER_OPPORTUNITY_MODEL', HAIKU)
+    os.environ.setdefault('CAREER_WRITING_MODEL', SONNET)
+    models = {os.environ[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
+                                      'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
+                                      'CAREER_PROFILE_IMPORT_MODEL') if os.environ.get(k)}
+    configure_rates(models)
+    return limits
 
 
 def targets_at(inputs):
@@ -269,7 +279,7 @@ def execute(inputs, out, state, requested, max_postings):
     state.setdefault('invocations', []).append(dict(started_at=now(), stages=[s for s in (*STAGES, 'rejudge', 'rejudge-all') if s in requested],
         max_postings=max_postings, llm_writer_model=writer_model(), claim_verifier_model=HAIKU, quality_judge_model=SONNET,
         models={k: config[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
-            'CAREER_COVER_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_JUDGMENT_MODEL')}))
+            'CAREER_COVER_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_PROFILE_IMPORT_MODEL')}))
     stage = None
     try:
         for position, stage in enumerate(work):
@@ -285,7 +295,7 @@ def execute(inputs, out, state, requested, max_postings):
                 if not rejudge and stages['select'] == 'complete':
                     selected = read(out / 'select.json')
                 preflight(store, state, [s for s in work[position:] if stages[s] != 'skipped'], config,
-                          read(out / 'ingest.json'), max_postings, selected)
+                          read(out / 'ingest.json') if (out / 'ingest.json').exists() else {}, max_postings, selected)
             if stage == 'ingest':
                 profile = ingest(store, resumes[0] if resumes else None, samples)
                 save(out / 'ingest.json', profile)
