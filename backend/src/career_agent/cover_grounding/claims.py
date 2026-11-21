@@ -7,15 +7,15 @@ import re
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
-from .tailoring_actions import (CALENDAR, COLLABORATOR, FREQUENCIES, PERIODS, TRAILING_FREQ,
+from .actions import (CALENDAR, COLLABORATOR, FREQUENCIES, PERIODS, TRAILING_FREQ,
                                action_frame, calendar_name, period_name, temporal_event)
-from .tailoring_grammar import (COORDINATE, DEPENDENT, FINITE, INSTRUMENT_USE, NOMINAL_ACTION, NOMINAL_RESULT,
+from .grammar import (COORDINATE, DEPENDENT, FINITE, INSTRUMENT_USE, NOMINAL_ACTION, NOMINAL_RESULT,
                                PERSONNEL, PREPOSITION, REPORTED, SUBJECT,
                                UNKNOWN_PAST, causal_pair, first_person_action, fronted_arguments,
                                passive_action, strip_stylistic_prefix)
-from .tailoring_keywords import TOOLS
-from .tailoring_phrases import normalize_arguments
-from .tailoring_vocabulary import (CANONICAL, CREDENTIALS, DIRECTION, HYPERNYMS, NOMINAL_WORK,
+from ..tailoring_keywords import TOOLS
+from .phrases import normalize_arguments
+from .vocabulary import (CANONICAL, CREDENTIALS, DIRECTION, HYPERNYMS, NOMINAL_WORK,
                                   GERUNDS, INFINITIVES, SCOPE_LEVELS, SCOPE_WORDS, SENIORITY, WORK_TOOLS, phrase_pattern)
 
 SCOPE = {verb: level for level, verbs in enumerate(SCOPE_LEVELS, 1) for verb in verbs}

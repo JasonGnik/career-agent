@@ -14,6 +14,7 @@ from career_agent import ats_forms, config, sources, tavily_search
 from career_agent.ats_schema import ApplicationForm, FormField
 from career_agent.live_eval import boards, comparison, finder, materials, runner
 from career_agent.live_eval.materials import render_diff
+from career_agent.tailoring_agent import ResumeProposal
 from career_agent.live_eval.report import aggregate, read
 from career_agent.providers import BudgetStop
 
@@ -131,28 +132,17 @@ def remote(monkeypatch):
             elif name == 'rate_posting':
                 assert kwargs['model'] == 'claude-haiku-5-5'
                 data = {'tier': 'fit', 'score': 3, 'reason': 'Target role in Chicago.'}
+            elif name == 'map_requirements':
+                assert kwargs['model'] == 'claude-haiku-5-5'
+                data = {'requirements': []}
             elif name == 'propose_resume_edits':
                 assert kwargs['model'] == 'claude-sonnet-4-6'
                 line = next(line for line in context['base_lines'] if line['editable'])
-                data = {'edits': [{'old_index': line['old_index'], 'after': 'Built 50 new submarines.'}]}
+                data = {'ordering': [], 'edits': [{'old_index': line['old_index'], 'fact_ids': line['fact_ids'],
+                                                  'after': 'Built 50 new submarines.'}]}
             elif name == 'propose_letter_edits':
                 assert context['voice_only_examples'][0]['excerpt']
                 data = {'edits': []}
-            elif name in ('rewrite_resume', 'rewrite_cover'):
-                assert kwargs['model'] == 'claude-sonnet-4-6'
-                line = context['lines'][0]
-                if name == 'rewrite_cover':
-                    assert context['voice_samples_for_style_only']
-                fact = next(f for f in context['facts'] if '.bullet.' in f['key'])
-                revision = 'rejected_edits' in context
-                text = 'I published a synthetic data guide.' if revision or name == 'rewrite_cover' else 'I invented a teleport.'
-                data = {'edits': [{'index': line['index'], 'text': text, 'fact_ids': [fact['id']]}]}
-            elif name == 'verify_rewrite_claims':
-                assert kwargs['model'] == 'claude-haiku-5-5'
-                assert set(context) == {'line', 'cited_facts'} and len(context['cited_facts']) == 1
-                ok = 'teleport' not in context['line']
-                data = {'claims': [{'span': context['line'], 'verdict': 'supported' if ok else 'unsupported',
-                                    'reason': 'Fact records publication.' if ok else 'No teleport in evidence.'}]}
             elif name == 'score_documents':
                 assert kwargs['model'] == 'claude-sonnet-4-6'
                 assert set(context['documents']) == {'A', 'B'} and 'mapping' not in context
@@ -214,7 +204,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     posting = out / 'posting-001'
     assert all((posting / file).is_file() for file in ('posting.json', 'cover.txt', 'resume.txt', 'diff.md', 'gap.json'))
     diff = (posting / 'diff.md').read_text()
-    assert 'Built 50 new submarines.' in diff and 'Blocked' in diff
+    assert 'Built 50 new submarines.' in diff and 'unsupported' in diff
     assert 'submarines' not in (posting / 'resume.txt').read_text()
     costs = read(out / 'costs.json')
     assert costs['cap_usd'] == 1 and costs['total']['held_usd'] == 0
@@ -222,7 +212,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert 0 < discovery_cost < before
     assert sum(costs['arms_usd'].values()) == pytest.approx(discovery_cost)
     assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
-    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 240 + 7*60
+    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 7*60
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')
     sources = goals['discovery']['sources']
@@ -231,12 +221,10 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert sources['Tavily ATS']['relevance_rate'] == 1 and 'Tavily LinkedIn identify' not in sources
     assert len(goals['discovery']['overlaps']) == 1
     assert goals['writing']['recommendation'] == 'Tie'
-    assert goals['writing']['arms']['llm']['blocked'] == 1
-    assert goals['writing']['arms']['llm']['reverted'] == 0
-    assert goals['writing']['arms']['strict']['reverted'] == 1
-    assert 'teleport' not in (posting / 'llm-resume.txt').read_text()
-    assert 'Paired comparison' in diff
-    assert remote.count('verify_rewrite_claims') == 3
+    assert goals['writing']['arms']['base']['blocked'] == 0
+    assert goals['writing']['arms']['agent']['reverted'] == 1
+    assert 'submarines' not in (posting / 'base-resume.txt').read_text()
+    assert remote.count('score_documents') == 1
     report = (out / 'report.md').read_text()
     assert all(text in report for text in ('Goal 1', 'Goal 2', 'Goal 3', "What I'd change", 'HTTP 404',
                                            'Boards auto-added this run', 'Which sources scale', 'Human relevance review'))
@@ -280,25 +268,29 @@ def test_aggregate_held_and_settled_costs():
     assert costs['finder_usd_per_selected'] == .008
 
 
-def test_diff_invalid_anchor_and_escaping():
-    diff = render_diff({'diff': [], 'flags': []}, {'edits': [{'old_index': 99, 'after': '<bad>|text'}]})
-    assert '&lt;bad&gt;&#124;text' in diff and 'Blocked' in diff and 'Unknown original' in diff
+def test_diff_escapes_posting_text():
+    requirement = dict(quote='<bad>|text', priority='required', state='unknown', base_indices=[], fact_ids=[], reason='No evidence')
+    diff = render_diff(dict(diff=[], flags=[], requirement_map=dict(status='complete', counts={'unknown': 1},
+                                                                    requirements=[requirement])))
+    assert '&lt;bad&gt;&#124;text' in diff and 'unknown: 1' in diff
 
 
-def test_verifier_budget_stop_preserves_rejected_rewrite_and_stops_cover(workspace, remote, monkeypatch):
+def test_verifier_budget_stop_prevents_further_calls(workspace, remote, monkeypatch):
     inputs, out = workspace
     copyfile(FIXTURES / 'resume.docx', inputs / 'resume.docx')
     def structured(store, scope, rid, provider, tool, context, *args):
+        if tool['name'] == 'map_requirements':
+            return {'requirements': []}
         if tool['name'] == 'propose_resume_edits':
             line = next(row for row in context['base_lines'] if row['editable'])
-            return {'edits': [{'old_index': line['old_index'], 'after': line['text'].rstrip('.')}]}
-        assert tool['name'] == 'verify_qualification'
+            return {'ordering': [], 'edits': [{'old_index': line['old_index'], 'fact_ids': line['fact_ids'],
+                                               'after': line['text'] + ' updated'}]}
+        assert tool['name'] == 'check_atomic_claims'
         raise BudgetStop('Verifier reservation exceeded the cap')
 
-    monkeypatch.setattr('career_agent.packet_writing.structured_result', structured)
+    monkeypatch.setattr('career_agent.claim_checker.structured_result', structured)
     assert runner.run(inputs, out, runner.STAGES, 1, 1, False) == 0
     assert read(out / 'run.json')['stages']['tailor'] == 'budget stop'
-    assert 'Blocked' in (out / 'posting-001' / 'diff.md').read_text()
     assert not (out / 'posting-001' / 'cover.txt').exists()
     assert 'Verifier reservation' in (out / 'report.md').read_text()
 
@@ -346,7 +338,7 @@ def judge_reply(monkeypatch):
 
     def evaluate(schema, raw):
         def reply(store, scope, rid, provider, tool, context, system, stage, limit):
-            if schema is not comparison.Proposal:
+            if schema is not ResumeProposal:
                 assert 'Keep the explanation under 60 words.' in system
             return deepcopy(raw)
         monkeypatch.setattr(finder, 'structured_result', reply)
@@ -369,8 +361,6 @@ def test_judge_clips_nested_explanations_only(judge_reply):
     evaluate, events = judge_reply
     long = 'a' * 902
     short = long[:799] + '…'
-    claim = dict(span=long, verdict='supported', reason=long)
-    assert evaluate(comparison.Verification, {'claims': [claim]}) == {'claims': [{**claim, 'reason': short}]}
     ratings = dict.fromkeys(comparison.METRICS, 4)
     pair = dict(A={**ratings, 'rationale': long[:800]}, B={**ratings, 'rationale': long})
     assert evaluate(comparison.PairedReview, pair) == {**pair, 'B': {**ratings, 'rationale': short}}
@@ -378,12 +368,12 @@ def test_judge_clips_nested_explanations_only(judge_reply):
                fact_id=long, fact_quote=long, resume_quote=long)
     assert evaluate(materials.Coverage, {'requirements': [row]}) == {'requirements': [{**row, 'reason': short}]}
     assert [payload['field'] for kind, payload in events if kind == 'judge_reason_truncated'] == [
-        'claims[0].reason', 'B.rationale', 'requirements[0].reason']
+        'B.rationale', 'requirements[0].reason']
 
     for schema, raw in [
         (finder.Relevance, {'score': '2', 'reason': 'Valid explanation.'}),
         (materials.Coverage, {'requirements': [{**row, 'requirement_quote': long}]}),
-        (comparison.Proposal, {'edits': [dict(index=0, text=long * 2, fact_ids=['c1'])]})]:
+        (ResumeProposal, {'ordering': [], 'edits': [dict(old_index=0, after=long * 2, fact_ids=['c1'])]})]:
         with pytest.raises(ValidationError):
             evaluate(schema, raw)
 
@@ -604,9 +594,9 @@ def test_explicit_writing_reruns_and_pending_forms(workspace, remote, monkeypatc
     assert runner.run(inputs, out, None, 1, 1, False) == 0
     remote.clear()
     assert runner.run(inputs, out, ['tailor'], 1, 1, True) == 0
-    assert remote.count('score_documents') == remote.count('propose_resume_edits') == 1
+    assert remote.count('score_documents') == 1 and remote.count('propose_resume_edits') == 2
     assert runner.run(inputs, out, ['compare'], 1, 1, True) == 0
-    assert (out / 'posting-001' / 'diff.md').read_text().count('## Paired comparison') == 1
+    assert remote.count('score_documents') == 2 and remote.count('propose_resume_edits') == 2
 
     remote.clear()
     called = []

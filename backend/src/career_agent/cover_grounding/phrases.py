@@ -2,9 +2,9 @@
 
 from dataclasses import replace
 
-from . import tailoring_vocabulary as vocabulary
-from .tailoring_actions import FREQUENCIES
-from .tailoring_nominals import (
+from . import vocabulary
+from .actions import FREQUENCIES
+from .nominals import (
     AUDIENCES, GENITIVE_HEADS, MONETARY_HEADS, attributive_word, nominal_modifiers, prepare_noun_arguments,
 )
 

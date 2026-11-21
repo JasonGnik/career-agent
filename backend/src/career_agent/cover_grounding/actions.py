@@ -1,7 +1,7 @@
 """Small predicate frames whose arguments survive a change in grammatical voice."""
 import re
 
-from .tailoring_vocabulary import (
+from .vocabulary import (
     ACTIONS, GERUNDS, INFINITIVES, NOMINAL_WORK, PHRASAL_ACTIONS, phrase_pattern,
 )
 

@@ -1,8 +1,8 @@
 """Bounded grammatical frames that keep the candidate's action and its participants intact."""
 import re
 
-from .tailoring_actions import CALENDAR, COLLABORATOR, LEADING_FREQ
-from .tailoring_vocabulary import ACTIONS, DIRECTION, GERUNDS, INFINITIVES, PARTICIPLE_FORMS, phrase_pattern
+from .actions import CALENDAR, COLLABORATOR, LEADING_FREQ
+from .vocabulary import ACTIONS, DIRECTION, GERUNDS, INFINITIVES, PARTICIPLE_FORMS, phrase_pattern
 
 ACTION_VERB = phrase_pattern(ACTIONS)
 FINITE = re.compile(rf'\b(?P<verb>{ACTION_VERB})\b', re.I)

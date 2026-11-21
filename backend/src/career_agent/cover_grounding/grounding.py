@@ -2,14 +2,14 @@
 import re
 from dataclasses import replace
 
-from .profile_projection import usable
-from .tailoring_claims import QUALIFIER, extract_claims
-from .tailoring_grammar import PERSONNEL, TRANSFORM
-from .tailoring_relatives import QUANTIFIED, existential_antecedent, relative_proof
-from .tailoring_entailment import clause_errors
-from .tailoring_keywords import TOOLS, mentions
-from .tailoring_vocabulary import replacements_for
-from .writing import numeric_values
+from ..profile_projection import usable
+from .claims import QUALIFIER, extract_claims
+from .grammar import PERSONNEL, TRANSFORM
+from .relatives import QUANTIFIED, existential_antecedent, relative_proof
+from .entailment import clause_errors
+from ..tailoring_keywords import TOOLS, mentions
+from .vocabulary import replacements_for
+from ..writing import numeric_values
 
 PUBLIC_PREFIXES = ('identity.', 'profile.headline', 'profile.summary', 'experience.',
                    'skills.', 'education.', 'certifications.', 'languages.')
@@ -37,17 +37,6 @@ def role_attribution_facts(bullet_key, lookup):
     if not sep or not role.startswith('experience.'):
         return []
     return [row for field in ROLE_FIELDS for row in lookup(role + '.' + field) or ()]
-
-
-def wording_options(fact):
-    """Small examples for the writer. The complete decision belongs to the matcher."""
-    value = fact['value']
-    yield value
-    if fact_kind(fact['key']) == 'qualification':
-        first, space, rest = value.partition(' ')
-        if space:
-            for term in replacements_for(first):
-                yield term.capitalize() + space + rest
 
 
 def _claim(kind, text, ids):

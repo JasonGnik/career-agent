@@ -2,7 +2,7 @@
 import re
 from dataclasses import dataclass
 
-from .tailoring_vocabulary import ACTIONS, PARTICIPLE_FORMS, phrase_pattern
+from .vocabulary import ACTIONS, PARTICIPLE_FORMS, phrase_pattern
 
 
 # The relative subject is an explicit noun phrase in both readings. Its predicate

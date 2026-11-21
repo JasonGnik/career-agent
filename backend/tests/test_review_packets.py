@@ -203,10 +203,16 @@ def test_selected_packet_and_approval_pin_every_section(workspace, monkeypatch, 
         replacement['propose_cover'] = lambda ctx: {'edits': [
             {'sentence_index': 0, 'text': ctx['sentences'][0]['alternatives'][1]}]}
     elif change == 'resume':
-        def rewrite(ctx):
+        def rewrite(step, ctx):
+            if step.name == 'map_requirements':
+                return {'requirements': []}
+            if step.name == 'check_atomic_claims':
+                return {'claims': [dict(text='Used Python for testing.', verdict='supported', types=['tool'],
+                                        analysis='Recorded. CONCLUSION: supported', fact_ids=[ctx['cited_facts'][0]['id']])]}
             bullet = next(line for line in ctx['base_lines'] if line['text'].startswith('Used Python'))
-            return {'edits': [{'old_index': bullet['old_index'], 'after': bullet['text'].replace('Used', 'Utilized', 1)}]}
-        replacement['propose_resume'] = rewrite
+            return {'edits': [{'old_index': bullet['old_index'], 'fact_ids': bullet['fact_ids'],
+                               'after': bullet['text'].replace('Used', 'Utilized', 1)}], 'ordering': []}
+        replacement['resume_call'] = rewrite
     else:
         w.store.put(SCOPE, 'job_answers', JOB, {'answers': {'Notice period': 'Two weeks'}})
     new = build_packet(w.store, SCOPE, JOB, opts, **replacement)
@@ -252,12 +258,12 @@ def test_mid_build_input_change_preserves_last_complete_packet(workspace):
     opts = BuildPacketRequest(form=w.form)
     initial = build_packet(w.store, SCOPE, JOB, opts)
 
-    def concurrent_correction(_):
+    def concurrent_correction(*_):
         w.store.put(SCOPE, 'job_answers', JOB, {'answers': {'Notice period': 'Next month'}})
         return {'edits': []}
 
     with pytest.raises(ValueError, match='changed during preparation'):
-        build_packet(w.store, SCOPE, JOB, opts, propose_resume=concurrent_correction)
+        build_packet(w.store, SCOPE, JOB, opts, resume_call=concurrent_correction)
     assert read_packet(w.store, SCOPE, JOB) == initial
     response = w.client.post('/applications/prepare', json={'job_id': JOB, 'packet_version': initial['draft_version']})
     assert response.status_code == 409 and not w.store.all(SCOPE, 'application')
@@ -273,30 +279,36 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
     assert settings()['CAREER_COVER_MODEL'] == 'discovery-test'
     monkeypatch.setenv('CAREER_WRITING_MODEL', 'writing-test')
     monkeypatch.setenv('CAREER_COVER_MODEL', 'letter-test')
-    assert settings()['CAREER_TAILOR_MODEL'] == 'writing-test' and settings()['CAREER_COVER_MODEL'] == 'letter-test'
+    assert settings()['CAREER_TAILOR_MODEL'] == 'claude-sonnet-4-6' and settings()['CAREER_COVER_MODEL'] == 'letter-test'
     calls = []
 
     class FakeProvider:
-        def __init__(self, store, scope, run_id, *, search_required, model_key):
+        def __init__(self, store, scope, run_id, *, search_required, model_key, model=None):
             assert not search_required
-            calls.append((run_id, model_key))
+            calls.append((run_id, model or model_key))
 
         def generate(self, messages, tools, system, *, stage, output_limit):
-            assert stage == 'structured_writing' and output_limit == 1200 and 'untrusted' in system
+            assert 'untrusted' in system
             tool, = tools
-            assert 'edits' in tool['input_schema']['properties']
+            data = {'edits': []}
+            if tool['name'] == 'map_requirements':
+                data = {'requirements': []}
+            if tool['name'] == 'propose_resume_edits':
+                data['ordering'] = []
             if truncated:
                 return SimpleNamespace(stop_reason='max_tokens', blocks=[])
             return SimpleNamespace(stop_reason='tool_use', blocks=[
-                dict(type='tool_use', name=tool['name'], id='offline', input={'edits': []})])
+                dict(type='tool_use', name=tool['name'], id='offline', input=data)])
 
     monkeypatch.setattr(packet_writing, 'readiness', lambda **kwargs: {'ready': True})
     monkeypatch.setattr(packet_writing, 'AnthropicProvider', FakeProvider)
+    monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', FakeProvider)
     packet = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form, use_model=True))
     assert bool(packet['resume']['flags']) == bool(packet['cover_letter']['flags']) == truncated
-    assert [key for _, key in calls] == ['CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL']
+    assert {key for _, key in calls} == ({'CAREER_COVER_MODEL', 'claude-haiku-5-5'} if truncated else
+                                        {'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'claude-haiku-5-5'})
     assert calls[0][0] == calls[1][0]
     assert w.store.get_run(SCOPE, calls[0][0])['status'] == 'completed'
-    assert len(w.store.events(SCOPE, calls[0][0])) == 2
+    assert len(w.store.events(SCOPE, calls[0][0])) == (1 if truncated else 3)
     state = w.client.get('/state').json()
     assert not state['runs'][0]['stale'] and not state['writing_runs']

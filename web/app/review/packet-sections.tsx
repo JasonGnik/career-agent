@@ -1,6 +1,6 @@
 import { ArrowUpRight, Check, ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { ApplicationReview, Job, PacketAnswer, ProfileFact, ResumeChange, ReviewPacket } from '../types';
+import type { ApplicationReview, Job, PacketAnswer, ProfileFact, ResumeChange, ReviewPacket, TailoringClaim } from '../types';
 import type { Section } from './status';
 import { criterionSummary, payLabel } from './summary';
 
@@ -45,6 +45,39 @@ export function StretchEvidence({ job, packet }: {
   </details>;
 }
 
+function ClaimList({ claims }: { claims: TailoringClaim[] }) {
+  return <ul>{claims.map((claim, i) => <li key={i}>
+    {claim.text} · {claim.verdict || claim.kind}
+    {claim.reason && <p>{claim.reason}</p>}
+    <small>{claim.fact_ids.join(', ')}</small>
+  </li>)}</ul>;
+}
+
+function Attempts({ line }: { line: ResumeChange }) {
+  return line.attempts?.filter(a => a.verdict !== 'supported').map((a, i) =>
+    <details className="rv-evidence" key={i}>
+      <summary>Attempt {a.attempt} · {a.verdict}</summary>
+      <p>{a.after}</p><p>{a.reason}</p><small>{a.fact_ids.join(', ')}</small><ClaimList claims={a.claims} />
+    </details>);
+}
+
+function Requirements({ packet }: { packet: ReviewPacket }) {
+  const map = packet.resume.requirement_map;
+  if (!map) return null;
+  if (map.status === 'disabled') return <p>Requirement assessment was disabled for this packet.</p>;
+  return <details className="rv-evidence">
+    <summary>Base resume requirement map · {Object.entries(map.counts).map(([state, n]) => n + ' ' + state).join(' · ')}</summary>
+    {map.status === 'incomplete' && <p>Requirement assessment incomplete.</p>}
+    {map.requirements.map(r => <div key={r.quote}>
+      <blockquote>{r.quote}<cite>Original posting</cite></blockquote>
+      <p>Model assessment · {r.priority} · {r.state}</p><p>{r.reason}</p>
+      {r.base_indices.length > 0 && <small>Base lines {r.base_indices.map(i => i + 1).join(', ')}</small>}
+      {r.fact_ids.length > 0 && <small>Fact IDs · {r.fact_ids.join(', ')}</small>}
+      <SourceQuotes ids={citedIds(r.fact_ids, packet)} packet={packet} />
+    </div>)}
+  </details>;
+}
+
 function ChangedLine({ line, packet }: { line: ResumeChange; packet: ReviewPacket }) {
   const [showEvidence, setShowEvidence] = useState(false);
   const evidenceId = useId();
@@ -63,7 +96,9 @@ function ChangedLine({ line, packet }: { line: ResumeChange; packet: ReviewPacke
     </div>}
     {line.status === 'dropped' && <div className="rv-annotation">Removed from tailored resume</div>}
     {line.flags.map(reason => <p key={reason} className="rv-annotation">{reason}</p>)}
-    {ids.length > 0 && <div id={evidenceId} className="rv-line-quotes" hidden={!showEvidence}><SourceQuotes ids={ids} packet={packet} /></div>}
+    {line.verdict && <p className="rv-annotation">Line verdict · {line.verdict}</p>}
+    <Attempts line={line} />
+    {ids.length > 0 && <div id={evidenceId} className="rv-line-quotes" hidden={!showEvidence}><ClaimList claims={line.claims} /><SourceQuotes ids={ids} packet={packet} /></div>}
   </div>;
 }
 
@@ -79,11 +114,13 @@ function Resume({ packet }: { packet: ReviewPacket }) {
   const reworded = changed.length > 0 && changed.every(line => line.status === 'reworded');
   return <div className="rv-panel-stack">
     <h2 className="rv-kicker">{changed.length} {changed.length === 1 ? 'line' : 'lines'} {reworded ? 'rewritten' : 'changed'} for this role</h2>
+    <Requirements packet={packet} />
     {groups.map((group, i) => group[0].status === 'unchanged' ? <details className="rv-unchanged" key={i}>
       <summary><ChevronRight size={14} aria-hidden />{group.length} unchanged {group.length === 1 ? 'line' : 'lines'}
         {changed.length > 0 && (i === 0 ? ' above' : i === groups.length - 1 ? ' below' : '')}</summary>
       <ul>{group.map(line => <li key={line.old_index}>{line.before}
         {line.flags.map(flag => <small key={flag}>{flag}</small>)}
+        <Attempts line={line} />
         <SourceQuotes ids={citedIds(line.fact_ids, packet)} packet={packet} shownText={line.before} />
       </li>)}</ul>
     </details> : <ChangedLine key={i} line={group[0]} packet={packet} />)}

@@ -3,7 +3,7 @@
 from dataclasses import replace
 import re
 
-from . import tailoring_vocabulary as vocabulary
+from . import vocabulary
 
 
 MONEY = {'$', '£', '€', 'usd'}

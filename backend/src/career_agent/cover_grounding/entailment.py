@@ -3,11 +3,11 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from decimal import Decimal
 
-from .tailoring_actions import FREQUENCIES
-from .tailoring_claims import Clause, DAY_UNITS, QUALIFIER, SCOPE
-from .tailoring_nominals import MONETARY_HEADS, MONEY
-from .tailoring_phrases import alternative_argument_layouts
-from .tailoring_vocabulary import HYPERNYMS, INFINITIVES
+from .actions import FREQUENCIES
+from .claims import Clause, DAY_UNITS, QUALIFIER, SCOPE
+from .nominals import MONETARY_HEADS, MONEY
+from .phrases import alternative_argument_layouts
+from .vocabulary import HYPERNYMS, INFINITIVES
 
 
 def _reason(text, message):

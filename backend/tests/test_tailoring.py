@@ -47,12 +47,7 @@ def test_layout_whitespace_survives_import_tailoring_and_rendering(tmp_path, mon
         import_document(store, SCOPE, source, 'base.txt', 'resume')
         assert profile_facts(store, SCOPE) == facts
 
-    def propose(context):
-        [bullet] = [line for line in context['base_lines'] if line['editable']]
-        assert bullet['text'] == 'Built tools for testing.'
-        return {'edits': [{'old_index': bullet['old_index'], 'after': bullet['text']}]}
-
-    resume = tailor_resume(store, SCOPE, {}, resume_id=doc['id'], propose=propose)
+    resume = tailor_resume(store, SCOPE, {}, resume_id=doc['id'])
     paragraphs = resume_paragraphs(resume)
     assert ('Built tools for testing.', False) in paragraphs
     assert ('I design “test fixtures”—and tools.', False) in paragraphs
@@ -98,28 +93,11 @@ def test_only_scoped_active_skill_can_surface(tmp_path):
     import_document(store, SCOPE, b'Skills\nGo, No Kubernetes', 'skill.txt', 'resume')
     job = {'requirements': ['Kubernetes', 'Tableau', 'Go']}
     result = tailor_resume(store, SCOPE, job, resume_id=base)
-    assert {row['after'] for row in result['diff'] if row['status'] == 'added'} == {'Go'}
+    assert {row['after'] for row in result['diff'] if row['status'] == 'added'} == set()
     assert set(result['missing_keywords']) == {'kubernetes', 'tableau'}
-    assert result['coverage'] == {'before': 0, 'after': 1 / 3}
+    assert result['coverage'] == {'before': 0, 'after': 0}
     with pytest.raises(ValueError, match='Import a resume'):
         tailor_resume(store, 'another-person', job, resume_id=base)
-
-
-def test_valid_fact_from_a_different_role_cannot_replace_a_bullet(tmp_path):
-    store = Store(tmp_path)
-    doc = import_document(store, SCOPE, (PROFILE / 'resume.pdf').read_bytes(), 'base.pdf', 'resume')
-    wrong_role = 'Documented validation scenarios for release teams.'
-
-    def reassign(context):
-        # This sentence and its every word occur in a real active fact.
-        old = next(i for i, row in enumerate(context['base_lines']) if row['text'].startswith('Reduced'))
-        assert truthfulness_lookup(store, SCOPE, wrong_role)
-        return {'edits': [{'old_index': old, 'after': wrong_role}]}
-
-    result = tailor_resume(store, SCOPE, {}, resume_id=doc['id'], propose=reassign)
-    line = next(d for d in result['diff'] if d['before'].startswith('Reduced'))
-    assert line['flags'] and line['after'] == line['before'] and line['grounded']
-    assert sum(r['text'] == wrong_role for r in result['lines']) == 1
 
 
 def test_contact_only_base_cannot_replace_a_full_resume_with_extra_skills(tmp_path):
@@ -128,37 +106,6 @@ def test_contact_only_base_cannot_replace_a_full_resume_with_extra_skills(tmp_pa
     import_document(store, SCOPE, b'Technical skills: Python', 'extra.txt', 'resume')
     with pytest.raises(ValueError, match='recognizable qualifications'):
         tailor_resume(store, SCOPE, {'requirements': ['Python']}, resume_id=sparse['id'])
-
-
-def test_rewrite_cites_only_the_bullet_and_role_fields_it_uses(tmp_path):
-    store = Store(tmp_path)
-    history = (b'Experience\nAnalyst at Example Loom Works\n2021 - Present\n'
-               b'- Reduced report latency by 43% using PostgreSQL.\n'
-               b'- Built inventory dashboards using Tableau.')
-    doc = import_document(store, SCOPE, history, 'base.txt', 'resume')
-    source = 'Reduced report latency by 43% using PostgreSQL.'
-    job = {'requirements': ['SQL']}
-    replacement = 'At Example Loom Works, cut report latency by over 40% using SQL.'
-
-    def tailor(text):
-        def propose(context):
-            index = next(l['old_index'] for l in context['base_lines'] if l['text'] == source)
-            return {'edits': [{'old_index': index, 'after': text}]}
-        return tailor_resume(store, SCOPE, job, resume_id=doc['id'], propose=propose)
-
-    result = tailor(replacement)
-    line = next(line for line in result['diff'] if line['before'] == source)
-    assert line['status'] == 'reworded' and line['after'] == replacement and not line['flags']
-    company = truthfulness_lookup(store, SCOPE, 'Example Loom Works')[0]['id']
-    bullet = truthfulness_lookup(store, SCOPE, source)[0]['id']
-    assert set(line['fact_ids']) == {bullet, company}
-    assert any(c['fact_ids'] == [company] and c['kind'] == 'employer' for c in line['claims'])
-    assert all(set(c['fact_ids']) <= {bullet} for c in line['claims'] if c['kind'] in ('metric', 'tool'))
-    assert 'sql' not in result['missing_keywords'] and result['coverage'] == {'before': 0, 'after': 1}
-
-    borrowed = tailor(replacement.replace('SQL', 'Tableau'))
-    retained = next(line for line in borrowed['diff'] if line['before'] == source)
-    assert retained['after'] == source and 'Tableau' in ' '.join(retained['flags'])
 
 
 def test_correction_cannot_reinstate_superseded_base_wording(tmp_path):

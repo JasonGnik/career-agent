@@ -1,4 +1,4 @@
-"""Import PR3 evidence, run the PR4 writers, and judge coverage against cited observations."""
+"""Import PR3 evidence, run packet writers, and judge coverage against cited observations."""
 import json
 from collections import Counter, defaultdict
 from html import escape
@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
+from ..claim_checker import HAIKU
 from ..cover_letter import CoverProposal, build_cover_letter
 from ..models import StrictModel
 from ..packet_writing import packet_writers
@@ -14,7 +15,7 @@ from ..profile_import import MAX_FILE_BYTES, _read_document
 from ..relevance import qualifications
 from ..providers import BudgetStop
 from ..store import ident
-from ..tailoring import ResumeProposal, tailor_resume
+from ..tailoring import tailor_resume
 from ..tailoring_keywords import extract_keywords
 from ..tailoring_render import resume_paragraphs
 from ..writing_structured import IncompleteStructuredResponse
@@ -72,31 +73,27 @@ def table(headers, rows):
     return '\n'.join([row(headers), row(['---'] * len(headers)), *(row(r) for r in rows)])
 
 
-def render_diff(resume, raw):
-    entries = {r['old_index']: r for r in resume['diff'] if r['old_index'] is not None}
-    edits = raw.get('edits', []) if isinstance(raw, dict) else []
-    valid = True
-    try:
-        ResumeProposal.model_validate(raw)
-    except ValueError:
-        valid = False
+def render_diff(resume):
+    mapped = resume['requirement_map']
+    counts = ', '.join(f'{state}: {n}' for state, n in mapped['counts'].items())
+    requirements = table(['Posting quote', 'Priority', 'Base assessment', 'Reason', 'Fact IDs', 'Base indices'],
+                         ([r['quote'], r['priority'], r['state'], r['reason'], ', '.join(r['fact_ids']),
+                           r['base_indices']] for r in mapped['requirements']))
     rows = []
-    for edit in edits if isinstance(edits, list) else []:
-        edit = edit if isinstance(edit, dict) else {'after': edit}
-        index = edit.get('old_index')
-        line = entries.get(index, {}) if type(index) is int else {}
-        flags = line.get('flags', [])
-        if not valid:
-            flags = ['Invalid proposal format. All proposed edits were rejected.']
-        elif not line:
-            flags = ['Unknown original line index.']
-        verdict = 'Blocked' if flags or not line.get('grounded') else 'Allowed'
-        rows.append([index, line.get('before'), edit.get('after'), line.get('after'), verdict, ' '.join(flags)])
-    detail = table(['Base index', 'Original line', 'Proposed rewrite', 'Final line', 'Verdict', 'Reason / flags'], rows)
-    final = table(['Change', 'Original line', 'Final line', 'Flags'],
-                  ((r['status'], r['before'], r['after'], ' '.join(r['flags'])) for r in resume['diff']))
-    return (f'# Resume diff\n\n## Proposed rewrites ({len(rows)})\n\n{detail}\n\n'
-            f'## All final lines\n\n{final}\n\n' + '\n'.join(cell(f) for f in resume['flags']) + '\n')
+    for row in resume['diff']:
+        for a in row['attempts']:
+            claims = ' / '.join(f"{c['text']} ({c['verdict']}, {', '.join(c['fact_ids'])}): {c['reason']}"
+                                for c in a['claims'])
+            rows.append([row['old_index'], a['attempt'], a['after'], a['verdict'], a['reason'],
+                         ', '.join(a['fact_ids']), claims])
+    detail = table(['Base index', 'Attempt', 'Proposed line', 'Verdict', 'Reason', 'Cited IDs', 'Claim checks'], rows)
+    final = table(['Change', 'Original line', 'Final line', 'Verdict', 'Claims', 'Fact IDs', 'Flags'],
+                  ([r['status'], r['before'], r['after'], r['verdict'],
+                    ' / '.join(c['text'] for c in r['claims']), ', '.join(r['fact_ids']),
+                    ' '.join(r['flags'])] for r in resume['diff']))
+    return (f"# Resume diff\n\n## Base requirement map ({mapped['status']})\n\n{counts}\n\n{requirements}"
+            f'\n\n## Proposed rewrites\n\n{detail}\n\n## All final lines\n\n{final}\n\n'
+            + '\n'.join(cell(f) for f in resume['flags']) + '\n')
 
 
 def cover_diff(letter, base, raw):
@@ -124,11 +121,10 @@ def write_materials(store, job, folder, profile):
     rid = f'writing-{folder.name}-{ident()}'
     identity = job['identity']
     with packet_writers(store, SCOPE, job, profile['document']['id'], True, run_id=rid,
-                        verifier_model='claude-haiku-5-5') as (rw, cw):
-        if not rw.propose or not cw.propose:
+                        verifier_model=HAIKU) as (rw, cw):
+        if rw is None or not cw.propose:
             raise ValueError('Live packet writers unavailable')
-        # PR4 returns grounded fallback text after verifier errors. Preserve the fallback and
-        # stop this benchmark before the next section can send another paid request.
+        # The existing cover verifier retains its fallback on provider errors. Report the stop after saving it.
         stopped = []
 
         def checked(verify):
@@ -140,20 +136,11 @@ def write_materials(store, job, folder, profile):
                     raise
             return call
 
-        def propose_resume(context):
-            nonlocal proposal
-            proposal = rw.propose(context)
-            return proposal
-
-        proposal = None
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'tailor', 'posting': identity})
-        resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'],
-                               propose=propose_resume, verify=checked(rw.verify))
-        save(folder / 'resume.json', {'proposal': proposal, **resume})
+        resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'], call=rw)
+        save(folder / 'resume.json', resume)
         (folder / 'resume.txt').write_text('\n'.join(t for t, _ in resume_paragraphs(resume)) + '\n', encoding='utf-8')
-        (folder / 'diff.md').write_text(render_diff(resume, proposal), encoding='utf-8')
-        if stopped:
-            raise stopped[0]
+        (folder / 'diff.md').write_text(render_diff(resume), encoding='utf-8')
 
         base_sentences, cover_proposal = [], None
 

@@ -58,7 +58,6 @@ function makePacket(kind: CardKind, index: number) {
     : [];
   const lines = base_lines.map((base, i) => {
     const rewrite = resumeFocus && i === 2;
-    // A rewrite rests on its own bullet only; merging two bullets is rejected by the backend.
     const text = rewrite ? 'Led the rollout of a scheduling tool to 12 clinic teams.' : base.text;
     const factIds = base.fact_ids;
     return { ...base, text, fact_ids: factIds, flags: i === 0 ? flags : [],
@@ -66,6 +65,7 @@ function makePacket(kind: CardKind, index: number) {
   });
   const diff: ReviewPacket['resume']['diff'] = lines.map((line, i) => ({
     ...line, status: line.text === originals[i] ? 'unchanged' : 'reworded', old_index: i, new_index: i,
+    verdict: line.text === originals[i] ? 'source' : 'supported',
     before: originals[i], after: line.text, keywords_hit: line.text.includes('clinic') ? ['clinic'] : [],
   }));
   const criteria: CriteriaMatch = { met: kind === 'job' ? 4 : 5, total: 5, items: [
@@ -92,6 +92,9 @@ function makePacket(kind: CardKind, index: number) {
     source_resume_id: documentId, source_resume_sha256: hash(originals.join('\n')), input_hash: hash('inputs/' + job_id),
     draft_version: version, content_hash: version,
     resume: { base_lines, lines, diff, flags, keywords: { clinic: 4 }, missing_keywords: [], coverage: { before: 1, after: 1 },
+      requirement_map: { status: 'complete', counts: { evidenced: 1, undersold: 0, lacks: 0, unknown: 0 },
+        requirements: [{ quote: 'Clinic software rollouts', priority: 'required', state: 'evidenced',
+          reason: 'The rollout appears in the base resume.', fact_ids: ['resume-fact-2'], base_indices: [2] }] },
       summary: { unchanged: resumeFocus ? 3 : 4, reworded: resumeFocus ? 1 : 0, added: 0, dropped: 0, reordered: 0 } },
     cover_letter: { paragraphs, flags: [], text: paragraphs.join('\n\n'), sentences: paragraphs.map((text, index) => ({
       text, paragraph_index: index, kind: index === 1 ? 'qualification' : 'interest',

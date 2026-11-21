@@ -5,7 +5,7 @@ from math import ceil
 from ..employer_boards import board_plan
 from ..providers import BudgetStop, token_rates
 from ..tavily_search import BASIC_CREDIT_USD
-from .comparison import HAIKU, SONNET, writer_model
+from ..claim_checker import HAIKU, SONNET
 from .finder import SCOPE
 from .materials import qualifications
 
@@ -39,16 +39,13 @@ def forecast(stages, config, targets, profile, n, posting_chars=10000, *, board_
         estimate['finder'] += (5*q + 5*boards) * relevance_cost
     if 'tailor' in stages:
         r, c = config['CAREER_TAILOR_MODEL'], config['CAREER_COVER_MODEL']
-        estimate['tailor'] = n * (model_cost(r, 1200 + fact_tokens, 700) + 3*model_cost(HAIKU, 700, 180)
+        editable = bullets + sum(f['key'].startswith('skills.') or f['key'] == 'profile.summary' for f in facts)
+        estimate['tailor'] = n * (model_cost(HAIKU, posting_tokens + 2*fact_tokens + 900, 1600)
+                                  + 2*model_cost(r, posting_tokens + 2*fact_tokens + 2200, 1000)
+                                  + 2*editable*(model_cost(HAIKU, 1000, 350) + model_cost(SONNET, 800, 160))
                                   + model_cost(c, 1000 + voice, 600) + 4*model_cost(HAIKU, 700, 180))
     if 'compare' in stages:
-        writer = writer_model()
-        # Allow one revision per surface and a second verification of each edited line.
-        estimate['compare'] = n * (
-            2*model_cost(writer, 1100 + posting_tokens + fact_tokens + bullets*100, min(4000, 200 + bullets*120))
-            + 2*model_cost(writer, 1100 + posting_tokens + fact_tokens + voice, 900)
-            + 2*(bullets + 4)*model_cost(HAIKU, 900, 350)
-            + model_cost(SONNET, 1700 + posting_tokens + fact_tokens*2, 700))
+        estimate['compare'] = n * model_cost(SONNET, 1700 + posting_tokens + fact_tokens*2, 700)
     if 'gap' in stages:
         estimate['gap'] = n * (model_cost(HAIKU, 700 + posting_tokens, 900) +
                                model_cost(HAIKU, 2000 + fact_tokens*2, 1500))
