@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { approveReview, loadQueueItem, loadReviewQueue, type QueueEntry, type QueueItem } from '../api';
 import { DoneScreen } from '../done/screen';
 import { TopBar } from '../shell';
+import { FeedbackContext, PacketVersions, usePacketFeedback } from './line-editor';
 import { PacketSection, StretchEvidence } from './packet-sections';
 import { deriveReviewStatus, labels, sections, type Section } from './status';
 import { fitSummary } from './summary';
@@ -13,12 +14,15 @@ import './review.css';
 function ReviewCard({ item, counter, advance, reload }: {
   item: QueueItem; counter: string; advance: (confirmed: boolean) => void; reload: () => void;
 }) {
-  const { packet, review, job } = item;
+  const { job } = item;
+  const [phase, setPhase] = useState<'idle' | 'sending' | 'leaving' | 'error' | 'followup'>('idle');
+  const editor = usePacketFeedback(item.packet, phase !== 'idle' || !!item.attemptStatus);
+  const { packet } = editor;
+  const review = packet.draft_version === item.packet.draft_version ? item.review : null;
   const status = useMemo(() => deriveReviewStatus(packet), [packet]);
   const [open, setOpen] = useState<Section | null>(status.focus);
   const focusedPill = useRef<Section>(status.focus || 'resume');
   const pillRefs = useRef<Partial<Record<Section, HTMLButtonElement | null>>>({});
-  const [phase, setPhase] = useState<'idle' | 'sending' | 'leaving' | 'error' | 'followup'>('idle');
   const [message, setMessage] = useState('');
   // Keyboard and pointer events can arrive before React paints the disabled button.
   const action = useRef<'ready' | 'busy' | 'blocked'>('ready');
@@ -29,12 +33,12 @@ function ReviewCard({ item, counter, advance, reload }: {
     return () => { mounted.current = false; clearTimeout(timer.current); };
   }, []);
 
-  const canApprove = review !== null && phase === 'idle';
+  const canApprove = review !== null && phase === 'idle' && !editor.target && !editor.pending;
   const warning = item.attemptStatus
     ? item.attemptStatus === 'verification_pending' ? 'Complete verification on the employer form.' :
       'An approval attempt is on record. Check the employer response.'
     : !review ? 'Preview only. Prepare the employer form with this packet to enable approval.' : null;
-  const busy = phase === 'sending' || phase === 'leaving';
+  const busy = editor.pending || phase === 'sending' || phase === 'leaving';
   const approve = useCallback(async () => {
     if (!canApprove || action.current !== 'ready') return;
     action.current = 'busy';
@@ -74,7 +78,7 @@ function ReviewCard({ item, counter, advance, reload }: {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
         (event.shiftKey && event.key.length !== 1) || (event.target instanceof HTMLElement &&
         (event.target.isContentEditable || event.target.closest('input,select,textarea,[role="textbox"]')))) return;
-      if (busy || action.current === 'busy') return;
+      if (busy || editor.target || action.current === 'busy') return;
       switch (event.key.toLowerCase()) {
         case 'a': event.preventDefault(); void approve(); break;
         case 'e': event.preventDefault(); edit(); break;
@@ -96,13 +100,13 @@ function ReviewCard({ item, counter, advance, reload }: {
     }
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [approve, busy, edit, open, select, skip]);
+  }, [approve, busy, edit, editor.target, open, select, skip]);
 
   const criteria = packet.criteria;
   const why = job?.judgment?.reason || job?.fit?.reasons?.[0] || job?.reason || (criteria.total ?
     criteria.met + ' of your ' + criteria.total + ' criteria matched this posting.' : 'This packet is ready to inspect.');
-  const feedback = message || warning;
-  return <>
+  const feedback = editor.pending ? 'Checking revision…' : editor.error || message || warning;
+  return <FeedbackContext.Provider value={editor}>
     <article className={'rv-card' + (phase === 'leaving' ? ' rv-leaving' : '')} aria-labelledby="review-title" aria-busy={busy}>
       <header className="rv-intro">
         <div><p className="rv-kicker">{[packet.job.company, job?.location || packet.form?.locations.join(' / ')].filter(Boolean).join(' · ')}</p>
@@ -117,7 +121,7 @@ function ReviewCard({ item, counter, advance, reload }: {
           aria-expanded={open === section} aria-controls="packet-section"
           title={section === packet.review_focus ? packet.review_focus_reason : undefined}
           aria-description={status.needsReview[section] ? 'May need review' : 'Looks good'}
-          disabled={busy} onFocus={() => { focusedPill.current = section; }} onClick={() => setOpen(open === section ? null : section)}>
+          disabled={busy} onFocus={() => { focusedPill.current = section; }} onClick={() => { editor.close(); setOpen(open === section ? null : section); }}>
           <span aria-hidden className={'rv-dot' + (status.needsReview[section] ? ' rv-yellow' : '')} />{labels[section]}
         </button>)}
       </div>
@@ -127,8 +131,10 @@ function ReviewCard({ item, counter, advance, reload }: {
       <section id="packet-section" aria-labelledby={open ? 'pill-' + open : undefined} hidden={!open}>
         {open && <PacketSection key={open} section={open} packet={packet} review={review} job={job} flagged={status.flaggedAnswers} />}
       </section>
-      {feedback && <div className="rv-message" role={phase === 'error' ? 'alert' : 'status'}>{feedback}
-        {phase === 'error' && <button onClick={reload}>Reload queue</button>}</div>}
+      <PacketVersions />
+      {(feedback || editor.announcement) && <div className="rv-message" role={phase === 'error' || editor.error ? 'alert' : 'status'}>
+        {editor.announcement && <p>{editor.announcement}</p>}{feedback}
+        {(phase === 'error' || editor.error) && <button onClick={reload}>Reload queue</button>}</div>}
       <footer className="rv-footer">
         <div className="rv-actions">
           <button className="rv-approve" aria-keyshortcuts="A" disabled={!canApprove} onClick={approve}>{phase === 'sending' ? 'Approving…' : 'Approve'} <kbd aria-hidden>A</kbd></button>
@@ -142,7 +148,7 @@ function ReviewCard({ item, counter, advance, reload }: {
       <ul>{[['A', 'Approve'], ['E', 'Edit'], ['S', 'Skip']].map(([key, action]) => <li key={key}><kbd>{key}</kbd>{action}</li>)}</ul>
       <p>Approval sends this application.</p>
     </aside>
-  </>;
+  </FeedbackContext.Provider>;
 }
 
 function CurrentPacket({ entry, counter, advance, reload }: {

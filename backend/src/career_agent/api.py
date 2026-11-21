@@ -21,6 +21,8 @@ from .career_interview import next_questions
 from .criteria import criteria_from_facts, match_criteria
 from .learning import save_feedback, replay_saved_jobs
 from .packet_materials import packet_inputs, read_packet, verified_file
+from .packet_feedback import PacketNotFound, apply_feedback, feedback_history, revert_feedback
+from .packet_revision import FeedbackRequest, RevertRequest
 from .review_packets import BuildPacketRequest, build_packet
 from .application_approvals import ApproveApplicationRequest, approve_application, review_queue
 from .applying import submit_approved_application
@@ -346,6 +348,28 @@ def create_app(data_dir=None):
             rows.append((queue_rank(job), {'job_id': job_id, 'packet_version': head['draft_version'],
                                           'attempt_status': attempt['status'] if attempt else None}))
         return [packet for _, packet in sorted(rows, key=lambda item: item[0])]
+
+    def packet_action(action, job_id, *args):
+        try:
+            return action(store, LOCAL_SCOPE, job_id, *args)
+        except PacketNotFound as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503, 'The model request failed. Inspect the writing trace before retrying.') from exc
+
+    @app.post('/review-packets/{job_id:path}/feedback')
+    def revise_packet(job_id: str, body: FeedbackRequest):
+        return packet_action(apply_feedback, job_id, body)
+
+    @app.get('/review-packets/{job_id:path}/history')
+    def packet_history(job_id: str):
+        return packet_action(feedback_history, job_id)
+
+    @app.post('/review-packets/{job_id:path}/revert')
+    def revert_packet(job_id: str, body: RevertRequest):
+        return packet_action(revert_feedback, job_id, body)
 
     @app.get('/jobs/{job_id:path}/review-packet')
     def get_review_packet(job_id: str):

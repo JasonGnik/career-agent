@@ -23,7 +23,7 @@ const originals = [
 ];
 const documentId = hash('synthetic-base-resume');
 
-function makePacket(kind: CardKind, index: number) {
+export function makePacket(kind: CardKind, index: number) {
   const [company, title] = roles[index % roles.length];
   const postingId = String(101 + index);
   const job_id = 'greenhouse:sample:' + postingId;
@@ -211,6 +211,9 @@ export async function mockWorkspace(page: Page, options: Options = {}) {
         status: 'active', created_at: stamp, updated_at: stamp });
     }
     for (const { packet, card } of records) {
+      if (method === 'GET' && path === `/api/review-packets/${card.job_id}/history`) {
+        return reply({ version: packet.draft_version, versions: [{ id: packet.draft_version, created_at: stamp }], events: [] });
+      }
       if (method === 'GET' && path === `/api/jobs/${card.job_id}/review-packet`) return reply(packet);
       if (method === 'POST' && path === `/api/applications/${card.id}/approve`) {
         const body = request.postDataJSON();
@@ -228,5 +231,5 @@ export async function mockWorkspace(page: Page, options: Options = {}) {
     }
     return fail(404, 'No fixture for ' + method + ' ' + path);
   });
-  return { approvals, writes, cards };
+  return { approvals, writes, cards, packets: records.map(r => r.packet) };
 }

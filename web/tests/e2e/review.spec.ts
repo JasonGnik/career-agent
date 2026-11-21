@@ -194,3 +194,56 @@ test('one unreadable packet leaves the rest of the queue available', async ({ pa
   await expect(page.getByRole('heading', { name: cards[2].title })).toBeVisible();
   expect(writes).toEqual([]);
 });
+
+test('inline feedback checks a cover sentence, disables approval, and reverts its wording', async ({ page }) => {
+  const { packets, approvals } = await mockWorkspace(page, { order: ['clear'] });
+  const base = packets[0];
+  const target = { document: 'cover', index: 1 };
+  const before = base.cover_letter.sentences[1].text;
+  const after = 'I helped roll out a scheduling tool.';
+  const version = '1'.repeat(64);
+  const stamp = '2026-11-20T15:00:00Z';
+  const next = structuredClone(base);
+  next.feedback_base = base.draft_version;
+  next.draft_version = version;
+  next.cover_letter.sentences[1].text = after;
+  next.cover_letter.paragraphs[1] = after;
+  next.cover_letter.text = next.cover_letter.paragraphs.join('\n\n');
+  const change = { ...target, before, after, claims: [], fact_ids: ['resume-fact-2'], cost_usd: .01, reason: '', verdict: 'accepted' };
+  const feedback = { id: 'edit-1', scope: 'document', target, instruction: 'More technical', base_version: base.draft_version,
+    previous_version: base.draft_version, version, timestamp: stamp, verdict: 'accepted', changes: [change], cost_usd: .01 };
+  let release!: () => void;
+  const checking = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/review-packets/*/feedback', async route => {
+    expect(route.request().postDataJSON()).toEqual({ target, scope: 'document', instruction: 'More technical', expected_version: base.draft_version });
+    await checking;
+    await route.fulfill({ json: { packet: next, feedback } });
+  });
+  await page.route('**/review-packets/*/revert', async route => {
+    expect(route.request().postDataJSON()).toEqual({ target, version: base.draft_version, expected_version: version });
+    const restored = { ...base, feedback_base: base.draft_version, draft_version: '2'.repeat(64) };
+    await route.fulfill({ json: { packet: restored, feedback: { ...feedback, id: 'revert-2',
+      instruction: 'Revert', scope: 'line', verdict: 'reverted', previous_version: version, version: restored.draft_version,
+      changes: [{ ...change, before: after, after: before, verdict: 'reverted' }] } } });
+  });
+  await page.goto('/review');
+  await page.getByRole('button', { name: 'Cover letter', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit cover sentence 2' }).click();
+  await expect(page.getByRole('textbox', { name: 'Change this sentence' })).toBeFocused();
+  await page.keyboard.type('s');
+  await expect(page.getByRole('textbox')).toHaveValue('s');
+  await page.getByRole('button', { name: 'More technical' }).click();
+  await page.getByLabel('Apply across the letter').check();
+  await page.getByRole('button', { name: 'Revise', exact: true }).click();
+  await expect(page.getByText('Checking revision…')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+  release();
+  await expect(page.getByText('Accepted', { exact: true })).toBeVisible();
+  await expect(page.locator('.rv-unit-diff del')).toHaveText(before);
+  await expect(page.locator('.rv-unit-diff ins')).toHaveText(after);
+  await page.getByRole('button', { name: 'Revert to before this change' }).click();
+  await expect(page.getByText('Reverted', { exact: true })).toBeVisible();
+  await expect(page.locator('.rv-unit-diff ins').first()).toHaveText(before);
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+  expect(approvals).toEqual([]);
+});

@@ -117,6 +117,7 @@ export type PacketAnswer = {
   source: string; evidence: ProfileFact[]; needs_review: boolean; reason: string; confidence: number;
 };
 export type ReviewPacket = {
+  feedback_base?: string;
   fit_score?: number | null;
   job_id: string; job: Pick<Job, 'title' | 'company' | 'description' | 'url'> & { requirements: string | string[] | null };
   source_resume_id: string; source_resume_sha256: string; input_hash: string; content_hash: string; draft_version: string;

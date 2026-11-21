@@ -82,7 +82,31 @@ Packet generation reads a selected structured resume and active, sufficiently co
 
 A shared Haiku checker decomposes each proposed line into claims, cites observations and tags claim types. Sonnet independently rechecks claims about causation, scope, time, ownership, metrics and people assignments. Each reviewer compares the claim to its cited facts before recording a conclusion and verdict. A disagreement between those fields in Haiku’s review requires Sonnet to decide independently. A disagreement in Sonnet’s review withholds the claim. Both reviews treat cited profile observations as ground truth and accept an entailed weakening or generalization. The host checks citations, normalized quantities and units, and the indices of reviewed claims. An incomplete response permits one retry of the affected checker pass per line. Provider errors and budget stops propagate immediately. A rejected line gets one revision opportunity. The final packet stores a reversible diff, the model assessments, the requirement counts and source references. With model writing disabled, the packet uses the structured base in order. Superseded or disputed source lines are still withheld. Both export formats use the packet’s final order and the existing approval flow pins their hashes.
 
-This implementation runs on the review-packet and live benchmark paths. The existing cover writer retains its own legacy grounding package. Standalone structured writing, feedback revisions and employer-side file parsing are separate paths. Live acceptance and rejection rates require an operator run. [Benchmark instructions](live-test.md#claim-checker-benchmark)
+This implementation runs on the review-packet and live benchmark paths. The existing cover writer retains its own legacy grounding package. Standalone structured writing and employer-side file parsing are separate paths. Live acceptance and rejection rates require an operator run. [Benchmark instructions](live-test.md#claim-checker-benchmark)
+
+## Review-packet feedback (CA-12)
+
+The review card sends owner feedback to `POST /review-packets/{job_id}/feedback`.
+The zero-based target indexes the current resume export order or cover sentence list.
+The client includes its displayed packet version. Sonnet receives the requested scope,
+current wording, requirement map and eligible profile observations. The resume path
+preserves each line’s role and allowed additions. The cover adapter keeps the current
+sentence and paragraph positions. Both paths use the shared claim checker. For a
+citation-free interest sentence it checks that the sentence only expresses interest in
+the identified opening. A final Haiku check compares explicitly requested factual
+claims with the checked rewrites and their evidence, including when the writer silently
+softened the request.
+
+A document edit publishes all affected lines together. A refusal keeps the current
+version and records the reason and any independently checked alternative. History at
+`GET /review-packets/{job_id}/history` includes source and resulting versions,
+per-line wording, claims, fact IDs and costs. Shared writer and request-check costs are
+split equally among affected lines. `POST /review-packets/{job_id}/revert` takes a
+saved version and an optional target to restore just one line in the same base packet.
+Restores use the current job and profile input hash. Changed packets get fresh versions,
+rendered attachments and a new human approval requirement. Publication and history
+share a SQLite transaction that rechecks the head, inputs and submission state.
+[Operator evaluation](live-test.md#evaluate-review-packet-feedback)
 
 ## Proposed next workflow — 2026-11-09, not implemented
 

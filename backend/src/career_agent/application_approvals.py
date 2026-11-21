@@ -26,7 +26,7 @@ def current_draft(store, scope, job_id, application_id):
     draft = store.get(scope, 'application_review', application_id)
     if not app or app.get('job_id') != job_id or app['status'] != 'prepared':
         return None
-    if not draft or draft['job_id'] != job_id or draft['application_version'] != app['version']:
+    if not draft or draft.get('invalidated_at') or draft['job_id'] != job_id or draft['application_version'] != app['version']:
         return None
     run = store.get_run(scope, draft['run_id'])
     if (not run or run['status'] != 'completed' or run.get('report', {}).get('status') != 'ready_for_review'
@@ -134,7 +134,7 @@ def approval_for(store, scope, draft):
     if not draft:
         return None
     record = store.get(scope, 'application_approval', draft['id'])
-    if (record and record.get('approved_at') and record.get('approved_by')
+    if (record and not record.get('invalidated_at') and record.get('approved_at') and record.get('approved_by')
             and record.get('application_id') == draft['id'] and record.get('job_id') == draft['job_id']
             and record.get('draft_version') == draft['draft_version']):
         return record
