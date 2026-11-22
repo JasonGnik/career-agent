@@ -20,7 +20,9 @@ export default function LandingPage() {
 
   return (
     <>
-      <TopBar context={<Link href="/tracker">Tracker</Link>} />
+      <TopBar context={<nav className="home-nav" aria-label="Workspace">
+        <Link href="/finder">Finder</Link><Link href="/tracker">Tracker</Link>
+      </nav>} />
       <main className="landing">
         <div className="hero-copy">
           <h1>Applications,<br />without the slog.</h1>

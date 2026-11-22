@@ -21,6 +21,26 @@ uv run python -m career_agent.finder mark 1 yes --note 'Matches the work I want'
 uv run python -m career_agent.finder eval --dry-run
 ```
 
+## Using the UI
+
+From the repository root, start FastAPI, the queue worker, and Next.js together.
+
+```sh
+python3 scripts/dev.py
+```
+
+Open **Finder** in the home page navigation or go directly to [the Finder page](http://127.0.0.1:3000/finder). The API is available at [the local API docs](http://127.0.0.1:8000/docs). Ctrl-C stops all three processes.
+
+1. Expand **Search criteria**, edit your roles and preferences, then choose **Save criteria**. Enter each title or location on its own line. The UI starts with the example and stores edits in the local candidate’s SQLite settings under `CAREER_DATA_DIR` (default `.data`). The CLI still reads whichever YAML file you pass.
+2. Keep **Dry run** selected and choose **Run demo** for synthetic results at zero cost. To use the configured providers, clear the toggle and choose **Run live search** after setting the caps described below. Each queued run keeps a snapshot of the saved criteria. A queued run needs the worker process to advance.
+3. Follow the lines from **Criteria** to **Query rewrite**. The rewrite shows the titles used for this run. Each route then has a lane with one branch per title. Scroll a lane to see its branches. Each branch counts postings found, duplicates, filter rejections, judgments and saves. A pending branch has yet to start. An active branch pulses. **Share met** means the branch is waiting for the next round. A check marks a completed step. Reduced-motion settings turn off the pulse. A stopped or failed node shows its reason, such as reaching the target or exhausting the search budget.
+4. **Activity** shows the latest 50 posting decisions, newest first. Each entry names the route, search title, employer and posting title. A rejection explains the rule, a judgment gives the tier and score, and **Saved #3** means the third opening saved in this run. **Rank** counts the jobs retained in the ranked backlog after applying its cap. This can include jobs from earlier runs. The route comparison below the graph reports costs and saves for this run, with the shared rewrite counted once in the overall row.
+5. Choose **View ranked jobs** in the Backlog node to jump to the cards. Each card separates the employer posting from the model judgment. **Yes** marks the job saved for a future applier and **No** marks it skipped. Both record a label for the CLI agreement report. The demo and live modes each share a backlog with the corresponding CLI mode.
+
+While a run is active, the page checks for new events about once a second. It sends the last event ID and stops polling after it reads the final page of a finished run. Refreshing restores the latest UI run in the selected mode from SQLite. The event feed carries job identifiers and decisions. Posting descriptions stay in the local job records.
+
+The demo waits 600 milliseconds per simulated rewrite, search, feed read or judgment so you can watch the workers progress. To change the pace, start the local stack with `CAREER_FINDER_DEMO_DELAY_MS=250 python3 scripts/dev.py`. Set the value to `0` for immediate simulated responses. Offline tests use zero delay.
+
 ## Follow one job through the graph
 
 Blue boxes run ordinary Python, purple boxes call the model, and green boxes hold source data or local records. A decision that ends a job's path leaves a reason in the local trace.
@@ -65,17 +85,17 @@ flowchart TD
 
 ### The exact fan-out lines
 
-In `backend/src/career_agent/finder/graph.py:200` the branch list is built as follows.
+In `backend/src/career_agent/finder/graph.py:225` the branch list is built as follows.
 
 ```python
                 branches = [Branch(self, title, source) for title, source in product(titles, active)]
                 self.fan_out(branches)
 ```
 
-- **200** pairs each title with each enabled, implemented source. Eight titles and three sources make 24 branches. Each branch keeps its own search iterator and counters.
-- **201** passes that list to the dispatcher.
+- **225** pairs each title with each enabled, implemented source. Eight titles and three sources make 24 branches. Each branch keeps its own search iterator and counters.
+- **226** passes that list to the dispatcher.
 
-The dispatcher starts at `backend/src/career_agent/finder/graph.py:233`.
+The dispatcher starts at `backend/src/career_agent/finder/graph.py:259`.
 
 ```python
     def fan_out(self, branches):
@@ -91,15 +111,15 @@ The dispatcher starts at `backend/src/career_agent/finder/graph.py:233`.
 
 | Line | What it does |
 | --- | --- |
-| 233 | Defines the function that schedules branch work. |
-| 234 | Starts with every branch eligible to search. |
-| 235 | Opens a pool of up to 12 worker threads. While one waits for a feed, others can work. |
-| 236 | Starts a round if any branches remain and the run can continue. |
-| 237 | Divides the unfilled places among those branches and rounds up. |
-| 238 | Gives each branch to a worker with its share. A future is a handle for that piece of work. |
-| 239 | Visits each handle after all the work for this round has been submitted. |
-| 240 | Waits for completion and surfaces unexpected errors. |
-| 241 | Keeps branches that reached their share and can resume their iterator. If other routes run dry, the remaining branches get the unfilled places. |
+| 259 | Defines the function that schedules branch work. |
+| 260 | Starts with every branch eligible to search. |
+| 261 | Opens a pool of up to 12 worker threads. While one waits for a feed, others can work. |
+| 262 | Starts a round if any branches remain and the run can continue. |
+| 263 | Divides the unfilled places among those branches and rounds up. |
+| 264 | Gives each branch to a worker with its share. A future is a handle for that piece of work. |
+| 265 | Visits each handle after all the work for this round has been submitted. |
+| 266 | Waits for completion and surfaces unexpected errors. |
+| 267 | Keeps branches that reached their share and can resume their iterator. If other routes run dry, the remaining branches get the unfilled places. |
 
 A worker checks both the canonical posting URL and the normalized company. A Greenhouse tracking link and its hosted URL can identify the same opening. Company normalization folds case, punctuation, spaces and common legal suffixes. The public feeds often identify the employer by its board token. Unrelated board names for one corporate parent can still look like different employers.
 
@@ -134,10 +154,10 @@ This was one offline run of the example. Scheduling can change which route claim
 
 | Route | Found | Unique | Passed filter | Fit | Stretch | Good saved | LLM USD | Search USD | Held USD | USD/good |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| greenhouse_site_search | 10 | 7 | 7 | 3 | 4 | 7 | 0 | 0 | 0 | 0 |
-| ashby_site_search | 10 | 7 | 7 | 3 | 4 | 7 | 0 | 0 | 0 | 0 |
-| lever_site_search | 10 | 6 | 6 | 3 | 3 | 6 | 0 | 0 | 0 | 0 |
-| Overall | 30 | 20 | 20 | 9 | 11 | 20 | 0 | 0 | 0 | 0 |
+| greenhouse_site_search | 34 | 17 | 8 | 4 | 4 | 8 | 0 | 0 | 0 | 0 |
+| ashby_site_search | 28 | 12 | 6 | 2 | 4 | 6 | 0 | 0 | 0 | 0 |
+| lever_site_search | 31 | 14 | 6 | 2 | 4 | 6 | 0 | 0 | 0 | 0 |
+| Overall | 93 | 43 | 20 | 8 | 12 | 20 | 0 | 0 | 0 | 0 |
 
 **Found** counts feed rows encountered before a branch stops. **Unique** counts rows admitted after identity and company checks. **Passed filter** counts the survivors of the deterministic rules and any requested link check. **Fit** and **stretch** count valid judgments. **Good saved** counts successful inserts. These are counts for this run. The ranked backlog can have a different size.
 
