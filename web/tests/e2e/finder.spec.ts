@@ -83,7 +83,7 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
 test('live-off state explains how to enable the disabled search', async ({page}) => {
   const state = await mockFinder(page,false);
   await page.goto('/finder');
-  await expect(page.getByRole('alert')).toHaveText('Live runs are off. Set CAREER_ALLOW_LIVE=1 in backend/.env and restart.');
+  await expect(page.locator('p[role="alert"]')).toHaveText('Live runs are off. Set CAREER_ALLOW_LIVE=1 in backend/.env and restart.');
   await expect(page.getByRole('button',{name:'Find jobs'})).toBeDisabled();
   expect(state.started).toBe(false);
 });
