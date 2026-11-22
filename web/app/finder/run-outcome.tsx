@@ -8,7 +8,7 @@ export function RunOutcome({ run }: { run: FinderRun | null }) {
   const result = run.outcome;
   const warning = (['partial', 'failed', 'interrupted'].includes(run.status) || !!result?.failed_feeds) && run.message;
   return <>
-    {result && <p aria-label="Search summary">Scanned {number.format(result.scanned)} {result.scanned === 1 ? 'job' : 'jobs'} · {number.format(result.judged)} judged · {number.format(result.saved)} saved · <span title="Estimated spend">{dollars.format(result.cost_usd)}</span></p>}
+    {result && <p className="finder-run-summary" aria-label="Search summary">Scanned {number.format(result.scanned)} {result.scanned === 1 ? 'job' : 'jobs'} · {number.format(result.judged)} judged · {number.format(result.saved)} saved · <span title="Estimated spend">{dollars.format(result.cost_usd)}</span></p>}
     {warning && <p role="alert" className="rv-message">{warning}</p>}
     {result?.saved === 0 && <p className="finder-muted">{result.top_reasons.length
       ? 'Top reasons jobs were passed over — ' + result.top_reasons.join(', ') + '.'

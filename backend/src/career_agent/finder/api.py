@@ -121,7 +121,7 @@ def finder_router(store, scope):
             data = json.loads(event['payload'])
             keys = ('route', 'title_variant', 'progress', 'reason', 'error_type', 'titles', 'fallback',
                     'cost_usd', 'routes', 'overall', 'disabled_routes', 'stop_reason', 'company',
-                    'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status')
+                    'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated')
             item = {'id': event['id'], 'kind': event['kind'].removeprefix('finder_'),
                     **{k: data[k] for k in keys if k in data}}
             if item['kind'] == 'judge' and data.get('judgment'):

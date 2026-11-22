@@ -17,6 +17,7 @@
 .finder-numbers { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; grid-column: 1 / -1; }
 .finder-submit { margin-top: 24px; }
 .finder-cap { margin-top: 8px; }
+.rv-card section + .finder-run-summary { margin-block-start: var(--spacing-3); }
 .finder-new { background: transparent; border: 0; padding: 6px 0; margin-left: 16px; text-decoration: underline; text-underline-offset: 3px; font-size: var(--text-sm); }
 .finder-steps { display: flex; align-items: flex-start; list-style: none; padding: 0; margin: 28px 0 20px; }
 .finder-steps li { flex: 1; padding: 10px 6px 0 0; border-top: 3px solid var(--color-border); color: var(--color-muted); font: 700 var(--text-sm)/var(--leading-sm) var(--font-display); }

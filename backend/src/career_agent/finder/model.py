@@ -24,20 +24,48 @@ class Titles(StrictReply):
         return titles
 
 
+REASON_LIMIT = 400
+SUMMARY_LIMIT = 240
+NOTE_LIMIT = 240
+
+
 class ModelCheck(StrictReply):
     criterion: str = Field(min_length=1, max_length=128)
     met: bool | None
-    note: str = Field(min_length=1, max_length=240)
+    note: str = Field(min_length=1, description='Explain this check in under 15 words.',
+                      json_schema_extra={'maxLength': NOTE_LIMIT})
 
 
 class Judgment(StrictReply):
     tier: Literal['fit', 'stretch', 'no']
     score: int = Field(ge=0, le=100)
-    reason: str = Field(min_length=1, max_length=400)
-    summary: str = Field(min_length=1, max_length=240, pattern=r'^[^\r\n]+$')
+    reason: str = Field(min_length=1, description='Give the deciding evidence in under 40 words.',
+                        json_schema_extra={'maxLength': REASON_LIMIT})
+    summary: str = Field(min_length=1, pattern=r'^[^\r\n]+$', description='Summarize the work in one sentence under 25 words.',
+                         json_schema_extra={'maxLength': SUMMARY_LIMIT})
     criteria_checks: list[ModelCheck]
     employment_type: Term | None
     salary: Term | None
+
+    def truncate_prose(self) -> bool:
+        """Apply display limits to validated prose without changing the verdict or checklist labels."""
+        truncated = False
+
+        def clip(text, limit):
+            nonlocal truncated
+            if len(text) <= limit:
+                return text
+            truncated = True
+            end = limit - 1  # Reserve one character for the ellipsis.
+            while end and not text[end].isspace():
+                end -= 1
+            return text[:end].rstrip() + '…'
+
+        self.reason = clip(self.reason, REASON_LIMIT)
+        self.summary = clip(self.summary, SUMMARY_LIMIT)
+        for check in self.criteria_checks:
+            check.note = clip(check.note, NOTE_LIMIT)
+        return truncated
 
     def assessment(self, job, rules):
         checks = [*rules, *(CriterionCheck(**c.model_dump(), source='model') for c in self.criteria_checks)]
@@ -66,6 +94,7 @@ class StructuredReply[T]:
     stop_reason: str
     call_id: str | None
     error: str | None
+    truncated: bool = False
 
 
 def parse_answer(schema, name, blocks, *, allow_text=True):
@@ -90,7 +119,8 @@ def judge_response_trace(blocks):
     # A truncated call can still contain a verdict. Trace its shape independently of acceptance.
     verdict, error = parse_answer(Judgment, JUDGE_TOOL, blocks)
     if verdict:
-        return {'judgment': verdict.model_dump()}
+        trimmed = verdict.truncate_prose()
+        return {'judgment': verdict.model_dump(), 'truncated': trimmed}
     trace = {'validation_error': error}
     for block in blocks:
         if block.get('type') != 'tool_use' or block.get('name') != JUDGE_TOOL:
@@ -130,10 +160,10 @@ def judge(provider, job, criteria, facts):
     prompt = """Assess the duties and mandatory requirements using the candidate's qualification facts
 and search criteria. Fit means realistic now. Stretch means a plausible step up with evidence of
 overlap. Choose no for incompatible work or an unsupported stretch. Distinguish required experience
-from preferences and alternative pathways. Explain the deciding evidence or uncertainty in one short
-reason. Cite relevant fact IDs when available. Never invent experience. Score fit from 0 to 100.
-Give a one-sentence summary of the work. For each requested_check in order, copy its label exactly,
-assess the posting against the goal and explain briefly. Use null when evidence is insufficient.
+from preferences and alternative pathways. Keep the reason under 40 words. Give the deciding evidence
+or uncertainty and cite relevant fact IDs when available. Never invent experience. Score fit from 0 to 100.
+Give a one-sentence summary of the work under 25 words. For each requested_check in order, copy its label
+exactly, assess the posting against the goal and keep each note under 15 words. Use null when evidence is insufficient.
 For salary and employment_type copy the stated wording or return null. Never infer pay."""
     posting = {**asdict(job), 'description': requirement_excerpt(job.description)}
     expected = ['Role match', *criteria.must_have_keywords]
@@ -143,4 +173,6 @@ For salary and employment_type copy the stated wording or return null. Never inf
     if reply.value and [check.criterion for check in reply.value.criteria_checks] != expected:
         reply.value = None
         reply.error = 'Checklist does not match the requested criteria'
+    elif reply.value:
+        reply.truncated = reply.value.truncate_prose()
     return reply

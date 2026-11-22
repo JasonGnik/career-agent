@@ -158,7 +158,7 @@ class Branch:
             elif verdict.tier == 'stretch':
                 stats.judged_stretch += 1
             self.event('judge', **identity, cost_usd=reply.cost, call_id=reply.call_id,
-                       judgment=verdict.model_dump(), valid=True)
+                       judgment=verdict.model_dump(), valid=True, truncated=reply.truncated)
             if verdict.tier not in QUEUE_TIERS:
                 return
             saved = g.backlog.save(g.run_id, job, verdict, key, company, rule_checks(job, g.criteria, g.today))

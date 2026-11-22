@@ -170,7 +170,7 @@ export type FinderEvent = {
   id: number; kind: string; route?: string; title_variant?: string; progress?: FinderCounts;
   board?: string; board_token?: string; http_status?: number | null;
   scanned?: number; title_matches?: number; company?: string; job_title?: string; job_id?: number; position?: number;
-  tier?: 'fit' | 'stretch' | 'no'; score?: number; ranked_count?: number; stop_reason?: string;
+  tier?: 'fit' | 'stretch' | 'no'; score?: number; truncated?: boolean; ranked_count?: number; stop_reason?: string;
   titles?: string[]; fallback?: boolean; reason?: string; error_type?: string; cost_usd?: number;
   routes?: Record<string, FinderCounts>; overall?: FinderCounts;
 };

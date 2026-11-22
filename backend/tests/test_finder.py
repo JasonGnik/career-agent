@@ -172,11 +172,48 @@ def test_exact_target_with_many_simultaneous_admissions(tmp_path):
 def test_judge_discards_malformed_or_incomplete_checklists(checks):
     class Reply:
         def generate(self, *args, **kwargs):
-            value = dict(tier='fit', score=80, reason='Matches', summary='Build reporting tools.',
+            value = dict(tier='fit', score=80, reason='Matches the role. ' * 30, summary='Build reporting tools.',
                          criteria_checks=checks, salary=None, employment_type=None)
             return ModelReply([dict(type='text', text=json.dumps(value))], cost=.02)
     reply = judge(Reply(), job(), criteria(), [])
     assert reply.value is None and reply.cost == .02 and reply.error
+
+
+def test_long_judge_prose_is_shortened_logged_and_saved_after_validation(tmp_path):
+    reason = 'Relevant ' * 50
+    detail = 'Evidence ' * 30
+    exact_note = 'A' * 240
+
+    class VerboseJudge(ScriptedModel):
+        def generate(self, messages, tools, system, *, stage, output_limit):
+            if stage == 'finder_rewrite':
+                return super().generate(messages, tools, system, stage=stage, output_limit=output_limit)
+            tool, = tools
+            schema = tool['input_schema']
+            assert 'under 40 words' in schema['properties']['reason']['description']
+            assert 'under 15 words' in schema['$defs']['ModelCheck']['properties']['note']['description']
+            assert 'under 40 words' in system and 'under 15 words' in system
+            company = json.loads(messages[0]['content'])['posting']['company']
+            summary = detail if company == 'Company 1' else detail + '\nSecond line.'
+            verdict = dict(tier='fit', score=86, reason=reason, summary=summary, salary=None, employment_type=None,
+                           criteria_checks=[dict(criterion='Role match', met=True, note=detail),
+                                            dict(criterion='SQL', met=None, note=exact_note)])
+            return ModelReply([dict(type='tool_use', name=tool['name'], input=verdict)], stop_reason='tool_use', cost=.02)
+
+    g = graph(tmp_path, [job(1), job(2)], VerboseJudge())
+    (saved,), summary = g.run()
+    assert saved['company'] == 'Company 1' and saved['score'] == 86
+    assert saved['reason'] == ' '.join(['Relevant'] * 44) + '…'
+    assert saved['summary'] == ' '.join(['Evidence'] * 26) + '…'
+    checks = {check['criterion']: check for check in saved['criteria_checks']}
+    assert checks['Role match']['note'] == saved['summary']
+    assert checks['SQL']['note'] == exact_note and checks['SQL']['met'] is None
+    events = g.store.events('test', g.run_id)
+    accepted, = [e['payload'] for e in events if e['kind'] == 'finder_judge']
+    assert accepted['truncated'] is True and accepted['judgment']['reason'] == saved['reason']
+    invalid, = [e['payload'] for e in events if e['kind'] == 'finder_judge_invalid']
+    assert invalid['reason'] == 'summary: string_pattern_mismatch'
+    assert summary['overall']['judged'] == 2 and summary['overall']['judge_invalid'] == 1
 
 
 def test_route_costs_and_durable_summary(tmp_path):
