@@ -47,25 +47,22 @@ def search(query, domains, *, posted_within_days=None, api_key='', keyless=False
         raise ValueError('Tavily search returned invalid JSON') from None
 
 
-def web_jobs(provider, query, preferences, store, scope, run_id, *, raw=False, known_jobs=None):
-    from .discovery import public_url
+def metered_search(provider, query, domains, days, store, scope, run_id, *, credit_usd=BASIC_CREDIT_USD, trace=None):
+    """One budget-reserved basic search with the original observed results and usage."""
     config = settings()
     state = readiness(config)
     if not state['ready']:
         raise BudgetStop('Search paused or configuration incomplete')
     try:
-        charge = store.reserve(scope, run_id, BASIC_CREDIT_USD,
+        charge = store.reserve(scope, run_id, credit_usd,
                                min(state['total_cap'], getattr(provider, 'total_cap', state['total_cap'])),
                                min(state['run_cap'], getattr(provider, 'run_cap', state['run_cap'])))
     except ValueError:
         raise BudgetStop('Spending cap reached; no Tavily request sent') from None
     started = time.monotonic()
-    meta = {'call_id': ident(), 'charge_id': charge, 'parent_tool_call_id': getattr(provider, 'parent_tool_call_id', None), 'provider': 'tavily'}
-    domains = preferences.get('source_domains', [])
-    from .filters import required
-    days = preferences.get('posted_within_days') if required(preferences, 'posted_within_days') else None
+    meta = {'call_id': ident(), 'charge_id': charge, 'parent_tool_call_id': getattr(provider, 'parent_tool_call_id', None), 'provider': 'tavily', **(trace or {})}
     store.event(scope, run_id, 'search_request_started', {**meta, 'query': query, 'domains': domains,
-        'request': search_request(query, domains, days), 'depth': 'basic', 'reserved_usd': BASIC_CREDIT_USD})
+        'request': search_request(query, domains, days), 'depth': 'basic', 'reserved_usd': credit_usd})
     # Failure leaves the reservation held: the service may have processed the call.
     try:
         response = search(query, domains, posted_within_days=days, api_key=config['TAVILY_API_KEY'])
@@ -79,15 +76,24 @@ def web_jobs(provider, query, preferences, store, scope, run_id, *, raw=False, k
         store.event(scope, run_id, 'search_request_error', {**meta, 'cost_status': 'unknown; reservation retained', 'reason': 'Invalid usage'})
         store.pause_experiment_budget('Uncertain Tavily search usage; review billing before further live testing')
         raise BudgetStop('Tavily returned invalid usage; charge remains reserved and experiment paused')
-    cost = credits * BASIC_CREDIT_USD
+    cost = credits * credit_usd
     store.settle(scope, charge, cost)
     store.event(scope, run_id, 'search_usage', {**meta, 'credits': credits,
                 'credits_reported': isinstance(usage, dict) and 'credits' in usage,
                 'search_requests': 1, 'estimated_usd': cost,
                 'pricing_basis': 'PAYG equivalent; free credits not deducted',
                 'latency_ms': round((time.monotonic() - started) * 1000)})
-    if cost > BASIC_CREDIT_USD:
+    if cost > credit_usd:
         raise BudgetStop('Unexpected Tavily credit usage; stopped before model extraction')
+    return response, credits, meta
+
+
+def web_jobs(provider, query, preferences, store, scope, run_id, *, raw=False, known_jobs=None):
+    from .discovery import public_url
+    from .filters import required
+    domains = preferences.get('source_domains', [])
+    days = preferences.get('posted_within_days') if required(preferences, 'posted_within_days') else None
+    response, _, meta = metered_search(provider, query, domains, days, store, scope, run_id)
     from .postings import requirement_excerpt
     reused = []
     observed, discarded, identities = {}, [], set()

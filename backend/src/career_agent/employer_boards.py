@@ -128,7 +128,8 @@ def parse_board(ats, board, body, *, eu=False):
             continue
         jobs.append(dict(id=canonical_posting(url), title=title, company=board, url=url,
                          location='; '.join(locations), remote_status=(remote or 'unknown').lower(),
-                         description='\n'.join(details)[:40_000], source=ats, last_checked_at=now()))
+                         description='\n'.join(details)[:40_000], source=ats,
+                         source_posted_at=row.get('publishedAt'), last_checked_at=now()))
     return jobs
 
 

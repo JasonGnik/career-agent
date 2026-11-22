@@ -52,7 +52,7 @@ def greenhouse(boards, query, *, full_board=False, eu=False):
                 jobs.append({"id": f"greenhouse:{board}:{job['id']}", "title": job["title"],
                              "company": board, "location": location, "description": plain(job.get("content", "")),
                              "url": url if url.startswith("https://") else None, "tags": [], "source": "greenhouse",
-                             "is_fixture": False, "source_posted_at": None, "source_updated_at": job.get("updated_at"),
+                             "is_fixture": False, "source_posted_at": job.get("first_published"), "source_updated_at": job.get("updated_at"),
                              "last_checked_at": now(), "availability": "listed_at_source",
                              "remote_status": "unknown"})
         except httpx.HTTPStatusError as exc:
