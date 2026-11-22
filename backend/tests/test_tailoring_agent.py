@@ -596,3 +596,121 @@ def test_first_must_have_leads_each_rendered_role_without_a_writer_reorder(tmp_p
         header = role.replace(' - ', ' – ')
         assert header + '\nUsed SQL.' in after
         assert header + '\nUsed SQL.' in pdf
+
+
+@pytest.mark.parametrize('ordering', ['offline', 'empty', 'cross_role', 'weaker_first', 'best_first'])
+def test_strongest_bullet_leads_within_its_own_role_and_history_survives(tmp_path, ordering):
+    from career_agent.rubrics.deterministic import measurements
+    from career_agent.tailoring_render import resume_text
+
+    store = Store(tmp_path)
+    a = ['Filed notes.', 'Tested SQL and Python.', 'Used SQL.', 'Ran meetings.']
+    b = ['Audited inventory.', 'Used Python.']
+    roles = ['Analyst at Sample Mill\n2020 - Present', 'Tester at Sample Studio\n2018 - 2019']
+    source = 'Experience\n' + '\n'.join(header + '\n- ' + '\n- '.join(bullets)
+                                       for header, bullets in zip(roles, (a, b)))
+    doc = import_document(store, 'sample', source.encode(), 'base.txt', 'resume')
+
+    def writer(step, ctx):
+        if step == MAP:
+            return dict(requirements=[])
+        assert step == WRITE
+        rows = {l['text']: l for l in ctx['base_lines']}
+        permutation = {'empty': [], 'cross_role': [[a[1], a[0], b[0], a[3]]],
+                       'weaker_first': [[a[2], a[0], a[3], a[1]]],
+                       'best_first': [[a[1], a[3], a[2], a[0]]]}[ordering]
+        return dict(edits=[], ordering=[dict(role=rows[a[0]]['role'], indices=[rows[t]['old_index'] for t in perm])
+                                        for perm in permutation])
+
+    result = tailor_resume(store, 'sample', dict(requirements=['SQL', 'Python']), resume_id=doc['id'],
+                           call=None if ordering == 'offline' else writer)
+    after = [line['text'] for line in result['lines']]
+    assert after == [roles[0].splitlines()[0], '2020 – Present', a[1],
+                     *([a[3], a[2], a[0]] if ordering == 'best_first' else [a[0], a[2], a[3]]),
+                     roles[1].splitlines()[0], '2018 – 2019', b[1], b[0]]
+    assert all(row['before'] == row['after'] for row in result['diff'])
+    assert ('An invalid within-role ordering was ignored.' in result['flags']) == (ordering == 'cross_role')
+    before = resume_text(result['base_lines'])
+    assert measurements('resume', resume_text(result['lines']), before)['history']['points'] == 1
+
+
+@pytest.mark.parametrize(('header', 'proposal', 'accept', 'expected'), [
+    ('Summary\nI analyze data.', '', True, 'I analyze data. Skills include SQL.'),
+    ('Headline: Data analyst', '', True, 'Data analyst. Skills include SQL.'),
+    ('Summary\nI analyze data.', 'I use SQL for data analysis.', True, 'I use SQL for data analysis.'),
+    ('Summary\nI analyze data.', 'I use SQL and NetSuite for data analysis.', True, 'I analyze data. Skills include SQL.'),
+    ('Summary\nI analyze data.', 'I use SQL and Jira for data analysis.', True, 'I analyze data. Skills include SQL.'),
+    ('Summary\nI analyze data.', '', False, 'I analyze data.'),
+])
+def test_summary_only_surfaces_cited_skills_after_checking(tmp_path, header, proposal, accept, expected):
+    store = Store(tmp_path)
+    source = header + '\nExperience\nAnalyst at Example Mill\n2020 - Present\n- Filed notes.\nSkills\nSQL'
+    doc = import_document(store, 'sample', source.encode(), 'base.txt', 'resume')
+    checked = []
+    if proposal:
+        import_document(store, 'sample', b'Skills\nData analysis', 'supplement.txt', 'resume')
+
+    def writer(step, ctx):
+        if step == MAP:
+            skill = next(l for l in ctx['base_lines'] if l['text'] == 'SQL')
+            extra = [dict(quote='data analysis', state='undersold', priority='preferred', reason='In supplement.',
+                          fact_ids=[f['id'] for f in ctx['profile_facts'] if f['value'] == 'Data analysis'],
+                          base_evidence=[])] if proposal else []
+            return dict(requirements=[*extra,
+                dict(quote='SQL', state='evidenced', priority='required', reason='Printed skill.',
+                     fact_ids=skill['fact_ids'], base_evidence=[dict(old_index=skill['old_index'], phrase='SQL', posting_term='SQL')]),
+                dict(quote='NetSuite', state='unknown', priority='required', reason='Missing.', fact_ids=[], base_evidence=[])])
+        if step == WRITE:
+            summary = next(l for l in ctx['base_lines'] if l['section'] == 'Summary')
+            if not proposal or 'rejected_edits' in ctx:
+                return dict(edits=[], ordering=[])
+            return dict(ordering=[], edits=[dict(old_index=summary['old_index'], source_fact_id=summary['source_fact_id'],
+                        after=proposal, fact_ids=summary['allowed_fact_ids'], posting_term='data analysis', requirement_id='req.1')])
+        assert step == ANALYZE
+        checked.append(ctx['line'])
+        assert 'NetSuite' not in ctx['line'] and 'Jira' not in ctx['line']
+        values = {'SQL', header.splitlines()[-1].removeprefix('Headline: ')}
+        if ctx['line'] == proposal:
+            values.add('Data analysis')
+        assert {f['value'] for f in ctx['cited_facts']} == values
+        return dict(claims=[claim(ctx['line'], [f['id'] for f in ctx['cited_facts']],
+                                  verdict='supported' if accept else 'unsupported')])
+    result = tailor_resume(store, 'sample', dict(requirements=['data analysis', 'SQL', 'NetSuite']), resume_id=doc['id'], call=writer)
+    summary, = [line for line in result['lines'] if line['section'] == 'Summary']
+    assert summary['text'] == expected and bool(checked)
+    if accept:
+        assert summary['verdict'] == 'supported' and len(summary['fact_ids']) == (3 if proposal == expected else 2)
+    if 'NetSuite' in proposal or 'Jira' in proposal:
+        row = next(d for d in result['diff'] if d['section'] == 'Summary')
+        assert row['attempts'][0]['verdict'] == 'unsupported'
+
+
+def test_interview_answer_can_supply_the_summary_without_adding_an_employer_to_the_claim(tmp_path):
+    from career_agent.profile_facts import record_answer
+
+    store = Store(tmp_path)
+    source = b'Summary\nI reconcile invoices.\nExperience\nAnalyst at Sample Mill\n2021 - Present\n- Filed notes.'
+    doc = import_document(store, 'sample', source, 'base.txt', 'resume')
+    postings = [dict(identity='a', title='Analyst', company='Example', must=[dict(name='NetSuite', quote='NetSuite')])]
+    quote = 'Yes, on a volunteer project I reconciled invoices.'
+    fact = record_answer(store, 'sample', 'fact_gap.netsuite', quote, postings=postings)
+
+    def writer(step, ctx):
+        if step == MAP:
+            assert any(f['id'] == fact['id'] and f['quote'] == quote for f in ctx['profile_facts'])
+            return dict(requirements=[dict(quote='NetSuite', state='undersold', priority='required',
+                        reason='Interview evidence.', fact_ids=[fact['id']], base_evidence=[])])
+        if step == WRITE:
+            summary = next(l for l in ctx['base_lines'] if l['section'] == 'Summary')
+            assert fact['id'] in summary['allowed_fact_ids']
+            assert all(fact['id'] not in l['allowed_fact_ids'] for l in ctx['base_lines']
+                       if l['role'] and l['editable'])
+            return dict(ordering=[], edits=[dict(old_index=summary['old_index'], source_fact_id=summary['source_fact_id'],
+                        after='I have reconciled invoices in NetSuite on a volunteer project.', fact_ids=[fact['id']],
+                        posting_term='NetSuite', requirement_id='req.1')])
+        assert step == ANALYZE and ctx['cited_facts'][0]['quote'] == quote
+        return dict(claims=[claim(ctx['line'], [fact['id']])])
+
+    resume = tailor_resume(store, 'sample', dict(requirements=['NetSuite']), resume_id=doc['id'], call=writer)
+    assert resume['lines'][0]['text'] == 'I have reconciled invoices in NetSuite on a volunteer project.'
+    assert resume['lines'][0]['fact_ids'] == [fact['id']] and 'netsuite' not in resume['missing_keywords']

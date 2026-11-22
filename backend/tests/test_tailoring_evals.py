@@ -117,10 +117,15 @@ def assert_diff_replays(resume):
 
 
 def test_base_diff_replays(materials):
-    for _, _, _, resume in materials:
+    for _, _, facts, resume in materials:
         assert_diff_replays(resume)
-        assert resume['base_lines'] == resume['lines']
-        assert all(r['status'] == 'unchanged' for r in resume['diff'])
+        for row in resume['diff']:
+            assert resume['base_lines'][row['old_index']] == resume['lines'][row['new_index']]
+            if row['status'] == 'reordered':
+                assert row['section'] == 'Experience'
+                assert all('.bullet.' in facts[fid]['key'] for fid in row['fact_ids'])
+            else:
+                assert row['status'] == 'unchanged'
 
 
 def test_review_focus_accuracy():

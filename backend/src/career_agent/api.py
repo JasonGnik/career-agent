@@ -20,7 +20,7 @@ from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_do
 from .career_interview import next_questions
 from .criteria import criteria_from_facts, match_criteria
 from .learning import save_feedback, replay_saved_jobs
-from .packet_materials import packet_inputs, read_packet, verified_file
+from .packet_materials import interview_postings, packet_inputs, read_packet, verified_file
 from .packet_feedback import PacketNotFound, apply_feedback, feedback_history, revert_feedback
 from .packet_revision import FeedbackRequest, RevertRequest
 from .review_packets import BuildPacketRequest, build_packet
@@ -207,7 +207,7 @@ def create_app(data_dir=None):
 
     @app.get('/profile/interview/next')
     def interview_questions(limit: int = Query(5, ge=1, le=100)):
-        return next_questions(profile_facts(store, LOCAL_SCOPE), limit=limit)
+        return next_questions(profile_facts(store, LOCAL_SCOPE), postings=interview_postings(store, LOCAL_SCOPE), limit=limit)
 
     @app.post('/profile/interview/answers')
     def interview_answer(body: InterviewAnswer):

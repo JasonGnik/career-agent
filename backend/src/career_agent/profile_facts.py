@@ -440,7 +440,7 @@ def refresh_imports(store, scope):
                     return
 
 
-def record_answer(store, scope, question_id, answer, *, countries=()):
+def record_answer(store, scope, question_id, answer, *, countries=(), licenses=(), postings=None):
     from .career_interview import answer_question
 
     with store.db() as db:
@@ -451,7 +451,10 @@ def record_answer(store, scope, question_id, answer, *, countries=()):
                       and f['status'] in ('active', 'declined') and f['quote'] == answer), None)
         if retry:
             return retry
-        fact = answer_question(facts, question_id, answer, countries=countries)
+        if postings is None and question_id.startswith(('fact_gap.', 'application.required_licenses.')):
+            from .packet_materials import interview_postings
+            postings = interview_postings(store, scope)
+        fact = answer_question(facts, question_id, answer, countries=countries, licenses=licenses, postings=postings or ())
         row = _replace(db, scope, fact, now())
         project_application(_rows(db, scope))  # Validate before committing a new answer.
         return row

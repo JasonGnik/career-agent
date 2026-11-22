@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 
 from .filters import contains_term
+from .interview_gaps import fact_gap_questions, posting_licenses, topic_id
 from .profile_projection import application_evidence, country_name, usable
 
 DECLINE = 'Decline to answer'
@@ -20,6 +21,8 @@ PROMPTS = {
     'criteria.company_sizes': 'Which company sizes do you prefer? List employee ranges or size labels separated by semicolons.',
     'criteria.deal_breakers': 'Which keywords in a posting are deal-breakers? Separate them with semicolons, or answer none.',
     'criteria.industries': 'Optional: which industries would you prefer? Separate them with semicolons, or answer none.',
+    'identity.location': 'What is your current location? Include your city and state or region.',
+    'application.licenses': 'Which professional or state licenses do you hold, if any? Separate licenses with semicolons, or answer none.',
     'application.work_countries': 'Which countries should applications list as places you intend to work from? Separate countries with semicolons.',
     'application.willing_to_relocate': 'Are you willing to relocate? Answer yes or no.',
     'application.has_restrictive_agreement': 'Are you currently subject to any non-compete or non-solicitation agreement? Answer yes, no, or skip.',
@@ -122,21 +125,57 @@ def _skill_questions(values, roles):
         yield 'skill_evidence.' + key.removeprefix('skills.'), prompt
 
 
-def _questions(facts, values, countries):
+def screening_readiness(facts, *, countries=(), licenses=()):
+    """Report the fact needed for each form topic, including a prerequisite when country is unknown."""
+    values = known_values(facts)
+    ready = {_question_identity(key) for key in values}
+    rows = []
+
+    def add(area, key, prompt=None):
+        rows.append(dict(area=area, id=key, prompt=prompt or PROMPTS[key],
+                         status='ready' if _question_identity(key) in ready else 'missing'))
+
+    regions = {}
+    for name in (*countries, *values.get('application.work_countries', [])):
+        if country := country_name(name):
+            regions.setdefault(country.casefold(), country)
+    for area, wording in [('work_authorization', 'Are you currently authorized to work in {}?'),
+                          ('visa_sponsorship', 'Will you need employer visa sponsorship in {}, now or in the future?')]:
+        if not regions:
+            add(area, 'application.work_countries')
+        for region in regions.values():
+            add(area, f'application.{area}.{region}', wording.format(region) + ' Answer yes or no.')
+    add('location', 'identity.location')
+    add('location', 'criteria.locations')
+    add('relocation', 'application.willing_to_relocate')
+    add('licenses', 'application.licenses')
+    seen = set()
+    for license_name in licenses:
+        topic = topic_id(license_name)
+        if topic and topic not in seen:
+            seen.add(topic)
+            prompt = f'The role lists “{license_name}” as a credential requirement. Do you meet it? Answer yes or no.'
+            add('licenses', 'application.required_licenses.' + topic, prompt)
+    return rows
+
+
+def _questions(facts, values, countries, licenses):
     roles = _roles(values)
     yield from _role_questions(values, roles)
     yield from _skill_questions(values, roles)
-    # Ask exactly when the application projection lacks a supported current company.
+    screening = screening_readiness(facts, countries=countries, licenses=licenses)
+    asked = set()
+    for row in screening:
+        if row['id'] not in asked:
+            yield row['id'], row['prompt']
+            asked.add(row['id'])
     current_company = 'current_company' in application_evidence(facts)
     for key, prompt in PROMPTS.items():
-        if key == 'application.current_company' and current_company:
+        if key in asked or (key == 'application.current_company' and current_company):
             continue
         if key == 'application.work_countries' and countries:
             continue
         yield key, prompt
-    for country in dict.fromkeys(country_name(c) for c in (*countries, *values.get('application.work_countries', []))):
-        yield f'application.work_authorization.{country}', f'Are you currently authorized to work in {country}? Answer yes or no.'
-        yield f'application.visa_sponsorship.{country}', f'Will you need employer visa sponsorship in {country}, now or in the future? Answer yes or no.'
 
 
 def _question_identity(key):
@@ -147,14 +186,15 @@ def _question_identity(key):
     return key
 
 
-def next_questions(facts, *, countries=(), limit=None):
+def next_questions(facts, *, countries=(), licenses=(), postings=(), limit=None):
     """Only return unresolved questions. Declining is a durable, explicit answer."""
     values = known_values(facts)
     done = set(values) | {f['key'] for f in facts if f.get('status') in ('declined', 'conflict')}
     weak = {f['key'] for f in facts if f.get('status', 'active') == 'active' and f['key'] not in done}
-    result = []
+    postings = list(postings)
+    result = fact_gap_questions(facts, postings)
     done = {_question_identity(key) for key in done}
-    for key, prompt in _questions(facts, values, countries):
+    for key, prompt in _questions(facts, values, countries, (*licenses, *posting_licenses(postings))):
         if _question_identity(key) in done:
             continue
         result.append({'id': key, 'category': key.split('.')[0], 'prompt': prompt,
@@ -231,6 +271,15 @@ def _skill_evidence(text, values):
 def _parse_value(key, text, values):
     if key in MONEY_KEYS:
         return _money(text)
+    if key == 'application.licenses':
+        answer = text.casefold().rstrip('.')
+        if answer == 'none':
+            return []
+        if answer in {'any', 'no preference', 'no preferences', 'yes', 'no'}:
+            return None
+        return _list_answer(key, text)
+    if key == 'identity.location':
+        return text if len(text) <= 200 and text.casefold() not in {'none', 'yes', 'no', 'unknown', 'unsure'} else None
     if key in LIST_KEYS:
         return _list_answer(key, text)
     if key == 'criteria.travel_limit':
@@ -244,7 +293,7 @@ def _parse_value(key, text, values):
         except ValueError:
             pass
         return None
-    if key.startswith(('application.work_authorization.', 'application.visa_sponsorship.')) or key in (
+    if key.startswith(('application.work_authorization.', 'application.visa_sponsorship.', 'application.required_licenses.')) or key in (
             'application.willing_to_relocate', 'application.has_restrictive_agreement'):
         return {'yes': True, 'no': False}.get(text.casefold().rstrip('.'))
     if key in ('identity.linkedin_url', 'identity.github_url', 'identity.portfolio_url', 'identity.website'):
@@ -265,27 +314,31 @@ def _parse_value(key, text, values):
     return text
 
 
-def answer_question(facts, question_id, answer, *, countries=()):
+def answer_question(facts, question_id, answer, *, countries=(), licenses=(), postings=()):
     """Validate the actual pending question before giving the answer a fact path."""
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
         raise ValueError('Interview answers must contain 1–4000 characters.')
-    if question_id not in {q['id'] for q in next_questions(facts, countries=countries)}:
+    questions = next_questions(facts, countries=countries, licenses=licenses, postings=postings)
+    question = next((q for q in questions if q['id'] == question_id), None)
+    if not question:
         raise ValueError('This question is no longer pending in the current profile.')
-    return _answer_fact(facts, question_id, answer, 'interview')
+    return _answer_fact(facts, question_id, answer, 'interview', term=question.get('term'))
 
 
 def parsed_edit(facts, key, answer):
     """Apply the same units and country scope to later user corrections."""
-    if key not in PROMPTS and not key.startswith(('stories.', 'skill_evidence.', 'application.work_authorization.',
-                                                  'application.visa_sponsorship.')):
+    if key not in PROMPTS and not key.startswith(('stories.', 'skill_evidence.', 'fact_gap.', 'application.required_licenses.',
+                                                 'application.work_authorization.', 'application.visa_sponsorship.')):
         return None
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
         raise ValueError('Enter an answer of 1–4000 characters.')
     return _answer_fact(facts, key, answer, 'user_edit')
 
 
-def _answer_fact(facts, question_id, answer, source_kind):
+def _answer_fact(facts, question_id, answer, source_kind, *, term=None):
     text = answer.strip()
+    if question_id.startswith('fact_gap.'):
+        return _gap_answer(facts, question_id, text, answer, source_kind, term)
     declined = text.casefold() in DECLINE_WORDS or (
         text.casefold() == 'none' and
         (question_id in MONEY_KEYS or question_id.startswith('identity.') or question_id == 'application.current_company'))
@@ -297,3 +350,28 @@ def _answer_fact(facts, question_id, answer, source_kind):
             'source_kind': source_kind, 'source_ref': question_id, 'quote': answer,
             'confidence': 1.0 if declined or value is not None else 0.0,
             'status': 'declined' if declined else 'active'}
+
+
+def _gap_answer(facts, question_id, text, quote, source_kind, term):
+    key = question_id.removesuffix('.detail')
+    if not term:
+        term = next((f['value']['term'] for f in reversed(facts) if f['key'] == key and
+                     isinstance(f['value'], dict) and f['value'].get('term')), key.split('.')[1].replace('_', ' '))
+    declined = text.casefold().rstrip('.') in DECLINE_WORDS | {'none'}
+    value, confidence = None, 1.0
+    if not declined:
+        value = {'term': term}
+        if re.match(r'^no(?:\W|$)', text, re.I):
+            value['experienced'] = False
+        else:
+            detail = re.sub(r'^yes\b[\W_]*', '', text, flags=re.I)
+            linked = _skill_evidence(detail, known_values(facts))
+            affirmative = linked or question_id.endswith('.detail') or re.match(r'^yes\b', text, re.I)
+            vague = re.fullmatch(r'(?:I (?:have|have done so|have experience|think so)|of course)[.!]?', detail, re.I)
+            if (affirmative and not vague and len(re.findall(r'\b\w+\b', detail)) >= 3 and
+                    not re.search(r"\b(?:not|never|unsure|maybe|no experience)\b|n['’]t\b", detail, re.I)):
+                value.update(linked or {}, experienced=True, description=detail)
+            else:
+                confidence = 0.0
+    return dict(category='fact_gap', key=key, value=value, source_kind=source_kind, source_ref=question_id,
+                quote=quote, confidence=confidence, status='declined' if declined else 'active')

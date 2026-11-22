@@ -13,6 +13,7 @@
   {"question_id": "application.work_authorization.United States", "answer": "Yes"},
   {"question_id": "application.visa_sponsorship.United States", "answer": "No"},
   {"question_id": "criteria.start_date", "answer": "2027-01-04"},
+  {"question_id": "application.licenses", "answer": "none"},
   {"question_id": "application.notice_period", "answer": "Four weeks"},
   {"question_id": "application.willing_to_relocate", "answer": "No"},
   {"question_id": "application.has_restrictive_agreement", "answer": "No"},
