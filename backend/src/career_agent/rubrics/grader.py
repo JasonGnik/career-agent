@@ -14,6 +14,7 @@ from ..store import ident
 from ..writing_structured import IncompleteStructuredResponse
 from .catalog import VERSION, digest, items_for
 from .deterministic import SHORT_LETTER_WORDS, literal, measurements
+from .fit import active_facts
 from .posting import description_hash
 
 
@@ -81,7 +82,7 @@ def term_in_quote(term, quote, document):
                for m in re.finditer(pattern, document, re.I) for start, end in spans)
 
 
-def score(kind, text, original, items, decisions, facts, samples, *, job):
+def score(kind, text, original, items, decisions, facts, samples, *, job, prior_rows=None):
     observed = measurements(kind, text, original, items, facts)
     by_id = defaultdict(list)
     for decision in decisions:
@@ -92,6 +93,8 @@ def score(kind, text, original, items, decisions, facts, samples, *, job):
         key = item['id']
         if item['method'] == 'code':
             decision = observed[key]
+        elif prior_rows is not None:
+            decision = prior_rows[key]
         else:
             matches = by_id.pop(key, [])
             decision = dict(points=0, verdict='Missing or ambiguous decision', evidence='none', fact_ids=[])
@@ -163,20 +166,26 @@ def repair_citations(store, rid, instructions, context, model_items, levels, dec
     return [fixed.get(d['id'], d) for d in decisions]
 
 
-def grade(store, kind, text, original, job, criteria, facts, samples, *, scope=SCOPE, run_id=None):
-    items = items_for(kind, criteria)
+def same_text(text, original):
+    return text.rstrip('\n') == original.rstrip('\n')
+
+
+def grade(store, kind, text, original, job, criteria, facts, samples, *, scope=SCOPE, run_id=None,
+          prior_grade=None, force_regrade=False):
+    facts = active_facts(facts)
+    items = items_for(kind, criteria, facts)
     if not text.strip() or not original.strip():
         raise ValueError('Grading requires a document and its original resume baseline')
     model_items = [{k: item[k] for k in ('id', 'title', 'scale', 'levels', 'evidence', 'positive', 'negative', 'requires_facts',
                                          'posting_quote') if k in item} for item in items if item['method'] == 'model']
-    document = without_contacts(text)
+    document = without_contacts(text.rstrip('\n'))
     # Same evidence set for every document graded against this candidate, so base and tailored versions
     # are judged symmetrically (a lexical filter on the document made citations valid for one and not the other).
-    facts = list(facts)
+    facts = [f for f in facts if not f.get('fit_only')]
     context = dict(document=document, posting={k: job[k] for k in ('description', 'title', 'company', 'company_aliases') if k in job},
                    profile_facts=facts, items=model_items)
     if kind == 'resume':
-        context['original_resume'] = without_contacts(original)
+        context['original_resume'] = without_contacts(original.rstrip('\n'))
     else:
         context['voice_samples'] = voice_context(samples)
     rid = run_id or 'rubric-document-' + ident()
@@ -188,7 +197,8 @@ def grade(store, kind, text, original, job, criteria, facts, samples, *, scope=S
         'Score each supplied ID independently at its unweighted integer level; points must be one of that item\'s scale values (levels[i] describes scale[i]). Give a short verdict and one '
         'exact contiguous document quote, or "none" for missing evidence. Positive levels require a quote, '
         'and for requires_facts also cite supporting profile fact IDs. Keep each verdict to one short sentence. '
-        'For must.N use posting_quote as the criterion. Copy evidence ONLY from document, including for '
+        'For coverage and mapped stories, consider only the supplied backed-up posting items. Never penalize '
+        'omitted logistics or unsupported requirements. For must.N use posting_quote as the criterion. Copy evidence ONLY from document, including for '
         'must.N, impact and scope. Copy a short exact span from one line without joining lines, inserting '
         'ellipses, or quoting the comparison resume, posting or fact instead. '
         'Search the whole document including Skills for supported direct or equivalent evidence. A named skill '
@@ -199,8 +209,19 @@ def grade(store, kind, text, original, job, criteria, facts, samples, *, scope=S
         'For why, addressing another employer earns zero even when both firms are mentioned. Distinguish past '
         'employers in work stories. Evaluate supported examples on their own merits.')
     levels = {i['id']: i['scale'] for i in items if i['method'] == 'model'}
-    result = dict(kind=kind, version=f'{kind}.{VERSION}', rubric_hash=digest(items), model=HAIKU,
-                  run_id=rid, description_sha256=description_hash(job['description']))
+    result = dict(kind=kind, version=f'{kind}.{VERSION}', rubric_hash=digest([VERSION, items]), model=HAIKU,
+                  run_id=rid, description_sha256=description_hash(job['description']),
+                  input_hash=digest([scope, job['identity'], VERSION, HAIKU, kind, items, context,
+                                     text.rstrip('\n'), original.rstrip('\n')]))
+    if (prior_grade and not force_regrade and same_text(text, original)
+            and prior_grade.get('input_hash') == result['input_hash']):
+        store.event(scope, rid, 'rubric_identical_skip', {'stage': stage, 'base_run_id': prior_grade['run_id']})
+        if prior_grade['status'] == 'complete':
+            prior_rows = {r['id']: r for r in prior_grade['items'] if r['method'] == 'model'}
+            result.update(score(kind, text, original, items, [], facts, samples, job=job, prior_rows=prior_rows))
+        else:
+            result['reason'] = prior_grade['reason']
+        return {**result, 'status': prior_grade['status'], 'reused': True, 'attempts': 0, 'cost_usd': 0.}
     for attempt in (1, 2):
         try:
             reply = judge(store, rid, Decisions, 'grade_document_rubric', instructions, context,

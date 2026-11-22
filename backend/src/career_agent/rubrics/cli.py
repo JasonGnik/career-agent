@@ -83,7 +83,7 @@ def forecast(store, docs, descriptions, cap):
     os.environ['CAREER_TOTAL_CAP_USD'] = str(min(cap, usage['actual'] + usage['held'] + balance))
 
 
-def grade_plan(run, profile):
+def grade_plan(run, profile, *, force_regrade=False):
     folders = []
     for posting in posting_files(run, 'posting'):
         folder = posting.parent
@@ -91,14 +91,14 @@ def grade_plan(run, profile):
         baseline, docs = variants(folder, profile[0])
         original = docs[baseline][1].rstrip('\n')
         count = sum(bool(text.strip()) for name, (kind, text) in docs.items()
-                    if name == baseline or not reuse_eval_baseline(folder, name, kind, text, original))
+                    if name == baseline or force_regrade or not reuse_eval_baseline(kind, text, original))
         folders.append((folder, job['description'], count))
     if not folders:
         raise RubricInputError('No posting directories with posting.json')
     return profile, folders
 
 
-def run_grades(store, plan, output, cache, frozen, baselines=None):
+def run_grades(store, plan, output, cache, frozen, baselines=None, *, force_regrade=False):
     profile, folders = plan
     output.mkdir(parents=True, exist_ok=True)
     index = output / 'rubric-index.json'
@@ -108,7 +108,7 @@ def run_grades(store, plan, output, cache, frozen, baselines=None):
     try:
         for folder, description, _ in folders:
             results.append(grade_posting(store, folder, output / folder.name, cache, profile,
-                                         frozen.get(description_hash(description)), baselines))
+                                         frozen.get(description_hash(description)), baselines, force_regrade=force_regrade))
         status = 'incomplete' if any(r['status'] == 'incomplete' for r in results) else 'complete'
         save(index, {**manifest, 'status': status})
     finally:
@@ -129,10 +129,12 @@ def private(path):
 
 def calibrate(store, out, fixtures, cap):
     path = fixtures / 'set.json' if fixtures.is_dir() else fixtures
-    cases = cases_from(read(path))
+    data = read(path)
+    cases = cases_from(data)
     forecast(store, len(cases), 0, cap)
     results = []
-    checkpoint = dict(version=RUBRIC, status='partial', results=results)
+    checkpoint = {k: data[k] for k in ('labels_origin', 'labels_note') if k in data}
+    checkpoint.update(version=RUBRIC, status='partial', results=results)
     save(out / 'calibration.json', checkpoint)
     for case, job, profile in cases:
         doc = grade(store, case['kind'], case['document'], profile['original'], job, job['criteria'],
@@ -145,8 +147,9 @@ def calibrate(store, out, fixtures, cap):
     print(json.dumps(metrics, indent=2))
 
 
-def plan_forecast(store, plans, cache, cap, frozen, shared_original=False):
-    folders = [f for plan in plans if plan for f in plan[1]]
+def plan_forecast(store, plans, cache, cap, frozen, baselines=None):
+    plans = [plan for plan in plans if plan]
+    folders = [f for _, group in plans for f in group]
     for folder, desc, _ in folders:
         fingerprint = description_hash(desc)
         criteria = frozen_criteria(folder, fingerprint)
@@ -155,24 +158,24 @@ def plan_forecast(store, plans, cache, cap, frozen, shared_original=False):
     missing = {description_hash(desc) for _, desc, _ in folders
                if description_hash(desc) not in frozen and not cache_file(cache, desc).exists()}
     calls = sum(count for _, _, count in folders)
-    if shared_original:
-        unique = {baseline_key(posting_job(folder), resume_baseline(folder, profile[0])[1])
+    if baselines is not None:
+        unique = {baseline_key(posting_job(folder), resume_baseline(folder, profile[0])[1], profile[1])
                   for profile, group in plans for folder, _, _ in group}
-        calls -= len(folders) - len(unique)
+        calls -= len(folders) - len(unique - baselines.keys())
     forecast(store, calls, len(missing), cap)
 
 
-def grade_matrix(store, out, root, inputs, cache, cap):
+def grade_matrix(store, out, root, inputs, cache, cap, *, force_regrade=False):
     summary, unfinished = matrix_configs(root)
     # cost_matrix copies the scoped fact ledger to the root, and an ingest snapshot into each config.
     profile_root = root if (root / 'data/application.db').is_file() else root / next(iter(summary))
     profile = load_profile(profile_root, inputs)
-    plans = {name: grade_plan(root / name, profile) for name in summary}
+    plans = {name: grade_plan(root / name, profile, force_regrade=force_regrade) for name in summary}
     frozen, baselines, configs = {}, {}, {}
-    plan_forecast(store, plans.values(), cache, cap, frozen, shared_original=True)
+    plan_forecast(store, plans.values(), cache, cap, frozen, None if force_regrade else baselines)
     try:
         for name, plan in plans.items():
-            postings = run_grades(store, plan, out / name, cache, frozen, baselines)
+            postings = run_grades(store, plan, out / name, cache, frozen, baselines, force_regrade=force_regrade)
             configs[name] = config_result(postings, summary[name]['mean_usd'])
     finally:
         pending = [name for name in plans if name not in configs]
@@ -180,15 +183,17 @@ def grade_matrix(store, out, root, inputs, cache, cap):
     print('Matrix grades and writing cost per application are in rubric-report.md and rubric-matrix.json.')
 
 
-def grade_runs(store, out, roots, inputs, loaded, cache, comparing, cap):
-    plans = [grade_plan(root, load_profile(root, inputs)) if result is None else None
+def grade_runs(store, out, roots, inputs, loaded, cache, comparing, cap, *, force_regrade=False):
+    plans = [grade_plan(root, load_profile(root, inputs), force_regrade=force_regrade) if result is None else None
              for root, result in zip(roots, loaded)]
     frozen = {r['description_sha256']: r['criteria'] for results in loaded if results for r in results}
-    plan_forecast(store, plans, cache, cap, frozen)
+    baselines = {r['baseline_key']: r['documents'][r['baseline']] for results in loaded if results for r in results
+                 if r['version'] == RUBRIC and 'baseline_key' in r and r['documents'][r['baseline']]['status'] == 'complete'}
+    plan_forecast(store, plans, cache, cap, frozen, None if force_regrade else baselines)
     for index, plan in enumerate(plans):
         if plan:
             dest = out / ('before', 'after')[index] if comparing else out
-            loaded[index] = run_grades(store, plan, dest, cache, frozen)
+            loaded[index] = run_grades(store, plan, dest, cache, frozen, baselines, force_regrade=force_regrade)
     if comparing:
         report = comparison(*loaded)
         (out / 'rubric-compare.md').write_text(report + '\n', encoding='utf-8')
@@ -245,9 +250,10 @@ def execute(args):
         if calibrated:
             calibrate(store, out, args.fixtures, cap)
         elif args.command == 'grade' and (args.run / 'summary.json').is_file() and not posting_files(args.run, 'posting'):
-            grade_matrix(store, out, args.run, args.inputs, cache, cap)
+            grade_matrix(store, out, args.run, args.inputs, cache, cap, force_regrade=args.force_regrade)
         else:
-            grade_runs(store, out, roots, args.inputs, loaded, cache, comparing, cap)
+            grade_runs(store, out, roots, args.inputs, loaded, cache, comparing, cap,
+                       force_regrade=getattr(args, 'force_regrade', False))
         usage = store.usage(SCOPE)
         print(f"Private ledger: ${usage['actual']:.6f} settled, ${usage['held']:.6f} held.")
 
@@ -266,6 +272,7 @@ def main(argv=None):
             sub.add_argument('--inputs', type=Path, help='Original resume and voice samples')
         if name == 'grade':
             sub.add_argument('--run', type=Path, required=True, help='Live run or cost_matrix output root')
+            sub.add_argument('--force-regrade', action='store_true', help='Judge identical resumes again for test-retest measurement')
         if name == 'compare':
             sub.add_argument('--before', type=Path, required=True)
             sub.add_argument('--after', type=Path, required=True)

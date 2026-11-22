@@ -4,9 +4,10 @@ import json
 from functools import cache
 
 from ..config import ROOT
+from .fit import fit_for
 
 DIRECTORY = ROOT / 'evals' / 'rubrics'
-VERSION = 'v2'
+VERSION = 'v3'
 RUBRIC = f'rubric.{VERSION}'
 
 
@@ -26,11 +27,16 @@ def definitions(kind):
     return json.loads((DIRECTORY / f'{kind}.{VERSION}.yaml').read_text(encoding='utf-8'))['items']
 
 
-def items_for(kind, criteria):
+def items_for(kind, criteria, facts=()):
+    return document_items(kind, fit_for(criteria, facts))
+
+
+def document_items(kind, fit):
     items = definitions(kind).copy()
     for template in definitions('posting'):
         group = template['id']
-        for index, clause in enumerate(criteria[group], 1):
-            items.append({**template, 'id': f'{group}.{index}', 'title': clause['name'],
-                          'posting_quote': clause['quote']})
+        for clause in fit['criteria'][group]:
+            if clause['kind'] == 'skill' and clause['evidence'] == 'present':
+                items.append({**template, 'id': clause['id'], 'title': clause['name'],
+                              'posting_quote': clause['quote']})
     return items

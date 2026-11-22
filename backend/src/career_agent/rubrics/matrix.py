@@ -4,7 +4,7 @@ from statistics import mean
 
 from ..live_eval.materials import save, table
 from ..live_eval.rubric_stage import read, score_text
-from .catalog import RUBRIC, RubricInputError, items_for
+from .catalog import RUBRIC, RubricInputError, document_items
 
 
 def matrix_configs(root):
@@ -32,7 +32,7 @@ def packet_points(posting):
         elif doc and doc.get('status') == 'incomplete':
             documents[name] = {'status': 'incomplete'}
         else:
-            items = items_for(name, posting['criteria'])
+            items = document_items(name, posting['fit'])
             documents[name] = dict(earned=0, possible=sum(max(i['scale']) * i['weight'] for i in items),
                                    pct=0., status='omitted' if doc else 'missing')
     packet = dict(identity=posting['identity'], folder=posting['folder'], documents=documents)

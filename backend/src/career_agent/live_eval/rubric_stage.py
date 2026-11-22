@@ -7,7 +7,8 @@ from contextlib import closing
 
 from ..job_identity import canonical_posting
 from ..profile_import import _read_document
-from ..rubrics.grader import grade
+from ..rubrics.fit import active_facts, fit_for, form_topics
+from ..rubrics.grader import grade, same_text
 from ..rubrics.catalog import RUBRIC, RubricInputError, digest
 from ..rubrics.posting import posting_rubric, description_hash
 from ..tailoring import qualification_facts
@@ -54,11 +55,15 @@ def load_profile(run, inputs=None):
                         path = database.parent / 'uploads' / upload
                         if path.is_file() and not path.is_symlink():
                             original = read_bytes(path).decode('utf-8-sig')
+    elif 'facts' in snapshot:
+        raw = snapshot['facts']
     else:
-        raw = snapshot.get('facts', [])
-    facts = list(qualification_facts(raw).values())
-    if not facts:
-        raise RubricInputError('No active qualification profile_facts in the saved live-eval scope')
+        raise RubricInputError('No saved profile fact ledger or ingest facts')
+    qualifications = qualification_facts(raw)
+    facts = list(qualifications.values())
+    for fact in active_facts(raw):
+        if fact['id'] not in qualifications and form_topics(fact):
+            facts.append({k: fact[k] for k in ('id', 'key', 'value', 'quote')} | {'fit_only': True})
     return original, facts, samples
 
 
@@ -111,16 +116,14 @@ def frozen_criteria(folder, fingerprint):
         source = folder / name
         if source.is_file():
             prior = read(source)
-            if (prior.get('version') in {'rubric.v1', RUBRIC} and prior.get('description_sha256') == fingerprint
+            if (prior.get('version') in {'rubric.v1', 'rubric.v2', RUBRIC} and prior.get('description_sha256') == fingerprint
                     and prior.get('criteria') is not None):
                 return prior['criteria']
     return None
 
 
-def reuse_eval_baseline(folder, name, kind, text, original):
-    # Gated shipments get their own independent observation, including base fallbacks.
-    return (kind == 'resume' and text.rstrip('\n') == original.rstrip('\n') and
-            not (name == 'resume' and (folder / 'gate.json').is_file()))
+def reuse_eval_baseline(kind, text, original):
+    return kind == 'resume' and same_text(text, original)
 
 
 def context_hashes(profile, job):
@@ -134,22 +137,23 @@ def context_hashes(profile, job):
     return {'resume': digest(common), 'cover': digest(cover)}
 
 
-def baseline_key(job, text):
-    # Used only within a single matrix invocation sharing one frozen profile and posting cache.
-    return (job['identity'], job.get('title'), job.get('company'), description_hash(job['description']), digest(text))
+def baseline_key(job, text, facts):
+    context = [job.get(k) for k in ('identity', 'title', 'company', 'company_aliases', 'description')]
+    return digest([RUBRIC, context, text.rstrip('\n'), active_facts(facts)])
 
 
-def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=None):
+def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=None, *, force_regrade=False):
     original, facts, samples = profile
     job = posting_job(folder)
     baseline, docs = variants(folder, original)
     original = docs[baseline][1]
-    key = baseline_key(job, original)
+    key = baseline_key(job, original, facts)
     fingerprint = description_hash(job['description'])
     if frozen is None:
         frozen = frozen_criteria(folder, fingerprint)
     result = dict(version=RUBRIC, identity=job['identity'], folder=folder.name,
-                  description_sha256=fingerprint, baseline=baseline, extraction_cost_usd=0., documents={}, status='partial')
+                  description_sha256=fingerprint, baseline=baseline, baseline_key=key,
+                  extraction_cost_usd=0., documents={}, status='partial')
     result['posting'] = {k: job[k] for k in ('title', 'company', 'url') if k in job}
     resume_path = folder / 'resume.json'
     if resume_path.is_file():
@@ -162,16 +166,14 @@ def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=No
     path = dest / 'rubric.json'
     save(path, result)
     criteria, cost = posting_rubric(store, cache, job['description'], job['identity'], frozen)
-    result.update(criteria=criteria, extraction_cost_usd=cost)
+    result.update(criteria=criteria, fit=fit_for(criteria, facts), extraction_cost_usd=cost)
     save(path, result)
     hashes = context_hashes((original, facts, samples), job)
     for name, (kind, text) in docs.items():
-        if name == baseline and baselines is not None and key in baselines:
-            doc = {**baselines[key], 'cost_usd': 0., 'reused': True}
-        elif name != baseline and reuse_eval_baseline(folder, name, kind, text, original):
-            doc = {**result['documents'][baseline], 'cost_usd': 0., 'reused': True}
-        elif text.strip():
-            doc = grade(store, kind, text, original, job, criteria, facts, samples)
+        if text.strip():
+            prior = baselines.get(key) if name == baseline and baselines is not None else result['documents'].get(baseline)
+            doc = grade(store, kind, text, original, job, criteria, facts, samples,
+                        prior_grade=prior, force_regrade=force_regrade)
             if name == baseline and baselines is not None:
                 baselines[key] = doc
         else:
@@ -199,6 +201,10 @@ def write_report(out, results, usage):
     for result in results:
         parts.extend([f"## {result['folder']} ({result['status']})",
                       f"Posting extraction this pass ${result['extraction_cost_usd']:.6f}."])
+        if fit := result.get('fit'):
+            skills = fit['supported_skills'] + fit['unsupported_skills']
+            parts.append(f"FIT: {fit['supported_skills']}/{skills} skill must-haves backed. "
+                         f"Logistics: {fit['logistics_answered']} answered, {fit['logistics_missing']} missing.")
         if baseline := result.get('baseline'):
             label = 'rendered untouched base' if baseline == 'base-resume' else 'original source text'
             parts.append(f'Resume baseline is {baseline} ({label}).')

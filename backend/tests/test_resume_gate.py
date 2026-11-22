@@ -104,7 +104,7 @@ def test_cached_base_only_after_complete_grade_and_for_same_inputs(setup_gate, m
     assert select()['base_cached'] is False
     assert select(ledger=Store(store.app_path.parent / 'new-ledger'))['base_cached'] is True
     assert select('New base')['base_cached'] is False
-    assert select(facts=[dict(id='new')])['base_cached'] is False
+    assert select(facts=[dict(id='new', key='skills.sql', value='SQL', quote='SQL')])['base_cached'] is False
     assert select(candidate='other')['base_cached'] is False
     assert seen == ['Base', 'Base', 'Tailored', 'Tailored', 'New base', 'Tailored',
                     'Base', 'Tailored', 'Base', 'Tailored']
@@ -133,3 +133,25 @@ def test_concurrent_builds_pay_once_for_a_base(setup_gate, monkeypatch):
     assert calls.count('Base') == 1 and calls.count('Tailored') == 2
     assert {d['base_cached'] for d in decisions} == {True, False}
     assert len({d['base_run_id'] for d in decisions}) == 1
+
+
+def test_identical_proposal_skips_judge_and_force_regrade_bypasses_cache(setup_gate, monkeypatch):
+    from career_agent.rubrics import grader
+    store, scope, job, fixed = setup_gate
+    calls = []
+    def judge(store, rid, schema, tool, instructions, context, limit, **kwargs):
+        calls.append(context['document'])
+        return schema(items=[dict(id=i['id'], points=0, evidence='none', verdict='Checked', fact_ids=[])
+                             for i in context['items']])
+    monkeypatch.setattr(grader, 'judge', judge)
+    facts = [dict(id='e', key='skills.testing', value='Testing', quote='Testing')]
+    def select(proposal, **kwargs):
+        return resume_gate.select_resume(store, scope, 'gate', job, facts, 'Base', proposal, **kwargs)
+    result = select('Base')
+    assert result['selected'] == 'base' and result['possible'] == fixed + 4
+    assert result['base_points'] == result['tailored_points'] and calls == ['Base']
+    assert select('Base')['base_cached'] and calls == ['Base']
+    assert select('Changed')['status'] == 'complete' and calls == ['Base', 'Changed']
+    assert select('Base', force_regrade=True)['status'] == 'complete'
+    assert calls == ['Base', 'Changed', 'Base', 'Base']
+    assert sum(e['kind'] == 'rubric_identical_skip' for e in store.events(scope, 'gate')) == 2

@@ -12,6 +12,7 @@ from career_agent.rubrics.calibration import cases_from, agreement
 from career_agent.rubrics.catalog import DIRECTORY, definitions, items_for
 from career_agent.rubrics.deterministic import measurements
 from career_agent.rubrics.matrix import config_result
+from career_agent.rubrics.fit import fit_for
 from career_agent.rubrics.grader import score, term_in_quote
 from career_agent.rubrics.report_diff import comparison
 from career_agent.store import Store
@@ -38,7 +39,7 @@ def test_versioned_items_and_independent_deterministic_labels():
         assert len({c['document'] for c, _, _ in CASES if c['kind'] == kind}) >= 8
     for case, job, profile in CASES:
         measured = measurements(case['kind'], case['document'], profile['original'],
-                                items_for(case['kind'], job['criteria']), profile['facts'])
+                                items_for(case['kind'], job['criteria'], profile['facts']), profile['facts'])
         for key, row in measured.items():
             assert row['points'] == case['expected'][key][0], (case['id'], key)
             assert row['evidence'] == 'none' or row['evidence'] in case['document']
@@ -117,7 +118,7 @@ def test_baseline_uses_export_then_grounded_snapshot_then_source(tmp_path, monke
     (source / 'resume.txt').write_text('Skills\nWeaving')
     store = Store(tmp_path / 'data')
     baselines, seen = {}, []
-    def graded(store, kind, text, original, *args):
+    def graded(store, kind, text, original, *args, **kwargs):
         seen.append((text, original))
         return dict(status='complete', earned=1, cost_usd=.001)
     monkeypatch.setattr(rubric_stage, 'grade', graded)
@@ -137,7 +138,7 @@ def test_baseline_uses_export_then_grounded_snapshot_then_source(tmp_path, monke
 
 
 def test_quote_validation_and_complete_weighted_denominator():
-    items = items_for('cover', JOB['criteria'])
+    items = items_for('cover', JOB['criteria'], PROFILE['facts'])
     text = 'Kite Ledger interests me. I used SQL.'
     def decision(key, points=1, evidence=text, ids=('sql',)):
         return dict(id=key, points=points, verdict='Checked', evidence=evidence, fact_ids=list(ids))
@@ -244,18 +245,23 @@ def test_standalone_grade_readonly_source_and_compare(tmp_path, live_fake, capsy
     assert result['documents']['resume']['earned'] == result['documents']['original-resume']['earned']
     assert result['documents']['cover']['cost_usd'] == pytest.approx(.00018)
     report = (out / 'rubric-report.md').read_text()
-    assert 'rubric.v2' in report and 'original-resume' in report and 'llm-cover' in report and 'Document quote' in report
+    assert 'rubric.v3' in report and 'original-resume' in report and 'llm-cover' in report and 'Document quote' in report
     assert 'Led months of preparation' in report and 'Level × weight' in report
     changed = tmp_path / 'grades2'
     assert cli.main([str(changed) if arg == str(out) else arg for arg in cmd]) == 0
     assert live_fake.count('extract_posting_rubric') == 1
     assert '3 document calls and 0 posting extractions' in capsys.readouterr().out
-    # A mixed comparison reuses the frozen denominator even on a fresh extraction cache.
+    # A mixed comparison reuses the frozen criteria and identical base on a fresh ledger.
     assert cli.main(['compare','--before',str(out),'--after',str(source),'--inputs',str(inputs),
                      '--out',str(tmp_path / 'mixed')]) == 0
     assert live_fake.count('extract_posting_rubric') == 1
-    assert '3 document calls and 0 posting extractions' in capsys.readouterr().out
+    assert '2 document calls and 0 posting extractions' in capsys.readouterr().out
+    assert live_fake.count('grade_document_rubric') == 8
     assert (tmp_path / 'mixed/after/posting-003/rubric.json').is_file()
+    forced = [str(tmp_path / 'retest') if arg == str(out) else arg for arg in cmd]
+    assert cli.main([*forced, '--force-regrade']) == 0
+    assert '5 document calls and 0 posting extractions' in capsys.readouterr().out
+    assert live_fake.count('grade_document_rubric') == 13
     # A saved raw run is comparable offline until the operator changes one of its documents.
     (folder / 'rubric.json').write_text(json.dumps(result))
     assert cli.saved_results(source, inputs)
@@ -289,8 +295,9 @@ def test_calibrate_private_labels_and_cap(tmp_path, live_fake, capsys, monkeypat
 def test_matrix_means_weight_each_posting_once_and_keep_omitted_denominators():
     def doc(earned, possible):
         return dict(earned=earned, possible=possible, pct=100*earned/possible)
-    criteria = {'must': [], 'nice': [], 'term': []}
-    a = dict(identity='a', folder='posting-002', criteria=criteria, documents={
+    criteria = {'must': [dict(name='NetSuite', quote='NetSuite required'),
+                         dict(name='Travel', quote='Willing to travel')], 'nice': [], 'term': []}
+    a = dict(identity='a', folder='posting-002', fit=fit_for(criteria, []), documents={
         'original-resume': doc(28, 28), 'resume': doc(17, 28), 'cover': dict(status='omitted')})
     b = dict(identity='b', folder='posting-004', criteria=JOB['criteria'], documents={
         'original-resume': doc(34, 34), 'resume': doc(30, 34), 'cover': doc(20, 28)})
@@ -305,7 +312,7 @@ def test_matrix_means_weight_each_posting_once_and_keep_omitted_denominators():
 def test_lead_counts_only_roles_with_supported_must_have_terms():
     original = PROFILE['original']
     both = dict(JOB['criteria'], must=JOB['criteria']['must'] + SET['postings']['rollout']['criteria']['must'])
-    items = items_for('resume', both)
+    items = items_for('resume', both, PROFILE['facts'])
     def lead(text, facts=PROFILE['facts']):
         return measurements('resume', text, original, items, facts)['lead']
     # Only Clover moves its audit to the front. Test the unmarked text export as well.
@@ -325,7 +332,7 @@ def test_cover_code_gates_against_positive_model_verdicts():
     for case, job, profile in CASES:
         if case['id'] not in ('wrong-employer', 'short-65', 'rollout-letter'):
             continue
-        items = items_for('cover', job['criteria'])
+        items = items_for('cover', job['criteria'], profile['facts'])
         quote = case['document'].split('.')[0]
         replies = [dict(id=key, points=2, evidence=quote, verdict='Supported', fact_ids=['lantern-bullet.1'])
                    for key in ('why', 'examples')]
@@ -373,7 +380,7 @@ def test_format_retry_is_bounded_costed_and_continues_calibration(tmp_path, live
     assert result['metrics']['documents'] == 2 - (times == 2)
     assert result['metrics']['incomplete_documents'] == (times == 2)
     assert result['metrics']['by_item']['why']['graded'] == result['metrics']['documents']
-    assert result['version'] == 'rubric.v2' and first['version'] == 'cover.v2'
+    assert result['version'] == 'rubric.v3' and first['version'] == 'cover.v3'
     if times == 2:
         assert result['status'] == first['status'] == 'incomplete'
         assert 'earned' not in first and score_text(first) == 'Incomplete'
@@ -384,7 +391,7 @@ def test_format_retry_is_bounded_costed_and_continues_calibration(tmp_path, live
 
 def test_matrix_and_comparison_distinguish_incomplete_from_omitted(tmp_path):
     from career_agent.rubrics.matrix import write_matrix_report
-    packet = dict(identity='p', folder='posting-001', version='rubric.v2', criteria=JOB['criteria'],
+    packet = dict(identity='p', folder='posting-001', version='rubric.v3', criteria=JOB['criteria'],
                   documents=dict(resume=dict(earned=20, possible=34, pct=58.82, items=[],
                                              rubric_hash='same', description_sha256='same'),
                                  cover=dict(status='incomplete', cost_usd=.001)))
@@ -395,7 +402,7 @@ def test_matrix_and_comparison_distinguish_incomplete_from_omitted(tmp_path):
     assert read(tmp_path / 'rubric-matrix.json')['status'] == 'incomplete'
     assert 'Incomplete' in (tmp_path / 'rubric-report.md').read_text()
     display = comparison([dict(packet, version='rubric.v1')], [packet])
-    assert 'rubric.v2' in display and 'rubric.v1' in display
+    assert 'rubric.v3' in display and 'rubric.v1' in display
     assert 'Posting or rubric changed' in display and 'Incomplete' in display
 
 
@@ -406,6 +413,10 @@ def test_posting_clean_drops_duplicates_and_non_verbatim():
                                 {'name': 'Go', 'quote': 'Must know Go'}],
                        'nice': [{'name': 'Python', 'quote': 'Nice: Python'}], 'term': []})
     assert [c['name'] for c in got['must']] == ['SQL'] and len(got['nice']) == 1
+    empty = dict(must=[], nice=[], term=[])
+    assert clean('No requirements listed.', empty) == empty
+    with pytest.raises(ValueError, match='No valid must-have'):
+        clean(desc, dict(empty, must=[dict(name='Invented', quote='Invented')]))
 
 
 def test_quote_found_normalizes_wrapping_and_segments():
@@ -441,3 +452,91 @@ def test_citation_repair_rescoring_only_bad_items(monkeypatch):
     out = grader.repair_citations(S(), 'r', 'i', {'items': items}, items, {'skills': [0, 1, 2], 'terms': [0, 1, 2]},
                                   decisions, 'Skills\nProject management\nPower BI', [])
     assert calls == [['skills']] and out[0]['points'] == 1 and out[1] == decisions[1]
+
+
+def test_v3_catalog_fixed_points_and_cache_edition(tmp_path):
+    from career_agent.rubrics.catalog import RUBRIC, VERSION, digest
+    assert RUBRIC == SET['version'] == 'rubric.v3'
+    assert SET['labels_origin'] == 'synthetic' and 'validity' in SET['labels_note']
+    for kind in ('posting', 'resume', 'cover'):
+        data = read(DIRECTORY / f'{kind}.{VERSION}.yaml')
+        old = read(DIRECTORY / f'{kind}.v2.yaml')['items']
+        assert data['version'] == f'{kind}.v3' and data['items'] == definitions(kind)
+        shape = lambda items: [(i['id'], i['scale'], i['weight']) for i in items]
+        assert shape(data['items']) == shape(old)
+        if kind == 'posting':
+            assert digest(old) != digest(data['items'])
+    cache = posting.cache_file(tmp_path, JOB['description'])
+    assert cache.name == f"posting.v3-{posting.description_hash(JOB['description'])}.json"
+
+
+def test_judge_receives_identical_serialized_context_after_fact_reordering(tmp_path, live_fake, monkeypatch):
+    from career_agent.rubrics.grader import grade
+    messages = anthropic.Anthropic().messages
+    generate = messages.create
+    payloads = []
+    def create(**kwargs):
+        payloads.append(kwargs['messages'][0]['content'])
+        return generate(**kwargs)
+    messages.create = create
+    monkeypatch.setattr(anthropic, 'Anthropic', lambda **kw: SimpleNamespace(messages=messages))
+    facts = PROFILE['facts'] + [dict(id='unic', key='skills.language', value='français', quote='français')]
+    for ordered in (facts, [dict(reversed(f.items())) for f in reversed(facts)]):
+        grade(Store(tmp_path), 'cover', 'A brief letter.', 'Original', dict(JOB, identity='job'),
+              JOB['criteria'], ordered, [])
+    first, second = payloads
+    assert first == second and 'français' in first
+    ctx = json.loads(first)
+    assert first == json.dumps(ctx, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    assert [f['id'] for f in ctx['profile_facts']] == sorted(f['id'] for f in facts)
+
+
+def test_prior_grade_reuses_only_identical_context_and_remeasures_code(tmp_path, live_fake, monkeypatch):
+    from career_agent.rubrics import grader
+    from unittest.mock import Mock
+    measured = Mock(wraps=grader.measurements)
+    monkeypatch.setattr(grader, 'measurements', measured)
+    store = Store(tmp_path)
+    base = PROFILE['original']
+    def run(text=base, facts=PROFILE['facts'], **kwargs):
+        return grader.grade(store, 'resume', text, base, dict(JOB, identity='job'), JOB['criteria'], facts, [], **kwargs)
+    prior = run()
+    reused = run(base + '\n', prior_grade=prior)
+    assert reused['items'] == prior['items'] and reused['earned'] == prior['earned']
+    assert reused['attempts'] == reused['cost_usd'] == 0 and reused['reused']
+    assert len(live_fake) == 1 and measured.call_count == 2
+    event, = [e for e in store.events(SCOPE, reused['run_id']) if e['kind'] == 'rubric_identical_skip']
+    assert event['payload']['base_run_id'] == prior['run_id']
+    assert run(prior_grade=prior, force_regrade=True)['attempts'] == 1
+    assert run(base.replace('checklist', 'guide'), prior_grade=prior)['attempts'] == 1
+    assert run(prior_grade=prior, facts=[])['attempts'] == 1
+    assert len(live_fake) == 4
+
+
+def test_saved_profile_supplies_logistics_only_to_fit(tmp_path, live_fake, monkeypatch):
+    from career_agent.live_eval.rubric_stage import grade_posting
+    from career_agent.rubrics.catalog import digest
+    (tmp_path / 'ingest.json').write_text(json.dumps({'facts': []}))
+    assert load_profile(tmp_path) == ('', [], [])
+    raw = [dict(id='place', key='identity.location', value='Maine', quote='Maine', status='active', confidence=1),
+           dict(id='travel', key='application.answers.Willing to travel?', value=False, quote='No',
+                status='active', confidence=1)]
+    (tmp_path / 'ingest.json').write_text(json.dumps({'facts': raw}))
+    folder = tmp_path / 'posting-001'
+    folder.mkdir()
+    criteria = dict(must=[dict(name='Location', quote='Must be located in Maine'),
+                          dict(name='Travel', quote='Willing to travel')], nice=[], term=[])
+    (folder / 'posting.json').write_text(json.dumps(dict(id='job', description='Must be located in Maine. Willing to travel.')))
+    (folder / 'base-resume.txt').write_text('Skills\nSQL')
+    messages = anthropic.Anthropic().messages
+    generate = messages.create
+    def create(**kwargs):
+        assert json.loads(kwargs['messages'][0]['content'])['profile_facts'] == []
+        return generate(**kwargs)
+    messages.create = create
+    monkeypatch.setattr(anthropic, 'Anthropic', lambda **kw: SimpleNamespace(messages=messages))
+    result = grade_posting(Store(tmp_path / 'grading-ledger'), folder, tmp_path / 'grade', tmp_path / 'cache',
+                           load_profile(tmp_path), frozen=criteria)
+    assert result['fit']['logistics_answered'] == 2 and result['fit']['skill_fraction'] is None
+    assert result['documents']['base-resume']['possible'] == 28
+    assert result['documents']['base-resume']['rubric_hash'] == digest(['v3', definitions('resume')])

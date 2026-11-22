@@ -1,5 +1,7 @@
 {
-  "version": "rubric.v2",
+  "version": "rubric.v3",
+  "labels_origin": "synthetic",
+  "labels_note": "Independently authored machine labels for calibration practice, not recruiter- or employer-judged. Agreement is not a validity claim.",
   "profiles": {
     "fixture": {
       "original": "Experience\nLaunch Coordinator at Lantern Bench\nJan 2022 - Dec 2023\n- Scheduled practice sessions for the launch team.\n- Led months of preparation for a pilot rollout and wrote the launch checklist.\n- The pilot reached 300+ users during the campaign.\nData Analyst at Clover Test Lab\nJan 2024 - Present\n- Wrote a field guide for the audit handoff.\n- Used SQL to audit pilot records and flagged duplicate entries.\nSkills\nSQL",
@@ -463,8 +465,8 @@
           "SQL is the sole skill term and has a source."
         ],
         "must.1": [
-          2,
-          "The candidate directly demonstrates the required work."
+          1,
+          "Preparing for a pilot rollout suggests planning, but the bullet no longer shows responsibility for the plan."
         ],
         "nice.1": [
           1,

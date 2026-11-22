@@ -16,7 +16,7 @@ def cases_from(data):
         criteria = validate(job['description'], job['criteria'])
         if case['kind'] not in ('resume', 'cover'):
             raise RubricInputError('Calibration supports resume and cover documents')
-        items = items_for(case['kind'], criteria)
+        items = items_for(case['kind'], criteria, profile['facts'])
         labels = case['expected']
         if set(labels) != {i['id'] for i in items} or case['id'] in seen:
             raise RubricInputError('Calibration requires unique cases and labels for every item')
