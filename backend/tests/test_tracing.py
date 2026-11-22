@@ -29,6 +29,25 @@ def response(blocks, cache=0):
         content=[NS(model_dump=lambda b=b, **kwargs: b) for b in blocks])
 
 
+def test_finder_judge_trace_keeps_cost_and_ids_without_copying_posting_text(tmp_path, monkeypatch):
+    configure(monkeypatch, tmp_path)
+    posting = 'Synthetic full posting, including duties and employer requirements.'
+    def create(**args):
+        assert args['messages'][0]['content'] == posting
+        return response([{'type': 'text', 'text': posting}])  # Malformed model reply repeats its input.
+    monkeypatch.setattr('anthropic.Anthropic', lambda **kw: NS(messages=NS(
+        count_tokens=lambda **kw: NS(input_tokens=100), create=create)))
+    store = Store(tmp_path)
+    model = AnthropicProvider(store, 'one', 'finder')
+    reply = model.generate([{'role': 'user', 'content': posting}], [], 'Judge',
+                           stage='finder_judge/lever_site_search')
+    assert reply.blocks[0]['text'] == posting and reply.cost > 0
+    events = store.events('one', 'finder')
+    assert posting not in json.dumps(events)
+    assert {'model_request', 'model_response', 'usage'} <= {e['kind'] for e in events
+        if e['payload'].get('call_id') == reply.call_id}
+
+
 def traced_run(store, monkeypatch):
     configure(monkeypatch, store.app_path.parent)
     scope = 'local-candidate'

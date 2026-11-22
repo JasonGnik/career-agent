@@ -95,7 +95,7 @@ def rejection(job: JobRecord, criteria: Criteria, today: date):
     if criteria.max_years_required is not None:
         for item in experience_evidence({'description': job.description}):
             if not item.get('uncertain') and item['years'] > criteria.max_years_required:
-                return f"requires {item['years']} years: {item['quote']}"
+                return f"requires {item['years']} years (maximum {criteria.max_years_required})"
     if criteria.posted_within_days is not None:
         age = age_days(job.posted_at, today)
         if age is None or not 0 <= age <= criteria.posted_within_days:

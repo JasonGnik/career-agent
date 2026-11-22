@@ -30,20 +30,27 @@ class Backlog:
             """)
 
     def known(self, db, key, company):
-        row = db.execute("""SELECT 1 FROM finder_jobs WHERE scope=? AND (canonical_url=?
+        row = db.execute("""SELECT canonical_url, status FROM finder_jobs WHERE scope=? AND (canonical_url=?
                             OR (company_key=? AND status IN ('new','saved','applied'))) LIMIT 1""",
                          (self.scope, key, company)).fetchone()
         if row:
-            return True
+            if row['canonical_url'] == key:
+                return 'posting already recorded'
+            return 'already applied to company' if row['status'] == 'applied' else 'company already in backlog'
         # The existing manual tracker keeps employer and URL in the frozen job snapshot.
         applied = db.execute("""SELECT json_extract(payload,'$.job.company'), json_extract(payload,'$.url')
             FROM records WHERE scope=? AND kind='application' AND
             (json_extract(payload,'$.submitted_at') IS NOT NULL OR
              json_extract(payload,'$.status') IN ('submitted','interview','offer','accepted','rejected'))""",
                              (self.scope,))
-        return any(company_key(name or '') == company or canonical_posting(url) == key for name, url in applied)
+        if any(company_key(name or '') == company or canonical_posting(url) == key for name, url in applied):
+            return 'already applied to posting or company'
+        return None
 
     def contains(self, key, company):
+        return self.duplicate_reason(key, company) is not None
+
+    def duplicate_reason(self, key, company):
         with self.store.db() as db:
             return self.known(db, key, company)
 
@@ -60,9 +67,16 @@ class Backlog:
             row = cursor.fetchone()
             return row[0] if row else None
 
-    def rank(self, criteria, today):
+    def save_position(self, run_id, job_id):
+        # Committed integer IDs preserve insertion order even if another branch logs its event first.
         with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
+            return db.execute('SELECT count(*) FROM finder_jobs WHERE scope=? AND run_id=? AND id<=?',
+                              (self.scope, run_id, job_id)).fetchone()[0]
+
+    def rank(self, criteria, today, *, trim=True):
+        with self.store.db() as db:
+            if trim:
+                db.execute('BEGIN IMMEDIATE')
             rows = []
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                      (self.scope,)):
@@ -74,13 +88,15 @@ class Backlog:
                 rows.append(row)
             rows.sort(key=lambda r: (-r['rank_score'], -r['score'], r['canonical_url']))
             overflow = [(r['id'],) for r in rows[criteria.backlog_cap:]]
-            db.executemany("UPDATE finder_jobs SET status='skipped' WHERE id=?", overflow)
+            if trim:
+                db.executemany("UPDATE finder_jobs SET status='skipped' WHERE id=?", overflow)
         return rows[:criteria.backlog_cap], [row[0] for row in overflow]
 
-    def mark(self, job_id, feedback, note, status=None):
+    def mark(self, job_id, feedback, note, status=None, *, backlog_only=False):
         with self.store.db() as db:
-            row = db.execute("""UPDATE finder_jobs SET feedback=?,note=?,status=COALESCE(?,status)
-                                WHERE scope=? AND id=?""", (feedback, note, status, self.scope, job_id))
+            row = db.execute("""UPDATE finder_jobs SET feedback=?,note=COALESCE(?,note),status=COALESCE(?,status)
+                                WHERE scope=? AND id=? AND (?=0 OR status IN ('new','saved') OR status=?)""",
+                             (feedback, note, status, self.scope, job_id, backlog_only, status))
             if not row.rowcount:
                 raise ValueError('Unknown Finder job ID in this candidate scope')
 

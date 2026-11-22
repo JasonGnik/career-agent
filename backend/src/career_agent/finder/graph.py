@@ -19,6 +19,9 @@ from .sources import BranchBudget
 @dataclass
 class Stats:
     jobs_found: int = 0
+    dedupe_skips: int = 0
+    filter_rejects: int = 0
+    judged: int = 0
     unique: int = 0
     passed_filter: int = 0
     judged_fit: int = 0
@@ -63,8 +66,10 @@ class Admissions:
                 company not in self.pending_companies and self.saved + len(self.pending_companies) < self.target))
             if self.stop.is_set():
                 return 'stopped'
-            if key in self.seen or self.backlog.contains(key, company):
-                return 'duplicate URL or company in backlog/applied'
+            if key in self.seen:
+                return 'posting already seen in this run'
+            if reason := self.backlog.duplicate_reason(key, company):
+                return reason
             self.seen.add(key)
             self.pending_companies.add(company)
             return None
@@ -86,23 +91,32 @@ class Branch:
         self.stop_reason = None
 
     def event(self, kind, **payload):
-        if kind == 'search':
+        if kind == 'found':
+            self.stats.jobs_found += 1
+        elif kind == 'search':
             self.stats.searches += 1
             self.stats.search_credits += payload['credits']
             self.stats.search_usd += payload['cost_usd']
-        self.graph.event(kind, route=self.source.route, title_variant=self.title, **payload)
+        elif kind == 'dedupe_skip':
+            self.stats.dedupe_skips += 1
+        elif kind == 'filter_reject':
+            self.stats.filter_rejects += 1
+        elif kind == 'judge':
+            self.stats.judged += 1
+        self.graph.event(kind, route=self.source.route, title_variant=self.title, progress=asdict(self.stats), **payload)
 
     def consider(self, job):
         g, stats = self.graph, self.stats
-        stats.jobs_found += 1
+        identity = {'company': job.company, 'job_title': job.title, 'url': job.url}
+        self.event('found', **identity)
         key, company = canonical_posting(job.url), company_key(job.company)
         if not key or not company or job.route != self.source.route:
-            self.event('filter_reject', url=job.url, reason='invalid source identity')
+            self.event('filter_reject', **identity, reason='invalid source identity')
             return
         skip = g.admissions.claim(key, company)
         if skip:
             if skip != 'stopped':
-                self.event('dedupe_skip', url=job.url, reason=skip)
+                self.event('dedupe_skip', **identity, reason=skip)
             return
         saved = None
         try:
@@ -111,28 +125,29 @@ class Branch:
             if not reason and g.check_link and not g.check_link(job.url):
                 reason = 'posting link unavailable'
             if reason:
-                self.event('filter_reject', url=job.url, reason=reason)
+                self.event('filter_reject', **identity, reason=reason)
                 return
             stats.passed_filter += 1
             if g.admissions.stop.is_set():
                 return
+            self.event('judge_started', **identity)
             verdict, cost = judge(g.provider, job, g.criteria, g.facts)
             stats.llm_usd += cost
-            self.event('judge', url=job.url, cost_usd=cost,
+            if verdict and verdict.tier == 'fit':
+                stats.judged_fit += 1
+            elif verdict and verdict.tier == 'stretch':
+                stats.judged_stretch += 1
+            self.event('judge', **identity, cost_usd=cost,
                        judgment=verdict.model_dump() if verdict else None,
                        valid=verdict is not None)
             if not verdict or verdict.tier not in QUEUE_TIERS:
                 return
-            if verdict.tier == 'fit':
-                stats.judged_fit += 1
-            else:
-                stats.judged_stretch += 1
             saved = g.backlog.save(g.run_id, job, verdict, key, company)
             if saved is None:
-                self.event('dedupe_skip', url=job.url, reason='concurrent backlog insert or application')
+                self.event('dedupe_skip', **identity, reason='concurrent backlog insert or application')
             else:
                 stats.good_saved += 1
-                self.event('save', job_id=saved, url=job.url)
+                self.event('save', **identity, job_id=saved, position=g.backlog.save_position(g.run_id, saved))
         except BudgetStop:
             g.admissions.halt('budget_stop')
             raise
@@ -143,10 +158,14 @@ class Branch:
         g = self.graph
         try:
             limit = g.criteria.per_branch_search_budget
+            if g.admissions.stop.is_set():
+                return
             if self.rows is None:
                 self.event('branch_start', share=share, search_budget=limit)
                 budget = BranchBudget(limit, g.admissions.stop.is_set, self.event)
                 self.rows = iter(self.source.search(self.title, g.criteria, budget)) if limit and not g.admissions.stop.is_set() else iter(())
+            else:
+                self.event('branch_resume')
             before = self.stats.good_saved
             while not g.admissions.stop.is_set() and self.stats.good_saved - before < share:
                 job = next(self.rows, None)
@@ -162,6 +181,11 @@ class Branch:
             g.admissions.halt('failed')
             self.stop_reason = 'failed'
             self.event('branch_error', error_type=type(exc).__name__)
+        finally:
+            if self.stop_reason:
+                self.event('branch_stop', reason=self.stop_reason, **self.stats.report())
+            elif not g.admissions.stop.is_set():
+                self.event('branch_wait')
 
 
 class Finder:
@@ -194,6 +218,7 @@ class Finder:
         branches, rewrite_cost = [], 0
         if active:
             try:
+                self.event('rewrite_started')
                 rewritten, rewrite_cost = rewrite(self.provider, c)
                 titles = rewritten.titles if rewritten else c.seed_titles
                 self.event('rewrite', titles=titles, fallback=rewritten is None, cost_usd=rewrite_cost)
@@ -206,9 +231,10 @@ class Finder:
                 self.admissions.halt('failed')
                 self.event('rewrite_error', error_type=type(exc).__name__)
         for branch in branches:
-            branch.event('branch_stop', reason=branch.stop_reason or self.admissions.reason,
-                         **branch.stats.report())
+            if not branch.stop_reason:
+                branch.event('branch_stop', reason=self.admissions.reason, **branch.stats.report())
             routes[branch.source.route].add(branch.stats)
+        self.event('rank_started')
         ranked, trimmed = self.backlog.rank(c, self.today)
         self.event('rank', ranked=[{'id': r['id'], 'score': r['rank_score']} for r in ranked], trimmed=trimmed)
         # Provider failures can retain reservations; reconcile live charges even when no reply returned.

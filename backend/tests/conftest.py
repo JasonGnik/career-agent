@@ -21,6 +21,7 @@ def offline_models(request):
     # Module-scoped profile fixtures also import documents. Operator-only live tests
     # retain their explicit environment; offline provider tests opt in with fakes.
     with pytest.MonkeyPatch.context() as env:
+        env.setenv('CAREER_FINDER_DEMO_DELAY_MS', '0')
         if not any(item.get_closest_marker('live') for item in request.session.items):
             env.setenv('CAREER_ALLOW_LIVE', '0')
             env.delenv('CAREER_RUBRIC_CACHE', raising=False)

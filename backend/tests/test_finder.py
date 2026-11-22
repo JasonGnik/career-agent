@@ -14,9 +14,10 @@ from career_agent import employer_boards, sources, tavily_search
 from career_agent.finder.__main__ import main
 from career_agent.finder.backlog import Backlog, company_key
 from career_agent.finder.criteria import Criteria, JobRecord, rejection
+from career_agent.finder.demo import Demo
 from career_agent.finder.graph import Finder
 from career_agent.finder.model import Judgment
-from career_agent.finder.sources import DOMAINS, MyGreenhouse, link_ok, live_index, source_registry
+from career_agent.finder.sources import DOMAINS, BranchBudget, MyGreenhouse, link_ok, live_index, source_registry
 from career_agent.job_identity import canonical_posting
 from career_agent.providers import BudgetStop, ModelReply
 from career_agent.store import Store, ident
@@ -316,6 +317,25 @@ def test_feed_publication_evidence(monkeypatch):
     ashby = {'title': 'Analyst', 'jobUrl': 'https://jobs.ashbyhq.com/ex/00000000-0000-4000-8000-000000000001',
              'publishedAt': '2026-09-01T11:00:00Z'}
     assert employer_boards.parse_board('ashby', 'ex', {'jobs': [ashby]})[0]['source_posted_at'] == ashby['publishedAt']
+
+
+def test_demo_postings_follow_each_branches_title_and_route():
+    cfg = criteria(seed_titles=['Implementation Manager'], max_years_required=None)
+    sources = Demo(cfg).sources()
+    budget = BranchBudget(1, lambda: False, lambda *args, **kwargs: None)
+    variants = ['Implementation Manager', 'Associate Implementation Manager']
+    branches = {(route, title): sources[route].search(title, cfg, budget) for route in DOMAINS for title in variants}
+    # Interleave the iterators as the graph does when branches resume in another round.
+    for rows in branches.values():
+        assert next(rows).company == 'Cedar Works'
+    posting_titles = set()
+    for (route, title), rows in branches.items():
+        jobs = list(rows)
+        assert all(job.route == route and job.title.startswith(title + ', ') for job in jobs)
+        assert all(' ' in job.company and 'demo-' not in job.company for job in jobs)
+        assert len({job.company for job in jobs}) > 1
+        posting_titles.add(jobs[0].title)
+    assert len(posting_titles) == len(branches)
 
 
 def test_cli_demo_and_eval_round_trip_without_provider_or_transport(tmp_path, monkeypatch, capsys):

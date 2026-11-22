@@ -5,14 +5,11 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from ..config import ROOT, readiness, settings
-from ..providers import AnthropicProvider
+from ..config import ROOT
 from ..store import Store, ident
 from .backlog import Backlog
 from .criteria import Criteria
-from .demo import Demo
-from .graph import Finder
-from .sources import link_ok, live_index, source_registry
+from .runtime import DEMO_SCOPE, demo_store, run_finder
 
 
 def table(headers, rows):
@@ -56,11 +53,10 @@ def main(argv=None):
         sub.add_argument('--dry-run', action='store_true', help='Use the separate synthetic demo database')
     args = parser.parse_args(argv)
     root = Path(os.environ.get('CAREER_DATA_DIR', ROOT / '.data'))
-    scope = 'local-candidate'
-    if args.dry_run:
-        root, scope = root / 'finder-demo', 'finder-demo'
+    scope = DEMO_SCOPE if args.dry_run else 'local-candidate'
+    store = demo_store(root) if args.dry_run else Store(root)
     if args.command != 'run':
-        backlog = Backlog(Store(root), scope)
+        backlog = Backlog(store, scope)
         if args.command == 'mark':
             backlog.mark(args.id, args.feedback, args.note, args.status)
             print(f'Recorded {args.feedback} for Finder job {args.id}.')
@@ -73,23 +69,8 @@ def main(argv=None):
     criteria = Criteria.load(args.criteria)
     run_id = ident()
     if args.dry_run:
-        store = Store(root)
-        provider = Demo(criteria)
-        sources = source_registry(provider.search, provider.feed)
-        check = (lambda url: True) if args.check_links else None
         print('Offline demo · synthetic employers and judgments · $0 spend')
-    else:
-        config = settings()
-        state = readiness(config, model_key='CAREER_FINDER_MODEL')
-        if not state['ready']:
-            raise ValueError('Live calls are disabled: ' + ', '.join(state['missing']))
-        if state['search_provider'] != 'tavily' or not state['search_key_present']:
-            raise ValueError('Finder site searches require CAREER_SEARCH_PROVIDER=tavily and a configured Tavily key')
-        store = Store(root)
-        provider = AnthropicProvider(store, scope, run_id, model_key='CAREER_FINDER_MODEL')
-        sources = source_registry(live_index(provider, store, scope, run_id))
-        check = link_ok if args.check_links else None
-    ranked, summary = Finder(store, scope, run_id, criteria, provider, sources, check_link=check).run()
+    ranked, summary = run_finder(store, scope, run_id, criteria, dry_run=args.dry_run, check_links=args.check_links)
     report(ranked, summary)
     return 2 if summary['stop_reason'] in ('failed', 'budget_stop') else 0
 

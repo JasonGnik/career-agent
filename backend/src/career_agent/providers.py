@@ -163,7 +163,10 @@ class AnthropicProvider:
                 cache_write = True
         # SDK 2.x rejects sampling parameters; rubric determinism comes from strict tool schemas and code-scored items.
         generation_options = {}
-        self.store.event(self.scope, self.run_id, "model_request", {**meta, **args, **generation_options})
+        # Finder's job records own the posting text. Keep it out of the event stream.
+        finder_judge = meta['stage'].startswith('finder_judge/')
+        trace_args = {k: v for k, v in args.items() if k != 'messages' or not finder_judge}
+        self.store.event(self.scope, self.run_id, "model_request", {**meta, **trace_args, **generation_options})
         # Token counting estimates the complete request, including tool schemas.
         counting_started = time.monotonic()
         self.store.event(self.scope, self.run_id, "token_count_started", meta)
@@ -223,7 +226,8 @@ class AnthropicProvider:
                     "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate, "reserved_input_tokens": input_bound, "attempt": 2})
         blocks = [b.model_dump(exclude_none=True) for b in response.content]
         self.store.event(self.scope, self.run_id, "model_response", {**meta, "response_id": getattr(response, 'id', None),
-            "provider_request_id": getattr(response, '_request_id', None), "stop_reason": getattr(response, 'stop_reason', None), "blocks": blocks})
+            "provider_request_id": getattr(response, '_request_id', None), "stop_reason": getattr(response, 'stop_reason', None),
+            **({} if finder_judge else {"blocks": blocks})})
         usage = response.usage
         creation = getattr(usage, 'cache_creation_input_tokens', None)
         read = getattr(usage, 'cache_read_input_tokens', None)

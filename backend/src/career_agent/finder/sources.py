@@ -92,7 +92,10 @@ class BoardSource:
                         return
                     listed = employer_boards.posting_board(row.get('url'))
                     if not listed or listed.key != board.key:
-                        budget.event('filter_reject', url=row.get('url'), reason='feed posting identity mismatch')
+                        identity = {'company': row.get('company') or board.board,
+                                    'job_title': row.get('title') or 'Unknown title', 'url': row.get('url')}
+                        budget.event('found', **identity)
+                        budget.event('filter_reject', **identity, reason='feed posting identity mismatch')
                         continue
                     yield JobRecord(company=row['company'], title=row['title'], location=row['location'],
                                     url=row['url'], posted_at=row.get('source_posted_at'),
