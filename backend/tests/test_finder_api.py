@@ -199,10 +199,11 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     assert next(e['reason'] for e in decisions if e['kind'] == 'dedupe_skip') == 'company already in backlog'
     assert '8 years' in next(e['reason'] for e in decisions if e['kind'] == 'filter_reject')
     assert [(e['tier'], e['score']) for e in decisions if e['kind'] == 'judge'] == [('stretch', 68)] * 2
+    assert all((e['scanned'], e['title_matches']) == (3, 3) for e in events if e['kind'] == 'feed_fetch')
     saves = [e for e in decisions if e['kind'] == 'save']
     assert [e['position'] for e in saves] == [1, 2] and len({e['job_id'] for e in saves}) == 2
     counts = next(e['progress'] for e in events if e['kind'] == 'branch_stop')
-    assert [counts[k] for k in ('jobs_found', 'dedupe_skips', 'filter_rejects', 'judged', 'good_saved')] == [5, 1, 2, 2, 2]
+    assert [counts[k] for k in ('jobs_found', 'dedupe_skips', 'filter_rejects', 'judged', 'good_saved')] == [6, 1, 2, 2, 2]
     assert [e['kind'] for e in events[-3:]] == ['rank_started', 'rank', 'summary']
     assert events[-2]['ranked_count'] == 1
     cursor = saves[0]['id']
@@ -263,3 +264,83 @@ def test_older_finder_jobs_preserve_original_evidence(workspace, tmp_path):
             posting['url'], 'oldco', 'lever_site_search', json.dumps(posting), 'fit', 80, 'Original reason', '2026-01-01'))
     card, = TestClient(create_app(tmp_path)).get('/finder/backlog').json()
     assert card['summary'] == 'Original reason' and card['criteria_checks'] == [] and card['mismatch_flag'] is None
+
+
+def test_truncated_judgments_are_metered_and_explained_in_final_run(workspace, monkeypatch, offline_runner):
+    client, store = workspace
+    cfg = {**client.get('/finder/criteria').json(), 'seed_titles': ['Data Analyst'],
+           'enabled_routes': ['lever_site_search'], 'per_branch_search_budget': 1}
+    attempts = 0
+    def generate(self, messages, tools, system, *, stage, output_limit):
+        nonlocal attempts
+        if stage == 'finder_rewrite':
+            return ModelReply([{'type': 'text', 'text': '{}'}])
+        attempts += 1
+        if attempts <= 3:
+            return ModelReply([{'type': 'thinking'}, {'type': 'text', 'text': '{"tier":'}],
+                              cost=.01, stop_reason='max_tokens')
+        checks = json.loads(messages[0]['content'])['requested_checks']
+        verdict = {'tier': 'no', 'score': 20, 'reason': 'Weak fit.', 'summary': 'Reporting.',
+                   'criteria_checks': [dict(criterion=k, met=False, note='Weak fit.') for k in checks],
+                   'employment_type': None, 'salary': None}
+        return ModelReply([{'type': 'tool_use', 'name': tools[0]['name'], 'input': verdict}], stop_reason='tool_use')
+
+    monkeypatch.setattr(Demo, 'generate', generate)
+    rid = client.post('/finder/runs', json={'criteria': cfg}).json()['id']
+    assert tick(store) == (True, True)
+    batch = client.get(f'/finder/runs/{rid}/events').json()
+    assert batch['run']['status'] == 'partial'
+    assert batch['run']['message'] == 'The fit judge returned unreadable answers; nothing was saved.'
+    invalid = [e for e in batch['events'] if e['kind'] == 'judge_invalid']
+    assert len(invalid) == 3 and attempts == 5
+    assert all(e['stop_reason'] == 'max_tokens' and e['reason'] == 'Output limit reached' for e in invalid)
+    summary = batch['events'][-1]
+    for counts in (summary['overall'], summary['routes']['lever_site_search']):
+        assert (counts['judge_invalid'], counts['judged'], counts['good_saved']) == (3, 5, 0)
+        assert counts['llm_usd'] == pytest.approx(.03)
+
+
+def test_finished_search_explains_scans_rejections_and_failed_feeds(workspace, monkeypatch, offline_runner):
+    client, store = workspace
+    cfg = {**client.get('/finder/criteria').json(), 'enabled_routes': ['lever_site_search'],
+           'seed_titles': ['Analyst'], 'per_branch_search_budget': 1}
+    monkeypatch.setattr(Demo, 'generate', lambda *a, **kw: ModelReply([{'type': 'text', 'text': '{}'}]))
+    monkeypatch.setattr(Demo, 'search', lambda *a: (['https://jobs.lever.co/good', 'https://jobs.lever.co/gone',
+                                                     'https://jobs.lever.co/slow'], 0))
+    def feed(self, ats, board, *, title, eu=False):
+        if board == 'gone':
+            return [], [{'board': board, 'reason': 'HTTP 404'}]
+        if board == 'slow':
+            return [], [{'board': board, 'reason': 'Source unavailable', 'error_type': 'ReadTimeout'}]
+        return [dict(company=board, title=t, location='Berlin', description='SQL', url=f'https://jobs.lever.co/good/{i}')
+                for i, t in enumerate(['Sales', 'Design', 'Data Analyst'])], []
+    monkeypatch.setattr(Demo, 'feed', feed)
+    rid = client.post('/finder/runs', json={'criteria': cfg}).json()['id']
+    assert tick(store) == (True, True)
+    batch = client.get(f'/finder/runs/{rid}/events').json()
+    run = client.get('/finder/runs/latest').json()
+    assert batch['run'] == run
+    assert run['outcome'] == {'scanned': 3, 'judged': 0, 'saved': 0, 'cost_usd': 0,
+                              'feeds': 3, 'failed_feeds': 2, 'top_reasons': ['title', 'location']}
+    assert run['message'] == '2 of 3 employer feeds could not be read.'
+    failures = [e for e in batch['events'] if e['kind'] == 'feed_error']
+    assert [(e['route'], e['board_token'], e['http_status'], e['error_type']) for e in failures] == [
+        ('lever_site_search', 'gone', 404, None), ('lever_site_search', 'slow', None, 'ReadTimeout')]
+
+
+def test_historical_finished_summary_uses_scoped_trace_without_replaying_it_in_browser(workspace, configured):
+    client, store = workspace
+    rid = client.post('/finder/runs', json={}).json()['id']
+    for board, failed in [('first', True), ('first', False), ('second', True), ('second', True)]:
+        store.event(LOCAL_SCOPE, rid, 'finder_feed_fetch', {'board': board, 'route': 'lever_site_search',
+                    'errors': [{'reason': 'HTTP 404'}] if failed else []})
+    for reason in ['title outside configured roles and seed titles'] * 3 + ['location outside configured locations'] * 2:
+        store.event(LOCAL_SCOPE, rid, 'finder_filter_reject', {'reason': reason})
+    store.event('other', rid, 'finder_filter_reject', {'reason': 'missing required keyword: SQL'})
+    store.event(LOCAL_SCOPE, rid, 'finder_summary', {'overall': {
+        'jobs_found': 12941, 'judged': 63, 'good_saved': 0, 'cost_usd': .633}})
+    store.finish(LOCAL_SCOPE, rid, 'partial', {'summary': 'Some employer feeds could not be read. Available matches were kept.'})
+    run = client.get('/finder/runs/latest').json()
+    assert run['message'] == '1 of 2 employer feeds could not be read.'
+    assert run['outcome'] == {'scanned': 12941, 'judged': 63, 'saved': 0, 'cost_usd': .633,
+                              'top_reasons': ['title', 'location'], 'feeds': 2, 'failed_feeds': 1}

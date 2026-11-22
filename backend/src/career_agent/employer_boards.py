@@ -110,7 +110,8 @@ def parse_board(ats, board, body, *, eu=False):
             locations = category.get('allLocations') or [category.get('location') or 'Unknown']
             details = [row.get('descriptionPlain') or sources.plain(row.get('description') or '')]
             details.extend(f"{item['text']}\n{sources.plain(item['content'])}" for item in row.get('lists', []))
-            remote = row.get('workplaceType')
+            if country := row.get('country'):
+                locations = [*locations, country]
             employment = category.get('commitment')
             pay = row.get('salaryRange') or {}
             salary = None
@@ -126,7 +127,6 @@ def parse_board(ats, board, body, *, eu=False):
             if country:
                 locations[0] += ', ' + country
             details = [row.get('descriptionPlain') or sources.plain(row.get('descriptionHtml') or '')]
-            remote = row.get('workplaceType') or ('remote' if row.get('isRemote') else 'unknown')
             employment = row.get('employmentType')
             salary = (row.get('compensation') or {}).get('compensationTierSummary')
         posting = parse_posting(url)
@@ -134,7 +134,7 @@ def parse_board(ats, board, body, *, eu=False):
                 or ('.eu.' in posting.host) != eu):
             continue
         jobs.append(dict(id=canonical_posting(url), title=title, company=board, url=url,
-                         location='; '.join(locations), remote_status=(remote or 'unknown').lower(),
+                         location='; '.join(locations), remote_status=sources.workplace_type(row),
                          description='\n'.join(details)[:40_000], source=ats,
                          source_posted_at=row.get('publishedAt'), employment_type=employment, salary=salary, last_checked_at=now()))
     return jobs
@@ -166,8 +166,9 @@ def read_board(ats, board, *, eu=False):
         return parse_board(ats, board, sources.public_feed(endpoint, max_bytes=40_000_000), eu=eu), []
     except httpx.HTTPStatusError as exc:
         reason = f'HTTP {exc.response.status_code}'
-    except (httpx.HTTPError, KeyError, ValueError, AttributeError, TypeError):
-        reason = 'Source unavailable or returned unsupported data'
+    except (httpx.HTTPError, KeyError, ValueError, AttributeError, TypeError) as exc:
+        return [], [{'board': board, 'reason': 'Source unavailable or returned unsupported data',
+                     'error_type': type(exc).__name__}]
     return [], [{'board': board, 'reason': reason}]
 
 

@@ -9,6 +9,7 @@ from pydantic import Field
 from ..models import StrictModel
 from .backlog import Backlog
 from .criteria import Criteria
+from .outcome import feed_warning, finished_outcome
 from .queue import enqueue, saved_criteria
 from .runtime import live_status
 from .sources import DOMAINS, MyGreenhouse
@@ -23,10 +24,26 @@ class Label(StrictModel):
     note: str | None = Field(default=None, max_length=2000)
 
 
-def run_view(row):
+def run_view(store, scope, row):
     message = {'interrupted': 'The worker stopped before the run finished', 'running': 'Searching'}.get(
         row['status'], row['summary'])
-    return {'id': row['id'], 'status': row['status'], 'message': message,
+    outcome = None
+    if row['status'] not in ('queued', 'running'):
+        with store.db() as db:
+            event = db.execute('''SELECT payload FROM events WHERE scope=? AND run_id=?
+                AND kind='finder_summary' ORDER BY id DESC LIMIT 1''', (scope, row['id'])).fetchone()
+            if event:
+                summary = json.loads(event['payload'])
+                outcome = summary.get('outcome')
+                if outcome is None and summary.get('overall'):
+                    outcome = finished_outcome(db, scope, row['id'], summary['overall'])
+                    # Replace the old worker's generic feed warning on already-finished runs.
+                    message = message.replace('Some employer feeds could not be read. Available matches were kept.', '').strip()
+                    if not outcome['saved']:
+                        message = message.replace(' Available matches were kept.', '')
+        if outcome and (notice := feed_warning(outcome)) and notice not in message:
+            message = notice if row['status'] == 'completed' else ' '.join(filter(None, (message, notice)))
+    return {'id': row['id'], 'status': row['status'], 'message': message, 'outcome': outcome,
             'target_count': row['criteria']['target_count'], 'target_roles': row['criteria']['target_roles'],
             'routes': row['criteria']['enabled_routes']}
 
@@ -77,7 +94,7 @@ def finder_router(store, scope):
             run_id = enqueue(store, scope, body.criteria)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        return run_view(run_row(run_id))
+        return run_view(store, scope, run_row(run_id))
 
     @router.get('/runs/latest')
     def latest():
@@ -85,11 +102,11 @@ def finder_router(store, scope):
             row = db.execute("""SELECT id FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='finder'
                 AND coalesce(json_extract(payload,'$.dry_run'),0)=0 ORDER BY created_at DESC, id DESC LIMIT 1""",
                              (scope,)).fetchone()
-        return run_view(run_row(row['id'])) if row else None
+        return run_view(store, scope, run_row(row['id'])) if row else None
 
     @router.get('/runs/{run_id}')
     def status(run_id: str):
-        return run_view(run_row(run_id))
+        return run_view(store, scope, run_row(run_id))
 
     @router.get('/runs/{run_id}/events')
     def events(run_id: str, after: int = Query(default=0, ge=0)):
@@ -104,7 +121,7 @@ def finder_router(store, scope):
             data = json.loads(event['payload'])
             keys = ('route', 'title_variant', 'progress', 'reason', 'error_type', 'titles', 'fallback',
                     'cost_usd', 'routes', 'overall', 'disabled_routes', 'stop_reason', 'company',
-                    'job_title', 'job_id', 'position')
+                    'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status')
             item = {'id': event['id'], 'kind': event['kind'].removeprefix('finder_'),
                     **{k: data[k] for k in keys if k in data}}
             if item['kind'] == 'judge' and data.get('judgment'):
@@ -112,7 +129,7 @@ def finder_router(store, scope):
             if item['kind'] == 'rank':
                 item['ranked_count'] = len(data['ranked'])
             items.append(item)
-        return {'run': run_view(row), 'events': items, 'has_more': len(batch) > 200}
+        return {'run': run_view(store, scope, row), 'events': items, 'has_more': len(batch) > 200}
 
     @router.get('/backlog')
     def jobs():

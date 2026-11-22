@@ -22,6 +22,8 @@ def table(headers, rows):
 def report(ranked, summary):
     print(f"Run {summary['run_id']}  {summary['stop_reason']}  "
           f"{summary['overall']['good_saved']}/{summary['target_count']} new good jobs")
+    if summary.get('warning'):
+        print(summary['warning'])
     for route, reason in summary['disabled_routes'].items():
         print(f'{route}: {reason}')
     print('\nRanked backlog')
@@ -29,7 +31,7 @@ def report(ranked, summary):
                'status', 'feedback', 'note', 'url')
     table(columns, [[row[key] for key in columns] for row in ranked])
     print('\nRoute comparison (USD; overall includes the shared title rewrite)')
-    columns = ('jobs_found', 'unique', 'passed_filter', 'judged_fit', 'judged_stretch', 'good_saved',
+    columns = ('scanned', 'jobs_found', 'unique', 'passed_filter', 'judged_fit', 'judged_stretch', 'judge_invalid', 'good_saved',
                'llm_usd', 'search_usd', 'held_usd', 'cost_per_good_job')
     rows = []
     for route, stats in [*summary['routes'].items(), ('overall', summary['overall'])]:

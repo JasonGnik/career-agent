@@ -1,7 +1,7 @@
 import type { FinderCriteria, FinderJob } from '../../app/types';
 
 export const criteria: FinderCriteria = { target_roles: ['Engineer'], seed_titles: ['Forward Deployed Engineer'],
-  locations: ['Chicago'], remote_ok: true, max_years_required: 4, posted_within_days: 30, target_count: 5,
+  locations: ['Chicago'], remote_ok: true, remote_regions: ['US'], max_years_required: 4, posted_within_days: 30, target_count: 5,
   per_branch_search_budget: 1, must_have_keywords: ['SQL'], dealbreakers: [], backlog_cap: 40,
   recency_bonus: 5, tavily_credit_usd: .008, enabled_routes: ['greenhouse_site_search','ashby_site_search','lever_site_search'] };
 export const opening: FinderJob = { id: 1, company: 'Sample Co', title: 'Forward Deployed Engineer', location: 'Chicago',

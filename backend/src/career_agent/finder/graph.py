@@ -11,17 +11,20 @@ from ..profile_facts import profile_facts
 from ..providers import BudgetStop
 from ..relevance import QUEUE_TIERS, qualifications
 from .backlog import Backlog, company_key
-from .criteria import rejection, rule_checks
+from .criteria import matches_title, rejection, rule_checks, title_patterns
 from .model import judge, rewrite
+from .outcome import feed_warning, finished_outcome
 from .sources import BranchBudget
 
 
 @dataclass
 class Stats:
+    scanned: int = 0
     jobs_found: int = 0
     dedupe_skips: int = 0
     filter_rejects: int = 0
     judged: int = 0
+    judge_invalid: int = 0
     unique: int = 0
     passed_filter: int = 0
     judged_fit: int = 0
@@ -89,14 +92,14 @@ class Branch:
         self.stats = Stats()
         self.rows = None
         self.stop_reason = None
-        self.feed_error = False
-        self.invalid_judgment = False
+        self.source_counts_feed = False
 
     def event(self, kind, **payload):
-        if kind == 'feed_fetch' and payload.get('errors'):
-            self.feed_error = True
-        if kind == 'found':
-            self.stats.jobs_found += 1
+        if kind == 'feed_fetch':
+            if 'scanned' in payload:
+                self.source_counts_feed = True
+                self.stats.scanned += payload['scanned']
+                self.stats.jobs_found += payload['title_matches']
         elif kind == 'search':
             self.stats.searches += 1
             self.stats.search_credits += payload['credits']
@@ -105,12 +108,20 @@ class Branch:
             self.stats.dedupe_skips += 1
         elif kind == 'filter_reject':
             self.stats.filter_rejects += 1
-        elif kind == 'judge':
+        elif kind in ('judge', 'judge_invalid'):
             self.stats.judged += 1
+            self.stats.judge_invalid += int(kind == 'judge_invalid')
         self.graph.event(kind, route=self.source.route, title_variant=self.title, progress=asdict(self.stats), **payload)
 
     def consider(self, job):
         g, stats = self.graph, self.stats
+        # Optional row-stream sources can omit feed totals. Apply the same admission rule here.
+        if not self.source_counts_feed:
+            stats.scanned += 1
+        if not matches_title(job.title, g.patterns):
+            return
+        if not self.source_counts_feed:
+            stats.jobs_found += 1
         identity = {'company': job.company, 'job_title': job.title, 'url': job.url}
         self.event('found', **identity)
         key, company = canonical_posting(job.url), company_key(job.company)
@@ -125,7 +136,7 @@ class Branch:
         saved = None
         try:
             stats.unique += 1
-            reason = rejection(job, g.criteria, g.today)
+            reason = rejection(job, g.criteria, g.today, patterns=g.patterns)
             if not reason and g.check_link and not g.check_link(job.url):
                 reason = 'posting link unavailable'
             if reason:
@@ -135,18 +146,19 @@ class Branch:
             if g.admissions.stop.is_set():
                 return
             self.event('judge_started', **identity)
-            verdict, cost = judge(g.provider, job, g.criteria, g.facts)
-            stats.llm_usd += cost
-            if verdict and verdict.tier == 'fit':
-                stats.judged_fit += 1
-            elif verdict and verdict.tier == 'stretch':
-                stats.judged_stretch += 1
-            self.event('judge', **identity, cost_usd=cost,
-                       judgment=verdict.model_dump() if verdict else None,
-                       valid=verdict is not None)
+            reply = judge(g.provider, job, g.criteria, g.facts)
+            stats.llm_usd += reply.cost
+            verdict = reply.value
             if verdict is None:
-                self.invalid_judgment = True
+                self.event('judge_invalid', **identity, cost_usd=reply.cost, call_id=reply.call_id,
+                           stop_reason=reply.stop_reason, reason=reply.error)
                 return
+            if verdict.tier == 'fit':
+                stats.judged_fit += 1
+            elif verdict.tier == 'stretch':
+                stats.judged_stretch += 1
+            self.event('judge', **identity, cost_usd=reply.cost, call_id=reply.call_id,
+                       judgment=verdict.model_dump(), valid=True)
             if verdict.tier not in QUEUE_TIERS:
                 return
             saved = g.backlog.save(g.run_id, job, verdict, key, company, rule_checks(job, g.criteria, g.today))
@@ -169,7 +181,7 @@ class Branch:
                 return
             if self.rows is None:
                 self.event('branch_start', share=share, search_budget=limit)
-                budget = BranchBudget(limit, g.admissions.stop.is_set, self.event)
+                budget = BranchBudget(limit, g.admissions.stop.is_set, self.event, g.patterns)
                 self.rows = iter(self.source.search(self.title, g.criteria, budget)) if limit and not g.admissions.stop.is_set() else iter(())
             else:
                 self.event('branch_resume')
@@ -226,9 +238,12 @@ class Finder:
         if active:
             try:
                 self.event('rewrite_started')
-                rewritten, rewrite_cost = rewrite(self.provider, c)
-                titles = rewritten.titles if rewritten else c.seed_titles
-                self.event('rewrite', titles=titles, fallback=rewritten is None, cost_usd=rewrite_cost)
+                reply = rewrite(self.provider, c)
+                rewrite_cost = reply.cost
+                titles = reply.value.titles if reply.value else c.seed_titles
+                self.patterns = title_patterns(c, titles)
+                self.event('rewrite', titles=titles, fallback=reply.value is None, reason=reply.error,
+                           stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
                 branches = [Branch(self, title, source) for title, source in product(titles, active)]
                 self.fan_out(branches)
             except BudgetStop as exc:
@@ -260,13 +275,17 @@ class Finder:
         summary = {'run_id': self.run_id, 'stop_reason': stopped, 'target_count': c.target_count,
                    'rewrite_usd': rewrite_cost, 'routes': {r: s.report() for r, s in routes.items()},
                    'overall': overall.report(), 'disabled_routes': disabled}
-        if stopped in ('search_budget', 'supply_exhausted'):
-            if any(b.feed_error for b in branches):
-                summary['warning'] = 'Some employer feeds could not be read. Available matches were kept.'
-            elif any(b.invalid_judgment for b in branches):
-                summary['warning'] = 'Some model judgments were incomplete. Available matches were kept.'
+        if overall.judge_invalid * 2 > overall.judged:
+            summary['warning'] = ('The fit judge returned unreadable answers; nothing was saved.' if not overall.good_saved
+                                  else 'Most fit judgments were unreadable. Available matches were kept.')
+        elif stopped in ('search_budget', 'supply_exhausted') and overall.judge_invalid:
+            summary['warning'] = 'Some fit judgments were unreadable.'
         if stopped == 'sources_disabled':
             summary['warning'] = 'Search stopped because all selected sources are disabled.'
+        with self.store.db() as db:
+            summary['outcome'] = finished_outcome(db, self.scope, self.run_id, summary['overall'])
+        if stopped != 'target_reached' and (notice := feed_warning(summary['outcome'])):
+            summary['warning'] = ' '.join(filter(None, (summary.get('warning'), notice)))
         self.event('summary', **{k: v for k, v in summary.items() if k != 'run_id'})
         return ranked, summary
 

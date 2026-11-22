@@ -6,6 +6,7 @@ seed_titles:
   - Analytics Specialist
 locations: [Chicago]
 remote_ok: true
+remote_regions: [US]
 max_years_required: 4
 must_have_keywords: [SQL]
 dealbreakers: [overnight shift]

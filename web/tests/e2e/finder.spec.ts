@@ -27,7 +27,10 @@ async function mockFinder(page: Page, live: boolean) {
       return route.fulfill({ status: 202, json: { ...run, status: 'queued' } });
     }
     if (pathname.endsWith('/events')) {
-      if (state.finish) run.status = 'completed';
+      if (state.finish) {
+        run.status = 'completed';
+        run.outcome = { scanned: 5, judged: 2, saved: 2, cost_usd: .03, feeds: 3, failed_feeds: 0, top_reasons: [] };
+      }
       return route.fulfill({ json: { run, events: events.filter(e => e.id > Number(searchParams.get('after'))
         && (state.finish || e.id <= 2)), has_more: false } });
     }
@@ -60,6 +63,7 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   state.finish = true;
   const card = page.getByRole('article');
   await expect(card.getByRole('heading',{name:opening.title})).toBeVisible();
+  await expect(card).toContainText('Scanned 5 jobs · 2 judged · 2 saved · $0.03');
   await expect(card).toContainText('1 of 3');
   await expect(card).toContainText('1 of 2');
   await expect(card.getByRole('link',{name:'Open the posting'})).toHaveAttribute('href',opening.url);
@@ -71,6 +75,7 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   expect(state.labels).toEqual(['1:yes','2:no']);
   await page.reload();
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
+  await expect(card).toContainText('Scanned 5 jobs · 2 judged · 2 saved · $0.03');
   await page.getByRole('button',{name:'New search'}).click();
   await expect(page.getByRole('button',{name:'Find jobs'})).toBeVisible();
 });
@@ -81,4 +86,22 @@ test('live-off state explains how to enable the disabled search', async ({page})
   await expect(page.getByRole('alert')).toHaveText('Live runs are off. Set CAREER_ALLOW_LIVE=1 in backend/.env and restart.');
   await expect(page.getByRole('button',{name:'Find jobs'})).toBeDisabled();
   expect(state.started).toBe(false);
+});
+
+test('criteria textareas expand while editing and scroll only above six lines', async ({page}) => {
+  await mockFinder(page, true);
+  await page.goto('/finder');
+  const field = page.getByLabel('Target roles');
+  const height = () => field.evaluate(el => el.getBoundingClientRect().height);
+  const minHeight = await height();
+  await field.fill('Engineer\nAnalyst\nDesigner\nManager');
+  expect(await height()).toBeGreaterThan(minHeight);
+  expect(await field.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await field.fill(Array(6).fill('Engineer').join('\n'));
+  const maxHeight = await height();
+  await field.fill(Array(9).fill('Engineer').join('\n'));
+  expect(await height()).toEqual(maxHeight);
+  expect(await field.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await field.fill('Analyst');
+  expect(await height()).toEqual(minHeight);
 });

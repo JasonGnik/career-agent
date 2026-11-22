@@ -44,14 +44,14 @@ python3 scripts/dev.py
 
 Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:8000/docs) include `GET /finder/status`, which reports readiness and the configured per-run cap. Finder defaults to $1 per run when the setting is blank. Process environment values take precedence over `backend/.env`, then the root `.env`, then local provider settings. Ctrl-C stops the stack.
 
-1. **Search criteria.** Enter one role, seed title, location or keyword per line. Set the required experience limit, age of postings and number of jobs. **Find jobs** saves your local criteria and queues a live search. The worker reads official feeds discovered through Tavily and sends surviving postings to the Anthropic judge through the shared budget ledger.
-2. **Finding jobs.** The step row follows title rewriting, search, ranking and completion. Each source chip counts jobs saved. The line below shows the latest activity. Open **Details** for per-route yield, spend and cost per saved job. Refreshing resumes the active run from its SQLite events.
-3. **Review.** Each card shows one opening. The fit score and one-line summary come from the model. Job details come from the posting. The checklist compares your frozen criteria with the evidence. A check indicates a match, an exclamation indicates a mismatch, and a question mark indicates missing evidence. Previously stored jobs without a checklist retain their original judgment.
+1. **Search criteria.** Enter one role, seed title, location or keyword per line. Each list grows to six visible lines and scrolls for longer lists. Set the required experience limit, age of postings and number of jobs. **Find jobs** saves your local criteria and queues a live search. The worker reads official feeds discovered through Tavily and sends surviving postings to the Anthropic judge through the shared budget ledger.
+2. **Finding jobs.** The step row follows title rewriting, search, ranking and completion. Each source chip counts jobs saved. The line below shows the latest activity. Open **Details** for total listings scanned, matching titles found, unreadable fit judgments, spend and cost per saved job. Refreshing resumes the active run from its SQLite events.
+3. **Review.** The finished card shows listings scanned, judgments, new saves and estimated spend. With zero saves it shows the leading reasons. A feed warning counts distinct employer boards that never returned a successful read in this run. Each failed attempt records its route, board token and HTTP status or error in a `finder_feed_error` event. Each job card shows one opening. The fit score and one-line summary come from the model. Job details come from the posting. The checklist compares your frozen criteria with the evidence. A check indicates a match, an exclamation indicates a mismatch, and a question mark indicates missing evidence. Previously stored jobs without a checklist retain their original judgment.
 4. **Yes** (Y) saves the opening for later. **Skip** (S) marks it skipped. Each choice records your label and advances to the next job. **New search** returns to the criteria card. A failed or budget-limited run reports the problem and keeps any openings already saved.
 
 ## Follow one job through the graph
 
-Blue boxes run ordinary Python, purple boxes call the model, and green boxes hold source data or local records. A decision that ends a job's path leaves a reason in the local trace.
+Blue boxes run ordinary Python, purple boxes call the model, and green boxes hold source data or local records. Each feed records how many listings were scanned and how many titles matched. Decisions on matching jobs leave individual traces.
 
 ```mermaid
 flowchart TD
@@ -61,7 +61,8 @@ flowchart TD
     F --> S["Search the route's ATS domains"]
     S --> B["Observed posting URL or board home"]
     B --> E["Read official employer feed"]
-    E --> J["Normalize one JobRecord"]
+    E --> M["Match role, seed or rewritten title"]
+    M -->|match| J["Normalize one JobRecord"]
     J --> D["Check identity and reserve a target slot"]
     D --> R["Check criteria and optional link"]
     R --> L["Judge fit, stretch or no"]
@@ -76,7 +77,7 @@ flowchart TD
     classDef code fill:#deedff,stroke:#24598f,color:#10283f
     classDef model fill:#f2e2ff,stroke:#74428a,color:#391649
     classDef data fill:#dcf4e6,stroke:#387250,color:#183d28
-    class V,F,S,E,J,D,R,A,K,T,G code
+    class V,F,S,E,M,J,D,R,A,K,T,G code
     class W,L model
     class C,B,P,Q,H,U data
 ```
@@ -93,17 +94,17 @@ flowchart TD
 
 ### The exact fan-out lines
 
-In `backend/src/career_agent/finder/graph.py:232` the branch list is built as follows.
+In `backend/src/career_agent/finder/graph.py:247` the branch list is built as follows.
 
 ```python
                 branches = [Branch(self, title, source) for title, source in product(titles, active)]
                 self.fan_out(branches)
 ```
 
-- **232** pairs each title with each enabled, implemented source. Eight titles and three sources make 24 branches. Each branch keeps its own search iterator and counters.
-- **233** passes that list to the dispatcher.
+- **247** pairs each title with each enabled, implemented source. Eight titles and three sources make 24 branches. Each branch keeps its own search iterator and counters.
+- **248** passes that list to the dispatcher.
 
-The dispatcher starts at `backend/src/career_agent/finder/graph.py:273`.
+The dispatcher starts at `backend/src/career_agent/finder/graph.py:292`.
 
 ```python
     def fan_out(self, branches):
@@ -119,15 +120,15 @@ The dispatcher starts at `backend/src/career_agent/finder/graph.py:273`.
 
 | Line | What it does |
 | --- | --- |
-| 273 | Defines the function that schedules branch work. |
-| 274 | Starts with every branch eligible to search. |
-| 275 | Opens a pool of up to 12 worker threads. While one waits for a feed, others can work. |
-| 276 | Starts a round if any branches remain and the run can continue. |
-| 277 | Divides the unfilled places among those branches and rounds up. |
-| 278 | Gives each branch to a worker with its share. A future is a handle for that piece of work. |
-| 279 | Visits each handle after all the work for this round has been submitted. |
-| 280 | Waits for completion and surfaces unexpected errors. |
-| 281 | Keeps branches that reached their share and can resume their iterator. If other routes run dry, the remaining branches get the unfilled places. |
+| 292 | Defines the function that schedules branch work. |
+| 293 | Starts with every branch eligible to search. |
+| 294 | Opens a pool of up to 12 worker threads. While one waits for a feed, others can work. |
+| 295 | Starts a round if any branches remain and the run can continue. |
+| 296 | Divides the unfilled places among those branches and rounds up. |
+| 297 | Gives each branch to a worker with its share. A future is a handle for that piece of work. |
+| 298 | Visits each handle after all the work for this round has been submitted. |
+| 299 | Waits for completion and surfaces unexpected errors. |
+| 300 | Keeps branches that reached their share and can resume their iterator. If other routes run dry, the remaining branches get the unfilled places. |
 
 A worker checks both the canonical posting URL and the normalized company. A Greenhouse tracking link and its hosted URL can identify the same opening. Company normalization folds case, punctuation, spaces and common legal suffixes. The public feeds often identify the employer by its board token. Unrelated board names for one corporate parent can still look like different employers.
 
@@ -141,8 +142,8 @@ SQLite performs a second check in a write transaction. A unique posting key and 
 
 | Field | Effect |
 | --- | --- |
-| `target_roles`, `seed_titles` | Supply the roles and starting titles for one rewrite call. The model must return 8–10 distinct titles in strict JSON. An invalid or truncated reply falls back to the seeds. For a posting to pass the title rule it must contain the words of a configured role or seed title. Add synonyms here when they should also pass that rule. |
-| `locations`, `remote_ok` | On-site and hybrid openings must match a configured location when the list is populated. Setting `remote_ok: true` also accepts openings advertised as remote, across locations. A location such as “Remote, Canada” passes the remote rule even when Chicago is the only listed city. |
+| `target_roles`, `seed_titles` | Supply the roles and starting titles for one rewrite call. The reply must contain 8–10 distinct titles. An invalid or truncated reply falls back to the seeds. Every branch checks titles against the combined roles, seeds and generated variants. Matching uses whole words, folds punctuation and ignores seniority qualifiers such as “Sr.” |
+| `locations`, `remote_ok`, `remote_regions` | On-site and hybrid jobs must match a listed location when one is configured. With remote enabled, `remote_regions` defaults to `[US]`. A posting labeled “Anywhere in the US” qualifies even if Chicago is the only city. “Remote - Brazil” requires an eligible region such as `Brazil`. An employer’s remote flag with no hiring geography can proceed, with the checklist marking eligibility unknown. Use `[]` to accept every remote region. |
 | `max_years_required` | Rejects an observed mandatory minimum above this number. Preferred experience and uncertain alternative pathways go to the judge. Use `null` to disable the numeric screen. |
 | `must_have_keywords`, `dealbreakers` | Every must-have phrase must appear in the title or description. A dealbreaker anywhere in the title, description, company or location rejects the job. Matching is case-insensitive and respects word boundaries. |
 | `posted_within_days` | Maximum age in UTC calendar days, inclusive. A number rejects missing, invalid and future posting dates. `null` accepts an unknown date. Finder uses publishing evidence such as Greenhouse `first_published` and Ashby `publishedAt`. Some feeds, including Lever feeds, omit publication dates. Update and index dates cannot establish recency. |
@@ -152,7 +153,7 @@ SQLite performs a second check in a write transaction. A unique posting key and 
 | `tavily_credit_usd` | USD estimate per basic-search credit. The same configured rate funds the reservation and values reported usage. The example uses the repository's estimate of $0.008. |
 | `enabled_routes` | Selects `greenhouse_site_search`, `ashby_site_search` and/or `lever_site_search`. An unknown route name fails validation before model calls. `mygreenhouse` reports its disabled status. |
 
-The live feeds are the Greenhouse Job Board API at `boards-api.greenhouse.io`, Ashby's posting API at `api.ashbyhq.com`, and Lever's v0 postings API at `api.lever.co`. Search sees a title, public criteria refinements and the route's allowed domains. Only the judge receives candidate qualification facts, identified by their local fact IDs. Its tier, score and reason are stored separately from the employer's posting, discovery URL and board.
+The live feeds are the Greenhouse Job Board API at `boards-api.greenhouse.io`, Ashby's posting API at `api.ashbyhq.com`, and Lever's v0 postings API at `api.lever.co`. Search sees a title, public criteria refinements and the route's allowed domains. Each model call requests one named tool with a validated schema. Finder disables Haiku 5.5 thinking for these calls. Only the judge receives candidate qualification facts, identified by their local fact IDs. Its tier, score and reason are stored separately from the employer's posting, discovery URL and board.
 
 Ranking uses the whole active backlog, so it can include jobs saved by previous criteria. New discovery uses the current file. When the cap is exceeded the lowest-ranked records become `skipped` and keep their judgments and feedback for evaluation. `new` and `saved` appear in the ranked table. A locally marked `applied` job continues to block new openings at its company.
 
@@ -160,18 +161,18 @@ Ranking uses the whole active backlog, so it can include jobs saved by previous 
 
 This was one offline run of the example. Scheduling can change which route claims a job first.
 
-| Route | Found | Unique | Passed filter | Fit | Stretch | Good saved | LLM USD | Search USD | Held USD | USD/good |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| greenhouse_site_search | 34 | 17 | 8 | 4 | 4 | 8 | 0 | 0 | 0 | 0 |
-| ashby_site_search | 28 | 12 | 6 | 2 | 4 | 6 | 0 | 0 | 0 | 0 |
-| lever_site_search | 31 | 14 | 6 | 2 | 4 | 6 | 0 | 0 | 0 | 0 |
-| Overall | 93 | 43 | 20 | 8 | 12 | 20 | 0 | 0 | 0 | 0 |
+| Route | Scanned | Found | Unique | Passed filter | Fit | Stretch | Invalid | Good saved | LLM USD | Search USD | Held USD | USD/good |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| greenhouse_site_search | 36 | 36 | 17 | 8 | 5 | 3 | 0 | 8 | 0 | 0 | 0 | 0 |
+| ashby_site_search | 34 | 34 | 9 | 4 | 1 | 3 | 0 | 4 | 0 | 0 | 0 | 0 |
+| lever_site_search | 38 | 38 | 18 | 8 | 5 | 3 | 0 | 8 | 0 | 0 | 0 | 0 |
+| Overall | 108 | 108 | 44 | 20 | 11 | 9 | 0 | 20 | 0 | 0 | 0 | 0 |
 
-**Found** counts feed rows encountered before a branch stops. **Unique** counts rows admitted after identity and company checks. **Passed filter** counts the survivors of the deterministic rules and any requested link check. **Fit** and **stretch** count valid judgments. **Good saved** counts successful inserts. These are counts for this run. The ranked backlog can have a different size.
+**Scanned** counts all rows in each feed read. **Found** counts rows with matching titles, including matches left unprocessed when another branch fills the target. The same board can appear in more than one branch. **Unique** counts rows admitted after identity and company checks. **Passed filter** counts the survivors of the deterministic rules and any requested link check. **Fit** and **stretch** count valid judgments. **Invalid** counts unparseable, truncated or incomplete judgments. The cost of each reply still counts toward spend. **Good saved** counts successful inserts. These are counts for this run. The ranked backlog can have a different size.
 
 Cost per good job divides settled LLM and estimated search costs by new good jobs saved. For example, $0.02 of judging and one $0.008 credit for one save gives $0.028 per good job. A route with zero saves displays a dash. The overall row includes the shared rewrite once. A held reservation indicates uncertain billing and is shown separately. The paid provider's usage trace is the place to inspect an interrupted request.
 
-The CLI prints the run ID. In `.data/application.db` (or the demo database), `finder_jobs` contains source observations, verdicts, statuses, feedback and notes. The `events` table contains `finder_rewrite`, branch start/stop, search, feed fetch, dedupe skips, filter rejects, judgments, saves, rank and the final `finder_summary`. Use this query in a SQLite viewer with the printed ID.
+The CLI prints the run ID. In `.data/application.db` (or the demo database), `finder_jobs` contains source observations, verdicts, statuses, feedback and notes. The `events` table contains `finder_rewrite`, branch start/stop, search, feed fetch, dedupe skips, filter rejects, judgments, saves, rank and the final `finder_summary`. A `finder_judge_invalid` event records the stop reason, validation problem and model call ID. The corresponding `model_response` preserves the structured verdict or available tier and score. Posting descriptions stay in job records. Use this query in a SQLite viewer with the printed ID.
 
 ```sql
 SELECT kind, payload FROM events

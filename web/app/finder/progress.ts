@@ -11,7 +11,7 @@ export const lines = (value: FormDataEntryValue | null) =>
   String(value ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 
 export function zero(): FinderCounts {
-  return { jobs_found: 0, dedupe_skips: 0, filter_rejects: 0, judged: 0, unique: 0, passed_filter: 0,
+  return { scanned: 0, judge_invalid: 0, jobs_found: 0, dedupe_skips: 0, filter_rejects: 0, judged: 0, unique: 0, passed_filter: 0,
     judged_fit: 0, judged_stretch: 0, good_saved: 0, llm_usd: 0, search_usd: 0, held_usd: 0 };
 }
 type Snapshot = { route: string; counts: FinderCounts };
@@ -27,7 +27,8 @@ function activity(e: FinderEvent) {
   const branch = [routes[e.route || ''] || e.route, e.title_variant].filter(Boolean).join(' · ');
   const job = [e.company, e.job_title].filter(Boolean).join(', ');
   const action: Record<string, string> = { found: 'found', save: 'saved', dedupe_skip: 'duplicate',
-    filter_reject: 'filtered', judge: e.tier ? 'judged ' + e.tier : 'unscored', judge_started: 'checking' };
+    filter_reject: 'filtered', judge: e.tier ? 'judged ' + e.tier : 'unscored', judge_started: 'checking',
+    judge_invalid: 'unreadable fit judgment for' };
   if (action[e.kind] && job) return branch + ' — ' + action[e.kind] + ' ' + job;
   if (e.kind === 'search' || e.kind === 'branch_start') return branch + ' — searching';
   if (e.kind === 'feed_fetch') return branch + ' — reading employer listings';
@@ -63,7 +64,7 @@ export function routeTotals(view: Progress, enabled: string[]): Totals {
   overall.llm_usd = view.rewriteCost;
   for (const { route, counts } of Object.values(view.branches)) {
     for (const key of Object.keys(overall) as (keyof FinderCounts)[]) {
-      sums[route][key] += counts[key]; overall[key] += counts[key];
+      sums[route][key] += counts[key] ?? 0; overall[key] += counts[key] ?? 0;
     }
   }
   return { routes: sums, overall };

@@ -3,8 +3,11 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { applyEvents, emptyProgress, lines, routeTotals, zero } from '../../app/finder/progress';
+import { RunProgress } from '../../app/finder/run-progress';
 import { JobCard } from '../../app/finder/job-card';
-import { opening } from '../fixtures/finder';
+import { criteria, opening } from '../fixtures/finder';
+import { CriteriaForm } from '../../app/finder/criteria-form';
+import { RunOutcome } from '../../app/finder/run-outcome';
 
 test('criteria keep commas in titles and location names', () => {
   assert.deepEqual(lines('Chicago, IL\r\n\n Denver '), ['Chicago, IL','Denver']);
@@ -40,4 +43,40 @@ test('Paper result card counts only supported criteria and distinguishes unknown
   const old = render({ ...opening, criteria_checks: [], mismatch_flag: null, salary: null });
   assert.ok(old.includes('no recorded checklist'));
   assert.ok(!old.includes('rv-flag') && !old.includes('$165'));
+});
+
+test('route details distinguish feed scans, title matches and unreadable judgments', () => {
+  const route = 'lever_site_search';
+  const run = { id: 'r', status: 'running' as const, message: '', target_count: 2, routes: [route] };
+  const view = applyEvents(emptyProgress(), [{ id: 1, kind: 'judge_invalid', stop_reason: 'max_tokens',
+    reason: 'Output limit reached', route, title_variant: 'Engineer', job_title: 'Solutions Engineer', company: 'Acme',
+    progress: { ...zero(), scanned: 340, jobs_found: 6, judge_invalid: 1, judged: 1 } }]);
+  const totals = routeTotals(view, [route]);
+  assert.equal(totals.overall.scanned, 340);
+  assert.equal(totals.routes[route].judge_invalid, 1);
+  const html = renderToStaticMarkup(createElement(RunProgress, { run, view, error: '' }));
+  for (const text of ['Scanned', 'Found', 'Invalid', '<td>340</td><td>6</td>', 'unreadable fit judgment for Acme'])
+    assert.ok(html.includes(text), text);
+});
+
+test('criteria lists start at their content height with two- and six-row limits', () => {
+  const html = renderToStaticMarkup(createElement(CriteriaForm, {
+    criteria: { ...criteria, target_roles: ['a','b','c','d'], seed_titles: Array(9).fill('title') },
+    status: { live_enabled: true, ready: true, message: '', run_cap_usd: 1 }, busy: false, error: '', onFind() {},
+  }));
+  for (const [name, rows] of [['target_roles',4], ['seed_titles',6], ['locations',2]]) {
+    assert.ok(html.includes('name="' + name + '" rows="' + rows + '"'));
+  }
+});
+
+test('finished card shows settled totals and the two leading reasons for zero saves', () => {
+  const run = { id: 'r', status: 'partial' as const, target_count: 5, routes: [],
+    message: '2 of 182 employer feeds could not be read.',
+    outcome: { scanned: 12941, judged: 63, saved: 0, cost_usd: .633, feeds: 182, failed_feeds: 2,
+      top_reasons: ['title', 'location'] } };
+  const text = renderToStaticMarkup(createElement(RunOutcome, { run })).replace(/<[^>]+>/g, '');
+  assert.ok(text.includes('Scanned 12,941 jobs · 63 judged · 0 saved · $0.63'));
+  assert.ok(text.includes(run.message) && text.includes('title, location'));
+  const saved = renderToStaticMarkup(createElement(RunOutcome, { run: { ...run, outcome: { ...run.outcome, saved: 1 } } }));
+  assert.ok(!saved.includes('passed over'));
 });

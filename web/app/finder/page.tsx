@@ -5,6 +5,7 @@ import { api } from '../api';
 import { TopBar } from '../shell';
 import type { FinderCriteria, FinderEvents, FinderJob, FinderRun, FinderStatus } from '../types';
 import { CriteriaForm } from './criteria-form';
+import { RunOutcome } from './run-outcome';
 import { JobCard, type Decision } from './job-card';
 import { active, applyEvents, emptyProgress } from './progress';
 import { RunProgress } from './run-progress';
@@ -13,7 +14,6 @@ import './finder.css';
 
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'Could not reach Finder.';
 const unread = (jobs: FinderJob[]) => jobs.filter(j => j.status === 'new' && !j.feedback);
-const failure = (run: FinderRun | null) => run && ['failed','partial','interrupted'].includes(run.status) ? run.message : '';
 
 export default function FinderPage() {
   const [screen, setScreen] = useState<'loading' | 'criteria' | 'running' | 'results'>('loading');
@@ -105,8 +105,8 @@ export default function FinderPage() {
         <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}
       {screen === 'criteria' && criteria && status && <CriteriaForm criteria={criteria} status={status} busy={busy} onFind={find} error={error} />}
       {screen === 'running' && run && <RunProgress run={run} view={view} error={error} />}
-      {screen === 'results' && (job ? <JobCard job={job} counter={counter} busy={busy} error={error || failure(run)} onDecide={decide} /> :
+      {screen === 'results' && (job ? <JobCard job={job} counter={counter} busy={busy} error={error} onDecide={decide}><RunOutcome run={run} /></JobCard> :
         <article className="rv-card"><p className="rv-kicker">Finder</p><h1>{jobs.length ? 'All caught up.' : 'No jobs to review.'}</h1>
-          {failure(run) && <p role="alert" className="rv-message">{failure(run)}</p>}</article>)}
+          <RunOutcome run={run} /></article>)}
     </main></>;
 }

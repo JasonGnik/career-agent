@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from career_agent.api import create_app
 from career_agent.config import KEYS
+from career_agent.finder.model import JUDGE_TOOL, REWRITE_TOOL, Judgment, Titles, judge, rewrite
 from career_agent.harness import execute
 from career_agent.providers import AnthropicProvider, BudgetStop
 from career_agent.store import Store
@@ -39,7 +40,8 @@ def test_finder_judge_trace_keeps_cost_and_ids_without_copying_posting_text(tmp_
         count_tokens=lambda **kw: NS(input_tokens=100), create=create)))
     store = Store(tmp_path)
     model = AnthropicProvider(store, 'one', 'finder')
-    reply = model.generate([{'role': 'user', 'content': posting}], [], 'Judge',
+    tool = {'name': JUDGE_TOOL, 'description': 'Submit verdict', 'input_schema': Judgment.model_json_schema()}
+    reply = model.generate([{'role': 'user', 'content': posting}], [tool], 'Judge',
                            stage='finder_judge/lever_site_search')
     assert reply.blocks[0]['text'] == posting and reply.cost > 0
     events = store.events('one', 'finder')
@@ -184,3 +186,52 @@ def test_transient_timeout_retries_once_and_keeps_first_reservation(tmp_path, mo
     assert cost['unsettled_calls'] == 1
     kinds = [e['kind'] for e in store.events('one', 'run')]
     assert kinds.count('request_error') == 1 and 'model_response' in kinds
+
+
+@pytest.mark.parametrize('rewrite_as_text', [True, False])
+def test_finder_forces_one_schema_tool_and_preserves_completed_verdict(tmp_path, monkeypatch, rewrite_as_text):
+    from career_agent.finder.criteria import Criteria, JobRecord
+    configure(monkeypatch, tmp_path)
+    tools_called = []
+    titles = [f'Field Engineer {i}' for i in range(10)]
+    posting = 'Synthetic private posting body for the verifier.'
+    verdict = {'tier': 'stretch', 'score': 68, 'reason': 'Partial duties match.', 'summary': 'Implement solutions.',
+               'criteria_checks': [{'criterion': 'Role match', 'met': True, 'note': 'Relevant duties.'}],
+               'employment_type': None, 'salary': None}
+    def create(**args):
+        tool, = args['tools']
+        name = tool['name']
+        tools_called.append(name)
+        assert args['thinking'] == {'type': 'disabled'}
+        assert args['tool_choice'] == {'type': 'tool', 'name': name, 'disable_parallel_tool_use': True}
+        assert tool['input_schema'] == (Titles if name == REWRITE_TOOL else Judgment).model_json_schema()
+        value = {'titles': titles} if name == REWRITE_TOOL else verdict
+        if name == JUDGE_TOOL:
+            assert 1200 <= args['max_tokens'] <= 4000
+        if name == REWRITE_TOOL and rewrite_as_text:
+            return response([{'type': 'thinking'}, {'type': 'text', 'text': json.dumps(value)}])
+        return response([{'type': 'thinking'}, {'type': 'tool_use', 'name': name, 'input': value}])
+    monkeypatch.setattr('anthropic.Anthropic', lambda **kw: NS(messages=NS(
+        count_tokens=lambda **kw: NS(input_tokens=100), create=create)))
+    store = Store(tmp_path)
+    provider = AnthropicProvider(store, 'one', 'finder', model='claude-haiku-5-5')
+    criteria = Criteria(seed_titles=['Engineer'], target_roles=['Engineer'], enabled_routes=['lever_site_search'])
+    job = JobRecord('Example', 'Field Engineer', 'Chicago', 'https://jobs.lever.co/example/job', None,
+                    posting, 'lever_site_search', 'example')
+    assert rewrite(provider, criteria).value.titles == titles
+    reply = judge(provider, job, criteria, [])
+    assert reply.value.model_dump() == verdict
+    assert tools_called == [REWRITE_TOOL, JUDGE_TOOL]
+    events = store.events('one', 'finder')
+    traced = next(e['payload'] for e in events if e['kind'] == 'model_response' and e['payload']['call_id'] == reply.call_id)
+    assert traced['judgment'] == verdict and traced['stop_reason'] == 'tool_use'
+    assert posting not in json.dumps(events)
+
+
+def test_incomplete_judge_tool_keeps_partial_verdict_without_echoed_input():
+    from career_agent.finder.model import judge_response_trace
+    tool = {'type': 'tool_use', 'name': JUDGE_TOOL, 'input': {'tier': 'stretch', 'score': 68,
+            'description': 'Synthetic private posting body.'}}
+    trace = judge_response_trace([{'type': 'thinking'}, tool])
+    assert trace['partial_judgment'] == {'tier': 'stretch', 'score': 68}
+    assert trace['validation_error'] and 'private posting' not in json.dumps(trace)

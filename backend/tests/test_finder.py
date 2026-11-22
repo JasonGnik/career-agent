@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from career_agent import employer_boards, sources, tavily_search
 from career_agent.finder.__main__ import main
 from career_agent.finder.backlog import Backlog, company_key
-from career_agent.finder.criteria import Criteria, JobRecord, rejection
+from career_agent.finder.criteria import Criteria, JobRecord, rejection, rule_checks
 from career_agent.finder.demo import Demo
 from career_agent.finder.graph import Finder
 from career_agent.finder.model import Judgment, judge
@@ -133,8 +133,10 @@ def test_every_saved_job_passes_and_no_or_invalid_judgment_releases_company(tmp_
     assert summary['overall']['passed_filter'] == 5
     assert summary['overall']['llm_usd'] == pytest.approx(.11)
     events = g.store.events('test', g.run_id)
-    assert sum(e['kind'] == 'finder_filter_reject' for e in events) == 8
-    assert any(e['kind'] == 'finder_judge' and not e['payload']['valid'] for e in events)
+    assert sum(e['kind'] == 'finder_filter_reject' for e in events) == 7
+    assert any(e['kind'] == 'finder_judge_invalid' and 'score' in e['payload']['reason'] for e in events)
+    assert not any(job(6).url == e['payload'].get('url') for e in events)
+    assert (summary['overall']['scanned'], summary['overall']['jobs_found']) == (13, 12)
 
 
 def test_asymmetric_supply_redistributes_share_and_never_overjudges(tmp_path):
@@ -173,8 +175,8 @@ def test_judge_discards_malformed_or_incomplete_checklists(checks):
             value = dict(tier='fit', score=80, reason='Matches', summary='Build reporting tools.',
                          criteria_checks=checks, salary=None, employment_type=None)
             return ModelReply([dict(type='text', text=json.dumps(value))], cost=.02)
-    verdict, cost = judge(Reply(), job(), criteria(), [])
-    assert verdict is None and cost == .02
+    reply = judge(Reply(), job(), criteria(), [])
+    assert reply.value is None and reply.cost == .02 and reply.error
 
 
 def test_route_costs_and_durable_summary(tmp_path):
@@ -451,3 +453,82 @@ def test_only_scoped_qualification_facts_reach_judge(tmp_path):
     graph(tmp_path, [job()], model).run()
     assert [fact['id'] for fact in model.calls[1][1]['profile_facts']] == ['sql-test']
     assert 'other-skill' not in str(model.calls)
+
+
+def test_entire_feed_counts_but_only_rewritten_title_matches_emit_job_events(tmp_path):
+    variants = ['Senior Solutions Engineer', 'Implementation Manager', 'Forward-Deployed Engineer',
+                'Support Analyst', 'Systems Consultant', 'Sales Engineer', 'Client Engineer', 'Integration Specialist']
+    route = 'lever_site_search'
+    # One search discovers a board advertising other branches' variants.
+    def search(query, *args):
+        return (['https://jobs.lever.co/example'] if variants[0] in query else []), 1
+
+    matching = ['Sr. Solutions Engineer', 'Senior Implementation Manager, Enterprise', 'Forward Deployed Engineer (Brazil)']
+    unrelated = ['Warehouse Supervisor'] * 100
+    def feed(*args, **kwargs):
+        rows = [{**asdict(job(i, title=title)), 'source_posted_at': TODAY.isoformat()}
+                for i, title in enumerate([*unrelated, *matching])]
+        rows[0]['url'] = 'https://jobs.lever.co/other/invalid'
+        return rows, []
+
+    g = graph(tmp_path, model=ScriptedModel(titles=variants), registry=source_registry(search, feed),
+              config=criteria(enabled_routes=[route]))
+    ranked, summary = g.run()
+    assert {r['title'] for r in ranked} == set(matching)
+    stats = summary['routes'][route]
+    assert (stats['scanned'], stats['jobs_found'], stats['filter_rejects'], stats['judged']) == (103, 3, 0, 3)
+    events = g.store.events('test', g.run_id)
+    fetch, = [e['payload'] for e in events if e['kind'] == 'finder_feed_fetch']
+    assert (fetch['scanned'], fetch['title_matches']) == (103, 3)
+    assert {e['payload']['job_title'] for e in events if 'job_title' in e['payload']} == set(matching)
+    assert not any('Warehouse Supervisor' in str(e['payload']) for e in events)
+
+
+@pytest.mark.parametrize('location', [
+    'Remote - US', 'United States (Remote)', 'Remote, USA', 'US-Remote', 'Anywhere in the US', 'Remote (U.S.)',
+    'Remote - Austin, TX', 'Chicago, IL (Remote)', 'Worldwide (Remote)',
+])
+def test_us_remote_variants_pass_with_a_local_city(location):
+    opening = job(location=location)
+    assert criteria().remote_regions == ['US']
+    assert rejection(opening, criteria(), TODAY) is None
+    assert rule_checks(opening, criteria(), TODAY)[0].met is True
+
+
+@pytest.mark.parametrize('location', ['Remote - Brazil', 'Remote (EMEA)', 'EMEA', 'Canada', 'Berlin', 'Remote - Japan', 'Remote - IN'])
+def test_foreign_remote_location_honors_configured_regions(location):
+    opening = job(location=location, remote_status='remote')
+    assert 'region' in rejection(opening, criteria(), TODAY)
+    assert rejection(opening, criteria(remote_regions=[]), TODAY) is None
+    assert rejection(job(location='Remote - Brazil'), criteria(remote_regions=['Brazil']), TODAY) is None
+
+
+@pytest.mark.parametrize('ats', ['lever', 'ashby', 'greenhouse'])
+@pytest.mark.parametrize('metadata', [{'isRemote': True}, {'workplaceType': 'Remote'}])
+def test_feed_workplace_metadata_with_no_location(ats, metadata, monkeypatch):
+    if ats == 'greenhouse':
+        row = {'id': 123, 'title': 'Data Analyst', 'location': None}
+    elif ats == 'ashby':
+        row = {'title': 'Data Analyst', 'jobUrl': 'https://jobs.ashbyhq.com/example/00000000-0000-4000-8000-000000000001'}
+    else:
+        row = {'text': 'Data Analyst', 'hostedUrl': 'https://jobs.lever.co/example/opening'}
+    feed = [{**row, **metadata}]
+    monkeypatch.setattr(sources, 'public_feed', lambda *a, **kw: feed if ats == 'lever' else {'jobs': feed})
+    rows, errors = employer_boards.read_board(ats, 'example')
+    assert not errors
+    candidate = job(location=rows[0]['location'], remote_status=rows[0]['remote_status'])
+    assert candidate.remote_status == 'remote'
+    assert rejection(candidate, criteria(), TODAY) is None
+    check = rule_checks(candidate, criteria(), TODAY)[0]
+    assert check.met is None and 'unstated' in check.note
+    assert rejection(candidate, criteria(remote_ok=False), TODAY) == 'remote excluded'
+
+
+def test_greenhouse_remote_location_retains_its_country(monkeypatch):
+    row = {'id': 123, 'title': 'Analyst', 'location': {'country': 'Brazil', 'workplaceType': 'Remote'}}
+    monkeypatch.setattr(sources, 'public_feed', lambda *a, **kw: {'jobs': [row]})
+    (source,), errors = employer_boards.read_board('greenhouse', 'example')
+    assert not errors and source['location'] == 'Brazil'
+    opening = job(location=source['location'], remote_status=source['remote_status'])
+    assert 'region' in rejection(opening, criteria(), TODAY)
+    assert rejection(opening, criteria(remote_regions=['Brazil']), TODAY) is None

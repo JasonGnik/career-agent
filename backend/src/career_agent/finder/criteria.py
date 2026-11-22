@@ -7,9 +7,12 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from ..ats_locations import label_country
 from ..employer_boards import words
 from ..experience import experience_evidence
 from ..filters import contains_term
+from ..profile_import import US_CODES
+from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
 from .yaml_config import read_mapping
 
@@ -22,6 +25,7 @@ class Criteria(BaseModel):
     seed_titles: list[Term] = Field(min_length=1)
     locations: list[Term] = Field(default_factory=list)
     remote_ok: bool = True
+    remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
     max_years_required: int | None = Field(default=None, ge=0)
     must_have_keywords: list[Term] = Field(default_factory=list)
     dealbreakers: list[Term] = Field(default_factory=list)
@@ -81,15 +85,65 @@ class CriterionCheck(BaseModel):
     source: Literal['rules', 'model']
 
 
+LEVEL_PHRASE = re.compile(r'\b(?:entry|mid|senior|junior)[ -]level\b', re.I)
+LEVEL_WORDS = {'senior', 'sr', 'junior', 'jr', 'staff', 'principal', 'lead', 'associate', 'i', 'ii', 'iii', 'iv'}
+
+
+def title_patterns(criteria, variants=()):
+    terms = [*criteria.target_roles, *criteria.seed_titles, *variants]
+    patterns = (frozenset(words(LEVEL_PHRASE.sub(' ', term)) - LEVEL_WORDS) for term in terms)
+    return frozenset(pattern for pattern in patterns if pattern)
+
+
+def matches_title(title, patterns):
+    tokens = words(title)
+    return any(pattern <= tokens for pattern in patterns)
+
+
+REMOTE = re.compile(r'(?:\b(?:fully|100%)\s+)?\b(?:remote|anywhere|work from home)\b(?:\s+(?:in|within)\s+(?:the\s+)?)?', re.I)
+NOT_REMOTE = re.compile(r'\b(?:non[- ]remote|no remote|not remote|hybrid|on[- ]?site)\b', re.I)
+
+
 def is_remote(job):
     return job.remote_status == 'remote' or (
-        job.remote_status == 'unknown' and contains_term(job.location, 'remote')
-        and not re.search(r'\b(?:non[- ]remote|no remote|not remote|hybrid)\b', job.location, re.I))
+        job.remote_status == 'unknown' and bool(REMOTE.search(job.location)) and not NOT_REMOTE.search(job.location))
+
+
+def remote_region_match(location, regions):
+    """Return None when a remote posting omits its hiring geography."""
+    if not regions:
+        return True
+    countries = {country_name(r).casefold() for r in regions}
+    # Keep city/state pairs together for the shared employer-location resolver.
+    sites = re.split(r'[;/|]|\s+(?:or|and|&)\s+', location, flags=re.I)
+    specified = False
+    for site in sites:
+        site = REMOTE.sub('', site)
+        site = re.sub(r'\b(?:only|based)\b', ' ', site, flags=re.I)
+        site = site.strip(' -–—(),:')
+        if not site or site.casefold() == 'unknown':
+            continue
+        specified = True
+        if site.casefold() in ('worldwide', 'global', 'the world', 'world'):
+            return True
+        if label_country(site).casefold() in countries:
+            return True
+        parts = site.split(',')
+        if (len(parts) == 2 and parts[1].strip() in US_CODES
+                and label_country(parts[0]).casefold() == 'united states' and 'united states' in countries):
+            return True
+        for part in parts:
+            place = part.strip(' -–—():')
+            if country_name(place).casefold() in countries:
+                return True
+            if place.casefold() in ('north america', 'americas') and 'united states' in countries:
+                return True
+    return False if specified else None
 
 
 def location_match(job, criteria):
     if is_remote(job):
-        return criteria.remote_ok
+        return criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions) is not False
     return not criteria.locations or any(words(place) <= words(job.location) for place in criteria.locations)
 
 
@@ -104,9 +158,12 @@ def rule_checks(job, criteria, today):
     def add(label, met, note):
         checks.append(CriterionCheck(criterion=label, met=met, note=note[:240], source='rules'))
 
-    known_location = job.location.strip().casefold() not in ('', 'unknown') or is_remote(job)
-    add('Location and remote work', location_match(job, criteria) if known_location else None,
-        'Remote' if is_remote(job) else job.location or 'Location not stated')
+    if is_remote(job):
+        met = criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions)
+        add('Location and remote work', met, 'Remote · hiring region unstated' if met is None else job.location or 'Remote')
+    else:
+        known = job.location.strip().casefold() not in ('', 'unknown')
+        add('Location and remote work', location_match(job, criteria) if known else None, job.location or 'Location not stated')
     if criteria.max_years_required is not None:
         years = required_years(job)
         add(f'Up to {criteria.max_years_required} years required',
@@ -124,12 +181,13 @@ def rule_checks(job, criteria, today):
     return checks
 
 
-def rejection(job: JobRecord, criteria: Criteria, today: date):
-    title = words(job.title)
-    if not any(words(term) and words(term) <= title for term in criteria.target_roles + criteria.seed_titles):
-        return 'title outside configured roles and seed titles'
+def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None):
+    if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
+        return 'title outside configured and rewritten titles'
     if not location_match(job, criteria):
-        return 'remote excluded' if is_remote(job) else 'location outside configured locations'
+        if is_remote(job):
+            return 'remote hiring region outside configured regions' if criteria.remote_ok else 'remote excluded'
+        return 'location outside configured locations'
     text = f'{job.title}\n{job.description}'
     if not job.description.strip():
         return 'missing employer description'

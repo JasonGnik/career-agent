@@ -51,7 +51,10 @@ def execute_finder(store, run):
                    'failed': 'Search stopped after a provider or source error. Check the run trace.'}.get(
                        reason, reason.replace('_', ' '))
         if summary.get('warning'):
-            status, message = 'partial', summary['warning']
+            if reason in ('budget_stop', 'failed'):
+                message += ' ' + summary['warning']
+            else:
+                status, message = 'partial', summary['warning']
     except ValueError as exc:
         status, message = 'failed', str(exc)
     except Exception as exc:

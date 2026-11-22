@@ -9,7 +9,7 @@ import httpx
 from .. import employer_boards, tavily_search
 from ..employer_boards import Board
 from ..job_identity import canonical_posting
-from .criteria import Criteria, JobRecord
+from .criteria import Criteria, JobRecord, matches_title, title_patterns
 
 DOMAINS = {
     'greenhouse_site_search': ('job-boards.greenhouse.io', 'boards.greenhouse.io'),
@@ -23,6 +23,7 @@ class BranchBudget:
     searches: int
     stopped: Callable[[], bool]
     event: Callable
+    patterns: frozenset[frozenset[str]] | None = None
 
 
 class JobSource(Protocol):
@@ -68,6 +69,7 @@ class BoardSource:
 
     def search(self, query, criteria, budget):
         sites = ' OR '.join(f'site:{domain}' for domain in self.domains)
+        patterns = budget.patterns if budget.patterns is not None else title_patterns(criteria, [query])
         seen = set()
         qualifiers = ['', *criteria.locations, *(['remote'] if criteria.remote_ok else []),
                       *criteria.must_have_keywords]
@@ -86,8 +88,16 @@ class BoardSource:
                     return
                 seen.add(board.key)
                 rows, errors = self.feed(board.ats, board.board, eu=board.eu)
-                budget.event('feed_fetch', board=board.label, discovery_url=url, listed=len(rows), errors=errors)
-                for row in rows:
+                matches = [row for row in rows if matches_title(row.get('title') or '', patterns)]
+                budget.event('feed_fetch', board=board.label, discovery_url=url, listed=len(rows), scanned=len(rows),
+                             title_matches=len(matches), errors=errors)
+                for error in errors:
+                    reason = error['reason']
+                    status = reason.removeprefix('HTTP ')
+                    budget.event('feed_error', board=board.label, board_token=board.board, reason=reason,
+                                 http_status=int(status) if reason.startswith('HTTP ') and status.isdigit() else None,
+                                 error_type=error.get('error_type'))
+                for row in matches:
                     if budget.stopped():
                         return
                     listed = employer_boards.posting_board(row.get('url'))

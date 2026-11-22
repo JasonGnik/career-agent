@@ -1,10 +1,11 @@
+import type { ReactNode } from 'react';
 import { ArrowUpRight, Check } from 'lucide-react';
 import type { FinderJob } from '../types';
 
 export type Decision = 'yes' | 'no';
 
-export function JobCard({ job, counter, busy, error, onDecide }: {
-  job: FinderJob; counter: string; busy: boolean; error: string; onDecide: (label: Decision) => void;
+export function JobCard({ job, counter, busy, error, onDecide, children }: {
+  children?: ReactNode; job: FinderJob; counter: string; busy: boolean; error: string; onDecide: (label: Decision) => void;
 }) {
   const posted = job.posted_at ? new Date(job.posted_at) : null;
   const location = [job.location, job.remote_status && job.remote_status !== 'unknown' &&
@@ -32,6 +33,7 @@ export function JobCard({ job, counter, busy, error, onDecide }: {
           <div><b>{c.criterion}</b><span> · {c.note}</span></div></li>;
       })}</ul> : <p className="finder-muted">This earlier judgment has no recorded checklist.</p>}
     </section>
+    {children}
     {error && <p className="rv-message" role="alert">{error}</p>}
     <footer className="rv-footer"><div className="rv-actions">
       <button type="button" className="rv-approve" aria-keyshortcuts="Y" disabled={busy} onClick={() => onDecide('yes')}>Yes <kbd aria-hidden>Y</kbd></button>

@@ -138,7 +138,7 @@ export type ReviewPacket = {
 export type PacketHead = { job_id: string; packet_version: string; attempt_status: string | null };
 
 export type FinderCriteria = {
-  target_roles: string[]; seed_titles: string[]; locations: string[]; remote_ok: boolean;
+  target_roles: string[]; seed_titles: string[]; locations: string[]; remote_ok: boolean; remote_regions: string[];
   max_years_required: number | null; must_have_keywords: string[]; dealbreakers: string[];
   target_count: number; per_branch_search_budget: number; posted_within_days: number | null;
   backlog_cap: number; recency_bonus: number; tavily_credit_usd: number; enabled_routes: string[];
@@ -152,18 +152,24 @@ export type FinderJob = {
   url: string; tier: 'fit' | 'stretch'; score: number; reason: string; route: string;
   status: 'new' | 'saved'; feedback: 'yes' | 'no' | null;
 };
+export type FinderOutcome = {
+  scanned: number; judged: number; saved: number; cost_usd: number;
+  feeds: number; failed_feeds: number; top_reasons: string[];
+};
 export type FinderRun = {
+  outcome?: FinderOutcome | null;
   id: string; status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'interrupted';
   message: string; target_count: number; target_roles?: string[]; routes: string[];
 };
 export type FinderCounts = {
-  jobs_found: number; dedupe_skips: number; filter_rejects: number; judged: number; unique: number;
+  scanned: number; judge_invalid: number; jobs_found: number; dedupe_skips: number; filter_rejects: number; judged: number; unique: number;
   passed_filter: number; judged_fit: number; judged_stretch: number; good_saved: number;
   llm_usd: number; search_usd: number; held_usd: number;
 };
 export type FinderEvent = {
   id: number; kind: string; route?: string; title_variant?: string; progress?: FinderCounts;
-  company?: string; job_title?: string; job_id?: number; position?: number;
+  board?: string; board_token?: string; http_status?: number | null;
+  scanned?: number; title_matches?: number; company?: string; job_title?: string; job_id?: number; position?: number;
   tier?: 'fit' | 'stretch' | 'no'; score?: number; ranked_count?: number; stop_reason?: string;
   titles?: string[]; fallback?: boolean; reason?: string; error_type?: string; cost_usd?: number;
   routes?: Record<string, FinderCounts>; overall?: FinderCounts;
