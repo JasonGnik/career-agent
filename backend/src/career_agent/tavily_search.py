@@ -50,7 +50,8 @@ def search(query, domains, *, posted_within_days=None, api_key='', keyless=False
 def metered_search(provider, query, domains, days, store, scope, run_id, *, credit_usd=BASIC_CREDIT_USD, trace=None):
     """One budget-reserved basic search with the original observed results and usage."""
     config = settings()
-    state = readiness(config)
+    state = (readiness(config, model_key='CAREER_FINDER_MODEL')
+             if getattr(provider, 'readiness_model', None) == 'CAREER_FINDER_MODEL' else readiness(config))
     if not state['ready']:
         raise BudgetStop('Search paused or configuration incomplete')
     try:

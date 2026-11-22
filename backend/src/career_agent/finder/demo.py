@@ -1,8 +1,6 @@
 """Synthetic, deterministic dependencies for an offline walk through the same graph."""
 import hashlib
 import json
-import os
-import time
 from datetime import datetime, timezone
 from functools import partial
 
@@ -23,13 +21,6 @@ class DemoSource:
 class Demo:
     def __init__(self, criteria):
         self.criteria = criteria
-        self.delay_ms = int(os.environ.get('CAREER_FINDER_DEMO_DELAY_MS', '600'))
-        if self.delay_ms < 0:
-            raise ValueError('CAREER_FINDER_DEMO_DELAY_MS must be nonnegative')
-
-    def pause(self):
-        if self.delay_ms:
-            time.sleep(self.delay_ms / 1000)
 
     def sources(self):
         sources = {route: DemoSource(route, self) for route in DOMAINS}
@@ -37,28 +28,30 @@ class Demo:
         return sources
 
     def generate(self, messages, tools, system, *, stage, output_limit):
-        self.pause()
         if stage == 'finder_rewrite':
             seed = self.criteria.seed_titles[0]
             titles = list(dict.fromkeys([*self.criteria.seed_titles, *(f'{prefix} {seed}' for prefix in
                           ('Associate', 'Junior', 'Business', 'Product', 'Operations', 'Reporting', 'Technical', 'Strategy'))]))
             value = {'titles': titles[:10]}
         else:
-            posting = json.loads(messages[0]['content'])['posting']
+            context = json.loads(messages[0]['content'])
+            posting = context['posting']
             stretch = int(hashlib.sha256(posting['board'].encode()).hexdigest()[:2], 16) % 3 == 0
             value = {'tier': 'stretch' if stretch else 'fit', 'score': 72 if stretch else 88,
+                     'summary': f"Synthetic {posting['title']} opening at {posting['company']}.",
+                     'criteria_checks': [dict(criterion=name, met=True, note='Synthetic match.')
+                                         for name in context['requested_checks']],
+                     'employment_type': None, 'salary': None,
                      'reason': 'Synthetic example of a plausible step up.' if stretch else
                                'Synthetic example of a direct role match.'}
         return ModelReply([{'type': 'text', 'text': json.dumps(value)}])
 
     def search(self, query, domains, criteria, route):
-        self.pause()
         prefix = hashlib.sha256(query.encode()).hexdigest()[:6]
         boards = [f'demo-cedar-{prefix}', *(f'demo-{prefix}-{i}' for i in range(4))]
         return [f'https://{domains[0]}/{board}' for board in boards], 0
 
     def feed(self, ats, board, *, title, eu=False):
-        self.pause()
         host = DOMAINS[ats + '_site_search'][0]
         path, senior_path = {
             'greenhouse': ('jobs/1234', 'jobs/1235'),

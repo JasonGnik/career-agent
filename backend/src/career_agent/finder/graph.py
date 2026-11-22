@@ -11,7 +11,7 @@ from ..profile_facts import profile_facts
 from ..providers import BudgetStop
 from ..relevance import QUEUE_TIERS, qualifications
 from .backlog import Backlog, company_key
-from .criteria import rejection
+from .criteria import rejection, rule_checks
 from .model import judge, rewrite
 from .sources import BranchBudget
 
@@ -89,8 +89,12 @@ class Branch:
         self.stats = Stats()
         self.rows = None
         self.stop_reason = None
+        self.feed_error = False
+        self.invalid_judgment = False
 
     def event(self, kind, **payload):
+        if kind == 'feed_fetch' and payload.get('errors'):
+            self.feed_error = True
         if kind == 'found':
             self.stats.jobs_found += 1
         elif kind == 'search':
@@ -140,9 +144,12 @@ class Branch:
             self.event('judge', **identity, cost_usd=cost,
                        judgment=verdict.model_dump() if verdict else None,
                        valid=verdict is not None)
-            if not verdict or verdict.tier not in QUEUE_TIERS:
+            if verdict is None:
+                self.invalid_judgment = True
                 return
-            saved = g.backlog.save(g.run_id, job, verdict, key, company)
+            if verdict.tier not in QUEUE_TIERS:
+                return
+            saved = g.backlog.save(g.run_id, job, verdict, key, company, rule_checks(job, g.criteria, g.today))
             if saved is None:
                 self.event('dedupe_skip', **identity, reason='concurrent backlog insert or application')
             else:
@@ -253,6 +260,13 @@ class Finder:
         summary = {'run_id': self.run_id, 'stop_reason': stopped, 'target_count': c.target_count,
                    'rewrite_usd': rewrite_cost, 'routes': {r: s.report() for r, s in routes.items()},
                    'overall': overall.report(), 'disabled_routes': disabled}
+        if stopped in ('search_budget', 'supply_exhausted'):
+            if any(b.feed_error for b in branches):
+                summary['warning'] = 'Some employer feeds could not be read. Available matches were kept.'
+            elif any(b.invalid_judgment for b in branches):
+                summary['warning'] = 'Some model judgments were incomplete. Available matches were kept.'
+        if stopped == 'sources_disabled':
+            summary['warning'] = 'Search stopped because all selected sources are disabled.'
         self.event('summary', **{k: v for k, v in summary.items() if k != 'run_id'})
         return ranked, summary
 

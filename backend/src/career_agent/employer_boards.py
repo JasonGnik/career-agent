@@ -111,6 +111,11 @@ def parse_board(ats, board, body, *, eu=False):
             details = [row.get('descriptionPlain') or sources.plain(row.get('description') or '')]
             details.extend(f"{item['text']}\n{sources.plain(item['content'])}" for item in row.get('lists', []))
             remote = row.get('workplaceType')
+            employment = category.get('commitment')
+            pay = row.get('salaryRange') or {}
+            salary = None
+            if pay.get('min') is not None and pay.get('max') is not None:
+                salary = f"{pay.get('currency','')} {pay['min']}–{pay['max']} {pay.get('interval','')}".strip()
         else:
             if row.get('isListed') is False:
                 continue
@@ -122,6 +127,8 @@ def parse_board(ats, board, body, *, eu=False):
                 locations[0] += ', ' + country
             details = [row.get('descriptionPlain') or sources.plain(row.get('descriptionHtml') or '')]
             remote = row.get('workplaceType') or ('remote' if row.get('isRemote') else 'unknown')
+            employment = row.get('employmentType')
+            salary = (row.get('compensation') or {}).get('compensationTierSummary')
         posting = parse_posting(url)
         if (not posting or posting.ats != ats or posting.board.casefold() != board.casefold()
                 or ('.eu.' in posting.host) != eu):
@@ -129,7 +136,7 @@ def parse_board(ats, board, body, *, eu=False):
         jobs.append(dict(id=canonical_posting(url), title=title, company=board, url=url,
                          location='; '.join(locations), remote_status=(remote or 'unknown').lower(),
                          description='\n'.join(details)[:40_000], source=ats,
-                         source_posted_at=row.get('publishedAt'), last_checked_at=now()))
+                         source_posted_at=row.get('publishedAt'), employment_type=employment, salary=salary, last_checked_at=now()))
     return jobs
 
 
@@ -149,7 +156,7 @@ def read_board(ats, board, *, eu=False):
     if ats == 'smartrecruiters':
         return read_smartrecruiters(board)
     if ats == 'ashby':
-        endpoint = f'https://api.ashbyhq.com/posting-api/job-board/{board}'
+        endpoint = f'https://api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true'
     elif ats == 'lever':
         host = 'api.eu.lever.co' if eu else 'api.lever.co'
         endpoint = f'https://{host}/v0/postings/{board}?mode=json'

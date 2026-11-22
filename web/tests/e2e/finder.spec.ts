@@ -1,110 +1,84 @@
-import { expect, test } from '@playwright/test';
-import type { FinderCriteria, FinderEvent, FinderJob, FinderRun } from '../../app/types';
+import { expect, test, type Page } from '@playwright/test';
+import { criteria, opening } from '../fixtures/finder';
 import { zero } from '../../app/finder/progress';
+import type { FinderEvent, FinderJob, FinderRun } from '../../app/types';
 
-test('save Finder criteria, watch a demo and review its ranked openings', async ({ page }) => {
-  const routeName = 'lever_site_search';
-  let criteria: FinderCriteria = { target_roles: ['Analyst'], seed_titles: ['Analyst'], locations: ['Chicago, IL'],
-    remote_ok: true, max_years_required: 3, posted_within_days: null, target_count: 3, per_branch_search_budget: 1,
-    must_have_keywords: [], dealbreakers: [], backlog_cap: 40, recency_bonus: 5, tavily_credit_usd: .008,
-    enabled_routes: [routeName] };
-  let started = false;
-  let allowFinish = false;
-  let finished = false;
-  const run: FinderRun = { id: 'demo', dry_run: true, message: 'Waiting for the local worker',
-    status: 'queued', target_count: 2, target_roles: ['Analyst'], routes: [routeName] };
-  const good = { ...zero(), jobs_found: 3, unique: 2, passed_filter: 2, dedupe_skips: 1, judged: 2, judged_fit: 2, good_saved: 2 };
-  const branch = { route: routeName, title_variant: 'Data Analyst' };
-  const job = { ...branch, company: 'Example One', job_title: 'Data Analyst' };
-  const found = { ...zero(), jobs_found: 1 };
+async function mockFinder(page: Page, live: boolean) {
+  const state = { started: false, finish: false, labels: [] as string[] };
+  const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.enabled_routes };
+  const rows: FinderJob[] = [opening, { ...opening, id: 2, title: 'Implementation Engineer' }];
+  const counts = { ...zero(), good_saved: 1, jobs_found: 3, unique: 2, passed_filter: 2 };
   const events: FinderEvent[] = [
-    { id: 1, kind: 'rewrite_started' },
-    { id: 2, kind: 'rewrite', titles: ['Data Analyst'], cost_usd: 0 },
-    { id: 3, kind: 'branch_start', ...branch, progress: zero() },
-    { id: 4, kind: 'found', ...job, progress: found },
-    { id: 5, kind: 'judge', ...job, tier: 'fit', score: 87 },
-    { id: 6, kind: 'save', ...job, job_id: 1, position: 1 },
-    { id: 7, kind: 'save', ...job, company: 'Example Two', job_id: 2, position: 2 },
-    { id: 8, kind: 'branch_stop', ...branch, reason: 'target_reached', progress: good },
-    { id: 9, kind: 'rank_started' },
-    { id: 10, kind: 'rank', ranked_count: 2 },
-    { id: 11, kind: 'summary', routes: { [routeName]: good }, overall: good },
+    { id: 1, kind: 'rewrite', titles: ['Engineer'] },
+    { id: 2, kind: 'save', route: opening.route, title_variant: 'Engineer', company: opening.company,
+      job_title: opening.title, progress: counts },
+    { id: 3, kind: 'rank_started' }, { id: 4, kind: 'summary', overall: counts, routes: { [opening.route]: counts } },
   ];
-  let jobs: FinderJob[] = ['Example One', 'Example Two'].map((company, i) => ({
-    id: i + 1, company, title: 'Data Analyst', location: 'Remote', posted_at: '2026-11-01',
-    url: 'https://example.test/jobs/' + i, route: routeName, reason: 'Reporting experience fits.',
-    score: 87, tier: 'fit', status: 'new', feedback: null,
-  }));
-  const feedback: string[] = [];
-  await page.route('**/api/**', async route => {
+  await page.route('**/api/finder/**', async route => {
     const req = route.request();
     const { pathname, searchParams } = new URL(req.url());
-    if (pathname === '/api/review-packets') return route.fulfill({ json: [] });
-    if (pathname === '/api/finder/criteria') {
-      if (req.method() === 'PUT') criteria = req.postDataJSON();
-      return route.fulfill({ json: criteria });
+    expect(searchParams.has('dry_run')).toBe(false);
+    if (pathname.endsWith('/status')) return route.fulfill({ json: { live_enabled: live, ready: live, run_cap_usd: .75, message: '' } });
+    if (pathname.endsWith('/criteria')) return route.fulfill({ json: criteria });
+    if (pathname.endsWith('/latest')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(state.started ? run : null) });
+    if (pathname.endsWith('/runs')) {
+      expect(req.postDataJSON()).toEqual({ criteria: { ...criteria, target_count: 2 } });
+      state.started = true;
+      return route.fulfill({ status: 202, json: { ...run, status: 'queued' } });
     }
-    if (pathname.endsWith('/runs/latest')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(started ? run : null) });
-    if (pathname.endsWith('/finder/runs')) {
-      expect(req.postDataJSON()).toEqual({ dry_run: true });
-      started = true;
-      return route.fulfill({ status: 202, json: run });
+    if (pathname.endsWith('/events')) {
+      if (state.finish) run.status = 'completed';
+      return route.fulfill({ json: { run, events: events.filter(e => e.id > Number(searchParams.get('after'))
+        && (state.finish || e.id <= 2)), has_more: false } });
     }
-    if (pathname.endsWith('/demo/events')) {
-      const cursor = Number(searchParams.get('after'));
-      if (cursor >= 4 && allowFinish) finished = true;
-      run.status = finished ? 'completed' : 'running';
-      run.message = finished ? 'target reached' : 'Searching';
-      return route.fulfill({ json: { run, events: events.filter(e => e.id > cursor && (finished || e.id <= 4)), has_more: false } });
-    }
-    if (pathname.endsWith('/backlog')) {
-      expect(searchParams.get('dry_run')).toBe('true');
-      return route.fulfill({ json: finished ? jobs : [] });
-    }
+    if (pathname.endsWith('/backlog')) return route.fulfill({ json: state.finish ? rows : [] });
     if (pathname.endsWith('/feedback')) {
-      expect(searchParams.get('dry_run')).toBe('true');
-      const id = Number(pathname.split('/').at(-2));
-      const label = req.postDataJSON().feedback;
-      feedback.push(label);
-      jobs = label === 'no' ? jobs.filter(job => job.id !== id)
-        : jobs.map(job => job.id === id ? { ...job, feedback: 'yes', status: 'saved' } : job);
-      return route.fulfill({ json: { id, feedback: label, status: label === 'yes' ? 'saved' : 'skipped' } });
+      const id = Number(pathname.split('/').at(-2)), label = req.postDataJSON().feedback;
+      state.labels.push(id + ':' + label);
+      const index = rows.findIndex(j => j.id === id);
+      if (label === 'yes') rows[index] = { ...rows[index], status: 'saved', feedback: 'yes' };
+      else rows.splice(index,1);
+      return route.fulfill({ json: { id, feedback: label } });
     }
     return route.abort();
   });
-  await page.goto('/');
-  await page.getByRole('link', { name: 'Finder', exact: true }).click();
-  await page.locator('summary').filter({ hasText: 'Search criteria' }).click();
+  return state;
+}
+
+test('Find jobs shows progress and reviews one posting at a time with Y and S', async ({page}) => {
+  const state = await mockFinder(page,true);
+  await page.goto('/finder');
+  await expect(page.getByText('Spend cap $0.75 per run')).toBeVisible();
   await page.getByLabel('Target jobs').fill('2');
-  await expect(page.getByRole('button', { name: 'Run demo' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Save criteria' }).click();
-  await expect(page.getByText('Criteria saved.')).toBeVisible();
-  expect(criteria.target_count).toBe(2);
-  await page.getByRole('button', { name: 'Run demo' }).click();
-  const graph = page.getByRole('group', { name: 'Finder run graph' });
-  await expect(graph.getByRole('region', { name: 'Query rewrite' })).toContainText('Data Analyst');
-  const branchCard = graph.getByRole('article', { name: 'Data Analyst · Lever' });
-  await expect(branchCard).toHaveAttribute('data-state', 'active');
-  const activity = page.getByRole('list', { name: 'Job decisions, newest first' });
-  await expect(activity.getByRole('listitem').first()).toContainText('Found Example One');
-  allowFinish = true;
-  await expect(activity.getByRole('listitem').first()).toContainText('Saved #2');
-  await expect(graph.getByRole('region', { name: 'Rank', exact: true })).toContainText('2 jobs ranked');
-  await graph.getByRole('link', { name: 'View ranked jobs' }).click();
-  await expect(page).toHaveURL(/#finder-backlog$/);
-  await expect(page.getByRole('table', { name: 'Route comparison' })).toContainText('Lever');
-  const first = page.getByRole('article', { name: 'Data Analyst at Example One' });
-  await expect(first.getByRole('heading', { name: 'Demo posting' })).toBeVisible();
-  await expect(first.getByRole('heading', { name: 'Demo judgment' })).toBeVisible();
-  await expect(branchCard).toHaveAttribute('data-state', 'stopped');
-  await expect(branchCard.getByText('target reached', { exact: true })).toBeVisible();
-  await expect(branchCard.locator('dt').filter({ hasText: 'Dupes' }).locator('+ dd')).toHaveText('1');
-  await first.getByRole('button', { name: 'Yes', exact: true }).click();
-  await expect(first.getByRole('button', { name: 'Yes · saved' })).toBeDisabled();
-  const second = page.getByRole('article', { name: 'Data Analyst at Example Two' });
-  await second.getByRole('button', { name: 'No', exact: true }).click();
-  await expect(second).toHaveCount(0);
+  await page.getByRole('button',{name:'Find jobs'}).click();
+  await expect(page.getByRole('heading',{name:'Finding jobs'})).toBeVisible();
+  await expect(page.getByText('Lever · 1',{exact:true})).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('saved Sample Co, Forward Deployed Engineer');
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await page.getByText('Details',{exact:true}).click();
+  await expect(page.getByRole('table',{name:'Route comparison'})).toBeVisible();
+  state.finish = true;
+  const card = page.getByRole('article');
+  await expect(card.getByRole('heading',{name:opening.title})).toBeVisible();
+  await expect(card).toContainText('1 of 3');
+  await expect(card).toContainText('1 of 2');
+  await expect(card.getByRole('link',{name:'Open the posting'})).toHaveAttribute('href',opening.url);
+  await page.keyboard.press('y');
+  await expect(card.getByRole('heading',{name:'Implementation Engineer'})).toBeVisible();
+  await expect(card).toContainText('2 of 2');
+  await page.keyboard.press('s');
+  await expect(page.getByRole('heading',{name:'All caught up.'})).toBeVisible();
+  expect(state.labels).toEqual(['1:yes','2:no']);
   await page.reload();
-  await expect(first.getByRole('button', { name: 'Yes · saved' })).toBeDisabled();
-  expect(feedback).toEqual(['yes', 'no']);
+  await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
+  await page.getByRole('button',{name:'New search'}).click();
+  await expect(page.getByRole('button',{name:'Find jobs'})).toBeVisible();
+});
+
+test('live-off state explains how to enable the disabled search', async ({page}) => {
+  const state = await mockFinder(page,false);
+  await page.goto('/finder');
+  await expect(page.getByRole('alert')).toHaveText('Live runs are off. Set CAREER_ALLOW_LIVE=1 in backend/.env and restart.');
+  await expect(page.getByRole('button',{name:'Find jobs'})).toBeDisabled();
+  expect(state.started).toBe(false);
 });

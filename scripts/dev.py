@@ -15,6 +15,10 @@ try:
     ]:
         children.append(subprocess.Popen(command, cwd=cwd, start_new_session=True))
     print("Career Agent: http://127.0.0.1:3000", flush=True)
+    print("Finder: http://127.0.0.1:3000/finder · API: http://127.0.0.1:8000/docs", flush=True)
+    print("Live Finder setup in backend/.env: CAREER_ALLOW_LIVE=1, CAREER_RUN_CAP_USD=1, "
+          "an agreed CAREER_TOTAL_CAP_USD, ANTHROPIC_API_KEY, TAVILY_API_KEY and model token rates. "
+          "See docs/finder-v1.md.", flush=True)
     while all(child.poll() is None for child in children):
         time.sleep(0.5)
 except KeyboardInterrupt:

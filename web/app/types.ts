@@ -143,13 +143,17 @@ export type FinderCriteria = {
   target_count: number; per_branch_search_budget: number; posted_within_days: number | null;
   backlog_cap: number; recency_bonus: number; tavily_credit_usd: number; enabled_routes: string[];
 };
+export type FinderStatus = { live_enabled: boolean; ready: boolean; run_cap_usd: number; message: string };
+export type FinderCheck = { criterion: string; met: boolean | null; note: string; source: 'model' | 'rules' };
 export type FinderJob = {
+  summary: string; criteria_checks: FinderCheck[]; mismatch_flag: string | null;
+  salary: string | null; employment_type: string | null; remote_status: string | null;
   id: number; title: string; company: string; location: string; posted_at: string | null;
   url: string; tier: 'fit' | 'stretch'; score: number; reason: string; route: string;
   status: 'new' | 'saved'; feedback: 'yes' | 'no' | null;
 };
 export type FinderRun = {
-  id: string; dry_run: boolean; status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'interrupted';
+  id: string; status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'interrupted';
   message: string; target_count: number; target_roles?: string[]; routes: string[];
 };
 export type FinderCounts = {

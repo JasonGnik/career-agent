@@ -29,6 +29,10 @@ class Backlog:
                     WHERE status IN ('new','saved','applied');
             """)
 
+            db.execute('BEGIN IMMEDIATE')
+            if 'assessment' not in {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}:
+                db.execute('ALTER TABLE finder_jobs ADD COLUMN assessment TEXT')
+
     def known(self, db, key, company):
         row = db.execute("""SELECT canonical_url, status FROM finder_jobs WHERE scope=? AND (canonical_url=?
                             OR (company_key=? AND status IN ('new','saved','applied'))) LIMIT 1""",
@@ -54,16 +58,16 @@ class Backlog:
         with self.store.db() as db:
             return self.known(db, key, company)
 
-    def save(self, run_id, job, judgment, key, company):
+    def save(self, run_id, job, judgment, key, company, rules=()):
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if self.known(db, key, company):
                 return None
             cursor = db.execute("""INSERT INTO finder_jobs
-                (scope,run_id,canonical_url,company_key,route,posting,tier,score,reason,created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                (scope,run_id,canonical_url,company_key,route,posting,tier,score,reason,created_at,assessment)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
                                 (self.scope, run_id, key, company, job.route, json.dumps(asdict(job)),
-                                 judgment.tier, judgment.score, judgment.reason, now()))
+                                 judgment.tier, judgment.score, judgment.reason, now(), json.dumps(judgment.assessment(job, rules))))
             row = cursor.fetchone()
             return row[0] if row else None
 
@@ -82,6 +86,10 @@ class Backlog:
                                      (self.scope,)):
                 row = dict(stored)
                 row.update(json.loads(row.pop('posting')))
+                assessment = row.pop('assessment')
+                row.update(json.loads(assessment) if assessment else {
+                    'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
+                    'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
                 age = age_days(row['posted_at'], today)
                 freshness = max(0, 1 - age / 30) if age is not None and age >= 0 else 0
                 row['rank_score'] = round(row['score'] + criteria.recency_bonus * freshness, 4)
@@ -95,7 +103,7 @@ class Backlog:
     def mark(self, job_id, feedback, note, status=None, *, backlog_only=False):
         with self.store.db() as db:
             row = db.execute("""UPDATE finder_jobs SET feedback=?,note=COALESCE(?,note),status=COALESCE(?,status)
-                                WHERE scope=? AND id=? AND (?=0 OR status IN ('new','saved') OR status=?)""",
+                                WHERE scope=? AND id=? AND (?=0 OR status='new' OR status=?)""",
                              (feedback, note, status, self.scope, job_id, backlog_only, status))
             if not row.rowcount:
                 raise ValueError('Unknown Finder job ID in this candidate scope')

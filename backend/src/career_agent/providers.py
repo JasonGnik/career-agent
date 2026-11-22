@@ -51,7 +51,7 @@ class AnthropicProvider:
             raise ValueError("Live calls are disabled: " + "; ".join(state["missing"]))
         self.cache_enabled = config.get('CAREER_PROMPT_CACHE') != '0'
         self.total_cap = float(config["CAREER_TOTAL_CAP_USD"])
-        self.run_cap = float(config["CAREER_RUN_CAP_USD"])
+        self.run_cap = state["run_cap"]
         self.model = model or config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
         self.input_rate = float(config["CAREER_INPUT_USD_PER_MTOK"])
         self.output_rate = float(config["CAREER_OUTPUT_USD_PER_MTOK"])

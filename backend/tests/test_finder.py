@@ -16,7 +16,7 @@ from career_agent.finder.backlog import Backlog, company_key
 from career_agent.finder.criteria import Criteria, JobRecord, rejection
 from career_agent.finder.demo import Demo
 from career_agent.finder.graph import Finder
-from career_agent.finder.model import Judgment
+from career_agent.finder.model import Judgment, judge
 from career_agent.finder.sources import DOMAINS, BranchBudget, MyGreenhouse, link_ok, live_index, source_registry
 from career_agent.job_identity import canonical_posting
 from career_agent.providers import BudgetStop, ModelReply
@@ -54,6 +54,9 @@ class ScriptedModel:
             assert set(context) == {'target_roles', 'seed_titles'}
             return ModelReply([{'type': 'text', 'text': json.dumps({'titles': self.titles})}], cost=.01)
         result = self.decide(context) if self.decide else dict(tier='fit', score=90, reason='Matches the role.')
+        result = {**result, 'summary': 'Build data reports.', 'salary': None, 'employment_type': None,
+                  'criteria_checks': [dict(criterion=k, met=True, note='Supported in posting.')
+                                      for k in context['requested_checks']]}
         return ModelReply([{'type': 'text', 'text': json.dumps(result)}], cost=.02)
 
 
@@ -94,7 +97,8 @@ def test_sqlite_cross_connection_race_and_release_after_skip(tmp_path):
     store = Store(tmp_path)
     backlog = Backlog(store, 'test')
     j = job()
-    verdict = Judgment(tier='fit', score=90, reason='Observed experience')
+    verdict = Judgment(tier='fit', score=90, reason='Observed experience', summary='Reporting role.',
+                       criteria_checks=[], employment_type=None, salary=None)
     def insert(n):
         row = replace(j, url=j.url if n % 2 else j.url + f'?utm_source={n}')
         return backlog.save(str(n), row, verdict, canonical_posting(row.url), company_key(row.company))
@@ -156,6 +160,21 @@ def test_exact_target_with_many_simultaneous_admissions(tmp_path):
     ranked, summary = g.run()
     assert len(ranked) == 2 and len(model.calls) == 3
     assert summary['overall']['judged_fit'] == 2
+
+
+@pytest.mark.parametrize('checks', [
+    [], [{'criterion': 'Role match', 'met': 'yes', 'note': 'Evidence'}],
+    [{'criterion': 'Role match', 'met': True, 'note': 'Evidence'},
+     {'criterion': 'Unrequested', 'met': None, 'note': 'Unknown'}],
+])
+def test_judge_discards_malformed_or_incomplete_checklists(checks):
+    class Reply:
+        def generate(self, *args, **kwargs):
+            value = dict(tier='fit', score=80, reason='Matches', summary='Build reporting tools.',
+                         criteria_checks=checks, salary=None, employment_type=None)
+            return ModelReply([dict(type='text', text=json.dumps(value))], cost=.02)
+    verdict, cost = judge(Reply(), job(), criteria(), [])
+    assert verdict is None and cost == .02
 
 
 def test_route_costs_and_durable_summary(tmp_path):
@@ -370,16 +389,21 @@ def test_live_adapters_end_to_end_with_fake_transports(tmp_path, monkeypatch):
     def feed(url, **kwargs):
         if url == 'https://boards-api.greenhouse.io/v1/boards/exg/jobs':
             return {'jobs': [{'id': 18, 'title': 'Data Analyst', 'location': {'name': 'Chicago'}, 'content': 'SQL'}]}
-        if url == 'https://api.ashbyhq.com/posting-api/job-board/exa':
+        if url == 'https://api.ashbyhq.com/posting-api/job-board/exa?includeCompensation=true':
             return {'jobs': [{'title': 'Data Analyst', 'location': 'Chicago', 'descriptionPlain': 'SQL',
-                              'jobUrl': 'https://jobs.ashbyhq.com/exa/00000000-0000-4000-8000-000000000001'}]}
+                              'jobUrl': 'https://jobs.ashbyhq.com/exa/00000000-0000-4000-8000-000000000001',
+                              'employmentType': 'FullTime', 'compensation': {'compensationTierSummary': '$80k–90k'}}]}
         assert url == 'https://api.lever.co/v0/postings/exl?mode=json'
         return [{'text': 'Data Analyst', 'categories': {'location': 'Chicago'}, 'descriptionPlain': 'SQL',
+                 'salaryRange': {'min': 70_000, 'max': 85_000, 'currency': 'USD', 'interval': 'per-year'},
                  'hostedUrl': 'https://jobs.lever.co/exl/123'}]
     monkeypatch.setattr(sources, 'public_feed', feed)
     runner = Finder(store, 'test', rid, cfg, model, source_registry(live_index(model, store, 'test', rid)))
     ranked, summary = runner.run()
     assert {r['company'] for r in ranked} == {'exa', 'exl', 'exg'}
+    by_company = {r['company']: r for r in ranked}
+    assert by_company['exa']['employment_type'] == 'FullTime' and by_company['exa']['salary'] == '$80k–90k'
+    assert by_company['exl']['salary'] == 'USD 70000–85000 per-year'
     assert all(r['description'] == 'SQL' and r['discovery_url'] != r['url'] for r in ranked)
     assert all(s['good_saved'] == 1 and s['search_usd'] == .008 for s in summary['routes'].values())
     assert summary['overall']['cost_usd'] == pytest.approx(3 * (.02 + .008) + .01)

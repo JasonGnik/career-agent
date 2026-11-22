@@ -249,12 +249,12 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             experiment = self._experiment_state(db)
             if experiment and (experiment['status'] == 'paused' or experiment['remaining_usd'] <= 0):
-                # Synthetic Finder jobs have no paid transport. Leave every other queued job intact.
-                rows = db.execute("""SELECT * FROM runs WHERE status='queued'
-                    AND json_extract(payload,'$.agent')='finder' AND json_extract(payload,'$.dry_run')=1
-                    ORDER BY created_at,id""").fetchall()
-            else:
-                rows = db.execute("SELECT * FROM runs WHERE status='queued' ORDER BY created_at,id").fetchall()
+                # A Finder submitted just before the pause still needs a terminal UI status.
+                db.execute("""UPDATE runs SET status='partial', payload=json_set(payload, '$.summary', ?)
+                    WHERE status='queued' AND json_extract(payload,'$.agent')='finder'""",
+                    ('The shared spending allowance was paused or exhausted before the search started.',))
+                return None
+            rows = db.execute("SELECT * FROM runs WHERE status='queued' ORDER BY created_at,id").fetchall()
             for row in rows:
                 payload = json.loads(row['payload'])
                 # Explicit application workflows own their runs; the daemon must

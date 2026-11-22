@@ -1,28 +1,32 @@
 import type { FinderCounts, FinderRun } from '../types';
-import { type Progress, routeTotals, sources } from './progress';
-import { ActivityTicker, RunGraph } from './run-graph';
+import { type Progress, routes, routeTotals, stages } from './progress';
 
-function usd(value: number) { return '$' + value.toFixed(5); }
+function dollars(n: number) { return '$' + n.toFixed(4); }
 
-function CostRow({ label, counts }: { label: string; counts: FinderCounts }) {
-  const c = counts;
-  return <tr><th scope="row">{label}</th>{[c.jobs_found, c.unique, c.passed_filter, c.judged_fit, c.judged_stretch,
-    c.good_saved, usd(c.llm_usd), usd(c.search_usd), usd(c.held_usd),
-    c.good_saved ? usd((c.search_usd + c.llm_usd) / c.good_saved) : '—'].map((v, i) => <td key={i}>{v}</td>)}</tr>;
+function CostRow({ name, c }: { name: string; c: FinderCounts }) {
+  const cost = c.llm_usd + c.search_usd;
+  return <tr><th scope="row">{name}</th>{[c.jobs_found,c.unique,c.passed_filter,c.judged_fit,c.judged_stretch,
+    c.good_saved,dollars(cost),c.good_saved ? dollars(cost / c.good_saved) : '—'].map((v,i) => <td key={i}>{v}</td>)}</tr>;
 }
 
-export function RunProgress({ run, progress }: { run: FinderRun; progress: Progress }) {
-  const totals = routeTotals(progress, run.routes);
-  return <section className="finder-progress" aria-label="Run progress">
-    <div className="finder-heading"><h2>Run progress</h2><span className="finder-pill" role="status">{run.status}</span></div>
-    <p>{totals.overall.good_saved} of {run.target_count} jobs saved · {run.message}</p>
-    {progress.errors.map(message => <p key={message} role="alert">{message}</p>)}
-    {Object.entries(progress.disabled).map(([name, reason]) => <p key={name}>{reason}</p>)}
-    <div className="flow-workspace"><RunGraph run={run} progress={progress} /><ActivityTicker progress={progress} /></div>
-    <h3>Route comparison</h3>
-    <div className="finder-scroll"><table aria-label="Route comparison"><thead><tr>{['Route', 'Found', 'Unique', 'Passed',
-      'Fit', 'Stretch', 'Saved', 'Model USD', 'Search USD', 'Held USD', 'USD / saved'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
-      <tbody>{Object.entries(totals.routes).map(([key, counts]) => <CostRow key={key} label={sources[key] || key} counts={counts} />)}</tbody>
-      <tfoot><CostRow label="Overall" counts={totals.overall} /></tfoot></table></div>
-  </section>;
+export function RunProgress({ run, view, error }: { run: FinderRun; view: Progress; error: string }) {
+  const totals = routeTotals(view, run.routes);
+  return <article className="rv-card"><p className="rv-kicker">Finder</p><h1>Finding jobs</h1>
+    <ol className="finder-steps" aria-label="Search progress">{stages.map((stage,i) => <li key={stage}
+      data-lit={i <= stages.indexOf(view.stage)} aria-current={stage === view.stage ? 'step' : undefined}>
+      <span>{stage}</span>
+      {stage === 'Searching' && <div className="finder-route-chips">{Object.entries(routes).map(([route, label]) =>
+        <small key={route} title={run.routes.includes(route) ? 'Jobs saved' : 'Route disabled'}>{label} · {totals.routes[route]?.good_saved ?? 0}</small>)}</div>}
+    </li>)}</ol>
+    <p className="finder-ticker" role="status" title={view.latest}>{view.latest}</p>
+    {error && <p className="rv-message" role="alert">{error}</p>}
+    <details className="finder-details"><summary>Details</summary>
+      <p>Spent {dollars(totals.overall.llm_usd + totals.overall.search_usd)}{totals.overall.held_usd > 0 &&
+        ' · ' + dollars(totals.overall.held_usd) + ' reserved'}</p>
+      <div className="finder-table"><table aria-label="Route comparison"><thead><tr>
+        {['Route','Found','Unique','Passed','Fit','Stretch','Saved','Cost','Cost / saved'].map(v => <th key={v}>{v}</th>)}
+      </tr></thead><tbody>{Object.entries(totals.routes).map(([r,c]) => <CostRow key={r} name={routes[r] || r} c={c} />)}</tbody>
+      <tfoot><CostRow name="Overall" c={totals.overall} /></tfoot></table></div>
+    </details>
+  </article>;
 }

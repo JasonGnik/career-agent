@@ -2,6 +2,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,8 +10,9 @@ from fastapi.testclient import TestClient
 from career_agent.api import LOCAL_SCOPE, create_app
 from career_agent.finder.backlog import Backlog
 from career_agent.finder.demo import Demo
-from career_agent.finder.runtime import DEMO_SCOPE, demo_store
-from career_agent.providers import ModelReply
+from career_agent.finder import runtime
+from career_agent.providers import AnthropicProvider, BudgetStop, ModelReply
+from career_agent.tavily_search import metered_search
 from career_agent.worker import tick
 
 
@@ -30,18 +32,34 @@ def test_criteria_validate_and_survive_api_restart(workspace, tmp_path):
     assert TestClient(create_app(tmp_path)).get('/finder/criteria').json() == changed
 
 
-def test_queued_demo_streams_progress_restores_backlog_and_labels(workspace, tmp_path, monkeypatch):
+@pytest.fixture
+def configured(monkeypatch):
+    monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
+    for key, value in {'CAREER_ALLOW_LIVE': '1', 'CAREER_RUN_CAP_USD': '1', 'CAREER_TOTAL_CAP_USD': '3',
+                       'CAREER_INPUT_USD_PER_MTOK': '.1', 'CAREER_OUTPUT_USD_PER_MTOK': '.5',
+                       'CAREER_SEARCH_PROVIDER': 'tavily', 'ANTHROPIC_API_KEY': 'test', 'TAVILY_API_KEY': 'test'}.items():
+        monkeypatch.setenv(key, value)
+
+
+@pytest.fixture
+def offline_runner(monkeypatch, configured):
+    def execute(store, scope, run_id, criteria):
+        runtime.require_live()
+        return runtime.run_finder(store, scope, run_id, criteria, dry_run=True)
+    monkeypatch.setattr('career_agent.finder.queue.run_live', execute)
+
+
+def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_runner):
     client, store = workspace
-    criteria = client.get('/finder/criteria').json()
-    client.put('/finder/criteria', json={**criteria, 'target_count': 3, 'enabled_routes': ['lever_site_search']})
-    response = client.post('/finder/runs', json={'dry_run': True})
+    criteria = {**client.get('/finder/criteria').json(), 'target_count': 3, 'enabled_routes': ['lever_site_search']}
+    response = client.post('/finder/runs', json={'criteria': criteria})
     assert response.status_code == 202
     run = response.json()
     rid = run['id']
-    assert run['status'] == 'queued' and run['dry_run']
-    assert client.post('/finder/runs', json={'dry_run': True}).json()['id'] == rid
-    assert client.get('/finder/runs/latest?dry_run=true').json() == run
-    assert client.get('/finder/runs/latest?dry_run=false').json() is None
+    assert run['status'] == 'queued' and 'dry_run' not in run
+    assert client.post('/finder/runs', json={}).json()['id'] == rid
+    assert client.get('/finder/runs/latest').json() == run
+    assert client.get('/finder/criteria').json() == criteria
     client.put('/finder/criteria', json={**criteria, 'target_count': 1})
     entered, release = Event(), Event()
     generate = Demo.generate
@@ -71,48 +89,67 @@ def test_queued_demo_streams_progress_restores_backlog_and_labels(workspace, tmp
     final = last['events'][-1]
     assert final['kind'] == 'summary' and final['overall']['good_saved'] == 3
     assert final['routes']['lever_site_search']['cost_usd'] == 0
-    assert client.get('/finder/backlog?dry_run=false').json() == []
-    endpoint = '/finder/backlog?dry_run=true'
+    endpoint = '/finder/backlog'
     jobs = client.get(endpoint).json()
     assert len(jobs) == 3 and jobs == sorted(jobs, key=lambda r: -r['rank_score'])
     assert {'location', 'url', 'title', 'company', 'reason', 'tier', 'posted_at', 'score', 'route'} <= jobs[0].keys()
     first, second = [j['id'] for j in jobs[:2]]
-    assert client.post(f'/finder/jobs/{first}/feedback?dry_run=false', json={'feedback': 'yes'}).status_code == 404
-    assert client.post(f'/finder/jobs/{first}/feedback?dry_run=true', json={'feedback': 'yes'}).json()['status'] == 'saved'
-    assert client.post(f'/finder/jobs/{second}/feedback?dry_run=true', json={'feedback': 'no'}).json()['status'] == 'skipped'
+    assert client.post(f'/finder/jobs/{first}/feedback?dry_run=false', json={'feedback': 'yes'}).status_code == 422
+    assert client.post(f'/finder/jobs/{first}/feedback', json={'feedback': 'yes'}).json()['status'] == 'saved'
+    assert client.post(f'/finder/jobs/{second}/feedback', json={'feedback': 'no'}).json()['status'] == 'skipped'
     after = client.get(endpoint).json()
     assert {j['id'] for j in after} == {j['id'] for j in jobs} - {second}
     assert next(j for j in after if j['id'] == first)['feedback'] == 'yes'
-    assert Backlog(demo_store(tmp_path), DEMO_SCOPE).agreement()['agreement_pct'] == 50
+    assert Backlog(store, LOCAL_SCOPE).agreement()['agreement_pct'] == 50
     assert store.run_cost(LOCAL_SCOPE, rid)['charges'] == []
 
 
-def test_paused_worker_executes_only_demo_and_live_gate_fails_clearly(workspace, monkeypatch):
+def test_live_off_and_legacy_requests_never_enqueue(workspace, monkeypatch):
     client, store = workspace
     monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
     monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
-    refusal = client.post('/finder/runs', json={'dry_run': False})
-    assert refusal.status_code == 409 and 'Live calls are disabled' in refusal.json()['detail']
-    assert client.post('/finder/runs', json={'dry_run': 'false'}).status_code == 422
-    queued = store.enqueue(LOCAL_SCOPE, {'mode': 'anthropic'})
-    store.start_experiment_budget(1)
-    store.pause_experiment_budget('offline test')
-    demo = client.post('/finder/runs', json={}).json()
-    assert tick(store) == (True, True)
-    assert client.get('/finder/runs/' + demo['id']).json()['status'] == 'completed'
-    assert store.get_run(LOCAL_SCOPE, queued)['status'] == 'queued'
-    assert client.get('/finder/runs/' + queued + '/events').status_code == 404
+    monkeypatch.delenv('CAREER_RUN_CAP_USD', raising=False)
+    assert client.get('/finder/status').json() == {'live_enabled': False, 'ready': False, 'run_cap_usd': 1, 'message': ''}
+    assert client.post('/finder/runs', json={}).status_code == 409
+    assert client.post('/finder/runs', json={'dry_run': True}).status_code == 422
+    assert client.post('/finder/runs?dry_run=true').status_code == 422
+    assert store.claim() is None
 
 
-def test_events_paging_is_scoped_and_omits_provider_payloads(workspace, tmp_path):
+def test_finder_default_cap_is_shared_by_model_and_search(workspace, configured, monkeypatch):
+    client, store = workspace
+    monkeypatch.delenv('CAREER_RUN_CAP_USD')
+    monkeypatch.setattr('anthropic.Anthropic', lambda **_: object())
+    model = AnthropicProvider(store, LOCAL_SCOPE, 'bounded', model_key='CAREER_FINDER_MODEL')
+    assert client.get('/finder/status').json()['run_cap_usd'] == model.run_cap == 1
+    store.reserve(LOCAL_SCOPE, 'bounded', .999, model.total_cap, model.run_cap)
+    monkeypatch.setattr('career_agent.tavily_search.search', lambda *a, **k: pytest.fail('Search exceeded cap'))
+    with pytest.raises(BudgetStop, match='Spending cap reached'):
+        metered_search(model, 'test', [], None, store, LOCAL_SCOPE, 'bounded')
+
+
+def test_backend_env_loaded_and_process_override(workspace, tmp_path, monkeypatch):
+    client, _ = workspace
+    monkeypatch.delenv('CAREER_CONFIG_ENV_ONLY', raising=False)
+    for key in ('CAREER_ALLOW_LIVE', 'CAREER_RUN_CAP_USD'):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr('career_agent.config.ROOT', tmp_path)
+    (tmp_path / 'backend').mkdir()
+    (tmp_path / '.env').write_text('CAREER_ALLOW_LIVE=0')
+    (tmp_path / 'backend/.env').write_text('CAREER_ALLOW_LIVE=1\nCAREER_RUN_CAP_USD=.75')
+    status = client.get('/finder/status').json()
+    assert status['live_enabled'] and status['run_cap_usd'] == .75
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
+    assert not client.get('/finder/status').json()['live_enabled']
+
+
+def test_events_paging_is_scoped_and_omits_provider_payloads(workspace, configured):
     client, store = workspace
     rid = client.post('/finder/runs', json={}).json()['id']
-    demo = demo_store(tmp_path)
-    demo.event(DEMO_SCOPE, rid, 'model_request', {'profile': 'test private fact'})
-    demo.event('other', rid, 'finder_test', {'reason': 'other scope'})
-    store.event(LOCAL_SCOPE, rid, 'finder_test', {'reason': 'wrong database'})
+    store.event(LOCAL_SCOPE, rid, 'model_request', {'profile': 'test private fact'})
+    store.event('other', rid, 'finder_test', {'reason': 'other scope'})
     for _ in range(202):
-        demo.event(DEMO_SCOPE, rid, 'finder_search', {'route': 'lever_site_search', 'urls': ['private test URL']})
+        store.event(LOCAL_SCOPE, rid, 'finder_search', {'route': 'lever_site_search', 'urls': ['private test URL']})
     path = f'/finder/runs/{rid}/events'
     first = client.get(path).json()
     assert len(first['events']) == 200 and first['has_more']
@@ -122,21 +159,25 @@ def test_events_paging_is_scoped_and_omits_provider_payloads(workspace, tmp_path
     assert client.get(path, params={'after': -1}).status_code == 422
 
 
-def test_incremental_job_decisions_explain_each_branch_outcome(workspace, tmp_path, monkeypatch):
+def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkeypatch, offline_runner):
     client, store = workspace
     route = 'lever_site_search'
     title = 'Data Analyst'
     criteria = {**client.get('/finder/criteria').json(), 'seed_titles': [title],
-                'enabled_routes': [route], 'target_count': 2, 'backlog_cap': 1}
+                'enabled_routes': [route], 'target_count': 2, 'backlog_cap': 1, 'posted_within_days': 10}
     assert client.put('/finder/criteria', json=criteria).status_code == 200
     # A malformed rewrite falls back to one seed, giving the example a stable order.
-    judgment = {'tier': 'stretch', 'score': 68, 'reason': 'Relevant reporting experience.'}
+    judgment = {'tier': 'stretch', 'score': 68, 'reason': 'Relevant reporting experience.',
+                'summary': 'Build reporting tools.', 'employment_type': 'Full-time', 'salary': '$99k',
+                'criteria_checks': [{'criterion': 'Role match', 'met': True, 'note': 'Reporting duties'},
+                                    {'criterion': 'SQL', 'met': False, 'note': 'SQL is incidental'}]}
     def generate(self, messages, tools, system, *, stage, output_limit):
         reply = {} if stage == 'finder_rewrite' else judgment
         return ModelReply([{'type': 'text', 'text': json.dumps(reply)}])
 
     def feed(self, ats, board, *, title, eu=False):
-        row = {'company': board, 'title': title, 'location': 'Chicago', 'description': 'SQL. Sample source text.',
+        row = {'company': board, 'title': title, 'location': 'Chicago', 'description': 'SQL. Full-time. Sample source text.',
+               'source_posted_at': datetime.now(timezone.utc).date().isoformat(),
                'url': f'https://jobs.lever.co/{board}/opening-1'}
         return [{**row, 'title': 'Senior ' + title, 'url': row['url'] + '-senior',
                  'description': row['description'] + ' Requires 8+ years of experience.'},
@@ -144,7 +185,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, tmp_pa
 
     monkeypatch.setattr(Demo, 'generate', generate)
     monkeypatch.setattr(Demo, 'feed', feed)
-    run = client.post('/finder/runs', json={'dry_run': True}).json()
+    run = client.post('/finder/runs', json={}).json()
     assert run['target_roles'] == criteria['target_roles']
     assert tick(store) == (True, True)
     path = f"/finder/runs/{run['id']}/events"
@@ -168,19 +209,17 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, tmp_pa
     assert client.get(path, params={'after': cursor}).json()['events'] == [e for e in events if e['id'] > cursor]
     end = client.get(path, params={'after': events[-1]['id']}).json()
     assert end['events'] == [] and not end['has_more'] and end['run']['status'] == 'completed'
-    with demo_store(tmp_path).db() as db:
+    card, = client.get('/finder/backlog').json()
+    checks = {c['criterion']: c for c in card['criteria_checks']}
+    assert checks['Location and remote work']['source'] == 'rules'
+    assert checks['Up to 4 years required']['met'] is None
+    assert checks['Posted within 10 days']['met'] and checks['Exclude overnight shift']['met']
+    assert checks['SQL'] == {'criterion': 'SQL', 'met': False, 'source': 'model', 'note': 'SQL is incidental'}
+    assert card['mismatch_flag'] == 'SQL · SQL is incidental'
+    assert card['summary'] == 'Build reporting tools.' and card['salary'] is None and card['employment_type'] == 'Full-time'
+    with store.db() as db:
         payloads = [r[0] for r in db.execute('SELECT payload FROM events WHERE run_id=?', (run['id'],))]
     assert not any('Sample source text' in p for p in payloads)
-
-
-def test_demo_delay_can_be_enabled_or_disabled_without_waiting(monkeypatch):
-    calls = []
-    monkeypatch.setattr('career_agent.finder.demo.time.sleep', calls.append)
-    Demo(None).pause()  # Tests run with zero delay.
-    assert calls == []
-    monkeypatch.setenv('CAREER_FINDER_DEMO_DELAY_MS', '150')
-    Demo(None).pause()
-    assert calls == [.15]
 
 
 def test_worker_rechecks_live_gate_and_restart_reports_interruption(workspace, monkeypatch):
@@ -189,13 +228,38 @@ def test_worker_rechecks_live_gate_and_restart_reports_interruption(workspace, m
     monkeypatch.setattr('career_agent.finder.queue.require_live', lambda: None)
     monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
     monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
-    rid = client.post('/finder/runs', json={'dry_run': False}).json()['id']
+    rid = client.post('/finder/runs', json={}).json()['id']
     assert tick(store) == (True, True)
     failed = client.get(f'/finder/runs/{rid}').json()
     assert failed['status'] == 'failed' and 'Live calls are disabled' in failed['message']
     assert store.run_cost(LOCAL_SCOPE, rid)['charges'] == []
-    demo = client.post('/finder/runs', json={'dry_run': True}).json()['id']
-    assert store.claim()['id'] == demo
+    next_run = client.post('/finder/runs', json={}).json()['id']
+    assert store.claim()['id'] == next_run
     assert tick(store, recover=True) == (False, True)
-    interrupted = client.get('/finder/runs/latest?dry_run=true').json()
+    interrupted = client.get('/finder/runs/latest').json()
     assert interrupted['status'] == 'interrupted' and 'stopped' in interrupted['message']
+
+def test_budget_pause_after_enqueue_reports_partial_and_leaves_other_work_queued(workspace, configured):
+    client, store = workspace
+    rid = client.post('/finder/runs', json={}).json()['id']
+    other = store.enqueue(LOCAL_SCOPE, {'agent': 'opportunity'})
+    store.start_experiment_budget(1)
+    store.pause_experiment_budget('offline test')
+    assert tick(store) == (False, True)
+    result = client.get(f'/finder/runs/{rid}/events').json()['run']
+    assert result['status'] == 'partial' and 'spending allowance' in result['message']
+    assert store.get_run(LOCAL_SCOPE, other)['status'] == 'queued'
+    assert not client.get('/finder/status').json()['ready']
+
+
+def test_older_finder_jobs_preserve_original_evidence(workspace, tmp_path):
+    _, store = workspace
+    with store.db() as db:
+        db.execute('ALTER TABLE finder_jobs DROP COLUMN assessment')
+        posting = {'company': 'Old Co', 'title': 'Analyst', 'location': 'Chicago',
+                   'url': 'https://jobs.lever.co/old/1', 'posted_at': None}
+        db.execute("""INSERT INTO finder_jobs (scope,run_id,canonical_url,company_key,route,posting,
+            tier,score,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""", (LOCAL_SCOPE, 'old-run',
+            posting['url'], 'oldco', 'lever_site_search', json.dumps(posting), 'fit', 80, 'Original reason', '2026-01-01'))
+    card, = TestClient(create_app(tmp_path)).get('/finder/backlog').json()
+    assert card['summary'] == 'Original reason' and card['criteria_checks'] == [] and card['mismatch_flag'] is None
