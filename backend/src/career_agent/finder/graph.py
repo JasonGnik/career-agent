@@ -1,0 +1,268 @@
+"""A fixed graph. Each branch advances its own lazy source iterator and saves as it goes."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, fields
+from datetime import datetime, timezone
+from itertools import product
+from math import ceil
+from threading import Condition, Event
+
+from ..job_identity import canonical_posting
+from ..profile_facts import profile_facts
+from ..providers import BudgetStop
+from ..relevance import QUEUE_TIERS, qualifications
+from .backlog import Backlog, company_key
+from .criteria import rejection
+from .model import judge, rewrite
+from .sources import BranchBudget
+
+
+@dataclass
+class Stats:
+    jobs_found: int = 0
+    unique: int = 0
+    passed_filter: int = 0
+    judged_fit: int = 0
+    judged_stretch: int = 0
+    good_saved: int = 0
+    searches: int = 0
+    search_credits: float = 0
+    search_usd: float = 0
+    llm_usd: float = 0
+    held_usd: float = 0
+
+    def add(self, other):
+        for f in fields(self):
+            setattr(self, f.name, getattr(self, f.name) + getattr(other, f.name))
+
+    def report(self):
+        cost = self.llm_usd + self.search_usd
+        return {**asdict(self), 'cost_usd': cost,
+                'cost_per_good_job': cost / self.good_saved if self.good_saved else None}
+
+
+class Admissions:
+    """Reserve one of N slots and both identity keys before a branch can pay for a judgment."""
+    def __init__(self, target, backlog):
+        self.target, self.backlog = target, backlog
+        self.lock = Condition()
+        self.stop = Event()
+        self.seen = set()
+        self.pending_companies = set()
+        self.saved = 0
+        self.reason = None
+
+    def halt(self, reason):
+        with self.lock:
+            self.reason = self.reason or reason
+            self.stop.set()
+            self.lock.notify_all()
+
+    def claim(self, key, company):
+        with self.lock:
+            self.lock.wait_for(lambda: self.stop.is_set() or key in self.seen or (
+                company not in self.pending_companies and self.saved + len(self.pending_companies) < self.target))
+            if self.stop.is_set():
+                return 'stopped'
+            if key in self.seen or self.backlog.contains(key, company):
+                return 'duplicate URL or company in backlog/applied'
+            self.seen.add(key)
+            self.pending_companies.add(company)
+            return None
+
+    def finish(self, company, saved):
+        with self.lock:
+            self.pending_companies.remove(company)
+            self.saved += int(saved)
+            if self.saved == self.target:
+                self.halt('target_reached')
+            self.lock.notify_all()
+
+
+class Branch:
+    def __init__(self, graph, title, source):
+        self.graph, self.title, self.source = graph, title, source
+        self.stats = Stats()
+        self.rows = None
+        self.stop_reason = None
+
+    def event(self, kind, **payload):
+        if kind == 'search':
+            self.stats.searches += 1
+            self.stats.search_credits += payload['credits']
+            self.stats.search_usd += payload['cost_usd']
+        self.graph.event(kind, route=self.source.route, title_variant=self.title, **payload)
+
+    def consider(self, job):
+        g, stats = self.graph, self.stats
+        stats.jobs_found += 1
+        key, company = canonical_posting(job.url), company_key(job.company)
+        if not key or not company or job.route != self.source.route:
+            self.event('filter_reject', url=job.url, reason='invalid source identity')
+            return
+        skip = g.admissions.claim(key, company)
+        if skip:
+            if skip != 'stopped':
+                self.event('dedupe_skip', url=job.url, reason=skip)
+            return
+        saved = None
+        try:
+            stats.unique += 1
+            reason = rejection(job, g.criteria, g.today)
+            if not reason and g.check_link and not g.check_link(job.url):
+                reason = 'posting link unavailable'
+            if reason:
+                self.event('filter_reject', url=job.url, reason=reason)
+                return
+            stats.passed_filter += 1
+            if g.admissions.stop.is_set():
+                return
+            verdict, cost = judge(g.provider, job, g.criteria, g.facts)
+            stats.llm_usd += cost
+            self.event('judge', url=job.url, cost_usd=cost,
+                       judgment=verdict.model_dump() if verdict else None,
+                       valid=verdict is not None)
+            if not verdict or verdict.tier not in QUEUE_TIERS:
+                return
+            if verdict.tier == 'fit':
+                stats.judged_fit += 1
+            else:
+                stats.judged_stretch += 1
+            saved = g.backlog.save(g.run_id, job, verdict, key, company)
+            if saved is None:
+                self.event('dedupe_skip', url=job.url, reason='concurrent backlog insert or application')
+            else:
+                stats.good_saved += 1
+                self.event('save', job_id=saved, url=job.url)
+        except BudgetStop:
+            g.admissions.halt('budget_stop')
+            raise
+        finally:
+            g.admissions.finish(company, saved is not None)
+
+    def advance(self, share):
+        g = self.graph
+        try:
+            limit = g.criteria.per_branch_search_budget
+            if self.rows is None:
+                self.event('branch_start', share=share, search_budget=limit)
+                budget = BranchBudget(limit, g.admissions.stop.is_set, self.event)
+                self.rows = iter(self.source.search(self.title, g.criteria, budget)) if limit and not g.admissions.stop.is_set() else iter(())
+            before = self.stats.good_saved
+            while not g.admissions.stop.is_set() and self.stats.good_saved - before < share:
+                job = next(self.rows, None)
+                if job is None:
+                    self.stop_reason = 'search_budget' if self.stats.searches >= limit else 'supply_exhausted'
+                    break
+                self.consider(job)
+        except BudgetStop as exc:
+            g.admissions.halt('budget_stop')
+            self.stop_reason = 'budget_stop'
+            self.event('branch_error', reason=str(exc))
+        except (RuntimeError, OSError, ValueError) as exc:
+            g.admissions.halt('failed')
+            self.stop_reason = 'failed'
+            self.event('branch_error', error_type=type(exc).__name__)
+
+
+class Finder:
+    def __init__(self, store, scope, run_id, criteria, provider, sources, *, check_link=None):
+        self.store, self.scope, self.run_id = store, scope, run_id
+        self.criteria, self.provider, self.sources = criteria, provider, sources
+        self.check_link = check_link
+        self.today = datetime.now(timezone.utc).date()
+        self.backlog = Backlog(store, scope)
+        self.admissions = Admissions(criteria.target_count, self.backlog)
+        self.facts = qualifications(profile_facts(store, scope))
+
+    def event(self, kind, **payload):
+        self.store.event(self.scope, self.run_id, 'finder_' + kind, {'cost_usd': 0, **payload})
+
+    def run(self):
+        c = self.criteria
+        unknown = set(c.enabled_routes) - self.sources.keys()
+        if unknown:
+            raise ValueError('Unknown Finder routes: ' + ', '.join(sorted(unknown)))
+        routes = {r: Stats() for r in c.enabled_routes}
+        active, disabled = [], {}
+        for route in routes:
+            source = self.sources[route]
+            if reason := getattr(source, 'disabled_reason', None):
+                disabled[route] = reason
+                self.event('source_disabled', route=route, reason=reason)
+            else:
+                active.append(source)
+        branches, rewrite_cost = [], 0
+        if active:
+            try:
+                rewritten, rewrite_cost = rewrite(self.provider, c)
+                titles = rewritten.titles if rewritten else c.seed_titles
+                self.event('rewrite', titles=titles, fallback=rewritten is None, cost_usd=rewrite_cost)
+                branches = [Branch(self, title, source) for title, source in product(titles, active)]
+                self.fan_out(branches)
+            except BudgetStop as exc:
+                self.admissions.halt('budget_stop')
+                self.event('budget_stop', reason=str(exc))
+            except (RuntimeError, OSError, ValueError) as exc:
+                self.admissions.halt('failed')
+                self.event('rewrite_error', error_type=type(exc).__name__)
+        for branch in branches:
+            branch.event('branch_stop', reason=branch.stop_reason or self.admissions.reason,
+                         **branch.stats.report())
+            routes[branch.source.route].add(branch.stats)
+        ranked, trimmed = self.backlog.rank(c, self.today)
+        self.event('rank', ranked=[{'id': r['id'], 'score': r['rank_score']} for r in ranked], trimmed=trimmed)
+        # Provider failures can retain reservations; reconcile live charges even when no reply returned.
+        rewrite_cost, rewrite_held = self.reconcile_costs(routes, rewrite_cost)
+        overall = Stats(llm_usd=rewrite_cost, held_usd=rewrite_held)
+        for stats in routes.values():
+            overall.add(stats)
+        stopped = self.admissions.reason
+        if not stopped:
+            if not active:
+                stopped = 'sources_disabled'
+            elif all(b.stop_reason == 'search_budget' for b in branches):
+                stopped = 'search_budget'
+            else:
+                stopped = 'supply_exhausted'
+        summary = {'run_id': self.run_id, 'stop_reason': stopped, 'target_count': c.target_count,
+                   'rewrite_usd': rewrite_cost, 'routes': {r: s.report() for r, s in routes.items()},
+                   'overall': overall.report(), 'disabled_routes': disabled}
+        self.event('summary', **{k: v for k, v in summary.items() if k != 'run_id'})
+        return ranked, summary
+
+    def fan_out(self, branches):
+        remaining = branches
+        with ThreadPoolExecutor(max_workers=min(12, len(branches))) as pool:
+            while remaining and not self.admissions.stop.is_set():
+                share = ceil((self.criteria.target_count - self.admissions.saved) / len(remaining))
+                futures = [pool.submit(branch.advance, share) for branch in remaining]
+                for future in futures:
+                    future.result()
+                remaining = [branch for branch in remaining if branch.stop_reason is None]
+
+    def reconcile_costs(self, routes, rewrite_cost):
+        """Only read accounting events. Provider request payloads may contain full postings."""
+        with self.store.db() as db:
+            charges = db.execute("""SELECT kind, json_extract(e.payload,'$.route') AS route,
+                    json_extract(e.payload,'$.stage') AS stage, count(*) AS calls,
+                    sum(coalesce(c.actual,0)) AS cost,
+                    sum(CASE WHEN c.actual IS NULL THEN c.reserved ELSE 0 END) AS held
+                FROM events e JOIN charges c ON c.id=json_extract(e.payload,'$.charge_id')
+                WHERE e.scope=? AND e.run_id=? AND kind IN ('request_started','search_request_started')
+                GROUP BY kind, route, stage""", (self.scope, self.run_id)).fetchall()
+        rewrite_held = 0
+        for row in charges:
+            if row['stage'] == 'finder_rewrite':
+                rewrite_cost, rewrite_held = row['cost'], row['held']
+                continue
+            if row['kind'] == 'search_request_started':
+                stats = routes[row['route']]
+                stats.search_usd = row['cost']
+                stats.search_credits = row['cost'] / self.criteria.tavily_credit_usd
+                stats.searches = row['calls']
+            else:
+                route = row['stage'].removeprefix('finder_judge/')
+                stats = routes[route]
+                stats.llm_usd = row['cost']
+            stats.held_usd += row['held']
+        return rewrite_cost, rewrite_held
