@@ -1,5 +1,6 @@
 """Offline Finder UI endpoints through the same worker tick as the daemon."""
 import json
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from datetime import datetime, timezone
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from career_agent.api import LOCAL_SCOPE, create_app
 from career_agent.finder.backlog import Backlog
+from career_agent.finder.criteria import Criteria
 from career_agent.finder.demo import Demo
 from career_agent.finder import runtime
 from career_agent.providers import AnthropicProvider, BudgetStop, ModelReply
@@ -19,15 +21,22 @@ from career_agent.worker import tick
 @pytest.fixture
 def workspace(tmp_path):
     app = create_app(tmp_path)
+    example = Path(__file__).parents[1] / 'criteria.example.yaml'
+    app.state.store.put(LOCAL_SCOPE, 'settings', 'finder_criteria', {'criteria': Criteria.load(example).model_dump()})
+    with app.state.store.db() as db:
+        db.execute("""INSERT INTO profile_facts VALUES ('example',?,'skills','skills.sql','"SQL"','resume','example',
+                      'SQL',1,'active','today','today')""", (LOCAL_SCOPE,))
     return TestClient(app), app.state.store
 
 
 def test_criteria_validate_and_survive_api_restart(workspace, tmp_path):
     client, _ = workspace
     initial = client.get('/finder/criteria').json()
-    changed = {**initial, 'seed_titles': ['Research Analyst'], 'target_count': 4, 'max_years_required': None}
+    changed = {**initial, 'seed_titles': ['Research Analyst'], 'target_count': 4, 'max_years_required': None,
+               'excluded_title_terms': ['director'], 'candidate_notes': 'Seeking research work.', 'salary_min': 70000}
     assert client.put('/finder/criteria', json=changed).json() == changed
-    for invalid in [{'target_count': 0}, {'remote_ok': 'yes'}, {'enabled_routes': ['typo']}, {'surprise': 1}]:
+    for invalid in [{'target_count': 0}, {'remote_ok': 'yes'}, {'enabled_routes': ['typo']},
+                    {'salary_min': -1}, {'excluded_title_terms': [' ']}, {'surprise': 1}]:
         assert client.put('/finder/criteria', json={**changed, **invalid}).status_code == 422
     assert TestClient(create_app(tmp_path)).get('/finder/criteria').json() == changed
 
@@ -51,7 +60,7 @@ def offline_runner(monkeypatch, configured):
 
 def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_runner):
     client, store = workspace
-    criteria = {**client.get('/finder/criteria').json(), 'target_count': 3, 'enabled_routes': ['lever_site_search']}
+    criteria = {**client.get('/finder/criteria').json(), 'target_count': 3, 'enabled_routes': ['greenhouse_site_search']}
     response = client.post('/finder/runs', json={'criteria': criteria})
     assert response.status_code == 202
     run = response.json()
@@ -88,7 +97,7 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
     assert last['run']['status'] == 'completed' and last['run']['target_count'] == 3
     final = last['events'][-1]
     assert final['kind'] == 'summary' and final['overall']['good_saved'] == 3
-    assert final['routes']['lever_site_search']['cost_usd'] == 0
+    assert final['routes']['greenhouse_site_search']['cost_usd'] == 0
     endpoint = '/finder/backlog'
     jobs = client.get(endpoint).json()
     assert len(jobs) == 3 and jobs == sorted(jobs, key=lambda r: -r['rank_score'])
@@ -149,7 +158,7 @@ def test_events_paging_is_scoped_and_omits_provider_payloads(workspace, configur
     store.event(LOCAL_SCOPE, rid, 'model_request', {'profile': 'test private fact'})
     store.event('other', rid, 'finder_test', {'reason': 'other scope'})
     for _ in range(202):
-        store.event(LOCAL_SCOPE, rid, 'finder_search', {'route': 'lever_site_search', 'urls': ['private test URL']})
+        store.event(LOCAL_SCOPE, rid, 'finder_search', {'route': 'greenhouse_site_search', 'urls': ['private test URL']})
     path = f'/finder/runs/{rid}/events'
     first = client.get(path).json()
     assert len(first['events']) == 200 and first['has_more']
@@ -161,7 +170,7 @@ def test_events_paging_is_scoped_and_omits_provider_payloads(workspace, configur
 
 def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkeypatch, offline_runner):
     client, store = workspace
-    route = 'lever_site_search'
+    route = 'greenhouse_site_search'
     title = 'Data Analyst'
     criteria = {**client.get('/finder/criteria').json(), 'seed_titles': [title],
                 'enabled_routes': [route], 'target_count': 2, 'backlog_cap': 1, 'posted_within_days': 10}
@@ -178,10 +187,10 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     def feed(self, ats, board, *, title, eu=False):
         row = {'company': board, 'title': title, 'location': 'Chicago', 'description': 'SQL. Full-time. Sample source text.',
                'source_posted_at': datetime.now(timezone.utc).date().isoformat(),
-               'url': f'https://jobs.lever.co/{board}/opening-1'}
-        return [{**row, 'title': 'Senior ' + title, 'url': row['url'] + '-senior',
+               'url': f'https://job-boards.greenhouse.io/{board}/jobs/111'}
+        return [{**row, 'title': 'Senior ' + title, 'url': row['url'] + '2',
                  'description': row['description'] + ' Requires 8+ years of experience.'},
-                row, {**row, 'url': row['url'] + '-other'}], []
+                row, {**row, 'url': row['url'] + '3'}], []
 
     monkeypatch.setattr(Demo, 'generate', generate)
     monkeypatch.setattr(Demo, 'feed', feed)
@@ -258,10 +267,10 @@ def test_older_finder_jobs_preserve_original_evidence(workspace, tmp_path):
     with store.db() as db:
         db.execute('ALTER TABLE finder_jobs DROP COLUMN assessment')
         posting = {'company': 'Old Co', 'title': 'Analyst', 'location': 'Chicago',
-                   'url': 'https://jobs.lever.co/old/1', 'posted_at': None}
+                   'url': 'https://job-boards.greenhouse.io/old/jobs/1', 'posted_at': None}
         db.execute("""INSERT INTO finder_jobs (scope,run_id,canonical_url,company_key,route,posting,
             tier,score,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""", (LOCAL_SCOPE, 'old-run',
-            posting['url'], 'oldco', 'lever_site_search', json.dumps(posting), 'fit', 80, 'Original reason', '2026-01-01'))
+            posting['url'], 'oldco', 'greenhouse_site_search', json.dumps(posting), 'fit', 80, 'Original reason', '2026-01-01'))
     card, = TestClient(create_app(tmp_path)).get('/finder/backlog').json()
     assert card['summary'] == 'Original reason' and card['criteria_checks'] == [] and card['mismatch_flag'] is None
 
@@ -269,7 +278,7 @@ def test_older_finder_jobs_preserve_original_evidence(workspace, tmp_path):
 def test_truncated_judgments_are_metered_and_explained_in_final_run(workspace, monkeypatch, offline_runner):
     client, store = workspace
     cfg = {**client.get('/finder/criteria').json(), 'seed_titles': ['Data Analyst'],
-           'enabled_routes': ['lever_site_search'], 'per_branch_search_budget': 1}
+           'enabled_routes': ['greenhouse_site_search'], 'per_branch_search_budget': 1}
     attempts = 0
     def generate(self, messages, tools, system, *, stage, output_limit):
         nonlocal attempts
@@ -295,24 +304,24 @@ def test_truncated_judgments_are_metered_and_explained_in_final_run(workspace, m
     assert len(invalid) == 3 and attempts == 5
     assert all(e['stop_reason'] == 'max_tokens' and e['reason'] == 'Output limit reached' for e in invalid)
     summary = batch['events'][-1]
-    for counts in (summary['overall'], summary['routes']['lever_site_search']):
+    for counts in (summary['overall'], summary['routes']['greenhouse_site_search']):
         assert (counts['judge_invalid'], counts['judged'], counts['good_saved']) == (3, 5, 0)
         assert counts['llm_usd'] == pytest.approx(.03)
 
 
 def test_finished_search_explains_scans_rejections_and_failed_feeds(workspace, monkeypatch, offline_runner):
     client, store = workspace
-    cfg = {**client.get('/finder/criteria').json(), 'enabled_routes': ['lever_site_search'],
+    cfg = {**client.get('/finder/criteria').json(), 'enabled_routes': ['greenhouse_site_search'],
            'seed_titles': ['Analyst'], 'per_branch_search_budget': 1}
     monkeypatch.setattr(Demo, 'generate', lambda *a, **kw: ModelReply([{'type': 'text', 'text': '{}'}]))
-    monkeypatch.setattr(Demo, 'search', lambda *a: (['https://jobs.lever.co/good', 'https://jobs.lever.co/gone',
-                                                     'https://jobs.lever.co/slow'], 0))
+    monkeypatch.setattr(Demo, 'search', lambda *a: (['https://job-boards.greenhouse.io/good', 'https://job-boards.greenhouse.io/gone',
+                                                     'https://job-boards.greenhouse.io/slow'], 0))
     def feed(self, ats, board, *, title, eu=False):
         if board == 'gone':
             return [], [{'board': board, 'reason': 'HTTP 404'}]
         if board == 'slow':
             return [], [{'board': board, 'reason': 'Source unavailable', 'error_type': 'ReadTimeout'}]
-        return [dict(company=board, title=t, location='Berlin', description='SQL', url=f'https://jobs.lever.co/good/{i}')
+        return [dict(company=board, title=t, location='Berlin', description='SQL', url=f'https://job-boards.greenhouse.io/good/jobs/{i}')
                 for i, t in enumerate(['Sales', 'Design', 'Data Analyst'])], []
     monkeypatch.setattr(Demo, 'feed', feed)
     rid = client.post('/finder/runs', json={'criteria': cfg}).json()['id']
@@ -325,14 +334,14 @@ def test_finished_search_explains_scans_rejections_and_failed_feeds(workspace, m
     assert run['message'] == '2 of 3 employer feeds could not be read.'
     failures = [e for e in batch['events'] if e['kind'] == 'feed_error']
     assert [(e['route'], e['board_token'], e['http_status'], e['error_type']) for e in failures] == [
-        ('lever_site_search', 'gone', 404, None), ('lever_site_search', 'slow', None, 'ReadTimeout')]
+        ('greenhouse_site_search', 'gone', 404, None), ('greenhouse_site_search', 'slow', None, 'ReadTimeout')]
 
 
 def test_historical_finished_summary_uses_scoped_trace_without_replaying_it_in_browser(workspace, configured):
     client, store = workspace
     rid = client.post('/finder/runs', json={}).json()['id']
     for board, failed in [('first', True), ('first', False), ('second', True), ('second', True)]:
-        store.event(LOCAL_SCOPE, rid, 'finder_feed_fetch', {'board': board, 'route': 'lever_site_search',
+        store.event(LOCAL_SCOPE, rid, 'finder_feed_fetch', {'board': board, 'route': 'greenhouse_site_search',
                     'errors': [{'reason': 'HTTP 404'}] if failed else []})
     for reason in ['title outside configured roles and seed titles'] * 3 + ['location outside configured locations'] * 2:
         store.event(LOCAL_SCOPE, rid, 'finder_filter_reject', {'reason': reason})
@@ -344,3 +353,102 @@ def test_historical_finished_summary_uses_scoped_trace_without_replaying_it_in_b
     assert run['message'] == '1 of 2 employer feeds could not be read.'
     assert run['outcome'] == {'scanned': 12941, 'judged': 63, 'saved': 0, 'cost_usd': .633,
                               'top_reasons': ['title', 'location'], 'feeds': 2, 'failed_feeds': 1}
+
+
+def test_empty_profile_and_incomplete_criteria_block_a_search(tmp_path, configured, monkeypatch):
+    app = create_app(tmp_path)
+    client = TestClient(app)
+    criteria = client.get('/finder/criteria').json()
+    assert not criteria['target_roles'] and not criteria['locations'] and not criteria['remote_ok']
+    assert set(criteria['enabled_routes']) == {'greenhouse_site_search', 'ashby_site_search'}
+    assert client.get('/finder/profile').json()['facts'] == []
+    message = 'Upload your resume first. The fit judge needs it.'
+    assert client.get('/finder/status').json()['ready'] is False
+    assert client.get('/finder/status').json()['message'] == message
+    request = client.post('/finder/runs', json={'criteria': {**criteria, 'target_roles': ['Engineer'], 'remote_ok': True}})
+    assert (request.status_code, request.json()['detail']) == (409, message)
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
+    identity = b'Example Candidate\nexample@example.test\n(312) 555-0100'
+    assert client.post('/profile/import/resume', files={'file': ('header.txt', identity, 'text/plain')}).status_code == 200
+    assert client.get('/finder/profile').json()['facts'] == []
+    assert client.get('/finder/status').json()['message'] == message
+    assert app.state.store.runs(LOCAL_SCOPE) == []
+
+
+def test_resume_upload_and_replacement_feed_exactly_the_disclosed_facts_to_judge(tmp_path, configured, monkeypatch):
+    app = create_app(tmp_path)
+    store, client = app.state.store, TestClient(app)
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
+    old = b'Synthetic Applicant\nSkills\nObsoleteSkill'
+    fresh = b"""Synthetic Applicant
+applicant@example.test | (312) 555-0100
+Experience
+Data Analyst at Sample Co
+January 2020 - January 2022
+- Built reports. Contact applicant@example.test or (312) 555-0100. Other office: +44 20 7946 0123.
+Skills
+SQL, Python
+Education
+Example University
+Bachelor of Science
+"""
+
+    def upload(name, document):
+        response = client.post('/profile/import/resume', files={'file': (name, document, 'text/plain')})
+        assert response.status_code == 200, response.text
+        return client.get('/finder/profile').json()
+
+    assert 'ObsoleteSkill' in str(upload('older.txt', old)['facts'])
+    visible = upload('current.txt', fresh)
+    assert visible['resume_name'] == 'current.txt' and visible['imported_at'] and visible['updated_at']
+    assert set(visible['counts']) >= {'document', 'experience', 'education', 'skills', 'identity'}
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM profile_facts WHERE scope=? AND category='identity' AND key='identity.email'",
+                          (LOCAL_SCOPE,)).fetchone()[0] == 1
+    rendered = json.dumps(visible['facts'])
+    for expected in ('Data Analyst', 'Sample Co', 'January 2020', 'January 2022', 'Built reports.', 'SQL', 'Example University'):
+        assert expected in rendered
+    for private in ('identity.', 'applicant@example.test', 'applicant-example-test', '(312) 555-0100', '7946 0123', 'ObsoleteSkill'):
+        assert private not in rendered
+
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    assert client.get('/finder/status').json()['ready']
+    criteria = client.get('/finder/criteria').json()
+    for incomplete in ({}, {'target_roles': ['Data Analyst']}, {'remote_ok': True}):
+        result = client.post('/finder/runs', json={'criteria': {**criteria, **incomplete}})
+        assert (result.status_code, result.json()['detail']) == (409, 'Add at least one target role and a location or remote.')
+    settings = {**criteria, 'target_roles': ['Data Analyst'], 'remote_ok': True, 'target_count': 1}
+    model = Demo(Criteria(**settings))
+    observed = []
+    generate = model.generate
+
+    def capture(messages, tools, system, *, stage, output_limit):
+        if stage.startswith('finder_judge/'):
+            observed.append(json.loads(messages[0]['content'])['profile_facts'])
+        return generate(messages, tools, system, stage=stage, output_limit=output_limit)
+
+    monkeypatch.setattr(model, 'generate', capture)
+    monkeypatch.setattr(runtime, 'AnthropicProvider', lambda *args, **kwargs: model)
+    monkeypatch.setattr(runtime, 'live_index', lambda *_: model)
+    monkeypatch.setattr(runtime, 'source_registry', lambda provider: provider.sources())
+    started = client.post('/finder/runs', json={'criteria': settings})
+    assert started.status_code == 202
+    assert tick(store) == (True, True)
+    assert observed == [visible['facts']]
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
+    restored = upload('replacement.txt', old)
+    assert restored['resume_name'] == 'replacement.txt'
+    assert 'ObsoleteSkill' in str(restored['facts']) and 'Sample Co' not in str(restored['facts'])
+
+
+def test_retired_route_can_be_read_in_history_but_cannot_be_started(workspace, configured):
+    client, store = workspace
+    criteria = client.get('/finder/criteria').json()
+    old = {**criteria, 'enabled_routes': ['retired_site_search', 'ashby_site_search']}
+    store.put(LOCAL_SCOPE, 'settings', 'finder_criteria', {'criteria': old})
+    assert client.get('/finder/criteria').json()['enabled_routes'] == ['ashby_site_search']
+    assert client.post('/finder/runs', json={'criteria': old}).status_code == 422
+    with store.db() as db:
+        db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', ('historic', LOCAL_SCOPE, 'completed',
+                   json.dumps({'agent': 'finder', 'criteria': old, 'summary': 'target reached'}), '2026-01-01'))
+    assert client.get('/finder/runs/latest').json()['routes'] == old['enabled_routes']

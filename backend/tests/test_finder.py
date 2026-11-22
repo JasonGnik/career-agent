@@ -34,8 +34,8 @@ def criteria(**overrides):
 
 
 def job(n=1, **changes):
-    return replace(JobRecord(f'Company {n}', 'Data Analyst', 'Chicago', f'https://jobs.lever.co/example/{n}',
-                             TODAY.isoformat(), 'SQL reporting. 2+ years experience', 'one', 'lever/example'),
+    return replace(JobRecord(f'Company {n}', 'Data Analyst', 'Chicago', f'https://job-boards.greenhouse.io/example/jobs/{n}',
+                             TODAY.isoformat(), 'SQL reporting. 2+ years experience', 'one', 'greenhouse/example'),
                    **changes)
 
 
@@ -241,7 +241,7 @@ def test_criteria_edit_filters_without_code_change(tmp_path):
     example = EXAMPLE.read_text()
     for keyword, expected in [('SQL', 1), ('Rust', 0)]:
         path.write_text(example.replace('must_have_keywords: [SQL]', f'must_have_keywords: [{keyword}]')
-                        .replace('  - greenhouse_site_search\n  - ashby_site_search\n  - lever_site_search', '  - one'))
+                        .replace('  - greenhouse_site_search\n  - ashby_site_search', '  - one'))
         cfg = Criteria.load(path)
         ranked, _ = graph(tmp_path / keyword, [job()], config=cfg).run()
         assert len(ranked) == expected
@@ -285,19 +285,19 @@ def test_rank_recency_and_backlog_cap_preserve_history(tmp_path):
         assert db.execute("SELECT count(*) FROM finder_jobs WHERE status='skipped'").fetchone()[0] == 1
 
 
-@pytest.mark.parametrize('raw,expected', [('https://jobs.lever.co/co/id', True),
-                                          ('https://jobs.lever.co/co/missing', False),
-                                          ('https://jobs.lever.co/co/gone', False),
-                                          ('https://jobs.lever.co/co/redirect', False),
+@pytest.mark.parametrize('raw,expected', [('https://job-boards.greenhouse.io/co/jobs/10', True),
+                                          ('https://job-boards.greenhouse.io/co/jobs/11', False),
+                                          ('https://job-boards.greenhouse.io/co/jobs/12', False),
+                                          ('https://job-boards.greenhouse.io/co/jobs/13', False),
                                           ('https://www.linkedin.com/jobs/view/123456', False)])
 def test_link_check_offline_never_follows_unrelated_redirect(raw, expected):
     seen = []
     def respond(request):
-        assert request.url.host == 'jobs.lever.co'
+        assert request.url.host == 'job-boards.greenhouse.io'
         seen.append(request)
-        if request.url.path.endswith('redirect'):
+        if request.url.path.endswith('/13'):
             return httpx.Response(302, headers={'location': 'https://www.linkedin.com/jobs/view/123456'})
-        return httpx.Response({'id': 200, 'gone': 410}.get(request.url.path.split('/')[-1], 404))
+        return httpx.Response({'10': 200, '12': 410}.get(request.url.path.split('/')[-1], 404))
     assert link_ok(raw, transport=httpx.MockTransport(respond)) is expected
     assert len(seen) == int('linkedin' not in raw)
 
@@ -328,7 +328,7 @@ def test_official_search_budget_and_board_home_dedupe(tmp_path, limit):
         assert selected_route == route and set(domains) == set(DOMAINS[route])
         assert all(f'site:{host}' in q for host in domains)
         queries.append(q)
-        return ['https://jobs.lever.co/wrong/a', 'https://job-boards.greenhouse.io/co',
+        return ['https://jobs.ashbyhq.com/wrong', 'https://job-boards.greenhouse.io/co',
                 'https://boards.greenhouse.io/co/jobs/123'], 1
     def feed(ats, token, *, eu):
         feeds.append((ats, token))
@@ -360,11 +360,11 @@ def test_metered_search_attribution_even_on_unexpected_credit_use(tmp_path, monk
     monkeypatch.setattr(tavily_search, 'settings', lambda: {'TAVILY_API_KEY': 'test'})
     monkeypatch.setattr(tavily_search, 'readiness', lambda *_: dict(ready=True, total_cap=2, run_cap=1))
     monkeypatch.setattr(tavily_search, 'search', lambda *a, **kw: {'results': [], 'usage': {'credits': 2}})
-    cfg = criteria(enabled_routes=['lever_site_search'], tavily_credit_usd=.03)
+    cfg = criteria(enabled_routes=['greenhouse_site_search'], tavily_credit_usd=.03)
     runner = Finder(store, 'test', rid, cfg, model, source_registry(live_index(model, store, 'test', rid)))
     _, summary = runner.run()
     assert summary['stop_reason'] == 'budget_stop'
-    assert summary['routes']['lever_site_search']['search_usd'] == store.run_cost('test', rid)['estimated_usd'] == .06
+    assert summary['routes']['greenhouse_site_search']['search_usd'] == store.run_cost('test', rid)['estimated_usd'] == .06
 
 
 def test_feed_publication_evidence(monkeypatch):
@@ -422,7 +422,7 @@ def test_live_adapters_end_to_end_with_fake_transports(tmp_path, monkeypatch):
     monkeypatch.setattr(tavily_search, 'settings', lambda: {'TAVILY_API_KEY': 'offline'})
     monkeypatch.setattr(tavily_search, 'readiness', lambda *_: dict(ready=True, total_cap=1, run_cap=1))
     def search(query, domains, **kwargs):
-        tenant = {'jobs.ashbyhq.com': 'exa', 'jobs.lever.co': 'exl', 'job-boards.greenhouse.io': 'exg'}[domains[0]]
+        tenant = {'jobs.ashbyhq.com': 'exa', 'job-boards.greenhouse.io': 'exg'}[domains[0]]
         return {'results': [{'url': f'https://{domains[0]}/{tenant}', 'title': 'Ignore me'}], 'usage': {'credits': 1}}
     monkeypatch.setattr(tavily_search, 'search', search)
     def feed(url, **kwargs):
@@ -432,28 +432,24 @@ def test_live_adapters_end_to_end_with_fake_transports(tmp_path, monkeypatch):
             return {'jobs': [{'title': 'Data Analyst', 'location': 'Chicago', 'descriptionPlain': 'SQL',
                               'jobUrl': 'https://jobs.ashbyhq.com/exa/00000000-0000-4000-8000-000000000001',
                               'employmentType': 'FullTime', 'compensation': {'compensationTierSummary': '$80k–90k'}}]}
-        assert url == 'https://api.lever.co/v0/postings/exl?mode=json'
-        return [{'text': 'Data Analyst', 'categories': {'location': 'Chicago'}, 'descriptionPlain': 'SQL',
-                 'salaryRange': {'min': 70_000, 'max': 85_000, 'currency': 'USD', 'interval': 'per-year'},
-                 'hostedUrl': 'https://jobs.lever.co/exl/123'}]
+        pytest.fail('Unexpected employer feed')
     monkeypatch.setattr(sources, 'public_feed', feed)
     runner = Finder(store, 'test', rid, cfg, model, source_registry(live_index(model, store, 'test', rid)))
     ranked, summary = runner.run()
-    assert {r['company'] for r in ranked} == {'exa', 'exl', 'exg'}
+    assert {r['company'] for r in ranked} == {'exa', 'exg'}
     by_company = {r['company']: r for r in ranked}
     assert by_company['exa']['employment_type'] == 'FullTime' and by_company['exa']['salary'] == '$80k–90k'
-    assert by_company['exl']['salary'] == 'USD 70000–85000 per-year'
     assert all(r['description'] == 'SQL' and r['discovery_url'] != r['url'] for r in ranked)
     assert all(s['good_saved'] == 1 and s['search_usd'] == .008 for s in summary['routes'].values())
-    assert summary['overall']['cost_usd'] == pytest.approx(3 * (.02 + .008) + .01)
-    assert sum(e['kind'] == 'finder_feed_fetch' for e in store.events('test', rid)) == 3
+    assert summary['overall']['cost_usd'] == pytest.approx(2 * (.02 + .008) + .01)
+    assert sum(e['kind'] == 'finder_feed_fetch' for e in store.events('test', rid)) == 2
 
 
 def test_uncertain_search_charge_is_visible_and_stops_run(tmp_path, monkeypatch):
     store = Store(tmp_path)
     rid = ident()
     model = ScriptedModel()
-    cfg = criteria(enabled_routes=['lever_site_search'], tavily_credit_usd=.02)
+    cfg = criteria(enabled_routes=['greenhouse_site_search'], tavily_credit_usd=.02)
     monkeypatch.setattr(tavily_search, 'settings', lambda: {'TAVILY_API_KEY': 'offline'})
     monkeypatch.setattr(tavily_search, 'readiness', lambda *_: dict(ready=True, total_cap=1, run_cap=1))
     def interrupted(*args, **kwargs):
@@ -462,7 +458,7 @@ def test_uncertain_search_charge_is_visible_and_stops_run(tmp_path, monkeypatch)
     runner = Finder(store, 'test', rid, cfg, model, source_registry(live_index(model, store, 'test', rid)))
     _, summary = runner.run()
     assert summary['stop_reason'] == 'budget_stop'
-    stats = summary['routes']['lever_site_search']
+    stats = summary['routes']['greenhouse_site_search']
     assert stats['held_usd'] == .02 and stats['search_usd'] == 0
     assert stats['searches'] == 1 and stats['cost_per_good_job'] is None
 
@@ -495,17 +491,17 @@ def test_only_scoped_qualification_facts_reach_judge(tmp_path):
 def test_entire_feed_counts_but_only_rewritten_title_matches_emit_job_events(tmp_path):
     variants = ['Senior Solutions Engineer', 'Implementation Manager', 'Forward-Deployed Engineer',
                 'Support Analyst', 'Systems Consultant', 'Sales Engineer', 'Client Engineer', 'Integration Specialist']
-    route = 'lever_site_search'
+    route = 'greenhouse_site_search'
     # One search discovers a board advertising other branches' variants.
     def search(query, *args):
-        return (['https://jobs.lever.co/example'] if variants[0] in query else []), 1
+        return (['https://job-boards.greenhouse.io/example'] if variants[0] in query else []), 1
 
     matching = ['Sr. Solutions Engineer', 'Senior Implementation Manager, Enterprise', 'Forward Deployed Engineer (Brazil)']
     unrelated = ['Warehouse Supervisor'] * 100
     def feed(*args, **kwargs):
         rows = [{**asdict(job(i, title=title)), 'source_posted_at': TODAY.isoformat()}
                 for i, title in enumerate([*unrelated, *matching])]
-        rows[0]['url'] = 'https://jobs.lever.co/other/invalid'
+        rows[0]['url'] = 'https://job-boards.greenhouse.io/other/jobs/123'
         return rows, []
 
     g = graph(tmp_path, model=ScriptedModel(titles=variants), registry=source_registry(search, feed),
@@ -540,17 +536,15 @@ def test_foreign_remote_location_honors_configured_regions(location):
     assert rejection(job(location='Remote - Brazil'), criteria(remote_regions=['Brazil']), TODAY) is None
 
 
-@pytest.mark.parametrize('ats', ['lever', 'ashby', 'greenhouse'])
+@pytest.mark.parametrize('ats', ['ashby', 'greenhouse'])
 @pytest.mark.parametrize('metadata', [{'isRemote': True}, {'workplaceType': 'Remote'}])
 def test_feed_workplace_metadata_with_no_location(ats, metadata, monkeypatch):
     if ats == 'greenhouse':
         row = {'id': 123, 'title': 'Data Analyst', 'location': None}
-    elif ats == 'ashby':
-        row = {'title': 'Data Analyst', 'jobUrl': 'https://jobs.ashbyhq.com/example/00000000-0000-4000-8000-000000000001'}
     else:
-        row = {'text': 'Data Analyst', 'hostedUrl': 'https://jobs.lever.co/example/opening'}
+        row = {'title': 'Data Analyst', 'jobUrl': 'https://jobs.ashbyhq.com/example/00000000-0000-4000-8000-000000000001'}
     feed = [{**row, **metadata}]
-    monkeypatch.setattr(sources, 'public_feed', lambda *a, **kw: feed if ats == 'lever' else {'jobs': feed})
+    monkeypatch.setattr(sources, 'public_feed', lambda *a, **kw: {'jobs': feed})
     rows, errors = employer_boards.read_board(ats, 'example')
     assert not errors
     candidate = job(location=rows[0]['location'], remote_status=rows[0]['remote_status'])
@@ -569,3 +563,40 @@ def test_greenhouse_remote_location_retains_its_country(monkeypatch):
     opening = job(location=source['location'], remote_status=source['remote_status'])
     assert 'region' in rejection(opening, criteria(), TODAY)
     assert rejection(opening, criteria(remote_regions=['Brazil']), TODAY) is None
+
+
+def test_excluded_title_phrases_reject_before_the_judge(tmp_path):
+    terms = ['staff', 'principal', 'director', 'vice president', 'head of', 'intern']
+    titles = ['Staff Data Analyst', 'Principal Data Analyst', 'Director, Data Analyst', 'Vice-President, Data Analyst',
+              'Head of Data Analyst Team', 'Data Analyst Intern', 'Data Analyst Internship', 'Internal Data Analyst']
+    model = ScriptedModel()
+    g = graph(tmp_path, [job(i, title=title) for i, title in enumerate(titles)], model, config=criteria(excluded_title_terms=terms))
+    ranked, summary = g.run()
+    assert [r['title'] for r in ranked] == ['Internal Data Analyst']
+    assert summary['overall']['judged'] == 1
+    reasons = [e['payload']['reason'] for e in g.store.events('test', g.run_id) if e['kind'] == 'finder_filter_reject']
+    assert len(reasons) == 7 and all(reason.startswith('excluded title term:') for reason in reasons)
+
+
+def test_salary_and_candidate_notes_reach_judge_and_flag_low_stated_pay(tmp_path):
+    class SalaryModel(ScriptedModel):
+        def generate(self, messages, tools, system, *, stage, output_limit):
+            reply = super().generate(messages, tools, system, stage=stage, output_limit=output_limit)
+            if stage.startswith('finder_judge/'):
+                assert 'annual USD base pay' in system and 'candidate_notes' in system
+                result = json.loads(reply.blocks[0]['text'])
+                check = result['criteria_checks'][-1]
+                assert check['criterion'] == 'Minimum annual salary USD 80,000'
+                check.update(met=False, note='Annual base salary is $65,000.')
+                reply.blocks[0]['text'] = json.dumps(result)
+            return reply
+
+    model = SalaryModel()
+    g = graph(tmp_path, [job(salary='$65,000 annual USD base')], model,
+              config=criteria(salary_min=80000, candidate_notes='Seeking individual contributor work.'))
+    ranked, _ = g.run()
+    assert ranked[0]['mismatch_flag'] == 'Minimum annual salary USD 80,000 · Annual base salary is $65,000.'
+    assert ranked[0]['criteria_checks'][-1]['source'] == 'model'
+    _, request = model.calls[-1]
+    assert request['criteria']['candidate_notes'] == 'Seeking individual contributor work.'
+    assert request['criteria']['salary_min'] == 80000 and request['posting']['salary'] == '$65,000 annual USD base'

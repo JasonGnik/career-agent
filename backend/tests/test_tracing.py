@@ -42,7 +42,7 @@ def test_finder_judge_trace_keeps_cost_and_ids_without_copying_posting_text(tmp_
     model = AnthropicProvider(store, 'one', 'finder')
     tool = {'name': JUDGE_TOOL, 'description': 'Submit verdict', 'input_schema': Judgment.model_json_schema()}
     reply = model.generate([{'role': 'user', 'content': posting}], [tool], 'Judge',
-                           stage='finder_judge/lever_site_search')
+                           stage='finder_judge/greenhouse_site_search')
     assert reply.blocks[0]['text'] == posting and reply.cost > 0
     events = store.events('one', 'finder')
     assert posting not in json.dumps(events)
@@ -215,9 +215,9 @@ def test_finder_forces_one_schema_tool_and_preserves_completed_verdict(tmp_path,
         count_tokens=lambda **kw: NS(input_tokens=100), create=create)))
     store = Store(tmp_path)
     provider = AnthropicProvider(store, 'one', 'finder', model='claude-haiku-5-5')
-    criteria = Criteria(seed_titles=['Engineer'], target_roles=['Engineer'], enabled_routes=['lever_site_search'])
-    job = JobRecord('Example', 'Field Engineer', 'Chicago', 'https://jobs.lever.co/example/job', None,
-                    posting, 'lever_site_search', 'example')
+    criteria = Criteria(seed_titles=['Engineer'], target_roles=['Engineer'], enabled_routes=['greenhouse_site_search'])
+    job = JobRecord('Example', 'Field Engineer', 'Chicago', 'https://job-boards.greenhouse.io/example/jobs/10', None,
+                    posting, 'greenhouse_site_search', 'example')
     assert rewrite(provider, criteria).value.titles == titles
     reply = judge(provider, job, criteria, [])
     assert reply.value.model_dump() == verdict

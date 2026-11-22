@@ -3,6 +3,7 @@ from ..config import readiness, settings
 from ..providers import AnthropicProvider
 from ..store import Store
 from .graph import Finder
+from .profile import NO_PROFILE, profile_summary
 from .sources import link_ok, live_index, source_registry
 
 DEMO_SCOPE = 'finder-demo'
@@ -29,12 +30,20 @@ def require_live():
         raise ValueError('Live calls are disabled: ' + (state['message'] or 'set CAREER_ALLOW_LIVE=1 in backend/.env'))
 
 
+def require_profile(store, scope):
+    facts = profile_summary(store, scope)['facts']
+    if not facts:
+        raise ValueError(NO_PROFILE)
+    return facts
+
+
 def run_live(store, scope, run_id, criteria, *, check_links=False):
     require_live()
+    facts = require_profile(store, scope)
     provider = AnthropicProvider(store, scope, run_id, model_key='CAREER_FINDER_MODEL')
     sources = source_registry(live_index(provider, store, scope, run_id))
     return Finder(store, scope, run_id, criteria, provider, sources,
-                  check_link=link_ok if check_links else None).run()
+                  check_link=link_ok if check_links else None, facts=facts).run()
 
 
 def run_finder(store, scope, run_id, criteria, *, dry_run, check_links=False):

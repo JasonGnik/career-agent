@@ -21,12 +21,15 @@ Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 class Criteria(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False, hide_input_in_errors=True)
-    target_roles: list[Term] = Field(min_length=1)
-    seed_titles: list[Term] = Field(min_length=1)
+    target_roles: list[Term] = Field(default_factory=list)
+    seed_titles: list[Term] = Field(default_factory=list)
     locations: list[Term] = Field(default_factory=list)
     remote_ok: bool = True
     remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
     max_years_required: int | None = Field(default=None, ge=0)
+    excluded_title_terms: list[Term] = Field(default_factory=list)
+    candidate_notes: str = Field(default='', max_length=4000)
+    salary_min: int | None = Field(default=None, ge=0)
     must_have_keywords: list[Term] = Field(default_factory=list)
     dealbreakers: list[Term] = Field(default_factory=list)
     target_count: int = Field(default=20, gt=0)
@@ -35,7 +38,7 @@ class Criteria(BaseModel):
     backlog_cap: int = Field(default=40, gt=0)
     recency_bonus: float = Field(default=5, ge=0)
     tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
-    enabled_routes: list[Term] = Field(min_length=1)
+    enabled_routes: list[Term]
 
     @field_validator('enabled_routes', 'seed_titles')
     @classmethod
@@ -43,6 +46,12 @@ class Criteria(BaseModel):
         if len({item.casefold() for item in items}) != len(items):
             raise ValueError('Use distinct entries')
         return items
+
+    def validate_for_run(self):
+        if not self.target_roles or not (self.locations or self.remote_ok):
+            raise ValueError('Add at least one target role and a location or remote.')
+        if not self.enabled_routes:
+            raise ValueError('Select at least one search route.')
 
     @classmethod
     def load(cls, path: Path):
@@ -144,7 +153,7 @@ def remote_region_match(location, regions):
 def location_match(job, criteria):
     if is_remote(job):
         return criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions) is not False
-    return not criteria.locations or any(words(place) <= words(job.location) for place in criteria.locations)
+    return any(words(place) <= words(job.location) for place in criteria.locations)
 
 
 def required_years(job):
@@ -184,6 +193,12 @@ def rule_checks(job, criteria, today):
 def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None):
     if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
         return 'title outside configured and rewritten titles'
+    title = ' '.join(re.findall(r'\w+', job.title.casefold()))
+    for phrase in criteria.excluded_title_terms:
+        normalized = ' '.join(re.findall(r'\w+', phrase.casefold()))
+        if normalized and (contains_term(title, normalized) or
+                           (normalized == 'intern' and re.search(r'\binternships?\b', title))):
+            return f'excluded title term: {phrase}'
     if not location_match(job, criteria):
         if is_remote(job):
             return 'remote hiring region outside configured regions' if criteria.remote_ok else 'remote excluded'

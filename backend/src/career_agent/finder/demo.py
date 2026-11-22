@@ -29,7 +29,7 @@ class Demo:
 
     def generate(self, messages, tools, system, *, stage, output_limit):
         if stage == 'finder_rewrite':
-            seed = self.criteria.seed_titles[0]
+            seed = (self.criteria.seed_titles or self.criteria.target_roles)[0]
             titles = list(dict.fromkeys([*self.criteria.seed_titles, *(f'{prefix} {seed}' for prefix in
                           ('Associate', 'Junior', 'Business', 'Product', 'Operations', 'Reporting', 'Technical', 'Strategy'))]))
             value = {'titles': titles[:10]}
@@ -56,19 +56,19 @@ class Demo:
         path, senior_path = {
             'greenhouse': ('jobs/1234', 'jobs/1235'),
             'ashby': ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'),
-            'lever': ('example-opening', 'example-senior-opening'),
         }[ats]
         team, sectors = {
             'greenhouse': ('Operations', ('Supply', 'Logistics', 'Energy', 'Transit')),
             'ashby': ('Product', ('Studio', 'Labs', 'Software', 'Analytics')),
-            'lever': ('Client Services', ('Partners', 'Advisory', 'Research', 'Design')),
         }[ats]
         names = ('Alder', 'Copperleaf', 'Juniper', 'Kestrel', 'Linden', 'Northwind', 'Tandem', 'Willow')
         digest = hashlib.sha256(board.encode()).digest()
         company = ('Cedar Works' if board.startswith('demo-cedar-')
                    else f'{names[digest[0] % len(names)]} {sectors[digest[1] % len(sectors)]}')
+        location = (self.criteria.locations[0] if self.criteria.locations else
+                    'Remote ' + next(iter(self.criteria.remote_regions), 'worldwide'))
         posting = dict(company=company, title=f'{title}, {team}', url=f'https://{host}/{board}/{path}',
-                       location=next(iter(self.criteria.locations), 'Example City'),
+                       location=location,
                        source_posted_at=datetime.now(timezone.utc).date().isoformat(),
                        description='Example employer duties include reporting. ' + ', '.join(self.criteria.must_have_keywords))
         if self.criteria.max_years_required is None:

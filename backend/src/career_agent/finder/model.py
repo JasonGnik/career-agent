@@ -167,6 +167,11 @@ exactly, assess the posting against the goal and keep each note under 15 words. 
 For salary and employment_type copy the stated wording or return null. Never infer pay."""
     posting = {**asdict(job), 'description': requirement_excerpt(job.description)}
     expected = ['Role match', *criteria.must_have_keywords]
+    if criteria.candidate_notes:
+        prompt += '\nUse candidate_notes as search preferences; use supplied qualification facts as evidence of experience.'
+    if criteria.salary_min is not None:
+        expected.append(f'Minimum annual salary USD {criteria.salary_min:,}')
+        prompt += '\nFor the salary check compare stated annual USD base pay to salary_min. Mark false if the entire range is below it, true if the minimum meets it, and null for overlapping ranges, missing pay or incomparable units. Explain the stated pay in the note.'
     reply = structured(provider, Judgment, JUDGE_TOOL, prompt, {'profile_facts': facts, 'posting': posting,
         'criteria': criteria.model_dump(), 'requested_checks': expected}, f'finder_judge/{job.route}',
         output_limit=min(4000, 1400 + 180 * len(expected)))

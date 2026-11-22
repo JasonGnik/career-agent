@@ -14,7 +14,6 @@ from .criteria import Criteria, JobRecord, matches_title, title_patterns
 DOMAINS = {
     'greenhouse_site_search': ('job-boards.greenhouse.io', 'boards.greenhouse.io'),
     'ashby_site_search': ('jobs.ashbyhq.com',),
-    'lever_site_search': ('jobs.lever.co',),
 }
 
 
@@ -133,7 +132,8 @@ def source_registry(search, feed=employer_boards.read_board, *, optional_sources
 
 def link_ok(url, *, transport=None):
     """Follow only equivalent posting aliases on supported public boards."""
-    if not employer_boards.posting_board(url):
+    board = employer_boards.posting_board(url)
+    if not board or board.ats + '_site_search' not in DOMAINS:
         return False
     key = canonical_posting(url)
     try:

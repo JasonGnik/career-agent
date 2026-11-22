@@ -139,9 +139,14 @@ export type PacketHead = { job_id: string; packet_version: string; attempt_statu
 
 export type FinderCriteria = {
   target_roles: string[]; seed_titles: string[]; locations: string[]; remote_ok: boolean; remote_regions: string[];
+  excluded_title_terms: string[]; candidate_notes: string; salary_min: number | null;
   max_years_required: number | null; must_have_keywords: string[]; dealbreakers: string[];
   target_count: number; per_branch_search_budget: number; posted_within_days: number | null;
   backlog_cap: number; recency_bonus: number; tavily_credit_usd: number; enabled_routes: string[];
+};
+export type FinderProfile = {
+  resume_name: string | null; imported_at: string | null; updated_at: string | null; counts: Record<string, number>;
+  facts: { id: string; key: string; value: unknown; quote: string }[];
 };
 export type FinderStatus = { live_enabled: boolean; ready: boolean; run_cap_usd: number; message: string };
 export type FinderCheck = { criterion: string; met: boolean | null; note: string; source: 'model' | 'rules' };

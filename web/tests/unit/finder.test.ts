@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { applyEvents, emptyProgress, lines, routeTotals, zero } from '../../app/finder/progress';
 import { RunProgress } from '../../app/finder/run-progress';
 import { JobCard } from '../../app/finder/job-card';
-import { criteria, opening } from '../fixtures/finder';
+import { criteria, opening, profile } from '../fixtures/finder';
 import { CriteriaForm } from '../../app/finder/criteria-form';
 import { RunOutcome } from '../../app/finder/run-outcome';
 
@@ -15,7 +15,7 @@ test('criteria keep commas in titles and location names', () => {
 
 test('search steps and latest decision survive incremental and overlapping polls', () => {
   const first = emptyProgress();
-  const route = 'lever_site_search';
+  const route = 'greenhouse_site_search';
   assert.equal(first.stage, 'Rewrite titles');
   const search = applyEvents(first, [{ id: 1, kind: 'rewrite', titles: ['Engineer'], cost_usd: .01 }]);
   assert.equal(search.stage, 'Searching');
@@ -23,7 +23,7 @@ test('search steps and latest decision survive incremental and overlapping polls
   const counts = { ...zero(), jobs_found: 4, good_saved: 1, llm_usd: .02 };
   const event = { ...branch, id: 2, kind: 'save', company: 'Sample Co', job_title: 'Product Engineer', progress: counts };
   const view = applyEvents(search,[event,event]);
-  assert.equal(view.latest, 'Lever · Engineer — saved Sample Co, Product Engineer');
+  assert.equal(view.latest, 'Greenhouse · Engineer — saved Sample Co, Product Engineer');
   assert.equal(routeTotals(view,[route]).routes[route].good_saved,1);
   assert.equal(routeTotals(view,[route]).overall.llm_usd,.03);
   const ranking = applyEvents(view,[{id: 3,kind: 'rank_started'}]);
@@ -46,7 +46,7 @@ test('Paper result card counts only supported criteria and distinguishes unknown
 });
 
 test('route details distinguish feed scans, title matches and unreadable judgments', () => {
-  const route = 'lever_site_search';
+  const route = 'greenhouse_site_search';
   const run = { id: 'r', status: 'running' as const, message: '', target_count: 2, routes: [route] };
   const view = applyEvents(emptyProgress(), [{ id: 1, kind: 'judge_invalid', stop_reason: 'max_tokens',
     reason: 'Output limit reached', route, title_variant: 'Engineer', job_title: 'Solutions Engineer', company: 'Acme',
@@ -62,7 +62,7 @@ test('route details distinguish feed scans, title matches and unreadable judgmen
 test('criteria lists start at their content height with two- and six-row limits', () => {
   const html = renderToStaticMarkup(createElement(CriteriaForm, {
     criteria: { ...criteria, target_roles: ['a','b','c','d'], seed_titles: Array(9).fill('title') },
-    status: { live_enabled: true, ready: true, message: '', run_cap_usd: 1 }, busy: false, error: '', onFind() {},
+    profile, onImport: async () => {}, status: { live_enabled: true, ready: true, message: '', run_cap_usd: 1 }, busy: false, error: '', onFind() {},
   }));
   for (const [name, rows] of [['target_roles',4], ['seed_titles',6], ['locations',2]]) {
     assert.ok(html.includes('name="' + name + '" rows="' + rows + '"'));
@@ -79,4 +79,32 @@ test('finished card shows settled totals and the two leading reasons for zero sa
   assert.ok(text.includes(run.message) && text.includes('title, location'));
   const saved = renderToStaticMarkup(createElement(RunOutcome, { run: { ...run, outcome: { ...run.outcome, saved: 1 } } }));
   assert.ok(!saved.includes('passed over'));
+});
+
+test('a historical route is ignored in current chips and preserved in historical totals', () => {
+  const counts = { ...zero(), good_saved: 2 };
+  const view = applyEvents(emptyProgress(), [{id: 1, route: 'retired', kind: 'save', title_variant: 'Engineer', progress: counts}]);
+  assert.deepEqual(Object.keys(routeTotals(view, ['retired']).routes), []);
+  const done = applyEvents(view, [{id: 2, kind: 'summary', overall: counts, routes: {retired: counts}}]);
+  assert.equal(routeTotals(done, []).overall.good_saved, 2);
+  assert.deepEqual(routeTotals(done, []).routes, {});
+});
+
+test('every saved setting has a control and an empty profile or incomplete criteria blocks search', () => {
+  const props = { criteria, profile, status: {live_enabled: true, ready: true, message: '', run_cap_usd: 1},
+    busy: false, error: '', onImport: async () => {}, onFind() {} };
+  const render = (overrides: Partial<typeof props>) => renderToStaticMarkup(createElement(CriteriaForm, { ...props, ...overrides }));
+  const card = render({});
+  for (const key of Object.keys(criteria)) assert.ok(card.includes('name="' + key + '"'), key);
+  assert.match(card, /Facts used by the fit judge \(1\)/);
+  assert.match(card, /resume\.txt/);
+  for (const [html, message] of [
+    [render({profile: {...profile, facts: []}}), 'Upload your resume first. The fit judge needs it.'],
+    [render({criteria: {...criteria, target_roles: []}}), 'Add at least one target role and a location or remote.'],
+    [render({criteria: {...criteria, locations: [], remote_ok: false}}), 'Add at least one target role and a location or remote.'],
+    [render({criteria: {...criteria, target_count: 0}}), 'Enter a target job count greater than zero.'],
+  ]) {
+    assert.ok(html.includes(message));
+    assert.match(html, /type="submit" disabled=""/);
+  }
 });

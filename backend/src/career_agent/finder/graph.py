@@ -7,13 +7,13 @@ from math import ceil
 from threading import Condition, Event
 
 from ..job_identity import canonical_posting
-from ..profile_facts import profile_facts
 from ..providers import BudgetStop
-from ..relevance import QUEUE_TIERS, qualifications
+from ..relevance import QUEUE_TIERS
 from .backlog import Backlog, company_key
 from .criteria import matches_title, rejection, rule_checks, title_patterns
 from .model import judge, rewrite
 from .outcome import feed_warning, finished_outcome
+from .profile import profile_summary
 from .sources import BranchBudget
 
 
@@ -208,20 +208,21 @@ class Branch:
 
 
 class Finder:
-    def __init__(self, store, scope, run_id, criteria, provider, sources, *, check_link=None):
+    def __init__(self, store, scope, run_id, criteria, provider, sources, *, check_link=None, facts=None):
         self.store, self.scope, self.run_id = store, scope, run_id
         self.criteria, self.provider, self.sources = criteria, provider, sources
         self.check_link = check_link
         self.today = datetime.now(timezone.utc).date()
         self.backlog = Backlog(store, scope)
         self.admissions = Admissions(criteria.target_count, self.backlog)
-        self.facts = qualifications(profile_facts(store, scope))
+        self.facts = facts if facts is not None else profile_summary(store, scope)['facts']
 
     def event(self, kind, **payload):
         self.store.event(self.scope, self.run_id, 'finder_' + kind, {'cost_usd': 0, **payload})
 
     def run(self):
         c = self.criteria
+        c.validate_for_run()
         unknown = set(c.enabled_routes) - self.sources.keys()
         if unknown:
             raise ValueError('Unknown Finder routes: ' + ', '.join(sorted(unknown)))
@@ -240,7 +241,7 @@ class Finder:
                 self.event('rewrite_started')
                 reply = rewrite(self.provider, c)
                 rewrite_cost = reply.cost
-                titles = reply.value.titles if reply.value else c.seed_titles
+                titles = reply.value.titles if reply.value else (c.seed_titles or c.target_roles)
                 self.patterns = title_patterns(c, titles)
                 self.event('rewrite', titles=titles, fallback=reply.value is None, reason=reply.error,
                            stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)

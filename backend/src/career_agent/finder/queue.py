@@ -1,25 +1,29 @@
 """Finder jobs in the shared worker queue. Inputs are frozen at enqueue time."""
 import json
-from pathlib import Path
 
 from ..store import ident, now
 from .criteria import Criteria
-from .runtime import require_live, run_live
-
-EXAMPLE = Path(__file__).resolve().parents[3] / 'criteria.example.yaml'
+from .sources import DOMAINS, MyGreenhouse
+from .runtime import require_live, require_profile, run_live
 
 
 def saved_criteria(store, scope):
     saved = store.get(scope, 'settings', 'finder_criteria')
-    return Criteria.model_validate(saved['criteria']) if saved else Criteria.load(EXAMPLE)
+    if not saved:
+        return Criteria(enabled_routes=list(DOMAINS), remote_ok=False, per_branch_search_budget=2)
+    data = saved['criteria']
+    routes = [r for r in data['enabled_routes'] if r in DOMAINS or r == MyGreenhouse.route]
+    return Criteria.model_validate({**data, 'enabled_routes': routes})
 
 
 def enqueue(store, scope, submitted=None):
+    require_profile(store, scope)
     require_live()
     budget = store.experiment_budget()
     if budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
         raise ValueError('Shared experiment allowance paused or exhausted')
     criteria = submitted or saved_criteria(store, scope)
+    criteria.validate_for_run()
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         active = db.execute("""SELECT id FROM runs WHERE scope=? AND status IN ('queued','running')

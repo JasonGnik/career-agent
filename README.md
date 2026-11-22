@@ -63,7 +63,7 @@ retrieval. Your uploaded resume and search preferences are preserved.
 
 In your local `backend/.env`, set `CAREER_ALLOW_LIVE=1`, `CAREER_RUN_CAP_USD=1` and your agreed `CAREER_TOTAL_CAP_USD` (for example `5`). Enter your `ANTHROPIC_API_KEY`, `TAVILY_API_KEY`, `CAREER_SEARCH_PROVIDER=tavily` and the configured model’s `CAREER_INPUT_USD_PER_MTOK` and `CAREER_OUTPUT_USD_PER_MTOK`. Finder uses a $1 per-run cap by default and requires a positive total cap.
 
-From the repository root run `python3 scripts/dev.py`. Open [Finder](http://127.0.0.1:3000/finder), enter your criteria, and select **Find jobs** to start. The API and worker both load the server-side configuration. Restart the stack after setup. The [Finder guide](docs/finder-v1.md#using-the-ui) includes the complete environment example and review shortcuts.
+From the repository root run `python3 scripts/dev.py`. Open [Finder](http://127.0.0.1:3000/finder), upload or paste your resume, enter your criteria, and select **Find jobs** to start. The API and worker both load the server-side configuration. Restart the stack after setup. The [Finder guide](docs/finder-v1.md#using-the-ui) includes the complete environment example and review shortcuts.
 
 ## Configure Anthropic without running it
 

@@ -1,7 +1,7 @@
 import type { FinderCounts, FinderEvent, FinderRun } from '../types';
 
 export const routes: Record<string, string> = {
-  greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby', lever_site_search: 'Lever',
+  greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby',
 };
 export const stages = ['Rewrite titles', 'Searching', 'Ranking', 'Done'] as const;
 export type Stage = typeof stages[number];
@@ -24,7 +24,7 @@ export function emptyProgress(): Progress {
 }
 
 function activity(e: FinderEvent) {
-  const branch = [routes[e.route || ''] || e.route, e.title_variant].filter(Boolean).join(' · ');
+  const branch = [routes[e.route || ''], e.title_variant].filter(Boolean).join(' · ');
   const job = [e.company, e.job_title].filter(Boolean).join(', ');
   const action: Record<string, string> = { found: 'found', save: 'saved', dedupe_skip: 'duplicate',
     filter_reject: 'filtered', judge: e.tier ? 'judged ' + e.tier : 'unscored', judge_started: 'checking',
@@ -43,6 +43,7 @@ export function applyEvents(previous: Progress, events: FinderEvent[]): Progress
   for (const e of events) {
     if (e.id <= view.cursor) continue;
     view.cursor = e.id;
+    if (e.route && !Object.hasOwn(routes, e.route)) continue;
     view.latest = activity(e) ?? view.latest;
     if (e.kind === 'rewrite') { view.stage = 'Searching'; view.rewriteCost = e.cost_usd ?? 0; }
     if (e.route && e.title_variant && e.progress) {
@@ -50,7 +51,7 @@ export function applyEvents(previous: Progress, events: FinderEvent[]): Progress
     }
     if (e.kind === 'rank_started' || e.kind === 'rank') view.stage = 'Ranking';
     if (e.kind === 'summary' && e.routes && e.overall) {
-      view.totals = { routes: e.routes, overall: e.overall };
+      view.totals = { routes: Object.fromEntries(Object.entries(e.routes).filter(([r]) => Object.hasOwn(routes, r))), overall: e.overall };
       view.stage = 'Done';
     }
   }
@@ -59,10 +60,11 @@ export function applyEvents(previous: Progress, events: FinderEvent[]): Progress
 
 export function routeTotals(view: Progress, enabled: string[]): Totals {
   if (view.totals) return view.totals;
-  const sums = Object.fromEntries(enabled.map(route => [route, zero()]));
+  const sums = Object.fromEntries(enabled.filter(r => Object.hasOwn(routes, r)).map(route => [route, zero()]));
   const overall = zero();
   overall.llm_usd = view.rewriteCost;
   for (const { route, counts } of Object.values(view.branches)) {
+    if (!sums[route]) continue;
     for (const key of Object.keys(overall) as (keyof FinderCounts)[]) {
       sums[route][key] += counts[key] ?? 0; overall[key] += counts[key] ?? 0;
     }

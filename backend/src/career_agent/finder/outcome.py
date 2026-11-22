@@ -4,7 +4,7 @@ from collections import Counter
 
 def rejection_group(reason):
     for prefixes, group in (
-        (('title outside',), 'title'),
+        (('title outside', 'excluded title term'), 'title'),
         (('location', 'remote'), 'location'),
         (('requires ',), 'required experience'),
         (('missing required keyword',), 'must-have keywords'),

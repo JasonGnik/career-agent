@@ -8,6 +8,9 @@ locations: [Chicago]
 remote_ok: true
 remote_regions: [US]
 max_years_required: 4
+excluded_title_terms: []
+candidate_notes: ""
+salary_min: null
 must_have_keywords: [SQL]
 dealbreakers: [overnight shift]
 target_count: 20
@@ -19,4 +22,3 @@ tavily_credit_usd: 0.008
 enabled_routes:
   - greenhouse_site_search
   - ashby_site_search
-  - lever_site_search

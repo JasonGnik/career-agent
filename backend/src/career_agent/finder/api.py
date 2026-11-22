@@ -10,6 +10,7 @@ from ..models import StrictModel
 from .backlog import Backlog
 from .criteria import Criteria
 from .outcome import feed_warning, finished_outcome
+from .profile import NO_PROFILE, profile_summary
 from .queue import enqueue, saved_criteria
 from .runtime import live_status
 from .sources import DOMAINS, MyGreenhouse
@@ -63,7 +64,13 @@ def finder_router(store, scope):
         budget = store.experiment_budget()
         if status['ready'] and budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
             status.update(ready=False, message='Shared experiment allowance paused or exhausted')
+        if not profile_summary(store, scope)['facts']:
+            status.update(ready=False, message=NO_PROFILE)
         return status
+
+    @router.get('/profile')
+    def profile():
+        return profile_summary(store, scope)
 
     def run_row(run_id):
         row = store.get_run(scope, run_id)
