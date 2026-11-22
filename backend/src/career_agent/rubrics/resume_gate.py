@@ -8,11 +8,12 @@ from ..claim_checker import HAIKU
 from ..config import settings
 from ..live_eval.materials import save
 from .catalog import RUBRIC, RubricInputError, digest, items_for
-from .grader import grade
+from .fit import active_facts
+from .grader import grade, same_text
 from .posting import description_hash, posting_rubric
 
 
-def select_resume(store, scope, run_id, job, facts, base, tailored):
+def select_resume(store, scope, run_id, job, facts, base, tailored, *, force_regrade=False):
     config = settings()
     if config['CAREER_RESUME_GATE'] == '0':
         return dict(status='disabled', selected='tailored')
@@ -27,21 +28,23 @@ def select_resume(store, scope, run_id, job, facts, base, tailored):
         decision.update(margin=margin, description_sha256=description_hash(job['description']))
         cache = Path(os.environ.get('CAREER_RUBRIC_CACHE') or store.app_path.parent / 'posting-cache')
         criteria, _ = posting_rubric(store, cache, job['description'], job['identity'], scope=scope, run_id=run_id)
-        if not criteria['must']:
-            raise RubricInputError('Missing mandatory posting criteria')
-        items = items_for('resume', criteria)
+        facts = active_facts(facts)
+        items = items_for('resume', criteria, facts)
         possible = sum(max(item['scale']) * item['weight'] for item in items)
         decision.update(criteria=criteria, possible=possible)
 
-        def points(text):
-            doc = grade(store, 'resume', text, base, job, criteria, facts, [], scope=scope, run_id=run_id)
+        def check(doc):
             if (doc['status'] != 'complete' or doc['possible'] != possible or
                     any(row['flags'] for row in doc['items'])):
                 raise RubricInputError('Incomplete resume grade')
             earned = doc['earned']
             if type(earned) is not int or not 0 <= earned <= possible:
                 raise RubricInputError('Invalid resume grade')
-            return earned
+            return doc
+
+        def document(text, **kwargs):
+            return check(grade(store, 'resume', text, base, job, criteria, facts, [], scope=scope,
+                               run_id=run_id, **kwargs))
 
         # A changed source of evidence or denominator invalidates the base comparison.
         context = [job.get(k) for k in ('identity', 'title', 'company', 'company_aliases', 'description')]
@@ -51,17 +54,16 @@ def select_resume(store, scope, run_id, job, facts, base, tailored):
         path = directory / (key + '.json')
         with path.with_suffix('.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            decision['base_cached'] = path.exists()
+            decision['base_cached'] = path.exists() and not force_regrade
             if decision['base_cached']:
-                entry = json.loads(path.read_text(encoding='utf-8'))
-                if (entry['possible'] != possible or type(entry['earned']) is not int or
-                        not 0 <= entry['earned'] <= possible):
-                    raise RubricInputError('Invalid cached base grade')
+                entry = check(json.loads(path.read_text(encoding='utf-8')))
             else:
-                entry = dict(earned=points(base), possible=possible, run_id=run_id)
-                save(path, entry)
+                entry = {**document(base), 'run_id': run_id}
+                if not force_regrade:
+                    save(path, entry)
         decision.update(base_points=entry['earned'], base_run_id=entry['run_id'])
-        earned = entry['earned'] if base == tailored else points(tailored)
+        reuse = same_text(base, tailored) and not force_regrade
+        earned = document(tailored, **({'prior_grade': entry} if reuse else {}))['earned']
         decision.update(status='complete', tailored_points=earned)
         if earned >= entry['earned'] + margin:
             decision.update(selected='tailored', reason='margin_met')

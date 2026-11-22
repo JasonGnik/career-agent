@@ -1,4 +1,4 @@
-"""Freeze the denominator before any candidate evidence enters the grader."""
+"""Extract and cache quoted criteria independently of the candidate."""
 import fcntl
 import hashlib
 import json
@@ -7,7 +7,7 @@ from pydantic import Field
 
 from ..claim_checker import HAIKU
 from ..live_eval.finder import SCOPE, judge
-from .catalog import RubricInputError
+from .catalog import VERSION, RubricInputError
 from ..live_eval.materials import save
 from ..models import StrictModel
 from ..store import ident
@@ -37,7 +37,7 @@ def clean(description, criteria):
                 continue
             seen.add(key)
             out[group].append(clause)
-    if not out['must']:
+    if criteria['must'] and not out['must']:
         raise RubricInputError('No valid must-have criterion extracted. Inspect the extraction trace.')
     return out
 
@@ -60,7 +60,7 @@ def description_hash(description):
 
 
 def cache_file(directory, description):
-    return directory / f'posting.v1-{description_hash(description)}.json'
+    return directory / f'posting.{VERSION}-{description_hash(description)}.json'
 
 
 def posting_rubric(store, directory, description, identity, frozen=None, *, scope=SCOPE, run_id=None):

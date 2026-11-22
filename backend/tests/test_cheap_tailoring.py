@@ -294,14 +294,15 @@ def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, 
         live_fake(monkeypatch)
         assert rubric_main(['grade', '--run', str(out), '--inputs', str(inputs), '--out', str(grades)]) == 0
     assert calls.count((HAIKU, 'extract_posting_rubric')) == 0
-    assert calls.count((HAIKU, 'grade_document_rubric')) == 1 + 2 * len(script['CONFIGS'])
+    assert calls.count((HAIKU, 'grade_document_rubric')) == 1 + len(script['CONFIGS'])
     matrix = json.loads((grades / 'rubric-matrix.json').read_text())
     measured = json.loads((out / 'summary.json').read_text())
     assert matrix['status'] == 'complete' and matrix['configs'].keys() == measured.keys()
     for name, summary in matrix['configs'].items():
         docs = json.loads((grades / name / folder.name / 'rubric.json').read_text())['documents']
         assert docs['resume']['run_id'] != docs['base-resume']['run_id']
-        assert docs['resume']['cost_usd'] > 0 and docs['resume']['run_id'].startswith('rubric-document-')
+        assert docs['resume']['reused'] and docs['resume']['cost_usd'] == 0
+        assert docs['resume']['items'] == docs['base-resume']['items']
         earned = docs['resume']['earned'] + docs['cover']['earned']
         assert summary['postings'][0]['folder'] == 'posting-007'
         assert summary['mean_earned'] == earned

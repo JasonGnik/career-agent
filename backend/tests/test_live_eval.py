@@ -223,7 +223,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert 0 < discovery_cost < before
     assert sum(costs['arms_usd'].values()) == pytest.approx(discovery_cost)
     assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
-    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 14*60
+    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 13*60
     assert costs['stages']['resume_gate']['input_tokens'] == 2*60
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')
@@ -234,7 +234,9 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert len(goals['discovery']['overlaps']) == 1
     assert {r['document'] for r in goals['writing']} == {'cover', 'base-resume', 'resume'}
     assert 'rubric-report.md' in (out / 'report.md').read_text()
-    assert remote.count('grade_document_rubric') == 4
+    docs = read(posting / 'rubric.json')['documents']
+    assert docs['resume']['reused'] and docs['resume']['items'] == docs['base-resume']['items']
+    assert remote.count('grade_document_rubric') == 3
     assert remote.count('extract_posting_rubric') == 1
     report = (out / 'report.md').read_text()
     assert all(text in report for text in ('Goal 1', 'Goal 2', 'Goal 3', "What I'd change", 'HTTP 404',
@@ -609,9 +611,9 @@ def test_explicit_writing_reruns_and_pending_forms(workspace, remote, monkeypatc
     assert runner.run(inputs, out, None, 1, 1, False) == 0
     remote.clear()
     assert runner.run(inputs, out, ['tailor'], 1, 1, True) == 0
-    assert remote.count('grade_document_rubric') == 3 and remote.count('propose_resume_edits') == 2
+    assert remote.count('grade_document_rubric') == 2 and remote.count('propose_resume_edits') == 2
     assert runner.run(inputs, out, ['compare'], 1, 1, True) == 0
-    assert remote.count('grade_document_rubric') == 6 and remote.count('propose_resume_edits') == 2
+    assert remote.count('grade_document_rubric') == 4 and remote.count('propose_resume_edits') == 2
 
     remote.clear()
     called = []

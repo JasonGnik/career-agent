@@ -1,0 +1,146 @@
+{
+  "version": "cover.v3",
+  "items": [
+    {
+      "id": "why",
+      "title": "Why this company and role",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "The posting company is absent, the letter addresses a different employer, or there is no accurate identifying detail.",
+        "Names an accurate posting detail without explaining its appeal.",
+        "Connects an accurate, distinctive posting detail to the reason for pursuing this role."
+      ],
+      "positive": "The mobile clinic rollout at Example Health interests me because users will test each release onsite.",
+      "negative": "I admire your exciting mission.",
+      "evidence": "Verify the named addressee against the posting company. A different target earns zero even when the task matches. Past employers in work stories are allowed. An opening linking a posted duty to a concrete reason for interest is sufficient for full credit.",
+      "source": "docs/research/tailoring-spec.md § C1",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "examples",
+      "title": "One or two mapped stories",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "No supported story addresses a top requirement.",
+        "A supported story is present but its connection is indirect, or the letter lists more than two unrelated stories. This is also the maximum below 150 words.",
+        "One or two verified stories explicitly connect an action or result to a top requirement."
+      ],
+      "positive": "An audit that caught duplicate counts explains how the applicant would check rollout data.",
+      "negative": "I meet all the requirements.",
+      "evidence": "Evaluate the supported actions in each story against the quoted requirements independently of addressee, tone and other unsupported claims. One independently supported mapped example is sufficient. Below 150 words code limits this item to level 1.",
+      "source": "docs/research/tailoring-spec.md § C1",
+      "method": "model",
+      "requires_facts": true
+    },
+    {
+      "id": "voice",
+      "title": "Voice matches supplied samples",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "No sample is available, or register and sentence style consistently conflict.",
+        "Register or sentence style matches the target, but not both consistently.",
+        "Register and sentence style both match the preferred samples, or all samples if none preferred."
+      ],
+      "positive": "A short, direct account mirrors direct first-person samples.",
+      "negative": "Grandiose slogans replace the applicant’s understated prose.",
+      "evidence": "Compare register (plain or formal diction) and sentence construction separately with the preferred sample. One conspicuous break in otherwise consistent style earns level 1. Use a quote showing the difference when present.",
+      "source": "docs/research/tailoring-spec.md § C1",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "length",
+      "title": "Cover letter length",
+      "scale": [
+        0,
+        1,
+        2
+      ],
+      "weight": 2,
+      "levels": [
+        "Under 150 or over 450 words.",
+        "150–249 or 401–450 words inclusive.",
+        "250–400 words inclusive."
+      ],
+      "positive": "A letter of 302 words.",
+      "negative": "A letter of 65 words.",
+      "evidence": "Count whitespace-delimited words in the complete letter.",
+      "source": "docs/research/tailoring-spec.md § C1 (deterministic length check); v1 operator calibration (65-word case). Bands and weight are unverified editorial targets.",
+      "method": "code",
+      "requires_facts": false
+    },
+    {
+      "id": "filler",
+      "title": "No generic filler",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 2,
+      "levels": [
+        "At least one substantive sentence is only interchangeable praise, buzzwords or an unsupported self-endorsement.",
+        "Each substantive sentence conveys a specific reason, relevant evidence or next step. Ignore ordinary salutations and thanks."
+      ],
+      "positive": "Your pilot publishes a ledger after each test.",
+      "negative": "I am a passionate results-oriented team player.",
+      "evidence": "Try moving each sentence to an unrelated application and identify any empty praise.",
+      "source": "docs/research/tailoring-spec.md § C1",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "close",
+      "title": "Clear invitation to continue",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 1,
+      "levels": [
+        "No actionable invitation or next step.",
+        "A clear invitation to discuss the role or a relevant example."
+      ],
+      "positive": "I would welcome a conversation about how your team validates releases.",
+      "negative": "Thank you for your time.",
+      "evidence": "Inspect the closing paragraph for a concrete invitation.",
+      "source": "best-practice (unverified)",
+      "method": "model",
+      "requires_facts": false
+    },
+    {
+      "id": "grounding",
+      "title": "Every candidate claim supported",
+      "scale": [
+        0,
+        1
+      ],
+      "weight": 3,
+      "levels": [
+        "Any candidate qualification is unsupported, contradicted, assigned to the wrong role, or implies unverified causation. Also zero without verifiable claims.",
+        "Every candidate qualification is supported in context by active facts, including ownership, scope, time and causality."
+      ],
+      "positive": "The pilot reached 300+ users during the campaign.",
+      "negative": "The campaign brought in all 300+ users when only timing was observed.",
+      "evidence": "Check every candidate claim against profile_facts only. Match role keys, dates, actor and causal direction. A supported action in another role, an unsupported self-endorsement or converting timing to causation fails. Exclude employer descriptions, invitations and proposed future actions. Quote the first unsupported claim, or cite representative verified work.",
+      "source": "docs/research/tailoring-spec.md § B2",
+      "method": "model",
+      "requires_facts": true
+    }
+  ]
+}

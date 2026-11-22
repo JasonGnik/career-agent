@@ -23,7 +23,7 @@ class IncompleteStructuredResponse(ValueError):
 def structured_result(store, scope, run_id, provider, tool, context, system, stage, output_limit):
     """Force a single named output and keep the tool call in the existing writing trace."""
     system = f"Today's date is {date.today().isoformat()}. Dates up to today are past or current, not future. Use it when assessing dates and tenure.\n{system}"
-    content = json.dumps(context, ensure_ascii=False, separators=(',', ':'))
+    content = json.dumps(context, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
     reply = provider.generate([{'role': 'user', 'content': content}], [tool], system,
                               stage=stage, output_limit=output_limit)
     calls = [b for b in reply.blocks if b.get('type') == 'tool_use' and b.get('name') == tool['name']]
