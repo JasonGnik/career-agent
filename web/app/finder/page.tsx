@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { TopBar } from '../shell';
-import type { FinderCriteria, FinderEvents, FinderJob, FinderProfile, FinderRun, FinderStatus } from '../types';
+import type { FinderCriteria, FinderOptions, FinderEvents, FinderJob, FinderProfile, FinderRun, FinderStatus } from '../types';
 import { CriteriaForm } from './criteria-form';
 import { RunOutcome } from './run-outcome';
 import { JobCard, type Decision } from './job-card';
@@ -18,6 +18,7 @@ const unread = (jobs: FinderJob[]) => jobs.filter(j => j.status === 'new' && !j.
 export default function FinderPage() {
   const [screen, setScreen] = useState<'loading' | 'criteria' | 'running' | 'results'>('loading');
   const [criteria, setCriteria] = useState<FinderCriteria | null>(null);
+  const [options, setOptions] = useState<FinderOptions | null>(null);
   const [profile, setProfile] = useState<FinderProfile | null>(null);
   const [status, setStatus] = useState<FinderStatus | null>(null);
   const [run, setRun] = useState<FinderRun | null>(null);
@@ -32,12 +33,13 @@ export default function FinderPage() {
   useEffect(() => {
     const ctrl = new AbortController();
     const opts = { signal: ctrl.signal };
-    Promise.all([api<FinderCriteria>('/finder/criteria',opts), api<FinderStatus>('/finder/status',opts),
-      api<FinderRun | null>('/finder/runs/latest',opts), api<FinderJob[]>('/finder/backlog',opts), api<FinderProfile>('/finder/profile',opts)])
-      .then(([c, s, latest, rows, loadedProfile]) => {
+    Promise.all([api<FinderCriteria>('/finder/criteria?view=selections',opts), api<FinderStatus>('/finder/status',opts),
+      api<FinderRun | null>('/finder/runs/latest',opts), api<FinderJob[]>('/finder/backlog',opts), api<FinderProfile>('/finder/profile',opts),
+      api<FinderOptions>('/finder/options',opts)])
+      .then(([c, s, latest, rows, loadedProfile, catalog]) => {
         if (ctrl.signal.aborted) return;
         const queue = unread(rows);
-        setProfile(loadedProfile); setCriteria(c); setStatus(s); setRun(latest); setJobs(queue); setIndex(0); setError('');
+        setOptions(catalog); setProfile(loadedProfile); setCriteria(c); setStatus(s); setRun(latest); setJobs(queue); setIndex(0); setError('');
         setScreen(latest && active(latest) ? 'running' : queue.length || latest ? 'results' : 'criteria');
       }).catch(err => { if (!ctrl.signal.aborted) setError(errorText(err)); });
     return () => ctrl.abort();
@@ -108,7 +110,7 @@ export default function FinderPage() {
     <main className="rv-stage">
       {screen === 'loading' && <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&
         <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}
-      {screen === 'criteria' && criteria && status && profile && <CriteriaForm profile={profile} onImport={refreshProfile} criteria={criteria} status={status} busy={busy} onFind={find} error={error} />}
+      {screen === 'criteria' && options && criteria && status && profile && <CriteriaForm options={options} profile={profile} onImport={refreshProfile} criteria={criteria} status={status} busy={busy} onFind={find} error={error} />}
       {screen === 'running' && run && <RunProgress run={run} view={view} error={error} />}
       {screen === 'results' && (job ? <JobCard job={job} counter={counter} busy={busy} error={error} onDecide={decide}><RunOutcome run={run} /></JobCard> :
         <article className="rv-card"><p className="rv-kicker">Finder</p><h1>{jobs.length ? 'All caught up.' : 'No jobs to review.'}</h1>

@@ -11,13 +11,14 @@ from .backlog import Backlog
 from .criteria import Criteria
 from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
-from .queue import enqueue, saved_criteria
+from .options import Selections, migrate, options
+from .queue import engine_criteria, enqueue, saved_settings, stored_settings
 from .runtime import live_status
 from .sources import DOMAINS, MyGreenhouse
 
 
 class StartRun(StrictModel):
-    criteria: Criteria | None = None
+    criteria: Criteria | Selections | None = None
 
 
 class Label(StrictModel):
@@ -83,21 +84,28 @@ def finder_router(store, scope):
         if unknown:
             raise HTTPException(422, 'Unknown Finder routes: ' + ', '.join(sorted(unknown)))
 
+    @router.get('/options')
+    def selection_options():
+        return options()
+
     @router.get('/criteria')
-    def criteria():
-        return saved_criteria(store, scope)
+    def criteria(view: Literal['engine', 'selections'] = 'engine'):
+        saved = saved_settings(store, scope)
+        if view == 'selections':
+            return migrate(saved) if isinstance(saved, Criteria) else saved
+        return engine_criteria(saved)
 
     @router.put('/criteria')
-    def save(body: Criteria):
-        validate_routes(body)
-        store.put(scope, 'settings', 'finder_criteria', {'criteria': body.model_dump()})
+    def save(body: Criteria | Selections):
+        validate_routes(engine_criteria(body))
+        store.put(scope, 'settings', 'finder_criteria', stored_settings(body))
         return body
 
     @router.post('/runs', status_code=202)
     def start(body: StartRun = StartRun()):
         try:
             if body.criteria is not None:
-                validate_routes(body.criteria)
+                validate_routes(engine_criteria(body.criteria))
             run_id = enqueue(store, scope, body.criteria)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -140,7 +148,7 @@ def finder_router(store, scope):
 
     @router.get('/backlog')
     def jobs():
-        rows, _ = backlog.rank(saved_criteria(store, scope), datetime.now(timezone.utc).date(), trim=False)
+        rows, _ = backlog.rank(engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date(), trim=False)
         fields = ('id', 'company', 'title', 'location', 'url', 'posted_at', 'route', 'tier', 'score',
                   'rank_score', 'reason', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status')

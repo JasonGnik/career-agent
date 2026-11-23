@@ -71,6 +71,8 @@ class Demo:
                        location=location,
                        source_posted_at=datetime.now(timezone.utc).date().isoformat(),
                        description='Example employer duties include reporting. ' + ', '.join(self.criteria.must_have_keywords))
+        if self.criteria.local_workplace and self.criteria.locations:
+            posting['remote_status'] = self.criteria.local_workplace[0].lower().replace('-', '')
         if self.criteria.max_years_required is None:
             return [posting], []
         senior = {**posting, 'title': 'Senior ' + posting['title'], 'url': f'https://{host}/{board}/{senior_path}',

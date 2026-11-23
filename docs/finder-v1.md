@@ -45,7 +45,7 @@ python3 scripts/dev.py
 Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:8000/docs) include `GET /finder/status`, which reports readiness and the configured per-run cap. Finder defaults to $1 per run when the setting is blank. Process environment values take precedence over `backend/.env`, then the root `.env`, then local provider settings. Ctrl-C stops the stack.
 
 1. **Your profile.** Upload a PDF, DOCX, TXT or Markdown resume, or choose **Paste text**. Select **Import resume**. This uses the existing profile extractor and can spend against your configured caps. The card shows the filename, import time and fact counts. Open **Facts used by the fit judge** to see the qualifications, including role titles, employers, dates, bullets, skills and education. Use **Replace resume** to change the active document.
-2. **Search criteria.** Enter a target role, a city or **Include remote jobs**, and a positive target job count. Choose Greenhouse, Ashby or both. Lists accept one entry per line. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
+2. **Search criteria.** Select a role, then add a city or choose **Remote**. Use **+ Add role** for a title outside the categories. Adjust salary, freshness and job count, and select Greenhouse, Ashby or both. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
 3. **Finding jobs.** The step row follows title rewriting, search, ranking and completion. Each source chip counts jobs saved. The line below shows the latest activity. Open **Details** for total listings scanned, matching titles found, unreadable fit judgments, spend and cost per saved job. Refreshing resumes the active run from its SQLite events.
 4. **Review.** The finished card shows listings scanned, judgments, new saves and estimated spend. With zero saves it shows the leading reasons. A feed warning counts distinct employer boards that never returned a successful read in this run. Each failed attempt records its route, board token and HTTP status or error in a `finder_feed_error` event. Each job card shows one opening. The fit score and one-line summary come from the model. Job details come from the posting. The checklist compares your frozen criteria with the evidence. A check indicates a match, an exclamation indicates a mismatch, and a question mark indicates missing evidence. Previously stored jobs without a checklist retain their original judgment.
 5. **Yes** (Y) saves the opening for later. **Skip** (S) marks it skipped. Each choice records your label and advances to the next job. **New search** returns to the criteria card. A failed or budget-limited run reports the problem and keeps any openings already saved.
@@ -104,17 +104,17 @@ flowchart TD
 
 ### The exact fan-out lines
 
-In `backend/src/career_agent/finder/graph.py:248` the branch list is built as follows.
+In `backend/src/career_agent/finder/graph.py:250` the branch list is built as follows.
 
 ```python
                 branches = [Branch(self, title, source) for title, source in product(titles, active)]
                 self.fan_out(branches)
 ```
 
-- **248** pairs each title with each enabled, implemented source. Eight titles and two sources make 16 branches. Each branch keeps its own search iterator and counters.
-- **249** passes that list to the dispatcher.
+- **250** pairs each title with each enabled, implemented source. Eight titles and two sources make 16 branches. Each branch keeps its own search iterator and counters.
+- **251** passes that list to the dispatcher.
 
-The dispatcher starts at `backend/src/career_agent/finder/graph.py:293`.
+The dispatcher starts at `backend/src/career_agent/finder/graph.py:295`.
 
 ```python
     def fan_out(self, branches):
@@ -130,15 +130,15 @@ The dispatcher starts at `backend/src/career_agent/finder/graph.py:293`.
 
 | Line | What it does |
 | --- | --- |
-| 293 | Defines the function that schedules branch work. |
-| 294 | Starts with every branch eligible to search. |
-| 295 | Opens a pool of up to 12 worker threads. While one waits for a feed, others can work. |
-| 296 | Starts a round if any branches remain and the run can continue. |
-| 297 | Divides the unfilled places among those branches and rounds up. |
-| 298 | Gives each branch to a worker with its share. A future is a handle for that piece of work. |
-| 299 | Visits each handle after all the work for this round has been submitted. |
-| 300 | Waits for completion and surfaces unexpected errors. |
-| 301 | Keeps branches that reached their share and can resume their iterator. If other routes run dry, the remaining branches get the unfilled places. |
+| 295 | Defines the function that schedules branch work. |
+| 296 | Starts with every branch eligible to search. |
+| 297 | Opens a pool of up to 12 worker threads. While one waits for a feed, others can work. |
+| 298 | Starts a round if any branches remain and the run can continue. |
+| 299 | Divides the unfilled places among those branches and rounds up. |
+| 300 | Gives each branch to a worker with its share. A future is a handle for that piece of work. |
+| 301 | Visits each handle after all the work for this round has been submitted. |
+| 302 | Waits for completion and surfaces unexpected errors. |
+| 303 | Keeps branches that reached their share and can resume their iterator. If other routes run dry, the remaining branches get the unfilled places. |
 
 A worker checks both the canonical posting URL and the normalized company. A Greenhouse tracking link and its hosted URL can identify the same opening. Company normalization folds case, punctuation, spaces and common legal suffixes. The public feeds often identify the employer by its board token. Unrelated board names for one corporate parent can still look like different employers.
 
@@ -150,28 +150,63 @@ SQLite performs a second check in a write transaction. A unique posting key and 
 
 `backend/criteria.example.yaml` is the shareable example. Git ignores files named `criteria.yaml`. The reader supports a flat YAML mapping, block lists, one-line lists, comments, quoted strings and JSON-style files. Copy the example's structure and quote a location containing a comma inside a one-line list, such as `["Chicago, IL"]`.
 
-The UI starts with empty role and location lists. It saves changes under `finder_criteria` in local SQLite settings when you start a run. The CLI reads the YAML file you pass to `--criteria`.
+The web card starts with empty roles and cities. The backend publishes the catalog through `GET /finder/options`. The card reads the editable choices from `GET /finder/criteria?view=selections`. The default `GET /finder/criteria` response contains the engine rules. `finder/options.py` owns each option and its mapping. When you choose **Find jobs**, SQLite saves the selections under the local `finder_criteria` setting. The queue freezes the selections and derived engine rules together, so later edits cannot change a queued run.
 
-| Field | Effect |
-| --- | --- |
-| `target_roles` | At least one role is required. Finder looks for matching words in employer titles, allowing punctuation and seniority prefixes. |
-| `seed_titles` | Optional titles to help rewrite the search. Finder accepts roles, seeds and the 8–10 generated variants. If the rewrite fails, it searches the seeds, or the roles if the seeds are empty. |
-| `locations` | Cities or areas for on-site and hybrid jobs. Enter at least one location or enable remote work. With an empty city list, only eligible remote jobs pass. |
-| `remote_ok` | Includes remote openings when enabled. |
-| `remote_regions` | Hiring regions for remote jobs. Defaults to `[US]`. An empty list accepts any region. Missing hiring geography stays unknown in the checklist. |
-| `excluded_title_terms` | Rejects a title containing any listed word or phrase, including a seniority term. For example, `intern` excludes an internship and still allows “Internal”. |
-| `max_years_required` | Rejects a stated mandatory minimum above this number. Preferred or uncertain experience goes to the judge. Leave blank to skip this screen. |
-| `must_have_keywords` | Every phrase must appear in the title or description. |
-| `dealbreakers` | Any matching phrase in the title, company, description or location rejects the job. |
-| `salary_min` | Optional annual USD base pay floor. The judge flags a stated range entirely below it. Missing pay, incomparable units and overlapping ranges remain unknown. |
-| `candidate_notes` | Optional context for the judge, such as preferred level or responsibilities. Resume facts supply evidence of qualifications. |
-| `target_count` | Positive number of new good jobs to seek. Default 20. |
-| `posted_within_days` | Maximum posting age in UTC days. A limit rejects missing, invalid and future publication dates. Leave blank to include undated openings. |
-| `per_branch_search_budget` | Maximum basic Tavily requests per title and route. The UI and example allow two. Zero skips search. |
-| `backlog_cap` | Maximum number of active jobs retained after ranking. Default 40. |
-| `enabled_routes` | Choose one or both public feeds, `greenhouse_site_search` and `ashby_site_search`. The optional-source interface retains a disabled `mygreenhouse` placeholder. |
-| `recency_bonus` | Maximum ranking points for freshness. Today's opening gets the full bonus, a 15-day-old opening half, and a posting at least 30 days old or undated gets zero. |
-| `tavily_credit_usd` | Estimated USD per basic search credit for reservations and reporting. The example uses $0.008. |
+| Control | Stored selection → engine fields | What happens |
+| --- | --- | --- |
+| Roles and **+ Add role** | `role_categories`, `custom_roles` → `target_roles`, `seed_titles` | A category supplies its primary title and a short list of related titles. Autocomplete also accepts a custom title. Both reach the one title-rewrite call. |
+| Location | `cities` → `locations` | Add metros or custom places. Known metros use employer labels such as Chicago or San Francisco. The Bay Area also includes Oakland, San Jose, Palo Alto and Mountain View. |
+| Workplace | `workplace` → `local_workplace`, `remote_ok` | On-site and Hybrid use the selected cities. Either mode alone requires matching workplace evidence. Selecting both accepts a matching city with an unspecified local arrangement. Remote-only ignores the city list. |
+| Remote region | `remote_regions` → `remote_regions` | US is the default. US & Canada allows both. Anywhere uses an empty list. An explicitly remote posting with unstated hiring geography keeps an unknown region check. |
+| Experience level | `experience_levels` → `max_years_required`, `excluded_title_terms`, judge guidance | The highest selected band sets the hard ceiling. The judge sees all selected bands and the fit/stretch guidance below. With no selection, any level is eligible. |
+| Minimum base salary | `salary_min` → `salary_min` | Annual USD in $10,000 steps up to $300,000. Zero becomes no floor (`null`). The judge flags a stated range entirely below the floor. Missing pay and ranges crossing the floor stay unknown. |
+| Posted within | `posted_within_days` | Any time, 24 hours, 3, 7, 14 or 30 days. Structured runs use elapsed time from the run start. A date without a time uses midnight UTC. With a limit, undated and future postings are excluded. |
+| Number of jobs | `target_count` | Seek 5–50 new matches. Default 20. |
+| Sources | `routes` → `enabled_routes` | Greenhouse and Ashby. At least one must be enabled. |
+| Preferences | `preferences` → `dealbreakers`, judge instructions and checklist items | Narrow, explicit disqualifiers can stop a posting before judging. Other evidence or uncertainty appears in the judge’s checklist. Presets do not require literal mission or sponsorship keywords. |
+| Advanced | `per_branch_search_budget`, `backlog_cap`, `recency_bonus`, `tavily_credit_usd` | Maximum searches per title/source, maximum active backlog, fresh-posting ranking bonus, and estimated USD per search credit. Defaults are 2, 40, 5 and $0.008. |
+| Anything else? | `note` → `candidate_notes` | Optional context for the judge. Resume facts provide qualification evidence. |
+
+**Experience bands.** These numbers guide the judge's assessment of required experience. A definite minimum above a finite stretch ceiling fails the code filter.
+
+| Highest selected level | Fit through | Stretch through |
+| --- | ---: | ---: |
+| Internship | 0 years | 1 year |
+| Entry | 2 years | 3 years |
+| Associate | 3 years | 5 years |
+| Mid-Senior | 8 years | 12 years |
+| Director | 12 years | Open |
+| Executive | Open | Open |
+
+For example, **Entry + Associate** gives the judge “fit ≤3 yrs, stretch ≤5 yrs.” Senior, staff, principal, director, VP, vice president, chief and head-of title terms are excluded. Internship titles require selecting Internship when a level filter is active. For nonconsecutive selections, the judge assesses the listed bands individually.
+
+**Preference evidence**
+
+| Chip | Code rejects explicit phrases such as | Judge checks |
+| --- | --- | --- |
+| No security clearance | “must hold an active security clearance” | Required clearance |
+| No heavy travel | “this role requires extensive travel” | Frequency and any stated travel percentage |
+| No on-call | “participation in the on-call rotation is required” | Required shifts or rotations |
+| Needs visa sponsorship | “unable to sponsor visas”, “visa sponsorship is not available” | Availability of employer sponsorship |
+| Startups only | — | Evidence that this employer is a startup |
+| Mission: AI/ML or Mission: healthcare | — | Evidence for each selected mission |
+
+**Existing settings and CLI files.** Opening an old search projects its settings into the controls without rewriting it. Known titles select categories. Unrecognized roles and seeds become custom roles. Unmatched exclusions, must-haves and dealbreakers become text in **Advanced → Anything else?** They become judge guidance when you submit the new form. An old experience ceiling uses the nearest finite band when possible, with the original number in the note if it differs. Old remote regions and posting ages outside the presets remain available as selected dropdown options. Old counts are bounded to 5–50. Salary floors round up to the next $10,000 and stop at $300,000, with the previous exact floor in the note when it differs.
+
+The existing `criteria.example.yaml` and legacy CLI files keep their original rule semantics, including hard keyword checks and UTC calendar-day recency. The CLI also accepts flat structured YAML. This example sets the same choices as the UI.
+
+```yaml
+role_categories: [Solutions Engineer]
+cities: ["Chicago, IL"]
+workplace: [Hybrid, Remote]
+remote_regions: [US, Canada]
+experience_levels: [Entry, Associate]
+salary_min: 120000
+posted_within_days: 7
+preferences: [No heavy travel]
+target_count: 20
+routes: [greenhouse_site_search, ashby_site_search]
+```
 
 The live feeds use the Greenhouse Job Board API at `boards-api.greenhouse.io` and Ashby's public posting API at `api.ashbyhq.com`. Search sees a title, public criteria refinements and the route's allowed domains. Each model call requests one named tool with a validated schema. Finder disables Haiku 5.5 thinking for these calls. Only the judge receives candidate qualification facts, identified by their local fact IDs. Its tier, score and reason are stored separately from the employer's posting, discovery URL and board.
 

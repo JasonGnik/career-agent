@@ -3,17 +3,29 @@ import json
 
 from ..store import ident, now
 from .criteria import Criteria
+from .options import Selections, derive
 from .sources import DOMAINS, MyGreenhouse
 from .runtime import require_live, require_profile, run_live
 
 
-def saved_criteria(store, scope):
+def saved_settings(store, scope):
     saved = store.get(scope, 'settings', 'finder_criteria')
     if not saved:
-        return Criteria(enabled_routes=list(DOMAINS), remote_ok=False, per_branch_search_budget=2)
+        return Selections()
+    if 'selections' in saved:
+        return Selections.model_validate(saved['selections'])
     data = saved['criteria']
     routes = [r for r in data['enabled_routes'] if r in DOMAINS or r == MyGreenhouse.route]
     return Criteria.model_validate({**data, 'enabled_routes': routes})
+
+
+def stored_settings(value):
+    key = 'selections' if isinstance(value, Selections) else 'criteria'
+    return {key: value.model_dump()}
+
+
+def engine_criteria(value):
+    return derive(value) if isinstance(value, Selections) else value
 
 
 def enqueue(store, scope, submitted=None):
@@ -22,7 +34,8 @@ def enqueue(store, scope, submitted=None):
     budget = store.experiment_budget()
     if budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
         raise ValueError('Shared experiment allowance paused or exhausted')
-    criteria = submitted or saved_criteria(store, scope)
+    settings = submitted or saved_settings(store, scope)
+    criteria = engine_criteria(settings)
     criteria.validate_for_run()
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -34,10 +47,12 @@ def enqueue(store, scope, submitted=None):
         if submitted is not None:
             db.execute("""INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
                           DO UPDATE SET payload=excluded.payload""", (scope, 'settings', 'finder_criteria',
-                          json.dumps({'criteria': criteria.model_dump()}), now()))
+                          json.dumps(stored_settings(settings)), now()))
         run_id = ident()
         payload = {'agent': 'finder', 'result_type': 'finder', 'criteria': criteria.model_dump(),
                    'summary': 'Waiting for the local worker'}
+        if isinstance(settings, Selections):
+            payload['selections'] = settings.model_dump()
         db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (run_id, scope, 'queued', json.dumps(payload), now()))
     return run_id
 

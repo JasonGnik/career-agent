@@ -16,6 +16,7 @@ from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
 from .yaml_config import read_mapping
 
+NOTE_LIMIT = 4000
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
@@ -24,11 +25,14 @@ class Criteria(BaseModel):
     target_roles: list[Term] = Field(default_factory=list)
     seed_titles: list[Term] = Field(default_factory=list)
     locations: list[Term] = Field(default_factory=list)
+    local_workplace: list[Literal['On-site', 'Hybrid']] | None = None
+    selection_guidance: list[str] = Field(default_factory=list)
+    preference_checks: list[Term] = Field(default_factory=list)
     remote_ok: bool = True
     remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
     max_years_required: int | None = Field(default=None, ge=0)
     excluded_title_terms: list[Term] = Field(default_factory=list)
-    candidate_notes: str = Field(default='', max_length=4000)
+    candidate_notes: str = Field(default='', max_length=NOTE_LIMIT)
     salary_min: int | None = Field(default=None, ge=0)
     must_have_keywords: list[Term] = Field(default_factory=list)
     dealbreakers: list[Term] = Field(default_factory=list)
@@ -55,7 +59,11 @@ class Criteria(BaseModel):
 
     @classmethod
     def load(cls, path: Path):
-        return cls.model_validate(read_mapping(path.read_text(encoding='utf-8')))
+        from .options import Selections, derive
+        data = read_mapping(path.read_text(encoding='utf-8'))
+        if 'enabled_routes' in data:
+            return cls.model_validate(data)
+        return derive(Selections.model_validate(data))
 
 
 @dataclass(frozen=True)
@@ -83,7 +91,21 @@ def age_days(posted_at, today: date):
         return None
     if value.tzinfo:
         value = value.astimezone(timezone.utc)
-    return (today - value.date()).days
+    day = today.date() if isinstance(today, datetime) else today
+    return (day - value.date()).days
+
+
+def within_window(posted_at, days, reference):
+    if not isinstance(reference, datetime):
+        age = age_days(posted_at, reference)
+        return age is not None and 0 <= age <= days
+    try:
+        published = datetime.fromisoformat(posted_at)
+    except (TypeError, ValueError):
+        return False
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=timezone.utc)
+    return 0 <= (reference - published).total_seconds() <= days * 86400
 
 
 class CriterionCheck(BaseModel):
@@ -153,6 +175,19 @@ def remote_region_match(location, regions):
 def location_match(job, criteria):
     if is_remote(job):
         return criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions) is not False
+    if criteria.local_workplace is not None:
+        mode = (job.remote_status or 'unknown').casefold().replace('-', '')
+        if mode not in ('onsite', 'hybrid'):
+            if re.search(r'\bhybrid\b', job.location, re.I):
+                mode = 'hybrid'
+            elif re.search(r'\bon[ -]?site\b|\bin[ -]office\b', job.location, re.I):
+                mode = 'onsite'
+        selected = {m.casefold().replace('-', '') for m in criteria.local_workplace}
+        if mode in ('hybrid', 'onsite'):
+            if mode not in selected:
+                return False
+        elif len(selected) != 2:
+            return False
     return any(words(place) <= words(job.location) for place in criteria.locations)
 
 
@@ -185,7 +220,7 @@ def rule_checks(job, criteria, today):
     if criteria.posted_within_days is not None:
         age = age_days(job.posted_at, today)
         add(f'Posted within {criteria.posted_within_days} days',
-            None if age is None else 0 <= age <= criteria.posted_within_days,
+            None if age is None else within_window(job.posted_at, criteria.posted_within_days, today),
             f'Posted {job.posted_at[:10]}' if age is not None else 'Posting date unknown')
     return checks
 
@@ -217,7 +252,6 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
         if years is not None and years > criteria.max_years_required:
             return f'requires {years} years (maximum {criteria.max_years_required})'
     if criteria.posted_within_days is not None:
-        age = age_days(job.posted_at, today)
-        if age is None or not 0 <= age <= criteria.posted_within_days:
+        if not within_window(job.posted_at, criteria.posted_within_days, today):
             return 'missing, future or out-of-window posting date'
     return None

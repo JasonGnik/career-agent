@@ -166,7 +166,9 @@ Give a one-sentence summary of the work under 25 words. For each requested_check
 exactly, assess the posting against the goal and keep each note under 15 words. Use null when evidence is insufficient.
 For salary and employment_type copy the stated wording or return null. Never infer pay."""
     posting = {**asdict(job), 'description': requirement_excerpt(job.description)}
-    expected = ['Role match', *criteria.must_have_keywords]
+    expected = ['Role match', *criteria.must_have_keywords, *criteria.preference_checks]
+    if criteria.selection_guidance:
+        prompt += '\nApply the selected levels, workplace and preferences in selection_guidance. Treat explicit conflicts with mandatory preferences as incompatible. For each preference check cite posting evidence or mark it unknown when unstated.'
     if criteria.candidate_notes:
         prompt += '\nUse candidate_notes as search preferences; use supplied qualification facts as evidence of experience.'
     if criteria.salary_min is not None:

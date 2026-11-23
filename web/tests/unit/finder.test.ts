@@ -2,15 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { applyEvents, emptyProgress, lines, routeTotals, zero } from '../../app/finder/progress';
+import { applyEvents, emptyProgress, routeTotals, zero } from '../../app/finder/progress';
 import { RunProgress } from '../../app/finder/run-progress';
 import { JobCard } from '../../app/finder/job-card';
-import { criteria, opening, profile } from '../fixtures/finder';
+import { criteria, opening, profile, options } from '../fixtures/finder';
 import { CriteriaForm } from '../../app/finder/criteria-form';
 import { RunOutcome } from '../../app/finder/run-outcome';
 
-test('criteria keep commas in titles and location names', () => {
-  assert.deepEqual(lines('Chicago, IL\r\n\n Denver '), ['Chicago, IL','Denver']);
+import { selectionWarning, suggestions, toggle } from '../../app/finder/selections';
+
+test('chip selection and autocomplete preserve custom names and suppress duplicate selections', () => {
+  assert.deepEqual(toggle(['Chicago, IL'], 'chicago, il'), []);
+  assert.deepEqual(toggle([], 'Chicago, IL'), ['Chicago, IL']);
+  assert.deepEqual(suggestions(['Deployment Engineer', 'Engineer'], ['Deployment Engineer'], 'engineer'),
+    [{value: 'Engineer', custom: false}]);
+  assert.deepEqual(suggestions([], [], ' Field Analyst '), [{value: 'Field Analyst', custom: true}]);
+  assert.deepEqual(suggestions([], ['Field Analyst'], 'field analyst'), []);
 });
 
 test('search steps and latest decision survive incremental and overlapping polls', () => {
@@ -59,16 +66,6 @@ test('route details distinguish feed scans, title matches and unreadable judgmen
     assert.ok(html.includes(text), text);
 });
 
-test('criteria lists start at their content height with two- and six-row limits', () => {
-  const html = renderToStaticMarkup(createElement(CriteriaForm, {
-    criteria: { ...criteria, target_roles: ['a','b','c','d'], seed_titles: Array(9).fill('title') },
-    profile, onImport: async () => {}, status: { live_enabled: true, ready: true, message: '', run_cap_usd: 1 }, busy: false, error: '', onFind() {},
-  }));
-  for (const [name, rows] of [['target_roles',4], ['seed_titles',6], ['locations',2]]) {
-    assert.ok(html.includes('name="' + name + '" rows="' + rows + '"'));
-  }
-});
-
 test('finished card shows settled totals and the two leading reasons for zero saves', () => {
   const run = { id: 'r', status: 'partial' as const, target_count: 5, routes: [],
     message: '2 of 182 employer feeds could not be read.',
@@ -90,21 +87,19 @@ test('a historical route is ignored in current chips and preserved in historical
   assert.deepEqual(routeTotals(done, []).routes, {});
 });
 
-test('every saved setting has a control and an empty profile or incomplete criteria blocks search', () => {
-  const props = { criteria, profile, status: {live_enabled: true, ready: true, message: '', run_cap_usd: 1},
+test('structured controls show the current selections and enforce profile, role, workplace and route gates', () => {
+  const props = { criteria, options, profile, status: {live_enabled: true, ready: true, message: '', run_cap_usd: 1},
     busy: false, error: '', onImport: async () => {}, onFind() {} };
-  const render = (overrides: Partial<typeof props>) => renderToStaticMarkup(createElement(CriteriaForm, { ...props, ...overrides }));
-  const card = render({});
-  for (const key of Object.keys(criteria)) assert.ok(card.includes('name="' + key + '"'), key);
-  assert.match(card, /Facts used by the fit judge \(1\)/);
-  assert.match(card, /resume\.txt/);
-  for (const [html, message] of [
-    [render({profile: {...profile, facts: []}}), 'Upload your resume first. The fit judge needs it.'],
-    [render({criteria: {...criteria, target_roles: []}}), 'Add at least one target role and a location or remote.'],
-    [render({criteria: {...criteria, locations: [], remote_ok: false}}), 'Add at least one target role and a location or remote.'],
-    [render({criteria: {...criteria, target_count: 0}}), 'Enter a target job count greater than zero.'],
-  ]) {
-    assert.ok(html.includes(message));
-    assert.match(html, /type="submit" disabled=""/);
+  const card = renderToStaticMarkup(createElement(CriteriaForm, props));
+  assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
+  assert.match(card, /Facts used by the fit judge/);
+  assert.match(card, /type="range"/);
+  assert.match(card, /<summary>Advanced/);
+  assert.ok(!card.includes('Seed titles'));
+  assert.equal(selectionWarning(criteria, false), 'Upload your resume first. The fit judge needs it.');
+  for (const override of [{role_categories: []}, {cities: []}, {workplace: []}]) {
+    assert.equal(selectionWarning({...criteria, ...override}, true), 'Add at least one target role and a location or remote.');
   }
+  assert.equal(selectionWarning({...criteria, role_categories: [], custom_roles: ['Mapper'], cities: [], workplace: ['Remote']}, true), '');
+  assert.equal(selectionWarning({...criteria, routes: []}, true), 'Select at least one search route.');
 });

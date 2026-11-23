@@ -1,97 +1,84 @@
-import { useState, type FormEvent } from 'react';
-import type { FinderCriteria, FinderProfile, FinderStatus } from '../types';
-import { lines, routes } from './progress';
+import { useState, type ReactNode } from 'react';
+import type { FinderCriteria, FinderOptions, FinderProfile, FinderStatus } from '../types';
+import { AddChoice, Chip, Range } from './criteria-controls';
 import { ProfileSection } from './profile-section';
+import { selectionWarning, toggle } from './selections';
 
-const listRows = (count: number) => Math.max(2, Math.min(6, count));
-const listFields = {
-  target_roles: ['Target roles', 'Roles you want to find, one per line.'],
-  seed_titles: ['Seed titles', 'Optional starting titles for the rewrite.'],
-  excluded_title_terms: ['Excluded title terms', 'Skip titles containing these words or phrases.'],
-  locations: ['Locations', 'Cities for on-site or hybrid work.'],
-  remote_regions: ['Remote regions', 'Eligible hiring regions, such as US. Leave blank for any region.'],
-  must_have_keywords: ['Must-haves', 'Every phrase must appear in the title or description.'],
-  dealbreakers: ['Dealbreakers', 'Skip a posting if it mentions any of these phrases.'],
-};
-const numberFields = {
-  max_years_required: ['Max years required', 'Highest mandatory experience you accept.'],
-  salary_min: ['Salary minimum', 'Annual base pay in USD. The judge flags stated pay below this.'],
-  target_count: ['Target jobs', 'Number of new matches to save.'],
-  posted_within_days: ['Posted within days', 'Leave blank to include undated openings.'],
-  per_branch_search_budget: ['Searches per branch', 'Maximum paid searches per title and route.'],
-  backlog_cap: ['Backlog cap', 'Maximum jobs kept in the ranked backlog.'],
-  recency_bonus: ['Recency bonus', 'Maximum ranking points for a recent posting.'],
-  tavily_credit_usd: ['Tavily credit price', 'USD estimate for one search credit.'],
-};
-export const needProfile = 'Upload your resume first. The fit judge needs it.';
-export const needCriteria = 'Add at least one target role and a location or remote.';
+function Group({label, children}: {label: string; children: ReactNode}) {
+  return <fieldset className="finder-group"><legend className="rv-kicker">{label}</legend>
+    <div className="rv-pills finder-choices">{children}</div></fieldset>;
+}
 
-export function CriteriaForm({ criteria, status, profile, busy, onFind, onImport, error }: {
-  criteria: FinderCriteria; status: FinderStatus; profile: FinderProfile; busy: boolean;
+const advanced = {
+  per_branch_search_budget: 'Searches per branch', backlog_cap: 'Backlog cap',
+  recency_bonus: 'Recency bonus points', tavily_credit_usd: 'USD per search credit',
+} as const;
+
+export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, error}: {
+  criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
   onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; error: string;
 }) {
+  const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
-  const [ready, setReady] = useState(!!(criteria.target_roles.length && (criteria.remote_ok || criteria.locations.length)));
-  const [hasTarget, setTarget] = useState(criteria.target_count > 0);
-  const [hasRoute, setRoute] = useState(criteria.enabled_routes.some(r => r in routes));
-  function update(e: FormEvent<HTMLFormElement>) {
-    const data = new FormData(e.currentTarget);
-    setReady(!!(lines(data.get('target_roles')).length && (data.has('remote_ok') || lines(data.get('locations')).length)));
-    setTarget(Number(data.get('target_count')) > 0);
-    setRoute(data.has('enabled_routes'));
+  const warning = selectionWarning(s, !!profile.facts.length) || status.message;
+  const disabled = busy || uploading || !!warning || !status.ready;
+  function update<K extends keyof FinderCriteria>(key: K, value: FinderCriteria[K]) {
+    set(prev => ({...prev, [key]: value}));
   }
-  const warning = error || (!profile.facts.length ? needProfile : !ready ? needCriteria :
-    !hasTarget ? 'Enter a target job count greater than zero.' : !hasRoute ? 'Select at least one search route.' : status.message);
-  const disabled = busy || uploading || !ready || !hasTarget || !hasRoute || !profile.facts.length || !status.ready;
-  function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (disabled) return;
-    const data = new FormData(e.currentTarget);
-    const next = { ...criteria, candidate_notes: String(data.get('candidate_notes') || ''), remote_ok: data.has('remote_ok'),
-      enabled_routes: data.getAll('enabled_routes').map(String) };
-    for (const key of Object.keys(listFields) as (keyof typeof listFields)[]) next[key] = lines(data.get(key));
-    for (const key of Object.keys(numberFields) as (keyof typeof numberFields)[]) {
-      if (key === 'max_years_required' || key === 'posted_within_days' || key === 'salary_min')
-        next[key] = data.get(key) === '' ? null : Number(data.get(key));
-      else next[key] = Number(data.get(key));
-    }
-    onFind(next);
+  type List = 'role_categories' | 'custom_roles' | 'cities' | 'workplace' | 'experience_levels' | 'preferences' | 'routes';
+  function chips(key: List, values: string[], labels?: Record<string, string>) {
+    return values.map(v => <Chip key={v} label={labels?.[v] ?? v} pressed={s[key].includes(v)}
+      onClick={() => update(key, toggle(s[key], v))} />);
   }
-  function list(key: keyof typeof listFields) {
-    const [label,hint] = listFields[key];
-    return <label>{label}<textarea name={key} rows={listRows(criteria[key].length)}
-      onInput={({currentTarget}) => { currentTarget.rows = listRows(currentTarget.value.split('\n').length); }}
-      defaultValue={criteria[key].join('\n')} aria-label={label} required={key === 'target_roles'} /><small>{hint}</small></label>;
-  }
-  function numeric(key: keyof typeof numberFields) {
-    const [label,hint] = numberFields[key];
-    const optional = ['max_years_required','posted_within_days','salary_min'].includes(key);
-    return <label>{label}<input name={key} aria-label={label} type="number" required={!optional}
-      min={['target_count','backlog_cap'].includes(key) ? 1 : key === 'tavily_credit_usd' ? .000001 : 0}
-      step={['recency_bonus','tavily_credit_usd'].includes(key) ? 'any' : 1} defaultValue={criteria[key] ?? ''} /><small>{hint}</small></label>;
-  }
+  const roleNames = Object.keys(options.roles);
+  const covered = [...s.custom_roles, ...s.role_categories.flatMap(r => [r, ...options.roles[r]])];
+  const regionValue = JSON.stringify(s.remote_regions);
+  const regionOptions = Object.entries(options.remote_regions);
   return <article className="rv-card finder-form"><p className="rv-kicker">Finder</p><h1>Search criteria</h1>
     <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
-    <form onSubmit={submit} onChange={update}>
-      <fieldset disabled={busy} className="finder-fields"><legend>Role and location</legend>
-        {list('target_roles')}{list('seed_titles')}{list('locations')}{list('remote_regions')}
-        <label className="finder-remote"><input type="checkbox" name="remote_ok" defaultChecked={criteria.remote_ok} /> Include remote jobs</label>
+    <form onSubmit={e => {e.preventDefault(); if (!disabled) onFind(s);}}>
+      <fieldset disabled={busy} className="finder-controls">
+        <Group label="Roles">{chips('role_categories', roleNames)}{chips('custom_roles', s.custom_roles)}
+          <AddChoice noun="role" choices={[...roleNames, ...Object.values(options.roles).flat()]} selected={covered}
+            onAdd={v => roleNames.includes(v) ? update('role_categories', [...s.role_categories, v]) : update('custom_roles', [...s.custom_roles, v])} />
+        </Group>
+        <Group label="Location">{chips('cities', s.cities)}
+          <AddChoice noun="city" choices={options.cities} selected={s.cities} onAdd={v => update('cities', [...s.cities, v])} />
+        </Group>
+        <Group label="Workplace"><div className="finder-segmented">{chips('workplace', options.workplace)}</div>
+          {s.workplace.includes('Remote') && <label className="finder-inline">Remote region
+            <select value={regionValue} onChange={e => update('remote_regions', JSON.parse(e.target.value))}>
+              {regionOptions.map(([name, regions]) => <option key={name} value={JSON.stringify(regions)}>{name}</option>)}
+              {!regionOptions.some(([,r]) => JSON.stringify(r) === regionValue) && <option value={regionValue}>{s.remote_regions.join(' & ')}</option>}
+            </select></label>}
+        </Group>
+        <Group label="Experience level"><div className="finder-segmented">{chips('experience_levels', options.experience_levels)}</div></Group>
+        <div className="finder-limits">
+          <Range label="Minimum base salary" value={s.salary_min} min={0} max={300000} step={10000}
+            display={s.salary_min ? '$' + (s.salary_min / 1000) + 'k+' : 'No minimum'} onChange={v => update('salary_min', v)} />
+          <Range label="Number of jobs" value={s.target_count} min={5} max={50} step={1} display={String(s.target_count)}
+            onChange={v => update('target_count', v)} />
+        </div>
+        <div className="finder-limits"><label className="finder-select"><span className="rv-kicker">Posted within</span>
+          <select value={s.posted_within_days ?? ''} onChange={e => update('posted_within_days', e.target.value ? Number(e.target.value) : null)}>
+            {Object.entries(options.posted_within).map(([label, days]) => <option key={label} value={days ?? ''}>{label}</option>)}
+            {!Object.values(options.posted_within).includes(s.posted_within_days) &&
+              <option value={s.posted_within_days ?? ''}>Past {s.posted_within_days} days</option>}
+          </select></label>
+          <Group label="Sources">{chips('routes', Object.keys(options.routes), options.routes)}</Group>
+        </div>
+        <Group label="Preferences">{chips('preferences', options.preferences)}</Group>
+        <details className="finder-details"><summary>Advanced</summary>
+          <div className="finder-advanced">{(Object.keys(advanced) as (keyof typeof advanced)[]).map(key =>
+            <label key={key}>{advanced[key]}<input type="number" name={key} defaultValue={s[key]} required
+              min={key === 'backlog_cap' ? 1 : key === 'tavily_credit_usd' ? 0.000001 : 0}
+              step={key === 'tavily_credit_usd' || key === 'recency_bonus' ? 'any' : 1}
+              onChange={e => update(key, e.target.valueAsNumber)} /></label>)}
+            <label className="finder-note">Anything else?<input type="text" value={s.note} maxLength={Math.max(4000, criteria.note.length)}
+              onChange={e => update('note', e.target.value)} /></label>
+          </div></details>
       </fieldset>
-      <fieldset disabled={busy} className="finder-fields"><legend>Fit criteria</legend>
-        {list('excluded_title_terms')}{numeric('max_years_required')}{list('must_have_keywords')}{list('dealbreakers')}
-        {numeric('salary_min')}<label>Candidate notes<textarea name="candidate_notes" rows={listRows(criteria.candidate_notes.split('\n').length)}
-          onInput={({currentTarget}) => { currentTarget.rows = listRows(currentTarget.value.split('\n').length); }}
-          maxLength={4000} defaultValue={criteria.candidate_notes} /><small>Level or context for the fit judge.</small></label>
-      </fieldset>
-      <fieldset disabled={busy} className="finder-fields"><legend>Search limits</legend>
-        {numeric('target_count')}{numeric('posted_within_days')}{numeric('per_branch_search_budget')}{numeric('backlog_cap')}
-        <div className="finder-route-options"><strong>Search routes</strong><small>Select employer feeds to search.</small>
-          {Object.entries(routes).map(([route,label]) => <label key={route} className="finder-remote"><input type="checkbox" name="enabled_routes"
-            value={route} defaultChecked={criteria.enabled_routes.includes(route)} />{label}</label>)}</div>
-      </fieldset>
-      <details className="finder-details"><summary>Ranking and cost settings</summary>
-        <fieldset disabled={busy} className="finder-fields">{numeric('recency_bonus')}{numeric('tavily_credit_usd')}</fieldset></details>
-      {warning && <p role="alert" className="rv-message">{warning}</p>}
+      {(error || warning) && <p role="alert" className="rv-message">{error || warning}</p>}
       <div className="rv-actions finder-submit"><button className="rv-approve" type="submit" disabled={disabled}>Find jobs</button></div>
       <p className="finder-muted finder-cap">Spend cap ${status.run_cap_usd} per run</p>
     </form></article>;

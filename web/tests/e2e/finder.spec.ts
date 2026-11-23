@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
-import { criteria, opening, profile } from '../fixtures/finder';
+import { criteria, opening, profile, options } from '../fixtures/finder';
 import { zero } from '../../app/finder/progress';
 import type { FinderCriteria, FinderEvent, FinderJob, FinderRun } from '../../app/types';
 
 async function mockFinder(page: Page, live: boolean, loaded = true) {
   const state = { started: false, finish: false, labels: [] as string[], criteria: null as FinderCriteria | null };
-  const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.enabled_routes };
+  const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.routes };
   const rows: FinderJob[] = [opening, { ...opening, id: 2, title: 'Implementation Engineer' }];
   const counts = { ...zero(), good_saved: 1, jobs_found: 3, unique: 2, passed_filter: 2 };
   const events: FinderEvent[] = [
@@ -30,7 +30,8 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
     expect(searchParams.has('dry_run')).toBe(false);
     if (pathname.endsWith('/profile')) return route.fulfill({json: currentProfile});
     if (pathname.endsWith('/status')) return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length, run_cap_usd: .75, message: '' } });
-    if (pathname.endsWith('/criteria')) return route.fulfill({ json: loaded ? criteria : { ...criteria, target_roles: [], locations: [], remote_ok: false } });
+    if (pathname.endsWith('/options')) return route.fulfill({json: options});
+    if (pathname.endsWith('/criteria')) return route.fulfill({ json: loaded ? criteria : { ...criteria, role_categories: [], cities: [] } });
     if (pathname.endsWith('/latest')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(state.started ? run : null) });
     if (pathname.endsWith('/runs')) {
       state.criteria = req.postDataJSON().criteria;
@@ -63,10 +64,10 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   const state = await mockFinder(page,true);
   await page.goto('/finder');
   await expect(page.getByText('Spend cap $0.75 per run')).toBeVisible();
-  await page.getByLabel('Target jobs').fill('2');
+  await page.getByRole('slider', {name: 'Number of jobs'}).press('Home');
   await page.getByRole('button',{name:'Find jobs'}).click();
   await expect(page.getByRole('heading',{name:'Finding jobs'})).toBeVisible();
-  expect(state.criteria).toEqual({ ...criteria, target_count: 2 });
+  expect(state.criteria).toEqual({ ...criteria, target_count: 5 });
   await expect(page.getByText('Greenhouse · 1',{exact:true})).toBeVisible();
   await expect(page.getByRole('status')).toContainText('saved Sample Co, Forward Deployed Engineer');
   await expect(page.getByRole('table')).toHaveCount(0);
@@ -101,22 +102,33 @@ test('live-off state explains how to enable the disabled search', async ({page})
   expect(state.started).toBe(false);
 });
 
-test('criteria textareas expand while editing and scroll only above six lines', async ({page}) => {
-  await mockFinder(page, true);
+test('custom roles and suggested cities use the keyboard listbox and persist with structured filters', async ({page}) => {
+  const state = await mockFinder(page, true);
   await page.goto('/finder');
-  const field = page.getByLabel('Target roles');
-  const height = () => field.evaluate(el => el.getBoundingClientRect().height);
-  const minHeight = await height();
-  await field.fill('Engineer\nAnalyst\nDesigner\nManager');
-  expect(await height()).toBeGreaterThan(minHeight);
-  expect(await field.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-  await field.fill(Array(6).fill('Engineer').join('\n'));
-  const maxHeight = await height();
-  await field.fill(Array(9).fill('Engineer').join('\n'));
-  expect(await height()).toEqual(maxHeight);
-  expect(await field.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
-  await field.fill('Analyst');
-  expect(await height()).toEqual(minHeight);
+  await page.getByRole('button', {name: '+ Add role'}).click();
+  const role = page.getByRole('combobox', {name: 'Search or add a role'});
+  await role.fill('Field Enablement Lead');
+  await expect(page.getByRole('option', {name: 'Add “Field Enablement Lead”'})).toBeVisible();
+  await role.press('ArrowDown');
+  await role.press('Enter');
+  await expect(page.getByRole('button', {name:'Field Enablement Lead'})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button', {name:'+ Add city'}).click();
+  const city = page.getByRole('combobox', {name:'Search or add a city'});
+  await city.fill('New York');
+  await city.press('ArrowDown');
+  await city.press('Enter');
+  await page.getByRole('button', {name:'Entry', exact:true}).click();
+  await page.getByRole('button', {name:'Associate', exact:true}).click();
+  await page.getByRole('button', {name:'No heavy travel'}).click();
+  await page.getByRole('combobox', {name:'Posted within'}).selectOption({label:'Past week'});
+  const salary = page.getByRole('slider', {name:'Minimum base salary'});
+  await salary.press('Home');
+  await salary.press('ArrowRight');
+  await expect(salary).toHaveAttribute('aria-valuetext', '$10k+');
+  await page.getByRole('button',{name:'Find jobs'}).click();
+  await expect(page.getByRole('heading',{name:'Finding jobs'})).toBeVisible();
+  expect(state.criteria).toMatchObject({custom_roles: ['Field Enablement Lead'], cities: ['Chicago, IL','New York, NY'],
+    salary_min: 10000, experience_levels: ['Entry','Associate'], posted_within_days: 7, preferences: ['No heavy travel']});
 });
 
 for (const mode of ['file', 'paste']) {
@@ -136,21 +148,17 @@ for (const mode of ['file', 'paste']) {
     await page.getByText('Facts used by the fit judge (1)').click();
     await expect(page.locator('.finder-profile li')).toContainText('SQL');
     await expect(page.getByText('Add at least one target role and a location or remote.')).toBeVisible();
-    await page.getByLabel('Target roles', {exact:true}).fill('Engineer');
+    await page.getByRole('button',{name:'Data Analyst',exact:true}).click();
     await expect(find).toBeDisabled();
-    await page.getByLabel('Include remote jobs').check();
-    await page.getByLabel('Salary minimum', {exact:true}).fill('90000');
-    await page.getByLabel('Excluded title terms', {exact:true}).fill('director');
-    await page.getByLabel('Candidate notes').fill('Early career');
-    await page.getByLabel('Target jobs', {exact:true}).fill('');
-    await expect(find).toBeDisabled();
-    await page.getByLabel('Target jobs', {exact:true}).fill('4');
-    await page.getByLabel('Ashby', {exact:true}).uncheck();
+    await page.getByRole('button',{name:'Remote',exact:true}).click();
+    await page.getByLabel('Remote region').selectOption({label:'US & Canada'});
+    await page.getByRole('button',{name:'Ashby',exact:true}).click();
+    await page.getByText('Advanced', {exact:true}).click();
+    await page.getByLabel('Anything else?').fill('Early career');
     await expect(find).toBeEnabled();
     await find.click();
     await expect(page.getByRole('heading', {name:'Finding jobs'})).toBeVisible();
-    expect(state.criteria).toMatchObject({target_roles: ['Engineer'], locations: [], remote_ok: true,
-      salary_min: 90000, excluded_title_terms: ['director'], candidate_notes: 'Early career', target_count: 4,
-      enabled_routes: ['greenhouse_site_search']});
+    expect(state.criteria).toMatchObject({role_categories: ['Data Analyst'], cities: [], workplace: ['On-site','Hybrid','Remote'],
+      remote_regions: ['US','Canada'], note: 'Early career', routes: ['greenhouse_site_search']});
   });
 }

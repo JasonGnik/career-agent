@@ -7,9 +7,6 @@ export const stages = ['Rewrite titles', 'Searching', 'Ranking', 'Done'] as cons
 export type Stage = typeof stages[number];
 
 export const active = (run: FinderRun) => run.status === 'queued' || run.status === 'running';
-export const lines = (value: FormDataEntryValue | null) =>
-  String(value ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-
 export function zero(): FinderCounts {
   return { scanned: 0, judge_invalid: 0, jobs_found: 0, dedupe_skips: 0, filter_rejects: 0, judged: 0, unique: 0, passed_filter: 0,
     judged_fit: 0, judged_stretch: 0, good_saved: 0, llm_usd: 0, search_usd: 0, held_usd: 0 };

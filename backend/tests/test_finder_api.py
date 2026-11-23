@@ -452,3 +452,29 @@ def test_retired_route_can_be_read_in_history_but_cannot_be_started(workspace, c
         db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', ('historic', LOCAL_SCOPE, 'completed',
                    json.dumps({'agent': 'finder', 'criteria': old, 'summary': 'target reached'}), '2026-01-01'))
     assert client.get('/finder/runs/latest').json()['routes'] == old['enabled_routes']
+
+
+def test_structured_controls_round_trip_and_freeze_derived_rules_in_queued_run(workspace, configured):
+    client, store = workspace
+    catalog = client.get('/finder/options').json()
+    assert 'Implementation Consultant' in catalog['roles']['Implementation Manager / Consultant']
+    original = client.get('/finder/criteria').json()
+    migrated = client.get('/finder/criteria?view=selections').json()
+    assert 'Data Analyst' in migrated['role_categories'] and 'SQL' in migrated['note']
+    assert client.get('/finder/criteria').json() == original
+    selection = {**migrated, 'role_categories': ['Implementation Manager / Consultant'], 'custom_roles': ['Field Partner'],
+                 'preferences': ['No on-call'], 'experience_levels': ['Entry','Associate'], 'workplace': ['Hybrid','Remote'],
+                 'remote_regions': catalog['remote_regions']['US & Canada'], 'salary_min': 120000}
+    assert client.put('/finder/criteria', json=selection).json() == selection
+    assert client.get('/finder/criteria?view=selections').json() == selection
+    assert store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')['selections'] == selection
+    engine = client.get('/finder/criteria').json()
+    assert engine['max_years_required'] == 5 and engine['locations'] == ['Chicago']
+    for invalid in [{'role_categories': ['unlisted']}, {'target_count': 100}, {'preferences': ['typo']}]:
+        assert client.post('/finder/runs', json={'criteria': {**selection, **invalid}}).status_code == 422
+    for incomplete in [{'workplace': []}, {'role_categories': [], 'custom_roles': []}, {'routes': []}]:
+        assert client.post('/finder/runs', json={'criteria': {**selection, **incomplete}}).status_code == 409
+    rid = client.post('/finder/runs', json={'criteria': selection}).json()['id']
+    client.put('/finder/criteria', json={**selection, 'preferences': []})
+    frozen = store.get_run(LOCAL_SCOPE, rid)
+    assert frozen['criteria'] == engine and frozen['selections'] == selection

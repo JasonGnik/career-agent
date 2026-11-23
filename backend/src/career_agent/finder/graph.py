@@ -212,7 +212,9 @@ class Finder:
         self.store, self.scope, self.run_id = store, scope, run_id
         self.criteria, self.provider, self.sources = criteria, provider, sources
         self.check_link = check_link
-        self.today = datetime.now(timezone.utc).date()
+        self.today = datetime.now(timezone.utc)
+        if criteria.local_workplace is None:  # Legacy criteria use UTC calendar days.
+            self.today = self.today.date()
         self.backlog = Backlog(store, scope)
         self.admissions = Admissions(criteria.target_count, self.backlog)
         self.facts = facts if facts is not None else profile_summary(store, scope)['facts']
