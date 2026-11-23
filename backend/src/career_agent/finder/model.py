@@ -168,7 +168,9 @@ For salary and employment_type copy the stated wording or return null. Never inf
     posting = {**asdict(job), 'description': requirement_excerpt(job.description)}
     expected = ['Role match', *criteria.must_have_keywords, *criteria.preference_checks]
     if criteria.selection_guidance:
-        prompt += '\nApply the selected levels, workplace and preferences in selection_guidance. Treat explicit conflicts with mandatory preferences as incompatible. For each preference check cite posting evidence or mark it unknown when unstated.'
+        prompt += '\nApply the selected levels, workplace and salary guidance in selection_guidance.'
+    if criteria.preference_checks:
+        prompt += '\nTreat explicit conflicts with mandatory preferences as incompatible. For each preference check cite posting evidence or mark it unknown when unstated.'
     if criteria.candidate_notes:
         prompt += '\nUse candidate_notes as search preferences; use supplied qualification facts as evidence of experience.'
     if criteria.salary_min is not None:

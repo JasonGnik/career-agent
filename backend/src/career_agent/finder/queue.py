@@ -3,7 +3,7 @@ import json
 
 from ..store import ident, now
 from .criteria import Criteria
-from .options import Selections, derive
+from .options import UI_LIMITS, Selections, derive
 from .sources import DOMAINS, MyGreenhouse
 from .runtime import require_live, require_profile, run_live
 
@@ -25,7 +25,11 @@ def stored_settings(value):
 
 
 def engine_criteria(value):
-    return derive(value) if isinstance(value, Selections) else value
+    if isinstance(value, Selections):
+        return derive(value)
+    # Older API records can also contain engine-level rules from the retired controls.
+    return value.model_copy(update={**UI_LIMITS, 'candidate_notes': '', 'dealbreakers': [], 'must_have_keywords': [],
+                                    'preference_checks': [], 'selection_guidance': []})
 
 
 def enqueue(store, scope, submitted=None):
@@ -47,7 +51,7 @@ def enqueue(store, scope, submitted=None):
         if submitted is not None:
             db.execute("""INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
                           DO UPDATE SET payload=excluded.payload""", (scope, 'settings', 'finder_criteria',
-                          json.dumps(stored_settings(settings)), now()))
+                          json.dumps(stored_settings(criteria if isinstance(settings, Criteria) else settings)), now()))
         run_id = ident()
         payload = {'agent': 'finder', 'result_type': 'finder', 'criteria': criteria.model_dump(),
                    'summary': 'Waiting for the local worker'}

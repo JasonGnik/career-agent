@@ -38,7 +38,7 @@ def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_j
     assert rejection(posting(), engine, NOW) is None
     assert rejection(posting(title='Director of Implementation Consulting'), engine, NOW)
     assert rejection(posting(description='At least 6 years of experience required.'), engine, NOW)
-    assert rejection(posting(description='This role requires extensive travel.'), engine, NOW).startswith('dealbreaker')
+    assert rejection(posting(description='This role requires extensive travel.'), engine, NOW) is None
     assert rejection(posting(description='No travel or security clearance required.'), engine, NOW) is None
     calls = {}
 
@@ -51,12 +51,13 @@ def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_j
     judge(Capture(), posting(), engine, [])
     assert calls['finder_rewrite'] == {'target_roles': engine.target_roles, 'seed_titles': engine.seed_titles}
     context = calls['finder_judge/ashby_site_search']
-    assert context['criteria']['candidate_notes'] == settings.note
+    assert context['criteria']['candidate_notes'] == ''
     guidance = ' '.join(context['criteria']['selection_guidance'])
     for phrase in ('Entry, Associate (fit ≤3 yrs, stretch ≤5 yrs)', '$120,000', 'Remote (US & Canada)',
-                   'Chicago, IL (Hybrid)', 'No heavy travel', 'visa sponsorship'):
+                   'Chicago, IL (Hybrid)'):
         assert phrase in guidance
-    assert set(context['requested_checks']) >= set(settings.preferences) | {'Minimum annual salary USD 120,000'}
+    assert context['requested_checks'] == ['Role match', 'Minimum annual salary USD 120,000']
+    assert 'travel' not in guidance and 'sponsorship' not in guidance
 
 
 @pytest.mark.parametrize('mode,location,accepted', [
@@ -87,7 +88,7 @@ def test_timestamp_and_checklist_agree_for_past_24_hours(stamp, accepted):
     assert rule_checks(job, engine, NOW)[-1].met is (None if stamp is None else accepted)
 
 
-def test_migration_preserves_custom_titles_and_unrepresented_free_text():
+def test_migration_preserves_custom_titles_and_drops_retired_controls():
     old = Criteria(target_roles=['Data Analyst', 'Insights Partner'], seed_titles=['Analytics Specialist', ' insights partner '],
                    locations=['Chicago', 'Reno'], remote_regions=['Brazil'], max_years_required=4,
                    excluded_title_terms=['chief of staff'], must_have_keywords=['SQL'], dealbreakers=['overnight shift'],
@@ -97,14 +98,20 @@ def test_migration_preserves_custom_titles_and_unrepresented_free_text():
     assert saved.role_categories == ['Data Analyst'] and saved.custom_roles == ['Insights Partner']
     assert saved.cities == ['Chicago, IL', 'Reno'] and saved.remote_regions == ['Brazil']
     assert (saved.salary_min, saved.target_count, saved.posted_within_days) == (130000, 5, 9)
-    for original in ('SQL', 'overnight shift', 'chief of staff', 'Flexible start.', '4 years', '$125,000'):
-        assert original in saved.note
+    assert 'Insights Partner' in saved.role_list
+    assert not {'note', 'preferences'} & saved.model_dump().keys()
+
+
+def test_previously_custom_role_that_is_now_a_preset_stays_selected():
+    selected = Selections(custom_roles=['data ENGINEER', 'Example role'])
+    assert selected.role_categories == ['Data Engineer'] and selected.custom_roles == ['Example role']
+    assert selected.role_list.count('Data Engineer') == 1
 
 
 def test_catalog_and_validation_and_cli_yaml(tmp_path):
     assert set(options()['routes']) == {'greenhouse_site_search', 'ashby_site_search'}
-    assert len(options()['roles']) >= 12
-    for field in ('role_categories', 'workplace', 'experience_levels', 'preferences', 'routes'):
+    assert len(options()['roles']) == 13
+    for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
         with pytest.raises(ValidationError):
             Selections(**{field: ['unknown']})
     for invalid in [{'target_count': 4}, {'salary_min': 11001}, {'custom_roles': ['FDE', 'fde']}]:
@@ -128,10 +135,11 @@ def test_structured_cli_dry_run_offers_hybrid_jobs_with_no_external_transports(t
     assert '5/5 new good jobs' in capsys.readouterr().out
 
 
-def test_long_legacy_note_retains_the_original_and_all_unmapped_terms():
-    original = 'x' * 4000
-    saved = migrate(Criteria(candidate_notes=original, must_have_keywords=['SQL'], enabled_routes=[]))
-    assert saved.note == original + ' Must have: SQL'
-    engine = derive(saved)
-    assert engine.candidate_notes == original
-    assert 'Must have: SQL' in engine.selection_guidance[-1]
+def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
+    path = tmp_path / 'criteria.yaml'
+    path.write_text('role_categories: [Data Analyst]\nworkplace: [Remote]\npreferences: [No on-call]\nnote: Example context\n'
+                    'per_branch_search_budget: 2\nbacklog_cap: 3\nrecency_bonus: 1\ntavily_credit_usd: 0.01\n')
+    engine = Criteria.load(path)
+    assert engine.candidate_notes == 'Example context' and engine.preference_checks == ['No on-call']
+    assert engine.dealbreakers and (engine.per_branch_search_budget, engine.backlog_cap) == (2, 3)
+    assert (engine.recency_bonus, engine.tavily_credit_usd) == (1, .01)

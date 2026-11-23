@@ -5,6 +5,16 @@ export function Chip({label, pressed, onClick}: {label: string; pressed: boolean
   return <button type="button" aria-pressed={pressed} onClick={onClick}>{label}</button>;
 }
 
+export function RemovableChip({label, pressed, onToggle, onRemove}: {
+  label: string; pressed?: boolean; onToggle?: () => void; onRemove: () => void;
+}) {
+  return <span className="finder-removable" data-selected={pressed ?? true}>
+    {onToggle ? <button className="finder-chip-label" type="button" aria-pressed={pressed} onClick={onToggle}>{label}</button> :
+      <span className="finder-chip-label">{label}</span>}
+    <button className="finder-chip-remove" type="button" aria-label={'Remove ' + label} onClick={onRemove}>×</button>
+  </span>;
+}
+
 export function AddChoice({noun, choices, selected, onAdd}: {
   noun: string; choices: string[]; selected: string[]; onAdd: (value: string) => void;
 }) {

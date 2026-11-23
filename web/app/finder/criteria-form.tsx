@@ -1,18 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { FinderCriteria, FinderOptions, FinderProfile, FinderStatus } from '../types';
-import { AddChoice, Chip, Range } from './criteria-controls';
+import { api } from '../api';
+import { AddChoice, Chip, Range, RemovableChip } from './criteria-controls';
 import { ProfileSection } from './profile-section';
-import { selectionWarning, toggle } from './selections';
+import { addRole, removeRole, resetRoles, selectionWarning, toggle } from './selections';
 
 function Group({label, children}: {label: string; children: ReactNode}) {
   return <fieldset className="finder-group"><legend className="rv-kicker">{label}</legend>
     <div className="rv-pills finder-choices">{children}</div></fieldset>;
 }
-
-const advanced = {
-  per_branch_search_budget: 'Searches per branch', backlog_cap: 'Backlog cap',
-  recency_bonus: 'Recency bonus points', tavily_credit_usd: 'USD per search credit',
-} as const;
 
 export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, error}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
@@ -20,30 +16,49 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
 }) {
   const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const writePending = useRef(false);
+  async function persist(next: FinderCriteria) {
+    if (writePending.current) return;
+    writePending.current = true;
+    setSaving(true); setSaveError('');
+    try {
+      const saved = await api<FinderCriteria>('/finder/criteria', {method: 'PUT', body: JSON.stringify(next)});
+      set(saved);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not save your changes.');
+    } finally { writePending.current = false; setSaving(false); }
+  }
   const warning = selectionWarning(s, !!profile.facts.length) || status.message;
-  const disabled = busy || uploading || !!warning || !status.ready;
+  const disabled = busy || saving || uploading || !!warning || !status.ready;
   function update<K extends keyof FinderCriteria>(key: K, value: FinderCriteria[K]) {
     set(prev => ({...prev, [key]: value}));
   }
-  type List = 'role_categories' | 'custom_roles' | 'cities' | 'workplace' | 'experience_levels' | 'preferences' | 'routes';
+  type List = 'workplace' | 'experience_levels' | 'routes';
   function chips(key: List, values: string[], labels?: Record<string, string>) {
     return values.map(v => <Chip key={v} label={labels?.[v] ?? v} pressed={s[key].includes(v)}
       onClick={() => update(key, toggle(s[key], v))} />);
   }
   const roleNames = Object.keys(options.roles);
-  const covered = [...s.custom_roles, ...s.role_categories.flatMap(r => [r, ...options.roles[r]])];
   const regionValue = JSON.stringify(s.remote_regions);
   const regionOptions = Object.entries(options.remote_regions);
   return <article className="rv-card finder-form"><p className="rv-kicker">Finder</p><h1>Search criteria</h1>
     <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
     <form onSubmit={e => {e.preventDefault(); if (!disabled) onFind(s);}}>
-      <fieldset disabled={busy} className="finder-controls">
-        <Group label="Roles">{chips('role_categories', roleNames)}{chips('custom_roles', s.custom_roles)}
-          <AddChoice noun="role" choices={[...roleNames, ...Object.values(options.roles).flat()]} selected={covered}
-            onAdd={v => roleNames.includes(v) ? update('role_categories', [...s.role_categories, v]) : update('custom_roles', [...s.custom_roles, v])} />
+      <fieldset disabled={busy || saving} className="finder-controls" aria-busy={saving}>
+        <Group label="Roles">{s.role_list.map(role => {
+          const key = roleNames.includes(role) ? 'role_categories' : 'custom_roles';
+          return <RemovableChip key={role} label={role} pressed={s[key].includes(role)}
+            onToggle={() => persist({...s, [key]: toggle(s[key], role)})} onRemove={() => persist(removeRole(s, role))} />;
+        })}
+          <AddChoice noun="role" choices={[...roleNames, ...Object.values(options.roles).flat()]} selected={s.role_list}
+            onAdd={v => persist(addRole(s, v, roleNames))} />
+          <button type="button" className="finder-reset" onClick={() => persist(resetRoles(s, roleNames))}>Reset roles</button>
         </Group>
-        <Group label="Location">{chips('cities', s.cities)}
-          <AddChoice noun="city" choices={options.cities} selected={s.cities} onAdd={v => update('cities', [...s.cities, v])} />
+        <Group label="Location">{s.cities.map(city => <RemovableChip key={city} label={city}
+          onRemove={() => persist({...s, cities: s.cities.filter(name => name !== city)})} />)}
+          <AddChoice noun="city" choices={options.cities} selected={s.cities} onAdd={v => persist({...s, cities: [...s.cities, v]})} />
         </Group>
         <Group label="Workplace"><div className="finder-segmented">{chips('workplace', options.workplace)}</div>
           {s.workplace.includes('Remote') && <label className="finder-inline">Remote region
@@ -67,18 +82,8 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
           </select></label>
           <Group label="Sources">{chips('routes', Object.keys(options.routes), options.routes)}</Group>
         </div>
-        <Group label="Preferences">{chips('preferences', options.preferences)}</Group>
-        <details className="finder-details"><summary>Advanced</summary>
-          <div className="finder-advanced">{(Object.keys(advanced) as (keyof typeof advanced)[]).map(key =>
-            <label key={key}>{advanced[key]}<input type="number" name={key} defaultValue={s[key]} required
-              min={key === 'backlog_cap' ? 1 : key === 'tavily_credit_usd' ? 0.000001 : 0}
-              step={key === 'tavily_credit_usd' || key === 'recency_bonus' ? 'any' : 1}
-              onChange={e => update(key, e.target.valueAsNumber)} /></label>)}
-            <label className="finder-note">Anything else?<input type="text" value={s.note} maxLength={Math.max(4000, criteria.note.length)}
-              onChange={e => update('note', e.target.value)} /></label>
-          </div></details>
       </fieldset>
-      {(error || warning) && <p role="alert" className="rv-message">{error || warning}</p>}
+      {(saveError || error || warning) && <p role="alert" className="rv-message">{saveError || error || warning}</p>}
       <div className="rv-actions finder-submit"><button className="rv-approve" type="submit" disabled={disabled}>Find jobs</button></div>
       <p className="finder-muted finder-cap">Spend cap ${status.run_cap_usd} per run</p>
     </form></article>;

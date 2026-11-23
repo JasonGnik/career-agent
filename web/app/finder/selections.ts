@@ -6,6 +6,22 @@ export function toggle(values: string[], value: string) {
   return values.some(item => same(item, value)) ? values.filter(item => !same(item, value)) : [...values, value];
 }
 
+export function addRole(s: FinderCriteria, role: string, presets: string[]): FinderCriteria {
+  if (s.role_list.some(name => same(name, role))) return s;
+  const key = presets.includes(role) ? 'role_categories' : 'custom_roles';
+  return {...s, role_list: [...s.role_list, role], [key]: [...s[key], role]};
+}
+
+export function removeRole(s: FinderCriteria, role: string): FinderCriteria {
+  const keep = (name: string) => !same(name, role);
+  return {...s, role_list: s.role_list.filter(keep), role_categories: s.role_categories.filter(keep),
+    custom_roles: s.custom_roles.filter(keep)};
+}
+
+export function resetRoles(s: FinderCriteria, presets: string[]): FinderCriteria {
+  return {...s, role_list: [...presets], role_categories: [], custom_roles: []};
+}
+
 export function suggestions(choices: string[], selected: string[], input: string) {
   const query = input.trim();
   const available = [...new Set(choices)].filter(value => !selected.some(item => same(item, value)));

@@ -33,7 +33,7 @@ def test_criteria_validate_and_survive_api_restart(workspace, tmp_path):
     client, _ = workspace
     initial = client.get('/finder/criteria').json()
     changed = {**initial, 'seed_titles': ['Research Analyst'], 'target_count': 4, 'max_years_required': None,
-               'excluded_title_terms': ['director'], 'candidate_notes': 'Seeking research work.', 'salary_min': 70000}
+               'excluded_title_terms': ['director'], 'salary_min': 70000}
     assert client.put('/finder/criteria', json=changed).json() == changed
     for invalid in [{'target_count': 0}, {'remote_ok': 'yes'}, {'enabled_routes': ['typo']},
                     {'salary_min': -1}, {'excluded_title_terms': [' ']}, {'surprise': 1}]:
@@ -178,8 +178,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     # A malformed rewrite falls back to one seed, giving the example a stable order.
     judgment = {'tier': 'stretch', 'score': 68, 'reason': 'Relevant reporting experience.',
                 'summary': 'Build reporting tools.', 'employment_type': 'Full-time', 'salary': '$99k',
-                'criteria_checks': [{'criterion': 'Role match', 'met': True, 'note': 'Reporting duties'},
-                                    {'criterion': 'SQL', 'met': False, 'note': 'SQL is incidental'}]}
+                'criteria_checks': [{'criterion': 'Role match', 'met': False, 'note': 'Reporting is incidental'}]}
     def generate(self, messages, tools, system, *, stage, output_limit):
         reply = {} if stage == 'finder_rewrite' else judgment
         return ModelReply([{'type': 'text', 'text': json.dumps(reply)}])
@@ -214,18 +213,18 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     counts = next(e['progress'] for e in events if e['kind'] == 'branch_stop')
     assert [counts[k] for k in ('jobs_found', 'dedupe_skips', 'filter_rejects', 'judged', 'good_saved')] == [6, 1, 2, 2, 2]
     assert [e['kind'] for e in events[-3:]] == ['rank_started', 'rank', 'summary']
-    assert events[-2]['ranked_count'] == 1
+    assert events[-2]['ranked_count'] == 2
     cursor = saves[0]['id']
     assert client.get(path, params={'after': cursor}).json()['events'] == [e for e in events if e['id'] > cursor]
     end = client.get(path, params={'after': events[-1]['id']}).json()
     assert end['events'] == [] and not end['has_more'] and end['run']['status'] == 'completed'
-    card, = client.get('/finder/backlog').json()
+    card = client.get('/finder/backlog').json()[0]
     checks = {c['criterion']: c for c in card['criteria_checks']}
     assert checks['Location and remote work']['source'] == 'rules'
     assert checks['Up to 4 years required']['met'] is None
-    assert checks['Posted within 10 days']['met'] and checks['Exclude overnight shift']['met']
-    assert checks['SQL'] == {'criterion': 'SQL', 'met': False, 'source': 'model', 'note': 'SQL is incidental'}
-    assert card['mismatch_flag'] == 'SQL · SQL is incidental'
+    assert checks['Posted within 10 days']['met'] and 'Exclude overnight shift' not in checks
+    assert checks['Role match'] == {'criterion': 'Role match', 'met': False, 'source': 'model', 'note': 'Reporting is incidental'}
+    assert card['mismatch_flag'] == 'Role match · Reporting is incidental'
     assert card['summary'] == 'Build reporting tools.' and card['salary'] is None and card['employment_type'] == 'Full-time'
     with store.db() as db:
         payloads = [r[0] for r in db.execute('SELECT payload FROM events WHERE run_id=?', (run['id'],))]
@@ -279,6 +278,7 @@ def test_truncated_judgments_are_metered_and_explained_in_final_run(workspace, m
     client, store = workspace
     cfg = {**client.get('/finder/criteria').json(), 'seed_titles': ['Data Analyst'],
            'enabled_routes': ['greenhouse_site_search'], 'per_branch_search_budget': 1}
+    monkeypatch.setattr(Demo, 'search', lambda *a: ([f'https://job-boards.greenhouse.io/demo-{i}' for i in range(5)], 0))
     attempts = 0
     def generate(self, messages, tools, system, *, stage, output_limit):
         nonlocal attempts
@@ -460,21 +460,58 @@ def test_structured_controls_round_trip_and_freeze_derived_rules_in_queued_run(w
     assert 'Implementation Consultant' in catalog['roles']['Implementation Manager / Consultant']
     original = client.get('/finder/criteria').json()
     migrated = client.get('/finder/criteria?view=selections').json()
-    assert 'Data Analyst' in migrated['role_categories'] and 'SQL' in migrated['note']
+    assert 'Data Analyst' in migrated['role_categories'] and 'note' not in migrated
     assert client.get('/finder/criteria').json() == original
     selection = {**migrated, 'role_categories': ['Implementation Manager / Consultant'], 'custom_roles': ['Field Partner'],
-                 'preferences': ['No on-call'], 'experience_levels': ['Entry','Associate'], 'workplace': ['Hybrid','Remote'],
+                 'role_list': [*migrated['role_list'], 'Field Partner'], 'experience_levels': ['Entry','Associate'], 'workplace': ['Hybrid','Remote'],
                  'remote_regions': catalog['remote_regions']['US & Canada'], 'salary_min': 120000}
     assert client.put('/finder/criteria', json=selection).json() == selection
     assert client.get('/finder/criteria?view=selections').json() == selection
     assert store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')['selections'] == selection
     engine = client.get('/finder/criteria').json()
     assert engine['max_years_required'] == 5 and engine['locations'] == ['Chicago']
-    for invalid in [{'role_categories': ['unlisted']}, {'target_count': 100}, {'preferences': ['typo']}]:
+    for invalid in [{'role_categories': ['unlisted']}, {'target_count': 100}, {'role_list': []}]:
         assert client.post('/finder/runs', json={'criteria': {**selection, **invalid}}).status_code == 422
     for incomplete in [{'workplace': []}, {'role_categories': [], 'custom_roles': []}, {'routes': []}]:
         assert client.post('/finder/runs', json={'criteria': {**selection, **incomplete}}).status_code == 409
     rid = client.post('/finder/runs', json={'criteria': selection}).json()['id']
-    client.put('/finder/criteria', json={**selection, 'preferences': []})
+    client.put('/finder/criteria', json={**selection, 'posted_within_days': 7})
     frozen = store.get_run(LOCAL_SCOPE, rid)
     assert frozen['criteria'] == engine and frozen['selections'] == selection
+
+
+def test_role_library_moves_independently_of_selection_and_persists_without_live(tmp_path):
+    app = create_app(tmp_path)
+    client = TestClient(app)
+    path = '/finder/criteria?view=selections'
+    presets = list(client.get('/finder/options').json()['roles'])
+    original = client.get(path).json()
+    assert len(presets) == 13 and original['role_list'] == presets and not original['role_categories']
+    custom = 'Sample integration specialist'
+    edited = {**original, 'role_list': [*presets[1:], custom], 'custom_roles': [custom]}
+    assert client.put('/finder/criteria', json=edited).json() == edited
+    client = TestClient(create_app(tmp_path))
+    assert client.get(path).json() == edited
+    assert client.put('/finder/criteria', json={**edited, 'custom_roles': []}).json()['role_list'] == edited['role_list']
+    assert client.put('/finder/criteria', json={**edited, 'role_list': [], 'custom_roles': []}).json()['role_list'] == []
+    assert client.get(path).json()['role_list'] == []
+    assert client.put('/finder/criteria', json=original).json() == client.get(path).json() == original
+    assert app.state.store.runs(LOCAL_SCOPE) == []
+
+
+def test_retired_structured_fields_never_affect_ui_judgments_or_limits(workspace, configured):
+    client, store = workspace
+    old = {'custom_roles': ['Example analyst'], 'workplace': ['Remote'], 'preferences': ['Old or unknown preference'],
+           'note': 'Discard this example note', 'per_branch_search_budget': 0, 'backlog_cap': 1,
+           'recency_bonus': 100, 'tavily_credit_usd': 10}
+    store.put(LOCAL_SCOPE, 'settings', 'finder_criteria', {'selections': old})
+    visible = client.get('/finder/criteria?view=selections').json()
+    hidden = {'preferences', 'note', 'per_branch_search_budget', 'backlog_cap', 'recency_bonus', 'tavily_credit_usd'}
+    assert not hidden.intersection(visible) and 'Example analyst' in visible['role_list']
+    assert 'preferences' not in client.get('/finder/options').json()
+    assert client.put('/finder/criteria', json=old).json() == visible
+    run = client.post('/finder/runs', json={'criteria': old}).json()
+    engine = store.get_run(LOCAL_SCOPE, run['id'])['criteria']
+    assert engine['preference_checks'] == engine['dealbreakers'] == engine['must_have_keywords'] == []
+    assert engine['candidate_notes'] == '' and not any('preference' in s.lower() for s in engine['selection_guidance'])
+    assert (engine['per_branch_search_budget'], engine['backlog_cap'], engine['recency_bonus'], engine['tavily_credit_usd']) == (6, 40, 5, .008)

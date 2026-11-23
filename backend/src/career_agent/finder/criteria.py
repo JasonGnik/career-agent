@@ -59,11 +59,11 @@ class Criteria(BaseModel):
 
     @classmethod
     def load(cls, path: Path):
-        from .options import Selections, derive
+        from .options import FileSelections, derive_file
         data = read_mapping(path.read_text(encoding='utf-8'))
         if 'enabled_routes' in data:
             return cls.model_validate(data)
-        return derive(Selections.model_validate(data))
+        return derive_file(FileSelections.model_validate(data))
 
 
 @dataclass(frozen=True)

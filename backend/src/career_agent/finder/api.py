@@ -97,9 +97,11 @@ def finder_router(store, scope):
 
     @router.put('/criteria')
     def save(body: Criteria | Selections):
-        validate_routes(engine_criteria(body))
-        store.put(scope, 'settings', 'finder_criteria', stored_settings(body))
-        return body
+        engine = engine_criteria(body)
+        validate_routes(engine)
+        settings = engine if isinstance(body, Criteria) else body
+        store.put(scope, 'settings', 'finder_criteria', stored_settings(settings))
+        return settings
 
     @router.post('/runs', status_code=202)
     def start(body: StartRun = StartRun()):

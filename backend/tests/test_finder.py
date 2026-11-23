@@ -139,7 +139,7 @@ def test_every_saved_job_passes_and_no_or_invalid_judgment_releases_company(tmp_
     assert (summary['overall']['scanned'], summary['overall']['jobs_found']) == (13, 12)
 
 
-def test_asymmetric_supply_redistributes_share_and_never_overjudges(tmp_path):
+def test_one_productive_branch_fills_the_global_target(tmp_path):
     model = ScriptedModel(titles=[f'Variant {n}' for n in range(8)])
     def rows(title):
         return [job(i) for i in range(30)] if title == 'Variant 7' else []
@@ -152,6 +152,45 @@ def test_asymmetric_supply_redistributes_share_and_never_overjudges(tmp_path):
     assert summary['routes']['empty']['cost_per_good_job'] is None
 
 
+def test_productive_branch_keeps_searching_while_another_is_in_flight(tmp_path):
+    slow_started, final_judge, search_check = threading.Event(), threading.Event(), threading.Event()
+
+    class SlowSource:
+        route = 'slow'
+
+        def search(self, title, config, budget):
+            slow_started.set()
+            assert final_judge.wait(10)
+            search_check.set()
+            # The only remaining slot is reserved. A new paid search must wait for the verdict.
+            assert budget.stopped()
+            return []
+
+    def rows(title):
+        assert slow_started.wait(10)
+        return [job(i) for i in range(10)]
+
+    def decide(ctx):
+        company = ctx['posting']['company']
+        if company == 'Company 3':
+            final_judge.set()
+            assert search_check.wait(10)
+        return dict(tier='no' if company == 'Company 0' else 'stretch', score=78, reason='Test verdict.')
+
+    routes = {'one': Source('one', rows), 'slow': SlowSource()}
+    g = graph(tmp_path, model=ScriptedModel(decide=decide), registry=routes,
+              config=criteria(enabled_routes=list(routes), target_count=3))
+    ranked, summary = g.run()
+    assert summary['stop_reason'] == 'target_reached' and len(ranked) == 3
+    assert (summary['overall']['judged'], summary['overall']['good_saved']) == (4, 3)
+    assert summary['routes']['slow']['searches'] == 0
+    events = [e['kind'] for e in g.store.events('test', g.run_id)]
+    assert events.count('finder_branch_start') == events.count('finder_branch_stop') == 2
+    assert events.count('finder_judge_started') == 4
+    last_save = max(i for i, event in enumerate(events) if event == 'finder_save')
+    assert not {'finder_search', 'finder_judge_started'}.intersection(events[last_save + 1:])
+
+
 def test_exact_target_with_many_simultaneous_admissions(tmp_path):
     model = ScriptedModel(titles=[f'Variant {n}' for n in range(10)])
     barrier = threading.Barrier(10)
@@ -161,7 +200,8 @@ def test_exact_target_with_many_simultaneous_admissions(tmp_path):
     g = graph(tmp_path, model=model, registry={'one': Source('one', rows)}, config=criteria(target_count=2))
     ranked, summary = g.run()
     assert len(ranked) == 2 and len(model.calls) == 3
-    assert summary['overall']['judged_fit'] == 2
+    assert summary['overall']['judged_fit'] == summary['overall']['good_saved'] == 2
+    assert summary['stop_reason'] == 'target_reached' and not g.admissions.pending_companies
 
 
 @pytest.mark.parametrize('checks', [
@@ -351,6 +391,7 @@ def test_budget_stop_retains_good_jobs(tmp_path):
     rows, summary = graph(tmp_path, [job(i) for i in range(1, 6)], model).run()
     assert summary['stop_reason'] == 'budget_stop' and len(model.calls) == 3
     assert [r['company'] for r in rows] == ['Company 1']
+    assert summary['overall']['good_saved'] == 1
 
 
 def test_metered_search_attribution_even_on_unexpected_credit_use(tmp_path, monkeypatch):

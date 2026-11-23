@@ -45,7 +45,7 @@ python3 scripts/dev.py
 Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:8000/docs) include `GET /finder/status`, which reports readiness and the configured per-run cap. Finder defaults to $1 per run when the setting is blank. Process environment values take precedence over `backend/.env`, then the root `.env`, then local provider settings. Ctrl-C stops the stack.
 
 1. **Your profile.** Upload a PDF, DOCX, TXT or Markdown resume, or choose **Paste text**. Select **Import resume**. This uses the existing profile extractor and can spend against your configured caps. The card shows the filename, import time and fact counts. Open **Facts used by the fit judge** to see the qualifications, including role titles, employers, dates, bullets, skills and education. Use **Replace resume** to change the active document.
-2. **Search criteria.** Select a role, then add a city or choose **Remote**. Use **+ Add role** for a title outside the categories. Adjust salary, freshness and job count, and select Greenhouse, Ashby or both. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
+2. **Search criteria.** Select a role, then add a city or choose **Remote**. A role’s name selects or deselects it. Its **×** removes it from your list. Use **+ Add role** to add a custom title or a removed preset. **Reset roles** restores the 13 unselected presets. Each city also has a remove button. These edits save immediately. Adjust salary, freshness and job count, and select Greenhouse, Ashby or both. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
 3. **Finding jobs.** The step row follows title rewriting, search, ranking and completion. Each source chip counts jobs saved. The line below shows the latest activity. Open **Details** for total listings scanned, matching titles found, unreadable fit judgments, spend and cost per saved job. Refreshing resumes the active run from its SQLite events.
 4. **Review.** The finished card shows listings scanned, judgments, new saves and estimated spend. With zero saves it shows the leading reasons. A feed warning counts distinct employer boards that never returned a successful read in this run. Each failed attempt records its route, board token and HTTP status or error in a `finder_feed_error` event. Each job card shows one opening. The fit score and one-line summary come from the model. Job details come from the posting. The checklist compares your frozen criteria with the evidence. A check indicates a match, an exclamation indicates a mismatch, and a question mark indicates missing evidence. Previously stored jobs without a checklist retain their original judgment.
 5. **Yes** (Y) saves the opening for later. **Skip** (S) marks it skipped. Each choice records your label and advances to the next job. **New search** returns to the criteria card. A failed or budget-limited run reports the problem and keeps any openings already saved.
@@ -102,47 +102,37 @@ flowchart TD
 | Immediate save, rank, labels and agreement | `finder/backlog.py` owns the Finder table. `store.py` supplies the existing scoped database, event log and spending ledger. |
 | Reports and demo | `finder/graph.py` builds the route summary. `finder/__main__.py` prints both tables and handles commands. `finder/demo.py` supplies the offline responses. |
 
-### The exact fan-out lines
+### How the branches share one target
 
-In `backend/src/career_agent/finder/graph.py:250` the branch list is built as follows.
+In `backend/src/career_agent/finder/graph.py:251`, Finder pairs each rewritten title with each enabled source. Eight titles and two sources make 16 branches.
 
 ```python
                 branches = [Branch(self, title, source) for title, source in product(titles, active)]
                 self.fan_out(branches)
 ```
 
-- **250** pairs each title with each enabled, implemented source. Eight titles and two sources make 16 branches. Each branch keeps its own search iterator and counters.
-- **251** passes that list to the dispatcher.
-
-The dispatcher starts at `backend/src/career_agent/finder/graph.py:295`.
+The dispatcher in `backend/src/career_agent/finder/graph.py:295` runs these lines.
 
 ```python
-    def fan_out(self, branches):
-        remaining = branches
         with ThreadPoolExecutor(max_workers=min(12, len(branches))) as pool:
-            while remaining and not self.admissions.stop.is_set():
-                share = ceil((self.criteria.target_count - self.admissions.saved) / len(remaining))
-                futures = [pool.submit(branch.advance, share) for branch in remaining]
-                for future in futures:
-                    future.result()
-                remaining = [branch for branch in remaining if branch.stop_reason is None]
+            # Submit each title/source pair once. Any branch can fill every remaining slot.
+            futures = [pool.submit(branch.run) for branch in branches]
+            # Wait for all workers (including in-flight requests) before totaling costs and ranking.
+            for future in futures:
+                future.result()
 ```
 
-| Line | What it does |
+| Line in `backend/src/career_agent/finder/graph.py` | What happens |
 | --- | --- |
-| 295 | Defines the function that schedules branch work. |
-| 296 | Starts with every branch eligible to search. |
-| 297 | Opens a pool of up to 12 worker threads. While one waits for a feed, others can work. |
-| 298 | Starts a round if any branches remain and the run can continue. |
-| 299 | Divides the unfilled places among those branches and rounds up. |
-| 300 | Gives each branch to a worker with its share. A future is a handle for that piece of work. |
-| 301 | Visits each handle after all the work for this round has been submitted. |
-| 302 | Waits for completion and surfaces unexpected errors. |
-| 303 | Keeps branches that reached their share and can resume their iterator. If other routes run dry, the remaining branches get the unfilled places. |
+| 295 | Open a pool of up to 12 worker threads. Other workers can search while one waits for an employer feed. |
+| 297 | Submit every branch once. Each worker follows its own search results and can keep finding jobs while another source is empty or slow. |
+| 299–300 | Wait for every submitted branch to finish so ranking and cost totals include completed work from all routes. |
 
-A worker checks both the canonical posting URL and the normalized company. A Greenhouse tracking link and its hosted URL can identify the same opening. Company normalization folds case, punctuation, spaces and common legal suffixes. The public feeds often identify the employer by its board token. Unrelated board names for one corporate parent can still look like different employers.
+For a target of ten, one branch can supply all ten jobs. The workers coordinate through three steps.
 
-Before judging, the worker reserves the company and one of the remaining places under a shared lock. If another opening at that company is under review, it waits. A rejection releases the company for a different opening. A successful database write releases the reservation and advances the count. Pending reservations plus saves can never exceed the target. A slow final judge therefore cannot trigger extra judge calls.
+1. **Reserve before judging.** Under the lock at `backend/src/career_agent/finder/graph.py:73`, a worker checks the canonical posting URL, normalized company and remaining capacity. Line 84 reserves one slot for that company. A slot is available only while saves plus reservations are below the target.
+2. **Release or count the save.** At `backend/src/career_agent/finder/graph.py:89`, the worker releases the reservation. A rejection frees the slot for another job. A successful SQLite insert counts as one save, whether the tier was fit or stretch. While every remaining slot is reserved, line 68 makes workers wait before starting another search.
+3. **Stop together.** At `backend/src/career_agent/finder/graph.py:92`, the final save signals the global stop. Line 62 sets the event and line 63 wakes waiting workers. The branch loop at line 191 checks before taking its next opening. A spending cap also signals a stop. If every branch uses up its searches or runs out of supply first, Finder ranks the jobs it already has and reports how many it saved.
 
 SQLite performs a second check in a write transaction. A unique posting key and a unique active-company index protect the backlog across simultaneous CLI processes. The pre-judge reservation belongs to one run, so two independent processes could both pay for a judgment while only one saves the job. Finder also checks submitted applications in the existing local tracker. Skipping a job keeps its posting identity in history and frees the company for another opening.
 
@@ -150,11 +140,11 @@ SQLite performs a second check in a write transaction. A unique posting key and 
 
 `backend/criteria.example.yaml` is the shareable example. Git ignores files named `criteria.yaml`. The reader supports a flat YAML mapping, block lists, one-line lists, comments, quoted strings and JSON-style files. Copy the example's structure and quote a location containing a comma inside a one-line list, such as `["Chicago, IL"]`.
 
-The web card starts with empty roles and cities. The backend publishes the catalog through `GET /finder/options`. The card reads the editable choices from `GET /finder/criteria?view=selections`. The default `GET /finder/criteria` response contains the engine rules. `finder/options.py` owns each option and its mapping. When you choose **Find jobs**, SQLite saves the selections under the local `finder_criteria` setting. The queue freezes the selections and derived engine rules together, so later edits cannot change a queued run.
+The web card starts with 13 unselected role chips and an empty city list. The backend publishes the catalog through `GET /finder/options`. The card reads the editable choices from `GET /finder/criteria?view=selections`. The default `GET /finder/criteria` response contains the engine rules. `finder/options.py` owns each option and its mapping. Editing a role or city saves the current form under the local SQLite `finder_criteria` setting. **Find jobs** saves any remaining edits. The queue freezes the selections and derived engine rules together, so later edits cannot change a queued run.
 
 | Control | Stored selection → engine fields | What happens |
 | --- | --- | --- |
-| Roles and **+ Add role** | `role_categories`, `custom_roles` → `target_roles`, `seed_titles` | A category supplies its primary title and a short list of related titles. Autocomplete also accepts a custom title. Both reach the one title-rewrite call. |
+| Roles | `role_list` stores visible chips. Selected `role_categories` and `custom_roles` → `target_roles`, `seed_titles` | Selected categories supply related titles for the rewrite. Selected custom roles pass through as entered. A deselected chip stays in the list until you remove it. |
 | Location | `cities` → `locations` | Add metros or custom places. Known metros use employer labels such as Chicago or San Francisco. The Bay Area also includes Oakland, San Jose, Palo Alto and Mountain View. |
 | Workplace | `workplace` → `local_workplace`, `remote_ok` | On-site and Hybrid use the selected cities. Either mode alone requires matching workplace evidence. Selecting both accepts a matching city with an unspecified local arrangement. Remote-only ignores the city list. |
 | Remote region | `remote_regions` → `remote_regions` | US is the default. US & Canada allows both. Anywhere uses an empty list. An explicitly remote posting with unstated hiring geography keeps an unknown region check. |
@@ -163,9 +153,6 @@ The web card starts with empty roles and cities. The backend publishes the catal
 | Posted within | `posted_within_days` | Any time, 24 hours, 3, 7, 14 or 30 days. Structured runs use elapsed time from the run start. A date without a time uses midnight UTC. With a limit, undated and future postings are excluded. |
 | Number of jobs | `target_count` | Seek 5–50 new matches. Default 20. |
 | Sources | `routes` → `enabled_routes` | Greenhouse and Ashby. At least one must be enabled. |
-| Preferences | `preferences` → `dealbreakers`, judge instructions and checklist items | Narrow, explicit disqualifiers can stop a posting before judging. Other evidence or uncertainty appears in the judge’s checklist. Presets do not require literal mission or sponsorship keywords. |
-| Advanced | `per_branch_search_budget`, `backlog_cap`, `recency_bonus`, `tavily_credit_usd` | Maximum searches per title/source, maximum active backlog, fresh-posting ranking bonus, and estimated USD per search credit. Defaults are 2, 40, 5 and $0.008. |
-| Anything else? | `note` → `candidate_notes` | Optional context for the judge. Resume facts provide qualification evidence. |
 
 **Experience bands.** These numbers guide the judge's assessment of required experience. A definite minimum above a finite stretch ceiling fails the code filter.
 
@@ -180,18 +167,9 @@ The web card starts with empty roles and cities. The backend publishes the catal
 
 For example, **Entry + Associate** gives the judge “fit ≤3 yrs, stretch ≤5 yrs.” Senior, staff, principal, director, VP, vice president, chief and head-of title terms are excluded. Internship titles require selecting Internship when a level filter is active. For nonconsecutive selections, the judge assesses the listed bands individually.
 
-**Preference evidence**
+Web searches allow up to six search requests per title/source, keep up to 40 active backlog jobs, use a five-point maximum recency bonus and estimate each Tavily credit at $0.008. A branch can exhaust its distinct search queries before it reaches six.
 
-| Chip | Code rejects explicit phrases such as | Judge checks |
-| --- | --- | --- |
-| No security clearance | “must hold an active security clearance” | Required clearance |
-| No heavy travel | “this role requires extensive travel” | Frequency and any stated travel percentage |
-| No on-call | “participation in the on-call rotation is required” | Required shifts or rotations |
-| Needs visa sponsorship | “unable to sponsor visas”, “visa sponsorship is not available” | Availability of employer sponsorship |
-| Startups only | — | Evidence that this employer is a startup |
-| Mission: AI/ML or Mission: healthcare | — | Evidence for each selected mission |
-
-**Existing settings and CLI files.** Opening an old search projects its settings into the controls without rewriting it. Known titles select categories. Unrecognized roles and seeds become custom roles. Unmatched exclusions, must-haves and dealbreakers become text in **Advanced → Anything else?** They become judge guidance when you submit the new form. An old experience ceiling uses the nearest finite band when possible, with the original number in the note if it differs. Old remote regions and posting ages outside the presets remain available as selected dropdown options. Old counts are bounded to 5–50. Salary floors round up to the next $10,000 and stop at $300,000, with the previous exact floor in the note when it differs.
+**Existing settings and CLI files.** Previously selected roles and cities reappear on the new card, including custom titles. Older notes, preferences and advanced settings are ignored for web searches. An older experience ceiling uses the nearest finite band when possible. Remote regions and posting ages outside the presets remain selected dropdown options. Counts are bounded to 5–50. Salary floors round up to the next $10,000, to a maximum of $300,000. Explicit options in private CLI files still apply to CLI searches.
 
 The existing `criteria.example.yaml` and legacy CLI files keep their original rule semantics, including hard keyword checks and UTC calendar-day recency. The CLI also accepts flat structured YAML. This example sets the same choices as the UI.
 
@@ -203,7 +181,6 @@ remote_regions: [US, Canada]
 experience_levels: [Entry, Associate]
 salary_min: 120000
 posted_within_days: 7
-preferences: [No heavy travel]
 target_count: 20
 routes: [greenhouse_site_search, ashby_site_search]
 ```

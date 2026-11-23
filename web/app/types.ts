@@ -138,14 +138,13 @@ export type ReviewPacket = {
 export type PacketHead = { job_id: string; packet_version: string; attempt_status: string | null };
 
 export type FinderCriteria = {
-  role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
-  remote_regions: string[]; experience_levels: string[]; preferences: string[]; note: string;
+  role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
+  remote_regions: string[]; experience_levels: string[];
   salary_min: number; posted_within_days: number | null; target_count: number; routes: string[];
-  per_branch_search_budget: number; backlog_cap: number; recency_bonus: number; tavily_credit_usd: number;
 };
 export type FinderOptions = {
   roles: Record<string, string[]>; cities: string[]; workplace: string[];
-  remote_regions: Record<string, string[]>; experience_levels: string[]; preferences: string[];
+  remote_regions: Record<string, string[]>; experience_levels: string[];
   posted_within: Record<string, number | null>; routes: Record<string, string>;
 };
 export type FinderProfile = {

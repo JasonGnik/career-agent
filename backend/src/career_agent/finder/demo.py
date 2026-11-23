@@ -13,7 +13,7 @@ class DemoSource:
         self.route, self.demo = route, demo
 
     def search(self, query, criteria, budget):
-        # Bind the title to this branch's feed, including when its iterator resumes on another thread.
+        # Bind the branch title to its synthetic employer feed.
         feed = partial(self.demo.feed, title=query)
         return BoardSource(self.route, self.demo.search, feed).search(query, criteria, budget)
 

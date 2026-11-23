@@ -1,5 +1,5 @@
 """Finder controls, their public vocabulary, and the translation to engine settings."""
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from ..tavily_search import BASIC_CREDIT_USD
 from .criteria import NOTE_LIMIT, Criteria, Term
@@ -15,6 +15,7 @@ ROLES = {
     'Product Manager': ['Product Manager', 'Technical Product Manager'],
     'AI Engineer': ['AI Engineer', 'Machine Learning Engineer', 'Applied AI Engineer'],
     'Software Engineer': ['Software Engineer', 'Software Developer', 'Application Engineer'],
+    'Data Engineer': ['Data Engineer', 'Analytics Engineer', 'Data Platform Engineer'],
     'Data Analyst': ['Data Analyst', 'Analytics Specialist', 'Business Intelligence Analyst'],
     'Operations / BizOps': ['Operations Manager', 'Business Operations Analyst', 'BizOps Associate'],
 }
@@ -42,7 +43,10 @@ LEVELS = {
     'Director': (12, None, ['director']),
     'Executive': (None, None, ['vice president', 'vp', 'head of', 'chief']),
 }
-# Hard phrases are deliberately narrow. Ambiguous or unstated evidence goes to the judge.
+UI_LIMITS = dict(per_branch_search_budget=6, backlog_cap=40, recency_bonus=5, tavily_credit_usd=BASIC_CREDIT_USD)
+RETIRED_CONTROLS = {'preferences', 'note', *UI_LIMITS}
+
+# Legacy structured CLI files can still use these presets.
 PREFERENCES = {
     'No security clearance': (['must hold an active security clearance'],
                               'Flag a required security clearance. An optional clearance is acceptable.'),
@@ -58,11 +62,12 @@ PREFERENCES = {
 
 def options():
     return dict(roles=ROLES, cities=list(CITIES), workplace=WORKPLACE, remote_regions=REGIONS,
-                experience_levels=list(LEVELS), preferences=list(PREFERENCES), posted_within=POSTED, routes=ROUTES)
+                experience_levels=list(LEVELS), posted_within=POSTED, routes=ROUTES)
 
 
 class Selections(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    role_list: list[Term] = Field(default_factory=lambda: list(ROLES))
     role_categories: list[Term] = Field(default_factory=list)
     custom_roles: list[Term] = Field(default_factory=list)
     cities: list[Term] = Field(default_factory=list)
@@ -73,6 +78,42 @@ class Selections(BaseModel):
     posted_within_days: int | None = Field(default=None, ge=0)
     target_count: int = Field(default=20, ge=5, le=50)
     routes: list[Term] = Field(default_factory=lambda: list(ROUTES))
+
+    @model_validator(mode='before')
+    @classmethod
+    def ignore_retired_controls(cls, data):
+        if isinstance(data, dict):
+            return {key: value for key, value in data.items() if key not in RETIRED_CONTROLS or key in cls.model_fields}
+        return data
+
+    @model_validator(mode='after')
+    def check_role_list(self):
+        if 'role_list' not in self.model_fields_set:
+            # Older selections stored only the checked roles. Retain custom chips on first load.
+            presets = {role.casefold(): role for role in ROLES}
+            newly_curated = [presets[role.casefold()] for role in self.custom_roles if role.casefold() in presets]
+            self.role_categories = unique([*self.role_categories, *newly_curated])
+            self.custom_roles = [role for role in self.custom_roles if role.casefold() not in presets]
+            self.role_list = unique([*ROLES, *self.custom_roles])
+        if not set(self.role_categories + self.custom_roles).issubset(self.role_list):
+            raise ValueError('Selected roles must be present in the role list')
+        return self
+
+    @field_validator('role_list', 'role_categories', 'custom_roles', 'cities', 'workplace', 'remote_regions',
+                     'experience_levels', 'routes')
+    @classmethod
+    def choices(cls, items, info: ValidationInfo):
+        allowed = {'role_categories': ROLES, 'workplace': WORKPLACE, 'experience_levels': LEVELS,
+                   'routes': ROUTES}.get(info.field_name)
+        if allowed and any(item not in allowed for item in items):
+            raise ValueError('Unknown selection for ' + info.field_name)
+        if len(unique(items)) != len(items):
+            raise ValueError('Use distinct selections')
+        return items
+
+
+class FileSelections(Selections):
+    """Compatibility for structured YAML written when the card had advanced settings."""
     preferences: list[Term] = Field(default_factory=list)
     note: str = ''
     per_branch_search_budget: int = Field(default=2, ge=0)
@@ -80,17 +121,12 @@ class Selections(BaseModel):
     recency_bonus: float = Field(default=5, ge=0)
     tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
 
-    @field_validator('role_categories', 'custom_roles', 'cities', 'workplace', 'remote_regions',
-                     'experience_levels', 'routes', 'preferences')
+    @field_validator('preferences')
     @classmethod
-    def choices(cls, items, info: ValidationInfo):
-        allowed = {'role_categories': ROLES, 'workplace': WORKPLACE, 'experience_levels': LEVELS,
-                   'routes': ROUTES, 'preferences': PREFERENCES}.get(info.field_name)
-        if allowed and any(item not in allowed for item in items):
-            raise ValueError('Unknown selection for ' + info.field_name)
-        if len(unique(items)) != len(items):
-            raise ValueError('Use distinct selections')
-        return items
+    def known_preferences(cls, values):
+        if any(value not in PREFERENCES for value in values) or len(unique(values)) != len(values):
+            raise ValueError('Use distinct known preference names')
+        return values
 
 
 def unique(items):
@@ -126,24 +162,31 @@ def derive(s: Selections) -> Criteria:
                     if i > highest or (level == 'Internship' and level not in s.experience_levels) for term in terms]
     if s.salary_min:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
-    if s.preferences:
-        guidance.append('Preferences: ' + ', '.join(s.preferences))
-        guidance.extend(PREFERENCES[p][1] for p in s.preferences)
-    # A migrated note may combine a full legacy note and several old free-text lists.
-    if len(s.note) > NOTE_LIMIT:
-        guidance.append('Candidate note (continued): ' + s.note[NOTE_LIMIT:])
     return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
                     remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
                     excluded_title_terms=excluded, salary_min=s.salary_min or None,
-                    dealbreakers=unique(term for p in s.preferences for term in PREFERENCES[p][0]),
-                    candidate_notes=s.note[:NOTE_LIMIT], selection_guidance=guidance, preference_checks=s.preferences,
+                    selection_guidance=guidance,
                     posted_within_days=s.posted_within_days, target_count=s.target_count, enabled_routes=s.routes,
-                    per_branch_search_budget=s.per_branch_search_budget, backlog_cap=s.backlog_cap,
-                    recency_bonus=s.recency_bonus, tavily_credit_usd=s.tavily_credit_usd)
+                    **UI_LIMITS)
+
+
+def derive_file(s: FileSelections) -> Criteria:
+    criteria = derive(s)
+    guidance = list(criteria.selection_guidance)
+    if s.preferences:
+        guidance.append('Preferences: ' + ', '.join(s.preferences))
+        guidance.extend(PREFERENCES[p][1] for p in s.preferences)
+    if len(s.note) > NOTE_LIMIT:
+        guidance.append('Candidate note (continued): ' + s.note[NOTE_LIMIT:])
+    return criteria.model_copy(update={
+        **{key: getattr(s, key) for key in UI_LIMITS},
+        'dealbreakers': unique(term for p in s.preferences for term in PREFERENCES[p][0]),
+        'preference_checks': s.preferences, 'candidate_notes': s.note[:NOTE_LIMIT], 'selection_guidance': guidance,
+    })
 
 
 def migrate(c: Criteria) -> Selections:
-    """Project old settings into editable choices. Keep unrepresented free text visible in the note."""
+    """Project the visible choices from an old engine record into the current card."""
     categories, custom = [], []
     by_title = {title.casefold(): role for role, seeds in ROLES.items() for title in [role, *seeds]}
     for title in unique(c.target_roles + c.seed_titles):
@@ -160,23 +203,9 @@ def migrate(c: Criteria) -> Selections:
         if c.max_years_required <= max(bounded.values()):
             nearest = min(bounded, key=lambda level: (abs(bounded[level] - c.max_years_required), -bounded[level]))
             levels = [nearest]
-    hits = {t.casefold() for t in c.dealbreakers}
-    preferences = [p for p, (terms, _) in PREFERENCES.items() if any(term.casefold() in hits for term in (p, *terms))]
-    mapped = {term.casefold() for p in preferences for term in (p, *PREFERENCES[p][0])}
-    notes = [c.candidate_notes] if c.candidate_notes else []
-    for label, values in [('Must have', c.must_have_keywords), ('Exclude titles containing', c.excluded_title_terms),
-                          ('Avoid', [t for t in c.dealbreakers if t.casefold() not in mapped])]:
-        if values:
-            notes.append(label + ': ' + ', '.join(values))
-    if c.max_years_required is not None and (not levels or LEVELS[levels[0]][1] != c.max_years_required):
-        notes.append(f'Maximum required experience: {c.max_years_required} years.')
     salary = min(300000, ((c.salary_min or 0) + 9999) // 10000 * 10000)
-    if c.salary_min and salary != c.salary_min:
-        notes.append(f'Previous exact salary floor: USD ${c.salary_min:,}.')
     return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=['On-site', 'Hybrid', *(['Remote'] if c.remote_ok else [])],
-                      remote_regions=unique(c.remote_regions), experience_levels=levels, preferences=preferences,
+                      remote_regions=unique(c.remote_regions), experience_levels=levels,
                       salary_min=salary, posted_within_days=c.posted_within_days,
-                      target_count=max(5, min(50, c.target_count)), routes=[r for r in c.enabled_routes if r in ROUTES],
-                      note=' '.join(' '.join(line.splitlines()) for line in notes), per_branch_search_budget=c.per_branch_search_budget, backlog_cap=c.backlog_cap,
-                      recency_bonus=c.recency_bonus, tavily_credit_usd=c.tavily_credit_usd)
+                      target_count=max(5, min(50, c.target_count)), routes=[r for r in c.enabled_routes if r in ROUTES])

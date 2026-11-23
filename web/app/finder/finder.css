@@ -43,7 +43,7 @@
   border-radius: var(--radius-sm); padding: 7px 10px; font: inherit; min-width: 0;
 }
 .finder-inline { display: inline-flex; gap: 8px; align-items: center; font-size: var(--text-sm); }
-.finder-limits, .finder-advanced { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px 24px; }
+.finder-limits { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px 24px; }
 .finder-segmented { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--color-subtle); border-radius: var(--radius-lg); }
 .finder-segmented button { min-height: 32px; }
 .finder-range > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -62,12 +62,9 @@
 .finder-range input::-moz-range-progress { height: 6px; border-radius: var(--radius-full); background: var(--color-ink); }
 .finder-range input::-moz-range-thumb { width: 15px; height: 15px; border: 2px solid var(--color-ink); border-radius: 50%; background: var(--color-surface); }
 @media (forced-colors: active) { .finder-range input { appearance: auto; } }
-.finder-select, .finder-advanced label { display: grid; align-content: start; gap: 8px; }
+.finder-select { display: grid; align-content: start; gap: 8px; }
 .finder-select select { justify-self: start; }
-.finder-controls .finder-details { margin-top: 0; padding-top: 14px; border-top: 1px solid var(--color-border); }
 .finder-details summary { cursor: pointer; }
-.finder-advanced { margin-top: 16px; color: var(--color-ink); }
-.finder-note { grid-column: 1 / -1; }
 .finder-group { position: relative; }
 .finder-popover { z-index: 2; position: absolute; inset-block-start: calc(100% + 4px); inset-inline-start: 0;
   width: min(270px, 74vw); padding: 8px; background: var(--color-surface); color: var(--color-ink);
@@ -78,5 +75,15 @@
 .finder-popover li:hover, .finder-popover li[aria-selected=true] { background: var(--color-subtle); }
 .finder-controls :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 @media (max-width: 600px) {
-  .finder-limits, .finder-advanced { grid-template-columns: 1fr; }
+  .finder-limits { grid-template-columns: 1fr; }
 }
+
+.finder-removable { display: inline-flex; align-items: stretch; border-radius: var(--radius-full); background: var(--color-subtle); }
+.finder-removable[data-selected=true] { color: var(--color-on-primary); background: var(--color-primary); }
+.finder-choices .finder-removable :is(.finder-chip-label,.finder-chip-remove) {
+  display: inline-flex; align-items: center; border: 0; color: inherit; background: transparent;
+  font: 700 var(--text-sm)/var(--leading-sm) var(--font-display);
+}
+.finder-choices .finder-chip-label { padding: 7px 4px 7px 13px; }
+.finder-choices .finder-chip-remove { padding: 4px 9px 4px 4px; min-width: 26px; justify-content: center; }
+.finder-choices .finder-reset { background: transparent; color: var(--color-muted); text-decoration: underline; text-underline-offset: 3px; font: inherit; font-size: var(--text-sm); }

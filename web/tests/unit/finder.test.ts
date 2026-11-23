@@ -9,7 +9,7 @@ import { criteria, opening, profile, options } from '../fixtures/finder';
 import { CriteriaForm } from '../../app/finder/criteria-form';
 import { RunOutcome } from '../../app/finder/run-outcome';
 
-import { selectionWarning, suggestions, toggle } from '../../app/finder/selections';
+import { addRole, removeRole, resetRoles, selectionWarning, suggestions, toggle } from '../../app/finder/selections';
 
 test('chip selection and autocomplete preserve custom names and suppress duplicate selections', () => {
   assert.deepEqual(toggle(['Chicago, IL'], 'chicago, il'), []);
@@ -18,6 +18,23 @@ test('chip selection and autocomplete preserve custom names and suppress duplica
     [{value: 'Engineer', custom: false}]);
   assert.deepEqual(suggestions([], [], ' Field Analyst '), [{value: 'Field Analyst', custom: true}]);
   assert.deepEqual(suggestions([], ['Field Analyst'], 'field analyst'), []);
+});
+
+test('role library distinguishes deselection, removal, adding a custom role and restoring presets', () => {
+  const presets = Object.keys(options.roles);
+  const removed = removeRole(criteria, 'Forward Deployed Engineer');
+  assert.deepEqual(removed.role_list, ['Data Analyst']);
+  assert.deepEqual(removed.role_categories, []);
+  const custom = addRole(removed, 'Data Mapper', presets);
+  assert.deepEqual(custom.role_list, ['Data Analyst', 'Data Mapper']);
+  assert.deepEqual(custom.custom_roles, ['Data Mapper']);
+  assert.equal(addRole(custom, 'data mapper', presets), custom);
+  const unchecked = {...custom, custom_roles: toggle(custom.custom_roles, 'Data Mapper')};
+  assert.deepEqual(unchecked.role_list, custom.role_list);
+  assert.deepEqual(unchecked.custom_roles, []);
+  assert.deepEqual(removeRole(custom, 'data mapper'), removed);
+  assert.deepEqual(addRole(custom, 'Forward Deployed Engineer', presets).role_categories, ['Forward Deployed Engineer']);
+  assert.deepEqual(resetRoles(custom, presets), {...criteria, role_categories: []});
 });
 
 test('search steps and latest decision survive incremental and overlapping polls', () => {
@@ -94,8 +111,9 @@ test('structured controls show the current selections and enforce profile, role,
   assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
   assert.match(card, /Facts used by the fit judge/);
   assert.match(card, /type="range"/);
-  assert.match(card, /<summary>Advanced/);
-  assert.ok(!card.includes('Seed titles'));
+  for (const text of ['Remove Forward Deployed Engineer', 'Remove Data Analyst', 'Remove Chicago, IL', 'Reset roles', 'Posted within'])
+    assert.ok(card.includes(text), text);
+  for (const text of ['Advanced', 'Preferences', 'Anything else?', 'Seed titles']) assert.ok(!card.includes(text), text);
   assert.equal(selectionWarning(criteria, false), 'Upload your resume first. The fit judge needs it.');
   for (const override of [{role_categories: []}, {cities: []}, {workplace: []}]) {
     assert.equal(selectionWarning({...criteria, ...override}, true), 'Add at least one target role and a location or remote.');

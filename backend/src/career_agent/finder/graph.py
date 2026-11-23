@@ -1,9 +1,8 @@
-"""A fixed graph. Each branch advances its own lazy source iterator and saves as it goes."""
+"""Concurrent title/source branches save passing jobs toward one shared target."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from itertools import product
-from math import ceil
 from threading import Condition, Event
 
 from ..job_identity import canonical_posting
@@ -63,6 +62,13 @@ class Admissions:
             self.stop.set()
             self.lock.notify_all()
 
+    def search_stopped(self):
+        # When the last slots are being judged, wait before asking a source for more work.
+        with self.lock:
+            self.lock.wait_for(lambda: self.stop.is_set() or
+                               self.saved + len(self.pending_companies) < self.target)
+            return self.stop.is_set()
+
     def claim(self, key, company):
         with self.lock:
             self.lock.wait_for(lambda: self.stop.is_set() or key in self.seen or (
@@ -74,6 +80,7 @@ class Admissions:
             if reason := self.backlog.duplicate_reason(key, company):
                 return reason
             self.seen.add(key)
+            # One pending company is one reserved slot, held through the SQLite save.
             self.pending_companies.add(company)
             return None
 
@@ -90,7 +97,6 @@ class Branch:
     def __init__(self, graph, title, source):
         self.graph, self.title, self.source = graph, title, source
         self.stats = Stats()
-        self.rows = None
         self.stop_reason = None
         self.source_counts_feed = False
 
@@ -173,23 +179,20 @@ class Branch:
         finally:
             g.admissions.finish(company, saved is not None)
 
-    def advance(self, share):
+    def run(self):
         g = self.graph
+        limit = g.criteria.per_branch_search_budget
         try:
-            limit = g.criteria.per_branch_search_budget
-            if g.admissions.stop.is_set():
+            if g.admissions.search_stopped():
                 return
-            if self.rows is None:
-                self.event('branch_start', share=share, search_budget=limit)
-                budget = BranchBudget(limit, g.admissions.stop.is_set, self.event, g.patterns)
-                self.rows = iter(self.source.search(self.title, g.criteria, budget)) if limit and not g.admissions.stop.is_set() else iter(())
-            else:
-                self.event('branch_resume')
-            before = self.stats.good_saved
-            while not g.admissions.stop.is_set() and self.stats.good_saved - before < share:
-                job = next(self.rows, None)
+            self.event('branch_start', search_budget=limit)
+            budget = BranchBudget(limit, g.admissions.search_stopped, self.event, g.patterns)
+            rows = iter(self.source.search(self.title, g.criteria, budget)) if limit else iter(())
+            while not g.admissions.search_stopped():
+                job = next(rows, None)
                 if job is None:
-                    self.stop_reason = 'search_budget' if self.stats.searches >= limit else 'supply_exhausted'
+                    if not g.admissions.stop.is_set():
+                        self.stop_reason = 'search_budget' if self.stats.searches >= limit else 'supply_exhausted'
                     break
                 self.consider(job)
         except BudgetStop as exc:
@@ -201,10 +204,8 @@ class Branch:
             self.stop_reason = 'failed'
             self.event('branch_error', error_type=type(exc).__name__)
         finally:
-            if self.stop_reason:
-                self.event('branch_stop', reason=self.stop_reason, **self.stats.report())
-            elif not g.admissions.stop.is_set():
-                self.event('branch_wait')
+            self.stop_reason = self.stop_reason or g.admissions.reason
+            self.event('branch_stop', reason=self.stop_reason, **self.stats.report())
 
 
 class Finder:
@@ -256,8 +257,6 @@ class Finder:
                 self.admissions.halt('failed')
                 self.event('rewrite_error', error_type=type(exc).__name__)
         for branch in branches:
-            if not branch.stop_reason:
-                branch.event('branch_stop', reason=self.admissions.reason, **branch.stats.report())
             routes[branch.source.route].add(branch.stats)
         self.event('rank_started')
         ranked, trimmed = self.backlog.rank(c, self.today)
@@ -293,14 +292,12 @@ class Finder:
         return ranked, summary
 
     def fan_out(self, branches):
-        remaining = branches
         with ThreadPoolExecutor(max_workers=min(12, len(branches))) as pool:
-            while remaining and not self.admissions.stop.is_set():
-                share = ceil((self.criteria.target_count - self.admissions.saved) / len(remaining))
-                futures = [pool.submit(branch.advance, share) for branch in remaining]
-                for future in futures:
-                    future.result()
-                remaining = [branch for branch in remaining if branch.stop_reason is None]
+            # Submit each title/source pair once. Any branch can fill every remaining slot.
+            futures = [pool.submit(branch.run) for branch in branches]
+            # Wait for all workers (including in-flight requests) before totaling costs and ranking.
+            for future in futures:
+                future.result()
 
     def reconcile_costs(self, routes, rewrite_cost):
         """Only read accounting events. Provider request payloads may contain full postings."""
