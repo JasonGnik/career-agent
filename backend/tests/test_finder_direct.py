@@ -8,7 +8,8 @@ import pytest
 
 from career_agent.finder.criteria import Criteria, matches_title, title_patterns
 from career_agent.finder.freehire import Freehire, facets
-from career_agent.finder.job_key import job_key
+from career_agent.finder.backlog import Backlog, company_key
+from career_agent.finder.job_key import job_key, normalize_company
 from career_agent.finder.linkedin_guest import LinkedInGuest
 from career_agent.finder.options import Selections, derive
 from career_agent.finder.sources import BranchBudget
@@ -34,6 +35,41 @@ def test_stable_key_folds_punctuation_and_disambiguates_truncation_and_lost_lett
     for name, title in [('', ''), ('公司', 'Dev'), ('Sample', 'AI 工程师')]:
         assert job_key(name, title, 'https://example.test/1') != job_key(name, title, 'https://example.test/2')
         assert job_key(name, title, 'https://example.test/1', 'guest:12345') == job_key(name, title, '', 'guest:12345')
+
+
+
+def test_company_normalization_collapses_ats_hosts_and_legal_suffixes():
+    title = 'Digital EHS&S System Implementation Consultant'
+    assert normalize_company('Arcadis') == normalize_company('arcadis.eightfold.ai/arcadis.com') == 'arcadis'
+    assert normalize_company('Arcadis, Inc.') == 'arcadis'
+    assert normalize_company('https://jobs.ashbyhq.com/stedi') == 'stedi'
+    assert normalize_company('OpenAI') == 'openai'
+    assert job_key('Arcadis', title, 'https://jobs.example/a') == job_key(
+        'arcadis.eightfold.ai/arcadis.com', title, 'https://jobs.example/b')
+    assert company_key('Arcadis') == company_key('arcadis.eightfold.ai/arcadis.com') == 'arcadis'
+    assert company_key('Northwind Software LLC') == company_key('Northwind Software')
+
+
+def test_backlog_saves_the_arcadis_listing_once(tmp_path):
+    from career_agent.finder.criteria import JobRecord
+    from career_agent.job_identity import canonical_posting
+    from career_agent.store import Store
+    from types import SimpleNamespace
+    store = Store(tmp_path)
+    backlog = Backlog(store, 'test')
+    title = 'Digital EHS&S System Implementation Consultant'
+    verdict = SimpleNamespace(tier='fit', score=70, reason='match',
+                              assessment=lambda job, rules: {'summary': 'match', 'criteria_checks': [],
+                                                             'mismatch_flag': None, 'employment_type': None,
+                                                             'salary': None})
+    first = JobRecord(company='Arcadis', title=title, location='Chicago, IL',
+                      url='https://freehire.me/jobs/arcadis-one', posted_at='2026-11-16',
+                      description='Implementation consultant role in Chicago.', route='freehire_search', board='freehire')
+    second = JobRecord(company='arcadis.eightfold.ai/arcadis.com', title=title, location='Chicago, IL, United States',
+                       url='https://freehire.me/jobs/arcadis-two', posted_at='2026-11-16',
+                       description='Implementation consultant role in Chicago.', route='freehire_search', board='freehire')
+    assert backlog.save('r1', first, verdict, canonical_posting(first.url), company_key(first.company))
+    assert backlog.save('r1', second, verdict, canonical_posting(second.url), company_key(second.company)) is None
 
 
 @pytest.mark.parametrize('text,flag,visible', json.loads((FIXTURES / 'posting-text.json').read_text()))

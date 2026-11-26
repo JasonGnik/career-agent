@@ -3,10 +3,9 @@ import json
 from dataclasses import asdict
 
 from ..job_identity import canonical_posting
-from ..research import company_tokens
 from ..store import now
 from .criteria import age_days
-from .job_key import job_key
+from .job_key import company_slug, job_key
 
 SEEN = 'already considered in this run'
 LISTED = 'already in your list'
@@ -26,7 +25,7 @@ def skip_label(reason):
 
 
 def company_key(name):
-    return ''.join(company_tokens(name)).replace('_', '')
+    return company_slug(name)
 
 
 class Backlog:
