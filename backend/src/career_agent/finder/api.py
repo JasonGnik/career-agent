@@ -7,14 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import Field
 
 from ..models import StrictModel
-from .backlog import Backlog
+from .backlog import Backlog, skip_label
 from .criteria import Criteria
 from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
-from .options import Selections, migrate, options
+from .options import ROUTES, Selections, migrate, options
 from .queue import engine_criteria, enqueue, saved_settings, stored_settings
 from .runtime import live_status
-from .sources import DOMAINS, MyGreenhouse
+from .sources import MyGreenhouse
 
 
 class StartRun(StrictModel):
@@ -37,7 +37,7 @@ def run_view(store, scope, row):
             if event:
                 summary = json.loads(event['payload'])
                 outcome = summary.get('outcome')
-                if outcome is None and summary.get('overall'):
+                if (outcome is None or 'reason_counts' not in outcome) and summary.get('overall'):
                     outcome = finished_outcome(db, scope, row['id'], summary['overall'])
                     # Replace the old worker's generic feed warning on already-finished runs.
                     message = message.replace('Some employer feeds could not be read. Available matches were kept.', '').strip()
@@ -80,7 +80,7 @@ def finder_router(store, scope):
         return row
 
     def validate_routes(criteria):
-        unknown = set(criteria.enabled_routes) - DOMAINS.keys() - {MyGreenhouse.route}
+        unknown = set(criteria.enabled_routes) - ROUTES.keys() - {MyGreenhouse.route}
         if unknown:
             raise HTTPException(422, 'Unknown Finder routes: ' + ', '.join(sorted(unknown)))
 
@@ -138,9 +138,11 @@ def finder_router(store, scope):
             data = json.loads(event['payload'])
             keys = ('route', 'title_variant', 'progress', 'reason', 'error_type', 'titles', 'fallback',
                     'cost_usd', 'routes', 'overall', 'disabled_routes', 'stop_reason', 'company',
-                    'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated')
+                    'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated', 'posting_flag')
             item = {'id': event['id'], 'kind': event['kind'].removeprefix('finder_'),
                     **{k: data[k] for k in keys if k in data}}
+            if item['kind'] == 'dedupe_skip':
+                item['reason'] = skip_label(data.get('reason'))
             if item['kind'] == 'judge' and data.get('judgment'):
                 item.update(tier=data['judgment']['tier'], score=data['judgment']['score'])
             if item['kind'] == 'rank':
@@ -153,7 +155,7 @@ def finder_router(store, scope):
         rows, _ = backlog.rank(engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date(), trim=False)
         fields = ('id', 'company', 'title', 'location', 'url', 'posted_at', 'route', 'tier', 'score',
                   'rank_score', 'reason', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
-                  'employment_type', 'salary', 'remote_status')
+                  'employment_type', 'salary', 'remote_status', 'posting_flag')
         return [{k: r.get(k) for k in fields} for r in rows]
 
     @router.post('/jobs/{job_id}/feedback')

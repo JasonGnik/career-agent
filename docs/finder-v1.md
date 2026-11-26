@@ -1,6 +1,6 @@
 # Finder v1
 
-Finder searches for a target number of new jobs using the criteria you enter in the web form or a private CLI settings file. Each search result points to a company board. Finder reads the employer's current list, checks each opening against your rules, and asks a model to judge only the survivors. A passing job reaches SQLite while its search branch is still running. At the end you see the ranked backlog and what each route cost.
+Finder searches for a target number of new jobs using the criteria you enter in the web form or a private CLI settings file. Finder reads company boards and direct public search results, checks each opening against your rules, and asks a model to judge only the survivors. A passing job reaches SQLite while its search branch is still running. At the end you see the ranked backlog and what each route cost.
 
 ## Try it offline
 
@@ -45,9 +45,9 @@ python3 scripts/dev.py
 Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:8000/docs) include `GET /finder/status`, which reports readiness and the configured per-run cap. Finder defaults to $1 per run when the setting is blank. Process environment values take precedence over `backend/.env`, then the root `.env`, then local provider settings. Ctrl-C stops the stack.
 
 1. **Your profile.** Upload a PDF, DOCX, TXT or Markdown resume, or choose **Paste text**. Select **Import resume**. This uses the existing profile extractor and can spend against your configured caps. The card shows the filename, import time and fact counts. Open **Facts used by the fit judge** to see the qualifications, including role titles, employers, dates, bullets, skills and education. Use **Replace resume** to change the active document.
-2. **Search criteria.** Select a role, then add a city or choose **Remote**. A role’s name selects or deselects it. Its **×** removes it from your list. Use **+ Add role** to add a custom title or a removed preset. **Reset roles** restores the 13 unselected presets. Each city also has a remove button. These edits save immediately. Adjust salary, freshness and job count, and select Greenhouse, Ashby or both. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
-3. **Finding jobs.** The step row follows title rewriting, search, ranking and completion. Each source chip counts jobs saved. The line below shows the latest activity. Open **Details** for total listings scanned, matching titles found, unreadable fit judgments, spend and cost per saved job. Refreshing resumes the active run from its SQLite events.
-4. **Review.** The finished card shows listings scanned, judgments, new saves and estimated spend. With zero saves it shows the leading reasons. A feed warning counts distinct employer boards that never returned a successful read in this run. Each failed attempt records its route, board token and HTTP status or error in a `finder_feed_error` event. Each job card shows one opening. The fit score and one-line summary come from the model. Job details come from the posting. The checklist compares your frozen criteria with the evidence. A check indicates a match, an exclamation indicates a mismatch, and a question mark indicates missing evidence. Previously stored jobs without a checklist retain their original judgment.
+2. **Search criteria.** Select a role, then add a city or choose **Remote**. A role’s name selects or deselects it. Its **×** removes it from your list. Use **+ Add role** to add a custom title or a removed preset. **Reset roles** restores the 13 unselected presets. Each city also has a remove button. These edits save immediately. Adjust salary, freshness and job count, and choose your sources. Greenhouse, Ashby and Freehire start enabled. LinkedIn guest is opt-in. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
+3. **Finding jobs.** The step row follows title rewriting, search, ranking and completion. Each source chip counts jobs saved. The ticker explains the latest decision. Up to four recently updated branches show the source, title, current activity and found/judged/saved counts. Finished branches use a dimmer line. Open **Details** for total listings scanned, matching titles found, unreadable fit judgments, spend and cost per saved job. Refreshing resumes the active run from its SQLite events.
+4. **Review.** The finished card shows listings scanned, judgments, new saves and estimated spend. It shows title matches and the two leading reasons openings were passed over, including counts even when some jobs were saved. Open **Details** for the complete breakdown. A feed warning counts distinct employer boards that never returned a successful read in this run. Each failed attempt records its route, board token and HTTP status or error in a `finder_feed_error` event. Each job card shows one opening. The fit score and one-line summary come from the model. Job details come from the posting. The checklist compares your frozen criteria with the evidence. A check indicates a match, an exclamation indicates a mismatch, and a question mark indicates missing evidence. Previously stored jobs without a checklist retain their original judgment.
 5. **Yes** (Y) saves the opening for later. **Skip** (S) marks it skipped. Each choice records your label and advances to the next job. **New search** returns to the criteria card. A failed or budget-limited run reports the problem and keeps any openings already saved.
 
 ### Where the judge reads your profile
@@ -64,12 +64,14 @@ Blue boxes run ordinary Python, purple boxes call the model, and green boxes hol
 flowchart TD
     C["Saved UI criteria or private criteria.yaml"] --> V["Validate settings"]
     V --> W["Rewrite titles once"]
-    W --> F["Create one branch per title and source: Greenhouse or Ashby"]
+    W --> F["Group titles for each enabled source"]
     F --> S["Search the route's ATS domains"]
     S --> B["Observed posting URL or board home"]
     B --> E["Read official employer feed"]
+    F --> DIRECT["Freehire full-text listings or LinkedIn guest cards and details"]
+    DIRECT --> M
     E --> M["Match role, seed or rewritten title"]
-    M -->|match| J["Normalize one JobRecord"]
+    M -->|match| J["Normalize the job and clean the posting text"]
     J --> D["Check identity and reserve a target slot"]
     D --> R["Check criteria and optional link"]
     R --> L["Judge fit, stretch or no"]
@@ -86,7 +88,7 @@ flowchart TD
     classDef code fill:#deedff,stroke:#24598f,color:#10283f
     classDef model fill:#f2e2ff,stroke:#74428a,color:#391649
     classDef data fill:#dcf4e6,stroke:#387250,color:#183d28
-    class V,F,S,E,M,J,D,R,A,K,T,G code
+    class V,F,S,E,DIRECT,M,J,D,R,A,K,T,G code
     class W,L,EXT model
     class C,B,P,Q,H,U,UPL data
 ```
@@ -97,21 +99,24 @@ flowchart TD
 | Resume import and judge profile | `api.py` accepts the upload. `profile_model_import.py` extracts cited facts and `profile_facts.py` stores them. `finder/profile.py` selects and redacts the same facts for the card and the judge. |
 | Title rewrite and fit judge | `finder/model.py` defines both prompts and validates both replies. `providers.py` gates and meters each live call. `profile_facts.py` and `relevance.py` select usable qualification facts and identify the passing tiers. |
 | Branch creation, admission and stopping | `finder/graph.py` owns the thread pool, remaining places, per-branch work and trace events. |
-| Search, board discovery, public feed and normalization | `finder/sources.py` connects the route to `tavily_search.py` and `employer_boards.py`. The existing `sources.py` reads Greenhouse feeds. |
-| Identity and rules | `job_identity.py` identifies equivalent posting URLs. `finder/backlog.py` checks SQLite. `finder/criteria.py` uses the shared experience parser in `experience.py`. |
+| Search, board discovery, public feed and normalization | `finder/sources.py` connects the route to `tavily_search.py` and `employer_boards.py`. `finder/freehire.py` and `finder/linkedin_guest.py` read direct public results with `finder/public_search.py`. `posting_guard.py` extracts visible text and flags unusual instructions. |
+| Identity and rules | `job_identity.py` identifies equivalent posting URLs. `finder/job_key.py` identifies matching company/title pairs across sources. `finder/backlog.py` checks both identities in SQLite. `finder/criteria.py` uses the shared experience parser in `experience.py`. |
 | Immediate save, rank, labels and agreement | `finder/backlog.py` owns the Finder table. `store.py` supplies the existing scoped database, event log and spending ledger. |
 | Reports and demo | `finder/graph.py` builds the route summary. `finder/__main__.py` prints both tables and handles commands. `finder/demo.py` supplies the offline responses. |
 
 ### How the branches share one target
 
-In `backend/src/career_agent/finder/graph.py:251`, Finder pairs each rewritten title with each enabled source. Eight titles and two sources make 16 branches.
+In `backend/src/career_agent/finder/graph.py:271`, Finder interleaves the source queries. Greenhouse, Ashby and LinkedIn guest each take one title per branch. Freehire can search five alternatives together. For eight rewritten titles, the three default sources therefore get eight, eight and two branches.
 
 ```python
-                branches = [Branch(self, title, source) for title, source in product(titles, active)]
+                queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
+                           for source in active]
+                branches = [Branch(self, query, source) for group in zip_longest(*queries)
+                            for source, query in zip(active, group) if query is not None]
                 self.fan_out(branches)
 ```
 
-The dispatcher in `backend/src/career_agent/finder/graph.py:295` runs these lines.
+The dispatcher in `backend/src/career_agent/finder/graph.py:319` runs these lines.
 
 ```python
         with ThreadPoolExecutor(max_workers=min(12, len(branches))) as pool:
@@ -124,17 +129,17 @@ The dispatcher in `backend/src/career_agent/finder/graph.py:295` runs these line
 
 | Line in `backend/src/career_agent/finder/graph.py` | What happens |
 | --- | --- |
-| 295 | Open a pool of up to 12 worker threads. Other workers can search while one waits for an employer feed. |
-| 297 | Submit every branch once. Each worker follows its own search results and can keep finding jobs while another source is empty or slow. |
-| 299–300 | Wait for every submitted branch to finish so ranking and cost totals include completed work from all routes. |
+| 319 | Open a pool of up to 12 worker threads. Other workers can search while one waits for an employer feed. |
+| 321 | Submit every branch once. Each worker follows its own search results and can keep finding jobs while another source is empty or slow. |
+| 323–324 | Wait for every submitted branch to finish so ranking and cost totals include completed work from all routes. |
 
 For a target of ten, one branch can supply all ten jobs. The workers coordinate through three steps.
 
-1. **Reserve before judging.** Under the lock at `backend/src/career_agent/finder/graph.py:73`, a worker checks the canonical posting URL, normalized company and remaining capacity. Line 84 reserves one slot for that company. A slot is available only while saves plus reservations are below the target.
-2. **Release or count the save.** At `backend/src/career_agent/finder/graph.py:89`, the worker releases the reservation. A rejection frees the slot for another job. A successful SQLite insert counts as one save, whether the tier was fit or stretch. While every remaining slot is reserved, line 68 makes workers wait before starting another search.
-3. **Stop together.** At `backend/src/career_agent/finder/graph.py:92`, the final save signals the global stop. Line 62 sets the event and line 63 wakes waiting workers. The branch loop at line 191 checks before taking its next opening. A spending cap also signals a stop. If every branch uses up its searches or runs out of supply first, Finder ranks the jobs it already has and reports how many it saved.
+1. **Reserve before judging.** Under the lock at `backend/src/career_agent/finder/graph.py:76`, a worker checks the canonical posting URL, normalized company and remaining capacity. Line 87 reserves one slot for that company. A slot is available only while saves plus reservations are below the target.
+2. **Release or count the save.** At `backend/src/career_agent/finder/graph.py:101`, the worker releases the reservation. A rejection frees the slot for another job. A successful SQLite insert counts as one save, whether the tier was fit or stretch. While every remaining slot is reserved, line 71 makes workers wait before starting another search.
+3. **Stop together.** At `backend/src/career_agent/finder/graph.py:104`, the final save signals the global stop. Line 65 sets the event and line 66 wakes waiting workers. The branch loop at line 211 checks before taking its next opening. A spending cap also signals a stop. If every branch uses up its searches or runs out of supply first, Finder ranks the jobs it already has and reports how many it saved.
 
-SQLite performs a second check in a write transaction. A unique posting key and a unique active-company index protect the backlog across simultaneous CLI processes. The pre-judge reservation belongs to one run, so two independent processes could both pay for a judgment while only one saves the job. Finder also checks submitted applications in the existing local tracker. Skipping a job keeps its posting identity in history and frees the company for another opening.
+SQLite performs a second check in a write transaction. A unique canonical URL and a unique active-company index protect the backlog across simultaneous CLI processes. The pre-judge reservation belongs to one run, so two independent processes could both pay for a judgment while only one saves the job. Finder also checks submitted applications in the existing local tracker. Skipping a job keeps its posting identity in history and frees the company for another opening.
 
 ## Edit the criteria
 
@@ -146,13 +151,13 @@ The web card starts with 13 unselected role chips and an empty city list. The ba
 | --- | --- | --- |
 | Roles | `role_list` stores visible chips. Selected `role_categories` and `custom_roles` → `target_roles`, `seed_titles` | Selected categories supply related titles for the rewrite. Selected custom roles pass through as entered. A deselected chip stays in the list until you remove it. |
 | Location | `cities` → `locations` | Add metros or custom places. Known metros use employer labels such as Chicago or San Francisco. The Bay Area also includes Oakland, San Jose, Palo Alto and Mountain View. |
-| Workplace | `workplace` → `local_workplace`, `remote_ok` | On-site and Hybrid use the selected cities. Either mode alone requires matching workplace evidence. Selecting both accepts a matching city with an unspecified local arrangement. Remote-only ignores the city list. |
+| Workplace | `workplace` → `local_workplace`, `remote_ok` | New criteria enable On-site, Hybrid and US Remote. Existing saved selections keep their choices. On-site and Hybrid use the selected cities. Either mode alone requires matching workplace evidence. Selecting both accepts a matching city with an unspecified local arrangement. Remote-only ignores the city list. |
 | Remote region | `remote_regions` → `remote_regions` | US is the default. US & Canada allows both. Anywhere uses an empty list. An explicitly remote posting with unstated hiring geography keeps an unknown region check. |
 | Experience level | `experience_levels` → `max_years_required`, `excluded_title_terms`, judge guidance | The highest selected band sets the hard ceiling. The judge sees all selected bands and the fit/stretch guidance below. With no selection, any level is eligible. |
 | Minimum base salary | `salary_min` → `salary_min` | Annual USD in $10,000 steps up to $300,000. Zero becomes no floor (`null`). The judge flags a stated range entirely below the floor. Missing pay and ranges crossing the floor stay unknown. |
 | Posted within | `posted_within_days` | Any time, 24 hours, 3, 7, 14 or 30 days. Structured runs use elapsed time from the run start. A date without a time uses midnight UTC. With a limit, undated and future postings are excluded. |
 | Number of jobs | `target_count` | Seek 5–50 new matches. Default 20. |
-| Sources | `routes` → `enabled_routes` | Greenhouse and Ashby. At least one must be enabled. |
+| Sources | `routes` → `enabled_routes` | Greenhouse, Ashby and Freehire default on. LinkedIn guest defaults off. At least one must be enabled. |
 
 **Experience bands.** These numbers guide the judge's assessment of required experience. A definite minimum above a finite stretch ceiling fails the code filter.
 
@@ -167,7 +172,7 @@ The web card starts with 13 unselected role chips and an empty city list. The ba
 
 For example, **Entry + Associate** gives the judge “fit ≤3 yrs, stretch ≤5 yrs.” Senior, staff, principal, director, VP, vice president, chief and head-of title terms are excluded. Internship titles require selecting Internship when a level filter is active. For nonconsecutive selections, the judge assesses the listed bands individually.
 
-Web searches allow up to six search requests per title/source, keep up to 40 active backlog jobs, use a five-point maximum recency bonus and estimate each Tavily credit at $0.008. A branch can exhaust its distinct search queries before it reaches six.
+Web searches allow up to three Tavily searches per title and board source, keep up to 40 active backlog jobs, use a five-point maximum recency bonus and estimate each Tavily credit at $0.008. A branch can exhaust its distinct search queries before it reaches three. The default run spending cap is $1.
 
 **Existing settings and CLI files.** Previously selected roles and cities reappear on the new card, including custom titles. Older notes, preferences and advanced settings are ignored for web searches. An older experience ceiling uses the nearest finite band when possible. Remote regions and posting ages outside the presets remain selected dropdown options. Counts are bounded to 5–50. Salary floors round up to the next $10,000, to a maximum of $300,000. Explicit options in private CLI files still apply to CLI searches.
 
@@ -185,7 +190,15 @@ target_count: 20
 routes: [greenhouse_site_search, ashby_site_search]
 ```
 
-The live feeds use the Greenhouse Job Board API at `boards-api.greenhouse.io` and Ashby's public posting API at `api.ashbyhq.com`. Search sees a title, public criteria refinements and the route's allowed domains. Each model call requests one named tool with a validated schema. Finder disables Haiku 5.5 thinking for these calls. Only the judge receives candidate qualification facts, identified by their local fact IDs. Its tier, score and reason are stored separately from the employer's posting, discovery URL and board.
+### What each source reads
+
+| Source | Discovery and limits |
+| --- | --- |
+| Greenhouse and Ashby | Tavily finds company boards. Finder reads each board’s official public feed and counts every listed title. |
+| Freehire | Public, unauthenticated `GET /api/v1/agent/jobs/search` on `https://freehire.me`. Set the process environment variable `FREEHIRE_API_URL` for another instance. Requests ask for text descriptions, up to five `title:` alternatives, geography, workplace, seniority and posting age. Each batch has bounded pagination. |
+| LinkedIn guest | An opt-in, read-only adapter calls the public `jobs-guest` search and detail endpoints. Across a run it allows eight search requests and 20 detail requests, with up to two result pages and 20 cards per title. Requests are serialized and spaced at least 1.5 seconds apart. Each GET uses a fresh client with redirects disabled and sends no cookies or account credentials. HTTP 429, 999 and access denials stop further guest requests. Empty or unavailable responses leave a `feed_error`; other routes can continue. |
+
+Direct searches use no Tavily credits. Every job still goes through the same rules, fit judge and shared run budget. Search requests carry titles and search facets. Each model call requests one named tool with a validated schema. Finder disables Haiku 5.5 thinking for these calls. Only the judge receives candidate qualification facts, identified by their local fact IDs. Its tier, score and reason are stored separately from the employer's posting, discovery URL and board.
 
 Ranking uses the whole active backlog, so it can include jobs saved by previous criteria. New discovery uses the current file. When the cap is exceeded the lowest-ranked records become `skipped` and keep their judgments and feedback for evaluation. `new` and `saved` appear in the ranked table. A locally marked `applied` job continues to block new openings at its company.
 
@@ -199,7 +212,23 @@ These illustrative counts show how the two sources contribute to an offline run.
 | ashby_site_search | 34 | 34 | 9 | 4 | 1 | 3 | 0 | 4 | 0 | 0 | 0 | 0 |
 | Overall | 70 | 70 | 26 | 12 | 6 | 6 | 0 | 12 | 0 | 0 | 0 | 0 |
 
-The UI lists Greenhouse and Ashby. An older summary keeps its original overall spend and counts even if it included a retired source.
+### Reading a large scan with few saves
+
+**30,982 scanned** can include thousands of unrelated titles on one employer board and repeat reads of that board from different branches. It counts inspected rows. Only title matches receive individual decision events. Seniority, punctuation and parenthetical qualifiers can vary; Implementation Lead and Implementation Manager are accepted close variants. A generic rewritten “Engineer” cannot broaden a specific engineering search to every engineer. A standalone generic search such as “Engineer” matches the base job title and its seniority variants.
+
+The finished card reads `finder_summary.outcome` in SQLite. It shows scanned, title-matched, judged and saved counts. Its Details disclosure gives a count for each filter or skip reason. For example, “remote excluded” points to the workplace setting, while “remote hiring region outside configured regions” means the posting specified a different hiring geography. Previous settings that explicitly excluded Remote keep that choice; select **Remote** to include US-remote postings alongside a city.
+
+| Ticker wording | Evidence |
+| --- | --- |
+| already considered in this run | The same posting URL was encountered again or a matching job key already reached this run’s judge. |
+| already in your list | The canonical URL or company/title key matches a recorded active posting. |
+| already have a role at this company in your list | A different opening at that company has status new or saved. |
+| previously skipped this posting | The posting itself was skipped. Another role at that employer remains eligible. |
+| already applied to this posting / already applied at this company | Finder status is applied, or the application tracker has submission evidence. |
+
+The additional job key folds punctuation and accents, distinguishes C++ from C#, and adds a hash when a long key is shortened. When a name or title cannot be represented faithfully in ASCII, the key uses the source ID or canonical URL. Existing rows are backfilled without merging historical records. The write transaction checks both identities and the one-active-role-per-company rule.
+
+The posting guard removes hidden Unicode and concealed HTML text. Visible instructions such as “ignore previous instructions” also raise a flag. The judge receives the cleaned excerpt and can still score the opening. A flagged job displays **This posting contains unusual instructions** in its employer details. Its decision events store a flag without copying the description.
 
 **Scanned** counts all rows in each feed read. **Found** counts rows with matching titles, including matches left unprocessed when another branch fills the target. The same board can appear in more than one branch. **Unique** counts rows admitted after identity and company checks. **Passed filter** counts the survivors of the deterministic rules and any requested link check. **Fit** and **stretch** count valid judgments. **Invalid** counts unreadable replies, replies cut off by the model’s output limit, and incomplete judgments. A valid verdict with an overlong reason, summary or checklist note still counts toward its tier. Finder shortens the prose and records `truncated: true` on the `finder_judge` event. The cost of each reply still counts toward spend. **Good saved** counts successful inserts. These are counts for this run. The ranked backlog can have a different size.
 
@@ -224,7 +253,7 @@ CAREER_ALLOW_LIVE=1 CAREER_SEARCH_PROVIDER=tavily \
   uv run python -m career_agent.finder run --criteria criteria.yaml --check-links
 ```
 
-The optional `--check-links` makes a public HTTP request before judging and requires a successful response. It follows only redirects that preserve the posting identity on supported ATS hosts. Without the flag, the current official feed supplies the availability evidence. An HTTP success or a feed listing describes availability at the time of the check. A spending stop ends new work, retains committed rows, prints the partial summary and exits with status 2.
+The optional `--check-links` makes a public HTTP request before judging and requires a successful response. It follows only redirects that preserve the posting identity on supported ATS hosts. Guest search verifies the public detail during discovery, so the flag does not issue a second guest request. For Freehire links the optional link check supports the Greenhouse and Ashby hosts. Without the flag, Finder uses the source listing as its availability evidence. An HTTP success or a feed listing describes availability at the time of the check. A spending stop ends new work, retains committed rows, prints the partial summary and exits with status 2.
 
 ## Evaluate your labels
 
@@ -239,7 +268,7 @@ Agreement is the percentage of labeled recommendations you marked yes. For examp
 
 ## Implemented and planned
 
-Finder v1 includes the Greenhouse and Ashby public routes, a pluggable `JobSource` protocol, a disabled MyGreenhouse placeholder, a fixed Python thread-pool graph, deterministic ranking, a dry run, local feedback, and inspectable SQLite traces and costs. A new adapter can implement `search(query, criteria, budget)` and register under its route name. The same branch admission, judgment and storage rules then apply.
+Finder v1 includes Greenhouse, Ashby, Freehire and opt-in LinkedIn guest, a pluggable `JobSource` protocol, a disabled MyGreenhouse placeholder, a fixed Python thread-pool graph, deterministic ranking, a dry run, local feedback, and inspectable SQLite traces and costs. A new adapter can implement `search(query, criteria, budget)` and register under its route name. The same branch admission, judgment and storage rules then apply.
 
 MyGreenhouse discovery, Langfuse tracing, a separate model reranking pass and a Finder-to-applier handoff are later work.
 

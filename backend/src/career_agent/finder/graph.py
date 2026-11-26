@@ -1,14 +1,16 @@
 """Concurrent title/source branches save passing jobs toward one shared target."""
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
-from itertools import product
+from itertools import batched, zip_longest
 from threading import Condition, Event
 
 from ..job_identity import canonical_posting
 from ..providers import BudgetStop
 from ..relevance import QUEUE_TIERS
-from .backlog import Backlog, company_key
+from ..posting_guard import clean_posting
+from .backlog import Backlog, SEEN, company_key
+from .job_key import job_key
 from .criteria import matches_title, rejection, rule_checks, title_patterns
 from .model import judge, rewrite
 from .outcome import feed_warning, finished_outcome
@@ -52,6 +54,7 @@ class Admissions:
         self.lock = Condition()
         self.stop = Event()
         self.seen = set()
+        self.judged_keys = set()
         self.pending_companies = set()
         self.saved = 0
         self.reason = None
@@ -69,19 +72,28 @@ class Admissions:
                                self.saved + len(self.pending_companies) < self.target)
             return self.stop.is_set()
 
-    def claim(self, key, company):
+    def claim(self, key, company, identity):
         with self.lock:
             self.lock.wait_for(lambda: self.stop.is_set() or key in self.seen or (
                 company not in self.pending_companies and self.saved + len(self.pending_companies) < self.target))
             if self.stop.is_set():
                 return 'stopped'
             if key in self.seen:
-                return 'posting already seen in this run'
-            if reason := self.backlog.duplicate_reason(key, company):
+                return SEEN
+            if reason := self.backlog.duplicate_reason(key, company, identity):
                 return reason
             self.seen.add(key)
             # One pending company is one reserved slot, held through the SQLite save.
             self.pending_companies.add(company)
+            return None
+
+    def admit_judge(self, identity):
+        with self.lock:
+            if self.stop.is_set():
+                return 'stopped'
+            if identity in self.judged_keys:
+                return SEEN
+            self.judged_keys.add(identity)
             return None
 
     def finish(self, company, saved):
@@ -95,7 +107,8 @@ class Admissions:
 
 class Branch:
     def __init__(self, graph, title, source):
-        self.graph, self.title, self.source = graph, title, source
+        self.graph, self.query, self.source = graph, title, source
+        self.title = ' / '.join(title) if isinstance(title, tuple) else title
         self.stats = Stats()
         self.stop_reason = None
         self.source_counts_feed = False
@@ -128,13 +141,16 @@ class Branch:
             return
         if not self.source_counts_feed:
             stats.jobs_found += 1
-        identity = {'company': job.company, 'job_title': job.title, 'url': job.url}
+        description, flagged = clean_posting(job.description)
+        job = replace(job, description=description, posting_flag=flagged or job.posting_flag)
+        identity = {'posting_flag': job.posting_flag, 'company': job.company, 'job_title': job.title, 'url': job.url}
         self.event('found', **identity)
         key, company = canonical_posting(job.url), company_key(job.company)
         if not key or not company or job.route != self.source.route:
             self.event('filter_reject', **identity, reason='invalid source identity')
             return
-        skip = g.admissions.claim(key, company)
+        stable_key = job_key(job.company, job.title, job.url, job.provider_id)
+        skip = g.admissions.claim(key, company, stable_key)
         if skip:
             if skip != 'stopped':
                 self.event('dedupe_skip', **identity, reason=skip)
@@ -143,13 +159,17 @@ class Branch:
         try:
             stats.unique += 1
             reason = rejection(job, g.criteria, g.today, patterns=g.patterns)
-            if not reason and g.check_link and not g.check_link(job.url):
+            if not reason and g.check_link and not job.detail_verified and not g.check_link(job.url):
                 reason = 'posting link unavailable'
             if reason:
                 self.event('filter_reject', **identity, reason=reason)
                 return
             stats.passed_filter += 1
-            if g.admissions.stop.is_set():
+            # A rejected location at one URL must not suppress a remote opening with the same title.
+            skip = g.admissions.admit_judge(stable_key)
+            if skip:
+                if skip != 'stopped':
+                    self.event('dedupe_skip', **identity, reason=skip)
                 return
             self.event('judge_started', **identity)
             reply = judge(g.provider, job, g.criteria, g.facts)
@@ -169,7 +189,7 @@ class Branch:
                 return
             saved = g.backlog.save(g.run_id, job, verdict, key, company, rule_checks(job, g.criteria, g.today))
             if saved is None:
-                self.event('dedupe_skip', **identity, reason='concurrent backlog insert or application')
+                self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
             else:
                 stats.good_saved += 1
                 self.event('save', **identity, job_id=saved, position=g.backlog.save_position(g.run_id, saved))
@@ -187,12 +207,12 @@ class Branch:
                 return
             self.event('branch_start', search_budget=limit)
             budget = BranchBudget(limit, g.admissions.search_stopped, self.event, g.patterns)
-            rows = iter(self.source.search(self.title, g.criteria, budget)) if limit else iter(())
+            rows = iter(self.source.search(self.query, g.criteria, budget)) if limit else iter(())
             while not g.admissions.search_stopped():
                 job = next(rows, None)
                 if job is None:
                     if not g.admissions.stop.is_set():
-                        self.stop_reason = 'search_budget' if self.stats.searches >= limit else 'supply_exhausted'
+                        self.stop_reason = budget.end_reason or ('search_budget' if self.stats.searches >= limit else 'supply_exhausted')
                     break
                 self.consider(job)
         except BudgetStop as exc:
@@ -248,7 +268,11 @@ class Finder:
                 self.patterns = title_patterns(c, titles)
                 self.event('rewrite', titles=titles, fallback=reply.value is None, reason=reply.error,
                            stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
-                branches = [Branch(self, title, source) for title, source in product(titles, active)]
+                # Interleave routes so direct searches can start alongside the board searches.
+                queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
+                           for source in active]
+                branches = [Branch(self, query, source) for group in zip_longest(*queries)
+                            for source, query in zip(active, group) if query is not None]
                 self.fan_out(branches)
             except BudgetStop as exc:
                 self.admissions.halt('budget_stop')

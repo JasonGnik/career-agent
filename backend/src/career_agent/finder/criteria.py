@@ -26,6 +26,7 @@ class Criteria(BaseModel):
     seed_titles: list[Term] = Field(default_factory=list)
     locations: list[Term] = Field(default_factory=list)
     local_workplace: list[Literal['On-site', 'Hybrid']] | None = None
+    experience_levels: list[Term] = Field(default_factory=list)
     selection_guidance: list[str] = Field(default_factory=list)
     preference_checks: list[Term] = Field(default_factory=list)
     remote_ok: bool = True
@@ -80,6 +81,9 @@ class JobRecord:
     discovery_url: str = ''
     employment_type: str | None = None
     salary: str | None = None
+    posting_flag: bool = False
+    provider_id: str = ''
+    detail_verified: bool = False
 
 
 def age_days(posted_at, today: date):
@@ -120,15 +124,31 @@ LEVEL_PHRASE = re.compile(r'\b(?:entry|mid|senior|junior)[ -]level\b', re.I)
 LEVEL_WORDS = {'senior', 'sr', 'junior', 'jr', 'staff', 'principal', 'lead', 'associate', 'i', 'ii', 'iii', 'iv'}
 
 
+GENERIC_TITLES = {frozenset([word]) for word in ('engineer', 'manager', 'analyst', 'consultant', 'specialist')}
+
+
 def title_patterns(criteria, variants=()):
-    terms = [*criteria.target_roles, *criteria.seed_titles, *variants]
-    patterns = (frozenset(words(LEVEL_PHRASE.sub(' ', term)) - LEVEL_WORDS) for term in terms)
-    return frozenset(pattern for pattern in patterns if pattern)
+    patterns = set()
+    for term in [*criteria.target_roles, *criteria.seed_titles, *variants]:
+        tokens = words(LEVEL_PHRASE.sub(' ', re.sub(r'\([^()]*\)', ' ', term)))
+        # "Implementation Lead" names a role. "Lead Solutions Engineer" uses a level prefix.
+        if tokens - (LEVEL_WORDS - {'lead'}) in ({'implementation', 'lead'}, {'implementation', 'manager'}):
+            patterns.update((frozenset(('implementation', 'lead')), frozenset(('implementation', 'manager'))))
+        else:
+            pattern = frozenset(tokens - LEVEL_WORDS)
+            if pattern:
+                patterns.add(pattern)
+    if any(len(p) > 1 for p in patterns):
+        patterns -= GENERIC_TITLES
+    return frozenset(patterns)
 
 
 def matches_title(title, patterns):
     tokens = words(title)
-    return any(pattern <= tokens for pattern in patterns)
+    for pattern in patterns:
+        if pattern <= tokens and (pattern not in GENERIC_TITLES or tokens - LEVEL_WORDS == pattern):
+            return True
+    return False
 
 
 REMOTE = re.compile(r'(?:\b(?:fully|100%)\s+)?\b(?:remote|anywhere|work from home)\b(?:\s+(?:in|within)\s+(?:the\s+)?)?', re.I)

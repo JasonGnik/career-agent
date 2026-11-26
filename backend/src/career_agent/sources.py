@@ -4,6 +4,7 @@ import re
 from html.parser import HTMLParser
 import httpx
 from .store import now
+from .posting_guard import clean_posting
 
 
 class TextParser(HTMLParser):
@@ -62,8 +63,11 @@ def greenhouse(boards, query, *, full_board=False, eu=False):
                 if isinstance(location, dict) and isinstance(country := location.get("country"), str):
                     place = ", ".join(dict.fromkeys(v for v in (place, country) if v))
                 url = job.get("absolute_url", "")
+                content = job.get('content') or ''
+                description, flagged = clean_posting(content) if full_board else (plain(content), False)
                 jobs.append({"id": f"greenhouse:{board}:{job['id']}", "title": job["title"],
-                             "company": board, "location": place or "Unknown", "description": plain(job.get("content", "")),
+                             "company": board, "location": place or "Unknown", "description": description[:18000],
+                             **({"posting_flag": True} if flagged else {}),
                              "url": url if url.startswith("https://") else None, "tags": [], "source": "greenhouse",
                              "is_fixture": False, "source_posted_at": job.get("first_published"), "source_updated_at": job.get("updated_at"),
                              "last_checked_at": now(), "availability": "listed_at_source",

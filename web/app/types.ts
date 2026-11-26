@@ -154,6 +154,7 @@ export type FinderProfile = {
 export type FinderStatus = { live_enabled: boolean; ready: boolean; run_cap_usd: number; message: string };
 export type FinderCheck = { criterion: string; met: boolean | null; note: string; source: 'model' | 'rules' };
 export type FinderJob = {
+  posting_flag?: boolean | null;
   summary: string; criteria_checks: FinderCheck[]; mismatch_flag: string | null;
   salary: string | null; employment_type: string | null; remote_status: string | null;
   id: number; title: string; company: string; location: string; posted_at: string | null;
@@ -161,6 +162,7 @@ export type FinderJob = {
   status: 'new' | 'saved'; feedback: 'yes' | 'no' | null;
 };
 export type FinderOutcome = {
+  title_matched?: number; reason_counts?: Record<string, number>;
   scanned: number; judged: number; saved: number; cost_usd: number;
   feeds: number; failed_feeds: number; top_reasons: string[];
 };
@@ -175,7 +177,7 @@ export type FinderCounts = {
   llm_usd: number; search_usd: number; held_usd: number;
 };
 export type FinderEvent = {
-  id: number; kind: string; route?: string; title_variant?: string; progress?: FinderCounts;
+  posting_flag?: boolean; id: number; kind: string; route?: string; title_variant?: string; progress?: FinderCounts;
   board?: string; board_token?: string; http_status?: number | null;
   scanned?: number; title_matches?: number; company?: string; job_title?: string; job_id?: number; position?: number;
   tier?: 'fit' | 'stretch' | 'no'; score?: number; truncated?: boolean; ranked_count?: number; stop_reason?: string;

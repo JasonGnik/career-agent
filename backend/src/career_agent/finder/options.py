@@ -32,7 +32,9 @@ CITIES = {
 WORKPLACE = ['On-site', 'Hybrid', 'Remote']
 REGIONS = {'US': ['US'], 'US & Canada': ['US', 'Canada'], 'Anywhere': []}
 POSTED = {'Any time': None, 'Past 24 hours': 1, 'Past 3 days': 3, 'Past week': 7, 'Past 2 weeks': 14, 'Past month': 30}
-ROUTES = {'greenhouse_site_search': 'Greenhouse', 'ashby_site_search': 'Ashby'}
+ROUTES = {'greenhouse_site_search': 'Greenhouse', 'ashby_site_search': 'Ashby',
+          'freehire_search': 'Freehire', 'linkedin_guest_search': 'LinkedIn guest'}
+DEFAULT_ROUTES = ('greenhouse_site_search', 'ashby_site_search', 'freehire_search')
 
 # Nominal fit, maximum stretch, and explicit title terms for this band.
 LEVELS = {
@@ -43,7 +45,7 @@ LEVELS = {
     'Director': (12, None, ['director']),
     'Executive': (None, None, ['vice president', 'vp', 'head of', 'chief']),
 }
-UI_LIMITS = dict(per_branch_search_budget=6, backlog_cap=40, recency_bonus=5, tavily_credit_usd=BASIC_CREDIT_USD)
+UI_LIMITS = dict(per_branch_search_budget=3, backlog_cap=40, recency_bonus=5, tavily_credit_usd=BASIC_CREDIT_USD)
 RETIRED_CONTROLS = {'preferences', 'note', *UI_LIMITS}
 
 # Legacy structured CLI files can still use these presets.
@@ -71,13 +73,13 @@ class Selections(BaseModel):
     role_categories: list[Term] = Field(default_factory=list)
     custom_roles: list[Term] = Field(default_factory=list)
     cities: list[Term] = Field(default_factory=list)
-    workplace: list[Term] = Field(default_factory=lambda: ['On-site', 'Hybrid'])
+    workplace: list[Term] = Field(default_factory=lambda: list(WORKPLACE))
     remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
     experience_levels: list[Term] = Field(default_factory=list)
     salary_min: int = Field(default=0, ge=0, le=300000, multiple_of=10000)
     posted_within_days: int | None = Field(default=None, ge=0)
     target_count: int = Field(default=20, ge=5, le=50)
-    routes: list[Term] = Field(default_factory=lambda: list(ROUTES))
+    routes: list[Term] = Field(default_factory=lambda: list(DEFAULT_ROUTES))
 
     @model_validator(mode='before')
     @classmethod
@@ -165,7 +167,7 @@ def derive(s: Selections) -> Criteria:
     return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
                     remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
                     excluded_title_terms=excluded, salary_min=s.salary_min or None,
-                    selection_guidance=guidance,
+                    experience_levels=s.experience_levels, selection_guidance=guidance,
                     posted_within_days=s.posted_within_days, target_count=s.target_count, enabled_routes=s.routes,
                     **UI_LIMITS)
 

@@ -6,6 +6,23 @@ from ..job_identity import canonical_posting
 from ..research import company_tokens
 from ..store import now
 from .criteria import age_days
+from .job_key import job_key
+
+SEEN = 'already considered in this run'
+LISTED = 'already in your list'
+COMPANY_LISTED = 'already have a role at this company in your list'
+APPLIED = 'already applied to this posting'
+COMPANY_APPLIED = 'already applied at this company'
+SKIPPED = 'previously skipped this posting'
+
+
+def skip_label(reason):
+    # Old events did not distinguish an exact posting match from a submitted-company match.
+    return {'posting already seen in this run': SEEN, 'company already in backlog': COMPANY_LISTED,
+            'posting already recorded': 'previously recorded this posting', 'already applied to company': COMPANY_APPLIED,
+            'already applied to posting or company': COMPANY_APPLIED,
+            'concurrent backlog insert or application': 'already considered'}.get(reason, reason)
+
 
 
 def company_key(name):
@@ -33,40 +50,66 @@ class Backlog:
             if 'assessment' not in {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}:
                 db.execute('ALTER TABLE finder_jobs ADD COLUMN assessment TEXT')
 
-    def known(self, db, key, company):
-        row = db.execute("""SELECT canonical_url, status FROM finder_jobs WHERE scope=? AND (canonical_url=?
-                            OR (company_key=? AND status IN ('new','saved','applied'))) LIMIT 1""",
-                         (self.scope, key, company)).fetchone()
-        if row:
-            if row['canonical_url'] == key:
-                return 'posting already recorded'
-            return 'already applied to company' if row['status'] == 'applied' else 'company already in backlog'
-        # The existing manual tracker keeps employer and URL in the frozen job snapshot.
-        applied = db.execute("""SELECT json_extract(payload,'$.job.company'), json_extract(payload,'$.url')
-            FROM records WHERE scope=? AND kind='application' AND
-            (json_extract(payload,'$.submitted_at') IS NOT NULL OR
-             json_extract(payload,'$.status') IN ('submitted','interview','offer','accepted','rejected'))""",
+            if 'job_key' not in {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}:
+                db.execute('ALTER TABLE finder_jobs ADD COLUMN job_key TEXT')
+                for row in db.execute('SELECT id, posting FROM finder_jobs'):
+                    job = json.loads(row['posting'])
+                    identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''))
+                    db.execute('UPDATE finder_jobs SET job_key=? WHERE id=?', (identity, row['id']))
+                # Historical rows may share a key. Preserve them and serialize all new admissions.
+                db.execute('CREATE INDEX finder_job_key ON finder_jobs(scope,job_key)')
+
+    def known(self, db, key, company, identity=None):
+        rows = db.execute("""SELECT status, (canonical_url=? OR job_key=?) AS same_post FROM finder_jobs
+            WHERE scope=? AND (canonical_url=? OR job_key=? OR (company_key=? AND status!='skipped'))
+            ORDER BY (status='applied') DESC, same_post DESC, (status='skipped')""",
+                          (key, identity, self.scope, key, identity, company)).fetchall()
+        applied_company = False
+        for r in rows:
+            if r['status'] == 'applied':
+                if r['same_post']:
+                    return APPLIED
+                applied_company = True
+        # A prepared application or an approval is not evidence of submission.
+        applied = db.execute("""SELECT payload FROM records WHERE scope=? AND kind='application' AND
+            (nullif(json_extract(payload,'$.submitted_at'),'') IS NOT NULL OR
+             json_extract(payload,'$.status') IN ('applied','submitted','interview','offer','accepted','rejected'))""",
                              (self.scope,))
-        if any(company_key(name or '') == company or canonical_posting(url) == key for name, url in applied):
-            return 'already applied to posting or company'
+        for row in applied:
+            record = json.loads(row['payload'])
+            job = record.get('job') or {}
+            urls = (record.get('url'), job.get('url'), job.get('application_url'))
+            if any(canonical_posting(url) == key for url in urls if url):
+                return APPLIED
+            if company_key(job.get('company') or '') == company:
+                if identity and job.get('title') and job_key(job['company'], job['title'], job.get('url')) == identity:
+                    return APPLIED
+                applied_company = True
+        if applied_company:
+            return COMPANY_APPLIED
+        if rows:
+            if rows[0]['same_post']:
+                return SKIPPED if rows[0]['status'] == 'skipped' else LISTED
+            return COMPANY_LISTED
         return None
 
     def contains(self, key, company):
         return self.duplicate_reason(key, company) is not None
 
-    def duplicate_reason(self, key, company):
+    def duplicate_reason(self, key, company, identity=None):
         with self.store.db() as db:
-            return self.known(db, key, company)
+            return self.known(db, key, company, identity)
 
     def save(self, run_id, job, judgment, key, company, rules=()):
+        identity = job_key(job.company, job.title, job.url, job.provider_id)
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            if self.known(db, key, company):
+            if self.known(db, key, company, identity):
                 return None
             cursor = db.execute("""INSERT INTO finder_jobs
-                (scope,run_id,canonical_url,company_key,route,posting,tier,score,reason,created_at,assessment)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
-                                (self.scope, run_id, key, company, job.route, json.dumps(asdict(job)),
+                (scope,run_id,canonical_url,company_key,job_key,route,posting,tier,score,reason,created_at,assessment)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                                (self.scope, run_id, key, company, identity, job.route, json.dumps(asdict(job)),
                                  judgment.tier, judgment.score, judgment.reason, now(), json.dumps(judgment.assessment(job, rules))))
             row = cursor.fetchone()
             return row[0] if row else None

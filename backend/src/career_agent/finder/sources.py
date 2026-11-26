@@ -9,6 +9,8 @@ import httpx
 from .. import employer_boards, tavily_search
 from ..employer_boards import Board
 from ..job_identity import canonical_posting
+from .freehire import Freehire
+from .linkedin_guest import LinkedInGuest
 from .criteria import Criteria, JobRecord, matches_title, title_patterns
 
 DOMAINS = {
@@ -23,6 +25,7 @@ class BranchBudget:
     stopped: Callable[[], bool]
     event: Callable
     patterns: frozenset[frozenset[str]] | None = None
+    end_reason: str | None = None
 
 
 class JobSource(Protocol):
@@ -110,7 +113,7 @@ class BoardSource:
                                     url=row['url'], posted_at=row.get('source_posted_at'),
                                     description=row['description'], route=self.route, board=board.label,
                                     remote_status=row.get('remote_status', 'unknown'), discovery_url=url,
-                                    employment_type=row.get('employment_type'), salary=row.get('salary'))
+                                    posting_flag=bool(row.get('posting_flag')), employment_type=row.get('employment_type'), salary=row.get('salary'))
 
 
 def live_index(provider, store, scope, run_id):
@@ -125,7 +128,7 @@ def live_index(provider, store, scope, run_id):
 
 def source_registry(search, feed=employer_boards.read_board, *, optional_sources=()):
     sources = {route: BoardSource(route, search, feed) for route in DOMAINS}
-    for adapter in (MyGreenhouse(), *optional_sources):
+    for adapter in (MyGreenhouse(), Freehire(), LinkedInGuest(), *optional_sources):
         sources[adapter.route] = adapter
     return sources
 

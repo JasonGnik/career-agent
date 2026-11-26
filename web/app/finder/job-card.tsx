@@ -23,6 +23,7 @@ export function JobCard({ job, counter, busy, error, onDecide, children }: {
     <section className="rv-job" aria-label="Employer posting"><div className="rv-panel-head">
       <h2 className="rv-kicker">Job details</h2><a href={job.url} target="_blank" rel="noopener noreferrer">
         Open the posting <ArrowUpRight size={14} aria-hidden /></a></div>
+      {job.posting_flag && <p className="rv-flag">This posting contains unusual instructions</p>}
       <ul className="rv-job-tags">{chips.map((chip,i) => <li key={i}>{chip}</li>)}</ul></section>
     <section aria-label="Criteria checklist"><div className="rv-panel-head rv-criteria-heading"><h2 className="rv-kicker">Matches your criteria</h2>
       {checks.length > 0 && <strong>{checks.filter(c => c.met === true).length} of {checks.length}</strong>}</div>

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from functools import partial
 
 from ..providers import ModelReply
+from .criteria import JobRecord
 from .sources import DOMAINS, BoardSource, MyGreenhouse
 
 
@@ -14,6 +15,12 @@ class DemoSource:
 
     def search(self, query, criteria, budget):
         # Bind the branch title to its synthetic employer feed.
+        if self.route not in DOMAINS:
+            location = criteria.locations[0] if criteria.locations else 'Remote, US'
+            return [JobRecord(f'Sample {self.route.split("_")[0]} {i}', query, location,
+                              f'https://example.test/{self.route}/{i}', datetime.now(timezone.utc).isoformat(),
+                              'Synthetic job. ' + ' '.join(criteria.must_have_keywords), self.route, self.route,
+                              remote_status='remote' if not criteria.locations else 'hybrid') for i in range(5)]
         feed = partial(self.demo.feed, title=query)
         return BoardSource(self.route, self.demo.search, feed).search(query, criteria, budget)
 
@@ -23,7 +30,7 @@ class Demo:
         self.criteria = criteria
 
     def sources(self):
-        sources = {route: DemoSource(route, self) for route in DOMAINS}
+        sources = {route: DemoSource(route, self) for route in (*DOMAINS, 'freehire_search', 'linkedin_guest_search')}
         sources[MyGreenhouse.route] = MyGreenhouse()
         return sources
 

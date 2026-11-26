@@ -1,7 +1,7 @@
 import type { FinderCounts, FinderEvent, FinderRun } from '../types';
 
 export const routes: Record<string, string> = {
-  greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby',
+  greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby', freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest',
 };
 export const stages = ['Rewrite titles', 'Searching', 'Ranking', 'Done'] as const;
 export type Stage = typeof stages[number];
@@ -11,21 +11,22 @@ export function zero(): FinderCounts {
   return { scanned: 0, judge_invalid: 0, jobs_found: 0, dedupe_skips: 0, filter_rejects: 0, judged: 0, unique: 0, passed_filter: 0,
     judged_fit: 0, judged_stretch: 0, good_saved: 0, llm_usd: 0, search_usd: 0, held_usd: 0 };
 }
-type Snapshot = { route: string; counts: FinderCounts };
+type Snapshot = { route: string; title: string; counts: FinderCounts; status: string; done: boolean; updated: number };
 type Totals = { routes: Record<string, FinderCounts>; overall: FinderCounts };
 export type Progress = {
-  cursor: number; stage: Stage; latest: string; branches: Record<string, Snapshot>; rewriteCost: number; totals?: Totals;
+  cursor: number; stage: Stage; latest: string; reasons: Record<string, number>; branches: Record<string, Snapshot>; rewriteCost: number; totals?: Totals;
 };
 export function emptyProgress(): Progress {
-  return { cursor: 0, stage: 'Rewrite titles', latest: 'Waiting for the worker.', branches: {}, rewriteCost: 0 };
+  return { cursor: 0, stage: 'Rewrite titles', latest: 'Waiting for the worker.', reasons: {}, branches: {}, rewriteCost: 0 };
 }
 
 function activity(e: FinderEvent) {
   const branch = [routes[e.route || ''], e.title_variant].filter(Boolean).join(' · ');
   const job = [e.company, e.job_title].filter(Boolean).join(', ');
-  const action: Record<string, string> = { found: 'found', save: 'saved', dedupe_skip: 'duplicate',
+  const action: Record<string, string> = { found: 'found', save: 'saved',
     filter_reject: 'filtered', judge: e.tier ? 'judged ' + e.tier : 'unscored', judge_started: 'checking',
     judge_invalid: 'unreadable fit judgment for' };
+  if (e.kind === 'dedupe_skip') return branch + ' — ' + (e.reason || 'already considered') + (job ? ' · ' + job : '');
   if (action[e.kind] && job) return branch + ' — ' + action[e.kind] + ' ' + job;
   if (e.kind === 'search' || e.kind === 'branch_start') return branch + ' — searching';
   if (e.kind === 'feed_fetch') return branch + ' — reading employer listings';
@@ -35,16 +36,44 @@ function activity(e: FinderEvent) {
   if (e.kind === 'rank') return (e.ranked_count ?? 0) + ' jobs ranked.';
 }
 
+function branchState(e: FinderEvent, prior?: Snapshot): Snapshot {
+  const counts = e.progress ?? prior?.counts ?? zero();
+  let status = 'searching', done = false;
+  if (e.kind === 'branch_stop' || e.kind === 'branch_error') {
+    done = true;
+    const reason = (e.reason || e.error_type || '').replaceAll('_', ' ');
+    status = (e.kind === 'branch_error' || ['failed', 'budget stop'].includes(reason) ? 'stopped' : 'done')
+      + (reason ? ' · ' + reason : '');
+  } else if (prior?.done) return prior;
+  else if (e.kind === 'branch_start') status = 'starting';
+  else if (e.kind === 'judge_started') status = 'judging';
+  else if (e.kind === 'save') status = 'saved +' + counts.good_saved;
+  else if (e.kind === 'feed_error') status = 'source unavailable';
+  return {title: e.title_variant!, route: e.route!, counts, status, done, updated: e.id};
+}
+
+export function recentBranches(view: Progress) {
+  return Object.values(view.branches).sort((a, b) => Number(a.done) - Number(b.done) || b.updated - a.updated).slice(0, 4);
+}
+
 export function applyEvents(previous: Progress, events: FinderEvent[]): Progress {
-  const view = { ...previous, branches: { ...previous.branches } };
+  const view = { ...previous, branches: { ...previous.branches }, reasons: {...previous.reasons} };
   for (const e of events) {
     if (e.id <= view.cursor) continue;
     view.cursor = e.id;
     if (e.route && !Object.hasOwn(routes, e.route)) continue;
     view.latest = activity(e) ?? view.latest;
     if (e.kind === 'rewrite') { view.stage = 'Searching'; view.rewriteCost = e.cost_usd ?? 0; }
-    if (e.route && e.title_variant && e.progress) {
-      view.branches[JSON.stringify([e.route, e.title_variant])] = { route: e.route, counts: e.progress };
+    if (e.route && e.title_variant) {
+      if (view.stage === 'Rewrite titles') view.stage = 'Searching';
+      const key = JSON.stringify([e.route, e.title_variant]);
+      view.branches[key] = branchState(e, view.branches[key]);
+      let reason = '', n = 1;
+      if (e.kind === 'feed_fetch') { reason = 'title outside selected roles'; n = (e.scanned ?? 0) - (e.title_matches ?? 0); }
+      if (e.kind === 'filter_reject' || e.kind === 'dedupe_skip') reason = e.reason ?? 'unspecified reason';
+      if (e.kind === 'judge_invalid') reason = 'unreadable fit judgments';
+      if (e.kind === 'judge' && e.tier === 'no') reason = 'fit judge declined';
+      if (reason && n > 0) view.reasons[reason] = (view.reasons[reason] ?? 0) + n;
     }
     if (e.kind === 'rank_started' || e.kind === 'rank') view.stage = 'Ranking';
     if (e.kind === 'summary' && e.routes && e.overall) {

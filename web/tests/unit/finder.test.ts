@@ -79,7 +79,7 @@ test('route details distinguish feed scans, title matches and unreadable judgmen
   assert.equal(totals.overall.scanned, 340);
   assert.equal(totals.routes[route].judge_invalid, 1);
   const html = renderToStaticMarkup(createElement(RunProgress, { run, view, error: '' }));
-  for (const text of ['Scanned', 'Found', 'Invalid', '<td>340</td><td>6</td>', 'unreadable fit judgment for Acme'])
+  for (const text of ['Scanned', 'Title-matched', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable fit judgment for Acme'])
     assert.ok(html.includes(text), text);
 });
 
@@ -115,9 +115,40 @@ test('structured controls show the current selections and enforce profile, role,
     assert.ok(card.includes(text), text);
   for (const text of ['Advanced', 'Preferences', 'Anything else?', 'Seed titles']) assert.ok(!card.includes(text), text);
   assert.equal(selectionWarning(criteria, false), 'Upload your resume first. The fit judge needs it.');
-  for (const override of [{role_categories: []}, {cities: []}, {workplace: []}]) {
+  for (const override of [{role_categories: []}, {cities: [], workplace: ['Hybrid']}, {workplace: []}]) {
     assert.equal(selectionWarning({...criteria, ...override}, true), 'Add at least one target role and a location or remote.');
   }
   assert.equal(selectionWarning({...criteria, role_categories: [], custom_roles: ['Mapper'], cities: [], workplace: ['Remote']}, true), '');
   assert.equal(selectionWarning({...criteria, routes: []}, true), 'Select at least one search route.');
+});
+
+test('public route chips, branch snapshots, and skip text reflect actual evidence', () => {
+  const branch = {route: 'freehire_search', title_variant: 'Integration Lead'};
+  const progress = {...zero(), jobs_found: 9, judged: 2, good_saved: 1};
+  const run = {id: 'r', status: 'running' as const, message: '', target_count: 10, routes: criteria.routes};
+  assert.ok(run.routes.includes('freehire_search') && !run.routes.includes('linkedin_guest_search'));
+  const view = applyEvents(emptyProgress(), [
+    {...branch, id: 1, kind: 'branch_start'}, {...branch, id: 2, kind: 'judge_started', progress},
+    {...branch, id: 3, kind: 'dedupe_skip', company: 'Example', reason: 'already considered in this run', progress},
+  ]);
+  assert.match(view.latest, /already considered in this run/);
+  assert.doesNotMatch(view.latest, /duplicate|applied/i);
+  const html = renderToStaticMarkup(createElement(RunProgress, {run, view, error: ''}));
+  for (const text of ['Recent search branches', 'Freehire · Integration Lead', '9 found · 2 judged · 1 saved',
+    'Reasons jobs were passed over']) assert.ok(html.includes(text), text);
+  const stopped = applyEvents(view, [{...branch, id: 4, kind: 'branch_error', error_type: 'TimeoutError'},
+    {...branch, id: 5, kind: 'found', progress}]);
+  assert.match(Object.values(stopped.branches)[0].status, /stopped · TimeoutError/);
+});
+
+test('a positive result still explains which titles and locations were passed over', () => {
+  const outcome = {scanned: 30982, title_matched: 6, judged: 1, saved: 1, cost_usd: .29, feeds: 1, failed_feeds: 0,
+    top_reasons: ['title outside selected roles'], reason_counts: {'title outside selected roles': 30976}};
+  const run = {id:'r', status:'completed' as const, routes:criteria.routes, target_count:10, message:'', outcome};
+  const text = renderToStaticMarkup(createElement(RunOutcome, {run})).replace(/<[^>]+>/g,'');
+  assert.match(text, /6 title-matched · 1 judged · 1 saved/);
+  assert.match(text, /title outside selected roles \(30,976\)/);
+  const card = renderToStaticMarkup(createElement(JobCard, {job: {...opening, posting_flag: true},
+    counter:'1 of 1', busy:false, error:'', onDecide() {}}));
+  assert.match(card, /This posting contains unusual instructions/);
 });

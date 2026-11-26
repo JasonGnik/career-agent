@@ -109,7 +109,7 @@ def test_previously_custom_role_that_is_now_a_preset_stays_selected():
 
 
 def test_catalog_and_validation_and_cli_yaml(tmp_path):
-    assert set(options()['routes']) == {'greenhouse_site_search', 'ashby_site_search'}
+    assert set(options()['routes']) == {'greenhouse_site_search', 'ashby_site_search', 'freehire_search', 'linkedin_guest_search'}
     assert len(options()['roles']) == 13
     for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
         with pytest.raises(ValidationError):

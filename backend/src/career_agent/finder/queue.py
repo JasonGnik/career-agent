@@ -3,8 +3,8 @@ import json
 
 from ..store import ident, now
 from .criteria import Criteria
-from .options import UI_LIMITS, Selections, derive
-from .sources import DOMAINS, MyGreenhouse
+from .options import ROUTES, UI_LIMITS, Selections, derive
+from .sources import MyGreenhouse
 from .runtime import require_live, require_profile, run_live
 
 
@@ -15,7 +15,7 @@ def saved_settings(store, scope):
     if 'selections' in saved:
         return Selections.model_validate(saved['selections'])
     data = saved['criteria']
-    routes = [r for r in data['enabled_routes'] if r in DOMAINS or r == MyGreenhouse.route]
+    routes = [r for r in data['enabled_routes'] if r in ROUTES or r == MyGreenhouse.route]
     return Criteria.model_validate({**data, 'enabled_routes': routes})
 
 

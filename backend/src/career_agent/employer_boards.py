@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import sources
+from .posting_guard import clean_posting
 from .ats_schema import parse_posting
 from .discovery_targets import DEFAULT_BOARD_LIMIT, FORWARD_DEPLOYED
 from .job_identity import SMARTRECRUITERS_HOST, SMARTRECRUITERS_PATH, canonical_posting, web_job_id
@@ -104,6 +105,7 @@ def parse_board(ats, board, body, *, eu=False):
         raise ValueError('Invalid board listing')
     jobs = []
     for row in rows:
+        flagged = False
         if ats == 'lever':
             title, url = row['text'], row['hostedUrl']
             category = row.get('categories') or {}
@@ -126,7 +128,8 @@ def parse_board(ats, board, body, *, eu=False):
             country = (row.get('address') or {}).get('postalAddress', {}).get('addressCountry')
             if country:
                 locations[0] += ', ' + country
-            details = [row.get('descriptionPlain') or sources.plain(row.get('descriptionHtml') or '')]
+            description, flagged = clean_posting(row.get('descriptionHtml') or row.get('descriptionPlain') or '')
+            details = [description]
             employment = row.get('employmentType')
             salary = (row.get('compensation') or {}).get('compensationTierSummary')
         posting = parse_posting(url)
@@ -135,7 +138,7 @@ def parse_board(ats, board, body, *, eu=False):
             continue
         jobs.append(dict(id=canonical_posting(url), title=title, company=board, url=url,
                          location='; '.join(locations), remote_status=sources.workplace_type(row),
-                         description='\n'.join(details)[:40_000], source=ats,
+                         **({'posting_flag': True} if flagged else {}), description='\n'.join(details)[:40_000], source=ats,
                          source_posted_at=row.get('publishedAt'), employment_type=employment, salary=salary, last_checked_at=now()))
     return jobs
 
