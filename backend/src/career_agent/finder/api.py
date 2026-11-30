@@ -61,7 +61,7 @@ def finder_router(store, scope):
 
     @router.get('/status')
     def configuration():
-        status = live_status()
+        status = live_status(engine_criteria(saved_settings(store, scope)).enabled_routes)
         budget = store.experiment_budget()
         if status['ready'] and budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
             status.update(ready=False, message='Shared experiment allowance paused or exhausted')

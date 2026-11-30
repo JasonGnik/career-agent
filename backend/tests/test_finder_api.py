@@ -53,9 +53,55 @@ def configured(monkeypatch):
 @pytest.fixture
 def offline_runner(monkeypatch, configured):
     def execute(store, scope, run_id, criteria):
-        runtime.require_live()
+        runtime.require_live(criteria.enabled_routes)
         return runtime.run_finder(store, scope, run_id, criteria, dry_run=True)
     monkeypatch.setattr('career_agent.finder.queue.run_live', execute)
+
+
+@pytest.mark.parametrize('board', ['greenhouse_site_search', 'ashby_site_search'])
+def test_status_and_enqueue_check_saved_or_submitted_routes(workspace, configured, monkeypatch, board):
+    client, _ = workspace
+    monkeypatch.delenv('TAVILY_API_KEY')
+    selection = client.get('/finder/criteria?view=selections').json()
+    direct = {**selection, 'routes': ['freehire_search']}
+    mixed = {**direct, 'routes': ['freehire_search', board]}
+    for saved, ready in [(direct, True), (mixed, False)]:
+        assert client.put('/finder/criteria', json=saved).status_code == 200
+        status = client.get('/finder/status').json()
+        assert status['ready'] is ready
+        if ready:
+            denied = client.post('/finder/runs', json={'criteria': mixed})
+        else:
+            assert 'Tavily API key' in status['message']
+            denied = client.post('/finder/runs', json={})
+        assert denied.status_code == 409
+        assert board.split('_')[0].title() in denied.json()['detail'] and 'Tavily API key' in denied.json()['detail']
+    started = client.post('/finder/runs', json={'criteria': direct})
+    assert started.status_code == 202 and started.json()['routes'] == direct['routes']
+    assert client.get('/finder/status').json()['ready']
+
+
+@pytest.mark.parametrize('route', ['freehire_search', 'linkedin_guest_search'])
+def test_direct_run_executes_without_search_credentials(workspace, configured, monkeypatch, route):
+    client, store = workspace
+    monkeypatch.delenv('TAVILY_API_KEY')
+    monkeypatch.setenv('CAREER_SEARCH_PROVIDER', 'tavily' if route == 'freehire_search' else 'anthropic')
+    cfg = {**client.get('/finder/criteria').json(), 'enabled_routes': [route]}
+    assert client.put('/finder/criteria', json=cfg).status_code == 200
+    assert client.get('/finder/status').json()['ready']
+    model = Demo(Criteria(**cfg))
+    monkeypatch.setattr('anthropic.Anthropic', lambda **_: object())
+    monkeypatch.setattr(AnthropicProvider, 'generate', lambda self, *a, **kw: model.generate(*a, **kw))
+    monkeypatch.setattr('career_agent.tavily_search.metered_search', lambda *a, **kw: pytest.fail('Unexpected Tavily call'))
+    adapter = 'Freehire' if route == 'freehire_search' else 'LinkedInGuest'
+    monkeypatch.setattr('career_agent.finder.sources.' + adapter + '.search', lambda *args: ())
+    started = client.post('/finder/runs', json={})
+    assert started.status_code == 202
+    assert tick(store) == (True, True)
+    assert client.get('/finder/runs/' + started.json()['id']).json()['status'] == 'completed'
+    monkeypatch.delenv('ANTHROPIC_API_KEY')
+    status = client.get('/finder/status').json()
+    assert not status['ready'] and 'Anthropic API key' in status['message']
 
 
 def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_runner):
@@ -234,7 +280,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
 def test_worker_rechecks_live_gate_and_restart_reports_interruption(workspace, monkeypatch):
     client, store = workspace
     # Permit enqueue, then exercise the real execution-time gate with live access paused.
-    monkeypatch.setattr('career_agent.finder.queue.require_live', lambda: None)
+    monkeypatch.setattr('career_agent.finder.queue.require_live', lambda routes: None)
     monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
     monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
     rid = client.post('/finder/runs', json={}).json()['id']

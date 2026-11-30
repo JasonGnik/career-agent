@@ -106,7 +106,7 @@ test('a historical route is ignored in current chips and preserved in historical
 
 test('structured controls show the current selections and enforce profile, role, workplace and route gates', () => {
   const props = { criteria, options, profile, status: {live_enabled: true, ready: true, message: '', run_cap_usd: 1},
-    busy: false, error: '', onImport: async () => {}, onFind() {} };
+    busy: false, error: '', onImport: async () => {}, onStatus() {}, onFind() {} };
   const card = renderToStaticMarkup(createElement(CriteriaForm, props));
   assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
   assert.match(card, /Facts used by the fit judge/);

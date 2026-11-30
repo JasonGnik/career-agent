@@ -15,6 +15,7 @@ from career_agent.finder.__main__ import main
 from career_agent.finder.backlog import Backlog, company_key
 from career_agent.finder.criteria import Criteria, JobRecord, rejection, rule_checks
 from career_agent.finder.demo import Demo
+from career_agent.finder.freehire import Freehire
 from career_agent.finder.graph import Finder
 from career_agent.finder.model import Judgment, judge
 from career_agent.finder.sources import DOMAINS, BranchBudget, MyGreenhouse, link_ok, live_index, source_registry
@@ -75,6 +76,33 @@ def graph(path, rows=(), model=None, registry=None, config=None, **options):
                     registry or {'one': Source('one', lambda title: rows)}, **options)
     runner.today = TODAY
     return runner
+
+
+def test_freehire_alone_reaches_twenty_using_later_pages_and_all_rewritten_titles(tmp_path):
+    titles = [f'Analyst Variant {i}' for i in range(8)]
+    calls = []
+    def handle(request):
+        params = request.url.params
+        query, limit, offset = params['q'], int(params['limit']), int(params['offset'])
+        calls.append((query, offset))
+        page = offset // limit
+        if page < 3:
+            rows = [{'title': 'Unrelated'}] * limit
+        else:
+            batch = titles.index(query.split(' OR ')[0].removeprefix('title:'))
+            rows = [dict(title='Data Analyst', company=f'Company {batch}-{i}', location='Remote',
+                         countries=['us'], work_mode='remote', description='SQL reporting',
+                         posted_at=TODAY.isoformat(), url=f'https://example.test/jobs/{batch}-{i}') for i in range(10)]
+        return httpx.Response(200, json={'data': rows})
+
+    source = Freehire(httpx.MockTransport(handle))
+    cfg = criteria(enabled_routes=[source.route], per_branch_search_budget=3, locations=[], target_count=20)
+    runner = graph(tmp_path, model=ScriptedModel(titles), config=cfg, registry={source.route: source})
+    _, summary = runner.run()
+    assert summary['stop_reason'] == 'target_reached' and summary['overall']['good_saved'] == 20
+    queries = {' OR '.join('title:' + t for t in batch) for batch in (titles[:5], titles[5:])}
+    assert {q for q, _ in calls} == queries
+    assert all(len({offset for q, offset in calls if q == query}) == 4 for query in queries)
 
 
 def test_parallel_alias_and_company_race_pays_once(tmp_path):

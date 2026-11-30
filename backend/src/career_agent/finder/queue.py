@@ -34,12 +34,12 @@ def engine_criteria(value):
 
 def enqueue(store, scope, submitted=None):
     require_profile(store, scope)
-    require_live()
+    settings = submitted or saved_settings(store, scope)
+    criteria = engine_criteria(settings)
+    require_live(criteria.enabled_routes)
     budget = store.experiment_budget()
     if budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
         raise ValueError('Shared experiment allowance paused or exhausted')
-    settings = submitted or saved_settings(store, scope)
-    criteria = engine_criteria(settings)
     criteria.validate_for_run()
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')

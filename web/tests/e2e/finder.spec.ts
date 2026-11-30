@@ -3,7 +3,7 @@ import { criteria, opening, profile, options } from '../fixtures/finder';
 import { zero } from '../../app/finder/progress';
 import type { FinderCriteria, FinderEvent, FinderJob, FinderRun } from '../../app/types';
 
-async function mockFinder(page: Page, live: boolean, loaded = true) {
+async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvailable = true) {
   const state = { started: false, finish: false, showSkip: false, labels: [] as string[], criteria: null as FinderCriteria | null };
   const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.routes };
   const rows: FinderJob[] = [opening, { ...opening, id: 2, title: 'Implementation Engineer' }];
@@ -37,7 +37,11 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
     const { pathname, searchParams } = new URL(req.url());
     expect(searchParams.has('dry_run')).toBe(false);
     if (pathname.endsWith('/profile')) return route.fulfill({json: currentProfile});
-    if (pathname.endsWith('/status')) return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length, run_cap_usd: .75, message: '' } });
+    if (pathname.endsWith('/status')) {
+      const needsTavily = !tavilyAvailable && storedCriteria.routes.some(r => ['greenhouse_site_search', 'ashby_site_search'].includes(r));
+      return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length && !needsTavily,
+        run_cap_usd: .75, message: needsTavily ? 'Greenhouse and Ashby discovery require a Tavily API key' : '' } });
+    }
     if (pathname.endsWith('/options')) return route.fulfill({json: options});
     if (pathname.endsWith('/criteria')) {
       if (req.method() === 'PUT') storedCriteria = visibleCriteria(req.postDataJSON());
@@ -117,6 +121,20 @@ test('live-off state explains how to enable the disabled search', async ({page})
   await expect(page.getByRole('button',{name:'Find jobs'})).toBeDisabled();
   await expect(page.getByLabel('Resume file')).toBeDisabled();
   expect(state.started).toBe(false);
+});
+
+test('switching to Freehire alone unlocks Find jobs without Tavily', async ({page}) => {
+  const state = await mockFinder(page, true, true, false);
+  await page.goto('/finder');
+  const find = page.getByRole('button', {name: 'Find jobs'});
+  await expect(find).toBeDisabled();
+  await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
+  await expect(find).toBeDisabled();
+  await page.getByRole('button', {name: 'Ashby', exact: true}).click();
+  await expect(find).toBeEnabled();
+  await find.click();
+  await expect(page.getByRole('heading', {name: 'Finding jobs'})).toBeVisible();
+  expect(state.criteria?.routes).toEqual(['freehire_search']);
 });
 
 test('custom roles and suggested cities use the keyboard listbox and persist with structured filters', async ({page}) => {

@@ -23,14 +23,15 @@ uv run python -m career_agent.finder eval --dry-run
 
 ## Using the UI
 
-Create the gitignored `backend/.env` in your editor. Enter your provider keys and the agreed spending limits. This example uses the repository’s default Finder model and a $1 per-run limit. The total limit includes spend already recorded in this installation. Set the input and output rates to those for your model, in USD per million tokens.
+Create the gitignored `backend/.env` in your editor. All live searches require Anthropic for resume import, title rewriting and fit judgments. Add a Tavily key only when Greenhouse or Ashby discovery is enabled. Freehire-only and LinkedIn-guest-only searches work with the Anthropic key and the agreed spending limits. This example uses the repository’s default Finder model and a $1 per-run limit. The total limit includes spend already recorded in this installation. Set the input and output rates to those for your model, in USD per million tokens.
 
 ```dotenv
 CAREER_ALLOW_LIVE=1
 CAREER_RUN_CAP_USD=1
 CAREER_TOTAL_CAP_USD=5
-CAREER_SEARCH_PROVIDER=tavily
 ANTHROPIC_API_KEY=<your Anthropic key>
+# Only for Greenhouse or Ashby discovery
+CAREER_SEARCH_PROVIDER=tavily
 TAVILY_API_KEY=<your Tavily key>
 CAREER_INPUT_USD_PER_MTOK=0.10
 CAREER_OUTPUT_USD_PER_MTOK=0.50
@@ -42,10 +43,10 @@ From the repository root, start or restart the API, worker and web server togeth
 python3 scripts/dev.py
 ```
 
-Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:8000/docs) include `GET /finder/status`, which reports readiness and the configured per-run cap. Finder defaults to $1 per run when the setting is blank. Process environment values take precedence over `backend/.env`, then the root `.env`, then local provider settings. Ctrl-C stops the stack.
+Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:8000/docs) include `GET /finder/status`, which checks the saved sources and reports readiness and the configured per-run cap. Finder defaults to $1 per run when the setting is blank. Process environment values take precedence over `backend/.env`, then the root `.env`, then local provider settings. Ctrl-C stops the stack.
 
 1. **Your profile.** Upload a PDF, DOCX, TXT or Markdown resume, or choose **Paste text**. Select **Import resume**. This uses the existing profile extractor and can spend against your configured caps. The card shows the filename, import time and fact counts. Open **Facts used by the fit judge** to see the qualifications, including role titles, employers, dates, bullets, skills and education. Use **Replace resume** to change the active document.
-2. **Search criteria.** Select a role, then add a city or choose **Remote**. A role’s name selects or deselects it. Its **×** removes it from your list. Use **+ Add role** to add a custom title or a removed preset. **Reset roles** restores the 13 unselected presets. Each city also has a remove button. These edits save immediately. Adjust salary, freshness and job count, and choose your sources. Greenhouse, Ashby and Freehire start enabled. LinkedIn guest is opt-in. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
+2. **Search criteria.** Select a role, then add a city or choose **Remote**. A role’s name selects or deselects it. Its **×** removes it from your list. Use **+ Add role** to add a custom title or a removed preset. **Reset roles** restores the 13 unselected presets. Each city also has a remove button. These edits save immediately. Adjust salary, freshness and job count, and choose your sources. Greenhouse, Ashby and Freehire start enabled. LinkedIn guest is opt-in. Source changes save immediately and refresh the readiness check. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
 3. **Finding jobs.** The step row follows title rewriting, search, ranking and completion. Each source chip counts jobs saved. The ticker explains the latest decision. Up to four recently updated branches show the source, title, current activity and found/judged/saved counts. Finished branches use a dimmer line. Open **Details** for total listings scanned, matching titles found, unreadable fit judgments, spend and cost per saved job. Refreshing resumes the active run from its SQLite events.
 4. **Review.** The finished card shows listings scanned, judgments, new saves and estimated spend. It shows title matches and the two leading reasons openings were passed over, including counts even when some jobs were saved. Open **Details** for the complete breakdown. A feed warning counts distinct employer boards that never returned a successful read in this run. Each failed attempt records its route, board token and HTTP status or error in a `finder_feed_error` event. Each job card shows one opening. The fit score and one-line summary come from the model. Job details come from the posting. The checklist compares your frozen criteria with the evidence. A check indicates a match, an exclamation indicates a mismatch, and a question mark indicates missing evidence. Previously stored jobs without a checklist retain their original judgment.
 5. **Yes** (Y) saves the opening for later. **Skip** (S) marks it skipped. Each choice records your label and advances to the next job. **New search** returns to the criteria card. A failed or budget-limited run reports the problem and keeps any openings already saved.
@@ -195,7 +196,7 @@ routes: [greenhouse_site_search, ashby_site_search]
 | Source | Discovery and limits |
 | --- | --- |
 | Greenhouse and Ashby | Tavily finds company boards. Finder reads each board’s official public feed and counts every listed title. |
-| Freehire | Public, unauthenticated `GET /api/v1/agent/jobs/search` on `https://freehire.me`. Set the process environment variable `FREEHIRE_API_URL` for another instance. Requests ask for text descriptions, up to five `title:` alternatives, geography, workplace, seniority and posting age. Each batch has bounded pagination. |
+| Freehire | Public, unauthenticated `GET /api/v1/agent/jobs/search` on `https://freehire.me`. Set the process environment variable `FREEHIRE_API_URL` for another instance. Each request asks for text descriptions and up to five `title:` alternatives. Finder pages local and remote searches in rotation, using selected cities for local jobs and hiring countries or regions for remote jobs. Seniority and posting age apply to both. The web budget allows 24 pages of 100 results per title batch. All Freehire branches in a run share a 250 ms delay between requests. HTTP 429 stops further Freehire requests for that run. |
 | LinkedIn guest | An opt-in, read-only adapter calls the public `jobs-guest` search and detail endpoints. Across a run it allows eight search requests and 20 detail requests, with up to two result pages and 20 cards per title. Requests are serialized and spaced at least 1.5 seconds apart. Each GET uses a fresh client with redirects disabled and sends no cookies or account credentials. HTTP 429, 999 and access denials stop further guest requests. Empty or unavailable responses leave a `feed_error`; other routes can continue. |
 
 Direct searches use no Tavily credits. Every job still goes through the same rules, fit judge and shared run budget. Search requests carry titles and search facets. Each model call requests one named tool with a validated schema. Finder disables Haiku 5.5 thinking for these calls. Only the judge receives candidate qualification facts, identified by their local fact IDs. Its tier, score and reason are stored separately from the employer's posting, discovery URL and board.
@@ -244,12 +245,12 @@ ORDER BY id;
 
 ## Run live with agreed caps
 
-Use the existing repository provider setup for the Anthropic and Tavily keys, positive input/output token rates, and the agreed `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD`. The per-run cap must fit within the total cap. The provider defaults `CAREER_FINDER_MODEL` to the repository's Haiku model. Finder reads the same local candidate profile and uses the same spending ledger as the other live entry points.
+Configure the Anthropic key, positive input/output token rates, and the agreed `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD`. The per-run cap must fit within the total cap. The provider defaults `CAREER_FINDER_MODEL` to the repository's Haiku model. Finder reads the same local candidate profile and uses the same spending ledger as the other live entry points.
 
-For a small first search, set `target_count` to 2, `per_branch_search_budget` to 1, and enable one route. After agreeing the caps, run this from `backend` to opt in for one invocation.
+For a small first search, set `target_count` to 2, `per_branch_search_budget` to 1, and enable one route. Each unit of branch search budget allows one Tavily discovery request on a board route or eight Freehire pages. Greenhouse and Ashby discovery require the Tavily key and the Tavily search provider (the default). After agreeing the caps, run this from `backend` to opt in for one invocation.
 
 ```sh
-CAREER_ALLOW_LIVE=1 CAREER_SEARCH_PROVIDER=tavily \
+CAREER_ALLOW_LIVE=1 \
   uv run python -m career_agent.finder run --criteria criteria.yaml --check-links
 ```
 

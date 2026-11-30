@@ -10,22 +10,23 @@ function Group({label, children}: {label: string; children: ReactNode}) {
     <div className="rv-pills finder-choices">{children}</div></fieldset>;
 }
 
-export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, error}: {
+export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, onStatus, error}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
-  onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; error: string;
+  onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; onStatus: (status: FinderStatus) => void; error: string;
 }) {
   const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const writePending = useRef(false);
-  async function persist(next: FinderCriteria) {
+  async function persist(next: FinderCriteria, refreshStatus = false) {
     if (writePending.current) return;
     writePending.current = true;
     setSaving(true); setSaveError('');
     try {
       const saved = await api<FinderCriteria>('/finder/criteria', {method: 'PUT', body: JSON.stringify(next)});
       set(saved);
+      if (refreshStatus) onStatus(await api<FinderStatus>('/finder/status'));
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save your changes.');
     } finally { writePending.current = false; setSaving(false); }
@@ -38,7 +39,11 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
   type List = 'workplace' | 'experience_levels' | 'routes';
   function chips(key: List, values: string[], labels?: Record<string, string>) {
     return values.map(v => <Chip key={v} label={labels?.[v] ?? v} pressed={s[key].includes(v)}
-      onClick={() => update(key, toggle(s[key], v))} />);
+      onClick={() => {
+        const selected = toggle(s[key], v);
+        if (key === 'routes') void persist({...s, routes: selected}, true);
+        else update(key, selected);
+      }} />);
   }
   const roleNames = Object.keys(options.roles);
   const regionValue = JSON.stringify(s.remote_regions);

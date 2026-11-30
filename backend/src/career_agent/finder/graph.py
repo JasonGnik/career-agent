@@ -201,7 +201,7 @@ class Branch:
 
     def run(self):
         g = self.graph
-        limit = g.criteria.per_branch_search_budget
+        limit = g.criteria.per_branch_search_budget * getattr(self.source, 'pages_per_search', 1)
         try:
             if g.admissions.search_stopped():
                 return
