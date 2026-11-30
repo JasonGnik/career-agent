@@ -1,0 +1,277 @@
+"""Private Finder settings and deterministic checks on employer-supplied evidence."""
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from ..ats_locations import label_country
+from ..employer_boards import words
+from ..experience import experience_evidence
+from ..filters import contains_term
+from ..profile_import import US_CODES
+from ..profile_projection import country_name
+from ..tavily_search import BASIC_CREDIT_USD
+from .yaml_config import read_mapping
+
+NOTE_LIMIT = 4000
+Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class Criteria(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False, hide_input_in_errors=True)
+    target_roles: list[Term] = Field(default_factory=list)
+    seed_titles: list[Term] = Field(default_factory=list)
+    locations: list[Term] = Field(default_factory=list)
+    local_workplace: list[Literal['On-site', 'Hybrid']] | None = None
+    experience_levels: list[Term] = Field(default_factory=list)
+    selection_guidance: list[str] = Field(default_factory=list)
+    preference_checks: list[Term] = Field(default_factory=list)
+    remote_ok: bool = True
+    remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
+    max_years_required: int | None = Field(default=None, ge=0)
+    excluded_title_terms: list[Term] = Field(default_factory=list)
+    candidate_notes: str = Field(default='', max_length=NOTE_LIMIT)
+    salary_min: int | None = Field(default=None, ge=0)
+    must_have_keywords: list[Term] = Field(default_factory=list)
+    dealbreakers: list[Term] = Field(default_factory=list)
+    target_count: int = Field(default=20, gt=0)
+    per_branch_search_budget: int = Field(default=1, ge=0)
+    posted_within_days: int | None = Field(default=None, ge=0)
+    backlog_cap: int = Field(default=40, gt=0)
+    recency_bonus: float = Field(default=5, ge=0)
+    tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
+    enabled_routes: list[Term]
+
+    @field_validator('enabled_routes', 'seed_titles')
+    @classmethod
+    def distinct(cls, items):
+        if len({item.casefold() for item in items}) != len(items):
+            raise ValueError('Use distinct entries')
+        return items
+
+    def validate_for_run(self):
+        if not self.target_roles or not (self.locations or self.remote_ok):
+            raise ValueError('Add at least one target role and a location or remote.')
+        if not self.enabled_routes:
+            raise ValueError('Select at least one search route.')
+
+    @classmethod
+    def load(cls, path: Path):
+        from .options import FileSelections, derive_file
+        data = read_mapping(path.read_text(encoding='utf-8'))
+        if 'enabled_routes' in data:
+            return cls.model_validate(data)
+        return derive_file(FileSelections.model_validate(data))
+
+
+@dataclass(frozen=True)
+class JobRecord:
+    company: str
+    title: str
+    location: str
+    url: str
+    posted_at: str | None
+    description: str
+    route: str
+    board: str
+    remote_status: str = 'unknown'
+    discovery_url: str = ''
+    employment_type: str | None = None
+    salary: str | None = None
+    posting_flag: bool = False
+    provider_id: str = ''
+    detail_verified: bool = False
+
+
+def age_days(posted_at, today: date):
+    if not posted_at:
+        return None
+    try:
+        value = datetime.fromisoformat(posted_at)
+    except (TypeError, ValueError):
+        return None
+    if value.tzinfo:
+        value = value.astimezone(timezone.utc)
+    day = today.date() if isinstance(today, datetime) else today
+    return (day - value.date()).days
+
+
+def within_window(posted_at, days, reference):
+    if not isinstance(reference, datetime):
+        age = age_days(posted_at, reference)
+        return age is not None and 0 <= age <= days
+    try:
+        published = datetime.fromisoformat(posted_at)
+    except (TypeError, ValueError):
+        return False
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=timezone.utc)
+    return 0 <= (reference - published).total_seconds() <= days * 86400
+
+
+class CriterionCheck(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    criterion: str = Field(min_length=1, max_length=256)
+    met: bool | None
+    note: str = Field(min_length=1, max_length=240)
+    source: Literal['rules', 'model']
+
+
+LEVEL_PHRASE = re.compile(r'\b(?:entry|mid|senior|junior)[ -]level\b', re.I)
+LEVEL_WORDS = {'senior', 'sr', 'junior', 'jr', 'staff', 'principal', 'lead', 'associate', 'i', 'ii', 'iii', 'iv'}
+
+
+GENERIC_TITLES = {frozenset([word]) for word in ('engineer', 'manager', 'analyst', 'consultant', 'specialist')}
+
+
+def title_patterns(criteria, variants=()):
+    patterns = set()
+    for term in [*criteria.target_roles, *criteria.seed_titles, *variants]:
+        tokens = words(LEVEL_PHRASE.sub(' ', re.sub(r'\([^()]*\)', ' ', term)))
+        # "Implementation Lead" names a role. "Lead Solutions Engineer" uses a level prefix.
+        if tokens - (LEVEL_WORDS - {'lead'}) in ({'implementation', 'lead'}, {'implementation', 'manager'}):
+            patterns.update((frozenset(('implementation', 'lead')), frozenset(('implementation', 'manager'))))
+        else:
+            pattern = frozenset(tokens - LEVEL_WORDS)
+            if pattern:
+                patterns.add(pattern)
+    if any(len(p) > 1 for p in patterns):
+        patterns -= GENERIC_TITLES
+    return frozenset(patterns)
+
+
+def matches_title(title, patterns):
+    tokens = words(title)
+    for pattern in patterns:
+        if pattern <= tokens and (pattern not in GENERIC_TITLES or tokens - LEVEL_WORDS == pattern):
+            return True
+    return False
+
+
+REMOTE = re.compile(r'(?:\b(?:fully|100%)\s+)?\b(?:remote|anywhere|work from home)\b(?:\s+(?:in|within)\s+(?:the\s+)?)?', re.I)
+NOT_REMOTE = re.compile(r'\b(?:non[- ]remote|no remote|not remote|hybrid|on[- ]?site)\b', re.I)
+
+
+def is_remote(job):
+    return job.remote_status == 'remote' or (
+        job.remote_status == 'unknown' and bool(REMOTE.search(job.location)) and not NOT_REMOTE.search(job.location))
+
+
+def remote_region_match(location, regions):
+    """Return None when a remote posting omits its hiring geography."""
+    if not regions:
+        return True
+    countries = {country_name(r).casefold() for r in regions}
+    # Keep city/state pairs together for the shared employer-location resolver.
+    sites = re.split(r'[;/|]|\s+(?:or|and|&)\s+', location, flags=re.I)
+    specified = False
+    for site in sites:
+        site = REMOTE.sub('', site)
+        site = re.sub(r'\b(?:only|based)\b', ' ', site, flags=re.I)
+        site = site.strip(' -–—(),:')
+        if not site or site.casefold() == 'unknown':
+            continue
+        specified = True
+        if site.casefold() in ('worldwide', 'global', 'the world', 'world'):
+            return True
+        if label_country(site).casefold() in countries:
+            return True
+        parts = site.split(',')
+        if (len(parts) == 2 and parts[1].strip() in US_CODES
+                and label_country(parts[0]).casefold() == 'united states' and 'united states' in countries):
+            return True
+        for part in parts:
+            place = part.strip(' -–—():')
+            if country_name(place).casefold() in countries:
+                return True
+            if place.casefold() in ('north america', 'americas') and 'united states' in countries:
+                return True
+    return False if specified else None
+
+
+def location_match(job, criteria):
+    if is_remote(job):
+        return criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions) is not False
+    if criteria.local_workplace is not None:
+        mode = (job.remote_status or 'unknown').casefold().replace('-', '')
+        if mode not in ('onsite', 'hybrid'):
+            if re.search(r'\bhybrid\b', job.location, re.I):
+                mode = 'hybrid'
+            elif re.search(r'\bon[ -]?site\b|\bin[ -]office\b', job.location, re.I):
+                mode = 'onsite'
+        selected = {m.casefold().replace('-', '') for m in criteria.local_workplace}
+        if mode in ('hybrid', 'onsite'):
+            if mode not in selected:
+                return False
+        elif len(selected) != 2:
+            return False
+    return any(words(place) <= words(job.location) for place in criteria.locations)
+
+
+def required_years(job):
+    evidence = experience_evidence({'description': job.description})
+    return max((item['years'] for item in evidence if not item.get('uncertain')), default=None)
+
+
+def rule_checks(job, criteria, today):
+    """Observations frozen at discovery. Missing evidence stays unknown."""
+    checks = []
+    def add(label, met, note):
+        checks.append(CriterionCheck(criterion=label, met=met, note=note[:240], source='rules'))
+
+    if is_remote(job):
+        met = criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions)
+        add('Location and remote work', met, 'Remote · hiring region unstated' if met is None else job.location or 'Remote')
+    else:
+        known = job.location.strip().casefold() not in ('', 'unknown')
+        add('Location and remote work', location_match(job, criteria) if known else None, job.location or 'Location not stated')
+    if criteria.max_years_required is not None:
+        years = required_years(job)
+        add(f'Up to {criteria.max_years_required} years required',
+            None if years is None else years <= criteria.max_years_required,
+            'No definite minimum stated' if years is None else f'{years} years required')
+    text = f'{job.company} {job.location} {job.title} {job.description}'
+    for term in criteria.dealbreakers:
+        hit = contains_term(text, term)
+        add(f'Exclude {term}', not hit, 'Found in posting' if hit else 'No mention in posting')
+    if criteria.posted_within_days is not None:
+        age = age_days(job.posted_at, today)
+        add(f'Posted within {criteria.posted_within_days} days',
+            None if age is None else within_window(job.posted_at, criteria.posted_within_days, today),
+            f'Posted {job.posted_at[:10]}' if age is not None else 'Posting date unknown')
+    return checks
+
+
+def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None):
+    if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
+        return 'title outside configured and rewritten titles'
+    title = ' '.join(re.findall(r'\w+', job.title.casefold()))
+    for phrase in criteria.excluded_title_terms:
+        normalized = ' '.join(re.findall(r'\w+', phrase.casefold()))
+        if normalized and (contains_term(title, normalized) or
+                           (normalized == 'intern' and re.search(r'\binternships?\b', title))):
+            return f'excluded title term: {phrase}'
+    if not location_match(job, criteria):
+        if is_remote(job):
+            return 'remote hiring region outside configured regions' if criteria.remote_ok else 'remote excluded'
+        return 'location outside configured locations'
+    text = f'{job.title}\n{job.description}'
+    if not job.description.strip():
+        return 'missing employer description'
+    for term in criteria.dealbreakers:
+        if contains_term(f'{job.company}\n{job.location}\n{text}', term):
+            return f'dealbreaker: {term}'
+    for term in criteria.must_have_keywords:
+        if not contains_term(text, term):
+            return f'missing required keyword: {term}'
+    if criteria.max_years_required is not None:
+        years = required_years(job)
+        if years is not None and years > criteria.max_years_required:
+            return f'requires {years} years (maximum {criteria.max_years_required})'
+    if criteria.posted_within_days is not None:
+        if not within_window(job.posted_at, criteria.posted_within_days, today):
+            return 'missing, future or out-of-window posting date'
+    return None

@@ -1,0 +1,100 @@
+"""Finder's secondary identity for the same vacancy advertised at different URLs."""
+import hashlib
+import re
+import unicodedata
+
+from ..job_identity import canonical_posting
+
+# Longest-first so job-boards.greenhouse.io is stripped before greenhouse.io.
+ATS_HOSTS = (
+    'job-boards.greenhouse.io', 'boards.greenhouse.io', 'greenhouse.io',
+    'jobs.ashbyhq.com', 'ashbyhq.com',
+    'jobs.lever.co', 'lever.co',
+    'eightfold.ai',
+    'myworkdayjobs.com', 'wd1.myworkdayjobs.com', 'wd5.myworkdayjobs.com',
+    'smartrecruiters.com', 'icims.com', 'workable.com', 'recruitee.com',
+    'jobvite.com', 'brassring.com', 'successfactors.com', 'taleo.net', 'ultipro.com',
+)
+TLDS = frozenset({
+    'com', 'org', 'net', 'io', 'ai', 'co', 'us', 'uk', 'ca', 'au', 'de', 'fr',
+    'app', 'cloud', 'dev', 'info', 'biz', 'xyz', 'me', 'edu',
+})
+LEGAL = frozenset({
+    'inc', 'llc', 'ltd', 'limited', 'corp', 'corporation', 'company', 'the',
+    'gmbh', 'ag', 'plc', 'lp', 'pc',
+})
+
+
+def _fold(value):
+    return unicodedata.normalize('NFKD', (value or '').casefold())
+
+
+def _lost_letters(value):
+    folded = unicodedata.normalize('NFKD', (value or '').casefold())
+    return any(c.isalpha() and not c.isascii() for c in folded)
+
+
+def _tokens(words):
+    return [w for w in words if w and w not in LEGAL]
+
+
+def _from_host(host):
+    host = host.removeprefix('www.')
+    for ats in ATS_HOSTS:
+        if host == ats:
+            return []
+        if host.endswith('.' + ats):
+            host = host[:-(len(ats) + 1)]
+            break
+    labels = [label for label in host.split('.') if label]
+    if len(labels) >= 2 and labels[-1] in {'uk', 'au', 'us'} and labels[-2] in {'co', 'com', 'org', 'net'}:
+        labels = labels[:-2]
+    elif len(labels) >= 2 and labels[-1] in TLDS:
+        labels = labels[:-1]
+    return _tokens(labels)
+
+
+def normalize_company(name):
+    """Lowercase brand tokens: drop ATS hosts, trailing TLDs, and legal suffixes.
+
+    'Arcadis Inc.' and 'arcadis.eightfold.ai/arcadis.com' both become 'arcadis'.
+    """
+    text = _fold(name).replace('\\', '/')
+    text = re.sub(r'https?://', ' ', text)
+    seen, tokens = set(), []
+    for part in re.split(r'[/|,;]+', text):
+        part = part.strip(' .')
+        if not part:
+            continue
+        if ' ' not in part and '.' in part:
+            words = _from_host(part)
+        else:
+            words = _tokens(re.findall(r'[a-z0-9]+', part.encode('ascii', 'ignore').decode()))
+        for word in words:
+            if word not in seen:
+                seen.add(word)
+                tokens.append(word)
+    return '-'.join(tokens)
+
+
+def company_slug(name):
+    return normalize_company(name).replace('-', '')
+
+
+def _title_slug(title):
+    folded = _fold(title).replace('c++', 'cplusplus').replace('c#', 'csharp')
+    return '-'.join(re.findall(r'[a-z0-9]+', folded.encode('ascii', 'ignore').decode()))
+
+
+def job_key(company, title, url='', provider_id=''):
+    company_part = normalize_company(company)
+    title_part = _title_slug(title)
+    # Keep a hyphenated company slug in the key; empty company still needs a fallback.
+    parts = [company_part, title_part]
+    slug = '_'.join(parts)
+    if _lost_letters(company) or _lost_letters(title) or not all(parts):
+        identity = provider_id or canonical_posting(url) or ((company or '') + '\n' + (title or ''))
+        slug += '-' + hashlib.sha256(identity.encode()).hexdigest()[:16]
+    if len(slug) > 120:
+        slug = slug[:103].rstrip('-_') + '-' + hashlib.sha256(slug.encode()).hexdigest()[:16]
+    return slug

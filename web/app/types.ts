@@ -136,3 +136,52 @@ export type ReviewPacket = {
 };
 
 export type PacketHead = { job_id: string; packet_version: string; attempt_status: string | null };
+
+export type FinderCriteria = {
+  role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
+  remote_regions: string[]; experience_levels: string[];
+  salary_min: number; posted_within_days: number | null; target_count: number; routes: string[];
+};
+export type FinderOptions = {
+  roles: Record<string, string[]>; cities: string[]; workplace: string[];
+  remote_regions: Record<string, string[]>; experience_levels: string[];
+  posted_within: Record<string, number | null>; routes: Record<string, string>;
+};
+export type FinderProfile = {
+  resume_name: string | null; imported_at: string | null; updated_at: string | null; counts: Record<string, number>;
+  facts: { id: string; key: string; value: unknown; quote: string }[];
+};
+export type FinderStatus = { live_enabled: boolean; ready: boolean; run_cap_usd: number; message: string };
+export type FinderCheck = { criterion: string; met: boolean | null; note: string; source: 'model' | 'rules' };
+export type FinderJob = {
+  posting_flag?: boolean | null;
+  summary: string; criteria_checks: FinderCheck[]; mismatch_flag: string | null;
+  salary: string | null; employment_type: string | null; remote_status: string | null;
+  id: number; title: string; company: string; location: string; posted_at: string | null;
+  url: string; tier: 'fit' | 'stretch'; score: number; reason: string; route: string;
+  status: 'new' | 'saved'; feedback: 'yes' | 'no' | null;
+};
+export type FinderOutcome = {
+  title_matched?: number; reason_counts?: Record<string, number>;
+  scanned: number; judged: number; saved: number; cost_usd: number;
+  feeds: number; failed_feeds: number; top_reasons: string[];
+};
+export type FinderRun = {
+  outcome?: FinderOutcome | null;
+  id: string; status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'interrupted';
+  message: string; target_count: number; target_roles?: string[]; routes: string[];
+};
+export type FinderCounts = {
+  scanned: number; judge_invalid: number; jobs_found: number; dedupe_skips: number; filter_rejects: number; judged: number; unique: number;
+  passed_filter: number; judged_fit: number; judged_stretch: number; good_saved: number;
+  llm_usd: number; search_usd: number; held_usd: number;
+};
+export type FinderEvent = {
+  posting_flag?: boolean; id: number; kind: string; route?: string; title_variant?: string; progress?: FinderCounts;
+  board?: string; board_token?: string; http_status?: number | null;
+  scanned?: number; title_matches?: number; company?: string; job_title?: string; job_id?: number; position?: number;
+  tier?: 'fit' | 'stretch' | 'no'; score?: number; truncated?: boolean; ranked_count?: number; stop_reason?: string;
+  titles?: string[]; fallback?: boolean; reason?: string; error_type?: string; cost_usd?: number;
+  routes?: Record<string, FinderCounts>; overall?: FinderCounts;
+};
+export type FinderEvents = { run: FinderRun; events: FinderEvent[]; has_more: boolean };

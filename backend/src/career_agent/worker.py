@@ -9,6 +9,7 @@ import os
 import time
 from pathlib import Path
 from .store import Store
+from .finder.queue import execute_finder
 from .harness import execute
 from .research import execute_research
 from .writing import execute_writing
@@ -22,8 +23,6 @@ def tick(store, *, recover=False):
     """
     budget = store.experiment_budget()
     paused = budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0)
-    if paused and not recover:
-        return False, True
     with (store.app_path.parent / 'worker.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -31,18 +30,19 @@ def tick(store, *, recover=False):
             return False, not recover
         if recover:
             store.recover()
-        if paused:
-            return False, True
         # A queued record alone is not a live owner (launch may have crashed).
         # Only the execution lease excludes this worker, so orphaned records
         # cannot starve unrelated generic preparation work.
-        advance_campaigns(store)
+        if not paused:
+            advance_campaigns(store)
         run = store.claim()
         if not run:
             return False, True
         agent = run['payload'].get('agent', 'opportunity')
         if agent == 'opportunity':
             execute(store, run)
+        elif agent == 'finder':
+            execute_finder(store, run)
         elif agent == 'writing':
             execute_writing(store, run)
         else:

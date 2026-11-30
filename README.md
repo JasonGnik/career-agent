@@ -59,6 +59,12 @@ Earlier local sample records remain on disk without destructive migration. They
 are hidden from current run lists and the agent inspector and excluded from live
 retrieval. Your uploaded resume and search preferences are preserved.
 
+## Run Finder locally
+
+In your local `backend/.env`, set `CAREER_ALLOW_LIVE=1`, `CAREER_RUN_CAP_USD=1` and your agreed `CAREER_TOTAL_CAP_USD` (for example `5`). Enter your `ANTHROPIC_API_KEY`, `TAVILY_API_KEY`, `CAREER_SEARCH_PROVIDER=tavily` and the configured model’s `CAREER_INPUT_USD_PER_MTOK` and `CAREER_OUTPUT_USD_PER_MTOK`. Finder uses a $1 per-run cap by default and requires a positive total cap.
+
+From the repository root run `python3 scripts/dev.py`. Open [Finder](http://127.0.0.1:3000/finder), upload or paste your resume, enter your criteria, and select **Find jobs** to start. The API and worker both load the server-side configuration. Restart the stack after setup. The [Finder guide](docs/finder-v1.md#using-the-ui) includes the complete environment example and review shortcuts.
+
 ## Configure Anthropic without running it
 
 Open `.env` in VS Code. If it does not exist,
@@ -74,7 +80,7 @@ not configured unless the optional setup-script file supplies a value.
 Leave `CAREER_ALLOW_LIVE=0` while discussing the run. Once the model, behavior and
 spending limits are agreed, changing it to `1` permits UI-triggered runs; it does
 not start a search by itself. Total cap covers recorded installation spend, not a
-weekly allowance. No default model or spending allowance is assumed.
+weekly allowance. Finder uses the per-run default described above.
 
 Optional hidden-key terminal setup remains available:
 
@@ -83,7 +89,7 @@ python3 scripts/configure.py
 ```
 
 This stores configuration in ignored `.data/provider.json` with mode 0600.
-**Precedence:** process environment > nonempty root `.env` values > provider.json.
+**Precedence:** process environment > nonempty `backend/.env` values > nonempty root `.env` values > provider.json.
 Use one main configuration location to avoid confusion. If `.env` sets
 `CAREER_ALLOW_LIVE=0`, the script's `--enable-after-review` flag cannot override it;
 edit that `.env` line when ready. Neither file is an encrypted credential vault.

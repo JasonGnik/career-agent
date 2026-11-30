@@ -44,3 +44,6 @@ docs/next-milestone.md
 
 # venv symlinks
 .venv
+
+# Private Finder preferences.
+criteria.yaml

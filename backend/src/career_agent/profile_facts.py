@@ -19,7 +19,9 @@ def _rows(db, scope):
     return [{**dict(row), 'value': json.loads(row['value'])} for row in rows]
 
 
-def profile_facts(store, scope):
+def profile_facts(store, scope, *, db=None):
+    if db is not None:
+        return _rows(db, scope)
     with store.db() as db:
         return _rows(db, scope)
 
@@ -380,6 +382,8 @@ def import_document(store, scope, data, filename, source_kind):
         saved['source_kind'] = source_kind
         _save_extraction(db, scope, kind, doc_id, saved, text, facts, report, stamp)
         after = project_application(_rows(db, scope))
+        if source_kind == 'resume':
+            _write(db, scope, 'settings', 'finder_resume', {'document_id': doc_id, 'name': filename, 'imported_at': stamp}, stamp)
         added = [key for key in after if not before[key] and after[key]]
         storage_key = saved['original_file']['storage_key']
         if not storage_key or Path(storage_key).name != storage_key:

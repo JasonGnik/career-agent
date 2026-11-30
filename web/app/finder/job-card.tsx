@@ -1,0 +1,44 @@
+import type { ReactNode } from 'react';
+import { ArrowUpRight, Check } from 'lucide-react';
+import type { FinderJob } from '../types';
+
+export type Decision = 'yes' | 'no';
+
+export function JobCard({ job, counter, busy, error, onDecide, children }: {
+  children?: ReactNode; job: FinderJob; counter: string; busy: boolean; error: string; onDecide: (label: Decision) => void;
+}) {
+  const posted = job.posted_at ? new Date(job.posted_at) : null;
+  const location = [job.location, job.remote_status && job.remote_status !== 'unknown' &&
+    !job.location.toLowerCase().includes(job.remote_status.toLowerCase()) ? job.remote_status : null].filter(Boolean).join(' / ');
+  const employment: Record<string, string> = { FullTime: 'Full-time', PartTime: 'Part-time' };
+  const chips = [job.employment_type && (employment[job.employment_type] || job.employment_type), job.salary, location, posted && Number.isFinite(+posted)
+    ? 'Posted ' + posted.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : null].filter(Boolean);
+  const checks = job.criteria_checks;
+  return <><article className="rv-card" aria-labelledby="finder-job-title" aria-busy={busy}>
+    <header className="rv-intro"><div><p className="rv-kicker">{[job.company, location].filter(Boolean).join(' · ')}</p>
+      <h1 id="finder-job-title">{job.title}</h1></div>
+      <span className="rv-fit" title={'Model judgment · ' + job.tier}>Fit {job.score}</span></header>
+    <p className="rv-why" title={job.summary} aria-label="Model summary">{job.summary}</p>
+    {job.mismatch_flag && <p className="rv-flag"><span aria-hidden>!</span>{job.mismatch_flag}</p>}
+    <section className="rv-job" aria-label="Employer posting"><div className="rv-panel-head">
+      <h2 className="rv-kicker">Job details</h2><a href={job.url} target="_blank" rel="noopener noreferrer">
+        Open the posting <ArrowUpRight size={14} aria-hidden /></a></div>
+      {job.posting_flag && <p className="rv-flag">This posting contains unusual instructions</p>}
+      <ul className="rv-job-tags">{chips.map((chip,i) => <li key={i}>{chip}</li>)}</ul></section>
+    <section aria-label="Criteria checklist"><div className="rv-panel-head rv-criteria-heading"><h2 className="rv-kicker">Matches your criteria</h2>
+      {checks.length > 0 && <strong>{checks.filter(c => c.met === true).length} of {checks.length}</strong>}</div>
+      {checks.length ? <ul className="rv-criteria">{checks.map((c,i) => {
+        const state = c.met === null ? 'unknown' : c.met ? 'met' : 'miss';
+        return <li key={i} title={c.source === 'model' ? 'Model judgment' : 'Checked against the posting'}>
+          <span className={'rv-result rv-' + state} aria-label={state}>{c.met === null ? '?' : c.met ? <Check size={12} /> : '!'}</span>
+          <div><b>{c.criterion}</b><span> · {c.note}</span></div></li>;
+      })}</ul> : <p className="finder-muted">This earlier judgment has no recorded checklist.</p>}
+    </section>
+    {children}
+    {error && <p className="rv-message" role="alert">{error}</p>}
+    <footer className="rv-footer"><div className="rv-actions">
+      <button type="button" className="rv-approve" aria-keyshortcuts="Y" disabled={busy} onClick={() => onDecide('yes')}>Yes <kbd aria-hidden>Y</kbd></button>
+      <button type="button" className="rv-skip" aria-keyshortcuts="S" disabled={busy} onClick={() => onDecide('no')}>Skip <kbd aria-hidden>S</kbd></button>
+    </div><strong className="rv-counter" role="status">{counter}</strong></footer></article>
+    <aside className="rv-shortcuts" aria-label="Keyboard shortcuts"><ul><li><kbd>Y</kbd> Yes</li><li><kbd>S</kbd> Skip</li></ul></aside></>;
+}

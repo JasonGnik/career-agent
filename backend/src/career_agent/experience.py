@@ -6,6 +6,10 @@ numeric screening thresholds or promote them into numeric user preferences.
 import re
 
 _YEARS = re.compile(r'(?i)\b(\d{1,2})(?:\s*[-–—]\s*\d{1,2})?(?:\s+or\s+more)?\s*\+?\s*years?\s+(?:(?:of\s+)?[^.;\n]{0,100}?experience\b|in\s+(?:technical\s+)?(?:program management|project management|implementation|integration engineering|solutions consulting|process improvement|business analysis|customer success|software engineering)\b|(?:delivering|implementing|managing|leading|building)\s+(?:business|enterprise|customer|software|technical)\b)')
+# A compact requirements bullet or a labeled minimum may omit the word "experience".
+_BARE_YEARS = re.compile(
+    r'(?i)^(?:(?:experience|minimum(?: experience)?|required(?: experience)?|requires?)\s*:?\s*)?'
+    r'(\d{1,2})(?:\s*[-–—]\s*\d{1,2})?\s*\+?\s*years?(?:\s+(?:required|minimum))?[.!]?$')
 _DEGREE = re.compile(r"(?i)\b(?:bachelor(?:['’]s)?|master(?:['’]s)?|doctorate|doctoral|ph\.?d\.?|associate(?:['’]s)?\s+degree|high school diploma)\b")
 _OPTIONAL = re.compile(r'(?i)\b(?:preferred|ideally|nice[ -]to[ -]have|desired|a plus)\b')
 _COMPANY = re.compile(r'(?i)\b(?:our (?:company|team|firm|organization)|we (?:have|bring|offer)|founded|been in business|industry leader with)\b')
@@ -46,6 +50,8 @@ def experience_evidence(job):
                     continue
                 degree = bool(_DEGREE.search(part))
                 matches = [] if _COMPANY.search(part) else list(_YEARS.finditer(part))
+                if not matches and (bare := _BARE_YEARS.fullmatch(part)):
+                    matches = [bare]
                 group = [{'years': int(match[1]), 'quote': quote} for match in matches]
                 if continuation and prior_group:
                     if degree and prior_degree and len(group) == 1 and len(prior_group) == 1:

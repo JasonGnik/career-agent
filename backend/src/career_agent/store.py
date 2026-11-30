@@ -52,6 +52,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS events (
               id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL,
               run_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS run_events ON events(scope,run_id,id);
             CREATE TABLE IF NOT EXISTS charges (
               id TEXT PRIMARY KEY, scope TEXT NOT NULL, run_id TEXT NOT NULL,
               reserved REAL NOT NULL, actual REAL, created_at TEXT NOT NULL);
@@ -248,8 +249,10 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             experiment = self._experiment_state(db)
             if experiment and (experiment['status'] == 'paused' or experiment['remaining_usd'] <= 0):
-                # Keep queued work intact; an accounting pause is not a failure
-                # of every remaining job in a batch.
+                # A Finder submitted just before the pause still needs a terminal UI status.
+                db.execute("""UPDATE runs SET status='partial', payload=json_set(payload, '$.summary', ?)
+                    WHERE status='queued' AND json_extract(payload,'$.agent')='finder'""",
+                    ('The shared spending allowance was paused or exhausted before the search started.',))
                 return None
             rows = db.execute("SELECT * FROM runs WHERE status='queued' ORDER BY created_at,id").fetchall()
             for row in rows:

@@ -51,7 +51,7 @@ class AnthropicProvider:
             raise ValueError("Live calls are disabled: " + "; ".join(state["missing"]))
         self.cache_enabled = config.get('CAREER_PROMPT_CACHE') != '0'
         self.total_cap = float(config["CAREER_TOTAL_CAP_USD"])
-        self.run_cap = float(config["CAREER_RUN_CAP_USD"])
+        self.run_cap = state["run_cap"]
         self.model = model or config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
         self.input_rate = float(config["CAREER_INPUT_USD_PER_MTOK"])
         self.output_rate = float(config["CAREER_OUTPUT_USD_PER_MTOK"])
@@ -137,7 +137,8 @@ class AnthropicProvider:
         args = {"model": self.model, "system": system, "messages": messages, "tools": tools}
         if stage == "application_navigation":
             args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
-        if stage in ('rubric','resume_gate','profile_import','structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
+        finder_judge = (stage or '').startswith('finder_judge/')
+        if finder_judge or stage in ('finder_rewrite','rubric','resume_gate','profile_import','structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
             if self.model == 'claude-haiku-5-5':
                 args['thinking'] = {'type':'disabled'}
             args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}
@@ -163,7 +164,9 @@ class AnthropicProvider:
                 cache_write = True
         # SDK 2.x rejects sampling parameters; rubric determinism comes from strict tool schemas and code-scored items.
         generation_options = {}
-        self.store.event(self.scope, self.run_id, "model_request", {**meta, **args, **generation_options})
+        # Finder's job records own the posting text. Keep it out of the event stream.
+        trace_args = {k: v for k, v in args.items() if k != 'messages' or not finder_judge}
+        self.store.event(self.scope, self.run_id, "model_request", {**meta, **trace_args, **generation_options})
         # Token counting estimates the complete request, including tool schemas.
         counting_started = time.monotonic()
         self.store.event(self.scope, self.run_id, "token_count_started", meta)
@@ -222,8 +225,14 @@ class AnthropicProvider:
                 self.store.event(self.scope, self.run_id, "request_started", {**meta, "reserved_usd": reserved, "max_output_tokens": max_output,
                     "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate, "reserved_input_tokens": input_bound, "attempt": 2})
         blocks = [b.model_dump(exclude_none=True) for b in response.content]
+        stop_reason = getattr(response, 'stop_reason', None)
+        if finder_judge:
+            from .finder.model import judge_response_trace
+            response_trace = judge_response_trace(blocks)
+        else:
+            response_trace = {'blocks': blocks}
         self.store.event(self.scope, self.run_id, "model_response", {**meta, "response_id": getattr(response, 'id', None),
-            "provider_request_id": getattr(response, '_request_id', None), "stop_reason": getattr(response, 'stop_reason', None), "blocks": blocks})
+            "provider_request_id": getattr(response, '_request_id', None), "stop_reason": stop_reason, **response_trace})
         usage = response.usage
         creation = getattr(usage, 'cache_creation_input_tokens', None)
         read = getattr(usage, 'cache_read_input_tokens', None)

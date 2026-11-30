@@ -19,9 +19,10 @@ def settings():
     if os.getenv('CAREER_CONFIG_ENV_ONLY') != '1':
         path = Path(os.getenv('CAREER_DATA_DIR', ROOT / '.data')) / 'provider.json'
         values = json.loads(path.read_text()) if path.exists() else {}
-        file_values = dotenv_values(ROOT / '.env', interpolate=False)
-        values.update({key: value for key, value in file_values.items()
-                       if key in KEYS and value is not None and value.strip()})
+        for env_file in (ROOT / '.env', ROOT / 'backend' / '.env'):
+            file_values = dotenv_values(env_file, interpolate=False)
+            values.update({key: value for key, value in file_values.items()
+                           if key in KEYS and value is not None and value.strip()})
     resolved = {key: os.getenv(key, str(values.get(key, ''))) for key in KEYS}
     resolved['CAREER_MODEL_PROVIDER'] = resolved['CAREER_MODEL_PROVIDER'] or 'anthropic'
     resolved['CAREER_OPPORTUNITY_MODEL'] = resolved['CAREER_OPPORTUNITY_MODEL'] or HAIKU
@@ -47,7 +48,8 @@ def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY
     for key, label in [('CAREER_INPUT_USD_PER_MTOK', 'Input token rate'), ('CAREER_OUTPUT_USD_PER_MTOK', 'Output token rate'),
                        ('CAREER_RUN_CAP_USD', 'Per-run spending limit'), ('CAREER_TOTAL_CAP_USD', 'Total spending limit')]:
         try:
-            number = float(v.get(key) or 0)
+            default = 1 if key == 'CAREER_RUN_CAP_USD' and model_key == 'CAREER_FINDER_MODEL' else 0
+            number = float(v.get(key) or default)
             if not math.isfinite(number) or number <= 0:
                 raise ValueError()
             numbers[key] = number

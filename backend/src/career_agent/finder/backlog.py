@@ -1,0 +1,157 @@
+"""Candidate-scoped backlog, guarded against concurrent writers by SQLite."""
+import json
+from dataclasses import asdict
+
+from ..job_identity import canonical_posting
+from ..store import now
+from .criteria import age_days
+from .job_key import company_slug, job_key
+
+SEEN = 'already considered in this run'
+LISTED = 'already in your list'
+COMPANY_LISTED = 'already have a role at this company in your list'
+APPLIED = 'already applied to this posting'
+COMPANY_APPLIED = 'already applied at this company'
+SKIPPED = 'previously skipped this posting'
+
+
+def skip_label(reason):
+    # Old events did not distinguish an exact posting match from a submitted-company match.
+    return {'posting already seen in this run': SEEN, 'company already in backlog': COMPANY_LISTED,
+            'posting already recorded': 'previously recorded this posting', 'already applied to company': COMPANY_APPLIED,
+            'already applied to posting or company': COMPANY_APPLIED,
+            'concurrent backlog insert or application': 'already considered'}.get(reason, reason)
+
+
+
+def company_key(name):
+    return company_slug(name)
+
+
+class Backlog:
+    def __init__(self, store, scope):
+        self.store, self.scope = store, scope
+        with store.db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS finder_jobs (
+                    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, run_id TEXT NOT NULL,
+                    canonical_url TEXT NOT NULL, company_key TEXT NOT NULL, route TEXT NOT NULL,
+                    posting TEXT NOT NULL, tier TEXT NOT NULL CHECK(tier IN ('fit','stretch')),
+                    score INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','saved','skipped','applied')),
+                    feedback TEXT CHECK(feedback IN ('yes','no')), note TEXT NOT NULL DEFAULT '',
+                    UNIQUE(scope, canonical_url));
+                CREATE UNIQUE INDEX IF NOT EXISTS finder_active_company ON finder_jobs(scope, company_key)
+                    WHERE status IN ('new','saved','applied');
+            """)
+
+            db.execute('BEGIN IMMEDIATE')
+            if 'assessment' not in {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}:
+                db.execute('ALTER TABLE finder_jobs ADD COLUMN assessment TEXT')
+
+            if 'job_key' not in {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}:
+                db.execute('ALTER TABLE finder_jobs ADD COLUMN job_key TEXT')
+                for row in db.execute('SELECT id, posting FROM finder_jobs'):
+                    job = json.loads(row['posting'])
+                    identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''))
+                    db.execute('UPDATE finder_jobs SET job_key=? WHERE id=?', (identity, row['id']))
+                # Historical rows may share a key. Preserve them and serialize all new admissions.
+                db.execute('CREATE INDEX finder_job_key ON finder_jobs(scope,job_key)')
+
+    def known(self, db, key, company, identity=None):
+        rows = db.execute("""SELECT status, (canonical_url=? OR job_key=?) AS same_post FROM finder_jobs
+            WHERE scope=? AND (canonical_url=? OR job_key=? OR (company_key=? AND status!='skipped'))
+            ORDER BY (status='applied') DESC, same_post DESC, (status='skipped')""",
+                          (key, identity, self.scope, key, identity, company)).fetchall()
+        applied_company = False
+        for r in rows:
+            if r['status'] == 'applied':
+                if r['same_post']:
+                    return APPLIED
+                applied_company = True
+        # A prepared application or an approval is not evidence of submission.
+        applied = db.execute("""SELECT payload FROM records WHERE scope=? AND kind='application' AND
+            (nullif(json_extract(payload,'$.submitted_at'),'') IS NOT NULL OR
+             json_extract(payload,'$.status') IN ('applied','submitted','interview','offer','accepted','rejected'))""",
+                             (self.scope,))
+        for row in applied:
+            record = json.loads(row['payload'])
+            job = record.get('job') or {}
+            urls = (record.get('url'), job.get('url'), job.get('application_url'))
+            if any(canonical_posting(url) == key for url in urls if url):
+                return APPLIED
+            if company_key(job.get('company') or '') == company:
+                if identity and job.get('title') and job_key(job['company'], job['title'], job.get('url')) == identity:
+                    return APPLIED
+                applied_company = True
+        if applied_company:
+            return COMPANY_APPLIED
+        if rows:
+            if rows[0]['same_post']:
+                return SKIPPED if rows[0]['status'] == 'skipped' else LISTED
+            return COMPANY_LISTED
+        return None
+
+    def contains(self, key, company):
+        return self.duplicate_reason(key, company) is not None
+
+    def duplicate_reason(self, key, company, identity=None):
+        with self.store.db() as db:
+            return self.known(db, key, company, identity)
+
+    def save(self, run_id, job, judgment, key, company, rules=()):
+        identity = job_key(job.company, job.title, job.url, job.provider_id)
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if self.known(db, key, company, identity):
+                return None
+            cursor = db.execute("""INSERT INTO finder_jobs
+                (scope,run_id,canonical_url,company_key,job_key,route,posting,tier,score,reason,created_at,assessment)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                                (self.scope, run_id, key, company, identity, job.route, json.dumps(asdict(job)),
+                                 judgment.tier, judgment.score, judgment.reason, now(), json.dumps(judgment.assessment(job, rules))))
+            row = cursor.fetchone()
+            return row[0] if row else None
+
+    def save_position(self, run_id, job_id):
+        # Committed integer IDs preserve insertion order even if another branch logs its event first.
+        with self.store.db() as db:
+            return db.execute('SELECT count(*) FROM finder_jobs WHERE scope=? AND run_id=? AND id<=?',
+                              (self.scope, run_id, job_id)).fetchone()[0]
+
+    def rank(self, criteria, today, *, trim=True):
+        with self.store.db() as db:
+            if trim:
+                db.execute('BEGIN IMMEDIATE')
+            rows = []
+            for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
+                                     (self.scope,)):
+                row = dict(stored)
+                row.update(json.loads(row.pop('posting')))
+                assessment = row.pop('assessment')
+                row.update(json.loads(assessment) if assessment else {
+                    'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
+                    'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
+                age = age_days(row['posted_at'], today)
+                freshness = max(0, 1 - age / 30) if age is not None and age >= 0 else 0
+                row['rank_score'] = round(row['score'] + criteria.recency_bonus * freshness, 4)
+                rows.append(row)
+            rows.sort(key=lambda r: (-r['rank_score'], -r['score'], r['canonical_url']))
+            overflow = [(r['id'],) for r in rows[criteria.backlog_cap:]]
+            if trim:
+                db.executemany("UPDATE finder_jobs SET status='skipped' WHERE id=?", overflow)
+        return rows[:criteria.backlog_cap], [row[0] for row in overflow]
+
+    def mark(self, job_id, feedback, note, status=None, *, backlog_only=False):
+        with self.store.db() as db:
+            row = db.execute("""UPDATE finder_jobs SET feedback=?,note=COALESCE(?,note),status=COALESCE(?,status)
+                                WHERE scope=? AND id=? AND (?=0 OR status='new' OR status=?)""",
+                             (feedback, note, status, self.scope, job_id, backlog_only, status))
+            if not row.rowcount:
+                raise ValueError('Unknown Finder job ID in this candidate scope')
+
+    def agreement(self):
+        with self.store.db() as db:
+            total, agree = db.execute("""SELECT count(*), count(*) FILTER (WHERE feedback='yes')
+                FROM finder_jobs WHERE scope=? AND feedback IS NOT NULL""", (self.scope,)).fetchone()
+        return {'labels': total, 'agree': agree, 'agreement_pct': round(100 * agree / total, 1) if total else None}

@@ -1,0 +1,172 @@
+"""Public-source response shapes and limits. Every HTTP response is supplied locally."""
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import httpx
+import pytest
+
+from career_agent.finder.criteria import Criteria, matches_title, title_patterns
+from career_agent.finder.freehire import Freehire, facets
+from career_agent.finder.backlog import Backlog, company_key
+from career_agent.finder.job_key import job_key, normalize_company
+from career_agent.finder.linkedin_guest import LinkedInGuest
+from career_agent.finder.options import Selections, derive
+from career_agent.finder.sources import BranchBudget
+from career_agent.posting_guard import clean_posting
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'finder'
+
+
+def controls(**kwargs):
+    return derive(Selections(custom_roles=['Implementation Manager'], cities=['Chicago, IL'], **kwargs))
+
+
+def branch(events):
+    return BranchBudget(3, lambda: False, lambda kind, **data: events.append((kind, data)))
+
+
+def test_stable_key_folds_punctuation_and_disambiguates_truncation_and_lost_letters():
+    assert job_key('Sample, Labs!', 'C++ Engineer') == job_key('Sample Labs', 'C++ engineer')
+    assert job_key('Sample Labs', 'C++ Engineer') != job_key('Sample Labs', 'C# Engineer')
+    common = 'Complex responsibilities ' * 20
+    a, b = (job_key('Example', common + suffix) for suffix in ('analytics', 'platform'))
+    assert a != b and len(a) <= 120 and a == job_key('Example', common + 'analytics')
+    for name, title in [('', ''), ('公司', 'Dev'), ('Sample', 'AI 工程师')]:
+        assert job_key(name, title, 'https://example.test/1') != job_key(name, title, 'https://example.test/2')
+        assert job_key(name, title, 'https://example.test/1', 'guest:12345') == job_key(name, title, '', 'guest:12345')
+
+
+
+def test_company_normalization_collapses_ats_hosts_and_legal_suffixes():
+    title = 'Digital EHS&S System Implementation Consultant'
+    assert normalize_company('Arcadis') == normalize_company('arcadis.eightfold.ai/arcadis.com') == 'arcadis'
+    assert normalize_company('Arcadis, Inc.') == 'arcadis'
+    assert normalize_company('https://jobs.ashbyhq.com/stedi') == 'stedi'
+    assert normalize_company('OpenAI') == 'openai'
+    assert job_key('Arcadis', title, 'https://jobs.example/a') == job_key(
+        'arcadis.eightfold.ai/arcadis.com', title, 'https://jobs.example/b')
+    assert company_key('Arcadis') == company_key('arcadis.eightfold.ai/arcadis.com') == 'arcadis'
+    assert company_key('Northwind Software LLC') == company_key('Northwind Software')
+
+
+def test_backlog_saves_the_arcadis_listing_once(tmp_path):
+    from career_agent.finder.criteria import JobRecord
+    from career_agent.job_identity import canonical_posting
+    from career_agent.store import Store
+    from types import SimpleNamespace
+    store = Store(tmp_path)
+    backlog = Backlog(store, 'test')
+    title = 'Digital EHS&S System Implementation Consultant'
+    verdict = SimpleNamespace(tier='fit', score=70, reason='match',
+                              assessment=lambda job, rules: {'summary': 'match', 'criteria_checks': [],
+                                                             'mismatch_flag': None, 'employment_type': None,
+                                                             'salary': None})
+    first = JobRecord(company='Arcadis', title=title, location='Chicago, IL',
+                      url='https://freehire.me/jobs/arcadis-one', posted_at='2026-11-16',
+                      description='Implementation consultant role in Chicago.', route='freehire_search', board='freehire')
+    second = JobRecord(company='arcadis.eightfold.ai/arcadis.com', title=title, location='Chicago, IL, United States',
+                       url='https://freehire.me/jobs/arcadis-two', posted_at='2026-11-16',
+                       description='Implementation consultant role in Chicago.', route='freehire_search', board='freehire')
+    assert backlog.save('r1', first, verdict, canonical_posting(first.url), company_key(first.company))
+    assert backlog.save('r1', second, verdict, canonical_posting(second.url), company_key(second.company)) is None
+
+
+@pytest.mark.parametrize('text,flag,visible', json.loads((FIXTURES / 'posting-text.json').read_text()))
+def test_guard_preserves_visible_text(text, flag, visible):
+    clean, suspicious = clean_posting(text)
+    assert suspicious is flag and visible in clean and 'secret instructions' not in clean and '\U000e0061' not in clean
+
+
+def test_title_recall_is_role_specific():
+    config = Criteria(target_roles=['Implementation Manager', 'Solutions Engineer (Enterprise)'], enabled_routes=[])
+    patterns = title_patterns(config, ['Engineer'])
+    for title in ['Lead Solutions Engineer (US)', 'Sr. Solution Engineer', 'Implementation Lead, Americas',
+                  'Implementation Manager II']:
+        assert matches_title(title, patterns)
+    generic = title_patterns(Criteria(target_roles=['Engineer'], enabled_routes=[]))
+    assert matches_title('Senior Engineer', generic) and not matches_title('Network Engineer', generic)
+    for title in ['Network Engineer', 'Civil Engineering Manager', 'Implementation Coordinator', 'Lead Recruiter']:
+        assert not matches_title(title, patterns)
+
+
+def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch):
+    monkeypatch.setenv('FREEHIRE_API_URL', 'https://example.test')
+    events, requests = [], []
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(200, content=(FIXTURES / 'freehire-search.json').read_bytes())
+    source = Freehire(httpx.MockTransport(handle))
+    criteria = controls(workplace=['Remote'], experience_levels=['Entry', 'Associate'], posted_within_days=7)
+    (job,) = source.search(('Implementation Manager', 'Implementation Lead'), criteria, branch(events))
+    req, = requests
+    assert str(req.url).startswith('https://example.test/api/v1/agent/jobs/search?') and req.method == 'GET'
+    params = req.url.params
+    assert params['q'] == 'title:Implementation Manager OR title:Implementation Lead'
+    assert params['description_format'] == 'text' and params['work_mode'] == 'remote'
+    assert params['countries'] == 'us' and params['posted_within_days'] == '7'
+    assert params.get_list('seniority') == ['junior', 'middle']
+    assert ('cities', 'Chicago') in facets(controls()) and ('countries', 'us') in facets(controls())
+    assert ('regions', 'north_america') in facets(controls(remote_regions=['North America']))
+    assert job.remote_status == 'remote' and job.company == 'Sample Platform' and job.salary == 'USD 95000–125000'
+    assert job.description.startswith('Lead customer') and job.provider_id == 'freehire:sample-platform'
+    assert events[-1][1]['scanned'] == 2 and events[-1][1]['title_matches'] == 1
+
+
+def test_guest_filters_cards_before_details_and_discards_all_cookies():
+    requests, events = [], []
+    def handle(req):
+        assert req.method == 'GET' and 'cookie' not in req.headers and 'authorization' not in req.headers
+        requests.append(req)
+        name = 'guest-cards.html' if req.url.path.endswith('/search') else 'guest-detail.html'
+        return httpx.Response(200, headers={'Set-Cookie': 'session=test; Path=/'}, content=(FIXTURES / name).read_bytes())
+    source = LinkedInGuest(delay=0, transport=httpx.MockTransport(handle))
+    (job,) = source.search('Implementation Manager', controls(workplace=['Remote'], posted_within_days=3), branch(events))
+    search, detail = requests
+    assert search.url.params['f_WT'] == '2' and search.url.params['f_TPR'] == 'r259200'
+    assert search.url.params['location'] == 'United States' and detail.url.path.endswith('/jobPosting/91001001')
+    assert job.url == 'https://www.linkedin.com/jobs/view/91001001' and job.posted_at == '2026-10-01'
+    assert (job.title, job.company, job.location) == ('Senior Implementation Lead', 'Example Delivery Group', 'Remote - US')
+    assert job.posting_flag and job.description == 'Guide customer rollouts.'
+
+
+@pytest.mark.parametrize('route,status', [('freehire', 404), ('freehire', 502), ('guest', 429), ('guest', 999),
+                                          ('guest', 200), ('freehire', None)])
+def test_public_errors_leave_a_trace_and_no_jobs(route, status):
+    events, calls = [], []
+    def handle(request):
+        calls.append(request)
+        if status is None:
+            raise httpx.ReadTimeout('fixture')
+        return httpx.Response(status)
+    transport = httpx.MockTransport(handle)
+    source = Freehire(transport) if route == 'freehire' else LinkedInGuest(delay=0, transport=transport)
+    assert not list(source.search('Implementation Manager', controls(), branch(events)))
+    error, = [data for kind, data in events if kind == 'feed_error']
+    assert error['http_status'] == (None if status == 200 else status) and error['board_token']
+    if status in (429, 999):
+        assert not list(source.search('Implementation Manager', controls(), branch(events)))
+        assert len(calls) == 1
+
+
+def test_guest_request_caps_are_shared_by_parallel_branches():
+    cfg = controls()
+    def run(with_details):
+        requests = []
+        def handle(req):
+            requests.append(req)
+            n = len(requests)
+            if req.url.path.endswith('/search'):
+                html = (FIXTURES / 'guest-cards.html').read_text() if with_details else '<li data-entity-urn="urn:li:jobPosting:10000"></li>'
+                html = ''.join(html.replace('91001001', str(100000 + n * 10 + i)) for i in range(10))
+            else:
+                html = (FIXTURES / 'guest-detail.html').read_text()
+            return httpx.Response(200, text=html)
+        source = LinkedInGuest(delay=0, transport=httpx.MockTransport(handle))
+        with ThreadPoolExecutor(10) as pool:
+            list(pool.map(lambda _: list(source.search('Implementation Manager', cfg, branch([]))), range(12)))
+        searches = sum(r.url.path.endswith('/search') for r in requests)
+        return searches, len(requests) - searches
+    assert run(False) == (8, 0)
+    searches, details = run(True)
+    assert searches <= 8 and details == 20

@@ -4,6 +4,7 @@ import re
 from html.parser import HTMLParser
 import httpx
 from .store import now
+from .posting_guard import clean_posting
 
 
 class TextParser(HTMLParser):
@@ -34,6 +35,16 @@ def public_feed(url, *, params=None, max_bytes=8_000_000):
     return json.loads(body)
 
 
+def workplace_type(row, location=None):
+    """Prefer an explicit workplace type over a boolean remote flag."""
+    location = location if isinstance(location, dict) else {}
+    for fields in (row, location):
+        value = fields.get('workplaceType')
+        if isinstance(value, str) and value.strip().lower() not in ('', 'unspecified', 'unknown'):
+            return value.strip().lower()
+    return 'remote' if any(fields.get('isRemote') is True for fields in (row, location)) else 'unknown'
+
+
 def greenhouse(boards, query, *, full_board=False, eu=False):
     jobs, failures = [], []
     words = set(re.findall(r"\w+", query.lower())) - {"roles", "jobs", "and", "the", "a"}
@@ -47,17 +58,24 @@ def greenhouse(boards, query, *, full_board=False, eu=False):
             for job in rows if full_board else rows[:1000]:
                 if not full_board and not words.intersection(re.findall(r"\w+", job["title"].lower())):
                     continue
-                location = job.get("location", {}).get("name", "Unknown")
+                location = job.get("location") or {}
+                place = location.get("name") if isinstance(location, dict) else location
+                if isinstance(location, dict) and isinstance(country := location.get("country"), str):
+                    place = ", ".join(dict.fromkeys(v for v in (place, country) if v))
                 url = job.get("absolute_url", "")
+                content = job.get('content') or ''
+                description, flagged = clean_posting(content) if full_board else (plain(content), False)
                 jobs.append({"id": f"greenhouse:{board}:{job['id']}", "title": job["title"],
-                             "company": board, "location": location, "description": plain(job.get("content", "")),
+                             "company": board, "location": place or "Unknown", "description": description[:18000],
+                             **({"posting_flag": True} if flagged else {}),
                              "url": url if url.startswith("https://") else None, "tags": [], "source": "greenhouse",
-                             "is_fixture": False, "source_posted_at": None, "source_updated_at": job.get("updated_at"),
+                             "is_fixture": False, "source_posted_at": job.get("first_published"), "source_updated_at": job.get("updated_at"),
                              "last_checked_at": now(), "availability": "listed_at_source",
-                             "remote_status": "unknown"})
+                             "remote_status": workplace_type(job, location)})
         except httpx.HTTPStatusError as exc:
             reason = f"HTTP {exc.response.status_code}" if full_board else "Source unavailable or returned unsupported data"
             failures.append({"board": board, "reason": reason})
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            failures.append({"board": board, "reason": "Source unavailable or returned unsupported data"})
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            failures.append({"board": board, "reason": "Source unavailable or returned unsupported data",
+                             **({"error_type": type(exc).__name__} if full_board else {})})
     return (jobs if full_board else jobs[:30]), failures

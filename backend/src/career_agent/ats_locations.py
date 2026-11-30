@@ -57,7 +57,8 @@ def posting_locations(ats: str, payload: dict) -> list[str]:
     return list(dict.fromkeys(v.strip() if isinstance(v, str) else '' for v in labels))
 
 
-def _label_country(label: str) -> str:
+def label_country(label: str) -> str:
+    """Resolve a work-site label when every component identifies the same country."""
     countries = set()
     for site in re.split(r'[;/|\n]|\s+(?:or|and|&)\s+', label, flags=re.I):
         site = re.sub(r'^remote\s*(?:[-–:(]\s*|in\s+)', '', site.strip(), flags=re.I).rstrip(')').strip()
@@ -78,7 +79,7 @@ def _label_country(label: str) -> str:
 
 def posting_country(form: ApplicationForm) -> str:
     """Every advertised site must resolve to one country before using its legal answers."""
-    countries = {_label_country(label) for label in form.locations}
+    countries = {label_country(label) for label in form.locations}
     if form.country:
         name = country_name(form.country)
         countries.add(_COUNTRY_CODES.get(name.upper()) or _COUNTRIES.get(name.casefold(), ''))

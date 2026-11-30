@@ -1,0 +1,145 @@
+"""Selection catalog, migrations and the actual rules behind the Finder controls."""
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from career_agent.finder.criteria import Criteria, JobRecord, rejection, rule_checks
+from career_agent.finder.model import judge, rewrite
+from career_agent.finder.options import LEVELS, Selections, derive, migrate, options
+from career_agent.providers import ModelReply
+
+NOW = datetime(2026, 10, 2, 12, tzinfo=timezone.utc)
+
+
+def selection(**changes):
+    return Selections(**{'role_categories': ['Implementation Manager / Consultant'], 'custom_roles': ['Delivery Lead'], 'cities': ['Chicago, IL'],
+                         'workplace': ['Hybrid', 'Remote'], 'remote_regions': ['US', 'Canada'],
+                         'experience_levels': ['Entry', 'Associate'], 'salary_min': 120000,
+                         'preferences': ['No heavy travel', 'Needs visa sponsorship'], **changes})
+
+
+def posting(**changes):
+    return JobRecord(**{'company': 'Synthetic Co', 'title': 'Implementation Consultant', 'location': 'Chicago',
+                        'remote_status': 'hybrid', 'url': 'https://example.test/opening', 'posted_at': NOW.isoformat(),
+                        'description': 'Implement dashboards.', 'route': 'ashby_site_search', 'board': 'sample', **changes})
+
+
+def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_judge_context():
+    settings = selection(note='Prefer individual contributor work.')
+    engine = derive(settings)
+    assert derive(settings) == engine and settings.cities == ['Chicago, IL']
+    assert engine.target_roles == ['Implementation Manager', 'Delivery Lead']
+    assert engine.seed_titles == [*options()['roles']['Implementation Manager / Consultant'], 'Delivery Lead']
+    assert engine.max_years_required == 5 and set(engine.excluded_title_terms) >= {'staff', 'principal', 'director', 'vp', 'head of'}
+    assert engine.must_have_keywords == []
+    assert rejection(posting(), engine, NOW) is None
+    assert rejection(posting(title='Director of Implementation Consulting'), engine, NOW)
+    assert rejection(posting(description='At least 6 years of experience required.'), engine, NOW)
+    assert rejection(posting(description='This role requires extensive travel.'), engine, NOW) is None
+    assert rejection(posting(description='No travel or security clearance required.'), engine, NOW) is None
+    calls = {}
+
+    class Capture:
+        def generate(self, messages, tools, system, *, stage, output_limit):
+            calls[stage] = json.loads(messages[0]['content'])
+            return ModelReply([])
+
+    rewrite(Capture(), engine)
+    judge(Capture(), posting(), engine, [])
+    assert calls['finder_rewrite'] == {'target_roles': engine.target_roles, 'seed_titles': engine.seed_titles}
+    context = calls['finder_judge/ashby_site_search']
+    assert context['criteria']['candidate_notes'] == ''
+    guidance = ' '.join(context['criteria']['selection_guidance'])
+    for phrase in ('Entry, Associate (fit ≤3 yrs, stretch ≤5 yrs)', '$120,000', 'Remote (US & Canada)',
+                   'Chicago, IL (Hybrid)'):
+        assert phrase in guidance
+    assert context['requested_checks'] == ['Role match', 'Minimum annual salary USD 120,000']
+    assert 'travel' not in guidance and 'sponsorship' not in guidance
+
+
+@pytest.mark.parametrize('mode,location,accepted', [
+    ('hybrid', 'Chicago, Illinois', True), ('unknown', 'Chicago (Hybrid)', True),
+    ('onsite', 'Chicago, IL', False), ('unknown', 'Chicago, IL', False), ('hybrid', 'Denver, CO', False),
+    ('remote', 'Remote, Canada', True), ('remote', 'Remote, Brazil', False)])
+def test_workplace_city_and_remote_selection(mode, location, accepted):
+    engine = derive(selection())
+    assert (rejection(posting(remote_status=mode, location=location), engine, NOW) is None) is accepted
+
+
+def test_empty_workplace_gates_and_remote_only_never_uses_a_stale_city():
+    with pytest.raises(ValueError, match='location or remote'):
+        derive(selection(workplace=[])).validate_for_run()
+    remote = derive(selection(workplace=['Remote'], remote_regions=[]))
+    assert remote.locations == [] and remote.remote_ok
+    assert rejection(posting(remote_status='remote', location='Remote, Brazil'), remote, NOW) is None
+    assert rejection(posting(), remote, NOW)
+    assert rejection(posting(remote_status='unknown'), derive(selection(workplace=['On-site','Hybrid'])), NOW) is None
+
+
+@pytest.mark.parametrize('stamp,accepted', [('2026-10-01T12:00:00Z', True), ('2026-10-01T11:59:59Z', False),
+                                            ('2026-10-02T18:00:00+05:00', False), (None, False)])
+def test_timestamp_and_checklist_agree_for_past_24_hours(stamp, accepted):
+    engine = derive(selection(posted_within_days=1))
+    job = posting(posted_at=stamp)
+    assert (rejection(job, engine, NOW) is None) is accepted
+    assert rule_checks(job, engine, NOW)[-1].met is (None if stamp is None else accepted)
+
+
+def test_migration_preserves_custom_titles_and_drops_retired_controls():
+    old = Criteria(target_roles=['Data Analyst', 'Insights Partner'], seed_titles=['Analytics Specialist', ' insights partner '],
+                   locations=['Chicago', 'Reno'], remote_regions=['Brazil'], max_years_required=4,
+                   excluded_title_terms=['chief of staff'], must_have_keywords=['SQL'], dealbreakers=['overnight shift'],
+                   candidate_notes='Flexible start.', enabled_routes=['ashby_site_search'], salary_min=125000,
+                   posted_within_days=9, target_count=2)
+    saved = migrate(old)
+    assert saved.role_categories == ['Data Analyst'] and saved.custom_roles == ['Insights Partner']
+    assert saved.cities == ['Chicago, IL', 'Reno'] and saved.remote_regions == ['Brazil']
+    assert (saved.salary_min, saved.target_count, saved.posted_within_days) == (130000, 5, 9)
+    assert 'Insights Partner' in saved.role_list
+    assert not {'note', 'preferences'} & saved.model_dump().keys()
+
+
+def test_previously_custom_role_that_is_now_a_preset_stays_selected():
+    selected = Selections(custom_roles=['data ENGINEER', 'Example role'])
+    assert selected.role_categories == ['Data Engineer'] and selected.custom_roles == ['Example role']
+    assert selected.role_list.count('Data Engineer') == 1
+
+
+def test_catalog_and_validation_and_cli_yaml(tmp_path):
+    assert set(options()['routes']) == {'greenhouse_site_search', 'ashby_site_search', 'freehire_search', 'linkedin_guest_search'}
+    assert len(options()['roles']) == 13
+    for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
+        with pytest.raises(ValidationError):
+            Selections(**{field: ['unknown']})
+    for invalid in [{'target_count': 4}, {'salary_min': 11001}, {'custom_roles': ['FDE', 'fde']}]:
+        with pytest.raises(ValidationError):
+            Selections(**invalid)
+    path = tmp_path / 'criteria.yaml'
+    path.write_text('role_categories: [Implementation Manager / Consultant]\nworkplace: [Remote]\nexperience_levels: [Entry, Associate]\n')
+    config = Criteria.load(path)
+    assert config.remote_ok and config.max_years_required == 5 and 'Implementation Consultant' in config.seed_titles
+    assert Criteria.load(Path(__file__).parents[1] / 'criteria.example.yaml').must_have_keywords == ['SQL']
+    assert not derive(Selections()).target_roles and derive(Selections()).salary_min is None
+    assert list(LEVELS) == options()['experience_levels']
+
+
+def test_structured_cli_dry_run_offers_hybrid_jobs_with_no_external_transports(tmp_path, monkeypatch, capsys):
+    from career_agent.finder.__main__ import main
+    monkeypatch.setenv('CAREER_DATA_DIR', str(tmp_path / 'synthetic'))
+    path = tmp_path / 'criteria.yaml'
+    path.write_text('role_categories: [Solutions Engineer]\ncities: ["Chicago, IL"]\nworkplace: [Hybrid]\ntarget_count: 5\n')
+    assert main(['run', '--dry-run', '--criteria', str(path)]) == 0
+    assert '5/5 new good jobs' in capsys.readouterr().out
+
+
+def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
+    path = tmp_path / 'criteria.yaml'
+    path.write_text('role_categories: [Data Analyst]\nworkplace: [Remote]\npreferences: [No on-call]\nnote: Example context\n'
+                    'per_branch_search_budget: 2\nbacklog_cap: 3\nrecency_bonus: 1\ntavily_credit_usd: 0.01\n')
+    engine = Criteria.load(path)
+    assert engine.candidate_notes == 'Example context' and engine.preference_checks == ['No on-call']
+    assert engine.dealbreakers and (engine.per_branch_search_budget, engine.backlog_cap) == (2, 3)
+    assert (engine.recency_bonus, engine.tavily_credit_usd) == (1, .01)

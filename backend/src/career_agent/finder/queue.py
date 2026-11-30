@@ -1,0 +1,86 @@
+"""Finder jobs in the shared worker queue. Inputs are frozen at enqueue time."""
+import json
+
+from ..store import ident, now
+from .criteria import Criteria
+from .options import ROUTES, UI_LIMITS, Selections, derive
+from .sources import MyGreenhouse
+from .runtime import require_live, require_profile, run_live
+
+
+def saved_settings(store, scope):
+    saved = store.get(scope, 'settings', 'finder_criteria')
+    if not saved:
+        return Selections()
+    if 'selections' in saved:
+        return Selections.model_validate(saved['selections'])
+    data = saved['criteria']
+    routes = [r for r in data['enabled_routes'] if r in ROUTES or r == MyGreenhouse.route]
+    return Criteria.model_validate({**data, 'enabled_routes': routes})
+
+
+def stored_settings(value):
+    key = 'selections' if isinstance(value, Selections) else 'criteria'
+    return {key: value.model_dump()}
+
+
+def engine_criteria(value):
+    if isinstance(value, Selections):
+        return derive(value)
+    # Older API records can also contain engine-level rules from the retired controls.
+    return value.model_copy(update={**UI_LIMITS, 'candidate_notes': '', 'dealbreakers': [], 'must_have_keywords': [],
+                                    'preference_checks': [], 'selection_guidance': []})
+
+
+def enqueue(store, scope, submitted=None):
+    require_profile(store, scope)
+    require_live()
+    budget = store.experiment_budget()
+    if budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
+        raise ValueError('Shared experiment allowance paused or exhausted')
+    settings = submitted or saved_settings(store, scope)
+    criteria = engine_criteria(settings)
+    criteria.validate_for_run()
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        active = db.execute("""SELECT id FROM runs WHERE scope=? AND status IN ('queued','running')
+            AND json_extract(payload,'$.agent')='finder' AND coalesce(json_extract(payload,'$.dry_run'),0)=0""",
+                            (scope,)).fetchone()
+        if active:
+            return active['id']
+        if submitted is not None:
+            db.execute("""INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
+                          DO UPDATE SET payload=excluded.payload""", (scope, 'settings', 'finder_criteria',
+                          json.dumps(stored_settings(criteria if isinstance(settings, Criteria) else settings)), now()))
+        run_id = ident()
+        payload = {'agent': 'finder', 'result_type': 'finder', 'criteria': criteria.model_dump(),
+                   'summary': 'Waiting for the local worker'}
+        if isinstance(settings, Selections):
+            payload['selections'] = settings.model_dump()
+        db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (run_id, scope, 'queued', json.dumps(payload), now()))
+    return run_id
+
+
+def execute_finder(store, run):
+    payload, scope, run_id = run['payload'], run['scope'], run['id']
+    try:
+        if payload.get('dry_run'):  # A demo left queued by an older UI must never become a paid run.
+            store.finish(scope, run_id, 'interrupted', {'summary': 'Legacy demo closed.'})
+            return
+        _, summary = run_live(store, scope, run_id, Criteria.model_validate(payload['criteria']))
+        reason = summary['stop_reason']
+        status = {'budget_stop': 'partial', 'failed': 'failed'}.get(reason, 'completed')
+        message = {'budget_stop': 'Search paused before the next paid request. Check the budget and provider status.',
+                   'failed': 'Search stopped after a provider or source error. Check the run trace.'}.get(
+                       reason, reason.replace('_', ' '))
+        if summary.get('warning'):
+            if reason in ('budget_stop', 'failed'):
+                message += ' ' + summary['warning']
+            else:
+                status, message = 'partial', summary['warning']
+    except ValueError as exc:
+        status, message = 'failed', str(exc)
+    except Exception as exc:
+        # Keep the shared daemon available for the next job. Raw transport errors may be private.
+        status, message = 'failed', f'Finder stopped ({type(exc).__name__})'
+    store.finish(scope, run_id, status, {'summary': message})

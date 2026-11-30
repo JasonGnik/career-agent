@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from career_agent.api import create_app
 from career_agent.config import KEYS
+from career_agent.finder.model import JUDGE_TOOL, REWRITE_TOOL, Judgment, Titles, judge, rewrite
 from career_agent.harness import execute
 from career_agent.providers import AnthropicProvider, BudgetStop
 from career_agent.store import Store
@@ -27,6 +28,26 @@ def response(blocks, cache=0):
         id='test-response', _request_id='test-request', stop_reason='tool_use' if any(b['type'] == 'tool_use' for b in blocks) else 'end_turn',
         usage=NS(input_tokens=100, output_tokens=20, cache_read_input_tokens=cache),
         content=[NS(model_dump=lambda b=b, **kwargs: b) for b in blocks])
+
+
+def test_finder_judge_trace_keeps_cost_and_ids_without_copying_posting_text(tmp_path, monkeypatch):
+    configure(monkeypatch, tmp_path)
+    posting = 'Synthetic full posting, including duties and employer requirements.'
+    def create(**args):
+        assert args['messages'][0]['content'] == posting
+        return response([{'type': 'text', 'text': posting}])  # Malformed model reply repeats its input.
+    monkeypatch.setattr('anthropic.Anthropic', lambda **kw: NS(messages=NS(
+        count_tokens=lambda **kw: NS(input_tokens=100), create=create)))
+    store = Store(tmp_path)
+    model = AnthropicProvider(store, 'one', 'finder')
+    tool = {'name': JUDGE_TOOL, 'description': 'Submit verdict', 'input_schema': Judgment.model_json_schema()}
+    reply = model.generate([{'role': 'user', 'content': posting}], [tool], 'Judge',
+                           stage='finder_judge/greenhouse_site_search')
+    assert reply.blocks[0]['text'] == posting and reply.cost > 0
+    events = store.events('one', 'finder')
+    assert posting not in json.dumps(events)
+    assert {'model_request', 'model_response', 'usage'} <= {e['kind'] for e in events
+        if e['payload'].get('call_id') == reply.call_id}
 
 
 def traced_run(store, monkeypatch):
@@ -165,3 +186,52 @@ def test_transient_timeout_retries_once_and_keeps_first_reservation(tmp_path, mo
     assert cost['unsettled_calls'] == 1
     kinds = [e['kind'] for e in store.events('one', 'run')]
     assert kinds.count('request_error') == 1 and 'model_response' in kinds
+
+
+@pytest.mark.parametrize('rewrite_as_text', [True, False])
+def test_finder_forces_one_schema_tool_and_preserves_completed_verdict(tmp_path, monkeypatch, rewrite_as_text):
+    from career_agent.finder.criteria import Criteria, JobRecord
+    configure(monkeypatch, tmp_path)
+    tools_called = []
+    titles = [f'Field Engineer {i}' for i in range(10)]
+    posting = 'Synthetic private posting body for the verifier.'
+    verdict = {'tier': 'stretch', 'score': 68, 'reason': 'Partial duties match.', 'summary': 'Implement solutions.',
+               'criteria_checks': [{'criterion': 'Role match', 'met': True, 'note': 'Relevant duties.'}],
+               'employment_type': None, 'salary': None}
+    def create(**args):
+        tool, = args['tools']
+        name = tool['name']
+        tools_called.append(name)
+        assert args['thinking'] == {'type': 'disabled'}
+        assert args['tool_choice'] == {'type': 'tool', 'name': name, 'disable_parallel_tool_use': True}
+        assert tool['input_schema'] == (Titles if name == REWRITE_TOOL else Judgment).model_json_schema()
+        value = {'titles': titles} if name == REWRITE_TOOL else verdict
+        if name == JUDGE_TOOL:
+            assert 1200 <= args['max_tokens'] <= 4000
+        if name == REWRITE_TOOL and rewrite_as_text:
+            return response([{'type': 'thinking'}, {'type': 'text', 'text': json.dumps(value)}])
+        return response([{'type': 'thinking'}, {'type': 'tool_use', 'name': name, 'input': value}])
+    monkeypatch.setattr('anthropic.Anthropic', lambda **kw: NS(messages=NS(
+        count_tokens=lambda **kw: NS(input_tokens=100), create=create)))
+    store = Store(tmp_path)
+    provider = AnthropicProvider(store, 'one', 'finder', model='claude-haiku-5-5')
+    criteria = Criteria(seed_titles=['Engineer'], target_roles=['Engineer'], enabled_routes=['greenhouse_site_search'])
+    job = JobRecord('Example', 'Field Engineer', 'Chicago', 'https://job-boards.greenhouse.io/example/jobs/10', None,
+                    posting, 'greenhouse_site_search', 'example')
+    assert rewrite(provider, criteria).value.titles == titles
+    reply = judge(provider, job, criteria, [])
+    assert reply.value.model_dump() == verdict
+    assert tools_called == [REWRITE_TOOL, JUDGE_TOOL]
+    events = store.events('one', 'finder')
+    traced = next(e['payload'] for e in events if e['kind'] == 'model_response' and e['payload']['call_id'] == reply.call_id)
+    assert traced['judgment'] == verdict and traced['stop_reason'] == 'tool_use'
+    assert posting not in json.dumps(events)
+
+
+def test_incomplete_judge_tool_keeps_partial_verdict_without_echoed_input():
+    from career_agent.finder.model import judge_response_trace
+    tool = {'type': 'tool_use', 'name': JUDGE_TOOL, 'input': {'tier': 'stretch', 'score': 68,
+            'description': 'Synthetic private posting body.'}}
+    trace = judge_response_trace([{'type': 'thinking'}, tool])
+    assert trace['partial_judgment'] == {'tier': 'stretch', 'score': 68}
+    assert trace['validation_error'] and 'private posting' not in json.dumps(trace)

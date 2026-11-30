@@ -1,0 +1,54 @@
+"""Shared CLI and worker execution, including the isolated offline workspace."""
+from ..config import readiness, settings
+from ..providers import AnthropicProvider
+from ..store import Store
+from .graph import Finder
+from .profile import NO_PROFILE, profile_summary
+from .sources import link_ok, live_index, source_registry
+
+DEMO_SCOPE = 'finder-demo'
+
+
+def demo_store(root):
+    return Store(root / DEMO_SCOPE)
+
+
+def live_status():
+    config = settings()
+    state = readiness(config, model_key='CAREER_FINDER_MODEL')
+    enabled = config['CAREER_ALLOW_LIVE'] == '1'
+    missing = list(state['missing']) if enabled else []
+    if config['CAREER_MODEL_PROVIDER'] != 'anthropic' or state['search_provider'] != 'tavily':
+        missing.append('Finder requires Anthropic and Tavily')
+    return {'live_enabled': enabled, 'ready': enabled and not missing,
+            'run_cap_usd': state['run_cap'], 'message': ', '.join(missing)}
+
+
+def require_live():
+    state = live_status()
+    if not state['ready']:
+        raise ValueError('Live calls are disabled: ' + (state['message'] or 'set CAREER_ALLOW_LIVE=1 in backend/.env'))
+
+
+def require_profile(store, scope):
+    facts = profile_summary(store, scope)['facts']
+    if not facts:
+        raise ValueError(NO_PROFILE)
+    return facts
+
+
+def run_live(store, scope, run_id, criteria, *, check_links=False):
+    require_live()
+    facts = require_profile(store, scope)
+    provider = AnthropicProvider(store, scope, run_id, model_key='CAREER_FINDER_MODEL')
+    sources = source_registry(live_index(provider, store, scope, run_id))
+    return Finder(store, scope, run_id, criteria, provider, sources,
+                  check_link=link_ok if check_links else None, facts=facts).run()
+
+
+def run_finder(store, scope, run_id, criteria, *, dry_run, check_links=False):
+    if not dry_run:
+        return run_live(store, scope, run_id, criteria, check_links=check_links)
+    from .demo import Demo
+    demo = Demo(criteria)
+    return Finder(store, scope, run_id, criteria, demo, demo.sources()).run()

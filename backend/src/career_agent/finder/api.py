@@ -1,0 +1,170 @@
+"""Local Finder settings, queue controls and a cursor over displayable Finder events."""
+import json
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import Field
+
+from ..models import StrictModel
+from .backlog import Backlog, skip_label
+from .criteria import Criteria
+from .outcome import feed_warning, finished_outcome
+from .profile import NO_PROFILE, profile_summary
+from .options import ROUTES, Selections, migrate, options
+from .queue import engine_criteria, enqueue, saved_settings, stored_settings
+from .runtime import live_status
+from .sources import MyGreenhouse
+
+
+class StartRun(StrictModel):
+    criteria: Criteria | Selections | None = None
+
+
+class Label(StrictModel):
+    feedback: Literal['yes', 'no']
+    note: str | None = Field(default=None, max_length=2000)
+
+
+def run_view(store, scope, row):
+    message = {'interrupted': 'The worker stopped before the run finished', 'running': 'Searching'}.get(
+        row['status'], row['summary'])
+    outcome = None
+    if row['status'] not in ('queued', 'running'):
+        with store.db() as db:
+            event = db.execute('''SELECT payload FROM events WHERE scope=? AND run_id=?
+                AND kind='finder_summary' ORDER BY id DESC LIMIT 1''', (scope, row['id'])).fetchone()
+            if event:
+                summary = json.loads(event['payload'])
+                outcome = summary.get('outcome')
+                if (outcome is None or 'reason_counts' not in outcome) and summary.get('overall'):
+                    outcome = finished_outcome(db, scope, row['id'], summary['overall'])
+                    # Replace the old worker's generic feed warning on already-finished runs.
+                    message = message.replace('Some employer feeds could not be read. Available matches were kept.', '').strip()
+                    if not outcome['saved']:
+                        message = message.replace(' Available matches were kept.', '')
+        if outcome and (notice := feed_warning(outcome)) and notice not in message:
+            message = notice if row['status'] == 'completed' else ' '.join(filter(None, (message, notice)))
+    return {'id': row['id'], 'status': row['status'], 'message': message, 'outcome': outcome,
+            'target_count': row['criteria']['target_count'], 'target_roles': row['criteria']['target_roles'],
+            'routes': row['criteria']['enabled_routes']}
+
+
+def finder_router(store, scope):
+    def reject_legacy_mode(request: Request):
+        # Old clients must not mistake a demo job ID for a live job ID.
+        if 'dry_run' in request.query_params:
+            raise HTTPException(422, 'Finder UI endpoints accept live records only')
+
+    router = APIRouter(prefix='/finder', dependencies=[Depends(reject_legacy_mode)])
+    backlog = Backlog(store, scope)
+
+    @router.get('/status')
+    def configuration():
+        status = live_status()
+        budget = store.experiment_budget()
+        if status['ready'] and budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
+            status.update(ready=False, message='Shared experiment allowance paused or exhausted')
+        if not profile_summary(store, scope)['facts']:
+            status.update(ready=False, message=NO_PROFILE)
+        return status
+
+    @router.get('/profile')
+    def profile():
+        return profile_summary(store, scope)
+
+    def run_row(run_id):
+        row = store.get_run(scope, run_id)
+        if not row or row.get('agent') != 'finder' or row.get('dry_run'):
+            raise HTTPException(404, 'Finder run not found')
+        return row
+
+    def validate_routes(criteria):
+        unknown = set(criteria.enabled_routes) - ROUTES.keys() - {MyGreenhouse.route}
+        if unknown:
+            raise HTTPException(422, 'Unknown Finder routes: ' + ', '.join(sorted(unknown)))
+
+    @router.get('/options')
+    def selection_options():
+        return options()
+
+    @router.get('/criteria')
+    def criteria(view: Literal['engine', 'selections'] = 'engine'):
+        saved = saved_settings(store, scope)
+        if view == 'selections':
+            return migrate(saved) if isinstance(saved, Criteria) else saved
+        return engine_criteria(saved)
+
+    @router.put('/criteria')
+    def save(body: Criteria | Selections):
+        engine = engine_criteria(body)
+        validate_routes(engine)
+        settings = engine if isinstance(body, Criteria) else body
+        store.put(scope, 'settings', 'finder_criteria', stored_settings(settings))
+        return settings
+
+    @router.post('/runs', status_code=202)
+    def start(body: StartRun = StartRun()):
+        try:
+            if body.criteria is not None:
+                validate_routes(engine_criteria(body.criteria))
+            run_id = enqueue(store, scope, body.criteria)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return run_view(store, scope, run_row(run_id))
+
+    @router.get('/runs/latest')
+    def latest():
+        with store.db() as db:
+            row = db.execute("""SELECT id FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='finder'
+                AND coalesce(json_extract(payload,'$.dry_run'),0)=0 ORDER BY created_at DESC, id DESC LIMIT 1""",
+                             (scope,)).fetchone()
+        return run_view(store, scope, run_row(row['id'])) if row else None
+
+    @router.get('/runs/{run_id}')
+    def status(run_id: str):
+        return run_view(store, scope, run_row(run_id))
+
+    @router.get('/runs/{run_id}/events')
+    def events(run_id: str, after: int = Query(default=0, ge=0)):
+        row = run_row(run_id)
+        # Filter in SQL so provider prompts and private profile inputs never enter this response.
+        with store.db() as db:
+            batch = db.execute("""SELECT id, kind, payload FROM events WHERE scope=? AND run_id=?
+                                  AND id>? AND kind GLOB 'finder_*' ORDER BY id LIMIT 201""",
+                               (scope, run_id, after)).fetchall()
+        items = []
+        for event in batch[:200]:
+            data = json.loads(event['payload'])
+            keys = ('route', 'title_variant', 'progress', 'reason', 'error_type', 'titles', 'fallback',
+                    'cost_usd', 'routes', 'overall', 'disabled_routes', 'stop_reason', 'company',
+                    'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated', 'posting_flag')
+            item = {'id': event['id'], 'kind': event['kind'].removeprefix('finder_'),
+                    **{k: data[k] for k in keys if k in data}}
+            if item['kind'] == 'dedupe_skip':
+                item['reason'] = skip_label(data.get('reason'))
+            if item['kind'] == 'judge' and data.get('judgment'):
+                item.update(tier=data['judgment']['tier'], score=data['judgment']['score'])
+            if item['kind'] == 'rank':
+                item['ranked_count'] = len(data['ranked'])
+            items.append(item)
+        return {'run': run_view(store, scope, row), 'events': items, 'has_more': len(batch) > 200}
+
+    @router.get('/backlog')
+    def jobs():
+        rows, _ = backlog.rank(engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date(), trim=False)
+        fields = ('id', 'company', 'title', 'location', 'url', 'posted_at', 'route', 'tier', 'score',
+                  'rank_score', 'reason', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
+                  'employment_type', 'salary', 'remote_status', 'posting_flag')
+        return [{k: r.get(k) for k in fields} for r in rows]
+
+    @router.post('/jobs/{job_id}/feedback')
+    def feedback(job_id: int, body: Label):
+        status = 'saved' if body.feedback == 'yes' else 'skipped'
+        try:
+            backlog.mark(job_id, body.feedback, body.note, status, backlog_only=True)
+        except ValueError as exc:
+            raise HTTPException(404, 'Job is no longer in this Finder backlog') from exc
+        return {'id': job_id, 'status': status, 'feedback': body.feedback}
+
+    return router
