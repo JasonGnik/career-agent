@@ -54,8 +54,19 @@ def country_name(code):
     return {'us': 'United States', 'ca': 'Canada', 'gb': 'United Kingdom'}.get(code.lower(), code)
 
 
+def posting_url(row):
+    # Guest search often omits the employer URL; the public Freehire job page still identifies the posting.
+    url = row.get('url') if isinstance(row.get('url'), str) else ''
+    if url.strip() and public_url(url):
+        return url.strip()
+    slug = row.get('public_slug') if isinstance(row.get('public_slug'), str) else ''
+    if not slug.strip():
+        return ''
+    return os.environ.get('FREEHIRE_API_URL', 'https://freehire.me').rstrip('/') + '/jobs/' + slug.strip()
+
+
 def opening(row):
-    title, company, url = (row.get(key) for key in ('title', 'company', 'url'))
+    title, company, url = row.get('title'), row.get('company'), posting_url(row)
     if not all(isinstance(value, str) and value.strip() for value in (title, company, url)) or not public_url(url):
         return None
     if not all(isinstance(row.get(key) or '', str) for key in ('location', 'description', 'work_mode', 'posted_at')):

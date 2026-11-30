@@ -112,6 +112,20 @@ def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch)
     assert events[-1][1]['scanned'] == 2 and events[-1][1]['title_matches'] == 1
 
 
+
+def test_freehire_uses_the_public_job_page_when_the_employer_url_is_blank(monkeypatch):
+    monkeypatch.setenv('FREEHIRE_API_URL', 'https://example.test')
+    def handle(request):
+        return httpx.Response(200, json={'data': [{
+            'public_slug': 'sample-platform', 'url': '', 'title': 'Implementation Manager, Platform',
+            'company': 'Sample Platform', 'location': 'Remote', 'countries': ['us'], 'work_mode': 'remote',
+            'posted_at': '2026-10-01', 'description': 'Lead customer implementations.'}]})
+    (job,) = Freehire(httpx.MockTransport(handle)).search(
+        'Implementation Manager', controls(workplace=['Remote']), branch([]))
+    assert job.url == 'https://example.test/jobs/sample-platform'
+    assert job.provider_id == 'freehire:sample-platform' and job.company == 'Sample Platform'
+
+
 def test_freehire_searches_chicago_and_remote_us_independently():
     events = []
     def handle(request):
