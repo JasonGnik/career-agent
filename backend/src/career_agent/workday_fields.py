@@ -468,9 +468,15 @@ def write_control(control, field, answer, paths):
         control.select_option(value)
     elif field.name.startswith('dateSection'):
         # Workday date parts are spin inputs that only accept typed digits.
-        control.first.focus()  # spin inputs sit under a display overlay, so clicking them fails
-        control.first.press_sequentially(value)
-        control.first.press('Tab')
+        # Clear first so leftover digits do not shift a later day or year (e.g. 2026 -> 2006).
+        box = control.first
+        box.focus()  # spin inputs sit under a display overlay, so clicking them fails
+        for _ in range(6):
+            box.press('Backspace')
+            box.press('Delete')
+        year = 'Year' in field.name or 'year' in field.id or 'Year' in field.id
+        box.press_sequentially(value.zfill(4 if year else 2))
+        box.press('Tab')
     elif field.type not in ('unsupported','file'):
         control.fill(value)
         control.blur()
