@@ -523,6 +523,15 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
     profile = dict(profile, _employer=job.get('company') or '')
     seen, written, letters = {}, {}, {}
     survey = normalize(step).startswith(('voluntary disclosure', 'self identify', 'self-identif', 'self identif'))
+    if (not page.evaluate(SCAN) and normalize(step).startswith(
+            ('application question', 'voluntary disclosure', 'self identify', 'self-identif', 'self identif'))):
+        # Those steps can show Save and Continue while skeletons still paint.
+        try:
+            page.wait_for_function("""() => {
+                return document.querySelectorAll('[data-automation-id^="formField-"]').length > 0;
+            }""", timeout=15000)
+        except PlaywrightTimeout:
+            pass
     for attempt in range(6):
         batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
         current_ids = {f.id for f in batch}
