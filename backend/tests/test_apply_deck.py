@@ -1,6 +1,7 @@
 import hashlib
 import json
 from datetime import date
+from pathlib import Path
 
 import httpx
 import pytest
@@ -10,9 +11,9 @@ from career_agent.api import create_app, LOCAL_SCOPE
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Draft
 from career_agent.ats_schema import FormField, parse_posting
-from career_agent.deck_answers import draft_answers, load_profile
+from career_agent.deck_answers import draft_answers, load_profile, memory_key
 from career_agent.deck_browser import fill_approved
-from career_agent.deck_offline import fixture_schema, local_form, offline_services, seed
+from career_agent.deck_offline import fixture_schema, fixture_with_letter, local_form, offline_services, seed
 from career_agent.deck_writing import letter_pdf, write_materials
 from career_agent.finder.backlog import Backlog
 from career_agent.finder.employer_url import destination
@@ -106,7 +107,7 @@ def test_grounded_batch_and_cost(store):
             return data
         return {'supported_indices':[u['index'] for u in context['units'] if 'rocket' not in u['text']]}
     def reader(posting):
-        form = fixture_schema(posting)
+        form = fixture_with_letter(posting)
         form.fields.append(field('Describe a project','textarea'))
         return form
     card = execute_deck(store, run, reader=reader, call=call)
@@ -283,7 +284,7 @@ def test_echo_rule_and_partial_provider_failure_preserve_review(store):
         from career_agent.providers import BudgetStop
         raise BudgetStop('Fake cap exhausted.')
     enqueue_prep(store, SCOPE, 1)
-    result = execute_deck(store, store.claim(), reader=fixture_schema, call=unavailable)
+    result = execute_deck(store, store.claim(), reader=fixture_with_letter, call=unavailable)
     assert result['answers']['first']['value'] == 'Example'
     assert not result['letter'] and any('BudgetStop' in f for f in result['flags'])
 
@@ -293,7 +294,7 @@ def test_finder_yes_enqueues_once_and_save_edits_survives_reload(store):
     for _ in range(2):
         client.post('/finder/jobs/1/feedback', json={'feedback':'yes','note':'Good fit'}).raise_for_status()
     assert len(store.runs(SCOPE)) == 1
-    card = execute_deck(store,store.claim(),reader=fixture_schema,call=offline_services()[1])
+    card = execute_deck(store,store.claim(),reader=fixture_with_letter,call=offline_services()[1])
     assert 'cover_letter' not in card['files']
     client.post('/apply-deck/1/decision', json={'action':'save','version':card['version'],
                 'edits':{'first':'Sample'},'letter':'A reviewed example.'}).raise_for_status()
@@ -373,7 +374,7 @@ def test_refresh_requires_new_review_and_status_excludes_hidden(store, monkeypat
     monkeypatch.setattr('sys.argv',['deck','status','1','--offline'])
     main()
     summary = json.loads(capsys.readouterr().out)['cards'][0]
-    assert [f['id'] for f in summary['questions']] == ['first','resume'] and not summary['missing']
+    assert [f['id'] for f in summary['questions']] == ['first','resume','cover_letter'] and not summary['missing']
 
 
 @pytest.mark.parametrize('flags,remember', [([],False),(['--no-remember'],False),(['--remember'],True)])
@@ -405,3 +406,251 @@ def test_uploaded_letter_satisfies_an_unmounted_alternative(store):
         assert result['status'] == 'dry_run_filled' and not activity
         assert [(f['id'],f['status']) for f in result['readback'][-2:]] == [
             ('cover_letter','filled'),('cover_letter_text','blank')]
+
+
+TEMPLATE = """Hello {company},
+
+Regarding {role}. What stands out to me is {reason}.
+
+{proof}
+
+Regards,
+{name}
+
+## Proof points
+- first: I made a demo calendar.
+- report: I built  12 reports: the {role} placeholder in the sample is literal.
+- books: I designed the neighborhood book exchange calendar.
+"""
+SELECTION = dict(reason='turning complex usage data into clear recommendations that help customer support teams decide '
+                        'which training materials to revise and where new guidance could reduce confusion', proof_id='report')
+
+
+@pytest.mark.parametrize('kind', ['file', 'textarea', 'text'])
+def test_template_slots_proof_and_edit(store, kind):
+    (store.app_path.parent / 'letter-template.md').write_text(TEMPLATE)
+    (store.app_path.parent / 'apply-profile.json').write_text('{"first_name":"Sample","last_name":"Applicant"}')
+    with store.db() as db:
+        db.execute('DELETE FROM profile_facts')
+    calls = []
+    def call(step, context):
+        calls.append(step.name)
+        assert step.model_key == 'CAREER_COVER_MODEL' and step.limit <= 200
+        assert set(context) == {'posting', 'proof_points'}
+        return {**SELECTION, 'reason': SELECTION['reason'] + '.  '}
+    def schema(posting):
+        form = fixture_schema(posting)
+        form.fields.append(field('Cover letter', kind, file_upload=kind == 'file'))
+        return form
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=schema, call=call)
+    assert calls == ['select_letter_proof']
+    assert card['letter'] == ('Hello Example Studio,\n\nRegarding Engineer. What stands out to me is ' + SELECTION['reason'] +
+        '.\n\nI built  12 reports: the {role} placeholder in the sample is literal.\n\nRegards,\nSample Applicant')
+    assert card['letter_field_ids'] == ['Cover letter'] and card['proof_id'] == 'report' and not card['letter_needs_review']
+    answer = card['answers']['Cover letter']
+    assert answer['source'] == 'letter template' and answer['value'] == ('cover_letter' if kind == 'file' else card['letter'])
+    edited = decide(store, SCOPE, 1, action='save', version=card['version'], letter='My reviewed version.')
+    assert edited['letter'] == 'My reviewed version.'
+    assert edited['answers']['Cover letter']['value'] == ('cover_letter' if kind == 'file' else edited['letter'])
+    if kind != 'file':
+        long_letter = 'A reviewed paragraph.\n\n' * 90
+        accepted = decide(store, SCOPE, 1, action='accept', version=edited['version'], letter=long_letter)
+        assert accepted['answers']['Cover letter']['value'] == long_letter.strip()
+        assert 'cover_letter' not in accepted['files']
+
+
+@pytest.mark.parametrize('bad', [
+    {'reason': 'Sample word ' * 18}, {'reason': 'My previous role was similar.'},
+    {'reason': 'The work fits me.'}, {'reason': "I'm a qualified engineer."},
+    {'reason': 'The applicant built reporting software.'},
+    {'reason': 'The team works together. Feedback is valuable.'},
+    {'reason': 'Reviewing OPEN records, in the morning is worthwhile.'},
+    {'reason': 'designing routes for 14 depots'}, {'reason': 'organizing books across twelve libraries'},
+    {'reason': 'updating the neighborhood book exchange calendar for volunteers', 'proof_id': 'books'},
+    {'proof_id': 'invented'}, {'reason': ''},
+])
+def test_invalid_selection_retries_once_then_flags_fallback(store, bad):
+    path = store.app_path.parent / 'letter-template.md'
+    path.write_text(TEMPLATE)
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.description',?)",
+                   ('The daily work includes reviewing open records in the morning.',))
+    calls = []
+    def call(step, context):
+        calls.append(step.name)
+        if len(calls) == 2:
+            assert context['previous_response_error']
+        return {**SELECTION, **bad}
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=fixture_with_letter, call=call)
+    assert calls == ['select_letter_proof'] * 2
+    assert card['proof_id'] == 'first' and card['letter_needs_review']
+    assert 'What stands out to me is the Engineer work described in the posting.\n' in card['letter']
+    assert 'I made a demo calendar.' in card['letter']
+    assert card['answers']['cover_letter']['needs_review'] and any('fallback' in f for f in card['flags'])
+
+
+@pytest.mark.parametrize('reason', [
+    'the chance to embed with client engineering teams and turn messy enterprise data into clear answers about AI value',
+    'owning technical evaluations from first demo through security review for mid-market IT buyers',
+    'the opportunity to help product teams turn complex usage data into clear recommendations that guide '
+    'decisions about training and support for customers who need help getting started with unfamiliar software',
+])
+def test_template_recovers_on_retry_and_survives_question_writer_failure(store, reason):
+    (store.app_path.parent / 'letter-template.md').write_text(TEMPLATE)
+    def reader(posting):
+        form = fixture_with_letter(posting)
+        form.fields.append(field('Describe a project', 'textarea'))
+        return form
+    calls = []
+    def call(step, context):
+        calls.append(step.name)
+        if step.name == 'select_letter_proof':
+            if len(calls) == 1:
+                return {**SELECTION, 'reason': 'word ' * 31}
+            assert context['previous_response_error'] == (
+                'The reason was 31 words. Shorten the employer-work noun phrase to at most 30 words.')
+            return {**SELECTION, 'reason': reason}
+        raise ValueError('Offline question writer unavailable')
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=reader, call=call)
+    assert calls == ['select_letter_proof', 'select_letter_proof', 'draft_apply_answers']
+    assert card['proof_id'] == 'report' and not card['letter_needs_review']
+    assert card['missing'] == [['Describe a project']] and f'What stands out to me is {reason}.' in card['letter']
+
+
+@pytest.mark.parametrize('template', [True, False])
+@pytest.mark.parametrize('has_question', [True, False])
+def test_no_letter_field_skips_all_letter_work(store, template, has_question):
+    if template:
+        (store.app_path.parent / 'letter-template.md').write_text(TEMPLATE)
+    def schema(posting):
+        form = fixture_schema(posting)
+        form.fields.extend([field('Cover letter', 'hidden'), field('Consent to share cover letter', 'text')])
+        if has_question:
+            form.fields.append(field('Why does this role interest you?', 'textarea'))
+        return form
+    fake = offline_services()[1]
+    calls = []
+    def call(step, context):
+        calls.append(step.name)
+        if step.name == 'check_apply_card':
+            assert all(u['purpose'] == 'answer' for u in context['units'])
+        return fake(step, context)
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=schema, call=call)
+    assert calls == (['draft_apply_answers', 'check_apply_card'] if has_question else [])
+    assert not card['letter'] and not card['letter_field_ids'] and not card['flags'] and card['proof_id'] is None
+    if has_question:
+        assert card['answers']['Why does this role interest you?']['value']
+
+
+def test_unplug_template_on_refresh_restores_generated_writer(store):
+    path = store.app_path.parent / 'letter-template.md'
+    path.write_text(TEMPLATE)
+    fake = offline_services()[1]
+    enqueue_prep(store, SCOPE, 1)
+    first = execute_deck(store, store.claim(), reader=fixture_with_letter, call=fake)
+    assert first['proof_id'] == 'first'
+    path.unlink()
+    enqueue_prep(store, SCOPE, 1, refresh=True)
+    card = execute_deck(store, store.claim(), reader=fixture_with_letter, call=fake)
+    assert card['proof_id'] is None and card['letter'].startswith('Dear Example Studio hiring team,')
+    assert 'No letter template; using generated letter' in card['flags']
+
+
+def test_malformed_template_is_reviewable_without_generated_substitute(store):
+    (store.app_path.parent / 'letter-template.md').write_text(TEMPLATE + '- first: duplicate ID\n')
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=fixture_with_letter, call=lambda *_: pytest.fail('Unexpected call'))
+    assert card['letter_field_ids'] and card['letter_needs_review'] and card['letter'] == ''
+    assert any('unique' in flag for flag in card['flags'])
+
+
+def test_template_respects_personal_letter_instructions(store):
+    (store.app_path.parent / 'letter-template.md').write_text(TEMPLATE)
+    def reader(posting):
+        form = fixture_with_letter(posting)
+        form.fields[-1].description = 'Please do not use AI to draft your cover letter.'
+        return form
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=reader, call=lambda *_: pytest.fail('Unexpected selection'))
+    assert card['letter_needs_review'] and not card['letter'] and card['proof_id'] is None
+
+
+def test_private_standard_answers_and_current_location(store):
+    root = store.app_path.parent
+    example = Path(__file__).resolve().parents[1] / 'apply-profile.example.json'
+    cfg = json.loads(example.read_text())
+    cfg['standard_answers'].append(dict(match=['describe a project'], answer=None, flag=True, note='Pick a new project.'))
+    (root / 'apply-profile.json').write_text(json.dumps(cfg))
+    prefix_options = [dict(label='Yes, occasionally', value='available'), dict(label='No', value='declined')]
+    startup = field('Have you worked at an early stage startup?', 'single_select',
+                    options=[*prefix_options, dict(label='YES', value='exact')])
+    startup.raw_type = 'radio'
+    years = field('YEARS  of software engineering experience *', 'number')
+    relocation = field('Are you OPEN TO RELOCATION?', 'single_select', options=prefix_options)
+    ambiguous = field('Willing to relocate?', 'single_select',
+                      options=[*prefix_options, dict(label='Yes, always', value='always')])
+    travel = field('Willing to travel?', 'boolean', required=False)
+    project = field('Describe a project', 'textarea')
+    store.put(SCOPE, 'apply_answer', memory_key(project, 'Example Studio'),
+              dict(answer='Old example.', question=project.label, finder_id=88, approved_at='2026-01-01'))
+    consent = field('I consent to travel', 'boolean')
+    survey = field('Travel', 'single_select', options=prefix_options, survey=True, required=False)
+    city, location = field('What is your current city?'), field('What is your current location?')
+    def schema(posting):
+        return fixture_schema(posting).model_copy(update={
+            'fields': [years, startup, relocation, ambiguous, travel, project, consent, survey, city, location]})
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=schema, call=lambda *_: pytest.fail('Unexpected writing call'))
+    a = card['answers']
+    assert a[years.id]['value'] == '0' and a[startup.id]['value'] == 'exact'
+    assert a[relocation.id]['value'] == 'available' and 'Sample Harbor' in a[relocation.id]['reason']
+    assert a[ambiguous.id]['value'] is None and a[ambiguous.id]['needs_review']
+    assert a[travel.id]['value'] is None and a[travel.id]['needs_review']
+    assert a[travel.id]['reason'] == 'Needs your answer: Check the trip frequency and destinations.'
+    assert a[project.id]['value'] is None and a[project.id]['source'] == 'standard answer'
+    assert a[consent.id]['value'] is None and 'acknowledgement' in a[consent.id]['reason']
+    assert a[survey.id]['value'] is None and not a[survey.id]['needs_review']
+    assert a[city.id]['value'] == 'Example City' and a[location.id]['value'] == 'Example City, Oregon, United States'
+
+
+def test_question_bank_counts_scoped_unanswered_labels_and_cli_order(store, monkeypatch, capsys):
+    from career_agent.apply_deck import main
+    choices = [dict(value='a', label='Weekdays'), dict(value='b', label='Weekends')]
+    label = 'Preferred shift?'
+    question = field(label, 'single_select', options=choices)
+    memory = field('Favorite editor')
+    store.put(SCOPE, 'apply_answer', memory_key(memory, 'Example Studio'),
+              dict(answer='SampleEdit', question=memory.label, finder_id=8, approved_at='2026-09-01'))
+    def schema(posting):
+        fields = [question, field('First name', alternative_group='name'), field('Alternate name', alternative_group='name'),
+                  memory, field('Hidden field', 'hidden'), field('Optional survey', survey=True, required=False)]
+        if question.label == label:
+            fields += [field('PREFERRED  SHIFT? *'), field('Lunch preference', required=False)]
+        return fixture_schema(posting).model_copy(update={'fields': fields})
+    enqueue_prep(store, SCOPE, 1)
+    run = store.claim()
+    execute_deck(store, run, reader=schema, call=lambda *_: pytest.fail('Unexpected call'))
+    execute_deck(store, run, reader=schema, call=lambda *_: pytest.fail('Already prepared'))
+    first = store.get(SCOPE, 'question_bank', 'preferred shift?')
+    assert first['count'] == 1 and first['first_seen'] == first['last_seen']
+    assert first['type'] == 'single_select' and first['options'] == ['Weekdays', 'Weekends']
+    with store.db() as db:
+        db.execute("""INSERT INTO finder_jobs(scope,run_id,canonical_url,company_key,route,posting,created_at,status)
+            SELECT scope,run_id,canonical_url||'2','second',route,json_set(posting,'$.company','Second Example Studio',
+                '$.url',canonical_url||'2'),created_at,'saved' FROM finder_jobs WHERE id=1""")
+    question.label = 'Preferred  SHIFT?'
+    enqueue_prep(store, SCOPE, 2)
+    execute_deck(store, store.claim(), reader=schema, call=lambda *_: pytest.fail('Unexpected call'))
+    store.put('different-candidate', 'question_bank', 'private', dict(label='Private example', count=99))
+    monkeypatch.setenv('CAREER_DATA_DIR', str(store.app_path.parent.parent))
+    monkeypatch.setattr('sys.argv', ['deck', 'questions', '--offline'])
+    main()
+    shift, lunch = json.loads(capsys.readouterr().out)
+    assert shift['id'] == first['id'] and shift['label'] == question.label and shift['count'] == 2
+    assert shift['first_seen'] == first['first_seen'] and shift['last_seen'] >= first['last_seen']
+    assert shift['employer'] == 'Second Example Studio' and shift['finder_id'] == 2
+    assert lunch['id'] == 'lunch preference' and lunch['count'] == 1

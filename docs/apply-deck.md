@@ -19,16 +19,25 @@ Keep the base resume PDF under the private data directory. Copy `backend/apply-p
 | `fallback_salary_text` | Optional suggestion shown for review when the pay question cannot be answered. |
 | `eeo_policy` | `decline`. Optional survey answers stay blank. A required survey needs an identifiable decline option or personal input. |
 | `resume_pdf` | Absolute path inside the private directory, up to 5 MB. If omitted, the worker can use the selected original uploaded PDF. |
+| `standard_answers` | Optional ordered list of screening answers. The fictional profile example includes experience, startup work, relocation and travel. |
+
+Each standard answer has a `match` array, an `answer`, an optional `flag` and an optional `note`. Each match term is a case-insensitive regex search on the question label after whitespace normalization. Plain words match as substrings. The first matching rule wins over answer memory. For select and radio controls the deck prefers an exact option label, then a unique prefix. Ambiguous choices stay blank. A note appears beside the answer. Set `answer` to `null` and `flag` to `true` to leave the field blank and show “Needs your answer” with your note. Personal consents and survey controls keep their existing handling. Current city and location questions use the respective profile values.
 
 The file overlays the existing application profile for deck preparation. Missing facts stay unknown. Greenhouse cards include the hosted phone-country and education controls. The worker uses the profile country, or defaults to United States when the profile confirms US work authorization and the number validates as a US number. Education answers cite a single imported school record. Prep checks the public school and discipline lists. It prefers an exact label, then a unique match for the main subject or school. An offered “Other” needs review. Missing matches stay blank. Lever location searches use the city and verify the selected label against the hidden location record when available. A job-specific PDF replacement can be selected on the card. The worker verifies the selected bytes at upload.
 
 ## Review and cost
 
-The card shows the employer posting, score, cover letter, questions, sources and required gaps. **E** focuses the letter. Edit individual fields, then **Save edits** or **Accept**. The worker renders the final letter as a one-page PDF and uses its text for a cover-letter text field. **N** opens skip reasons. Both Finder and Apply save the reason to the Finder job. The already-applied notice also considers a previously accepted deck card at the same employer. A prior card acceptance can therefore produce a notice before any employer submission.
+The card shows the employer posting, score, cover letter, questions, sources and required gaps. **E** focuses the letter when present. Edit individual fields, then **Save edits** or **Accept**. The worker renders the final letter as a one-page PDF when an upload uses it. A text-only field receives the reviewed text directly. **N** opens skip reasons. Both Finder and Apply save the reason to the Finder job. The already-applied notice also considers a previously accepted deck card at the same employer. A prior card acceptance can therefore produce a notice before any employer submission.
 
 Answer memory lives in scoped `apply_answer` records. Select **Save eligible answers for reuse** before saving or accepting in the web deck to remember reusable answers. On CLI acceptance, both the default and `--no-remember` keep edits on this card. Pass `--remember` to opt in. Previously stored memory remains available. Salary, legal status, personal consent, demographic choices and employer-specific motivation require the current profile, posting or personal decision.
 
-The first call drafts the letter and free-text answers together. The second checks the wording against the posting and profile facts and proposes targeted repairs for failed units. A third call independently checks only the replacements that passed local checks. The five-word overlap rule applies to employer posting text. Applicants can reuse their own resume wording. The card retains editable letters and motivation drafts with unresolved issues and identifies the wording that needs review. The letter target is 170–280 words. Accept renders the final reviewed text into a one-page PDF. All calls use `CAREER_COVER_MODEL` (Haiku by default), the existing charge ledger, `CAREER_RUN_CAP_USD`, and `CAREER_TOTAL_CAP_USD`. Actual charges depend on token use and whether repairs are needed.
+### Cover letter template
+
+Copy `backend/letter-template.example.md` to `$CAREER_DATA_DIR/letter-template.md`. Write the greeting, paragraphs and sign-off as plain text. Use `{company}` and `{role}` for the posting's company and title, and `{name}` for the name in the application profile. Put the sentence frame and punctuation in the template, for example `What stands out to me is {reason}.` If your existing template puts `{reason}` on its own, replace that slot with the framed sentence. Place `{proof}` where you want your evidence. Finish with a line containing `## Proof points`, followed by one `- id: text` line per proof. Use unique IDs without spaces. Order the proofs with your preferred fallback first.
+
+For a form with a cover-letter upload or text field, one call to `CAREER_COVER_MODEL` selects a proof ID and supplies a noun phrase about the employer’s posted work. The target is 12–20 words, with a maximum of 30. The phrase may start lowercase and must omit numbers, first-person language, applicant claims and references to the proof. The deck strips a trailing period and checks for five-word lifts from the posting or proofs. An invalid selection gets one retry with the specific validation error. If it fails again, the deck inserts “the {role} work described in the posting”, selects the first proof and flags the card for review. The selected proof goes into `{proof}` verbatim. The card shows its ID, and you can edit the assembled letter before acceptance.
+
+Removing the private template restores the existing generated letter and adds “No letter template; using generated letter” to the card. That writer drafts the letter and free-text answers together, then checks them against profile evidence. With a template or a form without a letter field, free-text questions use their own drafting and evidence checks. A form without a letter field incurs zero letter calls. The existing charge ledger, `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD` apply.
 
 ## Browser execution
 
@@ -45,6 +54,8 @@ Greenhouse, Ashby and Lever use the public form readers. Lever also needs the pu
 Greenhouse preparation also reads the public hosted form for education and other controls missing from the board API. On its hosted uploader, readback requires a visible filename and completion without a progress indicator or error. An invisible reCAPTCHA badge appears as a submission-time risk on the card. A visible verification challenge still requires manual action. Ashby fills use the current field selectors after comparing the reviewed question identities, labels, types, options and requirements.
 
 ## CLI
+
+`python -m career_agent.apply_deck questions` prints the private question bank as JSON, most frequently seen first. Each completed preparation records each unanswered label that needs input once, including optional questions marked for review. Re-preparing counts a new sighting. The record keeps the first and latest timestamps, count, and the latest example's label, control type, option labels, employer and Finder ID. Answered alternatives and skipped optional questions are excluded. Use `questions --offline` for the isolated fixture bank.
 
 Run these from the worktree. Use an existing private data directory with the configured provider, an agreed spending cap and a real saved Finder ID for the operator test.
 
@@ -63,13 +74,16 @@ The CLI takes the worker lease and executes only the requested card. Replace 123
 
 To retest an existing dry run after a form or drafting fix, use `prepare "$JOB_ID" --refresh` with submission disabled. This queues fresh writing and replaces the old draft and card-specific edits. Review the new card before accepting again. The tracker retains prior events and cumulative cost. A card previously authorized for real dispatch cannot be refreshed this way.
 
-For a synthetic run, use a fresh directory and the fixture ID. This exercises local Chromium and fake writing in an isolated `deck-offline` subdirectory.
+Run the synthetic example from `backend/` with a fresh directory and the fixture ID. The offline CLI reads its profile and template from an isolated `deck-offline` subdirectory and uses local Chromium and fake writing.
 
 ```sh
 export CAREER_DATA_DIR="$(mktemp -d)"
+mkdir -p "$CAREER_DATA_DIR/deck-offline"
+cp letter-template.example.md "$CAREER_DATA_DIR/deck-offline/letter-template.md"
 uv run python3 -m career_agent.apply_deck prepare 1 --offline
+uv run python3 -m career_agent.apply_deck questions --offline
 uv run python3 -m career_agent.apply_deck accept 1 --offline
 uv run python3 -m career_agent.apply_deck status --offline
 ```
 
-The API exposes `GET /apply-deck`, `POST /apply-deck/prepare`, `POST /apply-deck/<id>/decision`, `GET /apply-deck/<id>/screenshot` and `GET /apply-deck/activity`. Decisions check the card version. Private SQLite records of kinds `apply_card`, `apply_answer` and `application` preserve the material, approval and tracker evidence. Compare one card’s required-field readback with its screenshot during the first operator test.
+The API exposes `GET /apply-deck`, `POST /apply-deck/prepare`, `POST /apply-deck/<id>/decision`, `GET /apply-deck/<id>/screenshot` and `GET /apply-deck/activity`. Decisions check the card version. Private SQLite records of kinds `apply_card`, `apply_answer`, `question_bank` and `application` preserve the material, recurring questions, approval and tracker evidence. Compare one card’s required-field readback with its screenshot during the first operator test.

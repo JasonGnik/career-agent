@@ -9,15 +9,16 @@ from collections import Counter
 from pathlib import Path
 
 
+from .application_judgment import normalize
 from .applications import _write
-from .ats_consent import human_only
 from .ats_drafting import Draft
 from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
 from .ats_schema import ApplicationForm, coverage, parse_posting, required_groups, reviewed_form
 from .claim_checker import metered_calls
-from .deck_answers import cover_field, draft_answers, load_profile, memory_key, posting_salary, standard
+from .deck_answers import draft_answers, load_profile, memory_key, posting_salary, standard, writable_letter
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
+from .deck_template import template_letter
 from .deck_writing import letter_pdf, write_materials
 from .finder.backlog import Backlog, company_key, visible_job_ids
 from .finder.model import verdict_band
@@ -114,6 +115,33 @@ def missing(form, answers):
     return [sorted(g) for g in required_groups(form.fields) if not g & present]
 
 
+def record_questions(db, scope, finder_id, prepared):
+    fields = prepared['form']['fields']
+    answers = prepared['answers']
+    filled_groups = {f['alternative_group'] for f in fields if f['alternative_group'] and answers[f['id']]['value']}
+    seen = set()
+    stamp = now()
+    for field in fields:
+        answer = answers[field['id']]
+        if (field['type'] == 'hidden' or field['alternative_group'] in filled_groups or answer['value']
+                or not (field['required'] or answer['needs_review'])):
+            continue
+        key = normalize(field['label'])
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        prior = db.execute("SELECT payload FROM records WHERE scope=? AND kind='question_bank' AND id=?",
+                           (scope, key)).fetchone()
+        previous = json.loads(prior[0]) if prior else {}
+        options = [o['label'] for o in field['options']]
+        if field['type'] == 'boolean' and not options:
+            options = ['Yes', 'No']
+        _write(db, scope, 'question_bank', key, dict(
+            label=field['label'], type=field['type'], options=options,
+            first_seen=previous.get('first_seen', stamp), last_seen=stamp, count=previous.get('count', 0) + 1,
+            employer=prepared['job']['company'], finder_id=finder_id), stamp)
+
+
 def prep(store, scope, card, *, reader=read_deck_form, call=None, transport=None):
     job = card['job']
     resolved = Backlog(store, scope).resolve(card['finder_id'], transport=transport)
@@ -133,27 +161,37 @@ def prep(store, scope, card, *, reader=read_deck_form, call=None, transport=None
                                        {k: Path(v).name for k, v in files.items()}, cfg, facts)
     prepare_education(posting, form.fields, answers, transport)
     call = call or metered_calls(store, scope, card['prep_run_id'], job_id=app_id(card['finder_id']))
+    name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
+    letter_fields = [f for f in form.fields if writable_letter(f)]
+    template = store.app_path.parent / 'letter-template.md'
+    generate = bool(letter_fields) and not template.exists()
+    letter, proof_id, flags = '', None, []
+    if generate:
+        flags.append('No letter template; using generated letter')
+    elif letter_fields:
+        letter, proof_id, flags = template_letter(template, call, job, name, letter_fields)
     try:
-        name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
-        letter, prose, citations, flags = write_materials(call, job, facts, questions, name)
+        generated, prose, citations, writing_flags = write_materials(call, job, facts, questions, name, include_letter=generate)
+        if generate:
+            letter = generated
+        flags.extend(writing_flags)
     except Exception as exc:
-        # The job and its free, deterministic answers remain reviewable after a cap or provider failure.
-        letter, prose, citations = '', {}, []
-        flags = [f'Writing paused ({type(exc).__name__}). Review or supply the missing text.']
+        prose, citations = {}, []
+        flags.append(f'Writing paused ({type(exc).__name__}). Review or supply the missing text.')
     letter_needs_review = any(flag.startswith('Cover letter') for flag in flags)
-    for f in form.fields:
-        if human_only(f) or f.type in ('unsupported', 'hidden') or f.survey:
-            continue
-        if letter and cover_field(f) and f.type in ('file','text','textarea'):
-            answers[f.id] = standard('cover_letter' if f.file_upload else letter, 'Generated cover letter.', 'model draft')
+    answers.update(prose)
+    if letter:
+        for f in letter_fields:
+            reason = 'Candidate template with selected proof point.' if proof_id else 'Generated cover letter.'
+            answers[f.id] = standard('cover_letter' if f.file_upload else letter, reason,
+                                     'letter template' if proof_id else 'model draft')
             answers[f.id].needs_review = letter_needs_review
-        elif f.id in prose:
-            answers[f.id] = prose[f.id]
     values = {k: a.model_dump() for k, a in answers.items()}
     blanks = missing(form, values)
     return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), answers=values,
         files=files, hashes={k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()},
-        letter=letter, letter_needs_review=letter_needs_review, citations=citations, flags=form.risk_flags + flags, missing=blanks)
+        letter=letter, proof_id=proof_id, letter_field_ids=[f.id for f in letter_fields], letter_needs_review=letter_needs_review,
+        citations=citations, flags=form.risk_flags + flags, missing=blanks)
 
 
 def attachment(store, job_id, field_id, content):
@@ -188,16 +226,16 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         form = ApplicationForm.model_validate(card['form'])
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
-        if letter is not None and letter != card['letter']:
+        letter_fields = [f for f in form.fields if writable_letter(f)]
+        if letter_fields and letter is not None and letter != card['letter']:
             card['letter'] = letter.strip()
             card['letter_needs_review'] = False
             card['flags'] = [flag for flag in card.get('flags', []) if not flag.startswith('Cover letter')]
             card['files'].pop('cover_letter', None)
             card['hashes'].pop('cover_letter', None)
-            for f in form.fields:
-                if cover_field(f) and not human_only(f) and f.type in ('text','textarea','file'):
-                    value = ('cover_letter' if f.file_upload else card['letter']) if card['letter'] else None
-                    answers[f.id] = standard(value, 'Reviewed letter.', 'job_answer').model_dump()
+            for f in letter_fields:
+                value = ('cover_letter' if f.file_upload else card['letter']) if card['letter'] else None
+                answers[f.id] = standard(value, 'Reviewed letter.', 'job_answer').model_dump()
         for key, value in (edits or {}).items():
             f = fields.get(key)
             if not f or f.type in ('hidden','unsupported'):
@@ -237,7 +275,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if action == 'save':
             transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
             return card
-        if card['letter']:
+        if card['letter'] and any(f.file_upload and answers[f.id]['value'] == 'cover_letter' for f in letter_fields):
             data = letter_pdf(card['letter'])
             card['files']['cover_letter'] = save_pdf(store.app_path.parent, data)
             card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
@@ -251,6 +289,8 @@ def execute_deck(store, run, *, reader=read_deck_form, call=None, filler=fill_ap
     payload, scope = run['payload'], run['scope']
     card = store.get(scope, KIND, app_id(payload['finder_id']))
     stage = payload['stage']
+    if stage == 'prepare' and (card['status'] != 'preparing' or card['prep_run_id'] != run['id']):
+        return card
     updates = {}
     if payload.get('offline'):
         from .deck_offline import offline_services
@@ -280,6 +320,10 @@ def execute_deck(store, run, *, reader=read_deck_form, call=None, filler=fill_ap
         db.execute('BEGIN IMMEDIATE')
         current = _card(db, scope, payload['finder_id'])
         if stage == 'prepare':
+            if current['status'] != 'preparing' or current['prep_run_id'] != run['id']:
+                return current
+            if 'form' in updates:
+                record_questions(db, scope, current['finder_id'], updates)
             cost = store.run_cost(scope, run['id'])
             updates.update(cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'], held_usd=cost['reserved_usd'])
         transition(db, scope, current, status, **updates)
@@ -325,7 +369,7 @@ def deck(store, scope):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('prepare','accept','status'))
+    parser.add_argument('action', choices=('prepare','accept','status','questions'))
     parser.add_argument('id', nargs='?', type=int)
     parser.add_argument('--edits', default='{}', help='JSON object keyed by form field ID')
     parser.add_argument('--offline', action='store_true')
@@ -339,6 +383,9 @@ def main():
     root = Path(os.getenv('CAREER_DATA_DIR', Path(__file__).resolve().parents[3] / '.data'))
     scope = 'local-candidate'
     store = Store(root / 'deck-offline' if args.offline else root)
+    if args.action == 'questions':
+        print(json.dumps(sorted(store.all(scope, 'question_bank'), key=lambda q: (-q['count'], q['id'])), indent=2))
+        return
     Backlog(store, scope)
     if args.offline:
         from .deck_offline import seed

@@ -3,7 +3,7 @@
   "last_name": "Applicant",
   "email": "applicant@example.invalid",
   "phone": "+1-202-555-0147",
-  "location": null,
+  "location": { "city": "Example City", "state": "Oregon", "country": "United States" },
   "linkedin_url": null,
   "github_url": null,
   "website": null,
@@ -13,5 +13,11 @@
   "salary_policy": "posting_range",
   "fallback_salary_text": "Review the responsibilities and specify a range.",
   "eeo_policy": "decline",
+  "standard_answers": [
+    { "match": ["years.*software engineering experience"], "answer": "0", "flag": false, "note": "" },
+    { "match": ["worked at an early[- ]stage startup"], "answer": "Yes", "flag": false, "note": "" },
+    { "match": ["willing to relocate", "open to relocation"], "answer": "Yes", "flag": false, "note": "Example City or Sample Harbor." },
+    { "match": ["\\btravel\\b"], "answer": null, "flag": true, "note": "Check the trip frequency and destinations." }
+  ],
   "resume_pdf": "/absolute/path/to/private-career-data/base-resume.pdf"
 }
