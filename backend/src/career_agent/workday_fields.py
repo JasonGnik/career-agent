@@ -471,9 +471,8 @@ def write_control(control, field, answer, paths):
         # Clear first so leftover digits do not shift a later day or year (e.g. 2026 -> 2006).
         box = control.first
         box.focus()  # spin inputs sit under a display overlay, so clicking them fails
-        for _ in range(6):
-            box.press('Backspace')
-            box.press('Delete')
+        box.press('Control+A')
+        box.press('Backspace')
         year = 'Year' in field.name or 'year' in field.id or 'Year' in field.id
         box.press_sequentially(value.zfill(4 if year else 2))
         box.press('Tab')
@@ -536,7 +535,16 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
     else:
-        raise ValueError('Workday fields kept changing on this step.')
+        # Date widgets and late-appearing survey controls can remount after each
+        # write. Verify the last scan instead of failing the step outright.
+        batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
+        current_ids = {f.id for f in batch}
+        for key in set(written) - current_ids:
+            written.pop(key)
+            seen.pop(key, None)
+            letters.pop(key, None)
+        if not written:
+            raise ValueError('Workday fields kept changing on this step.')
     rows, gaps = [], []
     for f, answer, expected, digest in written.values():
         control = page.locator(_attr('data-career-field', f.id))
