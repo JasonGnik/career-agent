@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from career_agent.api import create_app, LOCAL_SCOPE
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Draft
-from career_agent.ats_schema import FormField, parse_posting
+from career_agent.ats_schema import ApplicationForm, FormField, parse_posting
 from career_agent.deck_answers import draft_answers, load_profile, memory_key
 from career_agent.deck_browser import fill_approved
 from career_agent.deck_offline import fixture_schema, fixture_with_letter, local_form, offline_services, seed
@@ -654,3 +654,24 @@ def test_question_bank_counts_scoped_unanswered_labels_and_cli_order(store, monk
     assert shift['first_seen'] == first['first_seen'] and shift['last_seen'] >= first['last_seen']
     assert shift['employer'] == 'Second Example Studio' and shift['finder_id'] == 2
     assert lunch['id'] == 'lunch preference' and lunch['count'] == 1
+
+
+def test_salary_estimate_when_posting_has_no_range(store):
+    from career_agent.deck_answers import ApplyProfile, draft_answers
+    form = ApplicationForm(ats='greenhouse', board='test', job_id='1', title='PM', apply_url='', source_url='',
+                           fields=[field('Desired salary'), field('Desired salary number', 'number')])
+    cfg = ApplyProfile(salary_policy='posting_range', salary_floor=70000,
+                       salary_estimate_low=85000, salary_estimate_high=95000)
+    answers, _ = draft_answers(store, SCOPE, form, dict(company='Example Studio', location='Chicago, IL'),
+                               {}, {}, cfg)
+    assert answers['Desired salary'].value == '$85,000–$95,000'
+    assert answers['Desired salary'].needs_review and 'Estimated' in answers['Desired salary'].reason
+    assert answers['Desired salary number'].value == '90000'
+    assert answers['Desired salary number'].needs_review
+
+
+def test_posting_salary_accepts_trailing_currency():
+    from career_agent.deck_answers import posting_salary
+    text = 'The salary range in United States of America for this position is 111,000.00 to 139,000.00 USD Annual.'
+    assert '111,000.00 to 139,000.00 USD' in posting_salary({'description': text})
+

@@ -105,7 +105,7 @@ def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch)
     assert params['description_format'] == 'text' and params['work_mode'] == 'remote'
     assert params['countries'] == 'us' and params['posted_within_days'] == '7'
     assert params.get_list('seniority') == ['junior', 'middle']
-    assert params.get_list('source') == ['greenhouse','ashby','lever']
+    assert params.get_list('source') == ['greenhouse','ashby','lever','workday']
     assert 'cities' not in params
     assert job.remote_status == 'remote' and job.company == 'Sample Platform' and job.salary == 'USD 95000–125000'
     assert job.description.startswith('Lead customer') and job.provider_id == 'freehire:sample-platform'

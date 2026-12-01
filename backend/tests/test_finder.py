@@ -796,7 +796,7 @@ def test_freehire_only_saves_and_retains_100_after_filters(tmp_path, monkeypatch
             return httpx.Response(302, headers={'Location': f'https://job-boards.greenhouse.io/example/jobs/{batch}00{row}'})
         params = request.url.params
         place = params.get('cities') or 'Remote'
-        assert params.get_list('source') == ['greenhouse', 'ashby', 'lever']
+        assert params.get_list('source') == ['greenhouse', 'ashby', 'lever', 'workday']
         assert int(params['limit']) == 100 and int(params['offset']) + 100 <= 10000
         if place == 'Remote':
             assert params['countries'] == 'us' and params['work_mode'] == 'remote'

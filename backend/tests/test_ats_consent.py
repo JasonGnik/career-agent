@@ -1,7 +1,7 @@
 """Only the candidate can personally sign, consent or attest on the current form."""
 import pytest
 
-from career_agent.ats_consent import human_only, restrictive_agreement_answer
+from career_agent.ats_consent import human_only, privacy_read_acknowledgement, restrictive_agreement_answer
 from career_agent.ats_drafting import draft_form
 from career_agent.ats_schema import ApplicationForm, FormField, Option
 from career_agent.career_interview import answer_question, next_questions
@@ -81,3 +81,29 @@ def test_personal_decisions_in_the_nine_captures_stay_blank_with_saved_choices()
             answer = draft.answers[field.id]
             assert human_only(field) and answer.value is None and answer.needs_review
     assert seen == ids
+
+
+def test_factual_non_compete_wordings_are_answerable():
+    bound = ('Are you currently bound by any agreements with a current or former employer that include '
+             'non-competition or non-solicitation provisions? Agreements that might have these kinds of '
+             'provisions include but are not limited to employment agreements.')
+    limit = 'Are you currently subject to a non-compete agreement that would limit or restrict your ability to work for Momentive Software?'
+    for label in (bound, limit):
+        field = FormField(id='x', name='x', label=label, type='boolean', required=True, raw_type='select')
+        assert not human_only(field)
+    assert restrictive_agreement_answer(bound, False, 'RSM') == 'No'
+    assert restrictive_agreement_answer(limit, False, 'Momentive Software') == 'No'
+    assert restrictive_agreement_answer(limit, False, 'Other Co') is None
+    assert restrictive_agreement_answer('Will you sign a non-compete agreement?', False, '') is None
+
+
+def test_privacy_read_acknowledgement_excludes_submission_certifications():
+    ack = FormField(id='x', name='x', type='boolean', required=True, raw_type='checkbox',
+                    label="By checking this box, you will declare that you read and understand Acme's privacy policy")
+    agree = FormField(id='y', name='y', type='boolean', required=True, raw_type='checkbox',
+                      label='Do you agree to the privacy policy?')
+    certify = FormField(id='z', name='z', type='boolean', required=True, raw_type='checkbox',
+                        label='I certify that this application is true and that I have read the privacy policy')
+    assert privacy_read_acknowledgement(ack)
+    assert not privacy_read_acknowledgement(agree)
+    assert not privacy_read_acknowledgement(certify)

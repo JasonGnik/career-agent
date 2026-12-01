@@ -1,0 +1,98 @@
+"""Inspect the active Workday step, preserving employer labels and grouping radio choices."""
+
+STEP = r"""() => {
+  if (window.__workdayReview?.()) return 'Review';
+  const visible = e => !!e.getClientRects().length;
+  const selectors = {
+    applyFlowMyInfoPage:'My Information', applyFlowMyExpPage:'My Experience',
+    applyFlowPrimaryQuestionsPage:'Application Questions 1', applyFlowSecondaryQuestionsPage:'Application Questions 2',
+    applyFlowSupplementaryQuestionsPage:'Application Questions 3',
+    applyFlowVoluntaryDisclosuresPage:'Voluntary Disclosures', applyFlowSelfIdentifyPage:'Self Identify'
+  };
+  for (const [id, name] of Object.entries(selectors))
+    if ([...document.querySelectorAll('[data-automation-id="'+id+'"]')].some(visible)) return name;
+  for (const e of document.querySelectorAll('[data-automation-id="progressBarActiveStep"],[aria-current=step],h1,h2,[role=heading]')) {
+    if (!visible(e)) continue;
+    const match = e.innerText.match(/\b(My Information|My Experience|Application Questions(?:\s+\d+(?:\s+of\s+\d+)?)?|Voluntary Disclosures|Self[ -]Identif(?:y|ication))\b/i);
+    if (match) return match[1].replace(/\s+/g,' ');
+  }
+  return '';
+}"""
+
+SCAN = r"""() => {
+  const auto = e => e?.getAttribute('data-automation-id') || '';
+  const visible = e => !!e?.getClientRects().length;
+  const clean = s => (s || '').replace(/\s+/g,' ').trim();
+  const references = (e,attr) => clean((e?.getAttribute(attr) || '').split(' ')
+    .map(id => document.getElementById(id)?.textContent).filter(Boolean).join(' '));
+  const labelText = e => {
+    if (!e) return '';
+    const copy=e.cloneNode(true);
+    copy.querySelectorAll('select,input,textarea,button,[aria-hidden=true]:not([title])').forEach(c=>c.remove());
+    return clean(copy.textContent);
+  };
+  const name = e => clean(references(e,'aria-labelledby') || e.getAttribute('aria-label')
+    || [...(e.labels || [])].map(labelText).join(' '));
+  const container = '[data-automation-id^="formField-"],fieldset,[role=radiogroup],[data-automation-id="multiselectInputContainer"]';
+  const selector = 'input,textarea,select,[role=radio],[role=checkbox],[role=combobox],button[aria-haspopup],[aria-required=true],[data-automation-id="multiselectInputContainer"]';
+  const groups = new Map(), ids = new Set(), covered = new Set();
+  const fields = [];
+  const root = [...document.querySelectorAll('[data-automation-id^="applyFlow"][data-automation-id$="Page"]')].find(visible)
+    || document.querySelector('main') || document;
+  const chrome = 'header,nav,[role=banner],[role=navigation],[data-automation-id=headerContainer],[data-automation-id=hammyMenuIcon],[data-automation-id=utilityMenuButton],[data-automation-id=footerContainer],footer';
+  for (const e of root.querySelectorAll(selector)) {
+    if (e.closest(chrome)) continue;
+    const box = e.closest('[data-automation-id^="formField-"]') || e.closest(container);
+    const widget = e.closest('[data-automation-id="multiselectInputContainer"]');
+    if (widget && widget !== e || !visible(e) && !(e.type === 'file' && visible(e.parentElement))) continue;
+    if (e.matches('input:is([type=button],[type=hidden],[type=password],[type=submit],[type=reset],[type=image])')) continue;
+    if (e.matches('[aria-required=true], [role=combobox]') && !widget && e.querySelector('input,select,textarea,[role=radio],[role=checkbox]')) continue;
+    const raw = e.tagName === 'SELECT' ? 'select' : widget || e.getAttribute('role') === 'combobox' || e.hasAttribute('aria-haspopup') ? 'prompt'
+      : e.getAttribute('role') || (e.tagName === 'INPUT' ? e.type : e.tagName.toLowerCase());
+    const group = raw === 'radio' && (e.closest('fieldset,[role=radiogroup]') || box || e.name);
+    const outer = e.closest('[data-automation-id^="formField-"]');
+    let key = (widget ? auto(outer) : auto(e)) || auto(outer) || e.name || e.id || raw;
+    if (raw === 'radio') key = auto(outer) || e.name || key;
+    const heading = box?.querySelector('legend,[data-automation-id="formLabel"],label');
+    const groupName = group && typeof group !== 'string' && (references(group,'aria-labelledby')
+      || group.getAttribute('aria-label') || group.querySelector('legend')?.textContent);
+    const fileSection = raw === 'file' && e.closest('[data-automation-id*="resume" i],section,[role=group]');
+    const uploadLabel = fileSection && (auto(fileSection).toLowerCase().includes('resume') ? 'Resume/CV'
+      : fileSection.querySelector('h2,h3,h4,legend')?.textContent);
+    // Prompt/select accessible names include the current selection ("Country United States ... Required").
+    const own = raw === 'radio' || raw === 'prompt' || raw === 'select' ? labelText(heading) : name(e);
+    const label = clean(groupName || uploadLabel || own || name(e) || labelText(heading) || key)
+      .replace(/\s+(?:Select One\s+)?Required$/i, '');
+    const required = !!(e.required || e.getAttribute('aria-required') === 'true' || box?.getAttribute('aria-required') === 'true'
+      || widget?.querySelector('[aria-required=true],input:required') || /\*\s*$/.test(label)
+      || /\*\s*$/.test(heading?.textContent || '') || heading?.querySelector('[aria-label="Required" i]'));
+    const types = {select:e.multiple?'multi_select':'single_select',radio:'single_select',checkbox:'boolean',
+      prompt:'single_select',tel:'phone',search:'text',text:'text',textarea:'textarea',url:'url',email:'email',
+      date:'date',number:'number',file:'file'};
+    let f = group && groups.get(group);
+    if (!f) {
+      let id = key;
+      for (let i=2; ids.has(id); i++) id = key+'-'+i;
+      ids.add(id);
+      f = {id,name:key,raw_type:raw,type:types[raw] || 'unsupported',required,label:label.replace(/\s*\*\s*$/,''),
+        file_upload:raw === 'file',options:[],description:references(e,'aria-describedby')};
+      fields.push(f);
+      if (group) groups.set(group,f);
+    }
+    f.required ||= required;
+    e.setAttribute('data-career-field',f.id);
+    if (outer) covered.add(outer);
+    if (raw === 'radio') f.options.push({label:name(e) || e.value,value:String(f.options.length)});
+    if (raw === 'select') f.options = [...e.options].filter(o=>!o.disabled && o.value)
+      .map(o=>({label:clean(o.textContent),value:o.value}));
+  }
+  for (const box of root.querySelectorAll('[data-automation-id^="formField-"]')) {
+    if (!visible(box) || covered.has(box) || box.querySelector('[data-career-field]')) continue;
+    const label = clean(box.querySelector('label,legend')?.textContent || box.getAttribute('aria-label'));
+    if (box.getAttribute('aria-required') !== 'true' && !label.endsWith('*')) continue;
+    const id = auto(box);
+    if (!ids.has(id)) fields.push({id,name:id,label:label.replace(/\s*\*$/,'') || id,required:true,
+      raw_type:'unknown',type:'unsupported'});
+  }
+  return fields;
+}"""

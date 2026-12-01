@@ -74,7 +74,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
         </Group>
         <Group label="Experience level"><div className="finder-segmented">{chips('experience_levels', options.experience_levels)}</div></Group>
         <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only ?? true}
-          onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs I can auto-apply to (Greenhouse, Ashby, Lever)</label>
+          onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs I can auto-apply to (Greenhouse, Ashby, Lever, Workday dry runs)</label>
         <label className="finder-inline"><input type="checkbox" checked={s.prefer_startups}
           onChange={e => update('prefer_startups', e.target.checked)} /> Prefer startups</label>
         <div className="finder-limits">

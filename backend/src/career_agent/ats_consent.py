@@ -14,9 +14,16 @@ def _plain(text: str) -> str:
 
 _RESTRICTION = re.compile(
     r'(?:are you (?:currently )?(?:subject to|bound by)|do you (?:currently )?have) '
-    r'(?:(?:a|any) )?(?P<kinds>non ?compete(?: (?:or|and/or) non ?solicitation)?|non ?solicitation) '
-    r'agreements?(?: that would impact your ability to work at (?P<employer>.+?) or '
-    r'prevent you from accepting a job offer from (?P=employer))?'
+    r'(?:'
+    r'(?:(?:a|any) )?(?P<kinds>non ?compet(?:e|ition)(?: (?:or|and/or) non ?solicitation)?|non ?solicitation) '
+    r'agreements?(?: that would (?:impact your ability to work at|'
+    r'limit or restrict your ability to work (?:for|at)) (?P<employer>.+?)'
+    r'(?: or prevent you from accepting a job offer from (?P=employer))?)?'
+    r'|'
+    r'(?:(?:a|any) )?agreements? with a current or former employer that include '
+    r'(?P<kinds_alt>non ?compet(?:e|ition)(?: (?:or|and/or) non ?solicitation)?)(?: provisions)?'
+    r')'
+    r'(?:[?.:].*)?'
 )
 _PERSONAL_DECISION = re.compile(
     r'\b(?:attest(?:s|ation|ations)?|acknowledg(?:e|es|ement|ment|ements|ments|ing)|'
@@ -56,10 +63,28 @@ def restrictive_agreement_answer(label: str, has_agreement: bool | None, employe
     question = _RESTRICTION.fullmatch(_plain(label))
     if not question or type(has_agreement) is not bool:
         return None
+    kinds = question['kinds'] or question['kinds_alt'] or ''
     if question['employer']:
         if question['employer'] != _plain(employer):
             return None
         return None if has_agreement else 'No'
-    if has_agreement and ' or ' not in question['kinds'] and ' and/or ' not in question['kinds']:
+    if has_agreement and ' or ' not in kinds and ' and/or ' not in kinds:
         return None  # The interview covers either agreement without distinguishing the type.
     return 'Yes' if has_agreement else 'No'
+
+
+def privacy_read_acknowledgement(field: FormField) -> bool:
+    """True only for 'I have read and understand the privacy policy' boxes.
+
+    Never matches a control that also certifies or submits the application.
+    """
+    label = _plain(field.label)
+    if re.search(r'\b(?:submit(?:ting)?(?: this)?(?: application| form)?|certify|certification|'
+                 r'true and (?:complete|accurate)|signature|e-?sign|under penalty|'
+                 r'background check|drug (?:test|screen)|arbitration|'
+                 r'terms (?:and conditions|of (?:service|use)))\b', label):
+        return False
+    return bool(re.search(
+        r'(?:\bread\b|\breview(?:ed)?\b|\bunderstand(?:s|ing)?\b).{0,100}\bprivacy (?:policy|notice|statement)\b'
+        r'|\bprivacy (?:policy|notice|statement)\b.{0,100}(?:\bread\b|\breview(?:ed)?\b|\bunderstand(?:s|ing)?\b)',
+        label))

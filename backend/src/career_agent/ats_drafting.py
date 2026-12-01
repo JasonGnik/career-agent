@@ -76,6 +76,7 @@ DECLINE_OPTIONS = {
 
 JOB_LOCATIONS = {
     'country where the job is located', 'country where this role is based', 'this country', 'this location',
+    'country where this job is located', 'country where the role is located', 'country where this role is located',
 }
 
 
@@ -89,7 +90,8 @@ def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] |
                     'will you now or in the future require sponsorship for employment visa status',
                     'do you now or will you in the future require sponsorship for employment visa status'):
         return 'visa_sponsorship', None
-    when = r'(?:will you now or in the future|do you now or will you in the future|will you|do you)'
+    when = (r'(?:will you now or in the future|do you now or will you in the future|'
+            r'do you now or will you at any time in the future|will you|do you)')
     if re.fullmatch(when + r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
                     r'(?: now or in the future)?', question):
         return 'visa_sponsorship', None
@@ -107,9 +109,15 @@ def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] |
             return 'visa_sponsorship', None
         if re.fullmatch(when + rf' require {name} to sponsor an immigration case in order to employ you', question):
             return 'visa_sponsorship', None
+    # e.g. "will you now or in the future require immigration sponsorship by <employer> to attain or
+    # maintain your employment eligibility (i.e. h-1b ...)?" -- the job's own jurisdiction.
+    if re.match(when + r' require (?:visa |immigration |employment )?sponsorship (?:by|from) [^?()]{1,60}? to '
+                r'(?:attain|obtain|maintain|retain)(?: or (?:attain|obtain|maintain|retain))? your employment '
+                r'(?:eligibility|authori[sz]ation)\b', question):
+        return 'visa_sponsorship', None
     patterns = {
         'work_authorization': r'are you (?:currently |legally )*(?:authorized|authorised|eligible) to work in (.+)',
-        'visa_sponsorship': when + r' require (?:visa sponsorship|immigration sponsorship|'
+        'visa_sponsorship': when + r' require (?:visa sponsorship|immigration sponsorship|sponsorship|'
             r'sponsorship for employment visa status|company sponsorship to retain or extend your work authorization)'
             r'(?: to work)? in (.+)',
     }

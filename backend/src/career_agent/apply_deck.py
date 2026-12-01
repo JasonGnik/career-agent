@@ -11,15 +11,19 @@ from pathlib import Path
 
 from .application_judgment import normalize
 from .applications import _write
-from .ats_drafting import Draft
+from .ats_drafting import Answer, Draft
 from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
-from .ats_schema import ApplicationForm, coverage, parse_posting, required_groups, reviewed_form
+from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
 from .claim_checker import metered_calls
 from .deck_answers import draft_answers, load_profile, memory_key, posting_salary, standard, writable_letter
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_template import template_letter
 from .deck_writing import letter_pdf, write_materials
+from .ats_locations import label_country
+from .deck_workday import fill_workday
+from .posting_guard import clean_posting
+from .sources import public_feed
 from .finder.backlog import Backlog, company_key, visible_job_ids
 from .finder.model import verdict_band
 from .finder.profile import profile_summary
@@ -84,7 +88,8 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
                 record = json.loads(tracked[0]) if tracked else {}
                 if (submit_enabled() or current.get('authorized_submit') or
                         record.get('submitted_at') or record.get('status') not in (None, current['status']) or
-                        current['status'] not in ('ready','needs_you','needs_manual','dry_run_filled')):
+                        current['status'] not in ('ready','needs_you','needs_manual','dry_run_filled') and not
+                        (current['status'] == 'unsupported' and current['job'].get('ats') == 'workday')):
                     raise ValueError('Only reviewable cards and finished dry-run attempts can be refreshed.')
             elif from_finder or current['status'] != 'needs_manual' or current.get('accepted_at'):
                 return current
@@ -133,13 +138,33 @@ def record_questions(db, scope, finder_id, prepared):
         prior = db.execute("SELECT payload FROM records WHERE scope=? AND kind='question_bank' AND id=?",
                            (scope, key)).fetchone()
         previous = json.loads(prior[0]) if prior else {}
-        options = [o['label'] for o in field['options']]
+        options = list(dict.fromkeys(o['label'] for o in field['options'] if o['label']))
         if field['type'] == 'boolean' and not options:
             options = ['Yes', 'No']
         _write(db, scope, 'question_bank', key, dict(
             label=field['label'], type=field['type'], options=options,
             first_seen=previous.get('first_seen', stamp), last_seen=stamp, count=previous.get('count', 0) + 1,
             employer=prepared['job']['company'], finder_id=finder_id), stamp)
+
+
+
+def surface_unanswered(card, fields):
+    """Attach Workday gaps to the apply card so the candidate can answer them for reuse."""
+    form = dict(card.get('form') or {})
+    existing = list(form.get('fields') or [])
+    ids = {f['id'] for f in existing}
+    labels = {normalize(f.get('label') or '') for f in existing}
+    answers = dict(card.get('answers') or {})
+    for field in fields:
+        if field['id'] not in ids and normalize(field.get('label') or '') not in labels:
+            existing.append(field)
+            ids.add(field['id'])
+            labels.add(normalize(field.get('label') or ''))
+        if not (answers.get(field['id']) or {}).get('value'):
+            answers[field['id']] = Answer(reason='Needs your answer.', needs_review=True).model_dump()
+    form['fields'] = existing
+    parsed = ApplicationForm.model_validate(form)
+    return dict(form=parsed.model_dump(), answers=answers, missing=missing(parsed, answers))
 
 
 def prep(store, scope, card, *, reader=read_deck_form, call=None, transport=None):
@@ -149,13 +174,44 @@ def prep(store, scope, card, *, reader=read_deck_form, call=None, transport=None
         raise ValueError('Employer redirect unavailable. Retry preparation later.')
     job.update({k: resolved[k] for k in ('employer_url', 'ats')})
     job['salary'] = posting_salary(job) or None
-    posting = parse_posting(job['employer_url'])
+    posting = parse_deck_posting(job['employer_url'])
     if not posting:
         return 'unsupported', dict(job=job, reason='Apply manually: ' + job['ats'])
-    form = reader(posting)
+    if posting.ats == 'workday':
+        if card.get('offline'):
+            import httpx
+            from .workday_offline import posting_response
+            transport = httpx.MockTransport(posting_response)
+        info = public_feed(posting.source_url, transport=transport).get('jobPostingInfo') or {}
+        if info.get('canApply') is False or info.get('isExpired') or not (info.get('title') and info.get('jobDescription')):
+            raise ValueError('Workday posting is closed or unavailable.')
+        description, flagged = clean_posting(info['jobDescription'])
+        job.update(ats='workday', title=info['title'], description=description, posting_flag=flagged,
+                   location=info.get('location') or job.get('location'), verification_url=posting.source_url)
+        job['salary'] = posting_salary(job) or None
+        discovered = []
+        if (card.get('form') or {}).get('apply_url') == posting.apply_url:
+            discovered = [FormField.model_validate(f) for f in card.get('observed_letter_fields', [])]
+        # Workday location labels ("Remote (US Only)", "USA - Remote") often do not parse; the posting's
+        # requisition country does, and legal answers are per-country.
+        country = (((info.get('jobRequisitionLocation') or {}).get('country') or {}).get('alpha2Code')
+                   or (info.get('country') or {}).get('descriptor') or '')
+        parsed = [job['location']] if job['location'] and label_country(job['location']) else []
+        form = ApplicationForm(ats=posting.ats, board=posting.board, job_id=posting.job_id, title=job['title'],
+                               locations=parsed, country=country, source_url=posting.source_url,
+                               apply_url=posting.apply_url, fields=[f for f in discovered if writable_letter(f)],
+                               risk_flags=['Workday questions appear after sign-in; they are collected during the dry-run fill'])
+        if not form.fields:
+            return 'ready', dict(job=job, form=form.model_dump(), answers={}, files={}, hashes={}, letter='',
+                                 proof_id=None, letter_field_ids=[], letter_needs_review=False, citations=[], missing=[],
+                                 flags=form.risk_flags)
+    else:
+        form = reader(posting)
     if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
         raise ValueError('Employer form identity changed.')
     profile, files, cfg = load_profile(store, scope)
+    if posting.ats == 'workday':
+        files = {}
     facts = profile_summary(store, scope)['facts']
     answers, questions = draft_answers(store, scope, form, job, profile,
                                        {k: Path(v).name for k, v in files.items()}, cfg, facts)
@@ -221,7 +277,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             return card
         if action not in ('accept','save') or card['status'] == 'unsupported':
             raise ValueError('This card requires a manual application.')
-        if action == 'accept' and live != (submit_enabled() and not card.get('offline')):
+        if action == 'accept' and live != (submit_enabled() and not card.get('offline') and card['form']['ats'] != 'workday'):
             raise ValueError('Submit mode changed. Reload the deck before accepting.')
         form = ApplicationForm.model_validate(card['form'])
         fields = {f.id: f for f in form.fields}
@@ -264,10 +320,13 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         blanks = missing(form, answers)
         if action == 'accept' and blanks and not anyway:
             raise ValueError('Complete required fields or explicitly accept anyway.')
-        for f in (form.fields if remember else ()):
+        asked = {field_id for group in card.get('missing') or [] for field_id in group}
+        for f in form.fields:
             value = answers[f.id]['value']
             key = memory_key(f, card['job']['company'])
-            if value and key and (f.id in (edits or {}) or action == 'accept' and answers[f.id]['source'] == 'model draft'):
+            user_edit = f.id in (edits or {})
+            if value and key and ((remember and (user_edit or action == 'accept' and answers[f.id]['source'] == 'model draft'))
+                                   or (user_edit and f.id in asked)):
                 values = value if isinstance(value, list) else [value]
                 labels = {o.value: o.label for o in f.options}
                 _write(db, scope, 'apply_answer', key, dict(question=f.label, answer='\n'.join(labels.get(v,v) for v in values),
@@ -281,7 +340,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
         rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
         transition(db, scope, card, 'filling', accepted_at=now(), apply_run_id=rid, missing=blanks,
-                   authorized_submit=live and not blanks)
+                   authorized_submit=live and not blanks and form.ats != 'workday')
         return card
 
 
@@ -290,6 +349,8 @@ def execute_deck(store, run, *, reader=read_deck_form, call=None, filler=fill_ap
     card = store.get(scope, KIND, app_id(payload['finder_id']))
     stage = payload['stage']
     if stage == 'prepare' and (card['status'] != 'preparing' or card['prep_run_id'] != run['id']):
+        return card
+    if stage == 'fill' and (card['status'] != 'filling' or card['apply_run_id'] != run['id']):
         return card
     updates = {}
     if payload.get('offline'):
@@ -300,14 +361,26 @@ def execute_deck(store, run, *, reader=read_deck_form, call=None, filler=fill_ap
             status, updates = prep(store, scope, card, reader=reader, call=call, transport=transport)
         else:
             form = ApplicationForm.model_validate(card['form'])
-            posting = parse_posting(card['job']['employer_url'])
-            if not posting or form.apply_url != posting.apply_url:
+            posting = parse_deck_posting(card['job']['employer_url'])
+            if not posting or form.apply_url != posting.apply_url or form.ats != posting.ats:
                 raise ValueError('Employer identity changed since review.')
-            draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
             shot = store.app_path.parent / 'apply-screenshots' / (app_id(card['finder_id']) + '.png')
-            updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
-                             card['job']['company'], shot, authorized=card['authorized_submit'],
-                             verify_schema=lambda: reviewed_form(form, reader(posting)))
+            if form.ats == 'workday':
+                workday_browser = fill_workday
+                if payload.get('offline'):
+                    from .workday_offline import fixture_fill
+                    workday_browser = fixture_fill
+                def account_event(note):
+                    with store.db() as db:
+                        db.execute('BEGIN IMMEDIATE')
+                        current = _card(db, scope, card['finder_id'])
+                        transition(db, scope, current, 'filling', reason=f'{note} ({posting.host})')
+                updates = workday_browser(store, scope, card, form, shot, account_event)
+            else:
+                draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
+                updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
+                                 card['job']['company'], shot, authorized=card['authorized_submit'],
+                                 verify_schema=lambda: reviewed_form(form, reader(posting)))
             status = updates.pop('status')
             if shot.is_file():
                 updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"
@@ -326,6 +399,15 @@ def execute_deck(store, run, *, reader=read_deck_form, call=None, filler=fill_ap
                 record_questions(db, scope, current['finder_id'], updates)
             cost = store.run_cost(scope, run['id'])
             updates.update(cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'], held_usd=cost['reserved_usd'])
+        elif fields := updates.pop('unanswered', []):
+            record_questions(db, scope, current['finder_id'], {
+                'job':current['job'], 'form':{'fields':fields},
+                'answers':{f['id']:{'value':None, 'needs_review':True} for f in fields}})
+            try:
+                updates.update(surface_unanswered(current, fields))
+                status = 'needs_you'
+            except Exception:
+                pass
         transition(db, scope, current, status, **updates)
         db.execute("UPDATE runs SET status=?,payload=json_set(payload,'$.summary',?) WHERE scope=? AND id=?",
                    ('failed' if status == 'needs_manual' else 'completed', status, scope, run['id']))
@@ -390,6 +472,9 @@ def main():
     if args.offline:
         from .deck_offline import seed
         seed(store, scope)
+        if args.id == 2:
+            from .workday_offline import seed_workday
+            seed_workday(store, scope)
     if args.action == 'status':
         snapshot = deck(store, scope)
         summary = {k:v for k,v in snapshot.items() if k != 'cards'}
@@ -427,7 +512,8 @@ def main():
             if not isinstance(edits, dict):
                 parser.error('--edits requires a JSON object keyed by question ID.')
             card = decide(store, scope, args.id, action='accept', version=card['version'], edits=edits,
-                          anyway=args.accept_anyway, live=submit_enabled() and not args.offline, remember=args.remember)
+                          anyway=args.accept_anyway, live=submit_enabled() and not args.offline and
+                          card.get('form', {}).get('ats') != 'workday', remember=args.remember)
             rid = card['apply_run_id']
         with store.db() as db:
             claimed = db.execute("UPDATE runs SET status='running' WHERE scope=? AND id=? AND status='queued' RETURNING payload",
