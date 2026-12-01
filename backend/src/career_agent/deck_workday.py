@@ -173,14 +173,19 @@ def fill_workday(store, scope, card, form, screenshot, event):
                     if step == 'Review':
                         page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
                         # The Review step label can appear before the summary body is painted.
+                        # Wait until section placeholders finish; locking earlier aborts those reads
+                        # and the page flips to "Something went wrong".
                         try:
                             page.wait_for_function("""() => {
                                 const loading = document.querySelector('[data-automation-id=applyFlowLoadingPage]');
                                 if (loading && loading.offsetParent !== null) return false;
-                                if (document.querySelector('[data-automation-id=applyFlowReviewPage]')) return true;
                                 const main = document.querySelector('main') || document.body;
-                                return (main.innerText || '').length > 400;
-                            }""", timeout=20000)
+                                const text = main.innerText || '';
+                                if (/something went wrong|please refresh the page/i.test(text)) return 'error';
+                                if (!document.querySelector('[data-automation-id=applyFlowReviewPage]')
+                                    && text.length < 400) return false;
+                                return !/\bLoading\b/i.test(text);
+                            }""", timeout=30000)
                         except PlaywrightError:
                             page.wait_for_timeout(3000)
                         body = page.locator('main:visible').first
@@ -197,7 +202,8 @@ def fill_workday(store, scope, card, form, screenshot, event):
                         result['readback'].append(dict(id='workday-review', label='Workday Review', status='observed',
                                                        value='\n'.join([text, *values]), step=step))
                         page.screenshot(path=str(shot), full_page=True)
-                        guard.locked = True  # after the summary has loaded; finalize remains unpermitlisted
+                        page.screenshot(path=str(screenshot), full_page=True)
+                        guard.locked = True  # after the summary has loaded and been photographed
                         result.update(status='dry_run_filled', reason='Reached Workday Review; not submitted (dry run)')
                         break
                     settle(page)
