@@ -28,6 +28,7 @@ _COUNTRY_CODES = {'CA': 'Canada', 'SG': 'Singapore', 'DE': 'Germany', 'ES': 'Spa
 # Recognize qualified city/state labels as a whole. An unqualified Georgia or
 # an isolated US state abbreviation can also identify a country.
 _QUALIFIED = {'atlanta, georgia': 'United States', 'new york, ny': 'United States',
+              'new york city, ny': 'United States',
               'san francisco, ca': 'United States', 'austin, tx': 'United States',
               'seattle, wa': 'United States', 'washington, dc': 'United States'}
 
@@ -62,6 +63,7 @@ def label_country(label: str) -> str:
     countries = set()
     for site in re.split(r'[;/|\n]|\s+(?:or|and|&)\s+', label, flags=re.I):
         site = re.sub(r'^remote\s*(?:[-–:(]\s*|in\s+)', '', site.strip(), flags=re.I).rstrip(')').strip()
+        site = re.sub(r'^greater (.+?)(?: metropolitan| bay)? area$', r'\1', site, flags=re.I)
         parts = [part.strip() for part in site.split(',')]
         if qualified := _QUALIFIED.get(', '.join(parts[:2]).casefold()):
             countries.add(qualified)

@@ -15,6 +15,12 @@ _next = 0.
 _retry_after = 0.
 
 
+def demo_board(company='', token='', url=''):
+    posting = parse_posting(url)
+    return any(re.sub(r'[\s_-]+', '', name.casefold()) in {'demo','test','leverdemo'}
+               for name in (company, (token or '').rsplit('/',1)[-1], posting.board if posting else '') if name)
+
+
 def go_link(url):
     if not public_url(url):
         return None

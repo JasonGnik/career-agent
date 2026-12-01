@@ -110,6 +110,7 @@ class ApplicationForm(BaseModel):
     title: str
     country: str = ''
     locations: list[str] = Field(default_factory=list)
+    risk_flags: list[str] = Field(default_factory=list)
     apply_url: str
     source_url: str
     fields: list[FormField]
@@ -127,6 +128,35 @@ def required_groups(fields: list[FormField]) -> list[set[str]]:
         if f.required and f.type != 'hidden':
             groups.setdefault(f.alternative_group or f.id, set()).add(f.id)
     return list(groups.values())
+
+
+def reviewed_form(reviewed: ApplicationForm, fresh: ApplicationForm) -> ApplicationForm | None:
+    """Bind fresh Ashby selectors to approved answer IDs, including older cards."""
+    if reviewed.model_dump(exclude={'fields','risk_flags'}) != fresh.model_dump(exclude={'fields','risk_flags'}):
+        return None
+    if reviewed.ats != 'ashby':
+        return fresh if reviewed.fields == fresh.fields else None
+
+    def stable(field):
+        data = field.model_dump()
+        control_id = data['control_id']
+        data['control_id'] = re.sub(rf'^{UUID}_', '', control_id)
+        for key in ('id', 'name'):
+            if data[key] == control_id:
+                data[key] = data['control_id']
+        return data
+
+    current = {stable(f)['id']: f for f in fresh.fields}
+    if len(current) != len(fresh.fields) or len(current) != len(reviewed.fields):
+        return None
+    fields = []
+    for old in reviewed.fields:
+        approved = stable(old)
+        new = current.pop(approved['id'], None)
+        if new is None or stable(new) != approved:
+            return None
+        fields.append(new.model_copy(update={'id': old.id}))
+    return fresh.model_copy(update={'fields': fields})
 
 
 def coverage(fields: list[FormField], answered: set[str]) -> dict:

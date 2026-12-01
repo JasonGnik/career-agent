@@ -66,7 +66,7 @@ def test_profile_policies(store):
     form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': fields, 'locations':['United States']})
     job = dict(company='Example Studio', salary='USD 90000–120000 year')
     answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
-    assert [a.value for a in answers.values()] == ['Yes','No',job['salary'],'2027-01-03','decline',None,None,None,'resume']
+    assert [a.value for a in answers.values()] == ['Yes','No','$90,000–$120,000','2027-01-03','decline',None,None,None,'resume']
     assert 'advertised' in answers['Desired salary'].reason
     job['salary'] = None
     answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
@@ -94,6 +94,8 @@ def test_grounded_batch_and_cost(store):
         return form
     card = execute_deck(store, run, reader=reader, call=call)
     assert card['status'] == 'needs_you' and card['cost_usd'] == .01 and card['letter']
+    assert card['letter'].startswith('Dear Example Studio hiring team,\n\nThe Engineer role at Example Studio')
+    assert card['letter'].endswith('Best regards,\nExample') and 170 <= len(card['letter'].split()) <= 280
     assert card['answers']['Describe a project']['value'] is None
     assert calls == ['draft_apply_card','check_apply_card']
     decide(store, SCOPE, 1, action='accept', version=card['version'], edits={'Describe a project':'Built a reporting tool.'})
@@ -103,12 +105,45 @@ def test_grounded_batch_and_cost(store):
     assert answers['Describe a project'].source == 'answer memory' and not remaining
 
 
+@pytest.mark.parametrize('required', [False,True])
+def test_motivation_draft_is_cited_checked_and_marked_for_review(store, required):
+    enqueue_prep(store, SCOPE, 1)
+    question = 'In 2-3 sentences, why does this specific role at Example Studio interest you?'
+    def schema(posting):
+        form = fixture_schema(posting)
+        form.fields.append(field(question, 'textarea', required=required))
+        return form
+    card = execute_deck(store,store.claim(),reader=schema,call=offline_services()[1])
+    answer = card['answers'][question]
+    assert answer['source'] == 'model draft' and answer['needs_review']
+    assert answer['value'].count('.') == 2 and answer['evidence'][0]['id'] == 'sample-tool'
+
+
+@pytest.mark.parametrize('site,question', [
+    ('Greater San Francisco Area', 'Will you now, or in the future, require visa sponsorship to work for Example Studio?'),
+    ('New York City, NY', 'Will you now or in the future require sponsorship for employment (H1B, Visa, OPT, etc)?')])
+def test_scoped_sponsorship_and_compensation(store, site, question):
+    (store.app_path.parent / 'apply-profile.json').write_text('{"work_authorized_us":true,"needs_sponsorship":false}')
+    profile, files, cfg = load_profile(store, SCOPE)
+    salary = "What annual compensation range are you hoping for in this role (base, plus variable if it applies)?"
+    fields = [field(question, 'single_select', options=[dict(value='1',label='Yes'),dict(value='0',label='No')]),
+              field(salary)]
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields':fields,'locations':[site]})
+    answers, _ = draft_answers(store,SCOPE,form,dict(company='Example Studio',salary='USD 240000–260000/year'),
+                               profile,files,cfg)
+    assert answers[question].value == '0'
+    assert answers[salary].value == '$240,000–$260,000'
+    answers, _ = draft_answers(store,SCOPE,form,dict(company='Example Studio',
+                               description='Annual compensation: USD 240000–260000/year.'),profile,files,cfg)
+    assert answers[salary].value == '$240,000–$260,000'
+
+
 @pytest.mark.parametrize('enabled,status', [(False,'dry_run_filled'),(True,'submitted')])
 def test_browser_against_local_employer(store, monkeypatch, enabled, status):
     if enabled:
-        monkeypatch.setenv('CAREER_ALLOW_SUBMIT','1')
+        monkeypatch.setattr('career_agent.deck_browser.submit_enabled', lambda: True)
     else:
-        monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
+        assert not __import__('career_agent.deck_browser', fromlist=['submit_enabled']).submit_enabled()
     root = store.app_path.parent
     pdf = root / 'base.pdf'
     pdf.write_bytes(letter_pdf('Sample resume'))
@@ -171,7 +206,7 @@ def test_older_freehire_job_is_resolved_once_and_cached(store):
 
 
 def test_duplicate_notice_and_personal_required_override(store, monkeypatch):
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT','1')
+    monkeypatch.setattr('career_agent.apply_deck.submit_enabled', lambda: True)
     store.put(SCOPE,'application','earlier',dict(job={'company':'Example Studio'},accepted_at='2026-05-01',
               status='dry_run_filled',events=[]))
     enqueue_prep(store,SCOPE,1)
@@ -188,6 +223,8 @@ def test_duplicate_notice_and_personal_required_override(store, monkeypatch):
     assert not accepted['authorized_submit']
     def fill(form, *args, **kwargs):
         with local_form() as (url, activity):
+            verified = kwargs['verify_schema']()
+            kwargs['verify_schema'] = lambda: verified.model_copy(update={'apply_url':url})
             result = fill_approved(form.model_copy(update={'apply_url':url}), *args, **kwargs)
             assert not activity
             return result
@@ -197,7 +234,8 @@ def test_duplicate_notice_and_personal_required_override(store, monkeypatch):
 
 def test_echo_rule_and_partial_provider_failure_preserve_review(store):
     _, fake, _ = offline_services()
-    letter, _, _, flags = write_materials(fake, {'description':'I built a sample reporting tool.'},
+    letter, _, _, flags = write_materials(fake, {'company':'Example Studio','title':'Engineer',
+        'description':'One example I could bring to that discussion is a reporting tool I put together.'},
         [{'id':'sample-tool','quote':'Built a sample reporting tool.'}], [])
     assert not letter and any('failed' in f for f in flags)
     def unavailable(*_):
@@ -220,6 +258,30 @@ def test_finder_yes_enqueues_once_and_save_edits_survives_reload(store):
     reloaded, = client.get('/apply-deck').json()['cards']
     assert reloaded['answers']['first']['value'] == 'Sample' and reloaded['letter'] == 'A reviewed example.'
     assert len(store.runs(SCOPE)) == 1
+
+
+def test_refresh_requires_new_review_and_status_excludes_hidden(store, monkeypatch, capsys):
+    from career_agent.apply_deck import main
+    enqueue_prep(store,SCOPE,1,offline=True)
+    card = execute_deck(store,store.claim())
+    decide(store,SCOPE,1,action='accept',version=card['version'])
+    finished = execute_deck(store,store.claim())
+    assert finished['status'] == 'dry_run_filled'
+    assert enqueue_prep(store,SCOPE,1,offline=True)['version'] == finished['version']
+    queued = enqueue_prep(store,SCOPE,1,refresh=True,offline=True)
+    assert queued['status'] == 'preparing' and queued['prep_run_id'] != card['prep_run_id']
+    fresh = execute_deck(store,store.claim())
+    assert fresh['status'] == 'ready'
+    with pytest.raises(ValueError,match='changed'):
+        decide(store,SCOPE,1,action='accept',version=card['version'])
+    hidden = field('hidden tracking field','hidden')
+    fresh['form']['fields'].append(hidden.model_dump())
+    store.put(SCOPE,'apply_card','finder-1',fresh)
+    monkeypatch.setenv('CAREER_DATA_DIR',str(store.app_path.parent.parent))
+    monkeypatch.setattr('sys.argv',['deck','status','1','--offline'])
+    main()
+    summary = json.loads(capsys.readouterr().out)['cards'][0]
+    assert [f['id'] for f in summary['questions']] == ['first','resume'] and not summary['missing']
 
 
 def test_uploaded_letter_satisfies_an_unmounted_alternative(store):

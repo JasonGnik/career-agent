@@ -9,7 +9,7 @@ import re
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route
 
 from .ats_drafting import Draft
-from .ats_schema import ApplicationForm, FormField, coverage, required_groups
+from .ats_schema import GREENHOUSE, ApplicationForm, FormField, coverage, required_groups
 
 SUBMIT_GUARD = """document.addEventListener('submit',event=>{
     if (!window.__careerSubmitOnce) {event.preventDefault(); event.stopImmediatePropagation();}
@@ -30,6 +30,12 @@ def prepare_route(route: Route, apply_url: str, *, allowed_write=None) -> None:
         path = p.path.lower()
         upload = bool(re.search(r'/(?:upload(?:s)?|attachments?|presign(?:ed)?)(?:[./_-]|$)', path))
         signed_put = req.method == 'PUT' and 'x-amz-signature=' in p.query.lower()
+        # Greenhouse's presigned form posts multipart bytes to its regional attachment
+        # bucket root. The S3 policy lives in the form body rather than the query.
+        greenhouse_file = (urlsplit(apply_url).hostname in GREENHOUSE and req.method == 'POST'
+            and p.path in ('', '/') and not p.query and re.fullmatch(
+                r'grnhse-prod-jben-(?:us-east-1|eu-central-1)\.s3\.amazonaws\.com', p.netloc)
+            and req.headers.get('content-type', '').startswith('multipart/form-data;'))
         read_query = False
         if req.method == 'POST' and p.hostname == 'jobs.ashbyhq.com' and path == '/api/non-user-graphql':
             try:
@@ -37,9 +43,14 @@ def prepare_route(route: Route, apply_url: str, *, allowed_write=None) -> None:
                 read_query = isinstance(data, dict) and bool(re.match(r'^\s*query\s', data.get('query', ''))) and not re.search(r'\bmutation\b', data['query'])
             except (ValueError, TypeError, PlaywrightError):
                 pass
-        if not (p.scheme == 'https' and (signed_put or read_query or
+        if not (p.scheme == 'https' and (signed_put or read_query or greenhouse_file or
                 upload and req.method in ('POST', 'PUT') and not re.search(r'submit|/apply(?:/|$)|/applications?(?:/|$)|/postings/|/boards/', path))):
             route.abort()
+            return
+        if greenhouse_file:
+            # Chromium owns the file-backed multipart stream and its progress
+            # events. Replaying the intercepted request can lose the file part.
+            route.continue_()
             return
         if allowed_write:
             allowed_write(route)
@@ -121,11 +132,27 @@ def _read(controls: Locator, kind: str):
     if kind.startswith('select-'):
         return controls.evaluate("e=>Array.from(e.selectedOptions, o=>o.value)")
     return controls.evaluate("""e=>{
-        const parent=e.closest('.select__control');
+        const parent=e.closest('.select__control,[class*="-control"]');
+        const flag=parent?.querySelector('.select__single-value .iti__flag');
+        const region=flag && [...flag.classList].find(c=>/^iti__[a-z]{2}$/.test(c));
+        if(region)return new Intl.DisplayNames(['en'],{type:'region'}).of(region.slice(-2).toUpperCase());
         const chips=parent?.querySelectorAll('.select__multi-value__label');
         return chips?.length ? Array.from(chips,n=>n.textContent) :
             parent?.querySelector('.select__single-value')?.textContent || e.value;
     }""")
+
+
+def equivalent(field, observed, expected):
+    if field.type == 'phone' and isinstance(observed, str) and isinstance(expected, str):
+        return re.sub(r'[ ()\s.-]', '', observed) == re.sub(r'[ ()\s.-]', '', expected)
+    def canonical(value):
+        values = value if isinstance(value, list) else [value]
+        result = []
+        for item in values:
+            matches = {o.value for o in field.options if item in (o.value, o.label)}
+            result.append(next(iter(matches)) if len(matches) == 1 else item)
+        return sorted(result)
+    return observed is not None and expected is not None and canonical(observed) == canonical(expected)
 
 
 def _choices(options: list[dict], kind: str, field: FormField, values: list[str]) -> list[str]:
@@ -158,29 +185,41 @@ def _upload(page: Page, control: Locator, field: FormField, path: Path, expected
         raise ValueError('Employer file input does not accept this attachment type.')
     # Some widgets clear FileList after upload. Pin the new filename element to
     # this upload in this tab. An existing filename or a replaced chip is insufficient.
+    hosted_widget = control.evaluate("e=>!!e.closest('.file-upload[data-allow-s3]')")
+    if hosted_widget:
+        # The form exists in server-rendered HTML before React installs its per-field uploaders.
+        page.wait_for_function("""()=>performance.getEntriesByType('resource').some(r=>
+            new URL(r.name).pathname.endsWith('/uncacheable_attributes/presigned_fields') && r.responseEnd>0)""",
+            timeout=18000)
     control.evaluate("""(input, proof)=>{
         const group=input.closest('.ashby-application-form-field-entry,.application-question,[role=group],.file-upload')
             ||input.parentElement;
-        const chip=()=>[...group.querySelectorAll('.file-upload__filename,.filename,span,a')]
+        const chip=()=>[...group.querySelectorAll(proof.hosted ? '.file-upload__filename,.file-upload__filename *' : '.file-upload__filename,.filename,span,a')]
             .find(e=>e.isConnected && e.getClientRects().length && e.textContent.trim()===proof.name);
-        const state={...proof,group,chip,previous:chip(),changes:0};
+        const visible=selector=>[...group.querySelectorAll(selector)].some(e=>e.getClientRects().length);
+        const error=()=>visible('.helper-text--error,[id$="-error"]:not(:empty),[role=alert]:not(:empty),.upload-label--error');
+        const busy=()=>visible('[role=progressbar]');
+        const state={...proof,group,chip,error,busy,previous:chip(),changes:0};
         (window.__careerAttachments ??= new Map()).set(proof.id,state);
         group.addEventListener('change',e=>{if(e.target.type==='file')state.changes++},true);
-    }""", {'id':field.id, 'name':path.name, 'sha256':digest})
+    }""", {'id':field.id, 'name':path.name, 'sha256':digest, 'hosted':hosted_widget})
     control.set_input_files({'name':path.name, 'mimeType':mime, 'buffer':data}, timeout=5000)
     page.wait_for_function("""id=>{
         const s=window.__careerAttachments.get(id), node=s.chip();
         if(node && !s.previous && s.changes===1)s.receipt=node;
+        if(s.hosted)return s.error() || (!!s.receipt && !s.busy());
         return !!s.receipt || [...s.group.querySelectorAll('input[type=file]')].some(
             e=>e.files.length===1 && e.files[0].name===s.name);
-    }""", arg=field.id, timeout=10000, polling=100)
+    }""", arg=field.id, timeout=20000, polling=100)
+    if hosted_widget and not _receipt(page, field):
+        raise ValueError('The employer upload widget did not confirm the attachment.')
     return [path.name]
 
 
 def _receipt(page: Page, field: FormField) -> dict | None:
     return page.evaluate("""id=>{
         const s=window.__careerAttachments?.get(id);
-        if(!s || s.previous || s.changes!==1 || !s.group.isConnected)return null;
+        if(!s || s.previous || s.changes!==1 || !s.group.isConnected || s.error() || s.busy())return null;
         const chip=s.chip();
         if(!chip || (s.receipt && chip!==s.receipt))return null;
         s.receipt=chip;
@@ -212,10 +251,13 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
         labels = [next((o.label for o in field.options if o.value == v), v) for v in values]
         expected = labels if field.type == 'multi_select' else labels[0]
         for label in labels:
-            controls.fill(label, timeout=5000)
+            controls.click(timeout=5000)
+            if controls.is_editable():
+                controls.fill(label, timeout=5000)
             controlled = controls.get_attribute('aria-controls')
             scope = page.locator(_attr('id', controlled)) if controlled else page
-            option = scope.get_by_role('option', name=label, exact=True)
+            option_label = re.compile(r'^' + re.escape(label) + r'\s*\+\d+$') if field.raw_type == 'phone_country' else label
+            option = scope.get_by_role('option', name=option_label, exact=True)
             option.wait_for(state='visible', timeout=5000)
             if option.evaluate("e=>e.type==='submit'"):
                 raise ValueError('Dropdown option would submit the form.')
@@ -234,10 +276,7 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
     else:
         raise ValueError('Unsupported selector or control type.')
     observed = _read(controls, kind)
-    if isinstance(expected, list):
-        if sorted(observed) != sorted(expected):
-            raise ValueError('Selected value did not persist.')
-    elif expected != observed:
+    if not equivalent(field, observed, expected):
         raise ValueError('Filled value did not persist.')
     if controls.evaluate_all("els=>els.some(e=>e.willValidate && !e.validity.valid)"):
         raise ValueError('Employer control rejected the supplied value.')
@@ -255,7 +294,7 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
     handoffs = []
     attached_groups = set()
     unused_alternatives = []
-    for field in sorted(form.fields, key=lambda f: not f.file_upload):
+    for field in sorted(form.fields, key=lambda f: (not f.file_upload, f.raw_type != 'phone_country')):
         value = draft.answers[field.id].value
         if (value is None or field.type in ('hidden', 'unsupported')
                 or field.survey and draft.answers[field.id].source != 'job_answer'):
@@ -304,6 +343,8 @@ def readback(page: Page, form: ApplicationForm) -> list[dict]:
             controls = _controls(page, form, f)
             kind = _kind(controls)
             raw = _read(controls, kind)
+            if kind == 'file' and not receipt and controls.evaluate("e=>!!e.closest('.file-upload[data-allow-s3]')"):
+                raw = []
         except SelectorMissing:
             if not receipt:
                 continue

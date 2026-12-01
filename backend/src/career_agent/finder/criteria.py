@@ -15,6 +15,7 @@ from ..profile_import import US_CODES, US_STATES
 from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
 from .job_key import board_employer
+from .employer_url import demo_board
 from .salary import annual_maximum
 from .yaml_config import read_mapping
 
@@ -289,6 +290,8 @@ def rule_checks(job, criteria, today):
 
 
 def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None):
+    if demo_board(job.company, job.company_token, job.url) or demo_board(token=job.board, url=job.apply_url):
+        return 'demo or test employer board'
     if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
         return 'title outside configured and rewritten titles'
     if board_employer(job.company):

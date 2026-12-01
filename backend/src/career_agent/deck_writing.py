@@ -8,20 +8,26 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph as PdfParagraph
 
-from .claim_checker import Step
-from .cover_letter import Paragraph, Sentence, STYLE, posting_context
+from .application_judgment import question_category
+from .claim_checker import Step, sentence_texts
+from .cover_letter import Paragraph, STYLE, posting_context
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .writing import check_numbers
 
 
+class ProseAnswer(StrictModel):
+    text: str = Field(min_length=1, max_length=2400, description='Complete response. Use 2–3 sentences for motivation questions.')
+    fact_ids: list[str] = Field(min_length=1, description='Profile evidence supporting this response.')
+
+
 class Response(StrictModel):
     field_id: str
-    answer: Sentence
+    answer: ProseAnswer
 
 
 class Materials(StrictModel):
-    paragraphs: list[Paragraph] = Field(max_length=3)
+    paragraphs: list[Paragraph] = Field(max_length=4)
     responses: list[Response]
 
 
@@ -30,25 +36,34 @@ class Audit(StrictModel):
 
 
 WRITE = Step('draft_apply_card', Materials,
-    'Write a 150–220 word letter in three short paragraphs for this company and role. '
-    'Use a concrete work example and explain how it relates. Avoid clichés, thrilled, distinctive posting '
+    'Write the body of a 170–280 word letter, aiming for 190–230 words. We add the greeting and signature. '
+    'Opening: name the exact role and company, and give a concrete reason for interest grounded in one '
+    'piece of work from the posting. In one or two evidence paragraphs, connect two or three distinct needs '
+    'from the posting to examples supported by the cited facts. Describe what the applicant did and how '
+    'it would apply here, paraphrased in everyday language. Do not recite or copy resume bullets. '
+    'Finish with a brief conversational close. Avoid clichés, buzzwords, thrilled, distinctive posting '
     'voice words and any five-word lift from the posting. Omit the letter if the posting requires personal '
-    'writing or prohibits it. Answer the listed questions together, omitting any without evidence. '
+    'writing or prohibits it. Return a response for each listed field ID when supported. For each motivation '
+    'question, including optional ones, write two or three sentences: identify a specific part of the posted '
+    'work, then relate it to one cited example. Describe interest prospectively. Never invent personal history. '
     'Use only supplied candidate facts and cite their IDs. ' + STYLE,
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
 AUDIT = Step('check_apply_card', Audit,
     'Return indices only for fully supported units. Each candidate claim must follow from its cited facts. '
     'Check actors, scope, causality, tools and numbers. Employer claims must follow from the posting. '
     'Allow simple prospective interest. Reject invented personal motivations, employer marketing language, '
-    'contradictions and answers that do not address the question.', None, 500, 'writing_review', 'CAREER_COVER_MODEL')
+    'contradictions and answers that do not address the question. For the opening, check that the reason for '
+    'interest is specific to the posted work. Evidence paragraphs should connect evidence to that work. '
+    'Do not require a citation for greetings, offers to discuss the work, or simple expressions of thanks.',
+    None, 500, 'writing_review', 'CAREER_COVER_MODEL')
 
 
-def grams(text):
+def grams(text, size=5):
     words = re.findall(r"\w+", text.casefold())
-    return set(zip(*(words[i:] for i in range(5))))
+    return set(zip(*(words[i:] for i in range(size))))
 
 
-def write_materials(call, job, facts, questions):
+def write_materials(call, job, facts, questions, applicant_name=''):
     posting = posting_context(job)
     description, flagged = clean_posting(posting['description'])
     posting['description'] = description[:7500]
@@ -65,21 +80,36 @@ def write_materials(call, job, facts, questions):
         return len(terms.intersection(re.findall(r'[a-z]{4,}', str(fact['quote']).lower())))
     selected = sorted(facts, key=relevance, reverse=True)[:24]
     evidence = {f['id']: {'id': f['id'], 'quote': f['quote'][:340]} for f in selected}
-    draft = WRITE.run(call, dict(posting=posting, questions=safe_questions, facts=list(evidence.values())))
+    motivations = {f.id for f in questions if f.id in safe_questions and question_category(f.label) == 'motivation'}
+    draft = WRITE.run(call, dict(posting=posting, questions=safe_questions, motivation_ids=sorted(motivations),
+                                 facts=list(evidence.values())))
     units = [(i, s) for i, p in enumerate(draft.paragraphs) for s in p.sentences]
     units += [(r.field_id, r.answer) for r in draft.responses if r.field_id in safe_questions]
-    overlap = grams(description)
+    company, title = posting.get('company',''), posting.get('title','')
+    def without_names(text):
+        for name in (title, company):
+            if name:
+                text = re.sub(re.escape(name), ' ', text, flags=re.I)
+        return text
+    overlap = grams(without_names(description))
+    resume_phrases = set().union(*(grams(row['quote'], 8) for row in evidence.values()))
+    short_bullets = [grams(row['quote']) for row in evidence.values() if 5 <= len(row['quote'].split()) < 8]
     candidates = {}
     for i, (target, s) in enumerate(units):
-        if (isinstance(target, str) and not s.fact_ids or set(s.fact_ids) - evidence.keys() or grams(s.text) & overlap or
+        if target in motivations and not 2 <= len(list(sentence_texts(s.text))) <= 3:
+            continue
+        if (isinstance(target, str) and not s.fact_ids or set(s.fact_ids) - evidence.keys()
+                or grams(without_names(s.text)) & overlap or grams(s.text, 8) & resume_phrases
+                or any(bullet and bullet <= grams(s.text) for bullet in short_bullets) or
                 re.search(r'\b(passionate|thrilled|i am writing to express)\b', s.text, re.I)):
             continue
         refs = [evidence[k] for k in s.fact_ids]
         try:
-            check_numbers(s.text, [*refs, {'quote': description}])
+            check_numbers(s.text, [*refs, {'quote': ' '.join((description, company, title))}])
         except ValueError:
             continue
-        candidates[i] = dict(index=i, text=s.text, fact_ids=s.fact_ids, question=safe_questions.get(target))
+        candidates[i] = dict(index=i, text=s.text, fact_ids=s.fact_ids, question=safe_questions.get(target),
+                             purpose=draft.paragraphs[target].purpose if isinstance(target, int) else 'answer')
     cited = {key for unit in candidates.values() for key in unit['fact_ids']}
     accepted = set(AUDIT.run(call, dict(posting=posting, facts=[evidence[k] for k in sorted(cited)],
                    units=list(candidates.values()))).supported_indices
@@ -94,9 +124,23 @@ def write_materials(call, job, facts, questions):
             answers[target] = (sentence.text, [evidence[k] for k in sentence.fact_ids])
         citations.append({'target': target, **sentence.model_dump()})
     flags = ['Some proposed wording failed grounding or style checks.'] if len(accepted) < len(units) else []
-    letter = '\n\n'.join(' '.join(p) for p in paragraphs if p)
-    if not 150 <= len(letter.split()) <= 220 or sum(bool(p) for p in paragraphs) != 3:
-        flags.append('Review letter length and paragraph structure.')
+    if motivations - answers.keys():
+        flags.append('A motivation answer needs your input after evidence review.')
+    purposes = [p.purpose for p in draft.paragraphs]
+    body = '\n\n'.join(' '.join(p) for p in paragraphs)
+    opening = ' '.join(paragraphs[0]).casefold() if paragraphs else ''
+    signature = 'Best regards,' + ('\n' + applicant_name if applicant_name else '')
+    letter = f'Dear {company} hiring team,\n\n{body}\n\n{signature}'
+    has_evidence = any(isinstance(c['target'], int) and purposes[c['target']] == 'evidence' and c['fact_ids']
+                       for c in citations)
+    if (not company or not title or not all(paragraphs) or not has_evidence
+            or purposes not in (['opening','evidence','closing'], ['opening','evidence','evidence','closing'])
+            or any(name.casefold() not in opening for name in (company, title))
+            or not 170 <= len(letter.split()) <= 280):
+        letter = ''
+        flags.append('The letter failed its structure or length check. Supply or edit the letter before upload.')
+    elif not applicant_name:
+        flags.append('Add your name to the letter signature.')
     return letter, answers, citations, flags
 
 

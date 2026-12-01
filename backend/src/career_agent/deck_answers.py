@@ -12,6 +12,7 @@ from .applications import ApplicationProfile, get_application_profile, _original
 from .ats_consent import human_only
 from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_evidence, draft_form
 from .ats_locations import posting_country
+from .deck_greenhouse import hosted_answer
 from .finder.salary import AMOUNT, amount
 from .models import StrictModel
 from .profile_facts import profile_facts
@@ -102,14 +103,19 @@ def posting_salary(job):
     # Keep currency and period; multiple location bands need a personal choice.
     band = rf'(?:USD\s*\$?|US\$|\$|CAD\s*\$?|EUR\s*|€|£)\s*{AMOUNT}\s*(?:[-–—]|to)\s*[$€£]?\s*{AMOUNT}'
     lines = re.split(r'\n|(?<=[.!?])\s+', job.get('description', ''))
-    pay_lines = [line for line in lines if re.search(r'\b(?:salary|base pay|hourly rate|pay range|annual pay)\b', line, re.I)]
+    pay_lines = [line for line in lines if re.search(r'\b(?:salary|compensation|base pay|hourly rate|pay range|annual pay)\b',
+                                                     line, re.I) or re.fullmatch(band + r'\s*/(?:year|hour)', line.strip(), re.I)]
     ranges = re.findall(band + r'(?:\s*(?:/|per\s+|a\s+)?(?:hour|year|annum|annually|hourly|yearly)\b)?',
                         '\n'.join(pay_lines), re.I)
     return ranges[0] if len(ranges) == 1 else ''
 
 
-def draft_answers(store, scope, form, job, profile, files, cfg):
-    facts = draft_evidence(profile_facts(store, scope), profile)
+def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=()):
+    rows = profile_facts(store, scope)
+    facts = draft_evidence(rows, profile)
+    selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
+    education = [{k: row[k] for k in ('id','key','value','quote','source_kind','source_ref')}
+                 for row in rows if row['id'] in selected_ids]
     draft = draft_form(form, profile, files, job={**job, 'country': posting_country(form)}, fact_evidence=facts)
     questions = []
     for f in form.fields:
@@ -118,7 +124,9 @@ def draft_answers(store, scope, form, job, profile, files, cfg):
         category = question_category(q)
         if f.type in ('unsupported', 'hidden') or human_only(f):
             continue
-        if f.survey or category == 'demographic':
+        if form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
+            a = hosted_answer(f, profile, education)
+        elif f.survey or category == 'demographic':
             a = Answer(reason='Optional self-identification is left blank.', needs_review=False)
             if f.required:
                 choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
@@ -128,10 +136,14 @@ def draft_answers(store, scope, form, job, profile, files, cfg):
             a = Answer(reason=cfg.fallback_salary_text or 'Confirm a salary expectation for this question.')
             salary = posting_salary(job)
             band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary, re.I)
-            expectation = re.search(r'expect|desired|seeking|target|requested|looking for|requirement', q)
+            expectation = re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
             if band and expectation and not re.search(r'history|previous|current salary|earned', q):
                 if f.type in ('text','textarea'):
-                    a = standard(salary, 'Copied the advertised pay range and units.')
+                    value = salary
+                    if re.fullmatch(rf'(?:USD\s*\$?|US\$)\s*{re.escape(band[0])}\s*(?:/|per\s+)?'
+                                    r'(?:year|annum|annual(?:ly)?)?', salary.strip(), re.I):
+                        value = '–'.join('$' + format(amount(v), ',.2f').rstrip('0').rstrip('.') for v in band.groups())
+                    a = standard(value, 'Used the advertised pay range: ' + salary)
                 elif f.type == 'number' and not any(re.search(term, q, re.I) and not re.search(term, salary, re.I)
                         for term in (r'annual|year', r'hour', r'\bUSD\b',r'\bCAD\b',r'\bEUR\b',r'\bGBP\b')):
                     midpoint = round((amount(band[1]) + amount(band[2])) / 2)
@@ -145,9 +157,9 @@ def draft_answers(store, scope, form, job, profile, files, cfg):
                 a = standard(choice, 'Approved for ' + memory['question'], 'answer memory')
                 a.evidence = [dict(finder_id=memory['finder_id'], question=memory['question'],
                                    approved_at=memory['approved_at'])]
-            if a.value is None and f.type in ('text', 'textarea') and category in ('qualification','motivation') and re.search(
+            if a.value is None and f.type in ('text', 'textarea') and (category == 'motivation' or category == 'qualification' and re.search(
                     r'\b(why|describe|tell us|what interests|share an example|walk us through|'
-                    r'how (?:do|did|would) you|what (?:draws|attracts|motivates)|summarize your experience)\b', q):
+                    r'how (?:do|did|would) you|what (?:draws|attracts|motivates)|summarize your experience)\b', q)):
                 questions.append(f)
         draft.answers[f.id] = a
     return draft.answers, questions

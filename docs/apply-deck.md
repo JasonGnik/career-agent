@@ -20,7 +20,7 @@ Keep the base resume PDF under the private data directory. Copy `backend/apply-p
 | `eeo_policy` | `decline`. Optional survey answers stay blank. A required survey needs an identifiable decline option or personal input. |
 | `resume_pdf` | Absolute path inside the private directory, up to 5 MB. If omitted, the worker can use the selected original uploaded PDF. |
 
-The file overlays the existing application profile for deck preparation. Missing facts stay unknown. A job-specific PDF replacement can be selected on the card. The worker hashes files and verifies the selected bytes at upload. Resume tailoring is outside this workflow.
+The file overlays the existing application profile for deck preparation. Missing facts stay unknown. Greenhouse cards include the hosted phone-country and education controls. The worker uses the profile country, or defaults to United States when the profile confirms US work authorization and the number validates as a US number. Education answers cite a single imported school record. Ambiguous school records and missing required values need review. For an employer autocomplete, enter the exact option label. A job-specific PDF replacement can be selected on the card. The worker hashes files and verifies the selected bytes at upload.
 
 ## Review and cost
 
@@ -28,7 +28,7 @@ The card shows the employer posting, score, cover letter, questions, sources and
 
 Answer memory lives in scoped `apply_answer` records. Explicitly saved reusable edits and approved model answers carry their original question, Finder ID and approval date. Matching normalizes punctuation and known label aliases. Offered choices must still match. Salary, legal status, personal consent, demographic choices and employer-specific motivation require the current profile, posting or personal decision. A required consent starts blank and needs an explicit field edit or manual completion.
 
-The writing pass drafts the letter and eligible free-text answers together. A second structured pass checks the proposed text against cited qualification facts and the posting. Local checks reject unknown citations and five-word phrase matches. The card flags omitted wording or an unusual letter length. Both requests use `CAREER_COVER_MODEL` (the repository’s Haiku default) and the existing charge ledger, `CAREER_RUN_CAP_USD`, `CAREER_TOTAL_CAP_USD`, and any shared experiment allowance. The design target is about $0.01–0.02 per job. Actual live charges depend on token use and configured rates. Unsupported destinations skip model preparation. The deck shows per-card and total estimated charges. Inspect the prep run’s charge ledger for individual calls and outstanding reservations.
+The writing pass drafts the letter and free-text answers together. Motivation answers use two or three sentences and carry a review flag and citations. A second structured pass checks each response and letter sentence against the posting and cited qualification facts. The letter names the employer and role, connects their work to the applicant’s evidence, and closes with the profile name. Local checks enforce 170–280 words, paragraph structure, citations and phrase-overlap limits. When a letter fails, the card explains why and keeps independently verified answers. Both requests use `CAREER_COVER_MODEL` (Haiku by default), the existing charge ledger, `CAREER_RUN_CAP_USD`, and `CAREER_TOTAL_CAP_USD`. The design target is $0.01–0.02 per job. Actual charges depend on token use and configured rates.
 
 ## Browser execution
 
@@ -39,6 +39,8 @@ With `CAREER_ALLOW_SUBMIT` unset, the deck displays **DRY RUN — submit disable
 To enable actual submission, the operator must explicitly set `CAREER_ALLOW_SUBMIT=1` in the API and worker process environments and restart them. Use that environment for a CLI acceptance as well. Reload the deck and review its live banner before accepting. The accepted card freezes its submission authorization. Enabling the flag later does not upgrade a queued dry run. Live dispatch requires successful readback, one identified submit control and fresh employer confirmation. An uncertain attempt needs manual reconciliation. A subsequent worker startup never replays the click.
 
 Greenhouse, Ashby and Lever use the public form readers. Lever also needs the public application page for its custom controls. Workday, iCIMS, SmartRecruiters, aggregators, accounts, verification challenges and unrecognized controls require manual handling. A dry-run fill does transfer selected files to the employer when its widget uploads immediately. The tracker keeps dry-run fills and confirmed submissions separate, with daily bars and cumulative lines alongside the existing Sankey.
+
+Greenhouse preparation also reads the public hosted form for education and other controls missing from the board API. On its hosted uploader, readback requires a visible filename and completion without a progress indicator or error. An invisible reCAPTCHA badge appears as a submission-time risk on the card. A visible verification challenge still requires manual action. Ashby fills use the current field selectors after comparing the reviewed question identities, labels, types, options and requirements.
 
 ## CLI
 
@@ -56,6 +58,8 @@ uv run python3 -m career_agent.apply_deck status
 ```
 
 The CLI takes the worker lease and executes only the requested card. Replace 123 with the Finder ID. To supply missing answers, pass `--edits '{"field-id":"answer"}'` at acceptance using IDs from the per-job status output. For an intentionally incomplete inspection use `--accept-anyway`. A failed preparation that reached **needs manual** before acceptance can be retried with `prepare`.
+
+To retest an existing dry run after a form or drafting fix, use `prepare "$JOB_ID" --refresh` with submission disabled. This queues fresh writing and replaces the old draft and card-specific edits. Review the new card before accepting again. The tracker retains prior events and cumulative cost. A card previously authorized for real dispatch cannot be refreshed this way.
 
 For a synthetic run, use a fresh directory and the fixture ID. This exercises local Chromium and fake writing in an isolated `deck-offline` subdirectory.
 

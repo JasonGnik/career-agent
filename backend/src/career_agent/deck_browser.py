@@ -8,7 +8,7 @@ from urllib.parse import urljoin, urlsplit
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from .application_submission import confirmation, verification_required
-from .ats_filler import SUBMIT_GUARD, fill_fields, prepare_route, readback
+from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, prepare_route, readback
 from .ats_schema import required_groups
 
 HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account to (?:apply|continue)|'
@@ -26,7 +26,8 @@ def blocker(page):
     if match:
         return match.group()
     if page.locator('input[type=password]:visible, iframe[title*="challenge" i]:visible, '
-                    'iframe[title*="recaptcha" i]:visible, iframe[src*="hcaptcha.com"][title*="checkbox" i]:visible, '
+                    'iframe[title*="recaptcha" i]:not(.grecaptcha-badge iframe,[src*="size=invisible"]):visible, '
+                    'iframe[src*="hcaptcha.com"][title*="checkbox" i]:visible, '
                     'input[autocomplete=one-time-code]:visible').count() or verification_required(text):
         return 'Employer requires a login or human verification.'
     return ''
@@ -109,11 +110,12 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     raise ValueError(reason)
                 if verify_schema:
                     try:
-                        matches = verify_schema()
+                        current = verify_schema()
                     except Exception:
                         raise ValueError('Employer form could not be verified against the approved card.') from None
-                    if not matches:
+                    if current is None:
                         raise ValueError('Employer form changed since review.')
+                    form = current
                 alternate_text = {f.id for f in form.fields if f.type == 'textarea' and f.alternative_group and
                                   draft.answers[f.id].reason in ('Generated cover letter.', 'Reviewed letter.')}
                 report = fill_fields(page, form, draft, files, file_hashes=hashes, alternate_text=alternate_text)
@@ -130,7 +132,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     raw = row.get('raw_value')
                     filled = field.id in report['verified_values']
                     blank = not (any(raw) if isinstance(raw, list) else raw)
-                    if filled and raw == report['verified_values'][field.id] and (
+                    if filled and equivalent(field, raw, report['verified_values'][field.id]) and (
                             not field.file_upload or row.get('sha256') == hashes.get(answer)):
                         state = 'filled'
                         good.add(field.id)

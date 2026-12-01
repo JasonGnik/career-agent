@@ -57,9 +57,28 @@ def offline_services():
     def call(step, context):
         if step.name == 'check_apply_card':
             return {'supported_indices': [u['index'] for u in context['units']]}
-        text = 'I built a sample reporting tool.'
-        return {'paragraphs': [dict(purpose=p, sentences=[dict(text=text, fact_ids=['sample-tool'])])
-                               for p in ('opening','evidence','closing')], 'responses': []}
+        job = context['posting']
+        opening = [f"The {job.get('title','Engineer')} role at {job.get('company','Example Studio')} interests "
+                   "me because it involves turning analytical work into software someone can use.",
+                   "I would like to work on the part between having a question and having a report that "
+                   "makes the answer clear enough to act on."]
+        evidence = ["One example I could bring to that discussion is a reporting tool I put together.",
+                    "It gives us something concrete to talk through, from the question the report is meant "
+                    "to answer to the way a reader would interpret the result.",
+                    "For the analytical work you describe, I would start by asking who will use the output, "
+                    "what they need to decide and how they will know if the software has answered their question.",
+                    "Those answers would help me decide what belongs in an initial version and what can wait."]
+        closing = ["I would welcome a conversation about the questions your team is working on and the "
+                   "kind of reporting you want the software to support.",
+                   "Thank you for taking the time to consider my application."]
+        responses = [dict(field_id=key, answer=dict(
+            text='The analytical work interests me because it would give me a chance to work on reporting. '
+                 'A reporting tool I put together is one example I could bring to that conversation.',
+            fact_ids=['sample-tool'])) for key in context['motivation_ids']]
+        return {'paragraphs': [dict(purpose=p, sentences=[dict(text=text,
+                fact_ids=['sample-tool'] if p == 'evidence' and index == 0 else [])
+                for index, text in enumerate(lines)]) for p, lines in (
+                    ('opening', opening), ('evidence', evidence), ('closing', closing))], 'responses': responses}
 
     def fill(form, draft, files, hashes, company, screenshot, **_):
         with local_form() as (url, _activity):

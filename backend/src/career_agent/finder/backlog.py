@@ -4,7 +4,7 @@ import time
 
 import httpx
 
-from .employer_url import destination
+from .employer_url import demo_board, destination
 from dataclasses import asdict
 
 from ..job_identity import canonical_posting
@@ -32,6 +32,25 @@ def skip_label(reason):
 
 def company_key(name):
     return company_slug(name)
+
+
+def visible_job_ids(db, scope):
+    """Keep one reviewable row per resolved requisition without deleting feedback or tracker history."""
+    seen, ids = set(), set()
+    rows = db.execute("""SELECT id,status,employer_key,json_extract(posting,'$.company') AS company,
+        json_extract(posting,'$.company_token') AS token,
+        coalesce(json_extract(posting,'$.employer_url'),json_extract(posting,'$.url')) AS url
+        FROM finder_jobs f WHERE scope=? AND status!='skipped'
+        ORDER BY status='applied' DESC, EXISTS(SELECT 1 FROM records r WHERE r.scope=f.scope
+        AND r.kind='apply_card' AND r.id='finder-'||f.id) DESC, status='saved' DESC, id""", (scope,))
+    for row in rows:
+        key = row['employer_key']
+        if (key and key in seen) or demo_board(row['company'],row['token'],row['url']):
+            continue
+        seen.add(key)
+        if row['status'] != 'applied':
+            ids.add(row['id'])
+    return ids
 
 
 class Backlog:
@@ -64,6 +83,13 @@ class Backlog:
                           WHERE status IN ('new','saved','applied')""")
             db.execute('CREATE INDEX IF NOT EXISTS finder_job_key ON finder_jobs(scope,job_key)')
             db.execute('CREATE INDEX IF NOT EXISTS finder_normalized_company ON finder_jobs(scope,normalized_company)')
+            if 'employer_key' not in columns or migrate:
+                db.execute('ALTER TABLE finder_jobs ADD COLUMN employer_key TEXT')
+                for row in db.execute('SELECT id, posting FROM finder_jobs'):
+                    job = json.loads(row['posting'])
+                    key = canonical_posting(job.get('employer_url') or job['url'])
+                    db.execute('UPDATE finder_jobs SET employer_key=? WHERE id=?', (key,row['id']))
+            db.execute('CREATE INDEX IF NOT EXISTS finder_employer_key ON finder_jobs(scope,employer_key)')
             if migrate or 'job_key' not in columns or 'normalized_company' not in columns:
                 # Old active rows can share the new identity. Preserve their unique legacy company keys.
                 for row in db.execute('SELECT id, posting FROM finder_jobs'):
@@ -73,10 +99,10 @@ class Backlog:
                                (identity, company_key(job['company']), row['id']))
 
     def known(self, db, key, company, identity=None):
-        rows = db.execute("""SELECT status, (canonical_url=? OR job_key=?) AS same_post FROM finder_jobs
-            WHERE scope=? AND (canonical_url=? OR job_key=? OR (normalized_company=? AND status!='skipped'))
+        rows = db.execute("""SELECT status, (canonical_url=? OR employer_key=? OR job_key=?) AS same_post FROM finder_jobs
+            WHERE scope=? AND (canonical_url=? OR employer_key=? OR job_key=? OR (normalized_company=? AND status!='skipped'))
             ORDER BY (status='applied') DESC, same_post DESC, (status='skipped')""",
-                          (key, identity, self.scope, key, identity, company)).fetchall()
+                          (key,key,identity,self.scope,key,key,identity,company)).fetchall()
         applied_company = False
         for r in rows:
             if r['status'] == 'applied':
@@ -91,7 +117,7 @@ class Backlog:
         for row in applied:
             record = json.loads(row['payload'])
             job = record.get('job') or {}
-            urls = (record.get('url'), job.get('url'), job.get('application_url'))
+            urls = (record.get('url'), job.get('url'), job.get('application_url'), job.get('employer_url'))
             if any(canonical_posting(url) == key for url in urls if url):
                 return APPLIED
             if company_key(job.get('company') or '') == company:
@@ -115,20 +141,22 @@ class Backlog:
 
     def save(self, run_id, job, judgment, key, company, rules=(), *, eligibility_unverified=True, employer=None):
         identity = job_key(job.company, job.title, job.url, job.provider_id)
+        employer_key = canonical_posting((employer or {}).get('employer_url') or job.url)
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            if self.known(db, key, company, identity):
+            if self.known(db, key, company, identity) or (employer_key and employer_key != key and
+                    self.known(db, employer_key, company, identity)):
                 return None
             assessment = judgment.assessment(job, rules)
             assessment['eligibility_unverified'] = eligibility_unverified
             scores = judgment.scores
             cursor = db.execute("""INSERT INTO finder_jobs
                 (scope,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,created_at,assessment,
-                 technical,experience,behavioral,career,overall,strengths,gaps)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                 technical,experience,behavioral,career,overall,strengths,gaps,employer_key)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
                 (self.scope, run_id, key, company, company, identity, job.route, json.dumps({**asdict(job), **(employer or {})}), now(),
                  json.dumps(assessment), scores.technical, scores.experience, scores.behavioral, scores.career,
-                 scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps)))
+                 scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps),employer_key))
             row = cursor.fetchone()
             return row[0] if row else None
 
@@ -146,8 +174,8 @@ class Backlog:
         except (httpx.HTTPError, ValueError):
             update = {'resolve_after': time.time() + 60}
         with self.store.db() as db:
-            db.execute('UPDATE finder_jobs SET posting=json_patch(posting,?) WHERE scope=? AND id=?',
-                       (json.dumps(update), self.scope, job_id))
+            db.execute('UPDATE finder_jobs SET posting=json_patch(posting,?),employer_key=coalesce(?,employer_key) WHERE scope=? AND id=?',
+                       (json.dumps(update), canonical_posting(update.get('employer_url')), self.scope, job_id))
         return {**job, **update}
 
     def save_position(self, run_id, job_id):
@@ -161,8 +189,11 @@ class Backlog:
             if trim:
                 db.execute('BEGIN IMMEDIATE')
             rows = []
+            visible = visible_job_ids(db, self.scope)
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                      (self.scope,)):
+                if stored['id'] not in visible:
+                    continue
                 row = dict(stored)
                 row.update(json.loads(row.pop('posting')))
                 assessment = row.pop('assessment')

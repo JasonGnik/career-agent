@@ -152,14 +152,18 @@ def finder_router(store, scope):
 
     @router.get('/backlog')
     def jobs():
-        rows, _ = backlog.rank(engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date(), trim=False)
+        criteria, today = engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()
+        rows, _ = backlog.rank(criteria, today, trim=False)
         fields = ('id', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
                   'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url')
+        resolved_new = False
         for row in rows:
             if not row.get('ats'):
                 resolved = backlog.resolve(row['id'])
-                row.update({k: resolved.get(k) for k in ('ats', 'employer_url')})
+                resolved_new |= bool(resolved.get('employer_url'))
+        if resolved_new:
+            rows, _ = backlog.rank(criteria, today, trim=False)
         return [{k: r.get(k) for k in fields} for r in rows]
 
     @router.post('/jobs/{job_id}/feedback')
