@@ -4,7 +4,9 @@ import re
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .application_judgment import normalize
-from .ats_consent import human_only, privacy_read_acknowledgement, restrictive_agreement_answer
+from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
+                         hispanic_or_latino_question, human_only,
+                         privacy_read_acknowledgement, restrictive_agreement_answer)
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
 from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
@@ -36,6 +38,22 @@ def declines(label):
     return text in DECLINE_OPTIONS or text in EXTRA_DECLINE
 
 
+def required_private_eeo(field, profile):
+    """Use a private EEO fact only when the question is required and has no decline option."""
+    if not field.required or any(declines(o.label) for o in field.options):
+        return None
+    if not hispanic_or_latino_question(field.label):
+        return None
+    value = (profile.get('eeo') or {}).get('hispanic_or_latino')
+    if not value:
+        return None
+    picked = _choice(field, value)
+    if picked is None:
+        return None
+    return standard(picked, 'Private EEO answer used because this required question has no decline option.',
+                    'profile.eeo.hispanic_or_latino')
+
+
 def approved_card_answer(card, field):
     """Reuse an answer the candidate already gave on this apply card (by id or label)."""
     answers = card.get('answers') or {}
@@ -62,6 +80,15 @@ def field_answer(f, answer, step, profile, cfg, facts):
             or (privacy_read_acknowledgement(f)
                 and any(normalize(label) == 'always' for label in cfg.workday_disclosure_consents))):
         return standard('Yes', 'Privacy policy / read acknowledgement (profile consent).', 'profile consent')
+    # Accept on the apply card authorizes these acknowledgements for this job only.
+    if kind := accept_authorized_acknowledgement(f):
+        if value := acknowledgement_yes(f):
+            reason = {
+                'certification': 'Application certification authorized by Accepting this card.',
+                'data_processing': 'Data-processing / terms consent authorized by Accepting this card.',
+                'privacy': 'Privacy policy acknowledgement authorized by Accepting this card.',
+            }[kind]
+            return standard(value, reason, 'accept authorization')
     agreement = restrictive_agreement_answer(f.label, profile.get('has_restrictive_agreement'),
                                              profile.get('_employer') or '')
     if agreement is not None:
@@ -75,6 +102,8 @@ def field_answer(f, answer, step, profile, cfg, facts):
             return standard(choices[0], 'Decline self-identification.', 'profile.eeo_policy')
         if f.type == 'boolean' and normalize(f.label) in DECLINE_OPTIONS:
             return standard('Yes', 'Decline self-identification.', 'profile.eeo_policy')
+        if answer := required_private_eeo(f, profile):
+            return answer
         return Answer()
     label = normalize(f.label).rstrip('?.: ')
     yes_no = {normalize(o.label): o.value for o in f.options} if f.options else {'yes': 'Yes', 'no': 'No'}
@@ -413,7 +442,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             break
         dynamic = form.model_copy(update={'fields':batch})
         documents = {'resume':'Dry-run placeholder PDF'} if placeholders else {}
-        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
+        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True)
         for f in batch:
             if approved := approved_card_answer(card, f):
                 answers[f.id] = approved
@@ -438,7 +467,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
                     current = dynamic.model_copy(update={'fields':[field]})
-                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts)
+                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts, authorized=True)
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts)
                 source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
                                         normalize(f.label)))

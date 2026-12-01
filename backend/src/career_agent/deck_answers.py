@@ -9,7 +9,8 @@ from pydantic import Field, field_validator
 
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original
-from .ats_consent import human_only
+from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
+                         hispanic_or_latino_question, human_only)
 from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_evidence, draft_form
 from .ats_locations import label_country, posting_country
 from .deck_greenhouse import hosted_answer
@@ -182,7 +183,7 @@ def estimated_salary(cfg):
     return low, high
 
 
-def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=()):
+def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=(), authorized=False):
     rows = profile_facts(store, scope)
     facts = draft_evidence(rows, profile)
     selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
@@ -197,7 +198,18 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         a = draft.answers[f.id]
         q = normalize(f.label)
         category = question_category(q)
-        if f.type in ('unsupported', 'hidden') or human_only(f):
+        if f.type in ('unsupported', 'hidden'):
+            continue
+        if human_only(f):
+            if authorized and accept_authorized_acknowledgement(f) and (value := acknowledgement_yes(f)):
+                kind = accept_authorized_acknowledgement(f)
+                reason = {
+                    'certification': 'Application certification authorized by Accepting this card.',
+                    'data_processing': 'Data-processing / terms consent authorized by Accepting this card.',
+                    'privacy': 'Privacy policy acknowledgement authorized by Accepting this card.',
+                }[kind]
+                a = standard(value, reason, 'accept authorization')
+                draft.answers[f.id] = a
             continue
         # "Are you at least 18?" is legal work eligibility, not an age self-identification survey.
         eligibility_age = re.search(r'\b(?:at least|over|older than) (?:the age of )?1[68]\b|\b1[68] years of age or older|legal working age', q)
@@ -205,8 +217,14 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             a = Answer(reason='Optional self-identification is left blank.', needs_review=False)
             if f.required:
                 choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
-                a = (standard(choices if f.type == 'multi_select' else choices[0], 'Required survey decline option.', 'job_answer')
-                     if len(choices) == 1 else Answer(reason='No unique decline option.'))
+                if len(choices) == 1:
+                    a = standard(choices if f.type == 'multi_select' else choices[0], 'Required survey decline option.', 'job_answer')
+                elif hispanic_or_latino_question(f.label) and (value := (profile.get('eeo') or {}).get('hispanic_or_latino')):
+                    picked = _choice(f, value)
+                    a = (standard(picked, 'Private EEO answer used because this required question has no decline option.',
+                                  'profile.eeo.hispanic_or_latino') if picked else Answer(reason='No unique decline option.'))
+                else:
+                    a = Answer(reason='No unique decline option.')
         elif (configured := configured_answer(f, q, cfg.standard_answers)) is not None:
             a = configured
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):

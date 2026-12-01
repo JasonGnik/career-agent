@@ -1,7 +1,10 @@
 """Only the candidate can personally sign, consent or attest on the current form."""
 import pytest
 
-from career_agent.ats_consent import human_only, privacy_read_acknowledgement, restrictive_agreement_answer
+from career_agent.ats_consent import (
+    accept_authorized_acknowledgement, acknowledgement_yes, hispanic_or_latino_question,
+    human_only, privacy_read_acknowledgement, restrictive_agreement_answer,
+)
 from career_agent.ats_drafting import draft_form
 from career_agent.ats_schema import ApplicationForm, FormField, Option
 from career_agent.career_interview import answer_question, next_questions
@@ -107,3 +110,57 @@ def test_privacy_read_acknowledgement_excludes_submission_certifications():
     assert privacy_read_acknowledgement(ack)
     assert not privacy_read_acknowledgement(agree)
     assert not privacy_read_acknowledgement(certify)
+
+
+def _box(label, typ='boolean', required=True, options=None, description=''):
+    opts = [Option(label=o, value=o) for o in (options or [])]
+    return FormField(id='x', name='x', label=label, type=typ, required=required, raw_type='checkbox',
+                     options=opts, description=description)
+
+
+def test_hispanic_or_latino_question_matching():
+    assert hispanic_or_latino_question('Hispanic or Latino')
+    assert hispanic_or_latino_question('Are you Hispanic or Latino?')
+    assert hispanic_or_latino_question('Hispanic/Latino')
+    assert not hispanic_or_latino_question('Please select the ethnicity which most accurately describes how you identify yourself.')
+
+
+def test_accept_authorized_certification_and_data_processing_boxes():
+    certify = _box('I have read and agree to the terms listed above.')
+    terms = _box('I consent to the above terms and conditions.')
+    accurate = _box('I certify that the information I have supplied is accurate.')
+    marketing = _box('Do you opt-in to receive recruiting text messages?')
+    alerts = _box('Would you like to receive future job alerts?')
+    assert accept_authorized_acknowledgement(certify) == 'certification'
+    assert accept_authorized_acknowledgement(terms) == 'data_processing'
+    assert accept_authorized_acknowledgement(accurate) == 'certification'
+    assert acknowledgement_yes(certify) == 'Yes'
+    assert accept_authorized_acknowledgement(marketing) is None
+    assert accept_authorized_acknowledgement(alerts) is None
+    optional = _box('I consent to the above terms and conditions.', required=False)
+    assert accept_authorized_acknowledgement(optional) is None
+
+
+def test_required_hispanic_uses_private_eeo_only_without_a_decline():
+    from career_agent.workday_fields import required_private_eeo, field_answer, declines
+    from career_agent.ats_drafting import Answer
+    from career_agent.deck_answers import draft_answers, ApplyProfile, standard
+    profile = {'eeo': {'hispanic_or_latino': 'Yes'}}
+    required = FormField(id='h', name='formField-hispanicOrLatino', label='Hispanic or Latino',
+                         type='single_select', required=True, raw_type='select', survey=True,
+                         options=[Option(label='Select One', value=''), Option(label='Yes', value='Yes'),
+                                  Option(label='No', value='No')])
+    answer = required_private_eeo(required, profile)
+    assert answer and answer.value == 'Yes' and answer.source.endswith('hispanic_or_latino')
+    # Optional, or a decline option, must not use the private Yes.
+    optional = required.model_copy(update={'required': False})
+    assert required_private_eeo(optional, profile) is None
+    with_decline = required.model_copy(update={
+        'options': [Option(label='Yes', value='Yes'), Option(label='No', value='No'),
+                    Option(label='I do not wish to answer', value='decline')]})
+    assert required_private_eeo(with_decline, profile) is None
+    declined = field_answer(with_decline, Answer(), 'Voluntary Disclosures', profile, ApplyProfile(eeo_policy='decline'), [])
+    assert declined.value == 'decline'
+    # Without a private fact, the required Yes/No stays blank.
+    assert required_private_eeo(required, {}) is None
+

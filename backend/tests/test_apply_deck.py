@@ -254,10 +254,10 @@ def test_duplicate_notice_and_personal_required_override(store, monkeypatch):
     enqueue_prep(store,SCOPE,1)
     def schema(posting):
         form = fixture_schema(posting)
-        form.fields.append(field('I agree to the terms','boolean'))
+        form.fields.append(field('I agree to binding arbitration','boolean'))
         return form
     card = execute_deck(store,store.claim(),reader=schema,call=offline_services()[1])
-    assert card['missing'] == [['I agree to the terms']]
+    assert card['missing'] == [['I agree to binding arbitration']]
     assert deck(store,SCOPE)['cards'][0]['already_applied'] == '2026-05-01'
     with pytest.raises(ValueError,match='required'):
         decide(store,SCOPE,1,action='accept',version=card['version'],live=True)
@@ -674,4 +674,52 @@ def test_posting_salary_accepts_trailing_currency():
     from career_agent.deck_answers import posting_salary
     text = 'The salary range in United States of America for this position is 111,000.00 to 139,000.00 USD Annual.'
     assert '111,000.00 to 139,000.00 USD' in posting_salary({'description': text})
+
+
+def test_acknowledgements_are_filled_only_when_authorized(store):
+    from career_agent.ats_consent import accept_authorized_acknowledgement
+    from career_agent.ats_schema import ApplicationForm, Option
+    from career_agent.deck_answers import ApplyProfile, draft_answers
+    certify = FormField(id='cert', name='cert', label='I have read and agree to the terms listed above.',
+                        type='boolean', required=True, raw_type='checkbox')
+    terms = FormField(id='terms', name='terms', label='I consent to the above terms and conditions.',
+                      type='boolean', required=True, raw_type='checkbox')
+    form = ApplicationForm(ats='greenhouse', board='test', job_id='1', title='Role', apply_url='', source_url='',
+                           fields=[certify, terms])
+    job = dict(company='Example Studio')
+    cfg = ApplyProfile()
+    pending, _ = draft_answers(store, SCOPE, form, job, {}, {}, cfg, authorized=False)
+    assert pending['cert'].value is None and pending['terms'].value is None
+    accepted, _ = draft_answers(store, SCOPE, form, job, {}, {}, cfg, authorized=True)
+    assert accepted['cert'].value == accepted['terms'].value == 'Yes'
+    assert accepted['cert'].source == accepted['terms'].source == 'accept authorization'
+    assert accept_authorized_acknowledgement(certify) == 'certification'
+    assert accept_authorized_acknowledgement(terms) == 'data_processing'
+
+
+def test_required_hispanic_draft_uses_private_eeo_only_without_decline(store):
+    from career_agent.ats_schema import ApplicationForm, Option
+    from career_agent.deck_answers import ApplyProfile, draft_answers
+    def hispanic(**kw):
+        props = dict(id='h', name='hispanicOrLatino', label='Hispanic or Latino', type='single_select',
+                     required=True, raw_type='select', survey=True,
+                     options=[Option(label='Yes', value='Yes'), Option(label='No', value='No')])
+        props.update(kw)
+        return FormField(**props)
+    form = ApplicationForm(ats='greenhouse', board='test', job_id='1', title='Role', apply_url='', source_url='',
+                           fields=[hispanic()])
+    cfg = ApplyProfile()
+    profile = {'eeo': {'hispanic_or_latino': 'Yes'}}
+    job = dict(company='Example Studio')
+    answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
+    assert answers['h'].value == 'Yes'
+    with_decline = hispanic()
+    with_decline.options.append(Option(label='I do not wish to answer', value='decline'))
+    form = form.model_copy(update={'fields': [with_decline]})
+    answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
+    assert answers['h'].value == 'decline'
+    optional = hispanic(required=False)
+    form = form.model_copy(update={'fields': [optional]})
+    answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
+    assert answers['h'].value is None
 

@@ -18,11 +18,12 @@ def test_onboarding_questions_are_complete_and_answer_free():
     defaults = {q['id'] for q in data['questions'] if q.get('answerable_default')}
     for needed in ('privacy_consent', 'non_compete', 'salary_expectation', 'salary_per_role',
                    'years_similar_role', 'government_official', 'licenses', 'preferred_office',
-                   'related_to_employee', 'age_18', 'previous_employers', 'education', 'how_heard'):
+                   'related_to_employee', 'age_18', 'previous_employers', 'education', 'how_heard',
+                   'application_certification', 'data_processing_consent', 'hispanic_or_latino'):
         assert needed in defaults
     for needed in ('linkedin_url', 'street_address', 'postal_code', 'county', 'work_authorization', 'sponsorship',
                    'salary_expectation', 'salary_floor', 'start_date', 'years_swe', 'relocation', 'travel',
                    'how_heard', 'previous_employers', 'education', 'phone', 'eeo', 'target_roles',
                    'contract_ok', 'resume_tailoring', 'cover_letter_sample', 'privacy_consent', 'non_compete',
-                   'age_18', 'related_to_employee', 'notice_period', 'source_fallbacks', 'hispanic_or_latino', 'application_certification'):
+                   'age_18', 'related_to_employee', 'notice_period', 'source_fallbacks', 'hispanic_or_latino', 'application_certification', 'data_processing_consent'):
         assert needed in ids

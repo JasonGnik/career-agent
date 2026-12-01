@@ -62,6 +62,7 @@ EEO_LABELS = {
                'what gender do you identify as', 'what gender do you identify with'},
     'race': {'race', 'what is your race'},
     'ethnicity': {'ethnicity', 'what is your ethnicity', 'i identify my ethnicity as', 'what best describes your ethnicity'},
+    'hispanic_or_latino': {'hispanic or latino', 'are you hispanic or latino', 'hispanic/latino'},
     'disability': {'disability', 'disability status'},
     'veteran': {'veteran status', 'veteranstatus', 'protected veteran status'},
 }

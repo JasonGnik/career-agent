@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .application_judgment import normalize
 from .applications import _write
+from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, Draft
 from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
@@ -317,6 +318,19 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 if not set(value if isinstance(value, list) else [value]) <= {o.value for o in f.options}:
                     raise ValueError('Choose an offered option.')
             answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
+        if action == 'accept':
+            # Accepting the card is the candidate's approval to check these boxes on this job.
+            for f in form.fields:
+                if (answers.get(f.id) or {}).get('value'):
+                    continue
+                if accept_authorized_acknowledgement(f) and (value := acknowledgement_yes(f)):
+                    kind = accept_authorized_acknowledgement(f)
+                    reason = {
+                        'certification': 'Application certification authorized by Accepting this card.',
+                        'data_processing': 'Data-processing / terms consent authorized by Accepting this card.',
+                        'privacy': 'Privacy policy acknowledgement authorized by Accepting this card.',
+                    }[kind]
+                    answers[f.id] = standard(value, reason, 'accept authorization').model_dump()
         blanks = missing(form, answers)
         if action == 'accept' and blanks and not anyway:
             raise ValueError('Complete required fields or explicitly accept anyway.')
