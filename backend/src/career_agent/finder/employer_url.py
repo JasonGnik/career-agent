@@ -6,17 +6,17 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from ..ats_schema import parse_posting
+from ..ats_schema import parse_deck_posting
 from ..discovery import public_url
 
-SUPPORTED = ('greenhouse', 'ashby', 'lever')
+SUPPORTED = ('greenhouse', 'ashby', 'lever', 'workday')
 _lock = Lock()
 _next = 0.
 _retry_after = 0.
 
 
 def demo_board(company='', token='', url=''):
-    posting = parse_posting(url)
+    posting = parse_deck_posting(url)
     return any(re.sub(r'[\s_-]+', '', name.casefold()) in {'demo','test','leverdemo'}
                for name in (company, (token or '').rsplit('/',1)[-1], posting.board if posting else '') if name)
 
@@ -56,7 +56,7 @@ def destination(url, apply_url='', *, transport=None, direct_apply=False):
     query = urlencode([(k,v) for k,v in parse_qsl(parts.query, keep_blank_values=True)
                        if not k.casefold().startswith('utm_')])
     url = urlunsplit(parts._replace(query=query, fragment=''))
-    posting = parse_posting(url)
+    posting = parse_deck_posting(url)
     ats = posting.ats if posting else 'other'
     for domain, label in [('myworkdayjobs.com','workday'), ('workday.com','workday'), ('icims.com','icims'),
                           ('smartrecruiters.com','smartrecruiters')]:

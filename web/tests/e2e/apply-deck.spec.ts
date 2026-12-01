@@ -1,6 +1,30 @@
 import {expect,test} from '@playwright/test';
 import type {Card} from '../../app/apply/state';
 
+test('Workday card defers questions and accepts only a dry run', async ({page}) => {
+  const note = 'Workday questions appear after sign-in; they are collected during the dry-run fill';
+  const card:Card = {finder_id:2, version:1, status:'ready', reason:'', flags:[note],
+    job:{company:'Example Instruments', title:'Fixture Engineer', location:'Sample City', ats:'workday',
+      url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'},
+    form:{fields:[]}, letter:'', answers:{}};
+  await page.route('**/api/apply-deck**', async route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON().live).toBe(false);
+      card.status='needs_manual';
+      card.reason='Workday account needs email verification (example.wd42.myworkdayjobs.com)';
+      return route.fulfill({json:{status:card.status}});
+    }
+    return route.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
+  await expect(page.getByText(note)).toBeVisible();
+  await expect(page.getByLabel('Cover letter')).toHaveCount(0);
+  await page.getByRole('button',{name:'Accept A',exact:true}).click();
+  await page.getByText('Example Instruments · Fixture Engineer · needs manual').click();
+  await expect(page.getByText(/Workday account needs email verification/)).toBeVisible();
+});
+
 test('edit and accept a prepared card, inspect dry run, skip with reason', async ({page}) => {
   const base:Card = {finder_id:1,version:1,status:'needs_you',reason:'',cost_usd:.01,
     job:{company:'Example Studio',title:'Analyst',location:'Remote',url:'https://example.org/job',ats:'greenhouse'},

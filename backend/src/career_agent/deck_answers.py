@@ -54,6 +54,7 @@ class ApplyProfile(ApplicationProfile):
     salary_policy: Literal['posting_range'] = 'posting_range'
     fallback_salary_text: str = ''
     eeo_policy: Literal['decline'] = 'decline'
+    workday_disclosure_consents: list[str] = Field(default_factory=list)
     resume_pdf: str | None = None
     standard_answers: list[StandardAnswer] = Field(default_factory=list)
 

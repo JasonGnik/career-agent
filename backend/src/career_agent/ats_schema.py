@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import re
 from typing import Literal
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -12,7 +12,7 @@ LEVER = {'jobs.lever.co', 'jobs.eu.lever.co'}
 ASHBY = 'jobs.ashbyhq.com'
 BOARD = r'[A-Za-z0-9_-]+'
 UUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
-ATS = Literal['greenhouse', 'lever', 'ashby']
+ATS = Literal['greenhouse', 'lever', 'ashby', 'workday']
 FieldType = Literal['text', 'textarea', 'email', 'phone', 'date', 'number', 'boolean',
                     'single_select', 'multi_select', 'file', 'hidden', 'location', 'url', 'unsupported']
 
@@ -23,9 +23,12 @@ class Posting:
     board: str
     job_id: str
     host: str
+    locale: str = ''
 
     @property
     def apply_url(self) -> str:
+        if self.ats == 'workday':
+            return f'https://{self.host}/{self.locale}{self.board}/job/{self.job_id}'
         base = f'https://{self.host}/{self.board}'
         if self.ats == 'greenhouse':
             return f'{base}/jobs/{self.job_id}'
@@ -34,6 +37,9 @@ class Posting:
 
     @property
     def source_url(self) -> str:
+        if self.ats == 'workday':
+            tenant = self.host.split('.')[0]
+            return f'https://{self.host}/wday/cxs/{tenant}/{self.board}/job/{self.job_id}'
         if self.ats == 'greenhouse':
             return f'https://boards-api.greenhouse.io/v1/boards/{self.board}/jobs/{self.job_id}?questions=true'
         if self.ats == 'lever':
@@ -80,6 +86,26 @@ def parse_posting(url: str, *, board: str = '', saved_id: str = '') -> Posting |
     return None
 
 
+def parse_deck_posting(url: str) -> Posting | None:
+    """Workday support is specific to the dry-run deck browser."""
+    posting = parse_posting(url)
+    if posting or not url:
+        return posting
+    try:
+        p = urlsplit(url)
+        if (p.scheme != 'https' or p.username is not None or p.password is not None or p.port not in (None, 443)
+                or not re.fullmatch(r'[a-z0-9-]+(?:\.wd\d+)?\.myworkdayjobs\.com', p.hostname or '')):
+            return None
+    except (TypeError, ValueError):
+        return None
+    path = re.sub(r'/apply(?:/(?:applyManually|autofillWithResume))?/?$', '', p.path)
+    match = re.fullmatch(rf'/([a-z]{{2}}-[A-Z]{{2}}/)?({BOARD})/job/([\w%.~+()-]+(?:/[\w%.~+()-]+)*)/?', path)
+    if match and all(unquote(part) not in ('.', '..') and not re.search(r'[/\\%\x00-\x1f]', unquote(part))
+                     for part in match[3].split('/')):
+        return Posting('workday', match[2], match[3], p.hostname, match[1] or '')
+    return None
+
+
 class Option(BaseModel):
     value: str
     label: str
@@ -117,7 +143,7 @@ class ApplicationForm(BaseModel):
 
     @model_validator(mode='after')
     def distinct_fields(self):
-        if not self.fields or len({f.id for f in self.fields}) != len(self.fields):
+        if (not self.fields and self.ats != 'workday') or len({f.id for f in self.fields}) != len(self.fields):
             raise ValueError('Empty form or duplicate field identity')
         return self
 

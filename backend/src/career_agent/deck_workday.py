@@ -1,0 +1,181 @@
+"""Workday dry-run driver. Authentication never enters the application readback."""
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
+
+from .deck_answers import load_profile
+from .deck_browser import dry_run_placeholder_files
+from .finder.profile import profile_summary
+from .workday_accounts import WorkdayAccount
+from .workday_dom import STEP
+from .workday_fields import fill_step
+from .workday_guard import WorkdayGuard
+
+
+VERIFY = r"""() => /(?:verify|confirm|activate) (?:your |the )?(?:email(?: address)?|account)\b|check (?:your )?(?:email|inbox|spam folder)|(?:verification|activation) (?:link|email)|(?:email|link) (?:has been |was )?sent to you|account (?:may )?need[s]? verification/i.test(document.body?.innerText || '')"""
+PASSWORD = 'input[type=password]:visible'
+EMAIL = 'input[type=email]:visible,input[data-automation-id=email]:visible,[data-automation-id=email] input:visible'
+
+
+def action(page, label, automation=''):
+    name = re.compile('^' + re.escape(label) + '$', re.I)
+    named = page.get_by_role('button', name=name).or_(page.get_by_role('link', name=name)).filter(visible=True)
+    if automation:
+        specific = page.locator(f'[data-automation-id="{automation}"]:visible')
+        if specific.count() == 1:
+            return specific
+    return named
+
+
+def auth_state(page, *, after='', timeout=18000):
+    state = f"""() => {{
+        if (({VERIFY})()) return 'verify';
+        if (({STEP})()) return 'wizard';
+        const visible=e=>!!e.getClientRects().length;
+        const passwords=[...document.querySelectorAll('input[type=password]')].filter(visible).length;
+        if (passwords) return passwords > 1 ? 'create' : 'login';
+        const buttons=[...document.querySelectorAll('button,a,[role=button]')].filter(visible);
+        if (buttons.some(b=>/^sign in with email$/i.test(b.innerText.trim()))) return 'email';
+        if (buttons.some(b=>/^continue application$/i.test(b.innerText.trim()))) return 'resume';
+        return '';
+    }}"""
+    handle = page.wait_for_function(f"""prev => {{const state=({state})();return state !== prev && state}}""",
+                                    arg=after, timeout=timeout)
+    return handle.json_value()
+
+
+def authenticate(page, guard, account, event):
+    state = auth_state(page)
+    if state == 'wizard':
+        return
+    exists = account.exists()
+    for _ in range(6):
+        if state in ('verify', 'wizard', 'resume'):
+            break
+        if state == 'email':
+            action(page, 'Sign In with Email').click()
+            state = auth_state(page, after=state)
+            continue
+        creating = not exists
+        desired = 'create' if creating else 'login'
+        if state != desired:
+            label, automation = ('Create Account', 'createAccountLink') if creating else ('Sign In', 'signInLink')
+            action(page, label, automation).click()
+            state = auth_state(page, after=state)
+            continue
+        email = page.locator(EMAIL)
+        email.fill(account.email)
+        controls = page.locator(PASSWORD).all()
+        account.fill_password(controls, creating=creating)
+        if creating:
+            terms = page.locator('input[data-automation-id=createAccountCheckbox], '
+                                 '[data-automation-id=createAccountCheckbox] input[type=checkbox]').or_(
+                page.get_by_role('checkbox', name=re.compile(r'terms|privacy (?:policy|notice)', re.I))
+                .and_(page.locator('[required],[aria-required=true]')))
+            for checkbox in terms.all():
+                if checkbox.is_visible():
+                    checkbox.check()
+        guard.auth_action = 'register' if creating else 'login'
+        try:
+            label, automation = ('Create Account','createAccountSubmitButton') if creating else ('Sign In','signInSubmitButton')
+            action(page, label, automation).click()
+            state = auth_state(page, after=state)
+        except PlaywrightError:
+            account.mark('failed')
+            raise ValueError('Workday account authentication was not confirmed.') from None
+        finally:
+            guard.auth_action = None
+        if creating and state in ('verify', 'wizard', 'login', 'resume'):
+            account.mark('created')
+            event('account_created')
+            exists = True
+        elif not creating and state not in ('verify', 'wizard', 'resume'):
+            break
+    if state == 'verify':
+        if exists:
+            account.mark('needs_email_verification')
+        event('needs_email_verification')
+        raise ValueError(f'Workday account needs email verification ({account.host})')
+    if state not in ('resume','wizard'):
+        if exists:
+            account.mark('failed')
+        raise ValueError('Workday account sign-in needs manual attention.')
+    if exists:
+        account.mark('signed_in')
+    if state == 'resume':
+        action(page, 'Continue Application').click()
+
+
+def fill_workday(store, scope, card, form, screenshot, event):
+    root = store.app_path.parent
+    profile, _, cfg = load_profile(store, scope)
+    facts = profile_summary(store, scope)['facts']
+    account = WorkdayAccount(root, urlsplit(card['job']['employer_url']).hostname, profile.get('email'))
+    screenshot.parent.mkdir(parents=True, exist_ok=True)
+    placeholders = dry_run_placeholder_files()
+    result = dict(status='needs_manual', reason='', readback=[], unanswered=[], observed_letter_fields=[],
+                  attachment_mode='placeholder' if placeholders else 'skipped')
+    with TemporaryDirectory(dir=screenshot.parent) as tmp, sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            context = browser.new_context(service_workers='block', accept_downloads=False)
+            page = context.new_page()
+            page.set_default_timeout(8000)
+            guard = WorkdayGuard(context, page, form)
+            try:
+                response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
+                if not response or response.status >= 400:
+                    raise ValueError('Workday posting is unavailable.')
+                action(page, 'Apply', 'adventureButton').click()
+                action(page, 'Apply Manually', 'applyManually').click()
+                authenticate(page, guard, account, event)
+                for number in range(1, 21):
+                    step = page.wait_for_function(STEP, timeout=18000).json_value()
+                    shot = screenshot.with_stem(f'{screenshot.stem}-step{number}')
+                    if step == 'Review':
+                        guard.locked = True
+                        page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
+                        body = page.locator('main:visible').first
+                        if not body.count():
+                            body = page.locator('body')
+                        controls = body.locator('input:visible:not([type=password]),select:visible,textarea:visible')
+                        values = controls.evaluate_all("""els=>els.filter(e=>!['button','submit','reset'].includes(e.type)
+                            && (!['checkbox','radio'].includes(e.type)||e.checked)).map(e=>
+                            [e.labels?.[0]?.innerText || e.getAttribute('aria-label'), e.selectedOptions ?
+                            Array.from(e.selectedOptions,o=>o.text).join(', ') : e.value].filter(Boolean).join(' · '))""")
+                        result['readback'].append(dict(id='workday-review', label='Workday Review', status='observed',
+                                                       value='\n'.join([body.inner_text(), *values]), step=step))
+                        page.screenshot(path=str(shot), full_page=True)
+                        result.update(status='dry_run_filled', reason='Reached Workday Review; not submitted (dry run)')
+                        break
+                    next_button = action(page, 'Save and Continue').or_(action(page, 'Next'))
+                    next_button.wait_for()
+                    folder = Path(tmp) / str(number)
+                    folder.mkdir()
+                    rows, gaps, letters = fill_step(page, form, step, store, scope, card, profile, cfg, facts,
+                                                    folder, placeholders)
+                    result['observed_letter_fields'].extend(letters)
+                    for row in rows:
+                        row['id'] = f"{number}/{row['id']}"
+                    result['readback'].extend(rows)
+                    page.screenshot(path=str(shot), full_page=True)
+                    if gaps:
+                        result['unanswered'] = [f.model_dump() for f in gaps]
+                        raise ValueError('Workday needs answers: ' + ', '.join(f.label for f in gaps))
+                    next_button.click()
+                    page.wait_for_function(f'prev => {{const next=({STEP})();return next && next !== prev}}',
+                                           arg=step, timeout=16000)
+                else:
+                    raise ValueError('Workday wizard exceeded its step limit.')
+            except ValueError as exc:
+                result['reason'] = str(exc) if type(exc) is ValueError else 'Workday form could not be read.'
+            except PlaywrightError:
+                result['reason'] = 'Workday could not verify the next control or step.'
+            finally:
+                page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
+        finally:
+            browser.close()
+    return result

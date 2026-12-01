@@ -87,6 +87,8 @@ def submit_destination(request, form):
 
 
 def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None):
+    if form.ats == 'workday':
+        raise ValueError('Workday requires the guarded dry-run wizard.')
     screenshot = Path(screenshot)
     screenshot.parent.mkdir(parents=True, exist_ok=True)
     result = dict(status='needs_manual', reason='', readback=[])

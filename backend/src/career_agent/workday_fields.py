@@ -1,0 +1,195 @@
+"""Fill observed controls from candidate evidence and verify each step before advancing."""
+import re
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+from .application_judgment import normalize
+from .ats_consent import human_only
+from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
+from .ats_filler import _attr
+from .ats_schema import FormField, Option, coverage
+from .deck_answers import draft_answers, standard, writable_letter
+from .deck_browser import dry_run_attachments
+from .workday_dom import SCAN
+
+
+PROFILE_IDS = {
+    'legalNameSection_firstName': 'first_name', 'legalNameSection_lastName': 'last_name',
+    'addressSection_addressLine1': 'street_address', 'addressSection_city': 'city',
+    'addressSection_postalCode': 'postal_code', 'addressSection_countryRegion': 'state',
+    'country': 'country', 'phone-number': 'phone', 'email': 'email',
+}
+OPTIONS = '[role=option]:visible,[data-automation-id=promptOption]:visible,[data-automation-id=promptLeafNode]:visible'
+
+
+def field_answer(f, answer, step, profile, cfg, facts):
+    key = f.name.removeprefix('formField-')
+    disclosure = normalize(step) == 'voluntary disclosures'
+    if f.type == 'boolean' and disclosure and f.required and any(
+            normalize(f.label) == normalize(label) for label in cfg.workday_disclosure_consents):
+        return standard('Yes', 'Explicit disclosure consent for this label.', 'profile consent')
+    if human_only(f):
+        return Answer(reason='Personal acknowledgement required.')
+    if f.survey:
+        choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
+        if len(choices) == 1:
+            return standard(choices[0], 'Decline self-identification.', 'profile.eeo_policy')
+        if f.type == 'boolean' and normalize(f.label) in DECLINE_OPTIONS:
+            return standard('Yes', 'Decline self-identification.', 'profile.eeo_policy')
+        return Answer()
+    if answer.value is not None or answer.source == 'standard answer':
+        return answer
+    if normalize(step) == 'my information' and key in PROFILE_IDS:
+        value = profile.get(PROFILE_IDS[key])
+        if value:
+            return standard(_choice(f, value), 'Workday profile field.', 'profile.' + PROFILE_IDS[key])
+    if normalize(step) == 'my experience' and f.required:
+        prop = {'job title': ('experience', 'title'), 'company': ('experience', 'company'),
+                'school or university': ('education', 'school'), 'school': ('education', 'school'),
+                'degree': ('education', 'degree'), 'field of study': ('education', 'discipline')}.get(normalize(f.label))
+        if prop:
+            records = [r for r in facts if r['key'].startswith(prop[0] + '.')]
+            groups = {r['key'].split('.')[1] for r in records}
+            matched = [r for r in records if r['key'].split('.')[2:] == [prop[1]]]
+            if len(groups) == len(matched) == 1 and isinstance(matched[0]['value'], str):
+                return Answer(value=_choice(f, matched[0]['value']), source='profile fact', evidence=matched,
+                              reason='Unique imported record.', needs_review=False)
+    return answer
+
+
+def choose_prompt(page, control, field, answer_for):
+    box = control.locator('input:visible').first
+    target = box if box.count() else control.first
+    # Some prompts only load matches after typing. Obtain the candidate's search term
+    # using the same policies, then resolve it again against the actually offered choices.
+    hint = answer_for(field.model_copy(update={'type':'text'})).value
+    target.click()
+    if hint and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly"):
+        target.fill(hint)
+    options = page.locator(OPTIONS)
+    try:
+        options.first.wait_for(timeout=2200)
+    except PlaywrightTimeout:
+        pass
+    labels = [s.strip() for s in options.all_inner_texts()]
+    field.options = [Option(value=s, label=s) for s in labels if s]
+    answer = answer_for(field)
+    if answer.value and labels.count(answer.value) == 1:
+        options.nth(labels.index(answer.value)).click()
+    else:
+        page.keyboard.press('Escape')
+        if hint and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly"):
+            target.fill('')
+    return answer
+
+
+def observed(control, f):
+    if not control.count():
+        return None
+    if f.raw_type == 'radio':
+        for index, item in enumerate(control.all()):
+            if item.is_checked():
+                return str(index)
+        return None
+    if f.raw_type == 'checkbox':
+        return 'Yes' if control.is_checked() else None
+    if f.raw_type == 'file':
+        return control.evaluate(r"""e=>e.files?.[0]?.name || (e.closest('[data-automation-id^="formField-"]') ||
+            e.parentElement).innerText.match(/dry-run-[\w-]+\.pdf/i)?.[0] || ''""")
+    if f.raw_type == 'prompt':
+        return control.evaluate("""e=>{
+            const box=e.closest('[data-automation-id^="formField-"]') || e;
+            const labels=box.querySelectorAll('[data-automation-id=selectedItem]');
+            return [...labels].map(n=>(n.querySelector('[data-automation-id=promptOption]')||n).textContent.trim()).join(', ')
+              || box.querySelector('[data-automation-id=promptSelectionLabel]')?.textContent.trim()
+              || (e.tagName==='BUTTON'?e.innerText.trim():'');
+        }""")
+    if f.type == 'multi_select':
+        return control.evaluate('e=>Array.from(e.selectedOptions,o=>o.value)')
+    if f.type != 'unsupported':
+        return control.input_value()
+    return None
+
+
+def write_control(control, field, answer, paths):
+    value = answer.value
+    if not value or control.first.is_disabled() or control.first.get_attribute('readonly') is not None:
+        return
+    if field.file_upload and value in paths:
+        control.set_input_files(paths[value])
+    elif field.raw_type == 'radio':
+        control.nth(int(value)).check()
+    elif field.type == 'boolean':
+        control.set_checked(value == 'Yes')
+    elif field.raw_type == 'select':
+        control.select_option(value)
+    elif field.type not in ('unsupported','file'):
+        control.fill(value)
+        control.blur()
+
+
+def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders):
+    job = card['job']
+    seen, written, letters = {}, {}, {}
+    survey = normalize(step).startswith(('voluntary disclosure', 'self identify', 'self-identif', 'self identif'))
+    for attempt in range(5):
+        batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
+        current_ids = {f.id for f in batch}
+        for key in set(written) - current_ids:
+            written.pop(key)
+            seen.pop(key, None)
+            letters.pop(key, None)
+        if attempt and all(seen.get(f.id) == f for f in batch):
+            break
+        dynamic = form.model_copy(update={'fields':batch})
+        documents = {'resume':'Dry-run placeholder PDF'} if placeholders else {}
+        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
+        for f in batch:
+            if placeholders and f.file_upload and not human_only(f) and not writable_letter(f) and re.search(
+                    r'resume|résumé|\bcv\b', f.label + ' ' + f.name, re.I):
+                answers[f.id] = standard('resume', 'Dry-run placeholder PDF.', 'document')
+            if writable_letter(f):
+                learned = f.model_copy(update={'id':step + '/' + f.id})
+                letters[f.id] = learned.model_dump()
+                if learned in form.fields and learned.id in card['answers']:
+                    answers[f.id] = Answer.model_validate(card['answers'][learned.id])
+        draft = Draft(answers=answers, **coverage(batch, set()))
+        directory = folder / str(attempt)
+        directory.mkdir()
+        draft, paths, hashes = dry_run_attachments(dynamic, draft, directory, placeholders)
+        for f in batch:
+            control = page.locator(_attr('data-career-field', f.id))
+            if seen.get(f.id) == f:
+                continue
+            seen[f.id] = f.model_copy(deep=True)
+            answer = field_answer(f, draft.answers[f.id], step, profile, cfg, facts)
+            if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
+                def resolve(field):
+                    current = dynamic.model_copy(update={'fields':[field]})
+                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts)
+                    return field_answer(field, supplied[field.id], step, profile, cfg, facts)
+                answer = choose_prompt(page, control, f, resolve)
+            elif control.count():
+                write_control(control, f, answer, paths)
+            expected = paths[answer.value].name if f.file_upload and answer.value in paths else answer.value
+            written[f.id] = (f, answer, expected, hashes.get(answer.value) if f.file_upload else None)
+        page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+        page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
+    else:
+        raise ValueError('Workday fields kept changing on this step.')
+    rows, gaps = [], []
+    for f, answer, expected, digest in written.values():
+        control = page.locator(_attr('data-career-field', f.id))
+        value = observed(control, f)
+        matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
+        status = 'filled' if expected and matches else 'blank'
+        if expected and not matches or f.required and not expected:
+            status = 'mismatch' if expected else 'blank-required'
+            gaps.append(f)
+        labels = {o.value:o.label for o in f.options}
+        display = [labels.get(v,v) for v in value] if isinstance(value,list) else labels.get(value,value)
+        row = dict(id=f.id, label=f.label, value=display, status=status, step=step, source=answer.source, evidence=answer.evidence)
+        if digest and matches:
+            row['sha256'] = digest
+        rows.append(row)
+    return rows, gaps, list(letters.values())

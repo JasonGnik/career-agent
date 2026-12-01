@@ -29,11 +29,12 @@ export default function ApplyPage() {
   },[refresh]);
   const cards = data?.cards.filter(reviewable).sort((a,b) => a.finder_id - b.finder_id) ?? [];
   const card = cards[index % (cards.length || 1)];
+  const live = !!data?.submit_enabled && card?.job.ats !== 'workday';
   const finished = data?.cards.filter(c => !reviewable(c) && c.status !== 'preparing') ?? [];
   return <><TopBar context={<nav className="home-nav"><Link href="/finder">Finder</Link><Link href="/tracker">Tracker</Link></nav>}/>
     <main className="rv-stage apply-stage"><header className="apply-overview"><p className="rv-kicker">Apply deck</p>
-      {data && <><strong className="rv-flag">{data.submit_enabled ? 'Live submission enabled' : 'DRY RUN — submit disabled'}</strong>
-        {!data.submit_enabled && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}
+      {data && <><strong className="rv-flag">{live ? 'Live submission enabled' : 'DRY RUN — submit disabled'}</strong>
+        {!live && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}
         <p>{data.counts.ready || 0} prepared · {data.counts.preparing || 0} preparing · {data.counts.needs_you || 0} need you · {data.counts.unsupported || 0} unsupported · ${data.cost_usd.toFixed(4)} total</p>
         {data.unprepared > 0 && <button className="rv-approve" disabled={busy} onClick={async () => {
           setBusy(true); try {await api('/apply-deck/prepare',{method:'POST'}); await refresh();}
@@ -41,7 +42,7 @@ export default function ApplyPage() {
         }}>Prepare {data.unprepared}</button>}</>}
     </header>
     {error && <p role="alert">{error}</p>}
-    {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} refresh={refresh} live={!!data?.submit_enabled}
+    {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} refresh={refresh} live={live}
       next={cards.length > 1 ? () => setIndex(i => i + 1) : undefined}/> :
       <section className="rv-card"><h1>{data ? 'No cards to review.' : 'Loading apply deck…'}</h1>
         {data && <p>{data.counts.preparing ? 'Preparing your saved jobs.' : 'Choose Yes on a Finder job to prepare its application.'}</p>}</section>}

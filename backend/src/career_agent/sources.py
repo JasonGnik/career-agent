@@ -22,9 +22,10 @@ def plain(html):
     return " ".join(parser.parts)[:18000]
 
 
-def public_feed(url, *, params=None, max_bytes=8_000_000):
+def public_feed(url, *, params=None, max_bytes=8_000_000, transport=None):
     """Read a bounded JSON response from a caller-constructed public ATS endpoint."""
-    with httpx.Client(timeout=20, follow_redirects=False) as client:
+    options = {"transport": transport} if transport is not None else {}
+    with httpx.Client(timeout=20, follow_redirects=False, **options) as client:
         with client.stream("GET", url, params=params) as response:
             response.raise_for_status()
             body = bytearray()

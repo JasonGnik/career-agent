@@ -11,7 +11,8 @@ from ..providers import BudgetStop
 from ..posting_guard import clean_posting
 from .backlog import Backlog, SEEN, company_key
 from .job_key import job_key
-from .employer_url import SUPPORTED, demo_board, destination
+from ..ats_schema import parse_deck_posting
+from .employer_url import demo_board, destination
 from .criteria import matches_title, rejection, rule_checks, title_patterns
 from .model import judge, rewrite
 from .outcome import feed_warning, finished_outcome
@@ -182,7 +183,7 @@ class Branch:
                 self.event('dedupe_skip', **identity, reason=reason)
                 return
             if (g.criteria.auto_apply_only and job.route in ('freehire_search','linkedin_guest_search',
-                    'greenhouse_site_search','ashby_site_search') and employer.get('ats') not in SUPPORTED):
+                    'greenhouse_site_search','ashby_site_search') and not parse_deck_posting(url)):
                 self.event('filter_reject', **identity, reason='No verified auto-apply destination')
                 return
             stats.passed_filter += 1

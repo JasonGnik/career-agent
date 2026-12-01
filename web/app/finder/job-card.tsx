@@ -13,7 +13,7 @@ export function JobCard({ job, counter, busy, error, onDecide, children }: {
   const location = [job.location, job.remote_status && job.remote_status !== 'unknown' &&
     !job.location.toLowerCase().includes(job.remote_status.toLowerCase()) ? job.remote_status : null].filter(Boolean).join(' / ');
   const employment: Record<string, string> = { FullTime: 'Full-time', PartTime: 'Part-time' };
-  const ats = job.ats && (['greenhouse','ashby','lever'].includes(job.ats) ? job.ats : 'Apply manually: ' + job.ats);
+  const ats = job.ats && (['greenhouse','ashby','lever','workday'].includes(job.ats) ? job.ats : 'Apply manually: ' + job.ats);
   const chips = [ats, job.employment_type && (employment[job.employment_type] || job.employment_type), job.salary, location, posted && Number.isFinite(+posted)
     ? 'Posted ' + posted.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : null].filter(Boolean);
   const { scores, criteria_checks: checks } = job;
