@@ -138,7 +138,7 @@ def finder_router(store, scope):
             data = json.loads(event['payload'])
             keys = ('route', 'title_variant', 'progress', 'reason', 'error_type', 'titles', 'fallback',
                     'cost_usd', 'routes', 'overall', 'disabled_routes', 'stop_reason', 'company',
-                    'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated', 'posting_flag')
+                    'location', 'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated', 'posting_flag')
             item = {'id': event['id'], 'kind': event['kind'].removeprefix('finder_'),
                     **{k: data[k] for k in keys if k in data}}
             if item['kind'] == 'dedupe_skip':
@@ -153,7 +153,7 @@ def finder_router(store, scope):
     @router.get('/backlog')
     def jobs():
         rows, _ = backlog.rank(engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date(), trim=False)
-        fields = ('id', 'company', 'title', 'location', 'url', 'posted_at', 'route', 'tier', 'score',
+        fields = ('id', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'tier', 'score',
                   'rank_score', 'reason', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status', 'posting_flag')
         return [{k: r.get(k) for k in fields} for r in rows]

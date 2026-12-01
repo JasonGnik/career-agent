@@ -46,6 +46,7 @@ class Judgment(StrictReply):
     criteria_checks: list[ModelCheck]
     employment_type: Term | None
     salary: Term | None
+    startup_evidence: Term | None = None
 
     def truncate_prose(self) -> bool:
         """Apply display limits to validated prose without changing the verdict or checklist labels."""
@@ -77,7 +78,10 @@ class Judgment(StrictReply):
             if extracted and extracted.casefold() in job.description.casefold():
                 return extracted
             return None
-        return {'summary': self.summary, 'criteria_checks': [c.model_dump() for c in checks],
+        startup_quote = self.startup_evidence
+        if startup_quote and startup_quote.casefold() not in job.description.casefold():
+            startup_quote = None
+        return {'startup_evidence': startup_quote, 'summary': self.summary, 'criteria_checks': [c.model_dump() for c in checks],
                 'mismatch_flag': f'{missed.criterion} · {missed.note}' if missed else None,
                 'employment_type': observed('employment_type', self.employment_type),
                 'salary': observed('salary', self.salary)}
@@ -158,8 +162,11 @@ def rewrite(provider, criteria):
 
 def judge(provider, job, criteria, facts):
     prompt = """Assess the duties and mandatory requirements using the candidate's qualification facts
-and search criteria. Fit means realistic now. Stretch means a plausible step up with evidence of
-overlap. Choose no for incompatible work or an unsupported stretch. Distinguish required experience
+and search criteria. Choose fit only when the candidate is realistically hireable now: the resume supports
+the core skills, function, required experience and seniority of this specific posting.
+Several missing years, a different function or unsupported senior-scope ownership rules out fit.
+Choose stretch for a plausible step up supported by concrete transferable experience. Name the gap.
+Choose no for incompatible work or an unsupported stretch. Distinguish required experience
 from preferences and alternative pathways. Keep the reason under 40 words. Give the deciding evidence
 or uncertainty and cite relevant fact IDs when available. Never invent experience. Score fit from 0 to 100.
 Give a one-sentence summary of the work under 25 words. For each requested_check in order, copy its label
@@ -173,9 +180,13 @@ For salary and employment_type copy the stated wording or return null. Never inf
         prompt += '\nTreat explicit conflicts with mandatory preferences as incompatible. For each preference check cite posting evidence or mark it unknown when unstated.'
     if criteria.candidate_notes:
         prompt += '\nUse candidate_notes as search preferences; use supplied qualification facts as evidence of experience.'
+    if criteria.prefer_startups:
+        prompt += '\nAssess tier and score independently of the startup preference.'
+        if not job.company_type:
+            prompt += '\nFor startup_evidence, quote a short phrase identifying the employer as a startup or early-stage funded company. Company size alone is insufficient. Return null when unstated.'
     if criteria.salary_min is not None:
         expected.append(f'Minimum annual salary USD {criteria.salary_min:,}')
-        prompt += '\nFor the salary check compare stated annual USD base pay to salary_min. Mark false if the entire range is below it, true if the minimum meets it, and null for overlapping ranges, missing pay or incomparable units. Explain the stated pay in the note.'
+        prompt += '\nFor the salary check compare stated annual USD base pay to salary_min. Mark false if the entire range is below it, true if the minimum meets it, and null for overlapping ranges, missing pay or incomparable units. Explain the stated pay in the note. Overlapping, missing or incomparable pay must not lower the tier.'
     reply = structured(provider, Judgment, JUDGE_TOOL, prompt, {'profile_facts': facts, 'posting': posting,
         'criteria': criteria.model_dump(), 'requested_checks': expected}, f'finder_judge/{job.route}',
         output_limit=min(4000, 1400 + 180 * len(expected)))

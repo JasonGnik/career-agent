@@ -59,7 +59,7 @@ def normalize_company(name):
 
     'Arcadis Inc.' and 'arcadis.eightfold.ai/arcadis.com' both become 'arcadis'.
     """
-    text = _fold(name).replace('\\', '/')
+    text = _fold(re.sub(r'(?<=\w)llcdba(?=\w)', ' LLC dba ', name or '', flags=re.I)).replace('\\', '/')
     text = re.sub(r'https?://', ' ', text)
     seen, tokens = set(), []
     for part in re.split(r'[/|,;]+', text):
@@ -74,6 +74,10 @@ def normalize_company(name):
             if word not in seen:
                 seen.add(word)
                 tokens.append(word)
+    if tokens:
+        # Only terminal, distinctive legal forms with a substantial brand stem.
+        # Short names such as Zinc and words ending in 'co' or 'ag' stay intact.
+        tokens[-1] = re.sub(r'(?<=[a-z0-9]{4})(?:llc|inc|corp|ltd)$', '', tokens[-1])
     return '-'.join(tokens)
 
 
@@ -87,9 +91,9 @@ def _title_slug(title):
 
 
 def job_key(company, title, url='', provider_id=''):
-    company_part = normalize_company(company)
+    company_part = company_slug(company)
     title_part = _title_slug(title)
-    # Keep a hyphenated company slug in the key; empty company still needs a fallback.
+    # Ignore spacing and punctuation variations in employer names.
     parts = [company_part, title_part]
     slug = '_'.join(parts)
     if _lost_letters(company) or _lost_letters(title) or not all(parts):
@@ -98,3 +102,31 @@ def job_key(company, title, url='', provider_id=''):
     if len(slug) > 120:
         slug = slug[:103].rstrip('-_') + '-' + hashlib.sha256(slug.encode()).hexdigest()[:16]
     return slug
+
+
+def board_employer(name):
+    # Match the employer label, independently of which board supplied the URL.
+    label = re.sub(r'[-_]+', ' ', name).strip()
+    label = re.sub(r'[, ]+(?:llc|inc|corp|ltd)\.?$', '', label, flags=re.I)
+    return bool(re.fullmatch(r'(?:energy\s*jobline(?:\s*zr)?|ziprecruiter|lensa|talent\.com|'
+                             r'adzuna|jooble|jobrapido|jobilize|grabjobs|indeed(?:\.com)?|glassdoor)', label, re.I)
+                or re.search(r'\bjob\s*board(?:s)?\b', label, re.I))
+
+
+def employer_name(*candidates):
+    names = [name.strip() for name in candidates if isinstance(name, str) and name.strip()]
+    return next((name for name in names if not board_employer(name)), names[0] if names else '')
+
+
+def readable_company(name, *, token=False):
+    # Slug-only labels can expose word boundaries, including a joined legal DBA marker.
+    if ' ' in name or not re.fullmatch(r'[\w-]+', name):
+        return name
+    label = re.sub(r'(?<=\w)llcdba(?=\w)', ' LLC dba ', name, flags=re.I)
+    if token:
+        label = re.sub(r'(?<=[a-z0-9])(?=[A-Z][a-z])', ' ', label)
+    if token or name.islower():
+        label = re.sub(r'[-_]+', ' ', label)
+        if label != name:
+            return ' '.join(word.capitalize() if word.islower() and word != 'dba' else word for word in label.split())
+    return label

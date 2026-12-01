@@ -73,10 +73,12 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
             </select></label>}
         </Group>
         <Group label="Experience level"><div className="finder-segmented">{chips('experience_levels', options.experience_levels)}</div></Group>
+        <label className="finder-inline"><input type="checkbox" checked={s.prefer_startups}
+          onChange={e => update('prefer_startups', e.target.checked)} /> Prefer startups</label>
         <div className="finder-limits">
           <Range label="Minimum base salary" value={s.salary_min} min={0} max={300000} step={10000}
             display={s.salary_min ? '$' + (s.salary_min / 1000) + 'k+' : 'No minimum'} onChange={v => update('salary_min', v)} />
-          <Range label="Number of jobs" value={s.target_count} min={5} max={50} step={1} display={String(s.target_count)}
+          <Range label="Number of jobs" value={s.target_count} min={5} max={100} step={1} display={String(s.target_count)}
             onChange={v => update('target_count', v)} />
         </div>
         <div className="finder-limits"><label className="finder-select"><span className="rv-kicker">Posted within</span>

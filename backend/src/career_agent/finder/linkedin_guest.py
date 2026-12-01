@@ -11,6 +11,7 @@ from ..posting_guard import VOID, clean_posting
 from ..profile_projection import country_name
 from .backlog import SEEN
 from .criteria import JobRecord, matches_title, title_patterns
+from .job_key import employer_name
 from .public_search import feed_result, read_public
 
 BASE = 'https://www.linkedin.com/jobs-guest/jobs/api/'
@@ -172,7 +173,7 @@ class LinkedInGuest:
                     feed_result(budget, board, 0, 0, exc)
                     budget.event('filter_reject', reason='guest detail unavailable', company=card['company'], job_title=card['title'])
                     continue
-                yield JobRecord(fields['company'] or card['company'], fields['title'] or card['title'],
+                yield JobRecord(employer_name(fields['company'], card['company']), fields['title'] or card['title'],
                                 fields['location'] or card['location'], 'https://www.linkedin.com/jobs/view/' + job_id,
                                 row.get('posted_at'), fields['description'], self.route, board,
                                 remote_status={'2': 'remote', '1': 'onsite', '3': 'hybrid'}.get(mode, 'unknown'),

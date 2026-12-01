@@ -220,11 +220,11 @@ def test_finder_forces_one_schema_tool_and_preserves_completed_verdict(tmp_path,
                     posting, 'greenhouse_site_search', 'example')
     assert rewrite(provider, criteria).value.titles == titles
     reply = judge(provider, job, criteria, [])
-    assert reply.value.model_dump() == verdict
+    assert reply.value.model_dump(exclude_unset=True) == verdict
     assert tools_called == [REWRITE_TOOL, JUDGE_TOOL]
     events = store.events('one', 'finder')
     traced = next(e['payload'] for e in events if e['kind'] == 'model_response' and e['payload']['call_id'] == reply.call_id)
-    assert traced['judgment'] == verdict and traced['stop_reason'] == 'tool_use'
+    assert traced['judgment'] == {**verdict, 'startup_evidence': None} and traced['stop_reason'] == 'tool_use'
     assert posting not in json.dumps(events)
 
 

@@ -62,8 +62,9 @@ test('Paper result card counts only supported criteria and distinguishes unknown
   const render = (job: typeof opening) => renderToStaticMarkup(createElement(JobCard,
     { job, counter: '1 of 2', busy: false, error: '', onDecide() {} }));
   const html = render(opening);
-  for (const text of ['Fit 86','1 of 3','rv-unknown','rv-miss','SQL · Only listed as optional.',
+  for (const text of ['Stretch 86','1 of 3','rv-unknown','rv-miss','SQL · Only listed as optional.',
     'Posted Nov 8', '$165–185k','aria-keyshortcuts="Y"','aria-keyshortcuts="S"','1 of 2']) assert.ok(html.includes(text));
+  assert.match(render({...opening, company_token: opening.company}), /Employer listed by board identifier/);
   const old = render({ ...opening, criteria_checks: [], mismatch_flag: null, salary: null });
   assert.ok(old.includes('no recorded checklist'));
   assert.ok(!old.includes('rv-flag') && !old.includes('$165'));

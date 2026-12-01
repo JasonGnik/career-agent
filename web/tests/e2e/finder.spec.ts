@@ -83,10 +83,10 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   await page.getByRole('button',{name:'Find jobs'}).click();
   await expect(page.getByRole('heading',{name:'Finding jobs'})).toBeVisible();
   expect(state.criteria).toEqual({ ...criteria, target_count: 5 });
-  await expect(page.getByText('Greenhouse · 1',{exact:true})).toBeVisible();
+  await expect(page.getByText('Freehire · 1',{exact:true})).toBeVisible();
   await expect(page.getByRole('status')).toContainText('saved Sample Co, Forward Deployed Engineer');
   const branches = page.getByRole('list', {name: 'Recent search branches'});
-  await expect(branches).toContainText('Greenhouse · Engineer');
+  await expect(branches).toContainText('Freehire · Engineer');
   await expect(branches).toContainText('saved +1');
   state.showSkip = true;
   await expect(page.getByRole('status')).toContainText('already considered in this run');
@@ -127,14 +127,26 @@ test('switching to Freehire alone unlocks Find jobs without Tavily', async ({pag
   const state = await mockFinder(page, true, true, false);
   await page.goto('/finder');
   const find = page.getByRole('button', {name: 'Find jobs'});
-  await expect(find).toBeDisabled();
+  await expect(find).toBeEnabled();
+  for (const name of ['Greenhouse', 'Ashby', 'LinkedIn guest'])
+    await expect(page.getByRole('button', {name, exact: true})).toHaveAttribute('aria-pressed', 'false');
   await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
   await expect(find).toBeDisabled();
-  await page.getByRole('button', {name: 'Ashby', exact: true}).click();
+  await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
   await expect(find).toBeEnabled();
+  await page.getByRole('slider', {name: 'Number of jobs'}).press('End');
+  const startup = page.getByRole('checkbox', {name: 'Prefer startups'});
+  await expect(startup).not.toBeChecked();
+  await startup.check();
+  for (const city of ['New York, NY', 'San Francisco Bay Area', 'Austin, TX']) {
+    await page.getByRole('button', {name: '+ Add city'}).click();
+    await page.getByRole('option', {name: city, exact: true}).click();
+    await expect(page.getByRole('button', {name: 'Remove ' + city})).toBeVisible();
+  }
   await find.click();
   await expect(page.getByRole('heading', {name: 'Finding jobs'})).toBeVisible();
-  expect(state.criteria?.routes).toEqual(['freehire_search']);
+  expect(state.criteria).toMatchObject({routes: ['freehire_search'], target_count: 100, prefer_startups: true,
+    cities: options.cities, remote_regions: ['US']});
 });
 
 test('custom roles and suggested cities use the keyboard listbox and persist with structured filters', async ({page}) => {
@@ -222,6 +234,6 @@ for (const mode of ['file', 'paste']) {
     await find.click();
     await expect(page.getByRole('heading', {name:'Finding jobs'})).toBeVisible();
     expect(state.criteria).toMatchObject({role_categories: ['Data Analyst'], cities: [], workplace: ['On-site','Hybrid','Remote'],
-      remote_regions: ['US','Canada'], routes: ['greenhouse_site_search', 'freehire_search']});
+      remote_regions: ['US','Canada'], routes: ['freehire_search', 'ashby_site_search']});
   });
 }

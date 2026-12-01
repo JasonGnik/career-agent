@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 from ..job_identity import canonical_posting
 from ..store import now
-from .criteria import age_days
+from .criteria import age_days, display_location
 from .job_key import company_slug, job_key
 
 SEEN = 'already considered in this run'
@@ -46,21 +46,26 @@ class Backlog:
             """)
 
             db.execute('BEGIN IMMEDIATE')
-            if 'assessment' not in {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}:
+            columns = {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}
+            if 'assessment' not in columns:
                 db.execute('ALTER TABLE finder_jobs ADD COLUMN assessment TEXT')
-
-            if 'job_key' not in {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}:
+            if 'job_key' not in columns:
                 db.execute('ALTER TABLE finder_jobs ADD COLUMN job_key TEXT')
+                db.execute('CREATE INDEX finder_job_key ON finder_jobs(scope,job_key)')
+            if 'normalized_company' not in columns:
+                # Historical active rows can now collide. Preserve their unique legacy keys.
+                db.execute('ALTER TABLE finder_jobs ADD COLUMN normalized_company TEXT')
+                db.execute('CREATE INDEX finder_normalized_company ON finder_jobs(scope,normalized_company)')
+            if 'job_key' not in columns or 'normalized_company' not in columns:
                 for row in db.execute('SELECT id, posting FROM finder_jobs'):
                     job = json.loads(row['posting'])
                     identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''))
-                    db.execute('UPDATE finder_jobs SET job_key=? WHERE id=?', (identity, row['id']))
-                # Historical rows may share a key. Preserve them and serialize all new admissions.
-                db.execute('CREATE INDEX finder_job_key ON finder_jobs(scope,job_key)')
+                    db.execute('UPDATE finder_jobs SET job_key=?,normalized_company=? WHERE id=?',
+                               (identity, company_key(job['company']), row['id']))
 
     def known(self, db, key, company, identity=None):
         rows = db.execute("""SELECT status, (canonical_url=? OR job_key=?) AS same_post FROM finder_jobs
-            WHERE scope=? AND (canonical_url=? OR job_key=? OR (company_key=? AND status!='skipped'))
+            WHERE scope=? AND (canonical_url=? OR job_key=? OR (normalized_company=? AND status!='skipped'))
             ORDER BY (status='applied') DESC, same_post DESC, (status='skipped')""",
                           (key, identity, self.scope, key, identity, company)).fetchall()
         applied_company = False
@@ -106,9 +111,9 @@ class Backlog:
             if self.known(db, key, company, identity):
                 return None
             cursor = db.execute("""INSERT INTO finder_jobs
-                (scope,run_id,canonical_url,company_key,job_key,route,posting,tier,score,reason,created_at,assessment)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
-                                (self.scope, run_id, key, company, identity, job.route, json.dumps(asdict(job)),
+                (scope,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,tier,score,reason,created_at,assessment)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                                (self.scope, run_id, key, company, company, identity, job.route, json.dumps(asdict(job)),
                                  judgment.tier, judgment.score, judgment.reason, now(), json.dumps(judgment.assessment(job, rules))))
             row = cursor.fetchone()
             return row[0] if row else None
@@ -134,9 +139,13 @@ class Backlog:
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
                 age = age_days(row['posted_at'], today)
                 freshness = max(0, 1 - age / 30) if age is not None and age >= 0 else 0
-                row['rank_score'] = round(row['score'] + criteria.recency_bonus * freshness, 4)
+                row['location'] = display_location(row['location'])
+                startup = (row['company_type'] == 'startup' if row.get('company_type')
+                           else bool(row.get('startup_evidence')))
+                bonus = 3 if criteria.prefer_startups and startup else 0
+                row['rank_score'] = round(row['score'] + criteria.recency_bonus * freshness + bonus, 4)
                 rows.append(row)
-            rows.sort(key=lambda r: (-r['rank_score'], -r['score'], r['canonical_url']))
+            rows.sort(key=lambda r: (r['tier'] != 'fit', -r['rank_score'], -r['score'], r['canonical_url']))
             overflow = [(r['id'],) for r in rows[criteria.backlog_cap:]]
             if trim:
                 db.executemany("UPDATE finder_jobs SET status='skipped' WHERE id=?", overflow)

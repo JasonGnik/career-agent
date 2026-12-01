@@ -11,9 +11,11 @@ from ..ats_locations import label_country
 from ..employer_boards import words
 from ..experience import experience_evidence
 from ..filters import contains_term
-from ..profile_import import US_CODES
+from ..profile_import import US_CODES, US_STATES
 from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
+from .job_key import board_employer
+from .salary import annual_maximum
 from .yaml_config import read_mapping
 
 NOTE_LIMIT = 4000
@@ -34,13 +36,14 @@ class Criteria(BaseModel):
     max_years_required: int | None = Field(default=None, ge=0)
     excluded_title_terms: list[Term] = Field(default_factory=list)
     candidate_notes: str = Field(default='', max_length=NOTE_LIMIT)
+    prefer_startups: bool = False
     salary_min: int | None = Field(default=None, ge=0)
     must_have_keywords: list[Term] = Field(default_factory=list)
     dealbreakers: list[Term] = Field(default_factory=list)
     target_count: int = Field(default=20, gt=0)
     per_branch_search_budget: int = Field(default=1, ge=0)
     posted_within_days: int | None = Field(default=None, ge=0)
-    backlog_cap: int = Field(default=40, gt=0)
+    backlog_cap: int = Field(default=120, gt=0)
     recency_bonus: float = Field(default=5, ge=0)
     tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
     enabled_routes: list[Term]
@@ -51,6 +54,10 @@ class Criteria(BaseModel):
         if len({item.casefold() for item in items}) != len(items):
             raise ValueError('Use distinct entries')
         return items
+
+    @property
+    def entry_or_associate_only(self):
+        return bool(self.experience_levels) and set(self.experience_levels) <= {'Entry', 'Associate'}
 
     def validate_for_run(self):
         if not self.target_roles or not (self.locations or self.remote_ok):
@@ -84,6 +91,10 @@ class JobRecord:
     posting_flag: bool = False
     provider_id: str = ''
     detail_verified: bool = False
+    experience_years_min: int | None = None
+    company_token: str | None = None
+    company_type: str | None = None
+    company_size: str | None = None
 
 
 def age_days(posted_at, today: date):
@@ -177,7 +188,9 @@ def remote_region_match(location, regions):
         specified = True
         if site.casefold() in ('worldwide', 'global', 'the world', 'world'):
             return True
-        if label_country(site).casefold() in countries:
+        # LinkedIn uses these metro labels even on US-remote cards.
+        metro = re.sub(r'^greater | (?:metropolitan |bay )?area$', '', site, flags=re.I)
+        if label_country(metro).casefold() in countries:
             return True
         parts = site.split(',')
         if (len(parts) == 2 and parts[1].strip() in US_CODES
@@ -211,8 +224,15 @@ def location_match(job, criteria):
     return any(words(place) <= words(job.location) for place in criteria.locations)
 
 
-def required_years(job):
-    evidence = experience_evidence({'description': job.description})
+def required_years(job, criteria):
+    description = job.description
+    if criteria.entry_or_associate_only:
+        description = re.sub(r'\byrs?\.?(?=\s|$)', 'years', description, flags=re.I)
+        # Use the source's stated minimum when prose omits years. When prose
+        # contains alternatives or preferences, preserve the parser's uncertainty.
+        if not re.search(r'\byears?\b', description, re.I):
+            return job.experience_years_min
+    evidence = experience_evidence({'description': description})
     return max((item['years'] for item in evidence if not item.get('uncertain')), default=None)
 
 
@@ -224,12 +244,12 @@ def rule_checks(job, criteria, today):
 
     if is_remote(job):
         met = criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions)
-        add('Location and remote work', met, 'Remote · hiring region unstated' if met is None else job.location or 'Remote')
+        add('Location and remote work', met, 'Remote · hiring region unstated' if met is None else display_location(job.location) or 'Remote')
     else:
         known = job.location.strip().casefold() not in ('', 'unknown')
-        add('Location and remote work', location_match(job, criteria) if known else None, job.location or 'Location not stated')
+        add('Location and remote work', location_match(job, criteria) if known else None, display_location(job.location) or 'Location not stated')
     if criteria.max_years_required is not None:
-        years = required_years(job)
+        years = required_years(job, criteria)
         add(f'Up to {criteria.max_years_required} years required',
             None if years is None else years <= criteria.max_years_required,
             'No definite minimum stated' if years is None else f'{years} years required')
@@ -248,6 +268,10 @@ def rule_checks(job, criteria, today):
 def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None):
     if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
         return 'title outside configured and rewritten titles'
+    if board_employer(job.company):
+        return 'job board or aggregator employer'
+    if criteria.entry_or_associate_only and (job.employment_type or '').casefold() in ('intern', 'internship'):
+        return 'excluded employment type: internship'
     title = ' '.join(re.findall(r'\w+', job.title.casefold()))
     for phrase in criteria.excluded_title_terms:
         normalized = ' '.join(re.findall(r'\w+', phrase.casefold()))
@@ -264,14 +288,61 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
     for term in criteria.dealbreakers:
         if contains_term(f'{job.company}\n{job.location}\n{text}', term):
             return f'dealbreaker: {term}'
+    if criteria.salary_min:
+        maximum = annual_maximum(job)
+        if maximum is not None and maximum < criteria.salary_min:
+            return f'annual USD base pay maximum ${maximum:,.0f} below floor ${criteria.salary_min:,}'
     for term in criteria.must_have_keywords:
         if not contains_term(text, term):
             return f'missing required keyword: {term}'
     if criteria.max_years_required is not None:
-        years = required_years(job)
+        years = required_years(job, criteria)
         if years is not None and years > criteria.max_years_required:
             return f'requires {years} years (maximum {criteria.max_years_required})'
     if criteria.posted_within_days is not None:
         if not within_window(job.posted_at, criteria.posted_within_days, today):
             return 'missing, future or out-of-window posting date'
     return None
+
+
+def display_location(location):
+    """Shorten the label for review only. Rules and traces use the full source text."""
+    places, seen = [], set()
+    includes_us = repeated = False
+    original = location.strip()
+    location = re.sub(r'\s*\((remote|hybrid|on[- ]?site)\)', r';\1', location, flags=re.I)
+    for group in re.split(r'[;|/\n]|\s+[-–—]\s+', location):
+        parts = []
+        for raw in group.split(','):
+            part = raw.strip()
+            key = part.casefold()
+            if not part:
+                continue
+            if parts and parts[-1].casefold() == key:
+                repeated = True
+                continue
+            if country_name(part).casefold() == 'united states':
+                repeated |= includes_us
+                includes_us = True
+                continue
+            # Keep a city and its state together when commas also separate offices.
+            if parts and (part.upper() in US_CODES or part.title() in US_STATES):
+                parts[-1] += ', ' + part
+            else:
+                parts.append(part)
+        for part in parts:
+            if part.casefold() in seen:
+                repeated = True
+                continue
+            places.append(part)
+            seen.add(part.casefold())
+    if not repeated and len(places) <= 3:
+        return original
+    shown = places[:3]
+    if len(places) > len(shown):
+        shown.append(f'+{len(places) - len(shown)} more')
+        if REMOTE.search(location) and not any(REMOTE.search(p) for p in shown):
+            shown.insert(0, 'Remote')
+    if includes_us and not any(re.search(r'\bUnited States\b', part, re.I) for part in shown):
+        shown.append('United States')
+    return '; '.join(shown)

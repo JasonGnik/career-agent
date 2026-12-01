@@ -140,7 +140,7 @@ export type PacketHead = { job_id: string; packet_version: string; attempt_statu
 export type FinderCriteria = {
   role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
   remote_regions: string[]; experience_levels: string[];
-  salary_min: number; posted_within_days: number | null; target_count: number; routes: string[];
+  prefer_startups: boolean; salary_min: number; posted_within_days: number | null; target_count: number; routes: string[];
 };
 export type FinderOptions = {
   roles: Record<string, string[]>; cities: string[]; workplace: string[];
@@ -154,6 +154,7 @@ export type FinderProfile = {
 export type FinderStatus = { live_enabled: boolean; ready: boolean; run_cap_usd: number; message: string };
 export type FinderCheck = { criterion: string; met: boolean | null; note: string; source: 'model' | 'rules' };
 export type FinderJob = {
+  company_token?: string | null;
   posting_flag?: boolean | null;
   summary: string; criteria_checks: FinderCheck[]; mismatch_flag: string | null;
   salary: string | null; employment_type: string | null; remote_status: string | null;
@@ -180,7 +181,7 @@ export type FinderEvent = {
   posting_flag?: boolean; id: number; kind: string; route?: string; title_variant?: string; progress?: FinderCounts;
   board?: string; board_token?: string; http_status?: number | null;
   scanned?: number; title_matches?: number; company?: string; job_title?: string; job_id?: number; position?: number;
-  tier?: 'fit' | 'stretch' | 'no'; score?: number; truncated?: boolean; ranked_count?: number; stop_reason?: string;
+  location?: string; tier?: 'fit' | 'stretch' | 'no'; score?: number; truncated?: boolean; ranked_count?: number; stop_reason?: string;
   titles?: string[]; fallback?: boolean; reason?: string; error_type?: string; cost_usd?: number;
   routes?: Record<string, FinderCounts>; overall?: FinderCounts;
 };

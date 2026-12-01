@@ -17,12 +17,13 @@ export function JobCard({ job, counter, busy, error, onDecide, children }: {
   return <><article className="rv-card" aria-labelledby="finder-job-title" aria-busy={busy}>
     <header className="rv-intro"><div><p className="rv-kicker">{[job.company, location].filter(Boolean).join(' · ')}</p>
       <h1 id="finder-job-title">{job.title}</h1></div>
-      <span className="rv-fit" title={'Model judgment · ' + job.tier}>Fit {job.score}</span></header>
+      <span className="rv-fit" title={'Model judgment · ' + job.tier}>{job.tier === 'stretch' ? 'Stretch' : 'Fit'} {job.score}</span></header>
     <p className="rv-why" title={job.summary} aria-label="Model summary">{job.summary}</p>
     {job.mismatch_flag && <p className="rv-flag"><span aria-hidden>!</span>{job.mismatch_flag}</p>}
     <section className="rv-job" aria-label="Employer posting"><div className="rv-panel-head">
       <h2 className="rv-kicker">Job details</h2><a href={job.url} target="_blank" rel="noopener noreferrer">
         Open the posting <ArrowUpRight size={14} aria-hidden /></a></div>
+      {job.company_token === job.company && <p className="finder-muted">Employer listed by board identifier.</p>}
       {job.posting_flag && <p className="rv-flag">This posting contains unusual instructions</p>}
       <ul className="rv-job-tags">{chips.map((chip,i) => <li key={i}>{chip}</li>)}</ul></section>
     <section aria-label="Criteria checklist"><div className="rv-panel-head rv-criteria-heading"><h2 className="rv-kicker">Matches your criteria</h2>

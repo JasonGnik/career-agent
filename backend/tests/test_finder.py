@@ -261,6 +261,7 @@ def test_long_judge_prose_is_shortened_logged_and_saved_after_validation(tmp_pat
             assert 'under 40 words' in schema['properties']['reason']['description']
             assert 'under 15 words' in schema['$defs']['ModelCheck']['properties']['note']['description']
             assert 'under 40 words' in system and 'under 15 words' in system
+            assert 'realistically hireable' in system and 'core skills' in system and 'unsupported senior-scope' in system
             company = json.loads(messages[0]['content'])['posting']['company']
             summary = detail if company == 'Company 1' else detail + '\nSecond line.'
             verdict = dict(tier='fit', score=86, reason=reason, summary=summary, salary=None, employment_type=None,
@@ -324,7 +325,7 @@ def test_private_config_quoted_locations_and_comments(tmp_path):
                     'enabled_routes: [one]\nmust_have_keywords: ["C#", "bug #2"]')
     c = Criteria.load(path)
     assert c.target_roles == ['Engineer, Data'] and c.must_have_keywords == ['C#', 'bug #2']
-    assert c.target_count == 20 and c.backlog_cap == 40
+    assert c.target_count == 20 and c.backlog_cap == 120
 
 
 def test_previous_application_and_backlog_status_and_agreement(tmp_path):
@@ -647,28 +648,17 @@ def test_excluded_title_phrases_reject_before_the_judge(tmp_path):
     assert len(reasons) == 7 and all(reason.startswith('excluded title term:') for reason in reasons)
 
 
-def test_salary_and_candidate_notes_reach_judge_and_flag_low_stated_pay(tmp_path):
-    class SalaryModel(ScriptedModel):
-        def generate(self, messages, tools, system, *, stage, output_limit):
-            reply = super().generate(messages, tools, system, stage=stage, output_limit=output_limit)
-            if stage.startswith('finder_judge/'):
-                assert 'annual USD base pay' in system and 'candidate_notes' in system
-                result = json.loads(reply.blocks[0]['text'])
-                check = result['criteria_checks'][-1]
-                assert check['criterion'] == 'Minimum annual salary USD 80,000'
-                check.update(met=False, note='Annual base salary is $65,000.')
-                reply.blocks[0]['text'] = json.dumps(result)
-            return reply
-
-    model = SalaryModel()
-    g = graph(tmp_path, [job(salary='$65,000 annual USD base')], model,
+def test_salary_floor_rejects_before_judge_and_preserves_candidate_notes(tmp_path):
+    model = ScriptedModel()
+    g = graph(tmp_path, [job(salary='$65,000 annual USD base'), job(2, salary='USD 65k–85k yearly')], model,
               config=criteria(salary_min=80000, candidate_notes='Seeking individual contributor work.'))
-    ranked, _ = g.run()
-    assert ranked[0]['mismatch_flag'] == 'Minimum annual salary USD 80,000 · Annual base salary is $65,000.'
-    assert ranked[0]['criteria_checks'][-1]['source'] == 'model'
+    (saved,), summary = g.run()
+    assert saved['company'] == 'Company 2' and summary['overall']['judged'] == 1
     _, request = model.calls[-1]
     assert request['criteria']['candidate_notes'] == 'Seeking individual contributor work.'
-    assert request['criteria']['salary_min'] == 80000 and request['posting']['salary'] == '$65,000 annual USD base'
+    assert request['requested_checks'][-1] == 'Minimum annual salary USD 80,000'
+    reject, = [e['payload'] for e in g.store.events('test', g.run_id) if e['kind'] == 'finder_filter_reject']
+    assert reject['reason'] == 'annual USD base pay maximum $65,000 below floor $80,000'
 
 
 def test_large_first_run_explains_each_stage_with_a_saved_remote_role(tmp_path):
@@ -762,3 +752,82 @@ def test_old_backlog_backfills_keys_without_merging_historical_rows(tmp_path):
     with runner.store.db() as db:
         assert db.execute('SELECT count(*) FROM finder_jobs WHERE job_key=?', (key,)).fetchone()[0] == 2
     assert migrated.duplicate_reason('another-url', company_key(first['company']), key) == 'already in your list'
+
+
+def test_freehire_only_saves_and_retains_100_after_filters(tmp_path, monkeypatch):
+    from career_agent.finder.options import Selections, derive
+    cities = ['Chicago, IL', 'New York, NY', 'San Francisco Bay Area', 'Austin, TX']
+    config = derive(Selections(custom_roles=['Data Analyst'], cities=cities, experience_levels=['Entry', 'Associate'],
+                               salary_min=70000, target_count=100))
+    pages = []
+    def handle(request):
+        params = request.url.params
+        place = params.get('cities') or 'Remote'
+        assert int(params['limit']) == 100 and int(params['offset']) + 100 <= 10000
+        if place == 'Remote':
+            assert params['countries'] == 'us' and params['work_mode'] == 'remote'
+        else:
+            assert 'countries' not in params and 'work_mode' not in params
+        pages.append((place, int(params['offset'])))
+        rows = [{'title': 'Warehouse Operator'}] * 92
+        for i in range(8):
+            slug = f'fixture-{len(pages)}-{i}'
+            rows.append(dict(public_slug=slug, company=slug, title='Senior Data Analyst' if i == 0 else 'Data Analyst',
+                             location=place, countries=['us'], work_mode='remote' if place == 'Remote' else 'onsite',
+                             description='Requires 5+ years of experience.' if i == 1 else 'Analyze sales.',
+                             enrichment={'salary_max': 60000, 'salary_currency': 'USD', 'salary_period': 'year'}
+                             if i == 2 else {}))
+        return httpx.Response(200, json={'data': rows, 'meta': {'total': 10000}})
+    monkeypatch.setattr('career_agent.finder.freehire.sleep', lambda _: None)
+    source = Freehire(httpx.MockTransport(handle))
+    runner = graph(tmp_path, config=config, registry={source.route: source})
+    ranked, summary = runner.run()
+    assert summary['stop_reason'] == 'target_reached' and summary['overall']['search_credits'] == 0
+    assert summary['overall']['good_saved'] == len(ranked) == summary['overall']['judged'] == 100
+    assert {place for place, _ in pages} == {'Chicago', 'New York', 'San Francisco', 'Austin', 'Remote'}
+    assert len(set(pages)) == len(pages) == 20 and summary['overall']['filter_rejects'] == 60
+
+
+def test_startup_bonus_respects_tier_evidence_and_preference(tmp_path):
+    from career_agent.finder.freehire import opening
+    meta = opening(dict(company='Seed Co', title='Data Analyst', public_slug='example',
+                        enrichment={'company_type': 'startup'}))
+    rows = [job(1), job(2, company_type=meta.company_type), job(3, description='SQL. We are a seed-stage startup.'),
+            job(4, company_type='startup'), job(5, company_type='inhouse'), job(6)]
+    def decide(context):
+        n = int(context['posting']['company'].split()[-1])
+        return dict(tier='stretch' if n == 4 else 'fit', score=100 if n == 4 else 80,
+                    startup_evidence='seed-stage startup' if n in (3, 5, 6) else None, reason='Role match.')
+    g = graph(tmp_path, rows, model=ScriptedModel(decide=decide), config=criteria(prefer_startups=True))
+    ranked, _ = g.run()
+    assert [r['company'] for r in ranked] == ['Company 2', 'Company 3', 'Company 1', 'Company 5', 'Company 6', 'Company 4']
+    assert ranked[0]['rank_score'] - ranked[2]['rank_score'] == 3
+    neutral, _ = g.backlog.rank(criteria(), TODAY)
+    assert [r['company'] for r in neutral] == ['Company 1', 'Company 2', 'Company 3', 'Company 5', 'Company 6', 'Company 4']
+
+
+def test_location_summary_keeps_late_city_eligible_and_logs_actual_reject_location(tmp_path):
+    from career_agent.finder.options import Selections, derive
+    config = derive(Selections(custom_roles=['Data Analyst'], cities=['Chicago, IL']))
+    raw = 'Austin, TX, United States; Dallas, TX; Seattle, WA; Boston, MA; Chicago, IL; United States; Dallas, TX'
+    outside = 'New York City Metropolitan Area'
+    g = graph(tmp_path, config=config,
+              registry={'freehire_search': Source('freehire_search', lambda _: [job(location=raw), job(2, location=outside)])})
+    (saved,), _ = g.run()
+    assert saved['location'] == 'Austin, TX; Dallas, TX; Seattle, WA; +2 more; United States'
+    event, = [e['payload'] for e in g.store.events('test', g.run_id) if e['kind'] == 'finder_filter_reject']
+    assert event['location'] == outside and event['reason'] == 'location outside configured locations'
+    with g.store.db() as db:
+        assert json.loads(db.execute('SELECT posting FROM finder_jobs').fetchone()[0])['location'] == raw
+
+
+def test_legacy_company_key_still_blocks_duplicate_after_upgrade(tmp_path):
+    g = graph(tmp_path, [job(company='invenergyllc')])
+    g.run()
+    with g.store.db() as db:
+        db.execute('DROP INDEX finder_normalized_company')
+        db.execute('ALTER TABLE finder_jobs DROP COLUMN normalized_company')
+        db.execute("UPDATE finder_jobs SET company_key='invenergyllc',job_key='invenergyllc_data-analyst'")
+    again = graph(tmp_path, [job(2, company='Invenergy')])
+    _, summary = again.run()
+    assert summary['overall']['dedupe_skips'] == 1 and summary['overall']['judged'] == 0

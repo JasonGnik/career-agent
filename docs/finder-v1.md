@@ -46,7 +46,7 @@ python3 scripts/dev.py
 Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:8000/docs) include `GET /finder/status`, which checks the saved sources and reports readiness and the configured per-run cap. Finder defaults to $1 per run when the setting is blank. Process environment values take precedence over `backend/.env`, then the root `.env`, then local provider settings. Ctrl-C stops the stack.
 
 1. **Your profile.** Upload a PDF, DOCX, TXT or Markdown resume, or choose **Paste text**. Select **Import resume**. This uses the existing profile extractor and can spend against your configured caps. The card shows the filename, import time and fact counts. Open **Facts used by the fit judge** to see the qualifications, including role titles, employers, dates, bullets, skills and education. Use **Replace resume** to change the active document.
-2. **Search criteria.** Select a role, then add a city or choose **Remote**. A role’s name selects or deselects it. Its **×** removes it from your list. Use **+ Add role** to add a custom title or a removed preset. **Reset roles** restores the 13 unselected presets. Each city also has a remove button. These edits save immediately. Adjust salary, freshness and job count, and choose your sources. Greenhouse, Ashby and Freehire start enabled. LinkedIn guest is opt-in. Source changes save immediately and refresh the readiness check. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
+2. **Search criteria.** Select a role, add any cities you want, and choose **Remote** to include remote openings. A role’s name selects or deselects it. Its **×** removes it from your list. Use **+ Add role** to add a custom title or a removed preset. **Reset roles** restores the 13 unselected presets. Each city also has a remove button. These edits save immediately. Adjust salary, freshness and job count, and choose your sources. Freehire starts enabled. Greenhouse, Ashby and LinkedIn guest are opt-in. Source changes save immediately and refresh the readiness check. **Find jobs** saves these criteria in the local database and queues the search. The button explains what's missing if the judge has no usable qualifications or the required criteria are empty.
 3. **Finding jobs.** The step row follows title rewriting, search, ranking and completion. Each source chip counts jobs saved. The ticker explains the latest decision. Up to four recently updated branches show the source, title, current activity and found/judged/saved counts. Finished branches use a dimmer line. Open **Details** for total listings scanned, matching titles found, unreadable fit judgments, spend and cost per saved job. Refreshing resumes the active run from its SQLite events.
 4. **Review.** The finished card shows listings scanned, judgments, new saves and estimated spend. It shows title matches and the two leading reasons openings were passed over, including counts even when some jobs were saved. Open **Details** for the complete breakdown. A feed warning counts distinct employer boards that never returned a successful read in this run. Each failed attempt records its route, board token and HTTP status or error in a `finder_feed_error` event. Each job card shows one opening. The fit score and one-line summary come from the model. Job details come from the posting. The checklist compares your frozen criteria with the evidence. A check indicates a match, an exclamation indicates a mismatch, and a question mark indicates missing evidence. Previously stored jobs without a checklist retain their original judgment.
 5. **Yes** (Y) saves the opening for later. **Skip** (S) marks it skipped. Each choice records your label and advances to the next job. **New search** returns to the criteria card. A failed or budget-limited run reports the problem and keeps any openings already saved.
@@ -107,7 +107,7 @@ flowchart TD
 
 ### How the branches share one target
 
-In `backend/src/career_agent/finder/graph.py:271`, Finder interleaves the source queries. Greenhouse, Ashby and LinkedIn guest each take one title per branch. Freehire can search five alternatives together. For eight rewritten titles, the three default sources therefore get eight, eight and two branches.
+In `backend/src/career_agent/finder/graph.py:271`, Finder interleaves the source queries. Greenhouse, Ashby and LinkedIn guest each take one title per branch. Freehire can search five alternatives together. Eight rewritten titles produce two Freehire branches by default.
 
 ```python
                 queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
@@ -155,10 +155,11 @@ The web card starts with 13 unselected role chips and an empty city list. The ba
 | Workplace | `workplace` → `local_workplace`, `remote_ok` | New criteria enable On-site, Hybrid and US Remote. Existing saved selections keep their choices. On-site and Hybrid use the selected cities. Either mode alone requires matching workplace evidence. Selecting both accepts a matching city with an unspecified local arrangement. Remote-only ignores the city list. |
 | Remote region | `remote_regions` → `remote_regions` | US is the default. US & Canada allows both. Anywhere uses an empty list. An explicitly remote posting with unstated hiring geography keeps an unknown region check. |
 | Experience level | `experience_levels` → `max_years_required`, `excluded_title_terms`, judge guidance | The highest selected band sets the hard ceiling. The judge sees all selected bands and the fit/stretch guidance below. With no selection, any level is eligible. |
-| Minimum base salary | `salary_min` → `salary_min` | Annual USD in $10,000 steps up to $300,000. Zero becomes no floor (`null`). The judge flags a stated range entirely below the floor. Missing pay and ranges crossing the floor stay unknown. |
+| Minimum base salary | `salary_min` → `salary_min` | Annual USD in $10,000 steps up to $300,000. Zero becomes no floor (`null`). Before judging, Finder rejects comparable annual USD base pay when its stated maximum is below the floor. A range reaching the floor stays eligible. A lower bound alone, missing pay, unknown units and non-USD pay also stay eligible. |
+| Prefer startups | `prefer_startups` | Off by default. Within a tier, a startup receives three extra ranking points. Freehire’s company type takes priority. When it is absent, the judge can cite a short phrase in the posting identifying the employer as a startup. |
 | Posted within | `posted_within_days` | Any time, 24 hours, 3, 7, 14 or 30 days. Structured runs use elapsed time from the run start. A date without a time uses midnight UTC. With a limit, undated and future postings are excluded. |
-| Number of jobs | `target_count` | Seek 5–50 new matches. Default 20. |
-| Sources | `routes` → `enabled_routes` | Greenhouse, Ashby and Freehire default on. LinkedIn guest defaults off. At least one must be enabled. |
+| Number of jobs | `target_count` | Seek 5–100 new matches. Default 20. |
+| Sources | `routes` → `enabled_routes` | Freehire defaults on. Greenhouse, Ashby and LinkedIn guest default off. At least one must be enabled. |
 
 **Experience bands.** These numbers guide the judge's assessment of required experience. A definite minimum above a finite stretch ceiling fails the code filter.
 
@@ -166,29 +167,30 @@ The web card starts with 13 unselected role chips and an empty city list. The ba
 | --- | ---: | ---: |
 | Internship | 0 years | 1 year |
 | Entry | 2 years | 3 years |
-| Associate | 3 years | 5 years |
+| Associate | 3 years | 4 years |
 | Mid-Senior | 8 years | 12 years |
 | Director | 12 years | Open |
 | Executive | Open | Open |
 
-For example, **Entry + Associate** gives the judge “fit ≤3 yrs, stretch ≤5 yrs.” Senior, staff, principal, director, VP, vice president, chief and head-of title terms are excluded. Internship titles require selecting Internship when a level filter is active. For nonconsecutive selections, the judge assesses the listed bands individually.
+For example, **Entry + Associate** gives the judge “fit ≤3 yrs, stretch ≤4 yrs.” A requirement of five years or more fails the filter. Finder uses Freehire’s stated experience minimum when the description omits years. Senior (including Sr.), staff, lead, principal, director, VP, vice president, chief, head of and engineering management titles are excluded. Project, technical project, implementation and program managers remain eligible. Internship titles require selecting Internship when a level filter is active. For nonconsecutive selections, the judge assesses the listed bands individually.
 
-Web searches allow up to three Tavily searches per title and board source, keep up to 40 active backlog jobs, use a five-point maximum recency bonus and estimate each Tavily credit at $0.008. A branch can exhaust its distinct search queries before it reaches three. The default run spending cap is $1.
+Web searches allow up to three Tavily searches per title and board source, keep up to 120 active backlog jobs, use a five-point maximum recency bonus and estimate each Tavily credit at $0.008. A branch can exhaust its distinct search queries before it reaches three. The default run spending cap is $1.
 
-**Existing settings and CLI files.** Previously selected roles and cities reappear on the new card, including custom titles. Older notes, preferences and advanced settings are ignored for web searches. An older experience ceiling uses the nearest finite band when possible. Remote regions and posting ages outside the presets remain selected dropdown options. Counts are bounded to 5–50. Salary floors round up to the next $10,000, to a maximum of $300,000. Explicit options in private CLI files still apply to CLI searches.
+**Existing settings and CLI files.** Previously selected roles and cities reappear on the new card, including custom titles. Older notes, preferences and advanced settings are ignored for web searches. An older experience ceiling uses the nearest finite band when possible. Remote regions and posting ages outside the presets remain selected dropdown options. Counts are bounded to 5–100. Salary floors round up to the next $10,000, to a maximum of $300,000. Explicit options in private CLI files still apply to CLI searches.
 
 The existing `criteria.example.yaml` and legacy CLI files keep their original rule semantics, including hard keyword checks and UTC calendar-day recency. The CLI also accepts flat structured YAML. This example sets the same choices as the UI.
 
 ```yaml
 role_categories: [Solutions Engineer]
-cities: ["Chicago, IL"]
-workplace: [Hybrid, Remote]
-remote_regions: [US, Canada]
+cities: ["Chicago, IL", "New York, NY", "San Francisco Bay Area", "Austin, TX"]
+workplace: [On-site, Hybrid, Remote]
+remote_regions: [US]
 experience_levels: [Entry, Associate]
-salary_min: 120000
+salary_min: 70000
+prefer_startups: true
 posted_within_days: 7
-target_count: 20
-routes: [greenhouse_site_search, ashby_site_search]
+target_count: 100
+routes: [freehire_search]
 ```
 
 ### What each source reads
@@ -196,10 +198,14 @@ routes: [greenhouse_site_search, ashby_site_search]
 | Source | Discovery and limits |
 | --- | --- |
 | Greenhouse and Ashby | Tavily finds company boards. Finder reads each board’s official public feed and counts every listed title. |
-| Freehire | Public, unauthenticated `GET /api/v1/agent/jobs/search` on `https://freehire.me`. Set the process environment variable `FREEHIRE_API_URL` for another instance. Each request asks for text descriptions and up to five `title:` alternatives. Finder pages local and remote searches in rotation, using selected cities for local jobs and hiring countries or regions for remote jobs. Seniority and posting age apply to both. The web budget allows 24 pages of 100 results per title batch. All Freehire branches in a run share a 250 ms delay between requests. HTTP 429 stops further Freehire requests for that run. When a result has no employer URL, Finder uses the public Freehire job page (`/jobs/<slug>`). |
+| Freehire | Public, unauthenticated `GET /api/v1/agent/jobs/search` on `https://freehire.me`. Set the process environment variable `FREEHIRE_API_URL` for another instance. Each request asks for text descriptions and up to five `title:` alternatives. Finder pages local and remote searches in rotation, using selected cities for local jobs and hiring countries or regions for remote jobs. Seniority and posting age apply to both. The web budget allows 24 pages of 100 results per title batch, within a 10,000-result window per query. All Freehire branches in a run share a 500 ms delay between requests. HTTP 429 stops further Freehire requests for that run. When a result has no employer URL, Finder uses the public Freehire job page (`/jobs/<slug>`). |
 | LinkedIn guest | An opt-in, read-only adapter calls the public `jobs-guest` search and detail endpoints. Across a run it allows eight search requests and 20 detail requests, with up to two result pages and 20 cards per title. Requests are serialized and spaced at least 1.5 seconds apart. Each GET uses a fresh client with redirects disabled and sends no cookies or account credentials. HTTP 429, 999 and access denials stop further guest requests. Empty or unavailable responses leave a `feed_error`; other routes can continue. |
 
+Freehire’s search results can carry employer type and salary currency, period and bounds in the posting enrichment. [Freehire API reference](https://freehire.me/docs/api)
+
 Direct searches use no Tavily credits. Every job still goes through the same rules, fit judge and shared run budget. Search requests carry titles and search facets. Each model call requests one named tool with a validated schema. Finder disables Haiku 5.5 thinking for these calls. Only the judge receives candidate qualification facts, identified by their local fact IDs. Its tier, score and reason are stored separately from the employer's posting, discovery URL and board.
+
+A **fit** requires resume evidence that the candidate can do the core work at the advertised seniority today. A **stretch** needs transferable experience and an identifiable gap. Incompatible work or an unsupported stretch receives **no**. Every fit ranks ahead of every stretch, including after the recency and startup bonuses.
 
 Ranking uses the whole active backlog, so it can include jobs saved by previous criteria. New discovery uses the current file. When the cap is exceeded the lowest-ranked records become `skipped` and keep their judgments and feedback for evaluation. `new` and `saved` appear in the ranked table. A locally marked `applied` job continues to block new openings at its company.
 
@@ -227,7 +233,9 @@ The finished card reads `finder_summary.outcome` in SQLite. It shows scanned, ti
 | previously skipped this posting | The posting itself was skipped. Another role at that employer remains eligible. |
 | already applied to this posting / already applied at this company | Finder status is applied, or the application tracker has submission evidence. |
 
-The additional job key folds punctuation and accents, distinguishes C++ from C#, and adds a hash when a long key is shortened. When a name or title cannot be represented faithfully in ASCII, the key uses the source ID or canonical URL. Existing rows are backfilled without merging historical records. The write transaction checks both identities and the one-active-role-per-company rule.
+Finder uses the supplied employer display name when available and separates recognizable words in board slugs. If only a known job board such as Energy Jobline ZR is named as the employer, the posting gets a dedicated aggregator rejection. Location rules use the full source string, including LinkedIn metro labels. A US-remote selection admits US remote work alongside the selected local cities. Location rejection events include the source label. Review cards collapse repeated locations and show a count for longer lists.
+
+The additional job key matches variations in employer spacing and common attached legal suffixes, including `Invenergy` and `invenergyllc`. It folds punctuation and accents, distinguishes C++ from C#, and adds a hash when a long key is shortened. When a name or title cannot be represented faithfully in ASCII, the key uses the source ID or canonical URL. Existing rows are backfilled without merging historical records. The write transaction checks both identities and the one-active-role-per-company rule.
 
 The posting guard removes hidden Unicode and concealed HTML text. Visible instructions such as “ignore previous instructions” also raise a flag. The judge receives the cleaned excerpt and can still score the opening. A flagged job displays **This posting contains unusual instructions** in its employer details. Its decision events store a flag without copying the description.
 

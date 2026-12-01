@@ -162,7 +162,7 @@ class Branch:
             if not reason and g.check_link and not job.detail_verified and not g.check_link(job.url):
                 reason = 'posting link unavailable'
             if reason:
-                self.event('filter_reject', **identity, reason=reason)
+                self.event('filter_reject', **identity, location=job.location, reason=reason)
                 return
             stats.passed_filter += 1
             # A rejected location at one URL must not suppress a remote opening with the same title.

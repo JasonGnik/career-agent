@@ -415,7 +415,7 @@ def test_empty_profile_and_incomplete_criteria_block_a_search(tmp_path, configur
     client = TestClient(app)
     criteria = client.get('/finder/criteria').json()
     assert not criteria['target_roles'] and not criteria['locations'] and criteria['remote_ok'] and criteria['remote_regions'] == ['US']
-    assert set(criteria['enabled_routes']) == {'greenhouse_site_search', 'ashby_site_search', 'freehire_search'}
+    assert criteria['enabled_routes'] == ['freehire_search']
     assert client.get('/finder/profile').json()['facts'] == []
     message = 'Upload your resume first. The fit judge needs it.'
     assert client.get('/finder/status').json()['ready'] is False
@@ -519,13 +519,13 @@ def test_structured_controls_round_trip_and_freeze_derived_rules_in_queued_run(w
     assert client.get('/finder/criteria').json() == original
     selection = {**migrated, 'role_categories': ['Implementation Manager / Consultant'], 'custom_roles': ['Field Partner'],
                  'role_list': [*migrated['role_list'], 'Field Partner'], 'experience_levels': ['Entry','Associate'], 'workplace': ['Hybrid','Remote'],
-                 'remote_regions': catalog['remote_regions']['US & Canada'], 'salary_min': 120000}
+                 'remote_regions': catalog['remote_regions']['US & Canada'], 'salary_min': 120000, 'target_count': 100, 'prefer_startups': True}
     assert client.put('/finder/criteria', json=selection).json() == selection
     assert client.get('/finder/criteria?view=selections').json() == selection
     assert store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')['selections'] == selection
     engine = client.get('/finder/criteria').json()
-    assert engine['max_years_required'] == 5 and engine['locations'] == ['Chicago']
-    for invalid in [{'role_categories': ['unlisted']}, {'target_count': 100}, {'role_list': []}]:
+    assert engine['max_years_required'] == 4 and engine['locations'] == ['Chicago']
+    for invalid in [{'role_categories': ['unlisted']}, {'target_count': 101}, {'role_list': []}]:
         assert client.post('/finder/runs', json={'criteria': {**selection, **invalid}}).status_code == 422
     for incomplete in [{'workplace': []}, {'role_categories': [], 'custom_roles': []}, {'routes': []}]:
         assert client.post('/finder/runs', json={'criteria': {**selection, **incomplete}}).status_code == 409
@@ -569,4 +569,4 @@ def test_retired_structured_fields_never_affect_ui_judgments_or_limits(workspace
     engine = store.get_run(LOCAL_SCOPE, run['id'])['criteria']
     assert engine['preference_checks'] == engine['dealbreakers'] == engine['must_have_keywords'] == []
     assert engine['candidate_notes'] == '' and not any('preference' in s.lower() for s in engine['selection_guidance'])
-    assert (engine['per_branch_search_budget'], engine['backlog_cap'], engine['recency_bonus'], engine['tavily_credit_usd']) == (3, 40, 5, .008)
+    assert (engine['per_branch_search_budget'], engine['backlog_cap'], engine['recency_bonus'], engine['tavily_credit_usd']) == (3, 120, 5, .008)

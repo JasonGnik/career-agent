@@ -179,7 +179,7 @@ def test_freehire_stops_at_result_window_and_spaces_parallel_requests(monkeypatc
     titles = ['Implementation Lead', 'Implementation Manager']
     with ThreadPoolExecutor(2) as pool:
         assert list(pool.map(scan, titles)) == [[], []]
-    assert all(b - a > 60 / 300 for a, b in zip(starts, starts[1:]))
+    assert all(b - a >= .5 for a, b in zip(starts, starts[1:]))
     for title in titles:
         offsets = [(offset, limit) for query, offset, limit in pages if query == 'title:' + title]
         limit = offsets[0][1]
@@ -243,3 +243,48 @@ def test_guest_request_caps_are_shared_by_parallel_branches():
     assert run(False) == (8, 0)
     searches, details = run(True)
     assert searches <= 8 and details == 20
+
+
+@pytest.mark.parametrize('name,alternate', [('Invenergy', 'invenergyllc'), ('Acme', 'acmeinc'),
+                                            ('Foo', 'foo-llc'), ('Acme Corp', 'ACME'),
+                                            ('Keebler Health', 'keeblerhealthllc')])
+def test_company_identity_matches_legal_suffixes_and_spacing(name, alternate):
+    assert company_key(name) == company_key(alternate)
+    assert job_key(name, 'Project Manager') == job_key(alternate, 'Project Manager')
+    assert company_key('Zinc') == 'zinc' and company_key('Costco') == 'costco'
+
+
+@pytest.mark.parametrize('pay,reject', [
+    ({'salary_min': 50000, 'salary_max': 69999}, True), ({'salary_max': 65000}, True),
+    ({'salary_min': 50000, 'salary_max': 70000}, False), ({'salary_min': 70000, 'salary_max': 80000}, False),
+    ({'salary_min': 60000}, False), ({}, False), ({'salary_max': 40, 'salary_period': 'hour'}, False),
+    ({'salary_max': 60000, 'salary_currency': 'CAD'}, False), ({'salary_max': 5000, 'salary_period': None}, False),
+])
+def test_freehire_floor_only_excludes_comparable_maximum(pay, reject):
+    from datetime import date
+    from career_agent.finder.criteria import rejection
+    from career_agent.finder.freehire import opening
+    row = json.loads((FIXTURES / 'freehire-search.json').read_text())['data'][0]
+    row['enrichment'] = {'salary_period': 'year', 'salary_currency': 'USD', **pay}
+    reason = rejection(opening(row), controls(salary_min=70000), date.today())
+    assert bool(reason) is reject
+    if reject:
+        assert 'annual USD base pay maximum' in reason
+
+
+def test_freehire_prefers_employer_name_and_explains_aggregators():
+    from datetime import date
+    from career_agent.finder.criteria import rejection
+    from career_agent.finder.freehire import opening
+    row = json.loads((FIXTURES / 'freehire-search.json').read_text())['data'][0]
+    def company(**changes):
+        return opening({**row, **changes})
+    assert company(company='keebler-health', company_display_name='Keebler Health Partners').company == 'Keebler Health Partners'
+    assert company(company=None, company_slug='keebler-health').company == 'Keebler Health'
+    assert company(company='localitymediallcdbafirstdue').company == 'Localitymedia LLC dba Firstdue'
+    assert company(company=None, company_slug='KeeblerHealth').company == 'Keebler Health'
+    assert company(company='sample', company_display_name='T-Mobile').company == 'T-Mobile'
+    for name in ('Energy Jobline ZR', 'Engineering Job Board'):
+        assert rejection(company(company=name), controls(), date.today()) == 'job board or aggregator employer'
+        real = company(company_display_name=name, company='Sample Employer')
+        assert real.company == 'Sample Employer' and rejection(real, controls(), date.today()) is None

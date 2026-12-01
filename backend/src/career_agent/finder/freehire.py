@@ -10,6 +10,9 @@ import httpx
 
 from ..discovery import public_url
 from .criteria import JobRecord, matches_title, title_patterns
+from .job_key import employer_name, readable_company
+from .options import CITIES
+from .salary import freehire_salary
 from .public_search import feed_result, read_public
 
 COUNTRIES = {'us': 'us', 'usa': 'us', 'united states': 'us', 'ca': 'ca', 'canada': 'ca',
@@ -43,8 +46,14 @@ def workplace_queries(criteria):
     if local is None or local:
         # Both local modes also admit postings with an unspecified workplace.
         mode = [('work_mode', local[0].lower().replace('-', ''))] if local and len(local) == 1 else []
-        for places in geography(criteria.locations):
-            yield [*places, *mode]
+        # Give each metro its own cursor, grouping aliases of the same city.
+        metros = {}
+        for place in criteria.locations:
+            metro = next((city for city, aliases in CITIES.items() if place in aliases), place)
+            metros.setdefault(metro, []).append(place)
+        for metro_places in metros.values():
+            for places in geography(metro_places):
+                yield [*places, *mode]
     if criteria.remote_ok:
         for places in geography(criteria.remote_regions) or [[]]:
             yield [*places, ('work_mode', 'remote')]
@@ -66,22 +75,29 @@ def posting_url(row):
 
 
 def opening(row):
-    title, company, url = row.get('title'), row.get('company'), posting_url(row)
+    token = row.get('company_slug')
+    company = employer_name(row.get('company_display_name'), row.get('employer_name'), row.get('employer'),
+                            row.get('company_name'), row.get('company'), token)
+    display = company if company == row.get('company_display_name') else readable_company(company, token=company == token)
+    title, url = row.get('title'), posting_url(row)
     if not all(isinstance(value, str) and value.strip() for value in (title, company, url)) or not public_url(url):
         return None
     if not all(isinstance(row.get(key) or '', str) for key in ('location', 'description', 'work_mode', 'posted_at')):
         return None
-    enrichment = row.get('enrichment') or {}
+    enrichment = row.get('enrichment')
+    if not isinstance(enrichment, dict):
+        enrichment = {}
+    years = enrichment.get('experience_years_min')
     location = row.get('location') or ', '.join(row.get('cities') or [])
     countries = [country_name(c) for c in (row.get('countries') or []) if isinstance(c, str)]
     if countries:
         location = '; '.join(filter(None, (location, *countries)))
-    low, high = enrichment.get('salary_min'), enrichment.get('salary_max')
-    salary = '–'.join(str(n) for n in (low, high) if isinstance(n, (int, float)))
-    return JobRecord(company, title, location, url, row.get('posted_at'), row.get('description') or '',
+    return JobRecord(display, title, location, url, row.get('posted_at'), row.get('description') or '',
                      Freehire.route, 'freehire', remote_status=row.get('work_mode') or 'unknown',
-                     employment_type=enrichment.get('employment_type'),
-                     salary=(f"{enrichment.get('salary_currency') or ''} {salary}".strip() if salary else None),
+                     employment_type=enrichment.get('employment_type') or row.get('employment_type'), salary=freehire_salary(row, enrichment),
+                     experience_years_min=years if type(years) is int and years >= 0 else None,
+                     company_token=token if isinstance(token, str) else None,
+                     company_type=enrichment.get('company_type'), company_size=enrichment.get('company_size'),
                      provider_id='freehire:' + str(row['public_slug']) if row.get('public_slug') else '')
 
 
@@ -115,7 +131,7 @@ class Freehire:
                     self.rate_limited = True  # Back off for the remainder of this run.
                 raise
             finally:
-                self.next_request = monotonic() + .25  # At most 240 requests/minute.
+                self.next_request = monotonic() + .5  # Paginated guest reads also share a two-per-second limit.
 
     def search(self, query, criteria, budget):
         titles = (query,) if isinstance(query, str) else query

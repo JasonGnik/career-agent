@@ -17,10 +17,11 @@ class DemoSource:
         # Bind the branch title to its synthetic employer feed.
         if self.route not in DOMAINS:
             location = criteria.locations[0] if criteria.locations else 'Remote, US'
-            return [JobRecord(f'Sample {self.route.split("_")[0]} {i}', query, location,
+            count = criteria.target_count if self.route == 'freehire_search' else 5
+            return (JobRecord(f'Sample {self.route.split("_")[0]} {i}', query, location,
                               f'https://example.test/{self.route}/{i}', datetime.now(timezone.utc).isoformat(),
                               'Synthetic job. ' + ' '.join(criteria.must_have_keywords), self.route, self.route,
-                              remote_status='remote' if not criteria.locations else 'hybrid') for i in range(5)]
+                              remote_status='remote' if not criteria.locations else 'hybrid') for i in range(count))
         feed = partial(self.demo.feed, title=query)
         return BoardSource(self.route, self.demo.search, feed).search(query, criteria, budget)
 
