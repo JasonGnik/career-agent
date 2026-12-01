@@ -34,18 +34,18 @@ REGIONS = {'US': ['US'], 'US & Canada': ['US', 'Canada'], 'Anywhere': []}
 POSTED = {'Any time': None, 'Past 24 hours': 1, 'Past 3 days': 3, 'Past week': 7, 'Past 2 weeks': 14, 'Past month': 30}
 ROUTES = {'greenhouse_site_search': 'Greenhouse', 'ashby_site_search': 'Ashby',
           'freehire_search': 'Freehire', 'linkedin_guest_search': 'LinkedIn guest'}
-DEFAULT_ROUTES = ('greenhouse_site_search', 'ashby_site_search', 'freehire_search')
+DEFAULT_ROUTES = ('freehire_search',)
 
-# Nominal fit, maximum stretch, and explicit title terms for this band.
+# Maximum required years and title terms for each experience level.
 LEVELS = {
-    'Internship': (0, 1, ['intern', 'internship']),
-    'Entry': (2, 3, ['junior', 'entry level']),
-    'Associate': (3, 5, ['associate']),
-    'Mid-Senior': (8, 12, ['senior', 'sr', 'staff', 'principal']),
-    'Director': (12, None, ['director']),
-    'Executive': (None, None, ['vice president', 'vp', 'head of', 'chief']),
+    'Internship': (1, ['intern', 'internship']),
+    'Entry': (3, ['junior', 'entry level']),
+    'Associate': (4, ['associate']),
+    'Mid-Senior': (12, ['senior', 'sr', 'staff', 'principal']),
+    'Director': (None, ['director']),
+    'Executive': (None, ['vice president', 'vp', 'head of', 'chief']),
 }
-UI_LIMITS = dict(per_branch_search_budget=3, backlog_cap=40, recency_bonus=5, tavily_credit_usd=BASIC_CREDIT_USD)
+UI_LIMITS = dict(per_branch_search_budget=3, backlog_cap=120, recency_bonus=5, tavily_credit_usd=BASIC_CREDIT_USD)
 RETIRED_CONTROLS = {'preferences', 'note', *UI_LIMITS}
 
 # Legacy structured CLI files can still use these presets.
@@ -76,9 +76,10 @@ class Selections(BaseModel):
     workplace: list[Term] = Field(default_factory=lambda: list(WORKPLACE))
     remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
     experience_levels: list[Term] = Field(default_factory=list)
+    prefer_startups: bool = False
     salary_min: int = Field(default=0, ge=0, le=300000, multiple_of=10000)
     posted_within_days: int | None = Field(default=None, ge=0)
-    target_count: int = Field(default=20, ge=5, le=50)
+    target_count: int = Field(default=20, ge=5, le=100)
     routes: list[Term] = Field(default_factory=lambda: list(DEFAULT_ROUTES))
 
     @model_validator(mode='before')
@@ -119,7 +120,7 @@ class FileSelections(Selections):
     preferences: list[Term] = Field(default_factory=list)
     note: str = ''
     per_branch_search_budget: int = Field(default=2, ge=0)
-    backlog_cap: int = Field(default=40, gt=0)
+    backlog_cap: int = Field(default=120, gt=0)
     recency_bonus: float = Field(default=5, ge=0)
     tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
 
@@ -154,19 +155,20 @@ def derive(s: Selections) -> Criteria:
     excluded, maximum = [], None
     if s.experience_levels:
         highest = max(list(LEVELS).index(level) for level in s.experience_levels)
-        fit, maximum, _ = list(LEVELS.values())[highest]
+        maximum, _ = list(LEVELS.values())[highest]
         label = 'Experience level: ' + ', '.join(s.experience_levels)
-        if fit is not None:
-            stretch = 'no fixed stretch limit' if maximum is None else f'stretch ≤{maximum} yrs'
-            label += f' (fit ≤{fit} yrs, {stretch})'
+        if maximum is not None:
+            label += f' (maximum {maximum} years required)'
         guidance.append(label)
-        excluded = [term for i, (level, (_, _, terms)) in enumerate(LEVELS.items())
+        excluded = [term for i, (level, (_, terms)) in enumerate(LEVELS.items())
                     if i > highest or (level == 'Internship' and level not in s.experience_levels) for term in terms]
+        if highest <= list(LEVELS).index('Associate'):
+            excluded.extend(['lead', 'engineering manager', 'manager of managers'])
     if s.salary_min:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
     return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
                     remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
-                    excluded_title_terms=excluded, salary_min=s.salary_min or None,
+                    excluded_title_terms=excluded, salary_min=s.salary_min or None, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
                     posted_within_days=s.posted_within_days, target_count=s.target_count, enabled_routes=s.routes,
                     **UI_LIMITS)
@@ -201,7 +203,7 @@ def migrate(c: Criteria) -> Selections:
     levels = []
     if c.max_years_required is not None:
         # Use the nearest finite ceiling. At a tie, keep openings the old maximum admitted.
-        bounded = {level: limit for level, (_, limit, _) in LEVELS.items() if limit is not None}
+        bounded = {level: limit for level, (limit, _) in LEVELS.items() if limit is not None}
         if c.max_years_required <= max(bounded.values()):
             nearest = min(bounded, key=lambda level: (abs(bounded[level] - c.max_years_required), -bounded[level]))
             levels = [nearest]
@@ -209,5 +211,5 @@ def migrate(c: Criteria) -> Selections:
     return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=['On-site', 'Hybrid', *(['Remote'] if c.remote_ok else [])],
                       remote_regions=unique(c.remote_regions), experience_levels=levels,
-                      salary_min=salary, posted_within_days=c.posted_within_days,
-                      target_count=max(5, min(50, c.target_count)), routes=[r for r in c.enabled_routes if r in ROUTES])
+                      prefer_startups=c.prefer_startups, salary_min=salary, posted_within_days=c.posted_within_days,
+                      target_count=max(5, min(100, c.target_count)), routes=[r for r in c.enabled_routes if r in ROUTES])

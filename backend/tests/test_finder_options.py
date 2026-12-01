@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from career_agent.finder.criteria import Criteria, JobRecord, rejection, rule_checks
+from career_agent.finder.criteria import Criteria, JobRecord, display_location, rejection, rule_checks
 from career_agent.finder.model import judge, rewrite
 from career_agent.finder.options import LEVELS, Selections, derive, migrate, options
 from career_agent.providers import ModelReply
@@ -33,7 +33,7 @@ def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_j
     assert derive(settings) == engine and settings.cities == ['Chicago, IL']
     assert engine.target_roles == ['Implementation Manager', 'Delivery Lead']
     assert engine.seed_titles == [*options()['roles']['Implementation Manager / Consultant'], 'Delivery Lead']
-    assert engine.max_years_required == 5 and set(engine.excluded_title_terms) >= {'staff', 'principal', 'director', 'vp', 'head of'}
+    assert engine.max_years_required == 4 and set(engine.excluded_title_terms) >= {'staff', 'principal', 'director', 'vp', 'head of'}
     assert engine.must_have_keywords == []
     assert rejection(posting(), engine, NOW) is None
     assert rejection(posting(title='Director of Implementation Consulting'), engine, NOW)
@@ -53,7 +53,7 @@ def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_j
     context = calls['finder_judge/ashby_site_search']
     assert context['criteria']['candidate_notes'] == ''
     guidance = ' '.join(context['criteria']['selection_guidance'])
-    for phrase in ('Entry, Associate (fit ≤3 yrs, stretch ≤5 yrs)', '$120,000', 'Remote (US & Canada)',
+    for phrase in ('Entry, Associate (maximum 4 years required)', '$120,000', 'Remote (US & Canada)',
                    'Chicago, IL (Hybrid)'):
         assert phrase in guidance
     assert context['requested_checks'] == ['Role match', 'Minimum annual salary USD 120,000']
@@ -120,7 +120,7 @@ def test_catalog_and_validation_and_cli_yaml(tmp_path):
     path = tmp_path / 'criteria.yaml'
     path.write_text('role_categories: [Implementation Manager / Consultant]\nworkplace: [Remote]\nexperience_levels: [Entry, Associate]\n')
     config = Criteria.load(path)
-    assert config.remote_ok and config.max_years_required == 5 and 'Implementation Consultant' in config.seed_titles
+    assert config.remote_ok and config.max_years_required == 4 and 'Implementation Consultant' in config.seed_titles
     assert Criteria.load(Path(__file__).parents[1] / 'criteria.example.yaml').must_have_keywords == ['SQL']
     assert not derive(Selections()).target_roles and derive(Selections()).salary_min is None
     assert list(LEVELS) == options()['experience_levels']
@@ -132,7 +132,7 @@ def test_structured_cli_dry_run_offers_hybrid_jobs_with_no_external_transports(t
     path = tmp_path / 'criteria.yaml'
     path.write_text('role_categories: [Solutions Engineer]\ncities: ["Chicago, IL"]\nworkplace: [Hybrid]\ntarget_count: 5\n')
     assert main(['run', '--dry-run', '--criteria', str(path)]) == 0
-    assert '5/5 new good jobs' in capsys.readouterr().out
+    assert '5/5 new jobs saved' in capsys.readouterr().out
 
 
 def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
@@ -143,3 +143,91 @@ def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
     assert engine.candidate_notes == 'Example context' and engine.preference_checks == ['No on-call']
     assert engine.dealbreakers and (engine.per_branch_search_budget, engine.backlog_cap) == (2, 3)
     assert (engine.recency_bonus, engine.tavily_credit_usd) == (1, .01)
+
+
+def test_default_routes_cap_and_large_target_migration():
+    settings = Selections()
+    assert settings.routes == ['freehire_search'] and settings.target_count == 20 and not settings.prefer_startups
+    full = derive(Selections(target_count=100, prefer_startups=True))
+    assert full.backlog_cap == 120 and full.target_count == 100
+    assert migrate(full).target_count == 100 and migrate(full).prefer_startups
+    assert migrate(full.model_copy(update={'target_count': 101})).target_count == 100
+    with pytest.raises(ValidationError):
+        Selections(target_count=101)
+
+
+@pytest.mark.parametrize('title', [
+    'Senior Project Manager', 'Sr. Project Manager', 'Staff Project Manager', 'Lead Project Manager',
+    'Principal Project Manager', 'Director of Project Management', 'Engineering Manager', 'Manager of Managers',
+    'Head of Programs', 'VP of Programs', 'Chief of Programs', 'Project Manager Intern', 'Project Manager Internship',
+])
+def test_above_associate_or_intern_title_is_excluded_without_years(title):
+    engine = derive(selection(custom_roles=[title]))
+    assert rejection(posting(title=title), engine, NOW).startswith('excluded title term:')
+
+
+@pytest.mark.parametrize('title', ['Project Manager', 'Technical Project Manager', 'Implementation Manager',
+                                   'Program Manager', 'Leadership Program Manager', 'Internal Project Manager'])
+def test_associate_manager_titles_pass(title):
+    engine = derive(selection(custom_roles=[title]))
+    assert rejection(posting(title=title), engine, NOW) is None
+
+
+def test_associate_year_ceiling_only_applies_to_required_experience():
+    engine = derive(selection())
+    for years in ('4 years required', '5+ years of experience preferred'):
+        assert rejection(posting(description=years), engine, NOW) is None
+    assert rejection(posting(description='Requires 5+ years of experience.'), engine, NOW) == 'requires 5 years (maximum 4)'
+    assert rejection(posting(description='Requires 5+ yrs. of experience.'), engine, NOW) == 'requires 5 years (maximum 4)'
+    assert rejection(posting(experience_years_min=5), engine, NOW) == 'requires 5 years (maximum 4)'
+    assert rejection(posting(experience_years_min=5, description='5 yrs preferred.'), engine, NOW) is None
+    assert rejection(posting(employment_type='internship'), engine, NOW) == 'excluded employment type: internship'
+    for level in ('Mid-Senior', 'Director', 'Executive'):
+        higher = derive(selection(experience_levels=[level]))
+        assert rejection(posting(title='Lead Implementation Consultant'), higher, NOW) is None
+
+
+@pytest.mark.parametrize('location', ['Greater Chicago Area', 'New York City Metropolitan Area',
+                                      'San Francisco Bay Area', 'Austin, TX'])
+def test_selected_metros_local_and_us_remote(location):
+    cities = ['Chicago, IL', 'New York, NY', 'San Francisco Bay Area', 'Austin, TX']
+    config = derive(selection(cities=cities, remote_regions=['US'], workplace=['On-site', 'Hybrid', 'Remote']))
+    for mode in ('hybrid', 'onsite', 'remote'):
+        assert rejection(posting(location=location, remote_status=mode), config, NOW) is None
+
+
+def test_nyc_onsite_requires_selecting_nyc_even_when_remote_us_is_enabled():
+    config = derive(selection(remote_regions=['US'], workplace=['Remote', 'Hybrid', 'On-site']))
+    nyc = posting(location='New York City Metropolitan Area', remote_status='onsite')
+    assert rejection(nyc, config, NOW) == 'location outside configured locations'
+    assert rejection(posting(location='Greater Chicago Area'), config, NOW) is None
+    assert rejection(posting(location='Remote, US', remote_status='remote'), config, NOW) is None
+    assert rejection(posting(location='Remote, Canada', remote_status='remote'), config, NOW)
+    both = derive(selection(cities=['Chicago, IL', 'New York, NY'], workplace=['On-site', 'Hybrid', 'Remote']))
+    assert rejection(nyc, both, NOW) is None
+
+
+@pytest.mark.parametrize('text,dropped', [
+    ('Build dashboards. The annual base salary for this role is USD 55,000–65,000.', True),
+    ('Base pay: USD 60k–70k per year.', False), ('Annual base salary starts at USD 60,000.', False),
+    ('Annual base salary USD 60k. Annual base salary USD 80k.', False),
+    ('Annual bonus: USD 5,000.', False), ('Pay not listed.', False),
+])
+def test_unstructured_salary_floor_uses_only_definite_annual_base_pay(text, dropped):
+    assert bool(rejection(posting(description=text), derive(selection(salary_min=70000)), NOW)) is dropped
+
+
+@pytest.mark.parametrize('location', ['Remote - United States; US', 'United States (Remote), United States'])
+def test_location_summary_keeps_workplace_and_one_country(location):
+    assert display_location(location) == 'Remote; United States'
+
+
+@pytest.mark.parametrize('location,regions,remote,accepted', [
+    ('United States', ['US'], True, True), ('United States; United States', ['US'], True, True),
+    ('Canada; Canada', ['Canada'], True, True), ('Canada', ['US'], True, False),
+    ('United States', ['US'], False, False), ('Seattle; United States', ['US'], True, False)])
+def test_country_only_postings_require_matching_remote_selection(location, regions, remote, accepted):
+    config = derive(selection(remote_regions=regions, workplace=['On-site', 'Hybrid', *(['Remote'] if remote else [])]))
+    role = posting(location=location, remote_status='unknown')
+    assert (rejection(role, config, NOW) is None) is accepted
+    assert rule_checks(role, config, NOW)[0].met is accepted

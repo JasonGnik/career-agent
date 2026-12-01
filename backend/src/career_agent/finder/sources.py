@@ -10,6 +10,7 @@ from .. import employer_boards, tavily_search
 from ..employer_boards import Board
 from ..job_identity import canonical_posting
 from .freehire import Freehire
+from .job_key import readable_company
 from .linkedin_guest import LinkedInGuest
 from .criteria import Criteria, JobRecord, matches_title, title_patterns
 
@@ -109,7 +110,8 @@ class BoardSource:
                         budget.event('found', **identity)
                         budget.event('filter_reject', **identity, reason='feed posting identity mismatch')
                         continue
-                    yield JobRecord(company=row['company'], title=row['title'], location=row['location'],
+                    yield JobRecord(company=readable_company(row['company'], token=row['company'] == board.board),
+                                    company_token=board.board, title=row['title'], location=row['location'],
                                     url=row['url'], posted_at=row.get('source_posted_at'),
                                     description=row['description'], route=self.route, board=board.label,
                                     remote_status=row.get('remote_status', 'unknown'), discovery_url=url,

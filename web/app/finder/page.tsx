@@ -110,7 +110,7 @@ export default function FinderPage() {
     <main className="rv-stage">
       {screen === 'loading' && <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&
         <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}
-      {screen === 'criteria' && options && criteria && status && profile && <CriteriaForm options={options} profile={profile} onImport={refreshProfile} criteria={criteria} status={status} busy={busy} onFind={find} error={error} />}
+      {screen === 'criteria' && options && criteria && status && profile && <CriteriaForm options={options} profile={profile} onImport={refreshProfile} criteria={criteria} status={status} onStatus={setStatus} busy={busy} onFind={find} error={error} />}
       {screen === 'running' && run && <RunProgress run={run} view={view} error={error} />}
       {screen === 'results' && (job ? <JobCard job={job} counter={counter} busy={busy} error={error} onDecide={decide}><RunOutcome run={run} /></JobCard> :
         <article className="rv-card"><p className="rv-kicker">Finder</p><h1>{jobs.length ? 'All caught up.' : 'No jobs to review.'}</h1>

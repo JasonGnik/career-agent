@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from career_agent.finder.criteria import Criteria, matches_title, title_patterns
-from career_agent.finder.freehire import Freehire, facets
+from career_agent.finder.freehire import Freehire
 from career_agent.finder.backlog import Backlog, company_key
 from career_agent.finder.job_key import job_key, normalize_company
 from career_agent.finder.linkedin_guest import LinkedInGuest
@@ -54,14 +54,13 @@ def test_backlog_saves_the_arcadis_listing_once(tmp_path):
     from career_agent.finder.criteria import JobRecord
     from career_agent.job_identity import canonical_posting
     from career_agent.store import Store
-    from types import SimpleNamespace
+    from career_agent.finder.model import Judgment
     store = Store(tmp_path)
     backlog = Backlog(store, 'test')
     title = 'Digital EHS&S System Implementation Consultant'
-    verdict = SimpleNamespace(tier='fit', score=70, reason='match',
-                              assessment=lambda job, rules: {'summary': 'match', 'criteria_checks': [],
-                                                             'mismatch_flag': None, 'employment_type': None,
-                                                             'salary': None})
+    verdict = Judgment(scores=dict(technical=70, experience=75, behavioral=60, career=80),
+                       strengths=['Implementation experience.'], gaps=['Domain expertise unclear.'], summary='Match.',
+                       criteria_checks=[], employment_type=None, salary=None)
     first = JobRecord(company='Arcadis', title=title, location='Chicago, IL',
                       url='https://freehire.me/jobs/arcadis-one', posted_at='2026-11-16',
                       description='Implementation consultant role in Chicago.', route='freehire_search', board='freehire')
@@ -106,11 +105,84 @@ def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch)
     assert params['description_format'] == 'text' and params['work_mode'] == 'remote'
     assert params['countries'] == 'us' and params['posted_within_days'] == '7'
     assert params.get_list('seniority') == ['junior', 'middle']
-    assert ('cities', 'Chicago') in facets(controls()) and ('countries', 'us') in facets(controls())
-    assert ('regions', 'north_america') in facets(controls(remote_regions=['North America']))
+    assert 'cities' not in params
     assert job.remote_status == 'remote' and job.company == 'Sample Platform' and job.salary == 'USD 95000–125000'
     assert job.description.startswith('Lead customer') and job.provider_id == 'freehire:sample-platform'
     assert events[-1][1]['scanned'] == 2 and events[-1][1]['title_matches'] == 1
+
+
+
+def test_freehire_uses_the_public_job_page_when_the_employer_url_is_blank(monkeypatch):
+    monkeypatch.setenv('FREEHIRE_API_URL', 'https://example.test')
+    def handle(request):
+        return httpx.Response(200, json={'data': [{
+            'public_slug': 'sample-platform', 'url': '', 'title': 'Implementation Manager, Platform',
+            'company': 'Sample Platform', 'location': 'Remote', 'countries': ['us'], 'work_mode': 'remote',
+            'posted_at': '2026-10-01', 'description': 'Lead customer implementations.'}]})
+    (job,) = Freehire(httpx.MockTransport(handle)).search(
+        'Implementation Manager', controls(workplace=['Remote']), branch([]))
+    assert job.url == 'https://example.test/jobs/sample-platform'
+    assert job.provider_id == 'freehire:sample-platform' and job.company == 'Sample Platform'
+
+
+def test_freehire_searches_chicago_and_remote_us_independently():
+    events = []
+    def handle(request):
+        params = request.url.params
+        if params.get('cities') == 'Chicago':
+            assert 'countries' not in params
+            assert 'work_mode' not in params
+            modes, city = ['onsite', 'hybrid'], 'Chicago'
+        else:
+            assert params['countries'] == 'us' and 'cities' not in params and params['work_mode'] == 'remote'
+            modes, city = ['remote'], 'Boston'
+        return httpx.Response(200, json={'data': [
+            dict(title='Implementation Manager', company='Example', url='https://example.test/' + mode,
+                 location=city, countries=['us'], work_mode=mode) for mode in modes]})
+
+    jobs = Freehire(httpx.MockTransport(handle)).search('Implementation Manager', controls(), branch(events))
+    assert {(j.location, j.remote_status) for j in jobs} == {
+        ('Chicago; United States', 'onsite'), ('Chicago; United States', 'hybrid'), ('Boston; United States', 'remote')}
+    assert not [e for kind, e in events if kind == 'feed_error']
+
+
+@pytest.mark.parametrize('regions,expected', [(['North America'], {'regions': 'north_america'}), ([], {})])
+def test_freehire_remote_geography(regions, expected):
+    def handle(request):
+        params = request.url.params
+        assert params['work_mode'] == 'remote'
+        assert {k: params[k] for k in ('cities', 'countries', 'regions') if k in params} == expected
+        return httpx.Response(200, json={'data': []})
+    source = Freehire(httpx.MockTransport(handle))
+    assert list(source.search('Implementation Manager', controls(workplace=['Remote'], remote_regions=regions), branch([]))) == []
+
+
+def test_freehire_stops_at_result_window_and_spaces_parallel_requests(monkeypatch):
+    clock, starts, pages = [0.], [], []
+    def advance(delay):
+        clock[0] += delay
+    monkeypatch.setattr('career_agent.finder.freehire.monotonic', lambda: clock[0])
+    monkeypatch.setattr('career_agent.finder.freehire.sleep', advance)
+    def handle(request):
+        params = request.url.params
+        offset, limit = int(params['offset']), int(params['limit'])
+        starts.append(clock[0])
+        pages.append((params['q'], offset, limit))
+        assert 50 <= limit <= 100 and offset + limit <= 10_000
+        return httpx.Response(200, json={'data': [{}] * limit, 'meta': {'total': 100_000}})
+    source = Freehire(httpx.MockTransport(handle))
+    def scan(title):
+        budget = branch([])
+        budget.searches = 300
+        return list(source.search(title, controls(workplace=['Remote']), budget))
+    titles = ['Implementation Lead', 'Implementation Manager']
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(scan, titles)) == [[], []]
+    assert all(b - a >= .5 for a, b in zip(starts, starts[1:]))
+    for title in titles:
+        offsets = [(offset, limit) for query, offset, limit in pages if query == 'title:' + title]
+        limit = offsets[0][1]
+        assert offsets == [(offset, limit) for offset in range(0, 10_000, limit) if offset + limit <= 10_000]
 
 
 def test_guest_filters_cards_before_details_and_discards_all_cookies():
@@ -130,7 +202,7 @@ def test_guest_filters_cards_before_details_and_discards_all_cookies():
     assert job.posting_flag and job.description == 'Guide customer rollouts.'
 
 
-@pytest.mark.parametrize('route,status', [('freehire', 404), ('freehire', 502), ('guest', 429), ('guest', 999),
+@pytest.mark.parametrize('route,status', [('freehire', 404), ('freehire', 502), ('freehire', 429), ('guest', 429), ('guest', 999),
                                           ('guest', 200), ('freehire', None)])
 def test_public_errors_leave_a_trace_and_no_jobs(route, status):
     events, calls = [], []
@@ -141,7 +213,7 @@ def test_public_errors_leave_a_trace_and_no_jobs(route, status):
         return httpx.Response(status)
     transport = httpx.MockTransport(handle)
     source = Freehire(transport) if route == 'freehire' else LinkedInGuest(delay=0, transport=transport)
-    assert not list(source.search('Implementation Manager', controls(), branch(events)))
+    assert not list(source.search('Implementation Manager', controls(workplace=['Remote']), branch(events)))
     error, = [data for kind, data in events if kind == 'feed_error']
     assert error['http_status'] == (None if status == 200 else status) and error['board_token']
     if status in (429, 999):
@@ -170,3 +242,57 @@ def test_guest_request_caps_are_shared_by_parallel_branches():
     assert run(False) == (8, 0)
     searches, details = run(True)
     assert searches <= 8 and details == 20
+
+
+@pytest.mark.parametrize('name,alternate', [('Invenergy', 'invenergyllc'), ('Acme', 'acmeinc'),
+                                            ('Foo', 'foo-llc'), ('Acme Corp', 'ACME'),
+                                            ('Keebler Health', 'keeblerhealthllc')])
+def test_company_identity_matches_legal_suffixes_and_spacing(name, alternate):
+    assert company_key(name) == company_key(alternate)
+    assert job_key(name, 'Project Manager') == job_key(alternate, 'Project Manager')
+    assert company_key('Zinc') == 'zinc' and company_key('Costco') == 'costco'
+
+
+@pytest.mark.parametrize('pay,reject', [
+    ({'salary_min': 50000, 'salary_max': 69999}, True), ({'salary_max': 65000}, True),
+    ({'salary_min': 50000, 'salary_max': 70000}, False), ({'salary_min': 70000, 'salary_max': 80000}, False),
+    ({'salary_min': 60000}, False), ({}, False), ({'salary_max': 40, 'salary_period': 'hour'}, False),
+    ({'salary_max': 60000, 'salary_currency': 'CAD'}, False), ({'salary_max': 5000, 'salary_period': None}, False),
+])
+def test_freehire_floor_only_excludes_comparable_maximum(pay, reject):
+    from datetime import date
+    from career_agent.finder.criteria import rejection
+    from career_agent.finder.freehire import opening
+    row = json.loads((FIXTURES / 'freehire-search.json').read_text())['data'][0]
+    row['enrichment'] = {'salary_period': 'year', 'salary_currency': 'USD', **pay}
+    reason = rejection(opening(row), controls(salary_min=70000), date.today())
+    assert bool(reason) is reject
+    if reject:
+        assert 'annual USD base pay maximum' in reason
+
+
+def test_freehire_prefers_employer_name_and_explains_aggregators():
+    from datetime import date
+    from career_agent.finder.criteria import rejection
+    from career_agent.finder.freehire import opening
+    row = json.loads((FIXTURES / 'freehire-search.json').read_text())['data'][0]
+    def company(**changes):
+        return opening({**row, **changes})
+    assert company(company='keebler-health', company_display_name='Keebler Health Partners').company == 'Keebler Health Partners'
+    assert company(company=None, company_slug='keebler-health').company == 'Keebler Health'
+    assert company(company='localitymediallcdbafirstdue').company == 'Localitymedia LLC dba Firstdue'
+    assert company(company=None, company_slug='KeeblerHealth').company == 'Keebler Health'
+    assert company(company='sample', company_display_name='T-Mobile').company == 'T-Mobile'
+    for name in ('Energy Jobline ZR', 'Engineering Job Board'):
+        assert rejection(company(company=name), controls(), date.today()) == 'job board or aggregator employer'
+        real = company(company_display_name=name, company='Sample Employer')
+        assert real.company == 'Sample Employer' and rejection(real, controls(), date.today()) is None
+
+
+def test_terminal_employer_qualifiers_collide_only_as_whole_tokens():
+    title = 'Forward Deployed Engineer I/II'
+    for alias in ('Giga AI', 'Giga ML', 'Giga Labs, Inc.'):
+        assert company_key(alias) == company_key('Giga')
+        assert job_key(alias, title) == job_key('Giga', title)
+    assert company_key('OpenAI') != company_key('Open')
+    assert company_key('Amazon Web Services') != company_key('Amazon')

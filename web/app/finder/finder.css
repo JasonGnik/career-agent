@@ -99,3 +99,9 @@
   .finder-branches li { animation: finder-appear 220ms ease-out; }
   @keyframes finder-appear { from { opacity: .55; } to { opacity: 1; } }
 }
+
+.finder-scores { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 12px; margin: 12px 0; }
+.finder-scores dt { font-size: var(--text-sm); color: var(--color-muted); }
+.finder-scores dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.finder-bullets h3 { margin: 12px 0 4px; font-size: var(--text-sm); }
+.finder-bullets ul { margin: 0; padding-inline-start: 1.25rem; }

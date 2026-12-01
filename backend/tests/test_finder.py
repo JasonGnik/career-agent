@@ -15,6 +15,7 @@ from career_agent.finder.__main__ import main
 from career_agent.finder.backlog import Backlog, company_key
 from career_agent.finder.criteria import Criteria, JobRecord, rejection, rule_checks
 from career_agent.finder.demo import Demo
+from career_agent.finder.freehire import Freehire
 from career_agent.finder.graph import Finder
 from career_agent.finder.model import Judgment, judge
 from career_agent.finder.sources import DOMAINS, BranchBudget, MyGreenhouse, link_ok, live_index, source_registry
@@ -39,6 +40,11 @@ def job(n=1, **changes):
                    **changes)
 
 
+def scoring(value=90, **extra):
+    return {'scores': dict.fromkeys(('technical', 'experience', 'behavioral', 'career'), value),
+            'strengths': ['SQL reporting experience.'], 'gaps': ['Domain knowledge is unverified.'], **extra}
+
+
 class ScriptedModel:
     def __init__(self, titles=None, decide=None):
         self.titles = titles or ['bad length falls back']
@@ -53,7 +59,7 @@ class ScriptedModel:
         if stage == 'finder_rewrite':
             assert set(context) == {'target_roles', 'seed_titles'}
             return ModelReply([{'type': 'text', 'text': json.dumps({'titles': self.titles})}], cost=.01)
-        result = self.decide(context) if self.decide else dict(tier='fit', score=90, reason='Matches the role.')
+        result = self.decide(context) if self.decide else scoring()
         result = {**result, 'summary': 'Build data reports.', 'salary': None, 'employment_type': None,
                   'criteria_checks': [dict(criterion=k, met=True, note='Supported in posting.')
                                       for k in context['requested_checks']]}
@@ -77,6 +83,33 @@ def graph(path, rows=(), model=None, registry=None, config=None, **options):
     return runner
 
 
+def test_freehire_alone_reaches_twenty_using_later_pages_and_all_rewritten_titles(tmp_path):
+    titles = [f'Analyst Variant {i}' for i in range(8)]
+    calls = []
+    def handle(request):
+        params = request.url.params
+        query, limit, offset = params['q'], int(params['limit']), int(params['offset'])
+        calls.append((query, offset))
+        page = offset // limit
+        if page < 3:
+            rows = [{'title': 'Unrelated'}] * limit
+        else:
+            batch = titles.index(query.split(' OR ')[0].removeprefix('title:'))
+            rows = [dict(title='Data Analyst', company=f'Company {batch}-{i}', location='Remote',
+                         countries=['us'], work_mode='remote', description='SQL reporting',
+                         posted_at=TODAY.isoformat(), url=f'https://example.test/jobs/{batch}-{i}') for i in range(10)]
+        return httpx.Response(200, json={'data': rows})
+
+    source = Freehire(httpx.MockTransport(handle))
+    cfg = criteria(enabled_routes=[source.route], per_branch_search_budget=3, locations=[], target_count=20)
+    runner = graph(tmp_path, model=ScriptedModel(titles), config=cfg, registry={source.route: source})
+    _, summary = runner.run()
+    assert summary['stop_reason'] == 'target_reached' and summary['overall']['good_saved'] == 20
+    queries = {' OR '.join('title:' + t for t in batch) for batch in (titles[:5], titles[5:])}
+    assert {q for q, _ in calls} == queries
+    assert all(len({offset for q, offset in calls if q == query}) == 4 for query in queries)
+
+
 def test_parallel_alias_and_company_race_pays_once(tmp_path):
     barrier = threading.Barrier(10)
     def race(title):
@@ -97,7 +130,7 @@ def test_sqlite_cross_connection_race_and_release_after_skip(tmp_path):
     store = Store(tmp_path)
     backlog = Backlog(store, 'test')
     j = job()
-    verdict = Judgment(tier='fit', score=90, reason='Observed experience', summary='Reporting role.',
+    verdict = Judgment(**scoring(), summary='Reporting role.',
                        criteria_checks=[], employment_type=None, salary=None)
     def insert(n):
         row = replace(j, url=j.url if n % 2 else j.url + f'?utm_source={n}')
@@ -112,7 +145,7 @@ def test_sqlite_cross_connection_race_and_release_after_skip(tmp_path):
     assert not Backlog(store, 'other').contains(canonical_posting(second.url), company_key(j.company))
 
 
-def test_every_saved_job_passes_and_no_or_invalid_judgment_releases_company(tmp_path):
+def test_every_saved_job_passes_and_invalid_judgment_releases_company(tmp_path):
     rows = [job(i, company='Same LLC', title='Data Analyst, ' + team) for i, team in enumerate(('Sales', 'Strategy', 'Product'))]
     rows += [job(3, description='SQL. 8+ years of experience required'), job(4, location='Austin'),
              job(5, description='Reporting only'), job(6, title='Sales Analyst'),
@@ -122,8 +155,7 @@ def test_every_saved_job_passes_and_no_or_invalid_judgment_releases_company(tmp_
              job(12, description='SQL', title='Data Analyst II')]
     def decide(context):
         index = int(context['posting']['url'].rsplit('/', 1)[1])
-        tier = {0: 'no', 1: 'fit', 11: 'stretch'}.get(index, 'fit')
-        return dict(tier=tier, score='91' if index == 1 else 91, reason='Example reason.')
+        return scoring('91' if index < 2 else 9)
     model = ScriptedModel(decide=decide)
     g = graph(tmp_path, rows, model, config=criteria(dealbreakers=['overnight shift']))
     ranked, summary = g.run()
@@ -131,7 +163,7 @@ def test_every_saved_job_passes_and_no_or_invalid_judgment_releases_company(tmp_
     for row in ranked:
         assert rejection(JobRecord(**{k: row[k] for k in asdict(job())}), g.criteria, TODAY) is None
     assert summary['overall']['passed_filter'] == 5
-    assert summary['overall']['llm_usd'] == pytest.approx(.11)
+    assert summary['overall']['llm_usd'] == pytest.approx(.15)
     events = g.store.events('test', g.run_id)
     assert sum(e['kind'] == 'finder_filter_reject' for e in events) == 7
     assert any(e['kind'] == 'finder_judge_invalid' and 'score' in e['payload']['reason'] for e in events)
@@ -175,7 +207,7 @@ def test_productive_branch_keeps_searching_while_another_is_in_flight(tmp_path):
         if company == 'Company 3':
             final_judge.set()
             assert search_check.wait(10)
-        return dict(tier='no' if company == 'Company 0' else 'stretch', score=78, reason='Test verdict.')
+        return scoring(-1 if company == 'Company 0' else 78)
 
     routes = {'one': Source('one', rows), 'slow': SlowSource()}
     g = graph(tmp_path, model=ScriptedModel(decide=decide), registry=routes,
@@ -200,7 +232,7 @@ def test_exact_target_with_many_simultaneous_admissions(tmp_path):
     g = graph(tmp_path, model=model, registry={'one': Source('one', rows)}, config=criteria(target_count=2))
     ranked, summary = g.run()
     assert len(ranked) == 2 and len(model.calls) == 3
-    assert summary['overall']['judged_fit'] == summary['overall']['good_saved'] == 2
+    assert summary['overall']['judged'] == summary['overall']['good_saved'] == 2
     assert summary['stop_reason'] == 'target_reached' and not g.admissions.pending_companies
 
 
@@ -212,7 +244,7 @@ def test_exact_target_with_many_simultaneous_admissions(tmp_path):
 def test_judge_discards_malformed_or_incomplete_checklists(checks):
     class Reply:
         def generate(self, *args, **kwargs):
-            value = dict(tier='fit', score=80, reason='Matches the role. ' * 30, summary='Build reporting tools.',
+            value = dict(**scoring(80), summary='Build reporting tools.',
                          criteria_checks=checks, salary=None, employment_type=None)
             return ModelReply([dict(type='text', text=json.dumps(value))], cost=.02)
     reply = judge(Reply(), job(), criteria(), [])
@@ -220,7 +252,6 @@ def test_judge_discards_malformed_or_incomplete_checklists(checks):
 
 
 def test_long_judge_prose_is_shortened_logged_and_saved_after_validation(tmp_path):
-    reason = 'Relevant ' * 50
     detail = 'Evidence ' * 30
     exact_note = 'A' * 240
 
@@ -230,27 +261,26 @@ def test_long_judge_prose_is_shortened_logged_and_saved_after_validation(tmp_pat
                 return super().generate(messages, tools, system, stage=stage, output_limit=output_limit)
             tool, = tools
             schema = tool['input_schema']
-            assert 'under 40 words' in schema['properties']['reason']['description']
             assert 'under 15 words' in schema['$defs']['ModelCheck']['properties']['note']['description']
-            assert 'under 40 words' in system and 'under 15 words' in system
+            assert 'under 15 words' in system
+            assert 'Core requirements are primary skills' in system and 'Adjacent experience' in system
             company = json.loads(messages[0]['content'])['posting']['company']
             summary = detail if company == 'Company 1' else detail + '\nSecond line.'
-            verdict = dict(tier='fit', score=86, reason=reason, summary=summary, salary=None, employment_type=None,
+            verdict = dict(**scoring(86), summary=summary, salary=None, employment_type=None,
                            criteria_checks=[dict(criterion='Role match', met=True, note=detail),
                                             dict(criterion='SQL', met=None, note=exact_note)])
             return ModelReply([dict(type='tool_use', name=tool['name'], input=verdict)], stop_reason='tool_use', cost=.02)
 
     g = graph(tmp_path, [job(1), job(2)], VerboseJudge())
     (saved,), summary = g.run()
-    assert saved['company'] == 'Company 1' and saved['score'] == 86
-    assert saved['reason'] == ' '.join(['Relevant'] * 44) + '…'
+    assert saved['company'] == 'Company 1' and saved['overall'] == 86
     assert saved['summary'] == ' '.join(['Evidence'] * 26) + '…'
     checks = {check['criterion']: check for check in saved['criteria_checks']}
     assert checks['Role match']['note'] == saved['summary']
     assert checks['SQL']['note'] == exact_note and checks['SQL']['met'] is None
     events = g.store.events('test', g.run_id)
     accepted, = [e['payload'] for e in events if e['kind'] == 'finder_judge']
-    assert accepted['truncated'] is True and accepted['judgment']['reason'] == saved['reason']
+    assert accepted['truncated'] is True and accepted['judgment']['summary'] == saved['summary']
     invalid, = [e['payload'] for e in events if e['kind'] == 'finder_judge_invalid']
     assert invalid['reason'] == 'summary: string_pattern_mismatch'
     assert summary['overall']['judged'] == 2 and summary['overall']['judge_invalid'] == 1
@@ -259,15 +289,14 @@ def test_long_judge_prose_is_shortened_logged_and_saved_after_validation(tmp_pat
 def test_route_costs_and_durable_summary(tmp_path):
     registry = {'one': Source('one', lambda _: [job(1)]), 'two': Source('two', lambda _: [job(2)])}
     def decide(context):
-        return dict(tier='stretch' if context['posting']['route'] == 'two' else 'fit', score=81, reason='Overlap.')
+        return scoring(81 if context['posting']['route'] == 'two' else 61)
     g = graph(tmp_path, model=ScriptedModel(decide=decide), registry=registry,
               config=criteria(enabled_routes=list(registry), tavily_credit_usd=.045, per_branch_search_budget=2))
     _, summary = g.run()
     assert summary['stop_reason'] == 'supply_exhausted'
     for route, stats in summary['routes'].items():
         assert (stats['jobs_found'], stats['unique'], stats['passed_filter'], stats['good_saved']) == (1, 1, 1, 1)
-        assert stats['judged_fit'] == int(route == 'one')
-        assert stats['judged_stretch'] == int(route == 'two')
+        assert stats['judged'] == 1
         assert stats['llm_usd'] == .02 and stats['search_usd'] == .045
         assert stats['cost_per_good_job'] == pytest.approx(.065)
     assert summary['overall']['cost_per_good_job'] == pytest.approx(.07)
@@ -296,7 +325,7 @@ def test_private_config_quoted_locations_and_comments(tmp_path):
                     'enabled_routes: [one]\nmust_have_keywords: ["C#", "bug #2"]')
     c = Criteria.load(path)
     assert c.target_roles == ['Engineer, Data'] and c.must_have_keywords == ['C#', 'bug #2']
-    assert c.target_count == 20 and c.backlog_cap == 40
+    assert c.target_count == 20 and c.backlog_cap == 120
 
 
 def test_previous_application_and_backlog_status_and_agreement(tmp_path):
@@ -317,10 +346,11 @@ def test_previous_application_and_backlog_status_and_agreement(tmp_path):
 
 def test_rank_recency_and_backlog_cap_preserve_history(tmp_path):
     g = graph(tmp_path, [job(1, posted_at=str(TODAY - timedelta(days=30))), job(2)],
+              model=ScriptedModel(decide=lambda ctx: scoring(90 if ctx['posting']['company'] == 'Company 1' else 89)),
               config=criteria(recency_bonus=10, backlog_cap=1))
     ranked, summary = g.run()
     assert summary['overall']['good_saved'] == 2
-    assert [(r['company'], r['rank_score']) for r in ranked] == [('Company 2', 100.)]
+    assert [(r['company'], r['overall']) for r in ranked] == [('Company 1', 90.)]
     with g.store.db() as db:
         assert db.execute("SELECT count(*) FROM finder_jobs WHERE status='skipped'").fetchone()[0] == 1
 
@@ -386,7 +416,7 @@ def test_budget_stop_retains_good_jobs(tmp_path):
     def decide(context):
         if context['posting']['company'] == 'Company 2':
             raise BudgetStop('Spending cap reached')
-        return dict(tier='fit', score=84, reason='Role fits.')
+        return scoring(84)
     model = ScriptedModel(decide=decide)
     rows, summary = graph(tmp_path, [job(i) for i in range(1, 6)], model).run()
     assert summary['stop_reason'] == 'budget_stop' and len(model.calls) == 3
@@ -619,28 +649,17 @@ def test_excluded_title_phrases_reject_before_the_judge(tmp_path):
     assert len(reasons) == 7 and all(reason.startswith('excluded title term:') for reason in reasons)
 
 
-def test_salary_and_candidate_notes_reach_judge_and_flag_low_stated_pay(tmp_path):
-    class SalaryModel(ScriptedModel):
-        def generate(self, messages, tools, system, *, stage, output_limit):
-            reply = super().generate(messages, tools, system, stage=stage, output_limit=output_limit)
-            if stage.startswith('finder_judge/'):
-                assert 'annual USD base pay' in system and 'candidate_notes' in system
-                result = json.loads(reply.blocks[0]['text'])
-                check = result['criteria_checks'][-1]
-                assert check['criterion'] == 'Minimum annual salary USD 80,000'
-                check.update(met=False, note='Annual base salary is $65,000.')
-                reply.blocks[0]['text'] = json.dumps(result)
-            return reply
-
-    model = SalaryModel()
-    g = graph(tmp_path, [job(salary='$65,000 annual USD base')], model,
+def test_salary_floor_rejects_before_judge_and_preserves_candidate_notes(tmp_path):
+    model = ScriptedModel()
+    g = graph(tmp_path, [job(salary='$65,000 annual USD base'), job(2, salary='USD 65k–85k yearly')], model,
               config=criteria(salary_min=80000, candidate_notes='Seeking individual contributor work.'))
-    ranked, _ = g.run()
-    assert ranked[0]['mismatch_flag'] == 'Minimum annual salary USD 80,000 · Annual base salary is $65,000.'
-    assert ranked[0]['criteria_checks'][-1]['source'] == 'model'
+    (saved,), summary = g.run()
+    assert saved['company'] == 'Company 2' and summary['overall']['judged'] == 1
     _, request = model.calls[-1]
     assert request['criteria']['candidate_notes'] == 'Seeking individual contributor work.'
-    assert request['criteria']['salary_min'] == 80000 and request['posting']['salary'] == '$65,000 annual USD base'
+    assert request['requested_checks'][-1] == 'Minimum annual salary USD 80,000'
+    reject, = [e['payload'] for e in g.store.events('test', g.run_id) if e['kind'] == 'finder_filter_reject']
+    assert reject['reason'] == 'annual USD base pay maximum $65,000 below floor $80,000'
 
 
 def test_large_first_run_explains_each_stage_with_a_saved_remote_role(tmp_path):
@@ -734,3 +753,205 @@ def test_old_backlog_backfills_keys_without_merging_historical_rows(tmp_path):
     with runner.store.db() as db:
         assert db.execute('SELECT count(*) FROM finder_jobs WHERE job_key=?', (key,)).fetchone()[0] == 2
     assert migrated.duplicate_reason('another-url', company_key(first['company']), key) == 'already in your list'
+
+
+def test_freehire_only_saves_and_retains_100_after_filters(tmp_path, monkeypatch):
+    from career_agent.finder.options import Selections, derive
+    cities = ['Chicago, IL', 'New York, NY', 'San Francisco Bay Area', 'Austin, TX']
+    config = derive(Selections(custom_roles=['Data Analyst'], cities=cities, experience_levels=['Entry', 'Associate'],
+                               salary_min=70000, target_count=100))
+    pages = []
+    def handle(request):
+        params = request.url.params
+        place = params.get('cities') or 'Remote'
+        assert int(params['limit']) == 100 and int(params['offset']) + 100 <= 10000
+        if place == 'Remote':
+            assert params['countries'] == 'us' and params['work_mode'] == 'remote'
+        else:
+            assert 'countries' not in params and 'work_mode' not in params
+        pages.append((place, int(params['offset'])))
+        rows = [{'title': 'Warehouse Operator'}] * 92
+        for i in range(8):
+            slug = f'fixture-{len(pages)}-{i}'
+            rows.append(dict(public_slug=slug, company=slug, title='Senior Data Analyst' if i == 0 else 'Data Analyst',
+                             location=place, countries=['us'], work_mode='remote' if place == 'Remote' else 'onsite',
+                             description='Requires 5+ years of experience.' if i == 1 else 'Analyze sales.',
+                             enrichment={'salary_max': 60000, 'salary_currency': 'USD', 'salary_period': 'year'}
+                             if i == 2 else {}))
+        return httpx.Response(200, json={'data': rows, 'meta': {'total': 10000}})
+    monkeypatch.setattr('career_agent.finder.freehire.sleep', lambda _: None)
+    source = Freehire(httpx.MockTransport(handle))
+    runner = graph(tmp_path, config=config, registry={source.route: source})
+    ranked, summary = runner.run()
+    assert summary['stop_reason'] == 'target_reached' and summary['overall']['search_credits'] == 0
+    assert summary['overall']['good_saved'] == len(ranked) == summary['overall']['judged'] == 100
+    assert {place for place, _ in pages} == {'Chicago', 'New York', 'San Francisco', 'Austin', 'Remote'}
+    assert len(set(pages)) == len(pages) == 20 and summary['overall']['filter_rejects'] == 60
+
+
+def test_startup_only_breaks_exact_score_ties_with_evidence_and_preference(tmp_path):
+    from career_agent.finder.freehire import opening
+    meta = opening(dict(company='Seed Co', title='Data Analyst', public_slug='example',
+                        enrichment={'company_type': 'startup'}))
+    rows = [job(1), job(2, company_type=meta.company_type), job(3, description='SQL. We are a seed-stage startup.'),
+            job(4, company_type='startup'), job(5, company_type='inhouse'), job(6)]
+    def decide(context):
+        n = int(context['posting']['company'].split()[-1])
+        return scoring(79 if n == 4 else 80,
+                    startup_evidence='seed-stage startup' if n in (3, 5, 6) else None)
+    g = graph(tmp_path, rows, model=ScriptedModel(decide=decide), config=criteria(prefer_startups=True))
+    ranked, _ = g.run()
+    assert [r['company'] for r in ranked] == ['Company 2', 'Company 3', 'Company 1', 'Company 5', 'Company 6', 'Company 4']
+    assert ranked[0]['overall'] == ranked[2]['overall'] == 80
+    neutral, _ = g.backlog.rank(criteria(), TODAY)
+    assert [r['company'] for r in neutral] == ['Company 1', 'Company 2', 'Company 3', 'Company 5', 'Company 6', 'Company 4']
+
+
+def test_location_summary_keeps_late_city_eligible_and_logs_actual_reject_location(tmp_path):
+    from career_agent.finder.options import Selections, derive
+    config = derive(Selections(custom_roles=['Data Analyst'], cities=['Chicago, IL']))
+    raw = 'Austin, TX, United States; Dallas, TX; Seattle, WA; Boston, MA; Chicago, IL; United States; Dallas, TX'
+    outside = 'New York City Metropolitan Area'
+    g = graph(tmp_path, config=config,
+              registry={'freehire_search': Source('freehire_search', lambda _: [job(location=raw), job(2, location=outside)])})
+    (saved,), _ = g.run()
+    assert saved['location'] == 'Austin, TX; Dallas, TX; Seattle, WA; +2 more; United States'
+    event, = [e['payload'] for e in g.store.events('test', g.run_id) if e['kind'] == 'finder_filter_reject']
+    assert event['location'] == outside and event['reason'] == 'location outside configured locations'
+    with g.store.db() as db:
+        assert json.loads(db.execute('SELECT posting FROM finder_jobs').fetchone()[0])['location'] == raw
+
+
+def test_legacy_company_key_still_blocks_duplicate_after_upgrade(tmp_path):
+    g = graph(tmp_path, [job(company='invenergyllc')])
+    g.run()
+    with g.store.db() as db:
+        db.execute('DROP INDEX finder_normalized_company')
+        db.execute('ALTER TABLE finder_jobs DROP COLUMN normalized_company')
+        db.execute("UPDATE finder_jobs SET company_key='invenergyllc',job_key='invenergyllc_data-analyst'")
+    again = graph(tmp_path, [job(2, company='Invenergy')])
+    _, summary = again.run()
+    assert summary['overall']['dedupe_skips'] == 1 and summary['overall']['judged'] == 0
+
+
+def test_weighted_scoring_and_verdict_boundaries():
+    from career_agent.finder.model import Scores, verdict_band
+    assert Scores(technical=82, experience=71, behavioral=36, career=97).overall == 76.85
+    for value, band in [(0, 'Poor Fit'), (29.95, 'Poor Fit'), (30, 'Weak Fit'), (44.95, 'Weak Fit'),
+                        (45, 'Moderate Fit'), (59.95, 'Moderate Fit'), (60, 'Good Fit'),
+                        (74.95, 'Good Fit'), (75, 'Strong Fit'), (100, 'Strong Fit')]:
+        assert verdict_band(value) == band
+
+
+@pytest.mark.parametrize('field', ['strengths', 'gaps'])
+@pytest.mark.parametrize('bullets', [[], ['a'] * 4, [' '], ['Visit https://example.test/info'], ['<b>SQL</b>'],
+                                    ['See www.example.org'], ['See [details](example.test)'], ['One\nTwo']])
+def test_judge_requires_one_to_three_plain_text_bullets(field, bullets):
+    with pytest.raises(ValidationError):
+        Judgment(**scoring(**{field: bullets}), summary='Reporting.', criteria_checks=[], employment_type=None, salary=None)
+
+
+def test_preferences_use_private_file_then_scoped_facts_then_unknown(tmp_path):
+    from career_agent.finder.preferences import load_preferences
+    store = Store(tmp_path)
+    blank = load_preferences(store, 'test')
+    assert blank.model_dump() == {'can_meet_clearance': None, 'work_authorization': {}, 'career_goals': [], 'behavioral_preferences': []}
+    with store.db() as db:
+        for key, value in [('application.work_authorization.United States', True),
+                           ('application.visa_sponsorship.US', False), ('criteria.target_roles', ['Archivist']),
+                           ('criteria.behavioral_preferences', ['Pair work'])]:
+            db.execute("""INSERT INTO profile_facts VALUES (?, 'test', ?, ?, ?, 'user_edit', 'example',
+                          '', 1, 'active', 'today', 'today')""", (ident(), key.split('.')[0], key, json.dumps(value)))
+    assert load_preferences(store, 'other') == blank
+    prefs = load_preferences(store, 'test')
+    assert prefs.career_goals == ['Archivist'] and prefs.behavioral_preferences == ['Pair work']
+    auth = prefs.work_authorization['united states']
+    assert auth.authorized and auth.needs_sponsorship is False and auth.citizen is None
+    (tmp_path / 'finder-preferences.json').write_text(json.dumps({
+        'career_goals': ['Design databases'], 'behavioral_preferences': ['Work in small teams'],
+        'work_authorization': {'US': {'needs_sponsorship': True}}}))
+    model = ScriptedModel()
+    runner = graph(tmp_path, [job()], model)
+    runner.run()
+    assert runner.preferences.work_authorization['united states'].needs_sponsorship
+    assert model.calls[1][1]['career_goals'] == ['Design databases']
+    assert model.calls[1][1]['behavioral_preferences'] == ['Work in small teams']
+
+
+def test_eligibility_vetoes_before_judging_and_silent_postings_keep_marker(tmp_path):
+    (tmp_path / 'finder-preferences.json').write_text(json.dumps({'work_authorization': {
+        'US': {'citizen': False, 'needs_sponsorship': True, 'authorized': True, 'can_meet_clearance': False}}}))
+    descriptions = ['Must hold an active security clearance.', 'U.S. citizens only.',
+                    'We are unable to sponsor visas.', 'Must be authorized to work in the United States.',
+                    'Support dashboards.', 'Security clearance preferred.', 'Must be a US citizen or permanent resident.',
+                    'We do not require US citizenship.']
+    runner = graph(tmp_path, [job(i, location='Chicago, IL', description='SQL. ' + d)
+                              for i, d in enumerate(descriptions)])
+    ranked, summary = runner.run()
+    assert summary['overall']['judged'] == len(ranked) == 5
+    events = runner.store.events('test', runner.run_id)
+    rejects = {e['payload']['company']: e['payload']['reason'] for e in events if e['kind'] == 'finder_filter_reject'}
+    assert rejects == {'Company 0': 'requires security clearance', 'Company 1': 'requires citizenship the candidate does not have',
+                       'Company 2': 'requires visa sponsorship'}
+    flags = {row['company']: row['eligibility_unverified'] for row in ranked}
+    assert flags == {f'Company {i}': i != 3 for i in range(3, 8)}
+
+
+def test_eligibility_unknowns_and_country_boundaries():
+    from career_agent.finder.preferences import FinderPreferences, eligibility
+    neutral = FinderPreferences()
+    us = FinderPreferences(work_authorization={'US': {'authorized': True, 'needs_sponsorship': False,
+                                                      'citizen': True, 'can_meet_clearance': False}})
+    for clause in ('US citizenship required', 'No visa sponsorship.', 'Must have a security clearance.'):
+        assert eligibility(job(description=clause), neutral) == (None, True)
+    assert eligibility(job(description='US citizenship required'), us) == (None, False)
+    assert eligibility(job(description='No visa sponsorship.'), us) == (None, False)
+    assert eligibility(job(description='Visa sponsorship is available for this role.'), neutral) == (None, False)
+    global_clearance = FinderPreferences(can_meet_clearance=False)
+    assert eligibility(job(description='Active security clearance required.', location='Remote'),
+                       global_clearance)[0] == 'requires security clearance'
+    assert eligibility(job(description='Security clearance is required.', location='Toronto'), us) == (None, True)
+
+
+def test_migrate_required_tier_schema_preserves_history_and_accepts_unscored_legacy(tmp_path):
+    store = Store(tmp_path)
+    with store.db() as db:
+        db.execute("""CREATE TABLE finder_jobs (
+            id INTEGER PRIMARY KEY, scope TEXT NOT NULL, run_id TEXT NOT NULL, canonical_url TEXT NOT NULL,
+            company_key TEXT NOT NULL, route TEXT NOT NULL, posting TEXT NOT NULL,
+            tier TEXT NOT NULL CHECK(tier IN ('fit','stretch')), score INTEGER NOT NULL, reason TEXT NOT NULL,
+            created_at TEXT NOT NULL, status TEXT NOT NULL, feedback TEXT, note TEXT NOT NULL,
+            UNIQUE(scope, canonical_url))""")
+        old = job(0, company='Giga AI')
+        db.execute("INSERT INTO finder_jobs VALUES (42,'test','before',?,'gigaai','one',?,'fit',99,'Old reason',"
+                   "'today','saved','yes','Original note')", (canonical_posting(old.url), json.dumps(asdict(old))))
+    runner = graph(tmp_path, [job(1, company='Giga'), job(2)], ScriptedModel(decide=lambda _: scoring(0)))
+    rows, summary = runner.run()
+    assert len(rows) == 2 and summary['overall']['judged'] == 1
+    new, old = rows
+    assert (new['overall'], new['band'], new['tier'], new['score']) == (0, 'Poor Fit', None, None)
+    assert (old['id'], old['summary'], old['feedback'], old['note'], old['scores'], old['overall']) == (
+        42, 'Old reason', 'yes', 'Original note', None, None)
+    assert Backlog(store, 'test').rank(criteria(), TODAY)[0] == rows
+
+
+@pytest.mark.parametrize('description,location,reason', [
+    ('Must be able to obtain and maintain a US security clearance.', 'Chicago, IL', 'requires security clearance'),
+    ('An active TS/SCI is required.', 'Chicago', 'requires security clearance'),
+    ('Must be a Canadian citizen.', 'Toronto', 'requires citizenship the candidate does not have'),
+    ('Must be a citizen of Canada.', 'Toronto', 'requires citizenship the candidate does not have'),
+    ('Must be authorized to work in Canada.', 'Toronto', 'requires work authorization'),
+    ('Must be a U.S. citizen or hold a green card.', 'Chicago', None),
+    ('No security clearance required.', 'Chicago', None),
+    ('We do not require a security clearance.', 'Chicago', None),
+    ('We do not sponsor conferences.', 'Chicago', None),
+    ('Future assignments may require a security clearance.', 'Chicago', None),
+    ('No travel or security clearance required.', 'Chicago', None),
+    ('Applicants with or without sponsorship are welcome.', 'Chicago', None),
+])
+def test_explicit_eligibility_requirements(description, location, reason):
+    from career_agent.finder.preferences import FinderPreferences, eligibility
+    prefs = FinderPreferences(work_authorization={'US': {'citizen': False, 'needs_sponsorship': True,
+                                                          'can_meet_clearance': False},
+                                                  'Canada': {'citizen': False, 'authorized': False}})
+    assert eligibility(job(description=description, location=location), prefs)[0] == reason

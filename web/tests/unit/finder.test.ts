@@ -62,9 +62,11 @@ test('Paper result card counts only supported criteria and distinguishes unknown
   const render = (job: typeof opening) => renderToStaticMarkup(createElement(JobCard,
     { job, counter: '1 of 2', busy: false, error: '', onDecide() {} }));
   const html = render(opening);
-  for (const text of ['Fit 86','1 of 3','rv-unknown','rv-miss','SQL · Only listed as optional.',
+  for (const text of ['Overall 82/100', 'Strong Fit', 'Career alignment', 'Technical skills', 'Experience', 'Behavioral / culture',
+    'Eligibility unverified', 'Strengths', 'Gaps', ...opening.strengths, ...opening.gaps,'1 of 3','rv-unknown','rv-miss','SQL · Only listed as optional.',
     'Posted Nov 8', '$165–185k','aria-keyshortcuts="Y"','aria-keyshortcuts="S"','1 of 2']) assert.ok(html.includes(text));
-  const old = render({ ...opening, criteria_checks: [], mismatch_flag: null, salary: null });
+  assert.match(render({...opening, company_token: opening.company}), /Employer listed by board identifier/);
+  const old = render({ ...opening, criteria_checks: [], mismatch_flag: null, salary: null, scores: null, overall: null, eligibility_unverified: null });
   assert.ok(old.includes('no recorded checklist'));
   assert.ok(!old.includes('rv-flag') && !old.includes('$165'));
 });
@@ -79,7 +81,7 @@ test('route details distinguish feed scans, title matches and unreadable judgmen
   assert.equal(totals.overall.scanned, 340);
   assert.equal(totals.routes[route].judge_invalid, 1);
   const html = renderToStaticMarkup(createElement(RunProgress, { run, view, error: '' }));
-  for (const text of ['Scanned', 'Title-matched', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable fit judgment for Acme'])
+  for (const text of ['Scanned', 'Title-matched', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable judgment for Acme'])
     assert.ok(html.includes(text), text);
 });
 
@@ -106,7 +108,7 @@ test('a historical route is ignored in current chips and preserved in historical
 
 test('structured controls show the current selections and enforce profile, role, workplace and route gates', () => {
   const props = { criteria, options, profile, status: {live_enabled: true, ready: true, message: '', run_cap_usd: 1},
-    busy: false, error: '', onImport: async () => {}, onFind() {} };
+    busy: false, error: '', onImport: async () => {}, onStatus() {}, onFind() {} };
   const card = renderToStaticMarkup(createElement(CriteriaForm, props));
   assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
   assert.match(card, /Facts used by the fit judge/);

@@ -16,8 +16,7 @@ dealbreakers: [overnight shift]
 target_count: 20
 per_branch_search_budget: 2
 posted_within_days: null
-backlog_cap: 40
-recency_bonus: 5
+backlog_cap: 120
 tavily_credit_usd: 0.008
 enabled_routes:
   - greenhouse_site_search

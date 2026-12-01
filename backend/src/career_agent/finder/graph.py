@@ -7,13 +7,13 @@ from threading import Condition, Event
 
 from ..job_identity import canonical_posting
 from ..providers import BudgetStop
-from ..relevance import QUEUE_TIERS
 from ..posting_guard import clean_posting
 from .backlog import Backlog, SEEN, company_key
 from .job_key import job_key
 from .criteria import matches_title, rejection, rule_checks, title_patterns
 from .model import judge, rewrite
 from .outcome import feed_warning, finished_outcome
+from .preferences import eligibility, load_preferences
 from .profile import profile_summary
 from .sources import BranchBudget
 
@@ -28,8 +28,6 @@ class Stats:
     judge_invalid: int = 0
     unique: int = 0
     passed_filter: int = 0
-    judged_fit: int = 0
-    judged_stretch: int = 0
     good_saved: int = 0
     searches: int = 0
     search_credits: float = 0
@@ -159,10 +157,12 @@ class Branch:
         try:
             stats.unique += 1
             reason = rejection(job, g.criteria, g.today, patterns=g.patterns)
+            eligibility_reason, unverified = eligibility(job, g.preferences)
+            reason = reason or eligibility_reason
             if not reason and g.check_link and not job.detail_verified and not g.check_link(job.url):
                 reason = 'posting link unavailable'
             if reason:
-                self.event('filter_reject', **identity, reason=reason)
+                self.event('filter_reject', **identity, location=job.location, reason=reason)
                 return
             stats.passed_filter += 1
             # A rejected location at one URL must not suppress a remote opening with the same title.
@@ -172,22 +172,21 @@ class Branch:
                     self.event('dedupe_skip', **identity, reason=skip)
                 return
             self.event('judge_started', **identity)
-            reply = judge(g.provider, job, g.criteria, g.facts)
-            stats.llm_usd += reply.cost
-            verdict = reply.value
+            for attempt in (1, 2):
+                reply = judge(g.provider, job, g.criteria, g.facts, g.preferences)
+                stats.llm_usd += reply.cost
+                verdict = reply.value
+                if verdict is not None:
+                    break
+                self.event('judge_retry' if attempt == 1 else 'judge_invalid', **identity, cost_usd=reply.cost,
+                           call_id=reply.call_id, stop_reason=reply.stop_reason, reason=reply.error)
             if verdict is None:
-                self.event('judge_invalid', **identity, cost_usd=reply.cost, call_id=reply.call_id,
-                           stop_reason=reply.stop_reason, reason=reply.error)
                 return
-            if verdict.tier == 'fit':
-                stats.judged_fit += 1
-            elif verdict.tier == 'stretch':
-                stats.judged_stretch += 1
             self.event('judge', **identity, cost_usd=reply.cost, call_id=reply.call_id,
-                       judgment=verdict.model_dump(), valid=True, truncated=reply.truncated)
-            if verdict.tier not in QUEUE_TIERS:
-                return
-            saved = g.backlog.save(g.run_id, job, verdict, key, company, rule_checks(job, g.criteria, g.today))
+                       judgment=verdict.model_dump(), overall_score=verdict.scores.overall,
+                       valid=True, truncated=reply.truncated)
+            saved = g.backlog.save(g.run_id, job, verdict, key, company, rule_checks(job, g.criteria, g.today),
+                                   eligibility_unverified=unverified)
             if saved is None:
                 self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
             else:
@@ -201,7 +200,7 @@ class Branch:
 
     def run(self):
         g = self.graph
-        limit = g.criteria.per_branch_search_budget
+        limit = g.criteria.per_branch_search_budget * getattr(self.source, 'pages_per_search', 1)
         try:
             if g.admissions.search_stopped():
                 return
@@ -233,6 +232,7 @@ class Finder:
         self.store, self.scope, self.run_id = store, scope, run_id
         self.criteria, self.provider, self.sources = criteria, provider, sources
         self.check_link = check_link
+        self.preferences = load_preferences(store, scope)
         self.today = datetime.now(timezone.utc)
         if criteria.local_workplace is None:  # Legacy criteria use UTC calendar days.
             self.today = self.today.date()
@@ -284,7 +284,7 @@ class Finder:
             routes[branch.source.route].add(branch.stats)
         self.event('rank_started')
         ranked, trimmed = self.backlog.rank(c, self.today)
-        self.event('rank', ranked=[{'id': r['id'], 'score': r['rank_score']} for r in ranked], trimmed=trimmed)
+        self.event('rank', ranked=[{'id': r['id'], 'score': r['overall']} for r in ranked], trimmed=trimmed)
         # Provider failures can retain reservations; reconcile live charges even when no reply returned.
         rewrite_cost, rewrite_held = self.reconcile_costs(routes, rewrite_cost)
         overall = Stats(llm_usd=rewrite_cost, held_usd=rewrite_held)
@@ -302,10 +302,8 @@ class Finder:
                    'rewrite_usd': rewrite_cost, 'routes': {r: s.report() for r, s in routes.items()},
                    'overall': overall.report(), 'disabled_routes': disabled}
         if overall.judge_invalid * 2 > overall.judged:
-            summary['warning'] = ('The fit judge returned unreadable answers; nothing was saved.' if not overall.good_saved
-                                  else 'Most fit judgments were unreadable. Available matches were kept.')
-        elif stopped in ('search_budget', 'supply_exhausted') and overall.judge_invalid:
-            summary['warning'] = 'Some fit judgments were unreadable.'
+            summary['warning'] = ('All judgments were unreadable after retry. No jobs were saved.' if overall.judge_invalid == overall.judged
+                                  else 'Most judgments were unreadable after retry.')
         if stopped == 'sources_disabled':
             summary['warning'] = 'Search stopped because all selected sources are disabled.'
         with self.store.db() as db:

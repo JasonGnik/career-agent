@@ -3,7 +3,7 @@ import { criteria, opening, profile, options } from '../fixtures/finder';
 import { zero } from '../../app/finder/progress';
 import type { FinderCriteria, FinderEvent, FinderJob, FinderRun } from '../../app/types';
 
-async function mockFinder(page: Page, live: boolean, loaded = true) {
+async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvailable = true) {
   const state = { started: false, finish: false, showSkip: false, labels: [] as string[], criteria: null as FinderCriteria | null };
   const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.routes };
   const rows: FinderJob[] = [opening, { ...opening, id: 2, title: 'Implementation Engineer' }];
@@ -37,7 +37,11 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
     const { pathname, searchParams } = new URL(req.url());
     expect(searchParams.has('dry_run')).toBe(false);
     if (pathname.endsWith('/profile')) return route.fulfill({json: currentProfile});
-    if (pathname.endsWith('/status')) return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length, run_cap_usd: .75, message: '' } });
+    if (pathname.endsWith('/status')) {
+      const needsTavily = !tavilyAvailable && storedCriteria.routes.some(r => ['greenhouse_site_search', 'ashby_site_search'].includes(r));
+      return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length && !needsTavily,
+        run_cap_usd: .75, message: needsTavily ? 'Greenhouse and Ashby discovery require a Tavily API key' : '' } });
+    }
     if (pathname.endsWith('/options')) return route.fulfill({json: options});
     if (pathname.endsWith('/criteria')) {
       if (req.method() === 'PUT') storedCriteria = visibleCriteria(req.postDataJSON());
@@ -79,10 +83,10 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   await page.getByRole('button',{name:'Find jobs'}).click();
   await expect(page.getByRole('heading',{name:'Finding jobs'})).toBeVisible();
   expect(state.criteria).toEqual({ ...criteria, target_count: 5 });
-  await expect(page.getByText('Greenhouse · 1',{exact:true})).toBeVisible();
+  await expect(page.getByText('Freehire · 1',{exact:true})).toBeVisible();
   await expect(page.getByRole('status')).toContainText('saved Sample Co, Forward Deployed Engineer');
   const branches = page.getByRole('list', {name: 'Recent search branches'});
-  await expect(branches).toContainText('Greenhouse · Engineer');
+  await expect(branches).toContainText('Freehire · Engineer');
   await expect(branches).toContainText('saved +1');
   state.showSkip = true;
   await expect(page.getByRole('status')).toContainText('already considered in this run');
@@ -94,6 +98,11 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   const card = page.getByRole('article');
   await expect(card.getByRole('heading',{name:opening.title})).toBeVisible();
   await expect(card).toContainText('Scanned 5 jobs · 3 title-matched · 2 judged · 2 saved · $0.03');
+  await expect(card).toContainText('Overall 82/100');
+  const assessment = card.getByRole('region', {name: 'Model assessment'});
+  for (const text of ['Strong Fit', 'Technical skills90', 'Experience70', 'Behavioral / culture90', 'Career alignment80',
+    ...opening.strengths, ...opening.gaps]) await expect(assessment).toContainText(text);
+  await expect(card).toContainText('Eligibility unverified');
   await expect(card).toContainText('1 of 3');
   await expect(card).toContainText('1 of 2');
   await expect(card.getByRole('link',{name:'Open the posting'})).toHaveAttribute('href',opening.url);
@@ -117,6 +126,32 @@ test('live-off state explains how to enable the disabled search', async ({page})
   await expect(page.getByRole('button',{name:'Find jobs'})).toBeDisabled();
   await expect(page.getByLabel('Resume file')).toBeDisabled();
   expect(state.started).toBe(false);
+});
+
+test('switching to Freehire alone unlocks Find jobs without Tavily', async ({page}) => {
+  const state = await mockFinder(page, true, true, false);
+  await page.goto('/finder');
+  const find = page.getByRole('button', {name: 'Find jobs'});
+  await expect(find).toBeEnabled();
+  for (const name of ['Greenhouse', 'Ashby', 'LinkedIn guest'])
+    await expect(page.getByRole('button', {name, exact: true})).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
+  await expect(find).toBeDisabled();
+  await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
+  await expect(find).toBeEnabled();
+  await page.getByRole('slider', {name: 'Number of jobs'}).press('End');
+  const startup = page.getByRole('checkbox', {name: 'Prefer startups'});
+  await expect(startup).not.toBeChecked();
+  await startup.check();
+  for (const city of ['New York, NY', 'San Francisco Bay Area', 'Austin, TX']) {
+    await page.getByRole('button', {name: '+ Add city'}).click();
+    await page.getByRole('option', {name: city, exact: true}).click();
+    await expect(page.getByRole('button', {name: 'Remove ' + city})).toBeVisible();
+  }
+  await find.click();
+  await expect(page.getByRole('heading', {name: 'Finding jobs'})).toBeVisible();
+  expect(state.criteria).toMatchObject({routes: ['freehire_search'], target_count: 100, prefer_startups: true,
+    cities: options.cities, remote_regions: ['US']});
 });
 
 test('custom roles and suggested cities use the keyboard listbox and persist with structured filters', async ({page}) => {
@@ -204,6 +239,6 @@ for (const mode of ['file', 'paste']) {
     await find.click();
     await expect(page.getByRole('heading', {name:'Finding jobs'})).toBeVisible();
     expect(state.criteria).toMatchObject({role_categories: ['Data Analyst'], cities: [], workplace: ['On-site','Hybrid','Remote'],
-      remote_regions: ['US','Canada'], routes: ['greenhouse_site_search', 'freehire_search']});
+      remote_regions: ['US','Canada'], routes: ['freehire_search', 'ashby_site_search']});
   });
 }

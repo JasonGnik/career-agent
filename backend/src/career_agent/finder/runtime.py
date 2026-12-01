@@ -4,7 +4,7 @@ from ..providers import AnthropicProvider
 from ..store import Store
 from .graph import Finder
 from .profile import NO_PROFILE, profile_summary
-from .sources import link_ok, live_index, source_registry
+from .sources import DOMAINS, link_ok, live_index, source_registry
 
 DEMO_SCOPE = 'finder-demo'
 
@@ -13,19 +13,24 @@ def demo_store(root):
     return Store(root / DEMO_SCOPE)
 
 
-def live_status():
+def live_status(enabled_routes):
     config = settings()
-    state = readiness(config, model_key='CAREER_FINDER_MODEL')
+    state = readiness(config, require_search=False, model_key='CAREER_FINDER_MODEL')
     enabled = config['CAREER_ALLOW_LIVE'] == '1'
     missing = list(state['missing']) if enabled else []
-    if config['CAREER_MODEL_PROVIDER'] != 'anthropic' or state['search_provider'] != 'tavily':
-        missing.append('Finder requires Anthropic and Tavily')
+    if config['CAREER_MODEL_PROVIDER'] != 'anthropic':
+        missing.append('Finder requires Anthropic')
+    if enabled and DOMAINS.keys() & enabled_routes:
+        if state['search_provider'] != 'tavily':
+            missing.append('Greenhouse and Ashby discovery require CAREER_SEARCH_PROVIDER=tavily')
+        if not state['search_key_present']:
+            missing.append('Greenhouse and Ashby discovery require a Tavily API key')
     return {'live_enabled': enabled, 'ready': enabled and not missing,
             'run_cap_usd': state['run_cap'], 'message': ', '.join(missing)}
 
 
-def require_live():
-    state = live_status()
+def require_live(enabled_routes):
+    state = live_status(enabled_routes)
     if not state['ready']:
         raise ValueError('Live calls are disabled: ' + (state['message'] or 'set CAREER_ALLOW_LIVE=1 in backend/.env'))
 
@@ -38,9 +43,9 @@ def require_profile(store, scope):
 
 
 def run_live(store, scope, run_id, criteria, *, check_links=False):
-    require_live()
+    require_live(criteria.enabled_routes)
     facts = require_profile(store, scope)
-    provider = AnthropicProvider(store, scope, run_id, model_key='CAREER_FINDER_MODEL')
+    provider = AnthropicProvider(store, scope, run_id, search_required=False, model_key='CAREER_FINDER_MODEL')
     sources = source_registry(live_index(provider, store, scope, run_id))
     return Finder(store, scope, run_id, criteria, provider, sources,
                   check_link=link_ok if check_links else None, facts=facts).run()

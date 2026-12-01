@@ -34,12 +34,12 @@ def engine_criteria(value):
 
 def enqueue(store, scope, submitted=None):
     require_profile(store, scope)
-    require_live()
+    settings = submitted or saved_settings(store, scope)
+    criteria = engine_criteria(settings)
+    require_live(criteria.enabled_routes)
     budget = store.experiment_budget()
     if budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
         raise ValueError('Shared experiment allowance paused or exhausted')
-    settings = submitted or saved_settings(store, scope)
-    criteria = engine_criteria(settings)
     criteria.validate_for_run()
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -73,11 +73,11 @@ def execute_finder(store, run):
         message = {'budget_stop': 'Search paused before the next paid request. Check the budget and provider status.',
                    'failed': 'Search stopped after a provider or source error. Check the run trace.'}.get(
                        reason, reason.replace('_', ' '))
-        if summary.get('warning'):
-            if reason in ('budget_stop', 'failed'):
-                message += ' ' + summary['warning']
+        if warning := summary.get('warning'):
+            if status == 'completed':
+                status, message = 'partial', warning
             else:
-                status, message = 'partial', summary['warning']
+                message += ' ' + warning
     except ValueError as exc:
         status, message = 'failed', str(exc)
     except Exception as exc:

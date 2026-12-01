@@ -195,7 +195,8 @@ def test_finder_forces_one_schema_tool_and_preserves_completed_verdict(tmp_path,
     tools_called = []
     titles = [f'Field Engineer {i}' for i in range(10)]
     posting = 'Synthetic private posting body for the verifier.'
-    verdict = {'tier': 'stretch', 'score': 68, 'reason': 'Partial duties match.', 'summary': 'Implement solutions.',
+    verdict = {'scores': dict(technical=75, experience=55, behavioral=65, career=85),
+               'strengths': ['Implementation experience.'], 'gaps': ['Unclear domain expertise.'], 'summary': 'Implement solutions.',
                'criteria_checks': [{'criterion': 'Role match', 'met': True, 'note': 'Relevant duties.'}],
                'employment_type': None, 'salary': None}
     def create(**args):
@@ -220,18 +221,18 @@ def test_finder_forces_one_schema_tool_and_preserves_completed_verdict(tmp_path,
                     posting, 'greenhouse_site_search', 'example')
     assert rewrite(provider, criteria).value.titles == titles
     reply = judge(provider, job, criteria, [])
-    assert reply.value.model_dump() == verdict
+    assert reply.value.model_dump(exclude_unset=True) == verdict
     assert tools_called == [REWRITE_TOOL, JUDGE_TOOL]
     events = store.events('one', 'finder')
     traced = next(e['payload'] for e in events if e['kind'] == 'model_response' and e['payload']['call_id'] == reply.call_id)
-    assert traced['judgment'] == verdict and traced['stop_reason'] == 'tool_use'
+    assert traced['judgment'] == {**verdict, 'startup_evidence': None} and traced['stop_reason'] == 'tool_use'
     assert posting not in json.dumps(events)
 
 
 def test_incomplete_judge_tool_keeps_partial_verdict_without_echoed_input():
     from career_agent.finder.model import judge_response_trace
-    tool = {'type': 'tool_use', 'name': JUDGE_TOOL, 'input': {'tier': 'stretch', 'score': 68,
+    tool = {'type': 'tool_use', 'name': JUDGE_TOOL, 'input': {'scores': {'technical': 68},
             'description': 'Synthetic private posting body.'}}
     trace = judge_response_trace([{'type': 'thinking'}, tool])
-    assert trace['partial_judgment'] == {'tier': 'stretch', 'score': 68}
+    assert trace['partial_judgment'] == {'scores': {'technical': 68}}
     assert trace['validation_error'] and 'private posting' not in json.dumps(trace)
