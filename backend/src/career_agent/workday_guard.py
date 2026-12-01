@@ -17,21 +17,17 @@ GUARD = r"""(() => {
       || (e.matches('[data-automation-id="progressBarActiveStep"]') && /\breview\b/i.test(text(e)))));
     return locked;
   };
-  // Lock page-initiated network calls at Review in-page and tell the Python guard. The route handler cannot
-  // evaluate in the page: sync XHRs and parser-blocking requests deadlock that call.
-  const lock = () => { try { window.__careerLock?.(); } catch (_) {} };
+  // Never send a submission. Do not block draft-section writes that load the Review
+  // summary after the Review step label appears; Python sets locked after the
+  // summary is captured. Calling __careerLock here would freeze those writes early.
   const blocked = () => window.__workdayReview();
-  // Never send a submission. Do not block other Review reads or draft-section writes
-  // that load the summary — those still have to finish after the Review step appears.
   const submitUrl = url => /\/(?:finalize|submit(?:application)?|completesubmission)\b/i.test(String(url || ''));
   const requestUrl = input => typeof input === 'string' ? input : (input && input.url) || '';
-  const mutating = method => !/^(GET|HEAD|OPTIONS)$/i.test(method || 'GET');
-  const deny = (method, url) => submitUrl(url) || (window.__workdayReview() && mutating(method));
+  const deny = (method, url) => submitUrl(url);
   const nativeFetch = window.fetch;
   window.fetch = function (...args) {
     const method = (args[1] && args[1].method) || (args[0] && args[0].method) || 'GET';
     if (deny(method, requestUrl(args[0]))) {
-      if (window.__workdayReview()) lock();
       return Promise.reject(new TypeError('Workday Review is read-only'));
     }
     return nativeFetch.apply(this, args);
@@ -45,7 +41,6 @@ GUARD = r"""(() => {
   const nativeSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (...args) {
     if (deny(this.__careerMethod, this.__careerUrl)) {
-      if (window.__workdayReview()) lock();
       throw new DOMException('Workday Review is read-only', 'NetworkError');
     }
     return nativeSend.apply(this, args);

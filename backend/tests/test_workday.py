@@ -47,7 +47,8 @@ def run_browser(store, monkeypatch, mode='normal', refresh=False):
     run = store.claim()
     card = apply_deck.execute_deck(store, run)
     assert card['authorized_submit'] is False
-    assert not any(path.endswith(('/finalize','/address','/wrong-method')) for _, path in seen)
+    # Finalize and disallowed methods stay blocked. A draft write (address) may run while the Review summary loads.
+    assert not any(path.endswith(('/finalize','/wrong-method')) for _, path in seen)
     assert apply_deck.execute_deck(store, run)['version'] == card['version']
     return card, seen
 

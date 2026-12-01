@@ -262,13 +262,10 @@ def closest_option(value, labels):
     contains = [i for i, l in enumerate(labels) if want in normalize(l)
                 or words and words <= set(re.findall(r'[a-z0-9]+', normalize(l)))]
     if len(contains) > 1:
-        # e.g. several campuses of one school: prefer the unique main campus, else the shortest label.
+        # Several campuses of one school: only auto-pick the unique main campus.
+        # Do not fall back to the shortest branch-campus label.
         main = [i for i in contains if 'main campus' in normalize(labels[i])]
-        if len(main) == 1:
-            return main[0]
-        shortest = min(len(labels[i]) for i in contains)
-        best = [i for i in contains if len(labels[i]) == shortest]
-        return best[0] if len(best) == 1 else None
+        return main[0] if len(main) == 1 else None
     return contains[0] if contains else None
 
 
@@ -323,12 +320,21 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
         words = []  # short hints (e.g. 'Job Board') are category names, never shortened
     def can_pick(rows):
         labels = [label for _, label, _ in rows]
-        return bool(rows) and (closest_option(hint, labels) is not None if hint else True)
+        if not rows:
+            return False
+        if not hint:
+            return True
+        pick = closest_option(hint, labels)
+        return pick is not None and acceptable_prompt_prefill(hint, labels[pick])
     if words and not can_pick(offered):
         # Directory searches (schools) can miss a full name ("X University" vs "X University-Main Campus");
         # retry with the first two words when the first list is empty or has no acceptable campus.
         # A single word is too broad (a paged list of unrelated schools).
         target.fill(' '.join(words[:2]))
+        target.press('Enter')
+        offered = offered_now(10000)
+    if words and not can_pick(offered):
+        target.fill(' '.join(words[:2]) + ' Main Campus')
         target.press('Enter')
         offered = offered_now(10000)
     if searchable and not offered:
@@ -348,6 +354,8 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     field.options = [Option(value=s, label=s) for s in labels]
     answer = answer_for(field)
     pick = closest_option(answer.value, labels) if isinstance(answer.value, str) else None
+    if pick is not None and answer.value and not acceptable_prompt_prefill(answer.value, labels[pick]):
+        pick = None
     if pick is not None:
         chosen = labels[pick]
         options.nth(offered[pick][0]).click()
