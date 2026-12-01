@@ -1,5 +1,6 @@
 """Fill observed controls from candidate evidence and verify each step before advancing."""
 import re
+from datetime import date
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -68,6 +69,28 @@ def approved_card_answer(card, field):
     return None
 
 
+
+def _self_identify_step(step):
+    return normalize(step).startswith(('self identify', 'self-identif', 'self identif'))
+
+
+def self_identify_metadata(field, profile, today=None):
+    """Name and signature date on the voluntary disability form; never the disability status itself."""
+    if field.type in ('text', 'textarea') and normalize(field.label).rstrip('?.: ') == 'name':
+        full = ' '.join(filter(None, (profile.get('first_name'), profile.get('last_name'))))
+        return standard(full, 'Legal name from profile for the self-identify form.', 'profile.name') if full else None
+    today = today or date.today()
+    label = normalize(field.label).rstrip('?.: ')
+    parts = {'dateSectionMonth-input': str(today.month), 'dateSectionDay-input': str(today.day),
+             'dateSectionYear-input': str(today.year)}
+    value = parts.get(field.name) or parts.get(field.id) or {
+        'month': str(today.month), 'day': str(today.day), 'year': str(today.year),
+    }.get(label)
+    if value and (field.name.startswith('dateSection') or label in ('month', 'day', 'year')):
+        return standard(value, 'Signature date is today.', 'today')
+    return None
+
+
 def field_answer(f, answer, step, profile, cfg, facts):
     key = f.name.removeprefix('formField-')
     disclosure = normalize(step) == 'voluntary disclosures'
@@ -96,6 +119,8 @@ def field_answer(f, answer, step, profile, cfg, facts):
                         'profile.has_restrictive_agreement')
     if human_only(f):
         return Answer(reason='Personal acknowledgement required.')
+    if _self_identify_step(step) and (meta := self_identify_metadata(f, profile)):
+        return meta
     if f.survey:
         choices = [o.value for o in f.options if declines(o.label)]
         if len(choices) == 1:

@@ -164,3 +164,29 @@ def test_required_hispanic_uses_private_eeo_only_without_a_decline():
     # Without a private fact, the required Yes/No stays blank.
     assert required_private_eeo(required, {}) is None
 
+
+def test_self_identify_name_and_date_from_profile():
+    from datetime import date
+    from career_agent.ats_drafting import Answer
+    from career_agent.deck_answers import ApplyProfile
+    from career_agent.workday_fields import field_answer
+    profile = {'first_name': 'Example', 'last_name': 'Candidate'}
+    cfg = ApplyProfile()
+    name = FormField(id='formField-name', name='formField-name', label='Name', type='text',
+                     required=False, raw_type='text', survey=True)
+    answer = field_answer(name, Answer(), 'Self Identify', profile, cfg, [])
+    assert answer.value == 'Example Candidate' and answer.source == 'profile.name'
+    month = FormField(id='dateSectionMonth-input', name='dateSectionMonth-input', label='Month',
+                      type='unsupported', required=False, raw_type='text', survey=True)
+    answer = field_answer(month, Answer(), 'Self Identify', profile, cfg, [])
+    assert answer.value == str(date.today().month) and answer.source == 'today'
+    employee = FormField(id='formField-employeeId', name='formField-employeeId',
+                         label='Employee ID (if applicable)', type='text', required=False, raw_type='text',
+                         survey=True)
+    assert field_answer(employee, Answer(), 'Self Identify', profile, cfg, []).value is None
+    decline = FormField(id='formField-disabilityStatus-3', name='formField-disabilityStatus-3',
+                        label='I do not want to answer', type='boolean', required=False, raw_type='checkbox',
+                        survey=True)
+    answer = field_answer(decline, Answer(), 'Self Identify', profile, cfg, [])
+    assert answer.value == 'Yes' and answer.source == 'profile.eeo_policy'
+
