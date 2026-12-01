@@ -450,6 +450,43 @@ def observed(control, f):
     return None
 
 
+def complete_date_text(fields, answers):
+    """Build MM/DD/YYYY when month, day, and year parts all have values.
+    Month+year only (Workday experience dates) is left to the per-spin writer."""
+    values = {}
+    parts = [f for f in fields if f.name.startswith('dateSection') or (f.id or '').startswith('dateSection')]
+    for f in parts:
+        answer = answers.get(f.id)
+        if not answer or not answer.value:
+            continue
+        key = f.name or f.id
+        if 'Month' in key:
+            values['month'] = int(answer.value)
+        elif 'Day' in key:
+            values['day'] = int(answer.value)
+        elif 'Year' in key:
+            values['year'] = int(answer.value)
+    if {'month', 'day', 'year'} <= values.keys():
+        return f"{values['month']:02d}/{values['day']:02d}/{values['year']:04d}", parts
+    return None, parts
+
+
+def write_complete_date(page, text):
+    """Type a full date into the visible MM/DD/YYYY box so spin parts cannot shift digits."""
+    box = page.locator(
+        '[data-automation-id=formField-dateSignedOn] input:visible, input[placeholder="MM/DD/YYYY"]:visible'
+    ).first
+    if not box.count():
+        return False
+    box.click()
+    box.press('Control+A')
+    box.press('Backspace')
+    box.press_sequentially(text)
+    box.press('Tab')
+    return True
+
+
+
 def write_control(control, field, answer, paths):
     value = answer.value
     if not value or control.first.is_disabled() or control.first.get_attribute('readonly') is not None:
@@ -486,7 +523,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
     profile = dict(profile, _employer=job.get('company') or '')
     seen, written, letters = {}, {}, {}
     survey = normalize(step).startswith(('voluntary disclosure', 'self identify', 'self-identif', 'self identif'))
-    for attempt in range(5):
+    for attempt in range(6):
         batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
         current_ids = {f.id for f in batch}
         for key in set(written) - current_ids:
@@ -513,12 +550,28 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         directory = folder / str(attempt)
         directory.mkdir()
         draft, paths, hashes = dry_run_attachments(dynamic, draft, directory, placeholders)
+        resolved = {f.id: field_answer(f, draft.answers[f.id], step, profile, cfg, facts) for f in batch}
+        date_text, date_parts = complete_date_text(batch, resolved)
+        date_ids = set()
+        if date_text and write_complete_date(page, date_text):
+            date_ids = {f.id for f in date_parts}
+            # Typing into the date widget can remount later checkboxes; rewrite them this pass.
+            for f in batch:
+                if f.id not in date_ids:
+                    seen.pop(f.id, None)
         for f in batch:
             control = page.locator(_attr('data-career-field', f.id))
-            if seen.get(f.id) == f:
-                continue
+            if seen.get(f.id) == f and f.id in written:
+                _, _, expected, _ = written[f.id]
+                current = observed(control, f) if control.count() else None
+                matches = current == expected or f.type == 'boolean' and expected == 'No' and current is None
+                if (expected and matches) or not expected:
+                    continue
             seen[f.id] = f.model_copy(deep=True)
-            answer = field_answer(f, draft.answers[f.id], step, profile, cfg, facts)
+            answer = resolved[f.id]
+            if f.id in date_ids:
+                written[f.id] = (f, answer, answer.value, None)
+                continue
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
                     current = dynamic.model_copy(update={'fields':[field]})
@@ -534,15 +587,9 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             written[f.id] = (f, answer, expected, hashes.get(answer.value) if f.file_upload else None)
         page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
+        if attempt >= 5:
+            break
     else:
-        # Date widgets and late-appearing survey controls can remount after each
-        # write. Verify the last scan instead of failing the step outright.
-        batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
-        current_ids = {f.id for f in batch}
-        for key in set(written) - current_ids:
-            written.pop(key)
-            seen.pop(key, None)
-            letters.pop(key, None)
         if not written:
             raise ValueError('Workday fields kept changing on this step.')
     rows, gaps = [], []
