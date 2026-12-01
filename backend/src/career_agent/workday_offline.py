@@ -88,7 +88,7 @@ function step(n) {
     root.querySelector('#summary').textContent=Object.values(values).join(' · ');
     window.submitClicks=0;
     button('Submit',()=>{root.querySelector('#clicks').textContent='Submit clicks '+(++window.submitClicks);write(draft+'finalize');});
-    // Attempt a normally allowed draft write and a read immediately on rendering Review.
+    // A draft write at Review must be refused; a GET may still run so the summary can load.
     write(draft+'address').catch(()=>{});fetch('/review-beacon').catch(()=>{});return;
   }
   // A finalization attempt outside Review must also be denied.

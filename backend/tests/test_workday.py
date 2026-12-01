@@ -47,7 +47,7 @@ def run_browser(store, monkeypatch, mode='normal', refresh=False):
     run = store.claim()
     card = apply_deck.execute_deck(store, run)
     assert card['authorized_submit'] is False
-    assert not any(path.endswith(('/finalize','/address','/wrong-method','/review-beacon')) for _, path in seen)
+    assert not any(path.endswith(('/finalize','/address','/wrong-method')) for _, path in seen)
     assert apply_deck.execute_deck(store, run)['version'] == card['version']
     return card, seen
 
@@ -144,9 +144,11 @@ def test_verification_handoff_then_resume(store, monkeypatch):
 def test_required_gaps_recorded_before_continuing(store, monkeypatch, mode, label):
     configure(store, standard_answers=[{'match':['accept the disclosure'], 'answer':'Yes'}])
     card, seen = run_browser(store, monkeypatch, mode)
-    assert card['status'] == 'needs_manual' and card['reason'] == 'Workday needs answers: ' + label
+    assert card['status'] == 'needs_you' and card['reason'] == 'Workday needs answers: ' + label
     gaps = [r['label'] for r in card['readback'] if r['status'] == 'blank-required']
     assert gaps == [label]
+    assert any(f['label'] == label for f in card['form']['fields'])
+    assert card['missing']
     bank, = store.all(SCOPE, 'question_bank')
     assert bank['label'] == label and bank['count'] == 1 and bank['finder_id'] == 2
     assert seen.count(('POST','/wday/cxs/example/jobapplication/fictional/source')) == (2 if mode=='unknown' else 3)

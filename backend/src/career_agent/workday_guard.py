@@ -19,18 +19,35 @@ GUARD = r"""(() => {
   };
   // Lock page-initiated network calls at Review in-page and tell the Python guard. The route handler cannot
   // evaluate in the page: sync XHRs and parser-blocking requests deadlock that call.
-  const blocked = () => {
-    if (!window.__workdayReview()) return false;
-    try { window.__careerLock?.(); } catch (_) {}
-    return true;
-  };
+  const lock = () => { try { window.__careerLock?.(); } catch (_) {} };
+  const blocked = () => window.__workdayReview();
+  // Never send a submission. Do not block other Review reads or draft-section writes
+  // that load the summary — those still have to finish after the Review step appears.
+  const submitUrl = url => /\/(?:finalize|submit(?:application)?|completesubmission)\b/i.test(String(url || ''));
+  const requestUrl = input => typeof input === 'string' ? input : (input && input.url) || '';
+  const mutating = method => !/^(GET|HEAD|OPTIONS)$/i.test(method || 'GET');
+  const deny = (method, url) => submitUrl(url) || (window.__workdayReview() && mutating(method));
   const nativeFetch = window.fetch;
   window.fetch = function (...args) {
-    return blocked() ? Promise.reject(new TypeError('Workday Review is read-only')) : nativeFetch.apply(this, args);
+    const method = (args[1] && args[1].method) || (args[0] && args[0].method) || 'GET';
+    if (deny(method, requestUrl(args[0]))) {
+      if (window.__workdayReview()) lock();
+      return Promise.reject(new TypeError('Workday Review is read-only'));
+    }
+    return nativeFetch.apply(this, args);
+  };
+  const nativeOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    this.__careerMethod = method;
+    this.__careerUrl = url;
+    return nativeOpen.call(this, method, url, ...rest);
   };
   const nativeSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (...args) {
-    if (blocked()) throw new DOMException('Workday Review is read-only', 'NetworkError');
+    if (deny(this.__careerMethod, this.__careerUrl)) {
+      if (window.__workdayReview()) lock();
+      throw new DOMException('Workday Review is read-only', 'NetworkError');
+    }
     return nativeSend.apply(this, args);
   };
   if (navigator.sendBeacon) {
@@ -113,7 +130,11 @@ class WorkdayGuard:
         req = route.request
         try:
             target = urlsplit(req.url)
-            if self.locked or not self.permitted(req, target):
+            # After Review is loaded, refuse writes and navigations. Finalize is never permitlisted.
+            if self.locked and (req.method not in ('GET', 'HEAD', 'OPTIONS') or req.is_navigation_request()):
+                route.abort()
+                return
+            if not self.permitted(req, target):
                 route.abort()
                 return
             if req.method in ('GET', 'HEAD') and not req.is_navigation_request():

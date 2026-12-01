@@ -131,7 +131,9 @@
       "type": "yes_no",
       "profile_field": "apply-profile.work_authorized_us",
       "required": true,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Answered from apply-profile.work_authorized_us / work_authorization."
     },
     {
       "id": "sponsorship",
@@ -141,7 +143,9 @@
       "type": "yes_no",
       "profile_field": "apply-profile.needs_sponsorship",
       "required": true,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Answered from apply-profile.needs_sponsorship / visa_sponsorship."
     },
     {
       "id": "age_18",
@@ -151,7 +155,9 @@
       "type": "yes_no",
       "profile_field": "apply-profile.standard_answers[at least 18]",
       "required": true,
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Answered from a standard profile answer."
     },
     {
       "id": "previous_employers",
@@ -161,7 +167,9 @@
       "type": "list",
       "profile_field": "apply-profile.previous_employers",
       "required": true,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "List of prior employers; used for “have you worked here before?” and for the primary work-history entry (longest-held role)."
     },
     {
       "id": "related_to_employee",
@@ -171,7 +179,9 @@
       "type": "yes_no",
       "profile_field": "apply-profile.standard_answers[related to employee]",
       "required": true,
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Answered from a standard profile answer (related to or employed by a current employee)."
     },
     {
       "id": "non_compete",
@@ -181,7 +191,9 @@
       "type": "yes_no",
       "profile_field": "apply-profile.has_restrictive_agreement",
       "required": true,
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Answer from apply-profile.has_restrictive_agreement (a factual existing-obligation question, not a new agreement to sign)."
     },
     {
       "id": "government_official",
@@ -191,7 +203,9 @@
       "type": "yes_no",
       "profile_field": "apply-profile.standard_answers[government official]",
       "required": false,
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Answered from a standard profile answer."
     },
     {
       "id": "licenses",
@@ -201,7 +215,9 @@
       "type": "text",
       "profile_field": "apply-profile.standard_answers[license / certification]",
       "required": false,
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Answered from standard profile answers (CPA and other licenses, separately when a form splits them)."
     },
     {
       "id": "salary_expectation",
@@ -211,7 +227,9 @@
       "type": "salary",
       "profile_field": "apply-profile.salary_expectation / fallback_salary_text",
       "required": true,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Use the posting’s advertised pay range. If the posting has none, estimate a market midpoint for comparable entry/associate PM/SE roles in the job’s city, never below salary_floor, and flag the estimate for review. When the form wants one number, use the midpoint."
     },
     {
       "id": "salary_floor",
@@ -221,7 +239,9 @@
       "type": "salary",
       "profile_field": "criteria.salary_min",
       "required": false,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Search floor only; never shown to an employer as a quoted figure. Estimates must stay at or above this amount."
     },
     {
       "id": "salary_per_role",
@@ -236,7 +256,9 @@
         "fixed figure",
         "ask each time"
       ],
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Same policy as salary_expectation: posting range, else a flagged estimate, midpoint when one number is required."
     },
     {
       "id": "start_date",
@@ -246,7 +268,9 @@
       "type": "date_or_offset",
       "profile_field": "apply-profile.start_date_offset_days / start_date",
       "required": true,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Answered from start_date_offset_days (and notice period when a form asks)."
     },
     {
       "id": "notice_period",
@@ -266,7 +290,9 @@
       "type": "number",
       "profile_field": "apply-profile.standard_answers[years SWE]",
       "required": true,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Answered from a standard profile answer."
     },
     {
       "id": "years_similar_role",
@@ -276,7 +302,9 @@
       "type": "number",
       "profile_field": "apply-profile.standard_answers[years in similar role]",
       "required": false,
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Answered from a standard profile answer (yes/no or years, excluding internships)."
     },
     {
       "id": "startup_experience",
@@ -286,7 +314,9 @@
       "type": "text",
       "profile_field": "apply-profile.standard_answers[startup]",
       "required": false,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Answered from a standard profile answer."
     },
     {
       "id": "work_history",
@@ -306,7 +336,9 @@
       "type": "list",
       "profile_field": "resume / profile education",
       "required": true,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "School, degree and field of study from the resume. When a school directory lists several campuses, prefer a unique Main Campus label."
     },
     {
       "id": "resume",
@@ -356,7 +388,9 @@
       "type": "text",
       "profile_field": "apply-profile.willing_to_relocate + standard_answers[relocate]",
       "required": false,
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Answered from willing_to_relocate / standard answers."
     },
     {
       "id": "preferred_office",
@@ -366,7 +400,9 @@
       "type": "text",
       "profile_field": "apply-profile.standard_answers[preferred office]",
       "required": false,
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Default office and a short reason (for example, that the candidate lives in that city) from standard profile answers."
     },
     {
       "id": "travel",
@@ -419,7 +455,9 @@
         "Referral",
         "Other"
       ],
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Default source category (closest option); source_fallbacks pick a specific board when the list is hierarchical."
     },
     {
       "id": "source_fallbacks",
@@ -429,7 +467,9 @@
       "type": "list",
       "profile_field": "apply-profile.source_fallbacks",
       "required": false,
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Ordered preferences when “How did you hear” opens a second-level list of boards."
     },
     {
       "id": "eeo",
@@ -443,7 +483,9 @@
         "decline",
         "answer"
       ],
-      "source": "asked Jason"
+      "source": "asked Jason",
+      "answerable_default": true,
+      "default_policy": "Default policy is decline all voluntary self-identification questions."
     },
     {
       "id": "privacy_consent",
@@ -458,7 +500,9 @@
         "ask each time",
         "never"
       ],
-      "source": "forms (Workday/Greenhouse/Lever)"
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Always check privacy-policy and “I have read and understand” acknowledgement boxes. Never check a box that certifies or submits the application."
     },
     {
       "id": "resume_tailoring",
@@ -483,6 +527,33 @@
       "profile_field": "letter-template.md",
       "required": false,
       "source": "asked Jason"
+    },
+    {
+      "id": "hispanic_or_latino",
+      "section": "eeo",
+      "question": "Are you Hispanic or Latino? (Some forms require Yes or No and offer no decline option.)",
+      "why": "A required Yes/No ethnicity question with no “decline” choice cannot be auto-filled under the decline-EEO policy; it must be answered by the candidate or skipped.",
+      "type": "yes_no",
+      "profile_field": "apply-profile.eeo / eeo_policy",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "notes": "Never invent an ethnicity answer when the only options are Yes and No."
+    },
+    {
+      "id": "application_certification",
+      "section": "consent",
+      "question": "May the agent check a box that certifies the application is true and complete, or that agrees to broad “terms and conditions” beyond a privacy-policy read acknowledgement?",
+      "why": "Some Voluntary Disclosures pages require “I have read and agree to the terms listed above,” and those terms certify the application or authorize contact. That is not a privacy-policy acknowledgement and is never auto-checked.",
+      "type": "select",
+      "profile_field": "(no auto-default; answer on the apply card)",
+      "required": true,
+      "options": [
+        "ask each time",
+        "never"
+      ],
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "default_policy": "Never auto-check boxes that certify submission, attest that information is true and complete, or agree to broad terms beyond reading a privacy policy. Surface them on the apply card.",
+      "answerable_default": true
     }
   ]
 }

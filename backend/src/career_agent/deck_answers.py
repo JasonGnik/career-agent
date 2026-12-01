@@ -60,6 +60,10 @@ class ApplyProfile(ApplicationProfile):
     county: str = Field(default='', max_length=100)
     # Second-level choices (in order) when a category such as "Job Board" opens a list of specific sources.
     source_fallbacks: list[str] = Field(default_factory=list, max_length=20)
+    # Used only when salary_policy is posting_range and the posting lists no pay.
+    salary_floor: int | None = Field(default=None, ge=0)
+    salary_estimate_low: int | None = Field(default=None, ge=0)
+    salary_estimate_high: int | None = Field(default=None, ge=0)
     resume_pdf: str | None = None
     standard_answers: list[StandardAnswer] = Field(default_factory=list)
 
@@ -110,12 +114,13 @@ def writable_letter(field):
 
 
 def memory_key(field, company):
-    """Only stable personal facts and generic project questions travel between employers."""
+    """Stable personal facts and reusable screening answers travel between employers."""
     q = normalize(field.label).rstrip('?.: ')
     if (field.type in ('hidden', 'unsupported', 'file', 'date') or human_only(field) or field.survey
-            or cover_field(field) or company.casefold() in q or question_category(q) != 'qualification'
-            or re.search(r'\b(why|here|us at|our|this|role|position|company|employer|above|previous answer|'
-                         r'when|availability|start date|available|sponsor|authorization)\b', q)):
+            or cover_field(field) or company.casefold() in q
+            or re.search(r'\b(why|here|us at|this company|this employer|this role|this position|'
+                         r'above|previous answer|when|availability|start date|available|'
+                         r'sponsor|authorization)\b', q)):
         return None
     q = re.sub(r'^please\s+', '', q)
     q = re.sub(r'^tell us about (?:a|an) ', 'describe a ', q)
@@ -157,13 +162,24 @@ def posting_salary(job):
     if job.get('salary'):
         return job['salary']
     # Keep currency and period; multiple location bands need a personal choice.
-    band = rf'(?:USD\s*\$?|US\$|\$|CAD\s*\$?|EUR\s*|€|£)\s*{AMOUNT}\s*(?:[-–—]|to)\s*[$€£]?\s*{AMOUNT}'
+    currency_first = rf'(?:USD\s*\$?|US\$|\$|CAD\s*\$?|EUR\s*|€|£)\s*{AMOUNT}\s*(?:[-–—]|to)\s*[$€£]?\s*{AMOUNT}'
+    currency_last = rf'{AMOUNT}\s*(?:[-–—]|to)\s*{AMOUNT}\s+(?:USD|US\$|CAD|EUR|GBP|€|£)'
+    band = rf'(?:{currency_first}|{currency_last})'
+    period = r'(?:\s*(?:/|per\s+|a\s+)?(?:hour|year|annum|annually|hourly|yearly|annual)\b)?'
     lines = re.split(r'\n|(?<=[.!?])\s+', job.get('description', ''))
     pay_lines = [line for line in lines if re.search(r'\b(?:salary|compensation|base pay|hourly rate|pay range|annual pay)\b',
-                                                     line, re.I) or re.fullmatch(band + r'\s*/(?:year|hour)', line.strip(), re.I)]
-    ranges = re.findall(band + r'(?:\s*(?:/|per\s+|a\s+)?(?:hour|year|annum|annually|hourly|yearly)\b)?',
-                        '\n'.join(pay_lines), re.I)
+                                                     line, re.I) or re.fullmatch(band + period, line.strip(), re.I)]
+    ranges = re.findall(band + period, '\n'.join(pay_lines), re.I)
     return ranges[0] if len(ranges) == 1 else ''
+
+
+def estimated_salary(cfg):
+    """Market midpoint band for entry/associate roles when a posting lists no pay. None if unset."""
+    low, high, floor = cfg.salary_estimate_low, cfg.salary_estimate_high, cfg.salary_floor or 0
+    if not low or not high or high < low:
+        return None
+    low, high = max(low, floor), max(high, floor)
+    return low, high
 
 
 def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=()):
@@ -200,17 +216,30 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             salary = posting_salary(job)
             band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary, re.I)
             expectation = re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
+            estimated = False
+            if not band and expectation and not re.search(r'history|previous|current salary|earned', q):
+                if estimate := estimated_salary(cfg):
+                    low, high = estimate
+                    salary = f'${low:,}–${high:,}'
+                    band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary)
+                    estimated = True
             if band and expectation and not re.search(r'history|previous|current salary|earned', q):
+                reason = (('Estimated market midpoint for entry/associate PM/SE roles'
+                           + (f' in {job.get("location")}' if job.get('location') else '')
+                           + '; the posting listed no pay range.')
+                          if estimated else 'Used the advertised pay range: ' + salary)
                 if f.type in ('text','textarea'):
                     value = salary
                     if re.fullmatch(rf'(?:USD\s*\$?|US\$)\s*{re.escape(band[0])}\s*(?:/|per\s+)?'
                                     r'(?:year|annum|annual(?:ly)?)?', salary.strip(), re.I):
                         value = '–'.join('$' + format(amount(v), ',.2f').rstrip('0').rstrip('.') for v in band.groups())
-                    a = standard(value, 'Used the advertised pay range: ' + salary)
+                    a = standard(value, reason)
                 elif f.type == 'number' and not any(re.search(term, q, re.I) and not re.search(term, salary, re.I)
                         for term in (r'annual|year', r'hour', r'\bUSD\b',r'\bCAD\b',r'\bEUR\b',r'\bGBP\b')):
                     midpoint = round((amount(band[1]) + amount(band[2])) / 2)
-                    a = standard(str(midpoint), f'Midpoint of the advertised range {salary}.')
+                    a = standard(str(midpoint), f'Midpoint of the {("estimated" if estimated else "advertised")} range {salary}.')
+                if estimated and a.value:
+                    a = a.model_copy(update={'needs_review': True})
         elif f.file_upload or cover_field(f):
             pass
         else:

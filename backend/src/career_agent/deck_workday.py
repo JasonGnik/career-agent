@@ -171,19 +171,33 @@ def fill_workday(store, scope, card, form, screenshot, event):
                     step = page.wait_for_function(STEP, timeout=18000).json_value()
                     shot = screenshot.with_stem(f'{screenshot.stem}-step{number}')
                     if step == 'Review':
-                        guard.locked = True
                         page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
+                        # The Review step label can appear before the summary body is painted.
+                        try:
+                            page.wait_for_function("""() => {
+                                const loading = document.querySelector('[data-automation-id=applyFlowLoadingPage]');
+                                if (loading && loading.offsetParent !== null) return false;
+                                if (document.querySelector('[data-automation-id=applyFlowReviewPage]')) return true;
+                                const main = document.querySelector('main') || document.body;
+                                return (main.innerText || '').length > 400;
+                            }""", timeout=20000)
+                        except PlaywrightError:
+                            page.wait_for_timeout(3000)
                         body = page.locator('main:visible').first
                         if not body.count():
                             body = page.locator('body')
+                        text = body.inner_text()
+                        if re.search(r'something went wrong|please refresh the page', text, re.I):
+                            raise ValueError('Workday Review failed to load.')
                         controls = body.locator('input:visible:not([type=password]),select:visible,textarea:visible')
                         values = controls.evaluate_all("""els=>els.filter(e=>!['button','submit','reset'].includes(e.type)
                             && (!['checkbox','radio'].includes(e.type)||e.checked)).map(e=>
                             [e.labels?.[0]?.innerText || e.getAttribute('aria-label'), e.selectedOptions ?
                             Array.from(e.selectedOptions,o=>o.text).join(', ') : e.value].filter(Boolean).join(' · '))""")
                         result['readback'].append(dict(id='workday-review', label='Workday Review', status='observed',
-                                                       value='\n'.join([body.inner_text(), *values]), step=step))
+                                                       value='\n'.join([text, *values]), step=step))
                         page.screenshot(path=str(shot), full_page=True)
+                        guard.locked = True  # after the summary has loaded; finalize remains unpermitlisted
                         result.update(status='dry_run_filled', reason='Reached Workday Review; not submitted (dry run)')
                         break
                     settle(page)

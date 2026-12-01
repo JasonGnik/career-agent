@@ -4,7 +4,7 @@ import re
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .application_judgment import normalize
-from .ats_consent import human_only
+from .ats_consent import human_only, privacy_read_acknowledgement, restrictive_agreement_answer
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
 from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
@@ -36,12 +36,37 @@ def declines(label):
     return text in DECLINE_OPTIONS or text in EXTRA_DECLINE
 
 
+def approved_card_answer(card, field):
+    """Reuse an answer the candidate already gave on this apply card (by id or label)."""
+    answers = card.get('answers') or {}
+    if (row := answers.get(field.id)) and row.get('value'):
+        return Answer.model_validate(row)
+    want = normalize(field.label)
+    if not want:
+        return None
+    for item in (card.get('form') or {}).get('fields') or []:
+        if normalize(item.get('label') or '') == want and (row := answers.get(item['id'])) and row.get('value'):
+            return Answer.model_validate(row)
+    return None
+
+
 def field_answer(f, answer, step, profile, cfg, facts):
     key = f.name.removeprefix('formField-')
     disclosure = normalize(step) == 'voluntary disclosures'
-    if f.type == 'boolean' and disclosure and f.required and any(
-            normalize(f.label) == normalize(label) for label in cfg.workday_disclosure_consents):
-        return standard('Yes', 'Explicit disclosure consent for this label.', 'profile consent')
+    # An answer the candidate just gave on this card may fill an acknowledgement.
+    if answer.source == 'job_answer' and answer.value:
+        return answer
+    if f.type == 'boolean' and f.required and (
+            (disclosure and any(normalize(f.label) == normalize(label)
+                                for label in cfg.workday_disclosure_consents))
+            or (privacy_read_acknowledgement(f)
+                and any(normalize(label) == 'always' for label in cfg.workday_disclosure_consents))):
+        return standard('Yes', 'Privacy policy / read acknowledgement (profile consent).', 'profile consent')
+    agreement = restrictive_agreement_answer(f.label, profile.get('has_restrictive_agreement'),
+                                             profile.get('_employer') or '')
+    if agreement is not None:
+        return standard(agreement, 'Restrictive-agreement status from profile.',
+                        'profile.has_restrictive_agreement')
     if human_only(f):
         return Answer(reason='Personal acknowledgement required.')
     if f.survey:
@@ -282,7 +307,14 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
         options.nth(offered[pick][0]).click()
         page.wait_for_timeout(600)
         # Categorised prompts open a second level after a category click; take the matching child if unique.
-        nested = [x for x in offered_now(2500) if x[1] not in labels] if page.locator(POPUP).count() else []
+        def nested_now(timeout=2500):
+            if not (page.locator(POPUP).count() or page.locator(OPTIONS).count()):
+                return []
+            return [x for x in offered_now(timeout) if x[1] not in labels]
+        nested = nested_now()
+        if not nested and fallbacks:
+            page.wait_for_timeout(1500)
+            nested = nested_now(5000)
         if nested:
             names = [x[1] for x in nested]
             child = closest_option(answer.value, names)
@@ -298,6 +330,10 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
                 return Answer(reason=f'Pick a "{chosen}" sub-option.', needs_review=True)
             options.nth(nested[child][0]).click()
             chosen = nested[child][1]
+        elif fallbacks:
+            # A category such as "Job Board" is not a valid leaf; don't report it as filled.
+            close_popups(page)
+            return Answer(reason=f'Pick a "{chosen}" sub-option.', needs_review=True)
         if chosen != answer.value:
             answer = answer.model_copy(update={'value': chosen})
     else:
@@ -379,6 +415,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         documents = {'resume':'Dry-run placeholder PDF'} if placeholders else {}
         answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
         for f in batch:
+            if approved := approved_card_answer(card, f):
+                answers[f.id] = approved
             if placeholders and f.file_upload and not human_only(f) and not writable_letter(f) and re.search(
                     r'resume|résumé|\bcv\b', f.label + ' ' + f.name, re.I):
                 answers[f.id] = standard('resume', 'Dry-run placeholder PDF.', 'document')
@@ -402,7 +440,9 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     current = dynamic.model_copy(update={'fields':[field]})
                     supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts)
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts)
-                answer = choose_prompt(page, control, f, resolve, cfg.source_fallbacks)
+                source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
+                                        normalize(f.label)))
+                answer = choose_prompt(page, control, f, resolve, cfg.source_fallbacks if source else ())
             elif control.count():
                 close_popups(page)
                 write_control(control, f, answer, paths)

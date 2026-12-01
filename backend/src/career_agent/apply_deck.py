@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .application_judgment import normalize
 from .applications import _write
-from .ats_drafting import Draft
+from .ats_drafting import Answer, Draft
 from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
@@ -145,6 +145,26 @@ def record_questions(db, scope, finder_id, prepared):
             label=field['label'], type=field['type'], options=options,
             first_seen=previous.get('first_seen', stamp), last_seen=stamp, count=previous.get('count', 0) + 1,
             employer=prepared['job']['company'], finder_id=finder_id), stamp)
+
+
+
+def surface_unanswered(card, fields):
+    """Attach Workday gaps to the apply card so the candidate can answer them for reuse."""
+    form = dict(card.get('form') or {})
+    existing = list(form.get('fields') or [])
+    ids = {f['id'] for f in existing}
+    labels = {normalize(f.get('label') or '') for f in existing}
+    answers = dict(card.get('answers') or {})
+    for field in fields:
+        if field['id'] not in ids and normalize(field.get('label') or '') not in labels:
+            existing.append(field)
+            ids.add(field['id'])
+            labels.add(normalize(field.get('label') or ''))
+        if not (answers.get(field['id']) or {}).get('value'):
+            answers[field['id']] = Answer(reason='Needs your answer.', needs_review=True).model_dump()
+    form['fields'] = existing
+    parsed = ApplicationForm.model_validate(form)
+    return dict(form=parsed.model_dump(), answers=answers, missing=missing(parsed, answers))
 
 
 def prep(store, scope, card, *, reader=read_deck_form, call=None, transport=None):
@@ -300,10 +320,13 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         blanks = missing(form, answers)
         if action == 'accept' and blanks and not anyway:
             raise ValueError('Complete required fields or explicitly accept anyway.')
-        for f in (form.fields if remember else ()):
+        asked = {field_id for group in card.get('missing') or [] for field_id in group}
+        for f in form.fields:
             value = answers[f.id]['value']
             key = memory_key(f, card['job']['company'])
-            if value and key and (f.id in (edits or {}) or action == 'accept' and answers[f.id]['source'] == 'model draft'):
+            user_edit = f.id in (edits or {})
+            if value and key and ((remember and (user_edit or action == 'accept' and answers[f.id]['source'] == 'model draft'))
+                                   or (user_edit and f.id in asked)):
                 values = value if isinstance(value, list) else [value]
                 labels = {o.value: o.label for o in f.options}
                 _write(db, scope, 'apply_answer', key, dict(question=f.label, answer='\n'.join(labels.get(v,v) for v in values),
@@ -380,6 +403,11 @@ def execute_deck(store, run, *, reader=read_deck_form, call=None, filler=fill_ap
             record_questions(db, scope, current['finder_id'], {
                 'job':current['job'], 'form':{'fields':fields},
                 'answers':{f['id']:{'value':None, 'needs_review':True} for f in fields}})
+            try:
+                updates.update(surface_unanswered(current, fields))
+                status = 'needs_you'
+            except Exception:
+                pass
         transition(db, scope, current, status, **updates)
         db.execute("UPDATE runs SET status=?,payload=json_set(payload,'$.summary',?) WHERE scope=? AND id=?",
                    ('failed' if status == 'needs_manual' else 'completed', status, scope, run['id']))
