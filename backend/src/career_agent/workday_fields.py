@@ -478,7 +478,9 @@ def write_complete_date(page, text):
     ).first
     if not box.count():
         return False
-    box.click()
+    # The disability form is long; a normal click can time out "outside of the viewport".
+    box.evaluate("e=>e.scrollIntoView({block:'center',inline:'nearest'})")
+    box.focus()
     box.press('Control+A')
     box.press('Backspace')
     box.press_sequentially(text)
