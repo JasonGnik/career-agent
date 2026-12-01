@@ -73,6 +73,23 @@ def test_profile_policies(store):
     assert answers['Desired salary'].value is None and answers['Desired salary'].needs_review
 
 
+@pytest.mark.parametrize('sponsor', [False,True])
+def test_short_eligibility_questions_follow_private_profile(store,sponsor):
+    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(
+        work_authorized_us=not sponsor, needs_sponsorship=sponsor)))
+    profile, files, cfg = load_profile(store,SCOPE)
+    sponsors = ['Will you now or in the future require sponsorship?', 'Do you require sponsorship?',
+                'Will you require visa sponsorship?', 'Will you need visa sponsorship now or in the future?']
+    auth = ['Are you legally authorized to work in the US?', 'Are you currently authorised to work in the U.S.A.?',
+            'Do you have the legal right to work in the United States?']
+    options = [dict(value='1',label='Yes'),dict(value='0',label='No')]
+    form = fixture_schema(parse_posting(URL)).model_copy(update={
+        'fields':[field(label,'single_select',options=options) for label in sponsors+auth], 'locations':['Remote']})
+    answers, _ = draft_answers(store,SCOPE,form,dict(company='Example',location='United States'),profile,files,cfg)
+    assert [answers[k].value for k in sponsors] == [str(int(sponsor))]*len(sponsors)
+    assert [answers[k].value for k in auth] == [str(int(not sponsor))]*len(auth)
+
+
 def test_grounded_batch_and_cost(store):
     enqueue_prep(store, SCOPE, 1)
     run = store.claim()
@@ -157,7 +174,31 @@ def test_browser_against_local_employer(store, monkeypatch, enabled, status):
         assert result['status'] == status, result
         assert sorted(activity) == (['POST','click'] if enabled else [])
     assert [f['status'] for f in result['readback']] == ['filled','filled']
+    upload = result['readback'][1]
+    assert upload['value'] == (['base.pdf'] if enabled else ['dry-run-resume.pdf'])
+    assert len(upload['sha256']) == 64 and (upload['sha256'] == hashlib.sha256(pdf.read_bytes()).hexdigest()) == enabled
     assert (root/'shot.png').read_bytes().startswith(b'\x89PNG')
+
+
+def test_placeholder_files_and_disabled_uploads(store,monkeypatch,tmp_path):
+    from pypdf import PdfReader
+    from career_agent.deck_browser import dry_run_attachments
+    form = fixture_schema(parse_posting(URL))
+    form.fields.append(field('Cover letter','file',file_upload=True))
+    draft = Draft(answers={'first':{'value':'Example'},'resume':{'value':'resume'},
+                           'Cover letter':{'value':'upload-custom'}},field_coverage=1,required_fields=2,answered_required=2)
+    _, files, hashes = dry_run_attachments(form,draft,tmp_path,True)
+    for key, kind in [('resume','resume'),('upload-custom','cover letter')]:
+        pdf = PdfReader(files[key])
+        assert len(pdf.pages) == 1 and pdf.pages[0].extract_text().strip() == f'Placeholder {kind} - dry run'
+        assert hashlib.sha256(files[key].read_bytes()).hexdigest() == hashes[key]
+    monkeypatch.setenv('CAREER_DRY_RUN_PLACEHOLDER_FILES','0')
+    monkeypatch.setattr('career_agent.deck_browser.submit_enabled',lambda:True)
+    with local_form() as (url,activity):
+        form.apply_url = url
+        result = fill_approved(form,draft,{'resume':tmp_path/'unused.pdf'}, {}, 'Example',tmp_path/'skip.png',authorized=False)
+        assert result['status'] == 'needs_manual' and result['attachment_mode'] == 'skipped' and not activity
+        assert all(not row.get('sha256') for row in result['readback'])
 
 
 def test_yes_batch_manual_and_no_reason(store):

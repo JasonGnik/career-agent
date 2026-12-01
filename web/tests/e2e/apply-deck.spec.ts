@@ -22,6 +22,7 @@ test('edit and accept a prepared card, inspect dry run, skip with reason', async
   });
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
+  await expect(page.getByText('Dry run uses placeholder attachments')).toBeVisible();
   await expect(page.getByRole('button',{name:'Accept A',exact:true})).toBeDisabled();
   await page.keyboard.press('e');
   await expect(page.getByLabel('Cover letter')).toBeFocused();

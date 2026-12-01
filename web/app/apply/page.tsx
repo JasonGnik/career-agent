@@ -33,6 +33,7 @@ export default function ApplyPage() {
   return <><TopBar context={<nav className="home-nav"><Link href="/finder">Finder</Link><Link href="/tracker">Tracker</Link></nav>}/>
     <main className="rv-stage apply-stage"><header className="apply-overview"><p className="rv-kicker">Apply deck</p>
       {data && <><strong className="rv-flag">{data.submit_enabled ? 'Live submission enabled' : 'DRY RUN — submit disabled'}</strong>
+        {!data.submit_enabled && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}
         <p>{data.counts.ready || 0} prepared · {data.counts.preparing || 0} preparing · {data.counts.needs_you || 0} need you · {data.counts.unsupported || 0} unsupported · ${data.cost_usd.toFixed(4)} total</p>
         {data.unprepared > 0 && <button className="rv-approve" disabled={busy} onClick={async () => {
           setBusy(true); try {await api('/apply-deck/prepare',{method:'POST'}); await refresh();}

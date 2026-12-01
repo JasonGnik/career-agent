@@ -8,7 +8,8 @@ export type Card = {finder_id: number; version: number; status: string; reason: 
     salary?: string; overall?: number; band?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
   accepted_at?:string; readback?: {id:string; label:string; status:string; value:Value}[]};
-export type Deck = {cards: Card[]; counts: Record<string,number>; cost_usd:number; unprepared:number; submit_enabled:boolean};
+export type Deck = {cards: Card[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
+  submit_enabled:boolean; placeholder_files?:boolean};
 export const reviewable = (c: Card) => ['ready','needs_you','unsupported'].includes(c.status);
 export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const visible = fields.filter(f => f.type !== 'hidden');

@@ -11,7 +11,7 @@ from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original
 from .ats_consent import human_only
 from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_evidence, draft_form
-from .ats_locations import posting_country
+from .ats_locations import label_country, posting_country
 from .deck_greenhouse import hosted_answer
 from .finder.salary import AMOUNT, amount
 from .models import StrictModel
@@ -116,7 +116,10 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
     selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
     education = [{k: row[k] for k in ('id','key','value','quote','source_kind','source_ref')}
                  for row in rows if row['id'] in selected_ids]
-    draft = draft_form(form, profile, files, job={**job, 'country': posting_country(form)}, fact_evidence=facts)
+    country = posting_country(form)
+    if not country and not form.country and all(site.strip().casefold() in ('','remote','unknown') for site in form.locations):
+        country = label_country(job.get('location') or '')
+    draft = draft_form(form, profile, files, job={**job, 'country': country}, fact_evidence=facts)
     questions = []
     for f in form.fields:
         a = draft.answers[f.id]

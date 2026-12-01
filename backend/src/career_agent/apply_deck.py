@@ -17,7 +17,7 @@ from .deck_greenhouse import read_deck_form
 from .ats_schema import ApplicationForm, coverage, parse_posting, required_groups, reviewed_form
 from .claim_checker import metered_calls
 from .deck_answers import cover_field, draft_answers, load_profile, memory_key, posting_salary, standard
-from .deck_browser import fill_approved, submit_enabled
+from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_writing import letter_pdf, write_materials
 from .finder.backlog import Backlog, company_key, visible_job_ids
 from .finder.model import verdict_band
@@ -320,7 +320,7 @@ def deck(store, scope):
                 card.pop(key, None)
     counts = Counter(c['status'] for c in cards)
     return dict(cards=cards, counts=counts, unprepared=len(saved_ids(store, scope)), submit_enabled=submit_enabled(),
-                cost_usd=sum(c.get('cost_usd',0) for c in cards))
+                placeholder_files=dry_run_placeholder_files(), cost_usd=sum(c.get('cost_usd',0) for c in cards))
 
 
 def main():

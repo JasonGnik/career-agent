@@ -87,6 +87,14 @@ def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] |
                     'do you now or will you in the future require sponsorship for employment visa status'):
         return 'visa_sponsorship', None
     when = r'(?:will you now or in the future|do you now or will you in the future|will you|do you)'
+    if re.fullmatch(when + r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
+                    r'(?: now or in the future)?', question):
+        return 'visa_sponsorship', None
+    us = r'(?:the )?(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
+    if re.fullmatch(r'(?:are you (?:currently |legally )*(?:authori[sz]ed|eligible|permitted)'
+                    r' to work in|do you have (?:the )?(?:legal (?:right|authorization)|work authorization)'
+                    r' (?:to work in|in)) ' + us, question):
+        return 'work_authorization', 'United States'
     if re.fullmatch(when + r' require (?:visa )?sponsorship for employment'
                     r'(?: \((?:(?:h-?1b|visa|opt|etc\.?)\s*)+\))?', question):
         return 'visa_sponsorship', None

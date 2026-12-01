@@ -4,6 +4,7 @@ import httpx
 import phonenumbers
 
 from .ats_drafting import Answer
+from .ats_education import main_label
 from .ats_forms import read_form
 from .ats_lever import FormHTML
 from .ats_schema import FormField, Option
@@ -113,5 +114,7 @@ def hosted_answer(field, profile, facts):
     elif prop == 'dates':
         years = re.findall(r'\b(?:19|20)\d\d\b', value)
         value = (years[0] if key == 'start-year' else years[1]) if len(years) == 2 else ''
+    if key == 'discipline':
+        value = main_label(value)
     return (Answer(value=value, source='profile.education', reason='Imported education record. Match the employer option.',
                    evidence=evidence, needs_review=False) if value else missing)

@@ -1,7 +1,9 @@
 """Fresh browser per accepted card. Arm one dispatch only after final readback."""
+import hashlib
 import os
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 from urllib.parse import urljoin, urlsplit
 
@@ -10,6 +12,7 @@ from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from .application_submission import confirmation, verification_required
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, prepare_route, readback
 from .ats_schema import required_groups
+from .deck_writing import letter_pdf
 
 HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account to (?:apply|continue)|'
                      r'no longer accepting applications|position has been filled|job (?:is closed|not found)|'
@@ -18,6 +21,41 @@ HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account t
 
 def submit_enabled():
     return os.getenv('CAREER_ALLOW_SUBMIT') == '1'
+
+
+def dry_run_placeholder_files():
+    return os.getenv('CAREER_DRY_RUN_PLACEHOLDER_FILES', '1').strip().casefold() not in {'0','false','off','no'}
+
+
+def dry_run_attachments(form, draft, folder, placeholders):
+    """Build an upload map without opening a candidate document or using its filename."""
+    copy = draft.model_copy(deep=True)
+    files, hashes = {}, {}
+    for field in form.fields:
+        answer = copy.answers[field.id]
+        role = answer.value
+        if not field.file_upload or not isinstance(role, str) or not role:
+            continue
+        if not placeholders:
+            answer.value = None
+            continue
+        if role in files:
+            continue
+        descriptor = (field.name + ' ' + field.label).casefold().replace('_',' ')
+        if 'resume' in descriptor or 'résumé' in descriptor or role == 'resume':
+            kind = 'resume'
+        elif 'cover letter' in descriptor or role == 'cover_letter':
+            kind = 'cover letter'
+        else:
+            kind = 'attachment'
+        directory = folder / str(len(files))
+        directory.mkdir()
+        path = directory / ('dry-run-' + kind.replace(' ', '-') + '.pdf')
+        content = letter_pdf(f'Placeholder {kind} - dry run')
+        path.write_bytes(content)
+        files[role] = path
+        hashes[role] = hashlib.sha256(content).hexdigest()
+    return copy, files, hashes
 
 
 def blocker(page):
@@ -52,7 +90,12 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
     screenshot = Path(screenshot)
     screenshot.parent.mkdir(parents=True, exist_ok=True)
     result = dict(status='needs_manual', reason='', readback=[])
-    with sync_playwright() as pw:
+    can_submit = bool(authorized and submit_enabled())
+    placeholders = dry_run_placeholder_files()
+    with TemporaryDirectory(dir=screenshot.parent) as folder, sync_playwright() as pw:
+        if not can_submit:
+            draft, files, hashes = dry_run_attachments(form, draft, Path(folder), placeholders)
+        result['attachment_mode'] = 'original' if can_submit else ('placeholder' if placeholders else 'skipped')
         browser = pw.chromium.launch(headless=True)
         try:
             context = browser.new_context(service_workers='block')
@@ -141,7 +184,10 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     else:
                         state = 'mismatch'
                         mismatch = True
-                    result['readback'].append(dict(id=field.id, label=field.label, status=state, value=raw))
+                    item = dict(id=field.id, label=field.label, status=state, value=raw)
+                    if field.file_upload:
+                        item['sha256'] = row.get('sha256')
+                    result['readback'].append(item)
                 if mismatch or any(not group & good for group in required_groups(form.fields)):
                     raise ValueError('Required answers are blank or approved values differ on readback.')
                 if page.evaluate("""()=>[...document.querySelectorAll('input,select,textarea')].some(
@@ -153,7 +199,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     raise ValueError('Unexpected employer redirect.')
                 if reason := blocker(page):
                     raise ValueError(reason)
-                if authorized and submit_enabled():
+                if can_submit and submit_enabled():
                     before = page.locator('body').inner_text()
                     button = page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible')
                     if button.count() != 1 or confirmation(before, company, page.url, form.apply_url):

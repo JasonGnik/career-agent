@@ -12,6 +12,7 @@ from .application_judgment import question_category
 from .ats_drafting import Answer
 from .claim_checker import Step, sentence_texts
 from .cover_letter import Paragraph, STYLE, posting_context
+from .deck_letter import grounded_letter_text, polish_paragraphs
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .writing import check_numbers
@@ -52,7 +53,8 @@ WRITE = Step('draft_apply_card', Materials,
     'Opening: name the exact role and company, and give a concrete reason for interest grounded in one '
     'piece of work from the posting. In one or two evidence paragraphs, connect two or three distinct needs '
     'from the posting to examples supported by the cited facts. Describe what the applicant did and how '
-    'it would apply here, paraphrased in everyday language. Do not recite or copy resume bullets. '
+    'it would apply here, paraphrased in everyday language. Never add settings, industries, clients or '
+    'qualifiers not in the cited fact. Do not recite or copy resume bullets. '
     'Finish with a brief conversational close. Avoid clichés, buzzwords, thrilled, distinctive posting '
     'voice words and any five-word lift from the posting. Omit the letter if the posting requires personal '
     'writing or prohibits it. Return a response for each listed field ID when supported. For each motivation '
@@ -62,7 +64,8 @@ WRITE = Step('draft_apply_card', Materials,
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
 GROUNDING = (
     'List the indices of fully supported original units. Each candidate claim must follow from its cited facts. '
-    'Check actors, scope, causality, tools and numbers. Employer claims must follow from the posting. '
+    'Check actors, scope, causality, tools and numbers. For tracing counts treat N+, over N, more than N, '
+    'N or more and N as equivalent, including thousands separators. Employer claims must follow from the posting. '
     'Allow simple prospective interest. Reject invented personal motivations, employer marketing language, '
     'contradictions and answers that do not address the question. For the opening, check that the reason for '
     'interest is specific to the posted work. Evidence paragraphs should connect evidence to that work. '
@@ -122,16 +125,25 @@ def write_materials(call, job, facts, questions, applicant_name=''):
         if re.search(r'\b(passionate|thrilled|i am writing to express)\b', text, re.I):
             return 'Replace the stock wording.'
         try:
-            check_numbers(text, [*(evidence[k] for k in ids), {'quote': ' '.join((description, company, title))}])
+            check_numbers(text, [*(evidence[k] for k in ids), {'quote': ' '.join((description, company, title))}],
+                          normalize_counts=True)
         except ValueError:
             return 'A number could not be traced to the cited facts or posting.'
         return ''
 
     rows = []
-    for index, (target, sentence) in enumerate(units):
-        rows.append(dict(index=index, target=target, text=sentence.text, fact_ids=sentence.fact_ids,
-                         question=safe_questions.get(target),
-                         purpose=draft.paragraphs[target].purpose if isinstance(target, int) else 'answer'))
+    employer_text = ' '.join((description, company, title))
+    def grounded(target, text, ids):
+        if not isinstance(target, int):
+            return text
+        return grounded_letter_text(text, [evidence[k]['quote'] for k in ids if k in evidence],
+                                    employer_text, draft.paragraphs[target].purpose)
+    for target, sentence in units:
+        text = grounded(target,sentence.text,sentence.fact_ids)
+        if text:
+            rows.append(dict(index=len(rows), target=target, text=text, fact_ids=sentence.fact_ids,
+                             question=safe_questions.get(target),
+                             purpose=draft.paragraphs[target].purpose if isinstance(target, int) else 'answer'))
     for target in sorted(motivations - {row['target'] for row in rows}):
         rows.append(dict(index=len(rows), target=target, text='', fact_ids=[], question=safe_questions[target],
                          purpose='answer'))
@@ -159,9 +171,10 @@ def write_materials(call, job, facts, questions, applicant_name=''):
                 issues[fix.index] = fix.reason or issues[fix.index]
                 drop.add(fix.index)
                 continue
-            issue = local_issue(row['target'], fix.text, fix.fact_ids)
+            replacement = grounded(row['target'],fix.text,fix.fact_ids)
+            issue = local_issue(row['target'], replacement, fix.fact_ids)
             if not issue:
-                changed.append(dict(row, text=fix.text, fact_ids=fix.fact_ids))
+                changed.append(dict(row, text=replacement, fact_ids=fix.fact_ids))
             issues[fix.index] = issue or fix.reason or issues[fix.index]
         if changed:
             try:
@@ -201,10 +214,12 @@ def write_materials(call, job, facts, questions, applicant_name=''):
                 flags.append(f'{safe_questions[target]} — {reason}')
         citations.append(dict(target=target, text=text, fact_ids=[r['id'] for r in refs], review_issue=issue))
     purposes = [p.purpose for p in draft.paragraphs]
-    body = '\n\n'.join(' '.join(p) for p in paragraphs)
-    opening = ' '.join(paragraphs[0]).casefold() if paragraphs else ''
     signature = 'Best regards,' + ('\n' + applicant_name if applicant_name else '')
-    letter = f'Dear {company} hiring team,\n\n{body}\n\n{signature}' if body.strip() else ''
+    greeting = f'Dear {company} hiring team,'
+    paragraphs = polish_paragraphs(paragraphs, purposes, greeting + ' ' + signature)
+    body = '\n\n'.join(' '.join(p) for p in paragraphs if p)
+    opening = ' '.join(paragraphs[0]).casefold() if paragraphs else ''
+    letter = f'{greeting}\n\n{body}\n\n{signature}' if body.strip() else ''
     has_evidence = any(isinstance(c['target'], int) and purposes[c['target']] == 'evidence' and c['fact_ids']
                        for c in citations)
     if (not company or not title or not all(paragraphs) or not has_evidence

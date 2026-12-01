@@ -14,6 +14,26 @@ def education_field(key):
                      required=True, section='Education')
 
 
+@pytest.mark.parametrize('options,expected', [
+    (['Pennsylvania State University - Harrisburg','Pennsylvania State University - University Park'],
+     'Pennsylvania State University - University Park'),
+    (['Pennsylvania State University'],'Pennsylvania State University'),
+    (['Penn State University'],'Penn State University'),
+    (['Pennsylvania State University - Harrisburg','Ohio State University'],None)])
+def test_penn_state_aliases_and_campus(options,expected):
+    assert education_match('Pennsylvania State University, UP',options) == expected
+
+
+def test_discipline_uses_major_and_searches_shorter_employer_name():
+    from career_agent.ats_education import main_label, search_terms
+    value = 'Bachelor of Science in Management Information Systems, Minor in Economics'
+    assert main_label(value) == 'Management Information Systems'
+    assert 'Information Systems' in search_terms(value)
+    for label in ['Management Information Systems','Management Information Systems (MIS)','Information Systems']:
+        assert education_match(value, ['Economics',label]) == label
+    assert education_match(value,['Business Management','Political Science']) is None
+
+
 def test_prepare_matches_education_and_surfaces_absent_options():
     school = education_field('school')
     field = education_field('discipline')

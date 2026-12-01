@@ -15,29 +15,58 @@ def education_list(field):
 
 
 def words(value):
-    return ' '.join(re.findall(r'\w+', unicodedata.normalize('NFKC', value).casefold()))
+    value = re.sub(r'\s*\([A-Z]{2,6}\)\s*$', '', value.strip())
+    label = ' '.join(re.findall(r'\w+', unicodedata.normalize('NFKC', value).casefold()))
+    return re.sub(r'\bpenn state(?: university)?\b', 'pennsylvania state university', label)
+
+
+def main_label(value):
+    label = value.partition(',')[0].strip()
+    return re.sub(r"^(?:(?:bachelor|master)(?:[’']s)?(?: of [\w ]+?)?(?: degree)?|[bm]\.?[as]\.?) in\s+",
+                  '', label, flags=re.I)
 
 
 def search_terms(value):
-    main = value.partition(',')[0].strip()
+    main = main_label(value)
     # The widget does substring searches, so trailing qualifications or campus punctuation can hide a match.
-    short = ' '.join(re.findall(r'\w+', main)[:3])
-    return list(dict.fromkeys(t for t in (short, main, 'Other') if t))
+    tokens = re.findall(r'\w+', main)
+    terms = [' '.join(tokens[:3]), main]
+    if 'pennsylvania state university' in words(main):
+        terms.extend(['Pennsylvania State University','Penn State'])
+    elif len(tokens) >= 3:
+        terms.append(' '.join(tokens[-2:]))
+    return list(dict.fromkeys(t for t in [*terms,'Other'] if t))
 
 
 def education_match(value, labels):
     unique = list(dict.fromkeys(labels))
     if value in unique:
         return value
-    full, main = words(value), words(value.partition(',')[0])
+    main = words(main_label(value))
     if not main:
         return None
-    for predicate in (lambda label: label == full, lambda label: label == main,
-                      lambda label: label.startswith(main + ' '), lambda label: ' '+main+' ' in ' '+label+' '):
-        matches = [label for label in unique if predicate(words(label))]
+    suffix = words(value.partition(',')[2])
+    campus = 'university park' if suffix in ('up','university park') else ''
+    for exact in ([main + ' ' + campus,main] if campus else [main]):
+        matches = [label for label in unique if words(label) == exact]
         if matches:
             return matches[0] if len(matches) == 1 else None
-    return None
+    requested = set(main.split())
+    scores = {}
+    for label in unique:
+        offered = set(words(label).split())
+        # An explicitly named campus may map to the university itself, but never a different campus.
+        if campus and not offered <= requested and not set(campus.split()) <= offered:
+            continue
+        common = requested & offered
+        if len(common) < 2 or not common - {'state','university','of','the','college','institute'}:
+            continue
+        score = len(common) / len(requested | offered)
+        if score >= 2/3:
+            scores[label] = score
+    threshold = max(scores.values(), default=0)
+    best = [label for label, score in scores.items() if score == threshold]
+    return best[0] if len(best) == 1 else None
 
 
 def prepare_education(posting, fields, answers, transport=None):
