@@ -55,6 +55,8 @@ class ApplyProfile(ApplicationProfile):
     fallback_salary_text: str = ''
     eeo_policy: Literal['decline'] = 'decline'
     workday_disclosure_consents: list[str] = Field(default_factory=list)
+    # Employers the candidate has worked for; answers Workday's "previously worked here" question.
+    previous_employers: list[str] = Field(default_factory=list, max_length=50)
     resume_pdf: str | None = None
     standard_answers: list[StandardAnswer] = Field(default_factory=list)
 

@@ -61,6 +61,7 @@ class WorkdayGuard:
         self.origin = urlsplit(form.apply_url)
         self.site = re.escape(form.board)
         self.job = re.escape(form.job_id)
+        self.req = re.escape(form.job_id.rsplit('/', 1)[-1])
         self.tenant = re.escape(urlsplit(form.source_url).hostname.split('.')[0])
         self.locked = False
         self.auth_action = None
@@ -72,7 +73,8 @@ class WorkdayGuard:
 
     def navigation(self, path):
         base = rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}'
-        return re.fullmatch(base + rf'/(?:job/{self.job}(?:/apply(?:/applyManually)?)?|login)/?', path)
+        # Location slugs vary ("Remote-US-Only" vs "Remote-(US-Only)"); the final requisition segment is stable.
+        return re.fullmatch(base + rf'/(?:job/(?:[^/]+/)?{self.req}(?:/apply(?:/applyManually)?)?|login)/?', path)
 
     def auth_post(self, target):
         return bool(self.auth_action and (target.scheme, target.netloc) == (self.origin.scheme, self.origin.netloc)

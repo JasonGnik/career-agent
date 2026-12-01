@@ -19,6 +19,7 @@ PROFILE_IDS = {
     'addressSection_postalCode': 'postal_code', 'addressSection_countryRegion': 'state',
     'country': 'country', 'phone-number': 'phone', 'email': 'email',
 }
+US_STATES = dict(item.split(' ', 1) for item in 'AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|DE Delaware|DC District of Columbia|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming'.split('|'))
 OPTIONS = '[role=option]:visible,[data-automation-id=promptOption]:visible,[data-automation-id=promptLeafNode]:visible'
 
 
@@ -37,6 +38,19 @@ def field_answer(f, answer, step, profile, cfg, facts):
         if f.type == 'boolean' and normalize(f.label) in DECLINE_OPTIONS:
             return standard('Yes', 'Decline self-identification.', 'profile.eeo_policy')
         return Answer()
+    if normalize(step) == 'my information':
+        location = profile.get('location')
+        state = profile.get('state') or (location.get('state') if isinstance(location, dict) else '') or ''
+        if key in ('countryRegion', 'addressSection_countryRegion') and state:
+            name = US_STATES.get(state.upper(), state)
+            return standard(_choice(f, name) or name, 'State from profile location.', 'profile.location.state')
+        if key == 'candidateIsPreviousWorker' and f.options:
+            employer = normalize(profile.get('_employer') or '')
+            previous = [normalize(e) for e in cfg.previous_employers]
+            worked = bool(employer) and any(p and (p in employer or employer in p) for p in previous)
+            pick = [o.value for o in f.options if normalize(o.label) == ('yes' if worked else 'no')]
+            if employer and len(pick) == 1:
+                return standard(pick[0], 'Previous employers listed in profile.', 'profile.previous_employers')
     if answer.value is not None or answer.source == 'standard answer':
         return answer
     if normalize(step) == 'my information' and key in PROFILE_IDS:
@@ -57,6 +71,24 @@ def field_answer(f, answer, step, profile, cfg, facts):
     return answer
 
 
+POPUP = '[data-behavior-click-outside-close]:visible'
+
+
+def close_popups(page):
+    """Close Workday prompt popovers left open; they intercept clicks on the next control."""
+    for _ in range(3):
+        if not page.locator(POPUP).count():
+            return
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(200)
+    if page.locator(POPUP).count():
+        # Click outside closes "click-outside" popovers; the step heading is inert.
+        heading = page.locator('h2:visible,h3:visible').first
+        if heading.count():
+            heading.click(position={'x': 2, 'y': 2})
+            page.wait_for_timeout(200)
+
+
 def choose_prompt(page, control, field, answer_for):
     box = control.locator('input:visible').first
     target = box if box.count() else control.first
@@ -67,9 +99,7 @@ def choose_prompt(page, control, field, answer_for):
     current = observed(control.first, field)
     if current and current not in ('Select One',) and (not hint or normalize(hint) in normalize(current)):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
-    # Close any popup left open by the previous prompt; it intercepts pointer events.
-    page.keyboard.press('Escape')
-    page.wait_for_timeout(150)
+    close_popups(page)
     target.click()
     if hint and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly"):
         target.fill(hint)
@@ -78,13 +108,16 @@ def choose_prompt(page, control, field, answer_for):
         options.first.wait_for(timeout=2200)
     except PlaywrightTimeout:
         pass
-    labels = [s.strip() for s in options.all_inner_texts()]
+    # Selected values elsewhere (e.g. the phone-code pill) are also promptOption nodes; skip them.
+    offered = options.evaluate_all(
+        "els=>els.map((e,i)=>[i,e.innerText.trim(),!!e.closest('[data-automation-id=selectedItem]')]).filter(x=>!x[2])")
+    labels = [label for _, label in ((i, l) for i, l, _ in offered)]
     field.options = [Option(value=s, label=s) for s in labels if s]
     answer = answer_for(field)
     if answer.value and labels.count(answer.value) == 1:
-        options.nth(labels.index(answer.value)).click()
+        options.nth(offered[labels.index(answer.value)][0]).click()
     else:
-        page.keyboard.press('Escape')
+        close_popups(page)
         if hint and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly"):
             target.fill('')
     return answer
@@ -137,6 +170,7 @@ def write_control(control, field, answer, paths):
 
 def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders):
     job = card['job']
+    profile = dict(profile, _employer=job.get('company') or '')
     seen, written, letters = {}, {}, {}
     survey = normalize(step).startswith(('voluntary disclosure', 'self identify', 'self-identif', 'self identif'))
     for attempt in range(5):
@@ -177,6 +211,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts)
                 answer = choose_prompt(page, control, f, resolve)
             elif control.count():
+                close_popups(page)
                 write_control(control, f, answer, paths)
             expected = paths[answer.value].name if f.file_upload and answer.value in paths else answer.value
             written[f.id] = (f, answer, expected, hashes.get(answer.value) if f.file_upload else None)
@@ -189,6 +224,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
+        if not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
+            expected, matches = value, True  # Workday prefilled this control (e.g. Country); keep it.
         status = 'filled' if expected and matches else 'blank'
         if expected and not matches or f.required and not expected:
             status = 'mismatch' if expected else 'blank-required'
