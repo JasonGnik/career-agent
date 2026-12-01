@@ -88,3 +88,75 @@ def privacy_read_acknowledgement(field: FormField) -> bool:
         r'(?:\bread\b|\breview(?:ed)?\b|\bunderstand(?:s|ing)?\b).{0,100}\bprivacy (?:policy|notice|statement)\b'
         r'|\bprivacy (?:policy|notice|statement)\b.{0,100}(?:\bread\b|\breview(?:ed)?\b|\bunderstand(?:s|ing)?\b)',
         label))
+
+
+def _field_text(field: FormField) -> str:
+    parts = [field.label, field.section, field.description]
+    parts.extend(option.label for option in field.options)
+    return ' '.join(_plain(part) for part in parts if part)
+
+
+_MARKETING_OR_LEGAL_EXTRA = re.compile(
+    r'\b(?:arbitration|background check|drug (?:test|screen)|e-?sign|signature|'
+    r'opt[- ]?in|(?:job|recruiting) alerts?|marketing|(?:sms|text) messages?)\b'
+)
+
+# Attest that the application is true/complete, or "I have read and agree to the terms listed above."
+_CERTIFICATION = re.compile(
+    r'(?:i (?:have )?(?:read and )?agree to the terms(?: and conditions)?(?: listed above)?'
+    r'|i (?:hereby )?(?:certify|affirm|attest)(?: that)?'
+    r'|(?:the )?(?:information|application) (?:provided |i have supplied )?is (?:true|accurate|complete)'
+    r'|true and (?:complete|accurate|correct)'
+    r'|(?:applicant|application|candidate) (?:declaration|certification))'
+)
+
+# Data-processing / privacy / terms-and-conditions consents, including "I consent to the above terms and conditions."
+_DATA_PROCESSING = re.compile(
+    r'(?:i consent to the (?:above )?terms and conditions'
+    r'|consent to the above terms'
+    r'|terms and conditions'
+    r'|purpose of the data collection'
+    r'|(?:data|personal data) (?:collection|processing|transfer)'
+    r'|i accept (?:the |our )?(?:disclosure )?terms)'
+)
+
+
+def hispanic_or_latino_question(label: str) -> bool:
+    q = re.sub(r'[^a-z]+', ' ', (label or '').casefold()).strip()
+    return bool(re.fullmatch(
+        r'(?:are you )?hispanic(?: or | and |/? )latino(?: or hispanic)?',
+        q))
+
+
+def accept_authorized_acknowledgement(field: FormField) -> str | None:
+    """Kind of box that may be checked only during an Accept-initiated fill.
+
+    Returns 'certification', 'data_processing', or 'privacy'. Excludes marketing
+    opt-ins, arbitration, background checks, and signatures.
+    """
+    if not field.required or field.type not in ('boolean', 'single_select'):
+        return None
+    text = _field_text(field)
+    if _MARKETING_OR_LEGAL_EXTRA.search(text):
+        return None
+    if privacy_read_acknowledgement(field):
+        return 'privacy'
+    # Certification phrases take precedence over a generic "terms" mention.
+    if _CERTIFICATION.search(text):
+        return 'certification'
+    if _DATA_PROCESSING.search(text):
+        return 'data_processing'
+    return None
+
+
+def acknowledgement_yes(field: FormField) -> str | None:
+    """The control's Yes/checked value, if this is an Accept-authorized acknowledgement."""
+    if not accept_authorized_acknowledgement(field):
+        return None
+    if field.type == 'boolean' or not field.options:
+        return 'Yes'
+    labels = {re.sub(r'[^a-z]+', ' ', (o.label or '').casefold()).strip(): o.value for o in field.options if o.value}
+    for key in ('yes', 'i agree', 'i accept', 'i consent', 'agree', 'accept'):
+        if key in labels:
+            return labels[key]
+    return None

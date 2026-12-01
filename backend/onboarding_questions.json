@@ -485,7 +485,7 @@
       ],
       "source": "asked Jason",
       "answerable_default": true,
-      "default_policy": "Default policy is decline all voluntary self-identification questions."
+      "default_policy": "Default policy is decline all voluntary self-identification questions. A required Hispanic or Latino question with no decline option is the exception and uses the private eeo value."
     },
     {
       "id": "privacy_consent",
@@ -496,13 +496,13 @@
       "profile_field": "apply-profile.workday_disclosure_consents",
       "required": false,
       "options": [
-        "always",
+        "always / on Accept",
         "ask each time",
         "never"
       ],
       "source": "forms (Workday/Greenhouse/Lever)",
       "answerable_default": true,
-      "default_policy": "Always check privacy-policy and “I have read and understand” acknowledgement boxes. Never check a box that certifies or submits the application."
+      "default_policy": "Auto-check privacy-policy “I have read and understand” acknowledgements, and data-processing / terms-and-conditions consent boxes, during an Accept-initiated fill. Do not check marketing opt-ins, arbitration, background-check, or signature controls."
     },
     {
       "id": "resume_tailoring",
@@ -532,28 +532,48 @@
       "id": "hispanic_or_latino",
       "section": "eeo",
       "question": "Are you Hispanic or Latino? (Some forms require Yes or No and offer no decline option.)",
-      "why": "A required Yes/No ethnicity question with no “decline” choice cannot be auto-filled under the decline-EEO policy; it must be answered by the candidate or skipped.",
+      "why": "Some employers require a Yes/No Hispanic or Latino question with no decline choice. The decline-EEO policy still applies whenever a decline option exists or the question is optional.",
       "type": "yes_no",
-      "profile_field": "apply-profile.eeo / eeo_policy",
+      "profile_field": "apply-profile.eeo.hispanic_or_latino",
       "required": false,
       "source": "forms (Workday/Greenhouse/Lever)",
-      "notes": "Never invent an ethnicity answer when the only options are Yes and No."
+      "notes": "The personal value is stored only in the private profile, never in this file or in git.",
+      "answerable_default": true,
+      "default_policy": "If a Hispanic or Latino question is required and offers no decline option, use the private eeo.hispanic_or_latino value. Otherwise keep declining or skipping optional demographic questions. The personal value is never stored here."
     },
     {
       "id": "application_certification",
       "section": "consent",
       "question": "May the agent check a box that certifies the application is true and complete, or that agrees to broad “terms and conditions” beyond a privacy-policy read acknowledgement?",
-      "why": "Some Voluntary Disclosures pages require “I have read and agree to the terms listed above,” and those terms certify the application or authorize contact. That is not a privacy-policy acknowledgement and is never auto-checked.",
+      "why": "These boxes certify the application or agree to listed terms. They are checked only after the candidate Accepts the apply card for that job.",
       "type": "select",
-      "profile_field": "(no auto-default; answer on the apply card)",
-      "required": true,
+      "profile_field": "(Accept-authorized fill policy)",
+      "required": false,
       "options": [
+        "on Accept",
         "ask each time",
         "never"
       ],
       "source": "forms (Workday/Greenhouse/Lever)",
-      "default_policy": "Never auto-check boxes that certify submission, attest that information is true and complete, or agree to broad terms beyond reading a privacy policy. Surface them on the apply card.",
+      "default_policy": "Auto-check “I have read and agree to the terms,” attest-true-and-complete, and similar application-certification boxes only during an Accept-initiated fill. Accepting the card is the candidate’s approval for that job. Never check them during prep or an unattended draft.",
       "answerable_default": true
+    },
+    {
+      "id": "data_processing_consent",
+      "section": "consent",
+      "question": "May the agent check a required data-processing or “I consent to the above terms and conditions” box on Accept?",
+      "why": "Some Voluntary Disclosures pages require consent to data collection, transfer, or terms and conditions that reference a privacy policy.",
+      "type": "select",
+      "profile_field": "(Accept-authorized fill policy)",
+      "required": false,
+      "options": [
+        "on Accept",
+        "ask each time",
+        "never"
+      ],
+      "source": "forms (Workday/Greenhouse/Lever)",
+      "answerable_default": true,
+      "default_policy": "Auto-check required data-processing and terms-and-conditions consent boxes during an Accept-initiated fill. Accepting the card is the approval for that job."
     }
   ]
 }

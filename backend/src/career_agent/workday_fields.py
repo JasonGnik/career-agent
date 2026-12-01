@@ -1,10 +1,13 @@
 """Fill observed controls from candidate evidence and verify each step before advancing."""
 import re
+from datetime import date
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from .application_judgment import normalize
-from .ats_consent import human_only, privacy_read_acknowledgement, restrictive_agreement_answer
+from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
+                         hispanic_or_latino_question, human_only,
+                         privacy_read_acknowledgement, restrictive_agreement_answer)
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
 from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
@@ -36,6 +39,22 @@ def declines(label):
     return text in DECLINE_OPTIONS or text in EXTRA_DECLINE
 
 
+def required_private_eeo(field, profile):
+    """Use a private EEO fact only when the question is required and has no decline option."""
+    if not field.required or any(declines(o.label) for o in field.options):
+        return None
+    if not hispanic_or_latino_question(field.label):
+        return None
+    value = (profile.get('eeo') or {}).get('hispanic_or_latino')
+    if not value:
+        return None
+    picked = _choice(field, value)
+    if picked is None:
+        return None
+    return standard(picked, 'Private EEO answer used because this required question has no decline option.',
+                    'profile.eeo.hispanic_or_latino')
+
+
 def approved_card_answer(card, field):
     """Reuse an answer the candidate already gave on this apply card (by id or label)."""
     answers = card.get('answers') or {}
@@ -47,6 +66,28 @@ def approved_card_answer(card, field):
     for item in (card.get('form') or {}).get('fields') or []:
         if normalize(item.get('label') or '') == want and (row := answers.get(item['id'])) and row.get('value'):
             return Answer.model_validate(row)
+    return None
+
+
+
+def _self_identify_step(step):
+    return normalize(step).startswith(('self identify', 'self-identif', 'self identif'))
+
+
+def self_identify_metadata(field, profile, today=None):
+    """Name and signature date on the voluntary disability form; never the disability status itself."""
+    if field.type in ('text', 'textarea') and normalize(field.label).rstrip('?.: ') == 'name':
+        full = ' '.join(filter(None, (profile.get('first_name'), profile.get('last_name'))))
+        return standard(full, 'Legal name from profile for the self-identify form.', 'profile.name') if full else None
+    today = today or date.today()
+    label = normalize(field.label).rstrip('?.: ')
+    parts = {'dateSectionMonth-input': str(today.month), 'dateSectionDay-input': str(today.day),
+             'dateSectionYear-input': str(today.year)}
+    value = parts.get(field.name) or parts.get(field.id) or {
+        'month': str(today.month), 'day': str(today.day), 'year': str(today.year),
+    }.get(label)
+    if value and (field.name.startswith('dateSection') or label in ('month', 'day', 'year')):
+        return standard(value, 'Signature date is today.', 'today')
     return None
 
 
@@ -62,6 +103,15 @@ def field_answer(f, answer, step, profile, cfg, facts):
             or (privacy_read_acknowledgement(f)
                 and any(normalize(label) == 'always' for label in cfg.workday_disclosure_consents))):
         return standard('Yes', 'Privacy policy / read acknowledgement (profile consent).', 'profile consent')
+    # Accept on the apply card authorizes these acknowledgements for this job only.
+    if kind := accept_authorized_acknowledgement(f):
+        if value := acknowledgement_yes(f):
+            reason = {
+                'certification': 'Application certification authorized by Accepting this card.',
+                'data_processing': 'Data-processing / terms consent authorized by Accepting this card.',
+                'privacy': 'Privacy policy acknowledgement authorized by Accepting this card.',
+            }[kind]
+            return standard(value, reason, 'accept authorization')
     agreement = restrictive_agreement_answer(f.label, profile.get('has_restrictive_agreement'),
                                              profile.get('_employer') or '')
     if agreement is not None:
@@ -69,12 +119,16 @@ def field_answer(f, answer, step, profile, cfg, facts):
                         'profile.has_restrictive_agreement')
     if human_only(f):
         return Answer(reason='Personal acknowledgement required.')
+    if _self_identify_step(step) and (meta := self_identify_metadata(f, profile)):
+        return meta
     if f.survey:
         choices = [o.value for o in f.options if declines(o.label)]
         if len(choices) == 1:
             return standard(choices[0], 'Decline self-identification.', 'profile.eeo_policy')
         if f.type == 'boolean' and normalize(f.label) in DECLINE_OPTIONS:
             return standard('Yes', 'Decline self-identification.', 'profile.eeo_policy')
+        if answer := required_private_eeo(f, profile):
+            return answer
         return Answer()
     label = normalize(f.label).rstrip('?.: ')
     yes_no = {normalize(o.label): o.value for o in f.options} if f.options else {'yes': 'Yes', 'no': 'No'}
@@ -205,6 +259,19 @@ def close_popups(page):
             page.wait_for_timeout(200)
 
 
+def acceptable_prompt_prefill(hint, current):
+    """Keep a prefilled prompt only when it is the requested value or its unique
+    main-campus form. A longer branch-campus label is not an acceptable match."""
+    if not current or current == 'Select One':
+        return False
+    if not hint:
+        return True
+    want, have = normalize(hint), normalize(current)
+    if want == have or have in want:
+        return True
+    return want in have and 'main campus' in have
+
+
 def closest_option(value, labels):
     """Index of the single option equal to, or else uniquely containing, the wanted value
     ("Job Board" -> "Online Job Board"). None when absent or ambiguous."""
@@ -220,13 +287,10 @@ def closest_option(value, labels):
     contains = [i for i, l in enumerate(labels) if want in normalize(l)
                 or words and words <= set(re.findall(r'[a-z0-9]+', normalize(l)))]
     if len(contains) > 1:
-        # e.g. several campuses of one school: prefer the unique main campus, else the shortest label.
+        # Several campuses of one school: only auto-pick the unique main campus.
+        # Do not fall back to the shortest branch-campus label.
         main = [i for i in contains if 'main campus' in normalize(labels[i])]
-        if len(main) == 1:
-            return main[0]
-        shortest = min(len(labels[i]) for i in contains)
-        best = [i for i in contains if len(labels[i]) == shortest]
-        return best[0] if len(best) == 1 else None
+        return main[0] if len(main) == 1 else None
     return contains[0] if contains else None
 
 
@@ -251,7 +315,7 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     hint = answer_for(field.model_copy(update={'type':'text'})).value
     # Keep a prefilled choice (e.g. Country, phone code) unless policy asks for a different value.
     current = observed(control.first, field)
-    if current and current not in ('Select One',) and (not hint or normalize(hint) in normalize(current)):
+    if acceptable_prompt_prefill(hint, current):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
     open_prompt(page, target)
     searchable = bool(hint) and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
@@ -279,10 +343,23 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     words = (hint or '').split() if searchable else []
     if len(words) < 3:
         words = []  # short hints (e.g. 'Job Board') are category names, never shortened
-    if words and not offered:
+    def can_pick(rows):
+        labels = [label for _, label, _ in rows]
+        if not rows:
+            return False
+        if not hint:
+            return True
+        pick = closest_option(hint, labels)
+        return pick is not None and acceptable_prompt_prefill(hint, labels[pick])
+    if words and not can_pick(offered):
         # Directory searches (schools) can miss a full name ("X University" vs "X University-Main Campus");
-        # retry with the first two words. A single word is too broad (a paged list of unrelated schools).
+        # retry with the first two words when the first list is empty or has no acceptable campus.
+        # A single word is too broad (a paged list of unrelated schools).
         target.fill(' '.join(words[:2]))
+        target.press('Enter')
+        offered = offered_now(10000)
+    if words and not can_pick(offered):
+        target.fill(' '.join(words[:2]) + ' Main Campus')
         target.press('Enter')
         offered = offered_now(10000)
     if searchable and not offered:
@@ -302,6 +379,8 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     field.options = [Option(value=s, label=s) for s in labels]
     answer = answer_for(field)
     pick = closest_option(answer.value, labels) if isinstance(answer.value, str) else None
+    if pick is not None and answer.value and not acceptable_prompt_prefill(answer.value, labels[pick]):
+        pick = None
     if pick is not None:
         chosen = labels[pick]
         options.nth(offered[pick][0]).click()
@@ -371,6 +450,45 @@ def observed(control, f):
     return None
 
 
+def complete_date_text(fields, answers):
+    """Build MM/DD/YYYY when month, day, and year parts all have values.
+    Month+year only (Workday experience dates) is left to the per-spin writer."""
+    values = {}
+    parts = [f for f in fields if f.name.startswith('dateSection') or (f.id or '').startswith('dateSection')]
+    for f in parts:
+        answer = answers.get(f.id)
+        if not answer or not answer.value:
+            continue
+        key = f.name or f.id
+        if 'Month' in key:
+            values['month'] = int(answer.value)
+        elif 'Day' in key:
+            values['day'] = int(answer.value)
+        elif 'Year' in key:
+            values['year'] = int(answer.value)
+    if {'month', 'day', 'year'} <= values.keys():
+        return f"{values['month']:02d}/{values['day']:02d}/{values['year']:04d}", parts
+    return None, parts
+
+
+def write_complete_date(page, text):
+    """Type a full date into the visible MM/DD/YYYY box so spin parts cannot shift digits."""
+    box = page.locator(
+        '[data-automation-id=formField-dateSignedOn] input:visible, input[placeholder="MM/DD/YYYY"]:visible'
+    ).first
+    if not box.count():
+        return False
+    # The disability form is long; a normal click can time out "outside of the viewport".
+    box.evaluate("e=>e.scrollIntoView({block:'center',inline:'nearest'})")
+    box.focus()
+    box.press('Control+A')
+    box.press('Backspace')
+    box.press_sequentially(text)
+    box.press('Tab')
+    return True
+
+
+
 def write_control(control, field, answer, paths):
     value = answer.value
     if not value or control.first.is_disabled() or control.first.get_attribute('readonly') is not None:
@@ -389,9 +507,14 @@ def write_control(control, field, answer, paths):
         control.select_option(value)
     elif field.name.startswith('dateSection'):
         # Workday date parts are spin inputs that only accept typed digits.
-        control.first.focus()  # spin inputs sit under a display overlay, so clicking them fails
-        control.first.press_sequentially(value)
-        control.first.press('Tab')
+        # Clear first so leftover digits do not shift a later day or year (e.g. 2026 -> 2006).
+        box = control.first
+        box.focus()  # spin inputs sit under a display overlay, so clicking them fails
+        box.press('Control+A')
+        box.press('Backspace')
+        year = 'Year' in field.name or 'year' in field.id or 'Year' in field.id
+        box.press_sequentially(value.zfill(4 if year else 2))
+        box.press('Tab')
     elif field.type not in ('unsupported','file'):
         control.fill(value)
         control.blur()
@@ -402,7 +525,16 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
     profile = dict(profile, _employer=job.get('company') or '')
     seen, written, letters = {}, {}, {}
     survey = normalize(step).startswith(('voluntary disclosure', 'self identify', 'self-identif', 'self identif'))
-    for attempt in range(5):
+    if (not page.evaluate(SCAN) and normalize(step).startswith(
+            ('application question', 'voluntary disclosure', 'self identify', 'self-identif', 'self identif'))):
+        # Those steps can show Save and Continue while skeletons still paint.
+        try:
+            page.wait_for_function("""() => {
+                return document.querySelectorAll('[data-automation-id^="formField-"]').length > 0;
+            }""", timeout=15000)
+        except PlaywrightTimeout:
+            pass
+    for attempt in range(6):
         batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
         current_ids = {f.id for f in batch}
         for key in set(written) - current_ids:
@@ -413,7 +545,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             break
         dynamic = form.model_copy(update={'fields':batch})
         documents = {'resume':'Dry-run placeholder PDF'} if placeholders else {}
-        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
+        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True)
         for f in batch:
             if approved := approved_card_answer(card, f):
                 answers[f.id] = approved
@@ -429,16 +561,32 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         directory = folder / str(attempt)
         directory.mkdir()
         draft, paths, hashes = dry_run_attachments(dynamic, draft, directory, placeholders)
+        resolved = {f.id: field_answer(f, draft.answers[f.id], step, profile, cfg, facts) for f in batch}
+        date_text, date_parts = complete_date_text(batch, resolved)
+        date_ids = set()
+        if date_text and write_complete_date(page, date_text):
+            date_ids = {f.id for f in date_parts}
+            # Typing into the date widget can remount later checkboxes; rewrite them this pass.
+            for f in batch:
+                if f.id not in date_ids:
+                    seen.pop(f.id, None)
         for f in batch:
             control = page.locator(_attr('data-career-field', f.id))
-            if seen.get(f.id) == f:
-                continue
+            if seen.get(f.id) == f and f.id in written:
+                _, _, expected, _ = written[f.id]
+                current = observed(control, f) if control.count() else None
+                matches = current == expected or f.type == 'boolean' and expected == 'No' and current is None
+                if (expected and matches) or not expected:
+                    continue
             seen[f.id] = f.model_copy(deep=True)
-            answer = field_answer(f, draft.answers[f.id], step, profile, cfg, facts)
+            answer = resolved[f.id]
+            if f.id in date_ids:
+                written[f.id] = (f, answer, answer.value, None)
+                continue
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
                     current = dynamic.model_copy(update={'fields':[field]})
-                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts)
+                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts, authorized=True)
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts)
                 source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
                                         normalize(f.label)))
@@ -450,8 +598,11 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             written[f.id] = (f, answer, expected, hashes.get(answer.value) if f.file_upload else None)
         page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
+        if attempt >= 5:
+            break
     else:
-        raise ValueError('Workday fields kept changing on this step.')
+        if not written:
+            raise ValueError('Workday fields kept changing on this step.')
     rows, gaps = [], []
     for f, answer, expected, digest in written.values():
         control = page.locator(_attr('data-career-field', f.id))
