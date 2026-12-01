@@ -4,12 +4,14 @@ from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from itertools import batched, zip_longest
 from threading import Condition, Event
+import httpx
 
 from ..job_identity import canonical_posting
 from ..providers import BudgetStop
 from ..posting_guard import clean_posting
 from .backlog import Backlog, SEEN, company_key
 from .job_key import job_key
+from .employer_url import SUPPORTED, destination
 from .criteria import matches_title, rejection, rule_checks, title_patterns
 from .model import judge, rewrite
 from .outcome import feed_warning, finished_outcome
@@ -164,6 +166,15 @@ class Branch:
             if reason:
                 self.event('filter_reject', **identity, location=job.location, reason=reason)
                 return
+            try:
+                employer = destination(job.url, job.apply_url, transport=getattr(self.source, 'transport', None),
+                                       direct_apply=job.direct_apply)
+            except (ValueError, httpx.HTTPError):
+                employer = {}
+            if (g.criteria.auto_apply_only and job.route in ('freehire_search','linkedin_guest_search',
+                    'greenhouse_site_search','ashby_site_search') and employer.get('ats') not in SUPPORTED):
+                self.event('filter_reject', **identity, reason='No verified auto-apply destination')
+                return
             stats.passed_filter += 1
             # A rejected location at one URL must not suppress a remote opening with the same title.
             skip = g.admissions.admit_judge(stable_key)
@@ -186,7 +197,7 @@ class Branch:
                        judgment=verdict.model_dump(), overall_score=verdict.scores.overall,
                        valid=True, truncated=reply.truncated)
             saved = g.backlog.save(g.run_id, job, verdict, key, company, rule_checks(job, g.criteria, g.today),
-                                   eligibility_unverified=unverified)
+                                   eligibility_unverified=unverified, employer=employer)
             if saved is None:
                 self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
             else:

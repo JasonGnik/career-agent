@@ -1,0 +1,185 @@
+"""Fresh browser per accepted card. Arm one dispatch only after final readback."""
+import os
+import re
+from pathlib import Path
+from time import monotonic
+from urllib.parse import urljoin, urlsplit
+
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
+
+from .application_submission import confirmation, verification_required
+from .ats_filler import SUBMIT_GUARD, fill_fields, prepare_route, readback
+from .ats_schema import required_groups
+
+HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account to (?:apply|continue)|'
+                     r'no longer accepting applications|position has been filled|job (?:is closed|not found)|'
+                     r'verify (?:you are|you.re) human|complete the captcha', re.I)
+
+
+def submit_enabled():
+    return os.getenv('CAREER_ALLOW_SUBMIT') == '1'
+
+
+def blocker(page):
+    text = page.locator('body').inner_text(timeout=5000)
+    match = HANDOFF.search(text)
+    if match:
+        return match.group()
+    if page.locator('input[type=password]:visible, iframe[title*="challenge" i]:visible, '
+                    'iframe[title*="recaptcha" i]:visible, iframe[src*="hcaptcha.com"][title*="checkbox" i]:visible, '
+                    'input[autocomplete=one-time-code]:visible').count() or verification_required(text):
+        return 'Employer requires a login or human verification.'
+    return ''
+
+
+def submit_destination(request, form):
+    p, expected = urlsplit(request.url), urlsplit(form.apply_url)
+    if (p.scheme, p.netloc) != (expected.scheme, expected.netloc) or request.method != 'POST':
+        return False
+    # Tenant-hosted forms use the reviewed job path or Ashby’s GraphQL submission operation.
+    if form.ats == 'ashby' and p.path == '/api/non-user-graphql':
+        try:
+            data = request.post_data_json
+            return isinstance(data, dict) and 'application' in str(data.get('operationName', '')).lower()
+        except (ValueError, PlaywrightError):
+            return False
+    return p.path.rstrip('/') in {expected.path.rstrip('/'), expected.path.rstrip('/') + '/submit',
+                                   expected.path.removesuffix('/apply')}
+
+
+def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None):
+    screenshot = Path(screenshot)
+    screenshot.parent.mkdir(parents=True, exist_ok=True)
+    result = dict(status='needs_manual', reason='', readback=[])
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            context = browser.new_context(service_workers='block')
+            page = context.new_page()
+            armed = sent = redirected = False
+
+            def guarded_transfer(route, *, receipt=False):
+                nonlocal redirected
+                try:
+                    response = route.fetch(max_redirects=0)
+                    if receipt and response.status in (302, 303):
+                        location = urljoin(route.request.url, response.headers.get('location', ''))
+                        origin, target = urlsplit(form.apply_url), urlsplit(location)
+                        if (origin.scheme, origin.netloc) == (target.scheme, target.netloc) and not target.username:
+                            response.dispose()
+                            response = context.request.get(location, max_redirects=0)
+                    if 300 <= response.status < 400:
+                        redirected = True
+                        route.abort()
+                    else:
+                        route.fulfill(response=response)
+                    response.dispose()
+                except PlaywrightError:
+                    route.abort()
+
+            def guard(route):
+                nonlocal sent, redirected
+                req = route.request
+                if armed and not sent and submit_enabled() and submit_destination(req, form):
+                    sent = True
+                    guarded_transfer(route, receipt=True)
+                    return
+                if req.is_navigation_request() and req.frame == page.main_frame:
+                    target, origin = urlsplit(req.url), urlsplit(form.apply_url)
+                    if req.method != 'GET' or (target.scheme, target.netloc) != (origin.scheme, origin.netloc) or (
+                            req.url.split('#')[0] != form.apply_url and not sent):
+                        redirected = True
+                        route.abort()
+                        return
+                    # Playwright only routes the first request in a server redirect chain.
+                    guarded_transfer(route)
+                    return
+                prepare_route(route, form.apply_url, allowed_write=guarded_transfer)
+
+            context.route('**/*', guard)
+            context.add_init_script(SUBMIT_GUARD)
+            try:
+                response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
+                if not response or response.status >= 400:
+                    raise ValueError('The employer form is closed or unavailable.')
+                page.wait_for_function("""()=>!!document.querySelector('input:not([type=hidden]),textarea,select') ||
+                    /no longer accepting|has been filled|sign in|log in|captcha|verify you are human/i.test(document.body.innerText)""",
+                    timeout=12000)
+                if reason := blocker(page):
+                    raise ValueError(reason)
+                if verify_schema:
+                    try:
+                        matches = verify_schema()
+                    except Exception:
+                        raise ValueError('Employer form could not be verified against the approved card.') from None
+                    if not matches:
+                        raise ValueError('Employer form changed since review.')
+                alternate_text = {f.id for f in form.fields if f.type == 'textarea' and f.alternative_group and
+                                  draft.answers[f.id].reason in ('Generated cover letter.', 'Reviewed letter.')}
+                report = fill_fields(page, form, draft, files, file_hashes=hashes, alternate_text=alternate_text)
+                page.wait_for_function("""()=>![...document.querySelectorAll('[data-state=uploading],[data-state=pending],.resume-upload-working')]
+                    .some(e=>e.getClientRects().length)""", timeout=12000)
+                observed = {f['id']: f for f in readback(page, form)}
+                good = set()
+                mismatch = False
+                for field in form.fields:
+                    if field.type == 'hidden':
+                        continue
+                    answer = draft.answers[field.id].value
+                    row = observed.get(field.id, {})
+                    raw = row.get('raw_value')
+                    filled = field.id in report['verified_values']
+                    blank = not (any(raw) if isinstance(raw, list) else raw)
+                    if filled and raw == report['verified_values'][field.id] and (
+                            not field.file_upload or row.get('sha256') == hashes.get(answer)):
+                        state = 'filled'
+                        good.add(field.id)
+                    elif blank and (answer is None or field.id in report['unused_alternatives']):
+                        state = 'blank'
+                    else:
+                        state = 'mismatch'
+                        mismatch = True
+                    result['readback'].append(dict(id=field.id, label=field.label, status=state, value=raw))
+                if mismatch or any(not group & good for group in required_groups(form.fields)):
+                    raise ValueError('Required answers are blank or approved values differ on readback.')
+                if page.evaluate("""()=>[...document.querySelectorAll('input,select,textarea')].some(
+                        e=>e.willValidate && !e.validity.valid)"""):
+                    raise ValueError('The employer has an additional required or invalid control.')
+                if page.locator('[aria-invalid=true]:visible, [role=checkbox][aria-required=true][aria-checked=false]:visible').count():
+                    raise ValueError('The employer reports an invalid or unanswered control.')
+                if redirected or page.url.split('#')[0] != form.apply_url:
+                    raise ValueError('Unexpected employer redirect.')
+                if reason := blocker(page):
+                    raise ValueError(reason)
+                if authorized and submit_enabled():
+                    before = page.locator('body').inner_text()
+                    button = page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible')
+                    if button.count() != 1 or confirmation(before, company, page.url, form.apply_url):
+                        raise ValueError('Cannot identify a unique submission action and fresh confirmation.')
+                    armed = True
+                    page.evaluate('window.__careerSubmitOnce=true')
+                    button.click(timeout=5000)
+                    deadline = monotonic() + 8
+                    while monotonic() < deadline:
+                        text = page.locator('body').inner_text(timeout=3000)
+                        # Local fixture uses the same URL and an explicit company receipt.
+                        local = urlsplit(form.apply_url).hostname in ('127.0.0.1', 'localhost')
+                        if sent and (confirmation(text, company, page.url, form.apply_url) or
+                                local and page.url == form.apply_url and confirmation(text, company)):
+                            result.update(status='submitted', evidence={'kind': 'browser_confirmation',
+                                          'text': text[:2500], 'url': page.url})
+                            break
+                        page.wait_for_timeout(150)
+                    else:
+                        raise ValueError('Submission confirmation unavailable. Reconcile before any further action.')
+                else:
+                    result.update(status='dry_run_filled', reason='Filled, not submitted (dry run)')
+            except ValueError as exc:
+                result['reason'] = str(exc)
+            except PlaywrightError:
+                result['reason'] = 'Unexpected employer redirect.' if redirected else 'Employer form unavailable or browser control timed out.'
+            finally:
+                page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
+        finally:
+            browser.close()
+    return result

@@ -16,7 +16,7 @@ SUBMIT_GUARD = """document.addEventListener('submit',event=>{
 },true)"""
 
 
-def prepare_route(route: Route, apply_url: str) -> None:
+def prepare_route(route: Route, apply_url: str, *, allowed_write=None) -> None:
     """Keep the document on this job. Permit reads and file transfer, never dispatch an application."""
     req = route.request
     p = urlsplit(req.url)
@@ -38,8 +38,11 @@ def prepare_route(route: Route, apply_url: str) -> None:
             except (ValueError, TypeError, PlaywrightError):
                 pass
         if not (p.scheme == 'https' and (signed_put or read_query or
-                upload and req.method in ('POST', 'PUT') and not re.search(r'submit|/apply(?:/|$)|/postings/|/boards/', path))):
+                upload and req.method in ('POST', 'PUT') and not re.search(r'submit|/apply(?:/|$)|/applications?(?:/|$)|/postings/|/boards/', path))):
             route.abort()
+            return
+        if allowed_write:
+            allowed_write(route)
             return
     route.fallback()
 
@@ -242,7 +245,7 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
 
 
 def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str, Path],
-                *, file_hashes: dict[str, str] | None = None) -> dict:
+                *, file_hashes: dict[str, str] | None = None, alternate_text: set[str] | None = None) -> dict:
     if page.url.split('#')[0] != form.apply_url:
         raise ValueError('Active tab differs from the application URL.')
     page.evaluate('() => {' + SUBMIT_GUARD + '}')
@@ -250,16 +253,32 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
     verified_values = {}
     failures = {}
     handoffs = []
+    attached_groups = set()
+    unused_alternatives = []
     for field in sorted(form.fields, key=lambda f: not f.file_upload):
         value = draft.answers[field.id].value
         if (value is None or field.type in ('hidden', 'unsupported')
                 or field.survey and draft.answers[field.id].source != 'job_answer'):
             continue
         try:
-            controls = _controls(page, form, field)
+            # Greenhouse pairs a letter upload with an optional, often unmounted
+            # manual-paste control. The PDF already supplies this exact letter.
+            redundant = field.id in (alternate_text or ()) and field.alternative_group in attached_groups
+            try:
+                controls = _controls(page, form, field)
+            except SelectorMissing:
+                if redundant:
+                    unused_alternatives.append(field.id)
+                    continue
+                raise
+            if redundant and not controls.first.is_visible():
+                unused_alternatives.append(field.id)
+                continue
             kind = _kind(controls)
             if field.file_upload and kind == 'file' and isinstance(value, str):
                 verified_values[field.id] = _upload(page, controls, field, files[value], (file_hashes or {}).get(value))
+                if field.alternative_group and value == 'cover_letter':
+                    attached_groups.add(field.alternative_group)
             else:
                 verified_values[field.id] = _set(page, controls, kind, field, value)
             filled.add(field.id)
@@ -268,6 +287,7 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
             if field.required and isinstance(exc, SelectorMissing):
                 handoffs.append(field.id)
     return {'filled_fields': sorted(filled), 'verified_values': verified_values, 'failures': failures, 'selector_handoffs': handoffs,
+            'unused_alternatives': unused_alternatives,
             'missing_required': [sorted(g) for g in required_groups(form.fields) if not g & filled],
             **coverage(form.fields, filled), 'submitted': False}
 

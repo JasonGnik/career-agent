@@ -1,5 +1,10 @@
 """Candidate-scoped backlog, guarded against concurrent writers by SQLite."""
 import json
+import time
+
+import httpx
+
+from .employer_url import destination
 from dataclasses import asdict
 
 from ..job_identity import canonical_posting
@@ -108,7 +113,7 @@ class Backlog:
         with self.store.db() as db:
             return self.known(db, key, company, identity)
 
-    def save(self, run_id, job, judgment, key, company, rules=(), *, eligibility_unverified=True):
+    def save(self, run_id, job, judgment, key, company, rules=(), *, eligibility_unverified=True, employer=None):
         identity = job_key(job.company, job.title, job.url, job.provider_id)
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -121,11 +126,29 @@ class Backlog:
                 (scope,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,created_at,assessment,
                  technical,experience,behavioral,career,overall,strengths,gaps)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
-                (self.scope, run_id, key, company, company, identity, job.route, json.dumps(asdict(job)), now(),
+                (self.scope, run_id, key, company, company, identity, job.route, json.dumps({**asdict(job), **(employer or {})}), now(),
                  json.dumps(assessment), scores.technical, scores.experience, scores.behavioral, scores.career,
                  scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps)))
             row = cursor.fetchone()
             return row[0] if row else None
+
+    def resolve(self, job_id, *, transport=None):
+        with self.store.db() as db:
+            row = db.execute('SELECT posting FROM finder_jobs WHERE scope=? AND id=?',
+                             (self.scope, job_id)).fetchone()
+        if not row:
+            raise ValueError('Unknown Finder job')
+        job = json.loads(row[0])
+        if job.get('ats') or job.get('resolve_after', 0) > time.time():
+            return job
+        try:
+            update = destination(job['url'], job.get('apply_url'), transport=transport, direct_apply=job.get('direct_apply'))
+        except (httpx.HTTPError, ValueError):
+            update = {'resolve_after': time.time() + 60}
+        with self.store.db() as db:
+            db.execute('UPDATE finder_jobs SET posting=json_patch(posting,?) WHERE scope=? AND id=?',
+                       (json.dumps(update), self.scope, job_id))
+        return {**job, **update}
 
     def save_position(self, run_id, job_id):
         # Committed integer IDs preserve insertion order even if another branch logs its event first.

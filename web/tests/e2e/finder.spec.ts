@@ -110,6 +110,8 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   await expect(card.getByRole('heading',{name:'Implementation Engineer'})).toBeVisible();
   await expect(card).toContainText('2 of 2');
   await page.keyboard.press('s');
+  await page.getByRole('button', {name:'Too senior'}).click();
+  await page.getByRole('button', {name:'Confirm skip'}).click();
   await expect(page.getByRole('heading',{name:'All caught up.'})).toBeVisible();
   expect(state.labels).toEqual(['1:yes','2:no']);
   await page.reload();

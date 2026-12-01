@@ -1,0 +1,368 @@
+"""Candidate-scoped Apply deck. API, CLI and worker share queue transitions."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+from collections import Counter
+from pathlib import Path
+
+
+from .applications import _write
+from .ats_consent import human_only
+from .ats_drafting import Answer, Draft
+from .ats_forms import read_form
+from .ats_schema import ApplicationForm, coverage, parse_posting, required_groups
+from .claim_checker import metered_calls
+from .deck_answers import cover_field, draft_answers, load_profile, memory_key, posting_salary, standard
+from .deck_browser import fill_approved, submit_enabled
+from .deck_writing import letter_pdf, write_materials
+from .finder.backlog import Backlog, company_key
+from .finder.model import verdict_band
+from .finder.profile import profile_summary
+from .store import Store, ident, now
+
+KIND = 'apply_card'
+REVIEW = ('ready', 'needs_you', 'unsupported')
+
+
+def app_id(job_id):
+    return 'finder-' + str(int(job_id))
+
+
+def _card(db, scope, job_id):
+    row = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
+                     (scope, KIND, app_id(job_id))).fetchone()
+    if not row:
+        raise ValueError('Apply card not found.')
+    return json.loads(row[0])
+
+
+def transition(db, scope, card, status, **changes):
+    stamp = now()
+    card.update(status=status, updated_at=stamp, version=card.get('version', 0) + 1, **changes)
+    key = app_id(card['finder_id'])
+    _write(db, scope, KIND, key, card, stamp)
+    prior = db.execute("SELECT payload FROM records WHERE scope=? AND kind='application' AND id=?", (scope, key)).fetchone()
+    record = json.loads(prior[0]) if prior else {'events': []}
+    event = dict(id=ident(), status=status, occurred_at=stamp, note=card.get('reason', ''),
+                 origin='browser_confirmation' if status == 'submitted' else 'apply_deck', evidence=changes.get('evidence'))
+    record.update(job_id=key, job=card['job'], url=card['job'].get('employer_url') or card['job']['url'],
+                  ats=card['job'].get('ats'), status=status, version=card['version'], updated_at=stamp,
+                  accepted_at=card.get('accepted_at'), cost_usd=card.get('cost_usd', 0),
+                  screenshot=card.get('screenshot'), events=[*record['events'], event])
+    if status == 'submitted':
+        record['submitted_at'] = stamp
+    _write(db, scope, 'application', key, record, stamp)
+
+
+def queue(db, scope, job_id, stage, offline):
+    rid = ident()
+    payload = dict(agent='apply_deck', stage=stage, finder_id=job_id, offline=offline)
+    db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (rid, scope, 'queued', json.dumps(payload), now()))
+    return rid
+
+
+def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note=None):
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT * FROM finder_jobs WHERE scope=? AND id=?', (scope, job_id)).fetchone()
+        if not row or row['status'] not in ('new','saved'):
+            raise ValueError('Choose an active Finder job.')
+        db.execute("UPDATE finder_jobs SET status='saved',feedback='yes',note=coalesce(?,note) WHERE scope=? AND id=?",
+                   (note, scope, job_id))
+        existing = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
+                              (scope, KIND, app_id(job_id))).fetchone()
+        if existing:
+            current = json.loads(existing[0])
+            if from_finder or current['status'] != 'needs_manual' or current.get('accepted_at'):
+                return current
+        job = json.loads(row['posting'])
+        assessment = json.loads(row['assessment'] or '{}')
+        job.update({k: assessment[k] for k in ('salary','employment_type') if assessment.get(k)})
+        job.update(overall=row['overall'], band=verdict_band(row['overall']) if row['overall'] is not None else None)
+        rid = queue(db, scope, job_id, 'prepare', offline)
+        card = current if existing else {}
+        card.update(finder_id=job_id, job=job, prep_run_id=rid, offline=offline)
+        transition(db, scope, card, 'preparing', reason='')
+        return card
+
+
+def save_pdf(root, content):
+    digest = hashlib.sha256(content).hexdigest()
+    folder = root / 'apply-documents' / digest
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / 'cover-letter.pdf'
+    temp = folder / ident()
+    temp.write_bytes(content)
+    temp.replace(path)
+    return str(path)
+
+
+def missing(form, answers):
+    present = {key for key, a in answers.items() if a['value']}
+    return [sorted(g) for g in required_groups(form.fields) if not g & present]
+
+
+def prep(store, scope, card, *, reader=read_form, call=None, transport=None):
+    job = card['job']
+    resolved = Backlog(store, scope).resolve(card['finder_id'], transport=transport)
+    if not resolved.get('ats'):
+        raise ValueError('Employer redirect unavailable. Retry preparation later.')
+    job.update({k: resolved[k] for k in ('employer_url', 'ats')})
+    job['salary'] = posting_salary(job) or None
+    posting = parse_posting(job['employer_url'])
+    if not posting:
+        return 'unsupported', dict(job=job, reason='Apply manually: ' + job['ats'])
+    form = reader(posting)
+    if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
+        raise ValueError('Employer form identity changed.')
+    profile, files, cfg = load_profile(store, scope)
+    answers, questions = draft_answers(store, scope, form, job, profile,
+                                       {k: Path(v).name for k, v in files.items()}, cfg)
+    facts = profile_summary(store, scope)['facts']
+    call = call or metered_calls(store, scope, card['prep_run_id'], job_id=app_id(card['finder_id']))
+    try:
+        letter, prose, citations, flags = write_materials(call, job, facts, questions)
+    except Exception as exc:
+        # The job and its free, deterministic answers remain reviewable after a cap or provider failure.
+        letter, prose, citations = '', {}, []
+        flags = [f'Writing paused ({type(exc).__name__}). Review or supply the missing text.']
+    if letter:
+        files['cover_letter'] = save_pdf(store.app_path.parent, letter_pdf(letter))
+    for f in form.fields:
+        if human_only(f) or f.type in ('unsupported', 'hidden') or f.survey:
+            continue
+        if letter and cover_field(f) and f.type in ('file','text','textarea'):
+            answers[f.id] = standard('cover_letter' if f.file_upload else letter, 'Generated cover letter.', 'model draft')
+        elif f.id in prose:
+            value, refs = prose[f.id]
+            answers[f.id] = Answer(value=value, source='model draft', evidence=refs, reason='Checked against cited facts.')
+    values = {k: a.model_dump() for k, a in answers.items()}
+    blanks = missing(form, values)
+    return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), answers=values,
+        files=files, hashes={k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()},
+        letter=letter, citations=citations, flags=flags, missing=blanks)
+
+
+def attachment(store, job_id, field_id, content):
+    if not content.startswith(b'%PDF-') or len(content) > 5_000_000:
+        raise ValueError('Choose a PDF of at most 5 MB.')
+    digest = hashlib.sha256(content).hexdigest()
+    folder = store.app_path.parent / 'apply-uploads' / app_id(job_id) / hashlib.sha256(field_id.encode()).hexdigest()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (digest + '.pdf')
+    temp = folder / ident()
+    temp.write_bytes(content)
+    temp.replace(path)
+    return digest
+
+
+def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False):
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        card = _card(db, scope, job_id)
+        if card['version'] != version or card['status'] not in REVIEW:
+            raise ValueError('This card has changed. Reload the deck.')
+        if action == 'reject':
+            db.execute("UPDATE finder_jobs SET status='skipped',feedback='no',note=? WHERE scope=? AND id=?",
+                       (note, scope, job_id))
+            transition(db, scope, card, 'rejected_by_user', reason=note)
+            return card
+        if action not in ('accept','save') or card['status'] == 'unsupported':
+            raise ValueError('This card requires a manual application.')
+        if action == 'accept' and live != (submit_enabled() and not card.get('offline')):
+            raise ValueError('Submit mode changed. Reload the deck before accepting.')
+        form = ApplicationForm.model_validate(card['form'])
+        fields = {f.id: f for f in form.fields}
+        answers = card['answers']
+        if letter is not None and letter != card['letter']:
+            card['letter'] = letter.strip()
+            if card['letter']:
+                data = letter_pdf(card['letter'])
+                card['files']['cover_letter'] = save_pdf(store.app_path.parent, data)
+                card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
+            else:
+                card['files'].pop('cover_letter', None)
+                card['hashes'].pop('cover_letter', None)
+            for f in form.fields:
+                if cover_field(f) and not human_only(f) and f.type in ('text','textarea','file'):
+                    value = ('cover_letter' if f.file_upload else card['letter']) if card['letter'] else None
+                    answers[f.id] = standard(value, 'Reviewed letter.', 'job_answer').model_dump()
+        for key, value in (edits or {}).items():
+            f = fields.get(key)
+            if not f or f.type in ('hidden','unsupported'):
+                raise ValueError('Unknown or unsupported form control.')
+            if value is not None and (not isinstance(value, (str, list)) or
+                    isinstance(value, list) and not all(isinstance(v, str) for v in value)):
+                raise ValueError('Answers must be text or offered choices.')
+            if isinstance(value, list) != (f.type == 'multi_select') and value is not None:
+                raise ValueError('Invalid answer type.')
+            if isinstance(value, str):
+                value = value.strip()
+            if value and f.file_upload:
+                if not re.fullmatch('[0-9a-f]{64}', value):
+                    raise ValueError('Choose a local PDF for this field.')
+                path = store.app_path.parent / 'apply-uploads' / app_id(job_id) / hashlib.sha256(key.encode()).hexdigest() / (value + '.pdf')
+                if not path.is_file():
+                    raise ValueError('Selected upload is unavailable.')
+                role = 'upload-' + value
+                card['files'][role], card['hashes'][role], value = str(path), value, role
+            if f.type == 'boolean' and value and value not in ('Yes','No'):
+                raise ValueError('Choose Yes or No.')
+            if value and f.type in ('single_select','multi_select'):
+                if not set(value if isinstance(value, list) else [value]) <= {o.value for o in f.options}:
+                    raise ValueError('Choose an offered option.')
+            answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
+        blanks = missing(form, answers)
+        if action == 'accept' and blanks and not anyway:
+            raise ValueError('Complete required fields or explicitly accept anyway.')
+        for f in form.fields:
+            value = answers[f.id]['value']
+            key = memory_key(f, card['job']['company'])
+            if value and key and (f.id in (edits or {}) or action == 'accept' and answers[f.id]['source'] == 'model draft'):
+                values = value if isinstance(value, list) else [value]
+                labels = {o.value: o.label for o in f.options}
+                _write(db, scope, 'apply_answer', key, dict(question=f.label, answer='\n'.join(labels.get(v,v) for v in values),
+                       finder_id=job_id, approved_at=now()), now())
+        if action == 'save':
+            transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
+            return card
+        rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
+        transition(db, scope, card, 'filling', accepted_at=now(), apply_run_id=rid, missing=blanks,
+                   authorized_submit=live and not blanks)
+        return card
+
+
+def execute_deck(store, run, *, reader=read_form, call=None, filler=fill_approved, transport=None):
+    payload, scope = run['payload'], run['scope']
+    card = store.get(scope, KIND, app_id(payload['finder_id']))
+    stage = payload['stage']
+    updates = {}
+    if payload.get('offline'):
+        from .deck_offline import offline_services
+        reader, call, filler = offline_services()
+    try:
+        if stage == 'prepare':
+            status, updates = prep(store, scope, card, reader=reader, call=call, transport=transport)
+        else:
+            form = ApplicationForm.model_validate(card['form'])
+            posting = parse_posting(card['job']['employer_url'])
+            if not posting or form.apply_url != posting.apply_url:
+                raise ValueError('Employer identity changed since review.')
+            draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
+            shot = store.app_path.parent / 'apply-screenshots' / (app_id(card['finder_id']) + '.png')
+            updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
+                             card['job']['company'], shot, authorized=card['authorized_submit'],
+                             verify_schema=lambda: reader(posting) == form)
+            status = updates.pop('status')
+            if shot.is_file():
+                updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"
+    except Exception as exc:
+        # Provider/validation errors may contain contact fields and raw request bodies.
+        status = 'needs_manual'
+        reason = str(exc) if type(exc) is ValueError and len(str(exc)) < 180 else f'{stage.capitalize()} stopped ({type(exc).__name__}).'
+        updates = dict(reason=reason)
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        current = _card(db, scope, payload['finder_id'])
+        if stage == 'prepare':
+            cost = store.run_cost(scope, run['id'])
+            updates.update(cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'], held_usd=cost['reserved_usd'])
+        transition(db, scope, current, status, **updates)
+        db.execute("UPDATE runs SET status=?,payload=json_set(payload,'$.summary',?) WHERE scope=? AND id=?",
+                   ('failed' if status == 'needs_manual' else 'completed', status, scope, run['id']))
+    return current
+
+
+def saved_ids(store, scope):
+    with store.db() as db:
+        return [r[0] for r in db.execute("""SELECT id FROM finder_jobs f WHERE scope=? AND status='saved'
+            AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind=? AND r.id='finder-'||f.id)
+            ORDER BY id""", (scope,KIND))]
+
+
+def deck(store, scope):
+    cards = store.all(scope, KIND)
+    by_company = {}
+    for app in store.all(scope, 'application'):
+        date = app.get('submitted_at') or app.get('accepted_at')
+        if not date and app.get('status') in ('submitted','applied','interview','accepted','offer'):
+            date = app.get('updated_at') or app['created_at']
+        if date:
+            key = company_key((app.get('job') or {}).get('company', ''))
+            by_company.setdefault(key, []).append((app['id'], date[:10]))
+    for card in cards:
+        job = card['job']
+        prior = by_company.get(company_key(job['company']), [])
+        card['already_applied'] = max((day for key, day in prior if key != card['id']), default=None)
+        card['job'] = {k:job.get(k) for k in ('company','title','location','url','employer_url','ats',
+                                               'overall','band','employment_type','salary')}
+        card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
+        for key in ('hashes','citations'):
+            card.pop(key, None)
+        if card['status'] not in REVIEW:
+            for key in ('form','answers','letter','attachments'):
+                card.pop(key, None)
+    counts = Counter(c['status'] for c in cards)
+    return dict(cards=cards, counts=counts, unprepared=len(saved_ids(store, scope)), submit_enabled=submit_enabled(),
+                cost_usd=sum(c.get('cost_usd',0) for c in cards))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=('prepare','accept','status'))
+    parser.add_argument('id', nargs='?', type=int)
+    parser.add_argument('--edits', default='{}', help='JSON object keyed by form field ID')
+    parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--accept-anyway', action='store_true')
+    args = parser.parse_args()
+    root = Path(os.getenv('CAREER_DATA_DIR', Path(__file__).resolve().parents[3] / '.data'))
+    scope = 'local-candidate'
+    store = Store(root / 'deck-offline' if args.offline else root)
+    Backlog(store, scope)
+    if args.offline:
+        from .deck_offline import seed
+        seed(store, scope)
+    if args.action == 'status':
+        snapshot = deck(store, scope)
+        summary = {k:v for k,v in snapshot.items() if k != 'cards'}
+        summary['cards'] = []
+        for c in snapshot['cards']:
+            if args.id is not None and c['finder_id'] != args.id:
+                continue
+            item = {k:c.get(k) for k in ('finder_id','status','cost_usd','held_usd','reason','screenshot','missing')}
+            if args.id is not None and c.get('form'):
+                item['questions'] = [{**{k:f[k] for k in ('id','label','type','required','options')},
+                                      'source': c['answers'][f['id']]['source'] or 'needs you'} for f in c['form']['fields']]
+            summary['cards'].append(item)
+        print(json.dumps(summary, indent=2))
+        return
+    if args.id is None:
+        parser.error('A Finder job ID is required.')
+    with (store.app_path.parent / 'worker.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.action == 'prepare':
+            card = enqueue_prep(store, scope, args.id, offline=args.offline)
+            rid = card['prep_run_id']
+        else:
+            card = store.get(scope, KIND, app_id(args.id))
+            if not card:
+                parser.error('Prepare the Finder job first.')
+            edits = json.loads(args.edits)
+            if not isinstance(edits, dict):
+                parser.error('--edits requires a JSON object keyed by question ID.')
+            card = decide(store, scope, args.id, action='accept', version=card['version'], edits=edits,
+                          anyway=args.accept_anyway, live=submit_enabled() and not args.offline)
+            rid = card['apply_run_id']
+        with store.db() as db:
+            claimed = db.execute("UPDATE runs SET status='running' WHERE scope=? AND id=? AND status='queued' RETURNING payload",
+                                 (scope, rid)).fetchone()
+        if claimed:
+            card = execute_deck(store, dict(id=rid, scope=scope, payload=json.loads(claimed[0])))
+        print(json.dumps({k:card.get(k) for k in ('finder_id','status','cost_usd','reason','screenshot')}, indent=2))
+
+
+if __name__ == '__main__':
+    main()

@@ -9,6 +9,7 @@ from time import monotonic, sleep
 import httpx
 
 from ..discovery import public_url
+from .employer_url import SUPPORTED
 from .criteria import JobRecord, matches_title, title_patterns
 from .job_key import employer_name, readable_company
 from .options import CITIES
@@ -98,6 +99,8 @@ def opening(row):
                      experience_years_min=years if type(years) is int and years >= 0 else None,
                      company_token=token if isinstance(token, str) else None,
                      company_type=enrichment.get('company_type'), company_size=enrichment.get('company_size'),
+                     apply_url=row.get('apply_url') if isinstance(row.get('apply_url'), str) else '',
+                     direct_apply=row.get('direct_apply') is True,
                      provider_id='freehire:' + str(row['public_slug']) if row.get('public_slug') else '')
 
 
@@ -138,6 +141,8 @@ class Freehire:
         terms = [re.sub(r'\s+OR\s+', ' ', t) for t in titles]
         params = [('q', ' OR '.join('title:' + t for t in terms)), ('description_format', 'text'),
                   ('limit', str(PAGE_SIZE))]
+        if criteria.auto_apply_only:
+            params.extend(('source', source) for source in SUPPORTED)
         params.extend(('seniority', LEVELS[v]) for v in criteria.experience_levels if v in LEVELS)
         if criteria.posted_within_days is not None:
             params.append(('posted_within_days', str(criteria.posted_within_days)))

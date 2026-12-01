@@ -99,6 +99,7 @@ def test_prepare_guard_aborts_submit_requests(url, body):
 
 
 def test_workflow_binds_tailored_file_and_live_values_to_approval(tmp_path, monkeypatch):
+    monkeypatch.setattr('career_agent.deck_browser.submit_enabled', lambda: True)
     posting, form, _ = replica('airbnb')
     store = setup(tmp_path)
     save_application_profile(store, SCOPE, {**PROFILE,'answers':SAVED})

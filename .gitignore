@@ -48,3 +48,9 @@ docs/next-milestone.md
 # Private Finder preferences.
 criteria.yaml
 finder-preferences.json
+
+# Private Apply deck inputs and browser evidence.
+apply-profile.json
+apply-documents/
+apply-uploads/
+apply-screenshots/

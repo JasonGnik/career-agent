@@ -23,6 +23,7 @@ TRANSITIONS = {
     'submitted': {'interview', 'offer', 'rejected', 'withdrawn'},
     'interview': {'interview', 'offer', 'rejected', 'withdrawn'},
     'offer': {'accepted', 'rejected', 'withdrawn'},
+    'needs_manual': {'submitted','withdrawn'}, 'dry_run_filled': {'submitted','withdrawn'},
     'accepted': set(), 'rejected': set(), 'withdrawn': set(),
 }
 
@@ -291,6 +292,7 @@ def tracker_summary(store, scope, no_response_days=14):
     current, increments = {}, {}
     instant = datetime.now(timezone.utc)
     tz = ZoneInfo(store.preferences(scope).get('timezone', 'America/Chicago'))
+    daily = {}
     no_response = 0
     for row in rows:
         status = row.get('status', 'needs_input')
@@ -298,18 +300,27 @@ def tracker_summary(store, scope, no_response_days=14):
         seen = set()
         for event in row.get('events', []):
             milestone = event.get('status')
+            if milestone in ('submitted','dry_run_filled') and milestone not in seen:
+                day = datetime.fromisoformat(event['occurred_at']).astimezone(tz).date().isoformat()
+                daily.setdefault(day, dict(submitted=0, dry_run_filled=0))[milestone] += 1
+                if milestone == 'dry_run_filled':
+                    seen.add(milestone)
             if milestone not in totals or milestone in seen: continue
             seen.add(milestone)
             stamp = datetime.fromisoformat(event['occurred_at']).astimezone(tz).date().isoformat()
             increments.setdefault(stamp, {k: 0 for k in MILESTONES})[milestone] += 1
             totals[milestone] += 1
         submitted_at = row.get('submitted_at')
+        if submitted_at and 'submitted' not in seen:
+            day = datetime.fromisoformat(submitted_at).astimezone(tz).date().isoformat()
+            daily.setdefault(day, dict(submitted=0, dry_run_filled=0))['submitted'] += 1
         if status == 'submitted' and submitted_at and datetime.fromisoformat(submitted_at) <= instant - timedelta(days=no_response_days):
             no_response += 1
     running, series = {k: 0 for k in MILESTONES}, []
     for date in sorted(increments):
         for key in running: running[key] += increments[date][key]
         series.append({'date': date, **running})
-    return {'totals': totals, 'current': current, 'no_response': no_response,
+    return {'daily': [dict(date=k, **daily[k]) for k in sorted(daily)],
+            'cost_usd': sum(r.get('cost_usd', 0) for r in rows), 'totals': totals, 'current': current, 'no_response': no_response,
             'no_response_days': no_response_days, 'series': series, 'timezone': str(tz),
-            'counting': 'First milestone per application; manually reported outcomes; no response is aged pending, not rejection.'}
+            'counting': 'First milestone per application. Submissions use employer confirmation or a manual report. No response counts aged pending applications.'}

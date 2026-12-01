@@ -67,6 +67,7 @@ class EmployerForm:
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr('career_agent.deck_browser.submit_enabled', lambda: True)
     store = setup(tmp_path)
     forms = [EmployerForm(key) for key in ('one','two')]
     by_page = {form.page: form for form in forms}

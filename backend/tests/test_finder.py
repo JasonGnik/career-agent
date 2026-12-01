@@ -97,7 +97,7 @@ def test_freehire_alone_reaches_twenty_using_later_pages_and_all_rewritten_title
             batch = titles.index(query.split(' OR ')[0].removeprefix('title:'))
             rows = [dict(title='Data Analyst', company=f'Company {batch}-{i}', location='Remote',
                          countries=['us'], work_mode='remote', description='SQL reporting',
-                         posted_at=TODAY.isoformat(), url=f'https://example.test/jobs/{batch}-{i}') for i in range(10)]
+                         posted_at=TODAY.isoformat(), url=f'https://job-boards.greenhouse.io/demo/jobs/{batch}0{i}') for i in range(10)]
         return httpx.Response(200, json={'data': rows})
 
     source = Freehire(httpx.MockTransport(handle))
@@ -762,8 +762,11 @@ def test_freehire_only_saves_and_retains_100_after_filters(tmp_path, monkeypatch
                                salary_min=70000, target_count=100))
     pages = []
     def handle(request):
+        if request.url.path.startswith('/api/v1/go/'):
+            return httpx.Response(302, headers={'Location': 'https://job-boards.greenhouse.io/demo/jobs/123'})
         params = request.url.params
         place = params.get('cities') or 'Remote'
+        assert params.get_list('source') == ['greenhouse', 'ashby', 'lever']
         assert int(params['limit']) == 100 and int(params['offset']) + 100 <= 10000
         if place == 'Remote':
             assert params['countries'] == 'us' and params['work_mode'] == 'remote'
@@ -780,11 +783,13 @@ def test_freehire_only_saves_and_retains_100_after_filters(tmp_path, monkeypatch
                              if i == 2 else {}))
         return httpx.Response(200, json={'data': rows, 'meta': {'total': 10000}})
     monkeypatch.setattr('career_agent.finder.freehire.sleep', lambda _: None)
+    monkeypatch.setattr('career_agent.finder.employer_url.sleep', lambda _: None)
     source = Freehire(httpx.MockTransport(handle))
     runner = graph(tmp_path, config=config, registry={source.route: source})
     ranked, summary = runner.run()
     assert summary['stop_reason'] == 'target_reached' and summary['overall']['search_credits'] == 0
     assert summary['overall']['good_saved'] == len(ranked) == summary['overall']['judged'] == 100
+    assert all(row['ats'] == 'greenhouse' for row in ranked)
     assert {place for place, _ in pages} == {'Chicago', 'New York', 'San Francisco', 'Austin', 'Remote'}
     assert len(set(pages)) == len(pages) == 20 and summary['overall']['filter_rejects'] == 60
 

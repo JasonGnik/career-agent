@@ -155,14 +155,22 @@ def finder_router(store, scope):
         rows, _ = backlog.rank(engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date(), trim=False)
         fields = ('id', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
                   'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
-                  'employment_type', 'salary', 'remote_status', 'posting_flag')
+                  'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url')
+        for row in rows:
+            if not row.get('ats'):
+                resolved = backlog.resolve(row['id'])
+                row.update({k: resolved.get(k) for k in ('ats', 'employer_url')})
         return [{k: r.get(k) for k in fields} for r in rows]
 
     @router.post('/jobs/{job_id}/feedback')
     def feedback(job_id: int, body: Label):
         status = 'saved' if body.feedback == 'yes' else 'skipped'
         try:
-            backlog.mark(job_id, body.feedback, body.note, status, backlog_only=True)
+            if body.feedback == 'yes':
+                from ..apply_deck import enqueue_prep
+                enqueue_prep(store, scope, job_id, from_finder=True, note=body.note)
+            else:
+                backlog.mark(job_id, body.feedback, body.note, status, backlog_only=True)
         except ValueError as exc:
             raise HTTPException(404, 'Job is no longer in this Finder backlog') from exc
         return {'id': job_id, 'status': status, 'feedback': body.feedback}

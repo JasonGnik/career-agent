@@ -43,6 +43,9 @@ def tick(store, *, recover=False):
             execute(store, run)
         elif agent == 'finder':
             execute_finder(store, run)
+        elif agent == 'apply_deck':
+            from .apply_deck import execute_deck
+            execute_deck(store, run)
         elif agent == 'writing':
             execute_writing(store, run)
         else:
