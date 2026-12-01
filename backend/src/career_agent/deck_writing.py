@@ -1,4 +1,4 @@
-"""One joint writing pass and one inexpensive evidence review, charged to the prep run."""
+"""Draft, audit with targeted repairs, and recheck revised units within one prep run."""
 import re
 from io import BytesIO
 from xml.sax.saxutils import escape
@@ -9,6 +9,7 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph as PdfParagraph
 
 from .application_judgment import question_category
+from .ats_drafting import Answer
 from .claim_checker import Step, sentence_texts
 from .cover_letter import Paragraph, STYLE, posting_context
 from .models import StrictModel
@@ -18,7 +19,7 @@ from .writing import check_numbers
 
 class ProseAnswer(StrictModel):
     text: str = Field(min_length=1, max_length=2400, description='Complete response. Use 2–3 sentences for motivation questions.')
-    fact_ids: list[str] = Field(min_length=1, description='Profile evidence supporting this response.')
+    fact_ids: list[str] = Field(description='Cite profile evidence supporting this response.')
 
 
 class Response(StrictModel):
@@ -27,12 +28,23 @@ class Response(StrictModel):
 
 
 class Materials(StrictModel):
-    paragraphs: list[Paragraph] = Field(max_length=4)
+    paragraphs: list[Paragraph]
     responses: list[Response]
 
 
 class Audit(StrictModel):
     supported_indices: list[int]
+
+
+class Repair(StrictModel):
+    index: int
+    reason: str
+    text: str = Field(max_length=2400, description='Replacement wording, or empty to drop the claim.')
+    fact_ids: list[str]
+
+
+class Review(Audit):
+    repairs: list[Repair] = Field(default_factory=list)
 
 
 WRITE = Step('draft_apply_card', Materials,
@@ -46,16 +58,22 @@ WRITE = Step('draft_apply_card', Materials,
     'writing or prohibits it. Return a response for each listed field ID when supported. For each motivation '
     'question, including optional ones, write two or three sentences: identify a specific part of the posted '
     'work, then relate it to one cited example. Describe interest prospectively. Never invent personal history. '
-    'Use only supplied candidate facts and cite their IDs. ' + STYLE,
+    'Cite each factual claim about the applicant, including claims in the opening and close. ' + STYLE,
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
-AUDIT = Step('check_apply_card', Audit,
-    'Return indices only for fully supported units. Each candidate claim must follow from its cited facts. '
+GROUNDING = (
+    'List the indices of fully supported original units. Each candidate claim must follow from its cited facts. '
     'Check actors, scope, causality, tools and numbers. Employer claims must follow from the posting. '
     'Allow simple prospective interest. Reject invented personal motivations, employer marketing language, '
     'contradictions and answers that do not address the question. For the opening, check that the reason for '
     'interest is specific to the posted work. Evidence paragraphs should connect evidence to that work. '
-    'Do not require a citation for greetings, offers to discuss the work, or simple expressions of thanks.',
-    None, 500, 'writing_review', 'CAREER_COVER_MODEL')
+    'Do not require a citation for greetings, offers to discuss the work, or simple expressions of thanks.')
+AUDIT = Step('check_apply_card', Review, GROUNDING +
+    ' For each rejected unit, including each supplied local issue, give its reason and repair only that unit. '
+    'Use the supplied facts to correct missing citations or rewrite the claim. Drop it if unsupported. '
+    'Keep motivation responses at two or three sentences. Do not rewrite passing units. Candidate wording '
+    'can match the cited resume. Five-word overlap applies to employer posting language.', None, 1800,
+    'writing_review', 'CAREER_COVER_MODEL')
+RECHECK = Step('recheck_apply_card', Audit, GROUNDING, None, 400, 'writing_review', 'CAREER_COVER_MODEL')
 
 
 def grams(text, size=5):
@@ -92,55 +110,111 @@ def write_materials(call, job, facts, questions, applicant_name=''):
                 text = re.sub(re.escape(name), ' ', text, flags=re.I)
         return text
     overlap = grams(without_names(description))
-    resume_phrases = set().union(*(grams(row['quote'], 8) for row in evidence.values()))
-    short_bullets = [grams(row['quote']) for row in evidence.values() if 5 <= len(row['quote'].split()) < 8]
-    candidates = {}
-    for i, (target, s) in enumerate(units):
-        if target in motivations and not 2 <= len(list(sentence_texts(s.text))) <= 3:
-            continue
-        if (isinstance(target, str) and not s.fact_ids or set(s.fact_ids) - evidence.keys()
-                or grams(without_names(s.text)) & overlap or grams(s.text, 8) & resume_phrases
-                or any(bullet and bullet <= grams(s.text) for bullet in short_bullets) or
-                re.search(r'\b(passionate|thrilled|i am writing to express)\b', s.text, re.I)):
-            continue
-        refs = [evidence[k] for k in s.fact_ids]
+    def local_issue(target, text, ids):
+        if not text:
+            return 'No answer was drafted.'
+        if (isinstance(target, str) and not ids) or set(ids) - evidence.keys():
+            return 'Missing or unknown profile citation.'
+        if target in motivations and not 2 <= len(list(sentence_texts(text))) <= 3:
+            return 'Use two or three sentences.'
+        if grams(without_names(text)) & overlap:
+            return 'Five-word phrase copied from the posting.'
+        if re.search(r'\b(passionate|thrilled|i am writing to express)\b', text, re.I):
+            return 'Replace the stock wording.'
         try:
-            check_numbers(s.text, [*refs, {'quote': ' '.join((description, company, title))}])
+            check_numbers(text, [*(evidence[k] for k in ids), {'quote': ' '.join((description, company, title))}])
         except ValueError:
-            continue
-        candidates[i] = dict(index=i, text=s.text, fact_ids=s.fact_ids, question=safe_questions.get(target),
-                             purpose=draft.paragraphs[target].purpose if isinstance(target, int) else 'answer')
-    cited = {key for unit in candidates.values() for key in unit['fact_ids']}
-    accepted = set(AUDIT.run(call, dict(posting=posting, facts=[evidence[k] for k in sorted(cited)],
-                   units=list(candidates.values()))).supported_indices
-                   ) & candidates.keys() if candidates else set()
-    paragraphs = [[] for _ in draft.paragraphs]
-    answers, citations = {}, []
-    for i in sorted(accepted):
-        target, sentence = units[i]
-        if isinstance(target, int):
-            paragraphs[target].append(sentence.text)
+            return 'A number could not be traced to the cited facts or posting.'
+        return ''
+
+    rows = []
+    for index, (target, sentence) in enumerate(units):
+        rows.append(dict(index=index, target=target, text=sentence.text, fact_ids=sentence.fact_ids,
+                         question=safe_questions.get(target),
+                         purpose=draft.paragraphs[target].purpose if isinstance(target, int) else 'answer'))
+    for target in sorted(motivations - {row['target'] for row in rows}):
+        rows.append(dict(index=len(rows), target=target, text='', fact_ids=[], question=safe_questions[target],
+                         purpose='answer'))
+    issues = {r['index']: local_issue(r['target'], r['text'], r['fact_ids']) for r in rows}
+    drop = set()
+    context = dict(posting=posting, facts=list(evidence.values()))
+    # Combine the first audit and targeted rewrite. The third call independently checks only changed units.
+    if rows:
+        try:
+            review = AUDIT.run(call, {**context, 'units':[dict(r, local_issue=issues[r['index']]) for r in rows]})
+        except Exception as exc:
+            review = Review(supported_indices=[])
+            audit_failure = f'Evidence review unavailable ({type(exc).__name__}).'
         else:
-            answers[target] = (sentence.text, [evidence[k] for k in sentence.fact_ids])
-        citations.append({'target': target, **sentence.model_dump()})
-    flags = ['Some proposed wording failed grounding or style checks.'] if len(accepted) < len(units) else []
-    if motivations - answers.keys():
-        flags.append('A motivation answer needs your input after evidence review.')
+            audit_failure = 'The checker could not support this wording from the cited evidence.'
+        for i in issues:
+            if i not in review.supported_indices and not issues[i]:
+                issues[i] = audit_failure
+        changed = []
+        for fix in review.repairs:
+            if not issues.get(fix.index) or any(r['index'] == fix.index for r in changed):
+                continue
+            row = rows[fix.index]
+            if not fix.text:
+                issues[fix.index] = fix.reason or issues[fix.index]
+                drop.add(fix.index)
+                continue
+            issue = local_issue(row['target'], fix.text, fix.fact_ids)
+            if not issue:
+                changed.append(dict(row, text=fix.text, fact_ids=fix.fact_ids))
+            issues[fix.index] = issue or fix.reason or issues[fix.index]
+        if changed:
+            try:
+                approved = RECHECK.run(call, {**context, 'units':changed}).supported_indices
+            except Exception as exc:
+                approved = None
+                for row in changed:
+                    issues[row['index']] = f'Repair review unavailable ({type(exc).__name__}).'
+            for row in changed:
+                i = row['index']
+                rows[i] = row
+                if approved is None:
+                    continue
+                if i in approved:
+                    issues[i] = ''
+                else:
+                    issues[i] = 'Rewritten wording still needs evidence review. ' + issues[i]
+
+    paragraphs = [[] for _ in draft.paragraphs]
+    answers, citations, flags = {}, [], []
+    for row in rows:
+        i, target, text = row['index'], row['target'], row['text']
+        issue = issues[i]
+        refs = [evidence[k] for k in row['fact_ids'] if k in evidence]
+        if isinstance(target, int):
+            omitted = i in drop and any(r['target'] == target and not issues[r['index']] for r in rows)
+            if not omitted:
+                paragraphs[target].append(text)
+            if issue:
+                action = 'omitted' if omitted else 'needs review'
+                flags.append(f'Cover letter sentence {i+1} {action}. {issue} “{text}”')
+        elif not issue or target in motivations:
+            reason = issue or 'Checked against the cited profile facts and posting.'
+            answers[target] = Answer(value=text or None, evidence=refs, source='model draft', needs_review=True,
+                                     reason='Review this draft. ' + reason)
+            if issue:
+                flags.append(f'{safe_questions[target]} — {reason}')
+        citations.append(dict(target=target, text=text, fact_ids=[r['id'] for r in refs], review_issue=issue))
     purposes = [p.purpose for p in draft.paragraphs]
     body = '\n\n'.join(' '.join(p) for p in paragraphs)
     opening = ' '.join(paragraphs[0]).casefold() if paragraphs else ''
     signature = 'Best regards,' + ('\n' + applicant_name if applicant_name else '')
-    letter = f'Dear {company} hiring team,\n\n{body}\n\n{signature}'
+    letter = f'Dear {company} hiring team,\n\n{body}\n\n{signature}' if body.strip() else ''
     has_evidence = any(isinstance(c['target'], int) and purposes[c['target']] == 'evidence' and c['fact_ids']
                        for c in citations)
     if (not company or not title or not all(paragraphs) or not has_evidence
             or purposes not in (['opening','evidence','closing'], ['opening','evidence','evidence','closing'])
             or any(name.casefold() not in opening for name in (company, title))
             or not 170 <= len(letter.split()) <= 280):
-        letter = ''
-        flags.append('The letter failed its structure or length check. Supply or edit the letter before upload.')
+        flags.append(f'Cover letter needs review. Check the opening, evidence and close. '
+                     f'The draft is {len(letter.split())} words (target 170–280).')
     elif not applicant_name:
-        flags.append('Add your name to the letter signature.')
+        flags.append('Cover letter needs your name in the signature.')
     return letter, answers, citations, flags
 
 

@@ -6,7 +6,7 @@ export type Answer = {value: Value; source: string; reason: string; needs_review
 export type Card = {finder_id: number; version: number; status: string; reason: string; cost_usd?: number; held_usd?: number;
   job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; employment_type?: string;
     salary?: string; overall?: number; band?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
-  attachments?: Record<string,string>; flags?: string[]; already_applied?: string; screenshot?: string;
+  attachments?: Record<string,string>; flags?: string[]; letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
   accepted_at?:string; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type Deck = {cards: Card[]; counts: Record<string,number>; cost_usd:number; unprepared:number; submit_enabled:boolean};
 export const reviewable = (c: Card) => ['ready','needs_you','unsupported'].includes(c.status);

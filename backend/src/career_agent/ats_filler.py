@@ -3,13 +3,17 @@ import hashlib
 import json
 import mimetypes
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 import re
 
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route
 
 from .ats_drafting import Draft
+from .ats_education import education_list, select_education
 from .ats_schema import GREENHOUSE, ApplicationForm, FormField, coverage, required_groups
+from .profile_import import STATE_ABBREVIATIONS
+from .profile_projection import country_name
 
 SUBMIT_GUARD = """document.addEventListener('submit',event=>{
     if (!window.__careerSubmitOnce) {event.preventDefault(); event.stopImmediatePropagation();}
@@ -124,7 +128,62 @@ def _options(controls: Locator) -> list[dict]:
     return options
 
 
-def _read(controls: Locator, kind: str):
+def lever_location(control):
+    return control.evaluate("""e=>e.matches('.location-input') &&
+        !!e.closest('.application-field')?.querySelector('.dropdown-results')""")
+
+
+def read_lever_location(control, *, pin=False):
+    return control.evaluate("""(e,pin)=>{
+        const hidden=e.closest('.application-field').querySelector('input[name=selectedLocation],#selected-location');
+        if(!hidden)return e.value;
+        try {
+            const location=JSON.parse(hidden.value);
+            if(!location.id || location.name!==e.value || (!pin && e.__careerLocationId &&
+                    location.id!==e.__careerLocationId))return '';
+            if(pin)e.__careerLocationId=location.id;
+            return location.name;
+        } catch {return ''}
+    }""", pin)
+
+
+def select_lever_location(page, control, value):
+    def parts(text):
+        return [country_name(STATE_ABBREVIATIONS.get(s.strip().title(), s)).casefold()
+                for s in text.split(',') if s.strip()]
+
+    city = value.partition(',')[0].strip()
+    wanted = parts(value)
+    if not wanted:
+        raise ValueError('A city is required for the employer location search.')
+    block = control.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," application-field ")][1]')
+    menu = block.locator('.dropdown-results')
+    options = menu.locator(':scope > :visible')
+    for _ in range(2):
+        control.fill('')
+        control.press_sequentially(city, delay=35)
+        deadline = monotonic() + 4
+        while monotonic() < deadline:
+            for label in options.all_inner_texts():
+                location = parts(label)
+                if location and location[0] == wanted[0] and set(wanted[1:]) <= set(location[1:]):
+                    option = menu.get_by_text(label, exact=True).first
+                    if option.evaluate("e=>e.type==='submit'"):
+                        raise ValueError('Location option would submit the form.')
+                    option.click(timeout=4000)
+                    if read_lever_location(control, pin=True) != label:
+                        raise ValueError('Employer location selection did not persist.')
+                    return label
+            page.wait_for_timeout(100)
+    raise ValueError('Employer offered no matching location.')
+
+
+def _read(controls: Locator, kind: str, field=None):
+    if field and field.name == 'location' and lever_location(controls):
+        return read_lever_location(controls)
+    if field and education_list(field):
+        return controls.evaluate("""e=>e.closest('.select__control,[class*="-control"]')
+            ?.querySelector('.select__single-value')?.textContent?.trim() || ''""")
     if kind in ('radio', 'checkbox', 'choice'):
         return [o['key'] for o in _options(controls) if o['checked']]
     if kind == 'file':
@@ -247,6 +306,8 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
     elif kind.startswith('select-'):
         expected = values
         controls.select_option(value=values, timeout=5000)
+    elif education_list(field) and controls.get_attribute('role') == 'combobox':
+        expected = select_education(page, controls, values[0])
     elif controls.get_attribute('role') == 'combobox' or controls.get_attribute('aria-haspopup') == 'listbox':
         labels = [next((o.label for o in field.options if o.value == v), v) for v in values]
         expected = labels if field.type == 'multi_select' else labels[0]
@@ -265,17 +326,14 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
     elif kind in ('text', 'textarea', 'email', 'tel', 'number', 'date', 'url', 'search') and isinstance(value, str):
         if field.type in ('single_select','multi_select','file','boolean'):
             raise ValueError('Control type differs from the schema.')
-        expected = value
-        controls.fill(value, timeout=5000)
-        if field.name == 'location' and controls.evaluate(
-                "e=>e.matches('.location-input') && !!e.closest('.application-field')?.querySelector('#selected-location')"):
-            block = controls.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," application-field ")][1]')
-            block.locator('.dropdown-results').get_by_text(value, exact=True).click(timeout=5000)
-            if not block.locator('#selected-location').input_value():
-                raise ValueError('Employer location selection did not persist.')
+        if field.name == 'location' and lever_location(controls):
+            expected = select_lever_location(page, controls, value)
+        else:
+            expected = value
+            controls.fill(value, timeout=5000)
     else:
         raise ValueError('Unsupported selector or control type.')
-    observed = _read(controls, kind)
+    observed = _read(controls, kind, field)
     if not equivalent(field, observed, expected):
         raise ValueError('Filled value did not persist.')
     if controls.evaluate_all("els=>els.some(e=>e.willValidate && !e.validity.valid)"):
@@ -342,7 +400,7 @@ def readback(page: Page, form: ApplicationForm) -> list[dict]:
         try:
             controls = _controls(page, form, f)
             kind = _kind(controls)
-            raw = _read(controls, kind)
+            raw = _read(controls, kind, f)
             if kind == 'file' and not receipt and controls.evaluate("e=>!!e.closest('.file-upload[data-allow-s3]')"):
                 raw = []
         except SelectorMissing:

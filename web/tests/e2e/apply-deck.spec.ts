@@ -14,7 +14,7 @@ test('edit and accept a prepared card, inspect dry run, skip with reason', async
       const body = req.postDataJSON();
       if (body.action === 'accept') {
         expect(body.edits.city).toBe('Sample City'); expect(body.letter).toBe('Reviewed letter');
-        expect(body.live).toBe(false); cards[0].status = 'dry_run_filled';
+        expect(body.live).toBe(false); expect(body.remember).toBe(true); cards[0].status = 'dry_run_filled';
       } else {cards[1].status='rejected_by_user'; note=body.note;}
       return route.fulfill({json:{status:'ok'}});
     }
@@ -27,6 +27,8 @@ test('edit and accept a prepared card, inspect dry run, skip with reason', async
   await expect(page.getByLabel('Cover letter')).toBeFocused();
   await page.getByLabel('Cover letter').fill('Reviewed letter');
   await page.getByLabel('City').fill('Sample City');
+  await expect(page.getByLabel('Save eligible answers for reuse')).not.toBeChecked();
+  await page.getByLabel('Save eligible answers for reuse').check();
   await page.getByRole('button',{name:'Accept A',exact:true}).click();
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();

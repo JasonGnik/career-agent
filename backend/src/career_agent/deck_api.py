@@ -16,6 +16,7 @@ class Decision(StrictModel):
     letter: str | None = Field(default=None, max_length=12000)
     anyway: bool = False
     live: bool = False
+    remember: bool = True
     note: str = Field(default='', max_length=2000)
 
 

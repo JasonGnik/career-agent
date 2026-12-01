@@ -28,6 +28,7 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
   const [edits, setEdits] = useState<Record<string,Value>>({});
   const [names, setNames] = useState<Record<string,string>>({});
   const [letter, setLetter] = useState(card.letter ?? '');
+  const [remember, setRemember] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -55,7 +56,7 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
   function decide(action: 'accept'|'reject'|'save', anyway=false, note='') {
     return perform(async () => {
       await api('/apply-deck/' + card.finder_id + '/decision', {method:'POST',
-        body:JSON.stringify({action, version:card.version, edits, letter, anyway, note, live})});
+        body:JSON.stringify({action, version:card.version, edits, letter, anyway, note, live, remember})});
       await refresh();
     });
   }
@@ -79,7 +80,7 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
     <ul className="rv-job-tags">{[job.location, job.employment_type, job.salary, job.ats].filter(Boolean).map((v,i) => <li key={i}>{v}</li>)}</ul>
     <a href={job.employer_url || job.url} target="_blank" rel="noreferrer">{manual ? 'Apply manually: ' + job.ats : 'Employer posting'} ↗</a>
     {card.already_applied && <p className="rv-flag">Already applied to {job.company} on {card.already_applied}</p>}
-    {!manual && <fieldset disabled={busy} className="apply-fields"><label htmlFor="letter" className="rv-kicker">Cover letter</label>
+    {!manual && <fieldset disabled={busy} className="apply-fields"><label htmlFor="letter" className="rv-kicker">Cover letter{card.letter_needs_review && ' · Needs review'}</label>
       <textarea id="letter" rows={9} ref={editRef} value={letter} onChange={e => setLetter(e.target.value)}/>
       {card.flags?.map(flag => <small key={flag}>{flag}</small>)}
       <h2>Application questions</h2><p>{summary.total} questions · {summary.filled} pre-filled · {needYou.length} need you</p>
@@ -100,7 +101,10 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
           {!changed && !!a.evidence?.length && <details><summary>Answer evidence</summary>
             {a.evidence.map((item,i) => <p key={i}>{item.quote || (item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id)}</p>)}</details>}
         </div>;
-      })}</fieldset>}
+      })}
+      {(Object.keys(edits).length > 0 || fields.some(f => card.answers?.[f.id]?.source === 'model draft')) &&
+        <label><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> Save eligible answers for reuse</label>}
+      </fieldset>}
     <p className="finder-muted">Prep cost ${(card.cost_usd ?? 0).toFixed(4)}{card.held_usd ? ' · Outstanding reservation $' + card.held_usd.toFixed(4) : ''}</p>
     {error && <p className="rv-message" role="alert">{error}</p>}
     {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :

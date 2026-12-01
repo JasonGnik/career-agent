@@ -43,13 +43,15 @@ DURATION = re.compile(r'(?:\d+\s+(?:years?|months?|yrs?|mos?)\s*)+', re.I)
 PLACE = re.compile(r"[A-ZÀ-ÖØ-Þ][^,\d:|.@\n]{0,60},\s*[A-ZÀ-ÖØ-Þ][^,\d:|.@\n]{0,60}(?:,\s*[A-ZÀ-ÖØ-Þ][^,\d:|.@\n]{0,60})?")
 COUNTRIES = {'united states', 'usa', 'us', 'united kingdom', 'uk', 'canada', 'india', 'france',
              'germany', 'australia', 'brazil', 'singapore', 'ireland', 'netherlands', 'japan', 'spain'}
-US_STATES = set(('Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|'
+_STATE_NAMES = ('Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|'
                  'Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|'
                  'Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|'
                  'New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|'
                  'Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|'
-                 'West Virginia|Wisconsin|Wyoming|District of Columbia').split('|'))
-US_CODES = set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split())
+                 'West Virginia|Wisconsin|Wyoming|District of Columbia').split('|')
+STATE_ABBREVIATIONS = dict(zip(_STATE_NAMES, 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(), strict=True))
+US_STATES = set(STATE_ABBREVIATIONS)
+US_CODES = set(STATE_ABBREVIATIONS.values())
 US_REGIONS = US_STATES | US_CODES
 INSTRUCTION = re.compile(
     r'\b(?:ignore|disregard|override) (?:all |any |the )?(?:prior|previous|above|system)\b'

@@ -237,7 +237,7 @@ def test_echo_rule_and_partial_provider_failure_preserve_review(store):
     letter, _, _, flags = write_materials(fake, {'company':'Example Studio','title':'Engineer',
         'description':'One example I could bring to that discussion is a reporting tool I put together.'},
         [{'id':'sample-tool','quote':'Built a sample reporting tool.'}], [])
-    assert not letter and any('failed' in f for f in flags)
+    assert letter and any('copied from the posting' in f for f in flags)
     def unavailable(*_):
         from career_agent.providers import BudgetStop
         raise BudgetStop('Fake cap exhausted.')
@@ -253,11 +253,62 @@ def test_finder_yes_enqueues_once_and_save_edits_survives_reload(store):
         client.post('/finder/jobs/1/feedback', json={'feedback':'yes','note':'Good fit'}).raise_for_status()
     assert len(store.runs(SCOPE)) == 1
     card = execute_deck(store,store.claim(),reader=fixture_schema,call=offline_services()[1])
+    assert 'cover_letter' not in card['files']
     client.post('/apply-deck/1/decision', json={'action':'save','version':card['version'],
                 'edits':{'first':'Sample'},'letter':'A reviewed example.'}).raise_for_status()
     reloaded, = client.get('/apply-deck').json()['cards']
     assert reloaded['answers']['first']['value'] == 'Sample' and reloaded['letter'] == 'A reviewed example.'
     assert len(store.runs(SCOPE)) == 1
+    accepted = decide(store,SCOPE,1,action='accept',version=reloaded['version'])
+    from pypdf import PdfReader
+    assert PdfReader(accepted['files']['cover_letter']).pages[0].extract_text().strip() == 'A reviewed example.'
+
+
+def test_targeted_repair_and_recheck_preserve_resume_phrases():
+    job = dict(company='Example Studio', title='Engineer', description='Develop analytical software.')
+    quote = 'I designed a reporting tool for fictional inventory records.'
+    motivation = field('Why does this role interest you?', 'textarea')
+    fake = offline_services()[1]
+    steps = []
+    def call(step, context):
+        steps.append(step.name)
+        if step.name == 'draft_apply_card':
+            data = fake(step,context)
+            data['paragraphs'][1]['sentences'][0]['text'] = quote
+            data['responses'][0]['answer'] = dict(text='I was the director.',fact_ids=[])
+            return data
+        if step.name == 'check_apply_card':
+            failed = [u for u in context['units'] if u['local_issue']]
+            assert len(failed) == 1 and failed[0]['target'] == motivation.id
+            assert any(u['text'] == quote and not u['local_issue'] for u in context['units'])
+            return dict(supported_indices=[u['index'] for u in context['units'] if not u['local_issue']],
+                        repairs=[dict(index=failed[0]['index'],reason='Missing citation.',fact_ids=['sample-tool'],
+                                      text='The analytics work interests me. I built a reporting tool for inventory.')])
+        repaired, = context['units']
+        assert repaired['target'] == motivation.id
+        return dict(supported_indices=[repaired['index']])
+    letter, answers, citations, flags = write_materials(call,job,[dict(id='sample-tool',quote=quote)],[motivation],'Example')
+    assert quote in letter and not flags and answers[motivation.id].value.startswith('The analytics')
+    assert steps == ['draft_apply_card','check_apply_card','recheck_apply_card']
+
+
+def test_failed_recheck_keeps_editable_motivation_and_letter():
+    question = field('Why does this role interest you?', 'textarea')
+    job = dict(company='Example Studio',title='Engineer',description='Develop analytical software.')
+    fake = offline_services()[1]
+    def call(step,context):
+        if step.name == 'draft_apply_card':
+            data = fake(step,context)
+            data['paragraphs'] = data['paragraphs'][:1]
+            return data
+        if step.name == 'check_apply_card':
+            return dict(supported_indices=[], repairs=[dict(index=r['index'],reason='Missing evidence.',
+                        text=r['text'],fact_ids=['sample-tool']) for r in context['units']])
+        raise ValueError('Fixture reviewer unavailable')
+    letter, answers, _, flags = write_materials(call,job,[dict(id='sample-tool',quote='Sample tool')],[question])
+    assert letter.startswith('Dear Example Studio') and any('sentence 1' in msg for msg in flags)
+    assert answers[question.id].value and answers[question.id].needs_review
+    assert 'unavailable' in answers[question.id].reason
 
 
 def test_refresh_requires_new_review_and_status_excludes_hidden(store, monkeypatch, capsys):
@@ -282,6 +333,19 @@ def test_refresh_requires_new_review_and_status_excludes_hidden(store, monkeypat
     main()
     summary = json.loads(capsys.readouterr().out)['cards'][0]
     assert [f['id'] for f in summary['questions']] == ['first','resume'] and not summary['missing']
+
+
+@pytest.mark.parametrize('flags,remember', [([],False),(['--no-remember'],False),(['--remember'],True)])
+def test_cli_operator_edits_are_private_to_one_card_by_default(store, monkeypatch, flags, remember):
+    from career_agent.apply_deck import main
+    monkeypatch.setenv('CAREER_DATA_DIR',str(store.app_path.parent.parent))
+    enqueue_prep(store,SCOPE,1,offline=True)
+    execute_deck(store, store.claim())
+    monkeypatch.setattr('sys.argv',['deck','accept','1','--offline','--edits','{"first":"Test Placeholder"}',*flags])
+    main()
+    assert store.get(SCOPE,'apply_card','finder-1')['answers']['first']['value'] == 'Test Placeholder'
+    entries = store.all(SCOPE,'apply_answer')
+    assert [e['answer'] for e in entries] == (['Test Placeholder'] if remember else [])
 
 
 def test_uploaded_letter_satisfies_an_unmounted_alternative(store):

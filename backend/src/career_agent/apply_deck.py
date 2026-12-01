@@ -11,7 +11,8 @@ from pathlib import Path
 
 from .applications import _write
 from .ats_consent import human_only
-from .ats_drafting import Answer, Draft
+from .ats_drafting import Draft
+from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
 from .ats_schema import ApplicationForm, coverage, parse_posting, required_groups, reviewed_form
 from .claim_checker import metered_calls
@@ -130,6 +131,7 @@ def prep(store, scope, card, *, reader=read_deck_form, call=None, transport=None
     facts = profile_summary(store, scope)['facts']
     answers, questions = draft_answers(store, scope, form, job, profile,
                                        {k: Path(v).name for k, v in files.items()}, cfg, facts)
+    prepare_education(posting, form.fields, answers, transport)
     call = call or metered_calls(store, scope, card['prep_run_id'], job_id=app_id(card['finder_id']))
     try:
         name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
@@ -138,22 +140,20 @@ def prep(store, scope, card, *, reader=read_deck_form, call=None, transport=None
         # The job and its free, deterministic answers remain reviewable after a cap or provider failure.
         letter, prose, citations = '', {}, []
         flags = [f'Writing paused ({type(exc).__name__}). Review or supply the missing text.']
-    if letter:
-        files['cover_letter'] = save_pdf(store.app_path.parent, letter_pdf(letter))
+    letter_needs_review = any(flag.startswith('Cover letter') for flag in flags)
     for f in form.fields:
         if human_only(f) or f.type in ('unsupported', 'hidden') or f.survey:
             continue
         if letter and cover_field(f) and f.type in ('file','text','textarea'):
             answers[f.id] = standard('cover_letter' if f.file_upload else letter, 'Generated cover letter.', 'model draft')
+            answers[f.id].needs_review = letter_needs_review
         elif f.id in prose:
-            value, refs = prose[f.id]
-            answers[f.id] = Answer(value=value, source='model draft', evidence=refs, needs_review=True,
-                                   reason='Review this draft. Checked against the cited profile facts and posting.')
+            answers[f.id] = prose[f.id]
     values = {k: a.model_dump() for k, a in answers.items()}
     blanks = missing(form, values)
     return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), answers=values,
         files=files, hashes={k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()},
-        letter=letter, citations=citations, flags=form.risk_flags + flags, missing=blanks)
+        letter=letter, letter_needs_review=letter_needs_review, citations=citations, flags=form.risk_flags + flags, missing=blanks)
 
 
 def attachment(store, job_id, field_id, content):
@@ -169,7 +169,8 @@ def attachment(store, job_id, field_id, content):
     return digest
 
 
-def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False):
+def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
+           remember=True):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         card = _card(db, scope, job_id)
@@ -189,13 +190,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         answers = card['answers']
         if letter is not None and letter != card['letter']:
             card['letter'] = letter.strip()
-            if card['letter']:
-                data = letter_pdf(card['letter'])
-                card['files']['cover_letter'] = save_pdf(store.app_path.parent, data)
-                card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
-            else:
-                card['files'].pop('cover_letter', None)
-                card['hashes'].pop('cover_letter', None)
+            card['letter_needs_review'] = False
+            card['flags'] = [flag for flag in card.get('flags', []) if not flag.startswith('Cover letter')]
+            card['files'].pop('cover_letter', None)
+            card['hashes'].pop('cover_letter', None)
             for f in form.fields:
                 if cover_field(f) and not human_only(f) and f.type in ('text','textarea','file'):
                     value = ('cover_letter' if f.file_upload else card['letter']) if card['letter'] else None
@@ -228,7 +226,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         blanks = missing(form, answers)
         if action == 'accept' and blanks and not anyway:
             raise ValueError('Complete required fields or explicitly accept anyway.')
-        for f in form.fields:
+        for f in (form.fields if remember else ()):
             value = answers[f.id]['value']
             key = memory_key(f, card['job']['company'])
             if value and key and (f.id in (edits or {}) or action == 'accept' and answers[f.id]['source'] == 'model draft'):
@@ -239,6 +237,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if action == 'save':
             transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
             return card
+        if card['letter']:
+            data = letter_pdf(card['letter'])
+            card['files']['cover_letter'] = save_pdf(store.app_path.parent, data)
+            card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
         rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
         transition(db, scope, card, 'filling', accepted_at=now(), apply_run_id=rid, missing=blanks,
                    authorized_submit=live and not blanks)
@@ -329,6 +331,8 @@ def main():
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--refresh', action='store_true', help='Replace a previous dry-run card with a fresh preparation.')
     parser.add_argument('--accept-anyway', action='store_true')
+    parser.add_argument('--remember', action=argparse.BooleanOptionalAction, default=False,
+                        help='Save eligible answers to cross-job memory at acceptance (default: no).')
     args = parser.parse_args()
     if args.refresh and args.action != 'prepare':
         parser.error('--refresh is only valid with prepare.')
@@ -376,7 +380,7 @@ def main():
             if not isinstance(edits, dict):
                 parser.error('--edits requires a JSON object keyed by question ID.')
             card = decide(store, scope, args.id, action='accept', version=card['version'], edits=edits,
-                          anyway=args.accept_anyway, live=submit_enabled() and not args.offline)
+                          anyway=args.accept_anyway, live=submit_enabled() and not args.offline, remember=args.remember)
             rid = card['apply_run_id']
         with store.db() as db:
             claimed = db.execute("UPDATE runs SET status='running' WHERE scope=? AND id=? AND status='queued' RETURNING payload",
