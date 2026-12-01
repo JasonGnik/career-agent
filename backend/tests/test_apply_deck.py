@@ -723,3 +723,14 @@ def test_required_hispanic_draft_uses_private_eeo_only_without_decline(store):
     answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
     assert answers['h'].value is None
 
+
+def test_load_profile_keeps_only_private_hispanic_eeo(store):
+    root = store.app_path.parent
+    (root / 'apply-profile.json').write_text(json.dumps(dict(
+        first_name='Example', eeo={'hispanic_or_latino': 'Yes', 'gender': 'Female', 'ethnicity': 'Hispanic'})))
+    profile, _, _ = load_profile(store, SCOPE)
+    assert profile['eeo'] == {'hispanic_or_latino': 'Yes'}
+    (root / 'apply-profile.json').write_text(json.dumps(dict(first_name='Example')))
+    profile, _, _ = load_profile(store, SCOPE)
+    assert profile['eeo'] == {}
+

@@ -89,8 +89,13 @@ def load_profile(store, scope, today=None):
     for key, value in [('work_authorization', cfg.work_authorized_us), ('visa_sponsorship', cfg.needs_sponsorship)]:
         if value is not None:
             profile[key] = {**profile.get(key, {}), 'United States': value}
+    # Do not import stored/interview EEO answers. Only the private Hispanic or Latino
+    # fact may be used, and only for a required question with no decline option.
+    private_eeo = {}
+    if value := (cfg.eeo or {}).get('hispanic_or_latino'):
+        private_eeo['hispanic_or_latino'] = value
     profile.update(start_date=((today or date.today()) + timedelta(days=cfg.start_date_offset_days)).isoformat(),
-                   salary_expectation=None, eeo={})
+                   salary_expectation=None, eeo=private_eeo)
     files = {}
     if cfg.resume_pdf:
         pdf = Path(cfg.resume_pdf)
