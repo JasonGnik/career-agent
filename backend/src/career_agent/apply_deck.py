@@ -20,6 +20,7 @@ from .deck_answers import draft_answers, load_profile, memory_key, posting_salar
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_template import template_letter
 from .deck_writing import letter_pdf, write_materials
+from .ats_locations import label_country
 from .deck_workday import fill_workday
 from .posting_guard import clean_posting
 from .sources import public_feed
@@ -137,7 +138,7 @@ def record_questions(db, scope, finder_id, prepared):
         prior = db.execute("SELECT payload FROM records WHERE scope=? AND kind='question_bank' AND id=?",
                            (scope, key)).fetchone()
         previous = json.loads(prior[0]) if prior else {}
-        options = [o['label'] for o in field['options']]
+        options = list(dict.fromkeys(o['label'] for o in field['options'] if o['label']))
         if field['type'] == 'boolean' and not options:
             options = ['Yes', 'No']
         _write(db, scope, 'question_bank', key, dict(
@@ -171,8 +172,13 @@ def prep(store, scope, card, *, reader=read_deck_form, call=None, transport=None
         discovered = []
         if (card.get('form') or {}).get('apply_url') == posting.apply_url:
             discovered = [FormField.model_validate(f) for f in card.get('observed_letter_fields', [])]
+        # Workday location labels ("Remote (US Only)", "USA - Remote") often do not parse; the posting's
+        # requisition country does, and legal answers are per-country.
+        country = (((info.get('jobRequisitionLocation') or {}).get('country') or {}).get('alpha2Code')
+                   or (info.get('country') or {}).get('descriptor') or '')
+        parsed = [job['location']] if job['location'] and label_country(job['location']) else []
         form = ApplicationForm(ats=posting.ats, board=posting.board, job_id=posting.job_id, title=job['title'],
-                               locations=[job['location']] if job['location'] else [], source_url=posting.source_url,
+                               locations=parsed, country=country, source_url=posting.source_url,
                                apply_url=posting.apply_url, fields=[f for f in discovered if writable_letter(f)],
                                risk_flags=['Workday questions appear after sign-in; they are collected during the dry-run fill'])
         if not form.fields:

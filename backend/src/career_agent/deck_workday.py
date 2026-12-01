@@ -163,8 +163,9 @@ def fill_workday(store, scope, card, form, screenshot, event):
                 response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
                 if not response or response.status >= 400:
                     raise ValueError('Workday posting is unavailable.')
-                action(page, 'Apply', 'adventureButton').click()
-                action(page, 'Apply Manually', 'applyManually').click()
+                # The posting page can wait on slow CDN assets; allow longer for the entry buttons.
+                action(page, 'Apply', 'adventureButton').click(timeout=30000)
+                action(page, 'Apply Manually', 'applyManually').click(timeout=30000)
                 authenticate(page, guard, account, event)
                 for number in range(1, 21):
                     step = page.wait_for_function(STEP, timeout=18000).json_value()
@@ -200,9 +201,15 @@ def fill_workday(store, scope, card, form, screenshot, event):
                     if gaps:
                         result['unanswered'] = [f.model_dump() for f in gaps]
                         raise ValueError('Workday needs answers: ' + ', '.join(f.label for f in gaps))
+                    advanced = f'prev => {{const next=({STEP})();return next && next !== prev}}'
                     next_button.click()
-                    page.wait_for_function(f'prev => {{const next=({STEP})();return next && next !== prev}}',
-                                           arg=step, timeout=16000)
+                    try:
+                        page.wait_for_function(advanced, arg=step, timeout=16000)
+                    except PlaywrightError:
+                        # A click during a pending save is sometimes ignored; retry once.
+                        settle(page)
+                        next_button.click()
+                        page.wait_for_function(advanced, arg=step, timeout=16000)
                 else:
                     raise ValueError('Workday wizard exceeded its step limit.')
             except ValueError as exc:

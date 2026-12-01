@@ -84,7 +84,7 @@ class WorkdayGuard:
         same_origin = (target.scheme, target.netloc) == (self.origin.scheme, self.origin.netloc)
         path, method = target.path, request.method
         if not same_origin:
-            return (method == 'GET' and not request.is_navigation_request() and target.scheme == 'https'
+            return (method in ('GET', 'HEAD') and not request.is_navigation_request() and target.scheme == 'https'
                     and target.hostname and re.fullmatch(r'(?:wd\d+|www)\.myworkday(?:cdn)?\.com', target.netloc)
                     and path.startswith('/wday/asset/'))
         if request.is_navigation_request():
@@ -99,6 +99,13 @@ class WorkdayGuard:
         base = rf'/wday/(?:cxs|calypso/cxs/jobapplication)/{self.tenant}'
         if method == 'POST' and re.fullmatch(base + r'/jobpostings/[\w-]+/jobapplications', path):
             return request.post_data == '{}'
+        # Questionnaire definitions are read with a POST (no candidate data written).
+        if method == 'POST' and re.fullmatch(
+                rf'/wday/calypso/cxs/common/{self.tenant}/questionnaire/[0-9a-f]{{32}}/definition', path):
+            return True
+        # Per-step draft validation on Next (read-only check of the saved draft; never on Review, which is locked).
+        if method == 'PUT' and re.fullmatch(base + r'/package/[0-9a-f]{32}/validate', path):
+            return True
         return method in ('POST', 'PUT', 'PATCH') and re.fullmatch(
             base + rf'/jobapplication/[\w-]+/(?:{_DRAFT_SECTION})(?:/[0-9a-f]{{32}})?', path)
 
@@ -108,6 +115,16 @@ class WorkdayGuard:
             target = urlsplit(req.url)
             if self.locked or not self.permitted(req, target):
                 route.abort()
+                return
+            if req.method in ('GET', 'HEAD') and not req.is_navigation_request():
+                # Allowlisted reads load natively; proxying them through the (serial) handler stalls the page.
+                route.continue_()
+                return
+            if req.method == 'POST' and re.fullmatch(
+                    rf'/wday/(?:cxs|calypso/cxs/common)/{self.tenant}/attachments', target.path):
+                # Chromium does not expose multipart file bodies to route.fetch (it would send them empty).
+                # Pass the allowlisted upload through unchanged instead of replaying it.
+                route.continue_()
                 return
             # Route interception ends at a server redirect. Never replay a write or follow it outside this guard.
             response = route.fetch(max_redirects=0, timeout=20000)

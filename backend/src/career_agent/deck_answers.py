@@ -57,6 +57,9 @@ class ApplyProfile(ApplicationProfile):
     workday_disclosure_consents: list[str] = Field(default_factory=list)
     # Employers the candidate has worked for; answers Workday's "previously worked here" question.
     previous_employers: list[str] = Field(default_factory=list, max_length=50)
+    county: str = Field(default='', max_length=100)
+    # Second-level choices (in order) when a category such as "Job Board" opens a list of specific sources.
+    source_fallbacks: list[str] = Field(default_factory=list, max_length=20)
     resume_pdf: str | None = None
     standard_answers: list[StandardAnswer] = Field(default_factory=list)
 
@@ -180,7 +183,9 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         category = question_category(q)
         if f.type in ('unsupported', 'hidden') or human_only(f):
             continue
-        if f.survey or category == 'demographic':
+        # "Are you at least 18?" is legal work eligibility, not an age self-identification survey.
+        eligibility_age = re.search(r'\b(?:at least|over|older than) (?:the age of )?1[68]\b|\b1[68] years of age or older|legal working age', q)
+        if f.survey or (category == 'demographic' and not eligibility_age):
             a = Answer(reason='Optional self-identification is left blank.', needs_review=False)
             if f.required:
                 choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]

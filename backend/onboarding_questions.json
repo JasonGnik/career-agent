@@ -1,0 +1,488 @@
+{
+  "version": 1,
+  "description": "Onboarding questions for new career-agent users. Answers are never stored here; each maps to a field in the private apply-profile.json or criteria.yaml.",
+  "questions": [
+    {
+      "id": "legal_name",
+      "section": "contact",
+      "question": "What is your legal first and last name?",
+      "why": "Every application form asks; Workday splits legal vs preferred name.",
+      "type": "text",
+      "profile_field": "apply-profile.first_name / last_name",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "preferred_name",
+      "section": "contact",
+      "question": "Do you go by a preferred name different from your legal name?",
+      "why": "Workday has an \"I have a preferred name\" checkbox; left unchecked when blank.",
+      "type": "text",
+      "profile_field": "apply-profile.answers.preferred_name",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "email",
+      "section": "contact",
+      "question": "Which email should employers and ATS accounts use?",
+      "why": "Contact field and the login for Workday accounts.",
+      "type": "email",
+      "profile_field": "apply-profile.email",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "phone",
+      "section": "contact",
+      "question": "What phone number should employers use, and is it a cell?",
+      "why": "Required contact field; Workday also asks device type and country code.",
+      "type": "phone",
+      "profile_field": "apply-profile.phone / phone_country_code",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "linkedin_url",
+      "section": "contact",
+      "question": "What is your LinkedIn profile URL?",
+      "why": "Most forms have a LinkedIn field; some require it.",
+      "type": "url",
+      "profile_field": "apply-profile.linkedin_url",
+      "required": false,
+      "source": "asked Jason"
+    },
+    {
+      "id": "github_portfolio",
+      "section": "contact",
+      "question": "Any GitHub, portfolio or personal website to include?",
+      "why": "Optional link fields on many forms.",
+      "type": "url",
+      "profile_field": "apply-profile.github_url / website",
+      "required": false,
+      "source": "asked Jason"
+    },
+    {
+      "id": "city",
+      "section": "location",
+      "question": "What city do you live in?",
+      "why": "Location fields and commute/relocation checks.",
+      "type": "text",
+      "profile_field": "apply-profile.location.city",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "street_address",
+      "section": "location",
+      "question": "What is your full street address?",
+      "why": "Workday My Information requires Address Line 1. Stored only in the private profile.",
+      "type": "text",
+      "profile_field": "apply-profile.street_address",
+      "required": true,
+      "notes": "Private: never committed or logged.",
+      "source": "asked Jason"
+    },
+    {
+      "id": "postal_code",
+      "section": "location",
+      "question": "What is your ZIP / postal code?",
+      "why": "Required with the address on Workday.",
+      "type": "text",
+      "profile_field": "apply-profile.postal_code",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "state",
+      "section": "location",
+      "question": "What state do you live in?",
+      "why": "Workday State dropdown; also answers \"are you a resident of <state>\".",
+      "type": "select",
+      "profile_field": "apply-profile.location.state",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "county",
+      "section": "location",
+      "question": "What county do you live in?",
+      "why": "Some Workday tenants ask County for US addresses.",
+      "type": "text",
+      "profile_field": "apply-profile.county",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "resident_of_state",
+      "section": "location",
+      "question": "(Derived) Are you a resident of the state a form names?",
+      "why": "Some employers ask \"Are you a resident of X?\" for tax/legal reasons; answered from your state.",
+      "type": "yes_no",
+      "profile_field": "derived: apply-profile.location.state",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "work_authorization",
+      "section": "eligibility",
+      "question": "Are you legally authorized to work in the US (and any other country you would work in)?",
+      "why": "Asked on nearly every application; a wrong answer can disqualify you.",
+      "type": "yes_no",
+      "profile_field": "apply-profile.work_authorized_us",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "sponsorship",
+      "section": "eligibility",
+      "question": "Will you now or in the future require visa/immigration sponsorship?",
+      "why": "Asked on nearly every application in many wordings.",
+      "type": "yes_no",
+      "profile_field": "apply-profile.needs_sponsorship",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "age_18",
+      "section": "eligibility",
+      "question": "Are you at least 18 years old?",
+      "why": "Some forms require an age-eligibility confirmation (not treated as an EEO question).",
+      "type": "yes_no",
+      "profile_field": "apply-profile.standard_answers[at least 18]",
+      "required": true,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "previous_employers",
+      "section": "eligibility",
+      "question": "Which companies have you worked for before (as employee or contractor)?",
+      "why": "Workday asks \"Have you previously worked for this organization?\"; answered per employer.",
+      "type": "list",
+      "profile_field": "apply-profile.previous_employers",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "related_to_employee",
+      "section": "eligibility",
+      "question": "Are you related to anyone who works at a company you apply to? (Default No.)",
+      "why": "Conflict-of-interest question on many forms.",
+      "type": "yes_no",
+      "profile_field": "apply-profile.standard_answers[related to employee]",
+      "required": true,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "non_compete",
+      "section": "eligibility",
+      "question": "Are you bound by a non-compete or non-solicitation agreement with a current or former employer?",
+      "why": "Legal question on several forms; must come from you.",
+      "type": "yes_no",
+      "profile_field": "apply-profile.has_restrictive_agreement",
+      "required": true,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "government_official",
+      "section": "eligibility",
+      "question": "In the last five years, have you served as an elected or government-appointed official?",
+      "why": "Asked by some professional-services firms (e.g. RSM) for independence checks.",
+      "type": "yes_no",
+      "profile_field": "apply-profile.standard_answers[government official]",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "licenses",
+      "section": "eligibility",
+      "question": "Do you hold any professional licenses or certifications (e.g. CPA)? Which ones, and where?",
+      "why": "Accounting/consulting employers ask about CPA and other licenses.",
+      "type": "text",
+      "profile_field": "apply-profile.standard_answers[license / certification]",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "salary_expectation",
+      "section": "compensation",
+      "question": "What are your salary expectations (annual, currency)?",
+      "why": "Many forms require a desired salary; the agent prefers the posting range.",
+      "type": "salary",
+      "profile_field": "apply-profile.salary_expectation / fallback_salary_text",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "salary_floor",
+      "section": "compensation",
+      "question": "What is the lowest salary you would accept?",
+      "why": "Filters out jobs below your floor. Never shown to an employer.",
+      "type": "salary",
+      "profile_field": "criteria.salary_min",
+      "required": false,
+      "source": "asked Jason"
+    },
+    {
+      "id": "salary_per_role",
+      "section": "compensation",
+      "question": "Should the agent answer \"desired salary for this role\" from the posting range, a fixed figure, or ask you each time?",
+      "why": "Workday tenants (e.g. Community Brands) require a per-role salary text.",
+      "type": "select",
+      "profile_field": "apply-profile.salary_policy",
+      "required": true,
+      "options": [
+        "posting_range",
+        "fixed figure",
+        "ask each time"
+      ],
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "start_date",
+      "section": "timing",
+      "question": "When can you start?",
+      "why": "Start date / availability fields.",
+      "type": "date_or_offset",
+      "profile_field": "apply-profile.start_date_offset_days / start_date",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "notice_period",
+      "section": "timing",
+      "question": "How much notice do you need to give your current employer?",
+      "why": "Asked as notice period or transition time.",
+      "type": "text",
+      "profile_field": "apply-profile.notice_period",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "years_swe",
+      "section": "experience",
+      "question": "How many years of professional software engineering experience do you have?",
+      "why": "Screening questions and the years-required filter.",
+      "type": "number",
+      "profile_field": "apply-profile.standard_answers[years SWE]",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "years_similar_role",
+      "section": "experience",
+      "question": "How many years of experience do you have in roles like the ones you apply for (excluding internships)?",
+      "why": "Screening questions like \"1-2 years of progressive and relevant experience\".",
+      "type": "number",
+      "profile_field": "apply-profile.standard_answers[years in similar role]",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "startup_experience",
+      "section": "experience",
+      "question": "Have you worked at or founded a startup? Describe briefly.",
+      "why": "Startup postings ask about it.",
+      "type": "text",
+      "profile_field": "apply-profile.standard_answers[startup]",
+      "required": false,
+      "source": "asked Jason"
+    },
+    {
+      "id": "work_history",
+      "section": "experience",
+      "question": "List your jobs: title, company, location, start/end month and year, current?",
+      "why": "Workday My Experience needs at least one job entry; parsed from your resume.",
+      "type": "list",
+      "profile_field": "resume / profile experience",
+      "required": true,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "education",
+      "section": "experience",
+      "question": "School, degree and field of study (and campus, if several)?",
+      "why": "Workday Education entries require school, degree and discipline.",
+      "type": "list",
+      "profile_field": "resume / profile education",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "resume",
+      "section": "experience",
+      "question": "Upload your current resume (PDF).",
+      "why": "Required upload on every form.",
+      "type": "file",
+      "profile_field": "apply-profile.resume_pdf",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "target_roles",
+      "section": "preferences",
+      "question": "What roles are you targeting?",
+      "why": "Drives the job Finder.",
+      "type": "list",
+      "profile_field": "criteria.target_roles / seed_titles",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "seniority",
+      "section": "preferences",
+      "question": "What seniority level (and maximum years of experience required)?",
+      "why": "Filters postings that ask for more experience.",
+      "type": "select",
+      "profile_field": "criteria.max_years_required",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "locations",
+      "section": "preferences",
+      "question": "Which locations do you want to work in, and is remote OK?",
+      "why": "Finder location filter.",
+      "type": "list",
+      "profile_field": "criteria.locations / remote_ok / remote_regions",
+      "required": true,
+      "source": "asked Jason"
+    },
+    {
+      "id": "relocation",
+      "section": "preferences",
+      "question": "Are you willing to relocate, and to which cities?",
+      "why": "Forms ask \"willing to relocate\"; also widens the Finder.",
+      "type": "text",
+      "profile_field": "apply-profile.willing_to_relocate + standard_answers[relocate]",
+      "required": false,
+      "source": "asked Jason"
+    },
+    {
+      "id": "preferred_office",
+      "section": "preferences",
+      "question": "For employers with many offices, which office do you prefer and why?",
+      "why": "Some forms (e.g. RSM) require a preferred office and a reason.",
+      "type": "text",
+      "profile_field": "apply-profile.standard_answers[preferred office]",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "travel",
+      "section": "preferences",
+      "question": "What percentage of travel are you willing to do?",
+      "why": "Forms ask about travel; there is no default.",
+      "type": "select",
+      "profile_field": "apply-profile.standard_answers[travel]",
+      "required": false,
+      "options": [
+        "0%",
+        "up to 25%",
+        "up to 50%",
+        "75%+"
+      ],
+      "source": "asked Jason"
+    },
+    {
+      "id": "contract_ok",
+      "section": "preferences",
+      "question": "Are contract or temporary roles OK?",
+      "why": "Finder filter and form question.",
+      "type": "yes_no",
+      "profile_field": "criteria.excluded_title_terms / candidate_notes",
+      "required": false,
+      "source": "asked Jason"
+    },
+    {
+      "id": "dealbreakers",
+      "section": "preferences",
+      "question": "Any dealbreakers (e.g. overnight shifts) or must-have skills?",
+      "why": "Finder filters.",
+      "type": "list",
+      "profile_field": "criteria.dealbreakers / must_have_keywords",
+      "required": false,
+      "source": "asked Jason"
+    },
+    {
+      "id": "how_heard",
+      "section": "sourcing",
+      "question": "How should \"How did you hear about us?\" be answered?",
+      "why": "Every Workday tenant requires it; the agent picks the closest option.",
+      "type": "select",
+      "profile_field": "apply-profile.standard_answers[how did you hear]",
+      "required": true,
+      "options": [
+        "Job Board",
+        "Company website",
+        "LinkedIn",
+        "Referral",
+        "Other"
+      ],
+      "source": "asked Jason"
+    },
+    {
+      "id": "source_fallbacks",
+      "section": "sourcing",
+      "question": "If \"Job Board\" opens a list of specific boards, which do you prefer, in order?",
+      "why": "Workday source lists are hierarchical (Job Board -> Indeed/Google/...).",
+      "type": "list",
+      "profile_field": "apply-profile.source_fallbacks",
+      "required": false,
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "eeo",
+      "section": "eeo",
+      "question": "Do you want to answer voluntary EEO questions (gender, ethnicity, veteran, disability), or decline all?",
+      "why": "Optional demographic questions; the default is decline.",
+      "type": "select",
+      "profile_field": "apply-profile.eeo_policy / eeo",
+      "required": false,
+      "options": [
+        "decline",
+        "answer"
+      ],
+      "source": "asked Jason"
+    },
+    {
+      "id": "privacy_consent",
+      "section": "consent",
+      "question": "May the agent check an employer's required \"I have read and understand the privacy policy\" box for you?",
+      "why": "Some Workday tenants (e.g. insightsoftware) require it at Voluntary Disclosures; it is your acknowledgement, so the agent needs explicit consent.",
+      "type": "select",
+      "profile_field": "apply-profile.workday_disclosure_consents",
+      "required": false,
+      "options": [
+        "always",
+        "ask each time",
+        "never"
+      ],
+      "source": "forms (Workday/Greenhouse/Lever)"
+    },
+    {
+      "id": "resume_tailoring",
+      "section": "materials",
+      "question": "Should the agent tailor your resume for each job, or always use the same resume?",
+      "why": "Controls resume tailoring cost and fidelity.",
+      "type": "select",
+      "profile_field": "apply-deck setting (resume tailoring)",
+      "required": false,
+      "options": [
+        "tailor each job",
+        "same resume"
+      ],
+      "source": "asked Jason"
+    },
+    {
+      "id": "cover_letter_sample",
+      "section": "materials",
+      "question": "Share a cover letter you have written (or approve a template).",
+      "why": "The agent writes letters in your voice from your sample/template.",
+      "type": "file_or_text",
+      "profile_field": "letter-template.md",
+      "required": false,
+      "source": "asked Jason"
+    }
+  ]
+}

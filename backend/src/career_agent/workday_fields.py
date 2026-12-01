@@ -18,9 +18,22 @@ PROFILE_IDS = {
     'addressSection_addressLine1': 'street_address', 'addressSection_city': 'city',
     'addressSection_postalCode': 'postal_code', 'addressSection_countryRegion': 'state',
     'country': 'country', 'phone-number': 'phone', 'email': 'email',
+    # Live Workday automation ids (formField-<key>).
+    'addressLine1': 'street_address', 'city': 'city', 'postalCode': 'postal_code',
+    'legalName--firstName': 'first_name', 'legalName--lastName': 'last_name',
 }
+COUNTY_IDS = {'regionSubdivision1', 'addressSection_regionSubdivision1', 'county'}
 US_STATES = dict(item.split(' ', 1) for item in 'AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|DE Delaware|DC District of Columbia|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming'.split('|'))
 OPTIONS = '[role=option]:visible,[data-automation-id=promptOption]:visible,[data-automation-id=promptLeafNode]:visible'
+
+
+EXTRA_DECLINE = {'undeclared', 'decline to state', 'not declared', 'decline to answer', 'i decline to answer'}
+
+
+def declines(label):
+    """Decline option, ignoring Workday's trailing country qualifier ("... (United States of America)")."""
+    text = normalize(re.sub(r'\s*\((?:united states(?: of america)?|usa?|u\.s\.a?\.?)\)\s*$', '', label, flags=re.I)).strip(' .')
+    return text in DECLINE_OPTIONS or text in EXTRA_DECLINE
 
 
 def field_answer(f, answer, step, profile, cfg, facts):
@@ -32,18 +45,39 @@ def field_answer(f, answer, step, profile, cfg, facts):
     if human_only(f):
         return Answer(reason='Personal acknowledgement required.')
     if f.survey:
-        choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
+        choices = [o.value for o in f.options if declines(o.label)]
         if len(choices) == 1:
             return standard(choices[0], 'Decline self-identification.', 'profile.eeo_policy')
         if f.type == 'boolean' and normalize(f.label) in DECLINE_OPTIONS:
             return standard('Yes', 'Decline self-identification.', 'profile.eeo_policy')
         return Answer()
+    label = normalize(f.label).rstrip('?.: ')
+    yes_no = {normalize(o.label): o.value for o in f.options} if f.options else {'yes': 'Yes', 'no': 'No'}
+    state = profile.get('state') or ''
+    if (m := re.fullmatch(r'are you (?:currently )?(?:a )?resident of (?:the state of )?(.+)', label)) and state \
+            and {'yes', 'no'} <= set(yes_no):
+        places = {normalize(x).strip() for x in re.split(r',|\bor\b', m[1]) if x.strip()}
+        home = {normalize(state), normalize(US_STATES.get(state.upper(), state))}
+        if places and all(re.fullmatch(r'[a-z .]+', p) for p in places):
+            return standard(yes_no['yes' if places & home else 'no'], 'Residence from profile state.', 'profile.state')
+    if re.search(r'previously (?:been )?(?:employed|worked) (?:by|for|at)|(?:former|previous) employee of', label) \
+            and {'yes', 'no'} <= set(yes_no):
+        employer = normalize(profile.get('_employer') or '')
+        previous = [normalize(e) for e in cfg.previous_employers]
+        worked = bool(employer) and any(p and (p in employer or employer in p) for p in previous)
+        return standard(yes_no['yes' if worked else 'no'], 'Previous employers listed in profile.', 'profile.previous_employers')
+    if f.type in ('text', 'textarea') and re.search(r'notice|transition time', label):
+        days = cfg.start_date_offset_days
+        text = f'{days // 7} weeks' if days % 7 == 0 and days >= 7 else f'{days} days'
+        return standard(text, 'Notice period from start-date offset.', 'profile.start_date_offset_days')
     if normalize(step) == 'my information':
         location = profile.get('location')
         state = profile.get('state') or (location.get('state') if isinstance(location, dict) else '') or ''
         if key in ('countryRegion', 'addressSection_countryRegion') and state:
             name = US_STATES.get(state.upper(), state)
             return standard(_choice(f, name) or name, 'State from profile location.', 'profile.location.state')
+        if (key in COUNTY_IDS or normalize(f.label) == 'county') and cfg.county:
+            return standard(_choice(f, cfg.county) or cfg.county, 'County from profile.', 'profile.county')
         if key == 'candidateIsPreviousWorker' and f.options:
             employer = normalize(profile.get('_employer') or '')
             previous = [normalize(e) for e in cfg.previous_employers]
@@ -57,18 +91,73 @@ def field_answer(f, answer, step, profile, cfg, facts):
         value = profile.get(PROFILE_IDS[key])
         if value:
             return standard(_choice(f, value), 'Workday profile field.', 'profile.' + PROFILE_IDS[key])
-    if normalize(step) == 'my experience' and f.required:
-        prop = {'job title': ('experience', 'title'), 'company': ('experience', 'company'),
-                'school or university': ('education', 'school'), 'school': ('education', 'school'),
-                'degree': ('education', 'degree'), 'field of study': ('education', 'discipline')}.get(normalize(f.label))
-        if prop:
-            records = [r for r in facts if r['key'].startswith(prop[0] + '.')]
-            groups = {r['key'].split('.')[1] for r in records}
-            matched = [r for r in records if r['key'].split('.')[2:] == [prop[1]]]
-            if len(groups) == len(matched) == 1 and isinstance(matched[0]['value'], str):
-                return Answer(value=_choice(f, matched[0]['value']), source='profile fact', evidence=matched,
-                              reason='Unique imported record.', needs_review=False)
+    if normalize(step) == 'my experience':
+        value, evidence = experience_value(key, f, facts)
+        if value:
+            return Answer(value=_choice(f, value) or value, source='profile fact', evidence=evidence,
+                          reason='Primary imported record (longest-held role / first school).', needs_review=False)
     return answer
+
+
+MONTHS = {m: i for i, m in enumerate(('jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'), 1)}
+
+
+def _month_year(text):
+    match = re.search(r'([A-Za-z]{3})[a-z]*\.?\s+(\d{4})', text or '')
+    return (MONTHS.get(match[1].lower()), int(match[2])) if match and match[1].lower() in MONTHS else (None, None)
+
+
+def _records(facts, kind):
+    groups = {}
+    for r in facts:
+        parts = r['key'].split('.')
+        if parts[0] == kind and len(parts) >= 3 and isinstance(r['value'], str):
+            groups.setdefault(parts[1], {}).setdefault(parts[2], r)
+    return groups
+
+
+def primary_experience(facts):
+    """Workday asks for at least one role; use the longest-held one with complete dates."""
+    best = None
+    for group, rec in _records(facts, 'experience').items():
+        start, end = (_month_year(rec.get(k, {}).get('value')) for k in ('start', 'end'))
+        if not (rec.get('title') and rec.get('company') and start[0] and end[0]):
+            continue
+        months = (end[1] - start[1]) * 12 + end[0] - start[0]
+        if best is None or months > best[0]:
+            best = (months, rec, start, end)
+    return best
+
+
+def experience_value(key, f, facts):
+    label = normalize(f.label)
+    best = primary_experience(facts)
+    if best:
+        _, rec, start, end = best
+        work = {'jobTitle': rec['title'], 'companyName': rec['company']}
+        if key in work:
+            return work[key]['value'], [work[key]]
+        if key == 'currentlyWorkHere':
+            return 'No', [rec['end']]
+        dates = {'dateSectionMonth-input': (start[0], rec['start']), 'dateSectionYear-input': (start[1], rec['start']),
+                 'dateSectionMonth-input-2': (end[0], rec['end']), 'dateSectionYear-input-2': (end[1], rec['end'])}
+        if f.id in dates:
+            number, fact = dates[f.id]
+            return str(number), [fact]
+    schools = list(_records(facts, 'education').values())
+    if schools:
+        school = schools[0]
+        degree = (school.get('degree') or {}).get('value', '')
+        if key == 'school' or label in ('school or university', 'school') and school.get('school'):
+            return re.sub(r',\s*[A-Z]{1,4}$', '', school['school']['value']), [school['school']]
+        if key == 'degree' or label == 'degree':
+            kind = re.match(r'\s*(bachelor|master|doctor|associate)', degree, re.I)
+            name = {'bachelor': "Bachelor's", 'master': "Master's", 'doctor': 'PhD', 'associate': 'Associate'}
+            return (name[kind[1].lower()], [school['degree']]) if kind else (None, [])
+        if key == 'fieldOfStudy' or label == 'field of study':
+            major = re.search(r'\bin\s+([^,;(]+)', degree)
+            return (major[1].strip(), [school['degree']]) if major else (None, [])
+    return None, []
 
 
 POPUP = '[data-behavior-click-outside-close]:visible'
@@ -76,12 +165,14 @@ POPUP = '[data-behavior-click-outside-close]:visible'
 
 def close_popups(page):
     """Close Workday prompt popovers left open; they intercept clicks on the next control."""
+    # Select dropdown menus (State, Phone Device Type) stay open the same way.
+    open_ = lambda: page.locator(POPUP).count() or page.locator('[data-automation-id=menuItem]:visible').count()
     for _ in range(3):
-        if not page.locator(POPUP).count():
+        if not open_():
             return
         page.keyboard.press('Escape')
         page.wait_for_timeout(200)
-    if page.locator(POPUP).count():
+    if open_():
         # Click outside closes "click-outside" popovers; the step heading is inert.
         heading = page.locator('h2:visible,h3:visible').first
         if heading.count():
@@ -89,7 +180,45 @@ def close_popups(page):
             page.wait_for_timeout(200)
 
 
-def choose_prompt(page, control, field, answer_for):
+def closest_option(value, labels):
+    """Index of the single option equal to, or else uniquely containing, the wanted value
+    ("Job Board" -> "Online Job Board"). None when absent or ambiguous."""
+    if not value:
+        return None
+    if labels.count(value) == 1:
+        return labels.index(value)
+    want = normalize(value)
+    exact = [i for i, l in enumerate(labels) if normalize(l) == want]
+    if len(exact) == 1:
+        return exact[0]
+    words = set(re.findall(r'[a-z0-9]+', want))
+    contains = [i for i, l in enumerate(labels) if want in normalize(l)
+                or words and words <= set(re.findall(r'[a-z0-9]+', normalize(l)))]
+    if len(contains) > 1:
+        # e.g. several campuses of one school: prefer the unique main campus, else the shortest label.
+        main = [i for i in contains if 'main campus' in normalize(labels[i])]
+        if len(main) == 1:
+            return main[0]
+        shortest = min(len(labels[i]) for i in contains)
+        best = [i for i in contains if len(labels[i]) == shortest]
+        return best[0] if len(best) == 1 else None
+    return contains[0] if contains else None
+
+
+def open_prompt(page, target):
+    """Click a prompt open; a menu left open by another field can cover it, so close it and retry,
+    then fall back to focusing the input (typing a search works without the click)."""
+    for attempt in range(2):
+        close_popups(page)
+        try:
+            target.click(timeout=4000)
+            return
+        except PlaywrightTimeout:
+            page.wait_for_timeout(300)
+    target.focus()
+
+
+def choose_prompt(page, control, field, answer_for, fallbacks=()):
     box = control.locator('input:visible').first
     target = box if box.count() else control.first
     # Some prompts only load matches after typing. Obtain the candidate's search term
@@ -99,26 +228,81 @@ def choose_prompt(page, control, field, answer_for):
     current = observed(control.first, field)
     if current and current not in ('Select One',) and (not hint or normalize(hint) in normalize(current)):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
-    close_popups(page)
-    target.click()
-    if hint and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly"):
+    open_prompt(page, target)
+    searchable = bool(hint) and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
+    if searchable:
         target.fill(hint)
+        target.press('Enter')  # Workday prompt searches run on Enter
     options = page.locator(OPTIONS)
-    try:
-        options.first.wait_for(timeout=2200)
-    except PlaywrightTimeout:
-        pass
-    # Selected values elsewhere (e.g. the phone-code pill) are also promptOption nodes; skip them.
-    offered = options.evaluate_all(
-        "els=>els.map((e,i)=>[i,e.innerText.trim(),!!e.closest('[data-automation-id=selectedItem]')]).filter(x=>!x[2])")
-    labels = [label for _, label in ((i, l) for i, l, _ in offered)]
-    field.options = [Option(value=s, label=s) for s in labels if s]
+
+    def offered_now(timeout=5000):
+        try:
+            options.first.wait_for(timeout=timeout)
+        except PlaywrightTimeout:
+            pass
+        # Selected values elsewhere (e.g. the phone-code pill) are also promptOption nodes; skip them.
+        found = options.evaluate_all(
+            "els=>els.map((e,i)=>[i,e.innerText.trim(),!!e.closest('[data-automation-id=selectedItem]')]).filter(x=>!x[2] && x[1])")
+        # Nested nodes (leaf node > promptOption) match more than one selector; keep one per label.
+        unique = {}
+        found = [x for x in found if not re.fullmatch(r'no items\.?|no results(?: found)?\.?', x[1], re.I)]
+        for item in found:
+            unique.setdefault(item[1], item)
+        return list(unique.values())
+
+    offered = offered_now()
+    words = (hint or '').split() if searchable else []
+    if len(words) < 3:
+        words = []  # short hints (e.g. 'Job Board') are category names, never shortened
+    if words and not offered:
+        # Directory searches (schools) can miss a full name ("X University" vs "X University-Main Campus");
+        # retry with the first two words. A single word is too broad (a paged list of unrelated schools).
+        target.fill(' '.join(words[:2]))
+        target.press('Enter')
+        offered = offered_now(10000)
+    if searchable and not offered:
+        # The search matched nothing (e.g. "Job Board" in a categorised list); browse the full list instead.
+        target.fill('')
+        page.wait_for_timeout(500)
+        offered = offered_now()
+    if not offered:
+        # A slow list may render just after the wait; read it again before reopening.
+        page.wait_for_timeout(1500)
+        offered = offered_now(2000)
+    if not offered:
+        # Lazily loaded lists sometimes miss the first open; reopen once.
+        open_prompt(page, target)
+        offered = offered_now()
+    labels = [label for _, label, _ in offered]
+    field.options = [Option(value=s, label=s) for s in labels]
     answer = answer_for(field)
-    if answer.value and labels.count(answer.value) == 1:
-        options.nth(offered[labels.index(answer.value)][0]).click()
+    pick = closest_option(answer.value, labels) if isinstance(answer.value, str) else None
+    if pick is not None:
+        chosen = labels[pick]
+        options.nth(offered[pick][0]).click()
+        page.wait_for_timeout(600)
+        # Categorised prompts open a second level after a category click; take the matching child if unique.
+        nested = [x for x in offered_now(2500) if x[1] not in labels] if page.locator(POPUP).count() else []
+        if nested:
+            names = [x[1] for x in nested]
+            child = closest_option(answer.value, names)
+            for preferred in fallbacks:
+                if child is not None:
+                    break
+                child = closest_option(preferred, names)
+            if child is None and len(nested) == 1:
+                child = 0
+            if child is None:
+                close_popups(page)
+                field.options = [Option(value=x[1], label=x[1]) for x in nested]
+                return Answer(reason=f'Pick a "{chosen}" sub-option.', needs_review=True)
+            options.nth(nested[child][0]).click()
+            chosen = nested[child][1]
+        if chosen != answer.value:
+            answer = answer.model_copy(update={'value': chosen})
     else:
         close_popups(page)
-        if hint and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly"):
+        if searchable:
             target.fill('')
     return answer
 
@@ -146,8 +330,8 @@ def observed(control, f):
         }""")
     if f.type == 'multi_select':
         return control.evaluate('e=>Array.from(e.selectedOptions,o=>o.value)')
-    if f.type != 'unsupported':
-        return control.input_value()
+    if f.type != 'unsupported' or f.name.startswith('dateSection'):
+        return control.first.input_value().lstrip('0') or None
     return None
 
 
@@ -157,12 +341,21 @@ def write_control(control, field, answer, paths):
         return
     if field.file_upload and value in paths:
         control.set_input_files(paths[value])
+        try:  # Workday uploads asynchronously; advancing before it finishes drops the attachment.
+            control.page.get_by_text(re.compile(r'successfully uploaded', re.I)).first.wait_for(timeout=20000)
+        except PlaywrightTimeout:
+            pass
     elif field.raw_type == 'radio':
         control.nth(int(value)).check()
     elif field.type == 'boolean':
         control.set_checked(value == 'Yes')
     elif field.raw_type == 'select':
         control.select_option(value)
+    elif field.name.startswith('dateSection'):
+        # Workday date parts are spin inputs that only accept typed digits.
+        control.first.focus()  # spin inputs sit under a display overlay, so clicking them fails
+        control.first.press_sequentially(value)
+        control.first.press('Tab')
     elif field.type not in ('unsupported','file'):
         control.fill(value)
         control.blur()
@@ -209,7 +402,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     current = dynamic.model_copy(update={'fields':[field]})
                     supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts)
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts)
-                answer = choose_prompt(page, control, f, resolve)
+                answer = choose_prompt(page, control, f, resolve, cfg.source_fallbacks)
             elif control.count():
                 close_popups(page)
                 write_control(control, f, answer, paths)
