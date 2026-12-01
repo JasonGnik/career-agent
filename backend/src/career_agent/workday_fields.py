@@ -234,6 +234,19 @@ def close_popups(page):
             page.wait_for_timeout(200)
 
 
+def acceptable_prompt_prefill(hint, current):
+    """Keep a prefilled prompt only when it is the requested value or its unique
+    main-campus form. A longer branch-campus label is not an acceptable match."""
+    if not current or current == 'Select One':
+        return False
+    if not hint:
+        return True
+    want, have = normalize(hint), normalize(current)
+    if want == have or have in want:
+        return True
+    return want in have and 'main campus' in have
+
+
 def closest_option(value, labels):
     """Index of the single option equal to, or else uniquely containing, the wanted value
     ("Job Board" -> "Online Job Board"). None when absent or ambiguous."""
@@ -280,7 +293,7 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     hint = answer_for(field.model_copy(update={'type':'text'})).value
     # Keep a prefilled choice (e.g. Country, phone code) unless policy asks for a different value.
     current = observed(control.first, field)
-    if current and current not in ('Select One',) and (not hint or normalize(hint) in normalize(current)):
+    if acceptable_prompt_prefill(hint, current):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
     open_prompt(page, target)
     searchable = bool(hint) and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
@@ -308,9 +321,13 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     words = (hint or '').split() if searchable else []
     if len(words) < 3:
         words = []  # short hints (e.g. 'Job Board') are category names, never shortened
-    if words and not offered:
+    def can_pick(rows):
+        labels = [label for _, label, _ in rows]
+        return bool(rows) and (closest_option(hint, labels) is not None if hint else True)
+    if words and not can_pick(offered):
         # Directory searches (schools) can miss a full name ("X University" vs "X University-Main Campus");
-        # retry with the first two words. A single word is too broad (a paged list of unrelated schools).
+        # retry with the first two words when the first list is empty or has no acceptable campus.
+        # A single word is too broad (a paged list of unrelated schools).
         target.fill(' '.join(words[:2]))
         target.press('Enter')
         offered = offered_now(10000)
