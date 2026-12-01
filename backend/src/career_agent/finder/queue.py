@@ -73,11 +73,11 @@ def execute_finder(store, run):
         message = {'budget_stop': 'Search paused before the next paid request. Check the budget and provider status.',
                    'failed': 'Search stopped after a provider or source error. Check the run trace.'}.get(
                        reason, reason.replace('_', ' '))
-        if summary.get('warning'):
-            if reason in ('budget_stop', 'failed'):
-                message += ' ' + summary['warning']
+        if warning := summary.get('warning'):
+            if status == 'completed':
+                status, message = 'partial', warning
             else:
-                status, message = 'partial', summary['warning']
+                message += ' ' + warning
     except ValueError as exc:
         status, message = 'failed', str(exc)
     except Exception as exc:

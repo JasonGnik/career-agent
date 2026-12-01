@@ -44,14 +44,14 @@ class Demo:
         else:
             context = json.loads(messages[0]['content'])
             posting = context['posting']
-            stretch = int(hashlib.sha256(posting['board'].encode()).hexdigest()[:2], 16) % 3 == 0
-            value = {'tier': 'stretch' if stretch else 'fit', 'score': 72 if stretch else 88,
+            score = 60 + int(hashlib.sha256(posting['board'].encode()).hexdigest()[:2], 16) % 40
+            value = {'scores': dict.fromkeys(('technical', 'experience', 'behavioral', 'career'), score),
+                     'strengths': ['The listed duties match the sample target role.'],
+                     'gaps': ['Prior experience with the employer’s tooling is unclear.'],
                      'summary': f"Synthetic {posting['title']} opening at {posting['company']}.",
                      'criteria_checks': [dict(criterion=name, met=True, note='Synthetic match.')
                                          for name in context['requested_checks']],
-                     'employment_type': None, 'salary': None,
-                     'reason': 'Synthetic example of a plausible step up.' if stretch else
-                               'Synthetic example of a direct role match.'}
+                     'employment_type': None, 'salary': None}
         return ModelReply([{'type': 'text', 'text': json.dumps(value)}])
 
     def search(self, query, domains, criteria, route):

@@ -9,7 +9,7 @@ export type Stage = typeof stages[number];
 export const active = (run: FinderRun) => run.status === 'queued' || run.status === 'running';
 export function zero(): FinderCounts {
   return { scanned: 0, judge_invalid: 0, jobs_found: 0, dedupe_skips: 0, filter_rejects: 0, judged: 0, unique: 0, passed_filter: 0,
-    judged_fit: 0, judged_stretch: 0, good_saved: 0, llm_usd: 0, search_usd: 0, held_usd: 0 };
+    good_saved: 0, llm_usd: 0, search_usd: 0, held_usd: 0 };
 }
 type Snapshot = { route: string; title: string; counts: FinderCounts; status: string; done: boolean; updated: number };
 type Totals = { routes: Record<string, FinderCounts>; overall: FinderCounts };
@@ -24,8 +24,8 @@ function activity(e: FinderEvent) {
   const branch = [routes[e.route || ''], e.title_variant].filter(Boolean).join(' · ');
   const job = [e.company, e.job_title].filter(Boolean).join(', ');
   const action: Record<string, string> = { found: 'found', save: 'saved',
-    filter_reject: 'filtered', judge: e.tier ? 'judged ' + e.tier : 'unscored', judge_started: 'checking',
-    judge_invalid: 'unreadable fit judgment for' };
+    filter_reject: 'filtered', judge: 'scored', judge_started: 'checking',
+    judge_invalid: 'unreadable judgment for' };
   if (e.kind === 'dedupe_skip') return branch + ' — ' + (e.reason || 'already considered') + (job ? ' · ' + job : '');
   if (action[e.kind] && job) return branch + ' — ' + action[e.kind] + ' ' + job;
   if (e.kind === 'search' || e.kind === 'branch_start') return branch + ' — searching';
@@ -71,8 +71,7 @@ export function applyEvents(previous: Progress, events: FinderEvent[]): Progress
       let reason = '', n = 1;
       if (e.kind === 'feed_fetch') { reason = 'title outside selected roles'; n = (e.scanned ?? 0) - (e.title_matches ?? 0); }
       if (e.kind === 'filter_reject' || e.kind === 'dedupe_skip') reason = e.reason ?? 'unspecified reason';
-      if (e.kind === 'judge_invalid') reason = 'unreadable fit judgments';
-      if (e.kind === 'judge' && e.tier === 'no') reason = 'fit judge declined';
+      if (e.kind === 'judge_invalid') reason = 'unreadable judgments';
       if (reason && n > 0) view.reasons[reason] = (view.reasons[reason] ?? 0) + n;
     }
     if (e.kind === 'rank_started' || e.kind === 'rank') view.stage = 'Ranking';

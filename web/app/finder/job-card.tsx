@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { ArrowUpRight, Check } from 'lucide-react';
 import type { FinderJob } from '../types';
 
+const dimensions = { technical: 'Technical skills', experience: 'Experience', behavioral: 'Behavioral / culture', career: 'Career alignment' } as const;
+
 export type Decision = 'yes' | 'no';
 
 export function JobCard({ job, counter, busy, error, onDecide, children }: {
@@ -13,17 +15,27 @@ export function JobCard({ job, counter, busy, error, onDecide, children }: {
   const employment: Record<string, string> = { FullTime: 'Full-time', PartTime: 'Part-time' };
   const chips = [job.employment_type && (employment[job.employment_type] || job.employment_type), job.salary, location, posted && Number.isFinite(+posted)
     ? 'Posted ' + posted.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : null].filter(Boolean);
-  const checks = job.criteria_checks;
+  const { scores, criteria_checks: checks } = job;
   return <><article className="rv-card" aria-labelledby="finder-job-title" aria-busy={busy}>
     <header className="rv-intro"><div><p className="rv-kicker">{[job.company, location].filter(Boolean).join(' · ')}</p>
       <h1 id="finder-job-title">{job.title}</h1></div>
-      <span className="rv-fit" title={'Model judgment · ' + job.tier}>{job.tier === 'stretch' ? 'Stretch' : 'Fit'} {job.score}</span></header>
+      {job.overall !== null && <span className="rv-fit">Overall {job.overall}/100</span>}</header>
     <p className="rv-why" title={job.summary} aria-label="Model summary">{job.summary}</p>
+    {scores ? <section aria-label="Model assessment">
+      <h2 className="rv-kicker">Model assessment · {job.band}</h2>
+      <dl className="finder-scores">{(Object.keys(dimensions) as (keyof typeof dimensions)[]).map(key =>
+        <div key={key}><dt>{dimensions[key]}</dt><dd>{scores[key]}</dd></div>)}</dl>
+      {(['strengths', 'gaps'] as const).map(field => <div className="finder-bullets" key={field}>
+        <h3>{field === 'strengths' ? 'Strengths' : 'Gaps'}</h3>
+        <ul>{job[field].map((item, index) => <li key={index}>{item}</li>)}</ul>
+      </div>)}
+    </section> : <p className="finder-muted">Reviewed before rubric scoring.</p>}
     {job.mismatch_flag && <p className="rv-flag"><span aria-hidden>!</span>{job.mismatch_flag}</p>}
     <section className="rv-job" aria-label="Employer posting"><div className="rv-panel-head">
       <h2 className="rv-kicker">Job details</h2><a href={job.url} target="_blank" rel="noopener noreferrer">
         Open the posting <ArrowUpRight size={14} aria-hidden /></a></div>
       {job.company_token === job.company && <p className="finder-muted">Employer listed by board identifier.</p>}
+      {job.eligibility_unverified && <p className="rv-flag">Eligibility unverified</p>}
       {job.posting_flag && <p className="rv-flag">This posting contains unusual instructions</p>}
       <ul className="rv-job-tags">{chips.map((chip,i) => <li key={i}>{chip}</li>)}</ul></section>
     <section aria-label="Criteria checklist"><div className="rv-panel-head rv-criteria-heading"><h2 className="rv-kicker">Matches your criteria</h2>

@@ -53,7 +53,7 @@ def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_j
     context = calls['finder_judge/ashby_site_search']
     assert context['criteria']['candidate_notes'] == ''
     guidance = ' '.join(context['criteria']['selection_guidance'])
-    for phrase in ('Entry, Associate (fit ≤3 yrs, stretch ≤4 yrs)', '$120,000', 'Remote (US & Canada)',
+    for phrase in ('Entry, Associate (maximum 4 years required)', '$120,000', 'Remote (US & Canada)',
                    'Chicago, IL (Hybrid)'):
         assert phrase in guidance
     assert context['requested_checks'] == ['Role match', 'Minimum annual salary USD 120,000']
@@ -132,7 +132,7 @@ def test_structured_cli_dry_run_offers_hybrid_jobs_with_no_external_transports(t
     path = tmp_path / 'criteria.yaml'
     path.write_text('role_categories: [Solutions Engineer]\ncities: ["Chicago, IL"]\nworkplace: [Hybrid]\ntarget_count: 5\n')
     assert main(['run', '--dry-run', '--criteria', str(path)]) == 0
-    assert '5/5 new good jobs' in capsys.readouterr().out
+    assert '5/5 new jobs saved' in capsys.readouterr().out
 
 
 def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
@@ -220,3 +220,14 @@ def test_unstructured_salary_floor_uses_only_definite_annual_base_pay(text, drop
 @pytest.mark.parametrize('location', ['Remote - United States; US', 'United States (Remote), United States'])
 def test_location_summary_keeps_workplace_and_one_country(location):
     assert display_location(location) == 'Remote; United States'
+
+
+@pytest.mark.parametrize('location,regions,remote,accepted', [
+    ('United States', ['US'], True, True), ('United States; United States', ['US'], True, True),
+    ('Canada; Canada', ['Canada'], True, True), ('Canada', ['US'], True, False),
+    ('United States', ['US'], False, False), ('Seattle; United States', ['US'], True, False)])
+def test_country_only_postings_require_matching_remote_selection(location, regions, remote, accepted):
+    config = derive(selection(remote_regions=regions, workplace=['On-site', 'Hybrid', *(['Remote'] if remote else [])]))
+    role = posting(location=location, remote_status='unknown')
+    assert (rejection(role, config, NOW) is None) is accepted
+    assert rule_checks(role, config, NOW)[0].met is accepted

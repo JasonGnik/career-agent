@@ -6,7 +6,7 @@ function dollars(n: number) { return '$' + n.toFixed(4); }
 
 function CostRow({ name, c }: { name: string; c: FinderCounts }) {
   const cost = c.llm_usd + c.search_usd;
-  return <tr><th scope="row">{name}</th>{[c.scanned ?? '—',c.jobs_found,c.unique,c.passed_filter,c.judged,c.judged_fit,c.judged_stretch,
+  return <tr><th scope="row">{name}</th>{[c.scanned ?? '—',c.jobs_found,c.unique,c.passed_filter,c.judged,
     c.judge_invalid ?? '—',c.good_saved,dollars(cost),c.good_saved ? dollars(cost / c.good_saved) : '—'].map((v,i) => <td key={i}>{v}</td>)}</tr>;
 }
 
@@ -30,7 +30,7 @@ export function RunProgress({ run, view, error }: { run: FinderRun; view: Progre
       <p>Spent {dollars(totals.overall.llm_usd + totals.overall.search_usd)}{totals.overall.held_usd > 0 &&
         ' · ' + dollars(totals.overall.held_usd) + ' reserved'}</p>
       <div className="finder-table"><table aria-label="Route comparison"><thead><tr>
-        {['Route','Scanned','Title-matched','Unique','Passed','Judged','Fit','Stretch','Invalid','Saved','Cost','Cost / saved'].map(v => <th key={v}>{v}</th>)}
+        {['Route','Scanned','Title-matched','Unique','Passed','Judged','Invalid','Saved','Cost','Cost / saved'].map(v => <th key={v}>{v}</th>)}
       </tr></thead><tbody>{Object.entries(totals.routes).map(([r,c]) => <CostRow key={r} name={routes[r] || r} c={c} />)}</tbody>
       <tfoot><CostRow name="Overall" c={totals.overall} /></tfoot></table></div>
       <ReasonCounts counts={view.reasons} />

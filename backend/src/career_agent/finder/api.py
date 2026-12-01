@@ -143,8 +143,8 @@ def finder_router(store, scope):
                     **{k: data[k] for k in keys if k in data}}
             if item['kind'] == 'dedupe_skip':
                 item['reason'] = skip_label(data.get('reason'))
-            if item['kind'] == 'judge' and data.get('judgment'):
-                item.update(tier=data['judgment']['tier'], score=data['judgment']['score'])
+            if item['kind'] == 'judge':
+                item['overall_score'] = data.get('overall_score')
             if item['kind'] == 'rank':
                 item['ranked_count'] = len(data['ranked'])
             items.append(item)
@@ -153,8 +153,8 @@ def finder_router(store, scope):
     @router.get('/backlog')
     def jobs():
         rows, _ = backlog.rank(engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date(), trim=False)
-        fields = ('id', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'tier', 'score',
-                  'rank_score', 'reason', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
+        fields = ('id', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
+                  'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status', 'posting_flag')
         return [{k: r.get(k) for k in fields} for r in rows]
 

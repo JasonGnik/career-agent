@@ -4,8 +4,9 @@ from dataclasses import asdict
 
 from ..job_identity import canonical_posting
 from ..store import now
-from .criteria import age_days, display_location
+from .criteria import display_location
 from .job_key import company_slug, job_key
+from .model import Scores, verdict_band
 
 SEEN = 'already considered in this run'
 LISTED = 'already in your list'
@@ -32,31 +33,34 @@ class Backlog:
     def __init__(self, store, scope):
         self.store, self.scope = store, scope
         with store.db() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS finder_jobs (
-                    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, run_id TEXT NOT NULL,
-                    canonical_url TEXT NOT NULL, company_key TEXT NOT NULL, route TEXT NOT NULL,
-                    posting TEXT NOT NULL, tier TEXT NOT NULL CHECK(tier IN ('fit','stretch')),
-                    score INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','saved','skipped','applied')),
-                    feedback TEXT CHECK(feedback IN ('yes','no')), note TEXT NOT NULL DEFAULT '',
-                    UNIQUE(scope, canonical_url));
-                CREATE UNIQUE INDEX IF NOT EXISTS finder_active_company ON finder_jobs(scope, company_key)
-                    WHERE status IN ('new','saved','applied');
-            """)
-
             db.execute('BEGIN IMMEDIATE')
-            columns = {row['name'] for row in db.execute('PRAGMA table_info(finder_jobs)')}
-            if 'assessment' not in columns:
-                db.execute('ALTER TABLE finder_jobs ADD COLUMN assessment TEXT')
-            if 'job_key' not in columns:
-                db.execute('ALTER TABLE finder_jobs ADD COLUMN job_key TEXT')
-                db.execute('CREATE INDEX finder_job_key ON finder_jobs(scope,job_key)')
-            if 'normalized_company' not in columns:
-                # Historical active rows can now collide. Preserve their unique legacy keys.
-                db.execute('ALTER TABLE finder_jobs ADD COLUMN normalized_company TEXT')
-                db.execute('CREATE INDEX finder_normalized_company ON finder_jobs(scope,normalized_company)')
-            if 'job_key' not in columns or 'normalized_company' not in columns:
+            columns = {row['name']: row for row in db.execute('PRAGMA table_info(finder_jobs)')}
+            migrate = 'tier' in columns and columns['tier']['notnull']
+            if migrate:
+                db.execute('ALTER TABLE finder_jobs RENAME TO finder_jobs_legacy')
+            db.execute("""CREATE TABLE IF NOT EXISTS finder_jobs (
+                id INTEGER PRIMARY KEY, scope TEXT NOT NULL, run_id TEXT NOT NULL,
+                canonical_url TEXT NOT NULL, company_key TEXT NOT NULL, route TEXT NOT NULL,
+                posting TEXT NOT NULL, tier TEXT, score INTEGER, reason TEXT, created_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','saved','skipped','applied')),
+                feedback TEXT CHECK(feedback IN ('yes','no')), note TEXT NOT NULL DEFAULT '',
+                assessment TEXT, job_key TEXT, normalized_company TEXT,
+                technical INTEGER, experience INTEGER, behavioral INTEGER, career INTEGER,
+                overall REAL, strengths TEXT, gaps TEXT, UNIQUE(scope, canonical_url))""")
+            if migrate:
+                names = ','.join(columns)
+                db.execute(f'INSERT INTO finder_jobs ({names}) SELECT {names} FROM finder_jobs_legacy')
+                db.execute('DROP TABLE finder_jobs_legacy')
+            elif columns:
+                for name in ('assessment', 'job_key', 'normalized_company'):
+                    if name not in columns:
+                        db.execute(f'ALTER TABLE finder_jobs ADD COLUMN {name} TEXT')
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS finder_active_company ON finder_jobs(scope,company_key)
+                          WHERE status IN ('new','saved','applied')""")
+            db.execute('CREATE INDEX IF NOT EXISTS finder_job_key ON finder_jobs(scope,job_key)')
+            db.execute('CREATE INDEX IF NOT EXISTS finder_normalized_company ON finder_jobs(scope,normalized_company)')
+            if migrate or 'job_key' not in columns or 'normalized_company' not in columns:
+                # Old active rows can share the new identity. Preserve their unique legacy company keys.
                 for row in db.execute('SELECT id, posting FROM finder_jobs'):
                     job = json.loads(row['posting'])
                     identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''))
@@ -104,17 +108,22 @@ class Backlog:
         with self.store.db() as db:
             return self.known(db, key, company, identity)
 
-    def save(self, run_id, job, judgment, key, company, rules=()):
+    def save(self, run_id, job, judgment, key, company, rules=(), *, eligibility_unverified=True):
         identity = job_key(job.company, job.title, job.url, job.provider_id)
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if self.known(db, key, company, identity):
                 return None
+            assessment = judgment.assessment(job, rules)
+            assessment['eligibility_unverified'] = eligibility_unverified
+            scores = judgment.scores
             cursor = db.execute("""INSERT INTO finder_jobs
-                (scope,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,tier,score,reason,created_at,assessment)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
-                                (self.scope, run_id, key, company, company, identity, job.route, json.dumps(asdict(job)),
-                                 judgment.tier, judgment.score, judgment.reason, now(), json.dumps(judgment.assessment(job, rules))))
+                (scope,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,created_at,assessment,
+                 technical,experience,behavioral,career,overall,strengths,gaps)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                (self.scope, run_id, key, company, company, identity, job.route, json.dumps(asdict(job)), now(),
+                 json.dumps(assessment), scores.technical, scores.experience, scores.behavioral, scores.career,
+                 scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps)))
             row = cursor.fetchone()
             return row[0] if row else None
 
@@ -137,15 +146,16 @@ class Backlog:
                 row.update(json.loads(assessment) if assessment else {
                     'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
-                age = age_days(row['posted_at'], today)
-                freshness = max(0, 1 - age / 30) if age is not None and age >= 0 else 0
                 row['location'] = display_location(row['location'])
-                startup = (row['company_type'] == 'startup' if row.get('company_type')
-                           else bool(row.get('startup_evidence')))
-                bonus = 3 if criteria.prefer_startups and startup else 0
-                row['rank_score'] = round(row['score'] + criteria.recency_bonus * freshness + bonus, 4)
+                row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
+                row['band'] = verdict_band(row['overall']) if row['scores'] else None
+                for field in ('strengths', 'gaps'):
+                    row[field] = json.loads(row[field]) if row[field] else []
+                row['startup'] = (row['company_type'] == 'startup' if row.get('company_type')
+                                  else bool(row.get('startup_evidence')))
                 rows.append(row)
-            rows.sort(key=lambda r: (r['tier'] != 'fit', -r['rank_score'], -r['score'], r['canonical_url']))
+            rows.sort(key=lambda r: (r['overall'] is None, -(r['overall'] if r['scores'] else r['score'] or 0),
+                                     not (criteria.prefer_startups and r['startup']), r['canonical_url']))
             overflow = [(r['id'],) for r in rows[criteria.backlog_cap:]]
             if trim:
                 db.executemany("UPDATE finder_jobs SET status='skipped' WHERE id=?", overflow)

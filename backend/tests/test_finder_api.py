@@ -146,8 +146,8 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
     assert final['routes']['greenhouse_site_search']['cost_usd'] == 0
     endpoint = '/finder/backlog'
     jobs = client.get(endpoint).json()
-    assert len(jobs) == 3 and jobs == sorted(jobs, key=lambda r: -r['rank_score'])
-    assert {'location', 'url', 'title', 'company', 'reason', 'tier', 'posted_at', 'score', 'route'} <= jobs[0].keys()
+    assert len(jobs) == 3 and jobs == sorted(jobs, key=lambda r: -r['overall'])
+    assert {'location', 'url', 'title', 'company', 'strengths', 'gaps', 'scores', 'band', 'posted_at', 'overall', 'route'} <= jobs[0].keys()
     first, second = [j['id'] for j in jobs[:2]]
     assert client.post(f'/finder/jobs/{first}/feedback?dry_run=false', json={'feedback': 'yes'}).status_code == 422
     assert client.post(f'/finder/jobs/{first}/feedback', json={'feedback': 'yes'}).json()['status'] == 'saved'
@@ -222,7 +222,8 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
                 'enabled_routes': [route], 'target_count': 2, 'backlog_cap': 1, 'posted_within_days': 10}
     assert client.put('/finder/criteria', json=criteria).status_code == 200
     # A malformed rewrite falls back to one seed, giving the example a stable order.
-    judgment = {'tier': 'stretch', 'score': 68, 'reason': 'Relevant reporting experience.',
+    judgment = {'scores': dict(technical=68, experience=68, behavioral=68, career=68),
+                'strengths': ['Relevant reporting experience.'], 'gaps': ['Industry unclear.'],
                 'summary': 'Build reporting tools.', 'employment_type': 'Full-time', 'salary': '$99k',
                 'criteria_checks': [{'criterion': 'Role match', 'met': False, 'note': 'Reporting is incidental'}]}
     def generate(self, messages, tools, system, *, stage, output_limit):
@@ -252,7 +253,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     assert all('description' not in e for e in decisions)
     assert next(e['reason'] for e in decisions if e['kind'] == 'dedupe_skip') == 'already in your list'
     assert '8 years' in next(e['reason'] for e in decisions if e['kind'] == 'filter_reject')
-    assert [(e['tier'], e['score']) for e in decisions if e['kind'] == 'judge'] == [('stretch', 68)] * 2
+    assert [e['overall_score'] for e in decisions if e['kind'] == 'judge'] == [68] * 2
     assert all((e['scanned'], e['title_matches']) == (3, 3) for e in events if e['kind'] == 'feed_fetch')
     saves = [e for e in decisions if e['kind'] == 'save']
     assert [e['position'] for e in saves] == [1, 2] and len({e['job_id'] for e in saves}) == 2
@@ -320,7 +321,9 @@ def test_older_finder_jobs_preserve_original_evidence(workspace, tmp_path):
     assert card['summary'] == 'Original reason' and card['criteria_checks'] == [] and card['mismatch_flag'] is None
 
 
-def test_truncated_judgments_are_metered_and_explained_in_final_run(workspace, monkeypatch, offline_runner):
+@pytest.mark.parametrize('bad_calls,invalid_jobs,status', [(1, 0, 'completed'), (2, 1, 'completed'),
+                                                         (6, 3, 'partial'), (10, 5, 'partial')])
+def test_retry_and_invalid_judgments_in_final_run(workspace, monkeypatch, offline_runner, bad_calls, invalid_jobs, status):
     client, store = workspace
     cfg = {**client.get('/finder/criteria').json(), 'seed_titles': ['Data Analyst'],
            'enabled_routes': ['greenhouse_site_search'], 'per_branch_search_budget': 1}
@@ -336,11 +339,12 @@ def test_truncated_judgments_are_metered_and_explained_in_final_run(workspace, m
         if stage == 'finder_rewrite':
             return ModelReply([{'type': 'text', 'text': '{}'}])
         attempts += 1
-        if attempts <= 3:
-            return ModelReply([{'type': 'thinking'}, {'type': 'text', 'text': '{"tier":'}],
+        if attempts <= bad_calls:
+            return ModelReply([{'type': 'thinking'}, {'type': 'text', 'text': '{"scores":'}],
                               cost=.01, stop_reason='max_tokens')
         checks = json.loads(messages[0]['content'])['requested_checks']
-        verdict = {'tier': 'no', 'score': 20, 'reason': 'Weak fit.', 'summary': 'Reporting.',
+        verdict = {'scores': dict(technical=20, experience=20, behavioral=20, career=20),
+                   'strengths': ['Some reporting.'], 'gaps': ['Limited overlap.'], 'summary': 'Reporting.',
                    'criteria_checks': [dict(criterion=k, met=False, note='Weak fit.') for k in checks],
                    'employment_type': None, 'salary': None}
         return ModelReply([{'type': 'tool_use', 'name': tools[0]['name'], 'input': verdict}], stop_reason='tool_use')
@@ -349,15 +353,17 @@ def test_truncated_judgments_are_metered_and_explained_in_final_run(workspace, m
     rid = client.post('/finder/runs', json={'criteria': cfg}).json()['id']
     assert tick(store) == (True, True)
     batch = client.get(f'/finder/runs/{rid}/events').json()
-    assert batch['run']['status'] == 'partial'
-    assert batch['run']['message'] == 'The fit judge returned unreadable answers; nothing was saved.'
+    assert batch['run']['status'] == status
+    assert ('unreadable' in batch['run']['message']) == (status == 'partial')
     invalid = [e for e in batch['events'] if e['kind'] == 'judge_invalid']
-    assert len(invalid) == 3 and attempts == 5
+    retries = [e for e in batch['events'] if e['kind'] == 'judge_retry']
+    assert len(invalid) == invalid_jobs and len(retries) == (bad_calls + 1) // 2
+    assert attempts == 5 + len(retries)
     assert all(e['stop_reason'] == 'max_tokens' and e['reason'] == 'Output limit reached' for e in invalid)
     summary = batch['events'][-1]
     for counts in (summary['overall'], summary['routes']['greenhouse_site_search']):
-        assert (counts['judge_invalid'], counts['judged'], counts['good_saved']) == (3, 5, 0)
-        assert counts['llm_usd'] == pytest.approx(.03)
+        assert (counts['judge_invalid'], counts['judged'], counts['good_saved']) == (invalid_jobs, 5, 5 - invalid_jobs)
+        assert counts['llm_usd'] == pytest.approx(.01 * bad_calls)
 
 
 def test_finished_search_explains_scans_rejections_and_failed_feeds(workspace, monkeypatch, offline_runner):

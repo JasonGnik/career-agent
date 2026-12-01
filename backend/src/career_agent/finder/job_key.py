@@ -78,6 +78,8 @@ def normalize_company(name):
         # Only terminal, distinctive legal forms with a substantial brand stem.
         # Short names such as Zinc and words ending in 'co' or 'ag' stay intact.
         tokens[-1] = re.sub(r'(?<=[a-z0-9]{4})(?:llc|inc|corp|ltd)$', '', tokens[-1])
+    if len(tokens) > 1 and tokens[-1] in {'ai', 'ml', 'labs'}:
+        tokens.pop()
     return '-'.join(tokens)
 
 

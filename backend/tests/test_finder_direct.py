@@ -54,14 +54,13 @@ def test_backlog_saves_the_arcadis_listing_once(tmp_path):
     from career_agent.finder.criteria import JobRecord
     from career_agent.job_identity import canonical_posting
     from career_agent.store import Store
-    from types import SimpleNamespace
+    from career_agent.finder.model import Judgment
     store = Store(tmp_path)
     backlog = Backlog(store, 'test')
     title = 'Digital EHS&S System Implementation Consultant'
-    verdict = SimpleNamespace(tier='fit', score=70, reason='match',
-                              assessment=lambda job, rules: {'summary': 'match', 'criteria_checks': [],
-                                                             'mismatch_flag': None, 'employment_type': None,
-                                                             'salary': None})
+    verdict = Judgment(scores=dict(technical=70, experience=75, behavioral=60, career=80),
+                       strengths=['Implementation experience.'], gaps=['Domain expertise unclear.'], summary='Match.',
+                       criteria_checks=[], employment_type=None, salary=None)
     first = JobRecord(company='Arcadis', title=title, location='Chicago, IL',
                       url='https://freehire.me/jobs/arcadis-one', posted_at='2026-11-16',
                       description='Implementation consultant role in Chicago.', route='freehire_search', board='freehire')
@@ -288,3 +287,12 @@ def test_freehire_prefers_employer_name_and_explains_aggregators():
         assert rejection(company(company=name), controls(), date.today()) == 'job board or aggregator employer'
         real = company(company_display_name=name, company='Sample Employer')
         assert real.company == 'Sample Employer' and rejection(real, controls(), date.today()) is None
+
+
+def test_terminal_employer_qualifiers_collide_only_as_whole_tokens():
+    title = 'Forward Deployed Engineer I/II'
+    for alias in ('Giga AI', 'Giga ML', 'Giga Labs, Inc.'):
+        assert company_key(alias) == company_key('Giga')
+        assert job_key(alias, title) == job_key('Giga', title)
+    assert company_key('OpenAI') != company_key('Open')
+    assert company_key('Amazon Web Services') != company_key('Amazon')

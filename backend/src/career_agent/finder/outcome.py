@@ -16,7 +16,7 @@ def finished_outcome(db, scope, run_id, overall):
     found = overall['jobs_found']
     scanned = overall.get('scanned', found)  # Older runs counted every encountered row as found.
     reasons = Counter({'title outside selected roles': max(0, scanned - found),
-                       'unreadable fit judgments': overall.get('judge_invalid', 0)})
+                       'unreadable judgments': overall.get('judge_invalid', 0)})
     matched = found
     rows = db.execute("""
         SELECT kind, CASE WHEN kind='finder_judge' THEN json_extract(payload,'$.judgment.tier')
@@ -27,8 +27,9 @@ def finished_outcome(db, scope, run_id, overall):
         if kind == 'finder_judge':
             if detail == 'no':
                 reasons['fit judge declined'] += count
-            elif detail is None:
-                reasons['unreadable fit judgments'] += count
+            elif detail is None and 'judge_invalid' not in overall:
+                # Early workers recorded a judge event without a judgment for an unreadable answer.
+                reasons['unreadable judgments'] += count
         elif kind == 'finder_dedupe_skip':
             reasons[skip_label(detail) or 'already considered'] += count
         else:

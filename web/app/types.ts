@@ -159,7 +159,10 @@ export type FinderJob = {
   summary: string; criteria_checks: FinderCheck[]; mismatch_flag: string | null;
   salary: string | null; employment_type: string | null; remote_status: string | null;
   id: number; title: string; company: string; location: string; posted_at: string | null;
-  url: string; tier: 'fit' | 'stretch'; score: number; reason: string; route: string;
+  url: string; route: string;
+  scores: Record<'technical' | 'experience' | 'behavioral' | 'career', number> | null;
+  overall: number | null; band: string | null; strengths: string[]; gaps: string[];
+  eligibility_unverified: boolean | null;
   status: 'new' | 'saved'; feedback: 'yes' | 'no' | null;
 };
 export type FinderOutcome = {
@@ -174,14 +177,14 @@ export type FinderRun = {
 };
 export type FinderCounts = {
   scanned: number; judge_invalid: number; jobs_found: number; dedupe_skips: number; filter_rejects: number; judged: number; unique: number;
-  passed_filter: number; judged_fit: number; judged_stretch: number; good_saved: number;
+  passed_filter: number; good_saved: number;
   llm_usd: number; search_usd: number; held_usd: number;
 };
 export type FinderEvent = {
   posting_flag?: boolean; id: number; kind: string; route?: string; title_variant?: string; progress?: FinderCounts;
   board?: string; board_token?: string; http_status?: number | null;
   scanned?: number; title_matches?: number; company?: string; job_title?: string; job_id?: number; position?: number;
-  location?: string; tier?: 'fit' | 'stretch' | 'no'; score?: number; truncated?: boolean; ranked_count?: number; stop_reason?: string;
+  location?: string; overall_score?: number | null; truncated?: boolean; ranked_count?: number; stop_reason?: string;
   titles?: string[]; fallback?: boolean; reason?: string; error_type?: string; cost_usd?: number;
   routes?: Record<string, FinderCounts>; overall?: FinderCounts;
 };

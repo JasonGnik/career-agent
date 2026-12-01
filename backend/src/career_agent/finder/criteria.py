@@ -208,6 +208,13 @@ def remote_region_match(location, regions):
 def location_match(job, criteria):
     if is_remote(job):
         return criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions) is not False
+    if criteria.remote_ok and job.remote_status == 'unknown':
+        labels = {country_name(part).casefold() for part in re.split(r'[;,/|]', job.location) if part.strip()}
+        selected = {country_name(region).casefold() for region in criteria.remote_regions}
+        if len(labels) == 1:
+            country = next(iter(labels))
+            if country in selected or (not selected and label_country(country).casefold() == country):
+                return True
     if criteria.local_workplace is not None:
         mode = (job.remote_status or 'unknown').casefold().replace('-', '')
         if mode not in ('onsite', 'hybrid'):

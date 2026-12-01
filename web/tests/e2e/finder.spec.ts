@@ -98,6 +98,11 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   const card = page.getByRole('article');
   await expect(card.getByRole('heading',{name:opening.title})).toBeVisible();
   await expect(card).toContainText('Scanned 5 jobs · 3 title-matched · 2 judged · 2 saved · $0.03');
+  await expect(card).toContainText('Overall 82/100');
+  const assessment = card.getByRole('region', {name: 'Model assessment'});
+  for (const text of ['Strong Fit', 'Technical skills90', 'Experience70', 'Behavioral / culture90', 'Career alignment80',
+    ...opening.strengths, ...opening.gaps]) await expect(assessment).toContainText(text);
+  await expect(card).toContainText('Eligibility unverified');
   await expect(card).toContainText('1 of 3');
   await expect(card).toContainText('1 of 2');
   await expect(card.getByRole('link',{name:'Open the posting'})).toHaveAttribute('href',opening.url);
