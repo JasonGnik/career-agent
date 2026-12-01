@@ -37,7 +37,11 @@ SCAN = r"""() => {
   const selector = 'input,textarea,select,[role=radio],[role=checkbox],[role=combobox],button[aria-haspopup],[aria-required=true],[data-automation-id="multiselectInputContainer"]';
   const groups = new Map(), ids = new Set(), covered = new Set();
   const fields = [];
-  for (const e of document.querySelectorAll(selector)) {
+  const root = [...document.querySelectorAll('[data-automation-id^="applyFlow"][data-automation-id$="Page"]')].find(visible)
+    || document.querySelector('main') || document;
+  const chrome = 'header,nav,[role=banner],[role=navigation],[data-automation-id=headerContainer],[data-automation-id=hammyMenuIcon],[data-automation-id=utilityMenuButton],[data-automation-id=footerContainer],footer';
+  for (const e of root.querySelectorAll(selector)) {
+    if (e.closest(chrome)) continue;
     const box = e.closest('[data-automation-id^="formField-"]') || e.closest(container);
     const widget = e.closest('[data-automation-id="multiselectInputContainer"]');
     if (widget && widget !== e || !visible(e) && !(e.type === 'file' && visible(e.parentElement))) continue;
@@ -55,7 +59,10 @@ SCAN = r"""() => {
     const fileSection = raw === 'file' && e.closest('[data-automation-id*="resume" i],section,[role=group]');
     const uploadLabel = fileSection && (auto(fileSection).toLowerCase().includes('resume') ? 'Resume/CV'
       : fileSection.querySelector('h2,h3,h4,legend')?.textContent);
-    const label = clean(groupName || uploadLabel || (raw === 'radio' ? labelText(heading) : name(e)) || labelText(heading) || key);
+    // Prompt/select accessible names include the current selection ("Country United States ... Required").
+    const own = raw === 'radio' || raw === 'prompt' || raw === 'select' ? labelText(heading) : name(e);
+    const label = clean(groupName || uploadLabel || own || name(e) || labelText(heading) || key)
+      .replace(/\s+(?:Select One\s+)?Required$/i, '');
     const required = !!(e.required || e.getAttribute('aria-required') === 'true' || box?.getAttribute('aria-required') === 'true'
       || widget?.querySelector('[aria-required=true],input:required') || /\*\s*$/.test(label)
       || /\*\s*$/.test(heading?.textContent || '') || heading?.querySelector('[aria-label="Required" i]'));
@@ -79,7 +86,7 @@ SCAN = r"""() => {
     if (raw === 'select') f.options = [...e.options].filter(o=>!o.disabled && o.value)
       .map(o=>({label:clean(o.textContent),value:o.value}));
   }
-  for (const box of document.querySelectorAll('[data-automation-id^="formField-"]')) {
+  for (const box of root.querySelectorAll('[data-automation-id^="formField-"]')) {
     if (!visible(box) || covered.has(box) || box.querySelector('[data-career-field]')) continue;
     const label = clean(box.querySelector('label,legend')?.textContent || box.getAttribute('aria-label'));
     if (box.getAttribute('aria-required') !== 'true' && !label.endsWith('*')) continue;

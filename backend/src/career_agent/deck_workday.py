@@ -24,6 +24,10 @@ def action(page, label, automation=''):
     name = re.compile('^' + re.escape(label) + '$', re.I)
     named = page.get_by_role('button', name=name).or_(page.get_by_role('link', name=name)).filter(visible=True)
     if automation:
+        # Workday covers submit buttons with a sibling click_filter overlay that intercepts pointer events.
+        overlay = page.locator(f'div:has(> [data-automation-id="{automation}"]) > [data-automation-id="click_filter"]:visible')
+        if overlay.count() == 1:
+            return overlay
         specific = page.locator(f'[data-automation-id="{automation}"]:visible')
         if specific.count() == 1:
             return specific
@@ -68,6 +72,7 @@ def authenticate(page, guard, account, event):
             continue
         email = page.locator(EMAIL)
         email.fill(account.email)
+        email.press('Tab')
         controls = page.locator(PASSWORD).all()
         account.fill_password(controls, creating=creating)
         if creating:
@@ -81,7 +86,17 @@ def authenticate(page, guard, account, event):
         guard.auth_action = 'register' if creating else 'login'
         try:
             label, automation = ('Create Account','createAccountSubmitButton') if creating else ('Sign In','signInSubmitButton')
-            action(page, label, automation).click()
+            # Workday sometimes swallows the first click on its overlay. Re-click only while no auth request
+            # has left the browser, so an account is never registered twice.
+            sent = guard.auth_posts
+            for _attempt in range(3):
+                action(page, label, automation).click()
+                for _ in range(16):
+                    if guard.auth_posts != sent:
+                        break
+                    page.wait_for_timeout(500)
+                if guard.auth_posts != sent:
+                    break
             state = auth_state(page, after=state)
         except PlaywrightError:
             account.mark('failed')
@@ -107,6 +122,25 @@ def authenticate(page, guard, account, event):
         account.mark('signed_in')
     if state == 'resume':
         action(page, 'Continue Application').click()
+
+
+SETTLED = r"""() => {
+  const visible = e => !!e.getClientRects().length;
+  if ([...document.querySelectorAll('[data-automation-id=applyFlowLoadingPage],[aria-busy=true]')].some(visible)) return false;
+  return [...document.querySelectorAll('[data-automation-id^="formField-"],[data-automation-id=applyFlowReviewPage],'
+    + 'input:not([type=hidden]),select,textarea')].some(e => visible(e) && !e.closest('header,nav,[role=banner]'))
+    || [...document.querySelectorAll('button,[role=button]')].some(b => visible(b)
+      && /^(?:save and continue|next)$/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+}"""
+
+
+def settle(page):
+    """Wait until the current wizard step has finished loading its fields."""
+    try:
+        page.wait_for_function(SETTLED, timeout=15000)
+    except PlaywrightError:
+        pass  # a step with no form fields; the scanner reports what it finds
+    page.wait_for_timeout(400)
 
 
 def fill_workday(store, scope, card, form, screenshot, event):
@@ -151,6 +185,7 @@ def fill_workday(store, scope, card, form, screenshot, event):
                         page.screenshot(path=str(shot), full_page=True)
                         result.update(status='dry_run_filled', reason='Reached Workday Review; not submitted (dry run)')
                         break
+                    settle(page)
                     next_button = action(page, 'Save and Continue').or_(action(page, 'Next'))
                     next_button.wait_for()
                     folder = Path(tmp) / str(number)

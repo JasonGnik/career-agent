@@ -63,6 +63,13 @@ def choose_prompt(page, control, field, answer_for):
     # Some prompts only load matches after typing. Obtain the candidate's search term
     # using the same policies, then resolve it again against the actually offered choices.
     hint = answer_for(field.model_copy(update={'type':'text'})).value
+    # Keep a prefilled choice (e.g. Country, phone code) unless policy asks for a different value.
+    current = observed(control.first, field)
+    if current and current not in ('Select One',) and (not hint or normalize(hint) in normalize(current)):
+        return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
+    # Close any popup left open by the previous prompt; it intercepts pointer events.
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(150)
     target.click()
     if hint and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly"):
         target.fill(hint)

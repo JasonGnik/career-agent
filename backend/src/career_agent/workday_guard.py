@@ -17,6 +17,26 @@ GUARD = r"""(() => {
       || (e.matches('[data-automation-id="progressBarActiveStep"]') && /\breview\b/i.test(text(e)))));
     return locked;
   };
+  // Lock page-initiated network calls at Review in-page and tell the Python guard. The route handler cannot
+  // evaluate in the page: sync XHRs and parser-blocking requests deadlock that call.
+  const blocked = () => {
+    if (!window.__workdayReview()) return false;
+    try { window.__careerLock?.(); } catch (_) {}
+    return true;
+  };
+  const nativeFetch = window.fetch;
+  window.fetch = function (...args) {
+    return blocked() ? Promise.reject(new TypeError('Workday Review is read-only')) : nativeFetch.apply(this, args);
+  };
+  const nativeSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (...args) {
+    if (blocked()) throw new DOMException('Workday Review is read-only', 'NetworkError');
+    return nativeSend.apply(this, args);
+  };
+  if (navigator.sendBeacon) {
+    const nativeBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = (...args) => (blocked() ? false : nativeBeacon(...args));
+  }
   const stop = e => { e.preventDefault(); e.stopImmediatePropagation(); };
   document.addEventListener('click', e => {
     const b = e.target.closest?.('button,a,input[type=submit],[role=button]');
@@ -44,6 +64,8 @@ class WorkdayGuard:
         self.tenant = re.escape(urlsplit(form.source_url).hostname.split('.')[0])
         self.locked = False
         self.auth_action = None
+        self.auth_posts = 0
+        context.expose_binding('__careerLock', lambda source: setattr(self, 'locked', True))
         context.add_init_script(GUARD)
         context.route('**/*', self.route)
         context.route_web_socket('**/*', lambda socket: socket.close())
@@ -52,19 +74,23 @@ class WorkdayGuard:
         base = rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}'
         return re.fullmatch(base + rf'/(?:job/{self.job}(?:/apply(?:/applyManually)?)?|login)/?', path)
 
+    def auth_post(self, target):
+        return bool(self.auth_action and (target.scheme, target.netloc) == (self.origin.scheme, self.origin.netloc)
+                    and re.fullmatch(rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}/{self.auth_action}', target.path))
+
     def permitted(self, request, target):
         same_origin = (target.scheme, target.netloc) == (self.origin.scheme, self.origin.netloc)
         path, method = target.path, request.method
         if not same_origin:
             return (method == 'GET' and not request.is_navigation_request() and target.scheme == 'https'
-                    and target.hostname and re.fullmatch(r'wd\d+\.myworkday(?:cdn)?\.com', target.netloc)
+                    and target.hostname and re.fullmatch(r'(?:wd\d+|www)\.myworkday(?:cdn)?\.com', target.netloc)
                     and path.startswith('/wday/asset/'))
         if request.is_navigation_request():
             return method == 'GET' and self.navigation(path)
         if method in ('GET', 'HEAD', 'OPTIONS'):
             return True
-        if self.auth_action and method == 'POST' and re.fullmatch(
-                rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}/{self.auth_action}', path):
+        if method == 'POST' and self.auth_post(target):
+            self.auth_posts += 1
             return True
         if method == 'POST' and re.fullmatch(rf'/wday/(?:cxs|calypso/cxs/common)/{self.tenant}/attachments', path):
             return True
@@ -77,14 +103,31 @@ class WorkdayGuard:
     def route(self, route):
         req = route.request
         try:
-            if self.page.url != 'about:blank' and not self.locked:
-                self.locked = self.page.evaluate('Boolean(window.__workdayReview?.())')
             target = urlsplit(req.url)
             if self.locked or not self.permitted(req, target):
                 route.abort()
                 return
             # Route interception ends at a server redirect. Never replay a write or follow it outside this guard.
             response = route.fetch(max_redirects=0, timeout=20000)
+            # Static assets (e.g. www.myworkday.com/wday/asset/...) redirect to versioned paths.
+            # Follow read-only subresource redirects only while each hop stays allowlisted.
+            # Workday auth answers its POST with 303 See Other; that hop is a same-origin GET (cookies kept).
+            hops = 0
+            auth_post = req.method == 'POST' and self.auth_post(target)
+            while 300 <= response.status < 400 and hops < 5:
+                dest = urlsplit(urljoin(response.url or req.url, response.headers.get('location', '')))
+                if not dest.netloc:
+                    break
+                if req.method in ('GET', 'HEAD') and not req.is_navigation_request() and self.permitted(req, dest):
+                    response.dispose()
+                    response = route.fetch(url=dest.geturl(), max_redirects=0, timeout=20000)
+                elif (auth_post and response.status in (302, 303) and dest.scheme == 'https'
+                      and dest.netloc == self.origin.netloc):
+                    response.dispose()
+                    response = self.page.context.request.get(dest.geturl(), max_redirects=0, timeout=20000)
+                else:
+                    break
+                hops += 1
             try:
                 if 300 <= response.status < 400:
                     dest = urlsplit(urljoin(req.url, response.headers.get('location', '')))
