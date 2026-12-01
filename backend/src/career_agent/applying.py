@@ -367,6 +367,9 @@ def submit_approved_application(store, scope, job_id, app_id, draft_version):
     approval = approval_for(store, scope, draft)
     if not approval or approval['draft_version'] != draft_version:
         raise ValueError('This application needs current human approval')
+    from .deck_browser import submit_enabled
+    if not submit_enabled():
+        raise ValueError('DRY RUN — submit disabled')
     with _locked(store) as root, sync_playwright() as playwright:
         connection = _connection(root)
         if draft['browser_pid'] != connection['pid']:

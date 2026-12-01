@@ -5,7 +5,7 @@ numeric screening thresholds or promote them into numeric user preferences.
 """
 import re
 
-_YEARS = re.compile(r'(?i)\b(\d{1,2})(?:\s*[-–—]\s*\d{1,2})?(?:\s+or\s+more)?\s*\+?\s*years?\s+(?:(?:of\s+)?[^.;\n]{0,100}?experience\b|in\s+(?:technical\s+)?(?:program management|project management|implementation|integration engineering|solutions consulting|process improvement|business analysis|customer success|software engineering)\b|(?:delivering|implementing|managing|leading|building)\s+(?:business|enterprise|customer|software|technical)\b)')
+_YEARS = re.compile(r'(?i)\b(\d{1,2})(?:\s*[-–—]\s*\d{1,2})?(?:\s+or\s+more)?\s*\+?\s*years?\s+(?:(?:of\s+)?[^.;\n]{0,100}?experience\b|(?:of\s+)?(?:professional |hands-on )?(?:Python|Java|SQL|programming|development|software development)\b|in\s+(?:technical\s+)?(?:program management|project management|implementation|integration engineering|solutions consulting|process improvement|business analysis|customer success|software engineering)\b|(?:delivering|implementing|managing|leading|building)\s+(?:business|enterprise|customer|software|technical)\b)')
 # A compact requirements bullet or a labeled minimum may omit the word "experience".
 _BARE_YEARS = re.compile(
     r'(?i)^(?:(?:experience|minimum(?: experience)?|required(?: experience)?|requires?)\s*:?\s*)?'

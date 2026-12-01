@@ -1,0 +1,75 @@
+from typing import Literal
+
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import Field
+
+from .apply_deck import KIND, app_id, attachment, deck, decide, enqueue_prep, saved_ids
+from .models import StrictModel
+from .applications import tracker_summary
+
+
+class Decision(StrictModel):
+    action: Literal['accept','reject','save']
+    version: int
+    edits: dict[str, str | list[str] | None] = Field(default_factory=dict)
+    letter: str | None = Field(default=None, max_length=12000)
+    anyway: bool = False
+    live: bool = False
+    remember: bool = True
+    note: str = Field(default='', max_length=2000)
+
+
+def deck_router(store, scope):
+    router = APIRouter(prefix='/apply-deck')
+
+    @router.get('')
+    def snapshot():
+        return deck(store, scope)
+
+    @router.get('/activity')
+    def activity():
+        return tracker_summary(store, scope)
+
+    @router.post('/prepare', status_code=202)
+    def batch():
+        ids = saved_ids(store, scope)
+        for job_id in ids:
+            enqueue_prep(store, scope, job_id, from_finder=True)
+        return {'queued': len(ids)}
+
+    @router.post('/{job_id}/decision')
+    def decision(job_id: int, body: Decision):
+        try:
+            card = decide(store, scope, job_id, **body.model_dump())
+            return {'status': card['status']}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post('/{job_id}/retry', status_code=202)
+    def retry(job_id: int):
+        card = store.get(scope, KIND, app_id(job_id))
+        if not card or card['status'] != 'needs_manual' or card.get('accepted_at'):
+            raise HTTPException(409, 'Only interrupted or failed preparations can be retried.')
+        card = enqueue_prep(store, scope, job_id, offline=card.get('offline', False))
+        return {'status': card['status']}
+
+    @router.post('/{job_id}/attachment')
+    def upload(job_id: int, field: str, file: UploadFile = File()):
+        card = store.get(scope, KIND, app_id(job_id))
+        if not card or card['status'] not in ('ready','needs_you') or not any(
+                f['id'] == field and f['type'] == 'file' for f in card['form']['fields']):
+            raise HTTPException(409, 'File field unavailable.')
+        try:
+            return {'token': attachment(store, job_id, field, file.file.read(5_000_001))}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.get('/{job_id}/screenshot')
+    def screenshot(job_id: int):
+        card = store.get(scope, KIND, app_id(job_id))
+        if not card or not card.get('screenshot'):
+            raise HTTPException(404, 'Screenshot unavailable.')
+        return FileResponse(store.app_path.parent / 'apply-screenshots' / (app_id(job_id) + '.png'),
+                            media_type='image/png', headers={'Cache-Control':'no-store'})
+    return router

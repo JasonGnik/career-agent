@@ -58,9 +58,14 @@ def numeric_values(text):
     return set(re.findall(r'(?<!\w)\d+(?:[.,]\d+)*(?:%|\+)?', text))
 
 
-def check_numbers(text, citations):
-    observed = numeric_values('\n'.join(c['quote'] for c in citations))
-    if numeric_values(text) - observed:
+def check_numbers(text, citations, *, normalize_counts=False):
+    def numbers(value):
+        tokens = numeric_values(value)
+        if normalize_counts:
+            return {token.replace(',', '').removesuffix('+') for token in tokens}
+        return tokens
+    observed = numbers('\n'.join(c['quote'] for c in citations))
+    if numbers(text) - observed:
         raise ValueError('New numbers, dates or metrics must occur in the cited evidence')
 
 

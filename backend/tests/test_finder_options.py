@@ -231,3 +231,13 @@ def test_country_only_postings_require_matching_remote_selection(location, regio
     role = posting(location=location, remote_status='unknown')
     assert (rejection(role, config, NOW) is None) is accepted
     assert rule_checks(role, config, NOW)[0].met is accepted
+
+
+def test_remote_conflict_years_and_contract_types():
+    remote = derive(selection(workplace=['Remote']))
+    assert rejection(posting(location='United States', remote_status='remote',
+                     description='This role is strictly on-site.'), remote, NOW)
+    for description in ('Six years of experience.', 'Requires 6+ years of Python.'):
+        assert 'requires 6 years' in rejection(posting(description=description), derive(selection()), NOW)
+    for kind in ('full-time','part-time','contract','temporary'):
+        assert rejection(posting(employment_type=kind), derive(selection()), NOW) is None

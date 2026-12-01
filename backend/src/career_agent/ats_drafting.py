@@ -41,6 +41,8 @@ LABELS = {
     'personal website': 'website', 'other website url': 'website', 'start date': 'start_date',
     'earliest start date': 'start_date', 'when can you start a new role': 'start_date',
     'when are you available to start': 'start_date', 'available start date': 'start_date',
+    'availability to start': 'start_date', 'available from': 'start_date',
+    'when would you be available to start': 'start_date', 'what is your earliest start date': 'start_date',
     'are you open to relocation': 'willing_to_relocate', 'willing to relocate': 'willing_to_relocate',
     'when can you start': 'start_date', 'are you willing to relocate': 'willing_to_relocate',
     'please provide the name of your current (or most recent) company': 'recent_company',
@@ -64,7 +66,8 @@ DECLINE_OPTIONS = {
     'decline', 'decline to answer', 'decline to self identify', 'decline to self-identify', 'i decline to answer',
     'i decline to self-identify for protected veteran status', 'prefer not to answer', 'prefer not to say',
     'i prefer not to answer', 'prefer not to disclose', 'choose not to disclose', "i don't wish to answer",
-    'i do not want to answer',
+    'i do not want to answer', 'i do not wish to answer', 'i choose not to disclose',
+    'i do not wish to self-identify', 'i prefer not to say',
 }
 
 
@@ -78,12 +81,26 @@ def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] |
     question = question.replace(',', '')
     if question in ('work authorization', 'visa sponsorship'):
         return question.replace(' ', '_'), None
-    if question in ('do you require visa sponsorship', 'do you require visa sponsorship now or in the future'):
+    if question in ('do you require visa sponsorship', 'do you require visa sponsorship now or in the future',
+                    'do you now or will you in the future require sponsorship',
+                    'will you now or in the future require sponsorship for employment visa status',
+                    'do you now or will you in the future require sponsorship for employment visa status'):
         return 'visa_sponsorship', None
     when = r'(?:will you now or in the future|do you now or will you in the future|will you|do you)'
+    if re.fullmatch(when + r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
+                    r'(?: now or in the future)?', question):
+        return 'visa_sponsorship', None
+    us = r'(?:the )?(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
+    if re.fullmatch(r'(?:are you (?:currently |legally )*(?:authori[sz]ed|eligible|permitted)'
+                    r' to work in|do you have (?:the )?(?:legal (?:right|authorization)|work authorization)'
+                    r' (?:to work in|in)) ' + us, question):
+        return 'work_authorization', 'United States'
+    if re.fullmatch(when + r' require (?:visa )?sponsorship for employment'
+                    r'(?: \((?:(?:h-?1b|visa|opt|etc\.?)\s*)+\))?', question):
+        return 'visa_sponsorship', None
     if employer:
         name = re.escape(employer.replace(',', ''))
-        if re.fullmatch(when + rf' require (?:visa |immigration )?sponsorship to work at {name}', question):
+        if re.fullmatch(when + rf' require (?:visa |immigration )?sponsorship to work (?:at|for) {name}', question):
             return 'visa_sponsorship', None
         if re.fullmatch(when + rf' require {name} to sponsor an immigration case in order to employ you', question):
             return 'visa_sponsorship', None

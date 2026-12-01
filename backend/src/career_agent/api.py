@@ -9,6 +9,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from pypdf import PdfReader
 from .models import Preferences, Feedback, RunRequest, QualityReview
+from .deck_api import deck_router
 from .finder.api import finder_router
 from .config import readiness, settings
 from .workflow_models import ResearchRequest, JourneyRequest
@@ -96,6 +97,7 @@ def create_app(data_dir=None):
 
     app = FastAPI(title="Career Agent — local development", version="0.1.0", lifespan=lifespan)
     app.state.store = store
+    app.include_router(deck_router(store, LOCAL_SCOPE))
     app.include_router(finder_router(store, LOCAL_SCOPE))
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 

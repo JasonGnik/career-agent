@@ -1,0 +1,120 @@
+"""Supplement Greenhouse's public API with controls on its server-rendered application form."""
+import re
+import httpx
+import phonenumbers
+
+from .ats_drafting import Answer
+from .ats_education import main_label
+from .ats_forms import read_form
+from .ats_lever import FormHTML
+from .ats_schema import FormField, Option
+from .profile_projection import country_name
+
+
+def hidden(node):
+    return ('disabled' in node.attrib or 'hidden' in node.attrib or node.get('aria-hidden') == 'true'
+            or node.get('type') in ('hidden','submit','button','reset')
+            or re.search(r'(?:display:\s*none|visibility:\s*hidden)', node.get('style',''), re.I))
+
+
+def supplement(form, markup):
+    dom = FormHTML()
+    dom.feed(markup)
+    dom.close()
+    labels = {n.get('for'): ''.join(n.itertext()).strip() for n in dom.root.iter('label')}
+    controls = {n.get('id'): n for n in dom.root.iter() if n.tag in ('input','select','textarea')
+                and n.get('id') and dom.closest(n, hidden) is None}
+    known = {name for f in form.fields for name in (f.id, f.name, f.control_id, f.id.removesuffix('[]')) if name}
+    fields = list(form.fields)
+    for key, node in controls.items():
+        tag, attrs = node.tag, node.attrib
+        required = attrs.get('aria-required') == 'true' or 'required' in attrs
+        education = re.fullmatch(r'(?:school|degree|discipline|start-year|end-year)--\d+', key)
+        if key in known or not (required or education or key == 'country'):
+            continue
+        raw = attrs.get('role') or attrs.get('type') or tag
+        kind = {'input':'text','text':'text','number':'number','combobox':'text','textarea':'textarea',
+                'select':'single_select','date':'date','email':'email','tel':'phone','url':'url'}.get(raw,'unsupported')
+        phone_country = key == 'country' and raw == 'combobox' and 'phone' in controls
+        label = (labels.get(key) or attrs.get('aria-label') or key).strip().rstrip('*').strip()
+        options = [Option(value=o.get('value',''.join(o.itertext())), label=''.join(o.itertext()).strip())
+                   for o in node.iter('option') if o.get('value') != '']
+        fields.append(FormField(id=key,name=key,control_id=key,required=required,type=kind,
+                                raw_type='phone_country' if phone_country else raw,
+                                label='Phone country' if phone_country else label,
+                                options=options, section='Education' if education else 'Employer form'))
+    flags = ['The employer uses reCAPTCHA. Verification may be required at submission.'] if re.search(
+        r'grecaptcha-badge|recaptcha(?:\.net|/enterprise\.js|/api\.js)', markup, re.I) else []
+    return form.model_copy(update={'fields':fields, 'risk_flags':flags})
+
+
+def read_deck_form(posting, *, transport=None):
+    form = read_form(posting, transport=transport)
+    if posting.ats == 'greenhouse':
+        with httpx.Client(transport=transport, timeout=15, follow_redirects=False) as client:
+            markup = client.get(posting.apply_url).raise_for_status().text
+        form = supplement(form, markup)
+    return form
+
+
+def hosted_answer(field, profile, facts):
+    if field.raw_type == 'phone_country':
+        country = profile.get('phone_country') or profile.get('country')
+        if not country and profile.get('work_authorization', {}).get('United States') is True:
+            try:
+                number = phonenumbers.parse(profile.get('phone') or '', 'US')
+                if phonenumbers.is_valid_number_for_region(number, 'US'):
+                    country = 'United States'
+            except phonenumbers.NumberParseException:
+                pass
+        return Answer(value=country_name(country) if country else None, source='standard answer' if country else '',
+                      needs_review=not country, reason='Phone country from profile.' if country else 'Choose phone country.')
+    missing = Answer(reason='Enter the school record as listed by the employer.')
+    if not field.id.endswith('--0'):
+        return missing
+    schools = {}
+    for fact in facts:
+        key = fact.get('key','').split('.')
+        if len(key) == 3 and key[0] == 'education':
+            schools.setdefault(key[1], {}).setdefault(key[2], []).append(fact)
+    if not schools:
+        return missing
+    if len(schools) == 1:
+        school = next(iter(schools.values()))
+    else:
+        # Do not join the school from one record to the degree or dates of another.
+        dated = []
+        for record in schools.values():
+            dates = record.get('dates', [])
+            years = re.findall(r'\b(?:19|20)\d\d\b', str(dates[0]['value'])) if len(dates) == 1 else []
+            if not years:
+                return missing
+            dated.append((max(years), record))
+        newest_year = max(y for y, _ in dated)
+        latest = [record for year, record in dated if year == newest_year]
+        if len(latest) != 1:
+            return missing
+        school = latest[0]
+    key = field.id.split('--')[0]
+    prop = {'start-year':'dates', 'end-year':'dates'}.get(key, key)
+    if prop == 'discipline' and prop not in school:
+        prop = 'degree'
+    evidence = school.get(prop, [])
+    if len(evidence) != 1 or not isinstance(value := evidence[0]['value'], str):
+        return missing
+    if key == 'degree':
+        degrees = [(r'bachelor|b\.?[as]\b|bsc\b', "Bachelor's Degree"),
+                   (r'master of business administration|mba\b','Master of Business Administration (M.B.A.)'),
+                   (r'master|m\.?[as]\b|msc\b', "Master's Degree"), (r'associate', "Associate's Degree"),
+                   (r'ph\.?d|doctor of philosophy', 'Doctor of Philosophy (Ph.D.)')]
+        value = next((label for pattern, label in degrees if re.match(pattern, value, re.I)), value)
+    elif key == 'discipline' and prop == 'degree':
+        match = re.search(r'\bin\s+(.+)$', value, re.I)
+        value = match[1] if match else ''
+    elif prop == 'dates':
+        years = re.findall(r'\b(?:19|20)\d\d\b', value)
+        value = (years[0] if key == 'start-year' else years[1]) if len(years) == 2 else ''
+    if key == 'discipline':
+        value = main_label(value)
+    return (Answer(value=value, source='profile.education', reason='Imported education record. Match the employer option.',
+                   evidence=evidence, needs_review=False) if value else missing)

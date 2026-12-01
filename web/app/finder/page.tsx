@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { TopBar } from '../shell';
 import type { FinderCriteria, FinderOptions, FinderEvents, FinderJob, FinderProfile, FinderRun, FinderStatus } from '../types';
+import { SkipReason } from '../skip-reason';
 import { CriteriaForm } from './criteria-form';
 import { RunOutcome } from './run-outcome';
 import { JobCard, type Decision } from './job-card';
@@ -27,6 +28,7 @@ export default function FinderPage() {
   const [index, setIndex] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const locked = useRef(false);
   const [retry, setRetry] = useState(0);
 
@@ -84,17 +86,18 @@ export default function FinderPage() {
     finally { locked.current = false; setBusy(false); }
   }
   const job = jobs[index];
-  const decide = useCallback(async (feedback: Decision) => {
+  const decide = useCallback(async (feedback: Decision, note?: string) => {
     if (locked.current || !job) return;
+    if (feedback === 'no' && note === undefined) { setSkipping(true); return; }
     locked.current = true; setBusy(true); setError('');
     try {
-      await api('/finder/jobs/' + job.id + '/feedback', { method: 'POST', body: JSON.stringify({feedback}) });
-      setIndex(i => i + 1);
+      await api('/finder/jobs/' + job.id + '/feedback', { method: 'POST', body: JSON.stringify({feedback, note}) });
+      setSkipping(false); setIndex(i => i + 1);
     } catch (err) { setError(errorText(err)); }
     finally { locked.current = false; setBusy(false); }
   }, [job]);
   useEffect(() => {
-    if (screen !== 'results' || !job) return;
+    if (screen !== 'results' || !job || skipping) return;
     function keydown(e: KeyboardEvent) {
       if (e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing ||
           (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('textarea,input,select')))) return;
@@ -103,7 +106,7 @@ export default function FinderPage() {
     }
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [screen, job, decide]);
+  }, [screen, job, decide, skipping]);
   const counter = (index + 1) + ' of ' + jobs.length;
   return <><TopBar context={screen === 'results' ? <><span>Finder{job ? ' · ' + counter : ''}</span>
     <button className="finder-new" disabled={busy} onClick={() => { setScreen('criteria'); setError(''); }}>New search</button></> : 'Finder'} />
@@ -112,7 +115,7 @@ export default function FinderPage() {
         <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}
       {screen === 'criteria' && options && criteria && status && profile && <CriteriaForm options={options} profile={profile} onImport={refreshProfile} criteria={criteria} status={status} onStatus={setStatus} busy={busy} onFind={find} error={error} />}
       {screen === 'running' && run && <RunProgress run={run} view={view} error={error} />}
-      {screen === 'results' && (job ? <JobCard job={job} counter={counter} busy={busy} error={error} onDecide={decide}><RunOutcome run={run} /></JobCard> :
+      {screen === 'results' && (job ? <JobCard job={job} counter={counter} busy={busy} error={error} onDecide={decide}>{skipping && <SkipReason busy={busy} onCancel={() => setSkipping(false)} onSave={note => decide('no', note)}/>}<RunOutcome run={run} /></JobCard> :
         <article className="rv-card"><p className="rv-kicker">Finder</p><h1>{jobs.length ? 'All caught up.' : 'No jobs to review.'}</h1>
           <RunOutcome run={run} /></article>)}
     </main></>;

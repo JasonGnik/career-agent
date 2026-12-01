@@ -1,0 +1,128 @@
+from career_agent.ats_schema import ApplicationForm, FormField, reviewed_form
+from career_agent.deck_greenhouse import supplement, hosted_answer
+from career_agent.deck_offline import fixture_schema
+from career_agent.ats_schema import parse_posting
+
+
+def test_fresh_ashby_selectors_keep_answer_identity_and_detect_question_changes():
+    def schema(prefix):
+        fields = [FormField(id=k, name=k, control_id=prefix + '_' + k, type='text', raw_type='String',
+                            label='Name', required=True) for k in ['_systemfield_name']]
+        return ApplicationForm(ats='ashby', board='fiction', job_id='sample', title='Analyst',
+                               apply_url='https://example.invalid', source_url='', fields=fields)
+    old = schema('11111111-1111-1111-1111-111111111111')
+    new = schema('22222222-2222-2222-2222-222222222222')
+    assert reviewed_form(old, new).fields[0].control_id == new.fields[0].control_id
+    new.fields[0].label = 'Reference name'
+    assert reviewed_form(old, new) is None
+
+
+def test_hosted_education_and_country_are_reviewed_before_accept():
+    form = fixture_schema(parse_posting('https://job-boards.greenhouse.io/example/jobs/1'))
+    markup = """<form id="application-form"><input id="phone"><label for="country">Country*</label>
+        <input id="country" role="combobox" aria-required="true"><label for="school--0">School*</label>
+        <input id="school--0" role="combobox" aria-required="true">
+        <input id="degree--0" required role="combobox"><input id="discipline--0" role="combobox">
+        <input id="end-year--0"><input id="secret" type=hidden required></form><div class="grecaptcha-badge"></div>"""
+    hosted = supplement(form, markup)
+    fields = {f.id:f for f in hosted.fields}
+    assert hosted.risk_flags and 'secret' not in fields
+    assert fields['school--0'].required and fields['country'].required
+    facts = [dict(key='education.example.' + key, value=value, id=key, quote=value)
+             for key,value in [('school','Example College'), ('degree','Bachelor of Science in Mathematics'),
+                               ('dates','2014–2018')]]
+    assert [hosted_answer(fields[k+'--0'], {}, facts).value for k in ('school','degree','discipline','end-year')] == [
+        'Example College', "Bachelor's Degree", 'Mathematics', '2018']
+    assert hosted_answer(fields['school--0'], {}, []).needs_review
+    profile = dict(phone='+1 202-555-0147', work_authorization={'United States':True})
+    assert hosted_answer(fields['country'], profile, []).value == 'United States'
+    assert hosted_answer(fields['country'], {}, []).value is None
+    profile['phone'] = '+1 416-555-0147'
+    assert hosted_answer(fields['country'], profile, []).value is None
+
+
+def test_formatted_phone_and_option_labels_still_verify_exact_answers():
+    from career_agent.ats_filler import equivalent
+    from career_agent.ats_schema import Option
+    field = FormField(id='phone',type='phone',name='phone',label='Phone',required=True,raw_type='tel')
+    assert equivalent(field, '(202) 555-0147', '2025550147')
+    assert not equivalent(field, '(202) 555-0148', '2025550147')
+    field = field.model_copy(update=dict(type='single_select', options=[Option(value='0',label='No')]))
+    assert equivalent(field, '0', 'No')
+    assert not equivalent(field, '0', 'Yes')
+
+
+def test_greenhouse_upload_error_overrides_browser_filelist(tmp_path):
+    from playwright.sync_api import sync_playwright
+    from career_agent.ats_filler import fill_fields, readback
+    from career_agent.ats_drafting import Draft
+
+    form = fixture_schema(parse_posting('https://job-boards.greenhouse.io/example/jobs/1'))
+    path = tmp_path / 'fiction.pdf'
+    path.write_bytes(b'%PDF-1.4\n')
+    draft = Draft(answers={'resume':{'value':'resume'},'first':{}},
+                  required_fields=1, answered_required=0, field_coverage=0)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route('**/*', lambda route: route.fulfill(content_type='text/html', body="""
+            <div class=file-upload data-allow-s3><input type=file id=resume>
+            <div id=resume-error></div></div><script>
+            fetch('/uncacheable_attributes/presigned_fields').then(r=>r.text());
+            document.querySelector('input').onchange=()=>document.querySelector('#resume-error').textContent='Upload failed';
+            </script>"""))
+        page.goto(form.apply_url)
+        report = fill_fields(page, form, draft, {'resume':path})
+        assert 'resume' in report['failures'] and not report['filled_fields']
+        assert page.locator('#resume').evaluate('e=>e.files.length') == 1
+        assert readback(page, form)[0]['raw_value'] == []
+        browser.close()
+
+
+def test_react_select_scopes_identical_options_and_reads_each_label():
+    from playwright.sync_api import sync_playwright
+    from career_agent.ats_drafting import Draft
+    from career_agent.ats_filler import fill_fields, readback
+    from career_agent.ats_schema import Option
+    form = fixture_schema(parse_posting('https://job-boards.greenhouse.io/example/jobs/1'))
+    options = [Option(label='Yes',value='1'),Option(label='No',value='0')]
+    form.fields = [FormField(id=k,name=k,label=k,type='single_select',raw_type='multi_value_single_select',
+                             options=options,required=True) for k in ['travel','sponsorship']]
+    markup = ''.join(f"""<div class="select__control"><span class="select__single-value"></span>
+        <input id="{k}" readonly role="combobox" aria-controls="{k}-options">
+        <div id="{k}-options" role="listbox" hidden><div role="option">Yes</div>
+        <div role="option">No</div></div></div>""" for k in ('travel','sponsorship'))
+    markup += """<script>document.querySelectorAll('.select__control').forEach(group=>{
+        const menu=group.querySelector('[role=listbox]');
+        group.querySelector('input').onclick=()=>menu.hidden=false;
+        menu.onclick=e=>{group.querySelector('span').textContent=e.target.textContent;menu.hidden=true};
+    })</script>"""
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route('**/*',lambda r:r.fulfill(content_type='text/html',body=markup))
+        page.goto(form.apply_url)
+        draft = Draft(answers={'travel':{'value':'1'},'sponsorship':{'value':'0'}},required_fields=2,
+                      answered_required=2,field_coverage=1)
+        assert fill_fields(page,form,draft,{})['missing_required'] == []
+        assert [r['raw_value'] for r in readback(page,form)] == ['Yes','No']
+        browser.close()
+
+
+def test_only_greenhouse_attachment_bucket_accepts_native_multipart_post():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from career_agent.ats_filler import prepare_route
+    employer = 'https://job-boards.greenhouse.io/example/jobs/1'
+    bucket = 'https://grnhse-prod-jben-us-east-1.s3.amazonaws.com/'
+    for url, origin, mime, allowed in [
+        (bucket,employer,'multipart/form-data; boundary=example',True),
+        (bucket+'applications',employer,'multipart/form-data; boundary=example',False),
+        (employer,employer,'multipart/form-data; boundary=example',False),
+        (bucket,employer,'application/json',False),
+        (bucket,'https://example.invalid/jobs/1','multipart/form-data; boundary=example',False)]:
+        route = MagicMock()
+        route.request = SimpleNamespace(method='POST',url=url,headers={'content-type':mime},
+                                        is_navigation_request=lambda:False)
+        prepare_route(route, origin)
+        assert route.continue_.called == allowed and route.abort.called != allowed

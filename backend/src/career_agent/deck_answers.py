@@ -1,0 +1,168 @@
+"""Apply-profile overlay, conservative cross-job answer memory and field policies."""
+import hashlib
+import re
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+
+from .application_judgment import normalize, question_category
+from .applications import ApplicationProfile, get_application_profile, _original
+from .ats_consent import human_only
+from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_evidence, draft_form
+from .ats_locations import label_country, posting_country
+from .deck_greenhouse import hosted_answer
+from .finder.salary import AMOUNT, amount
+from .models import StrictModel
+from .profile_facts import profile_facts
+
+
+class Location(StrictModel):
+    city: str = ''
+    state: str = ''
+    country: str = ''
+
+
+class ApplyProfile(ApplicationProfile):
+    location: Location | str | None = None
+    linkedin_url: str | None = None
+    github_url: str | None = None
+    website: str | None = None
+    work_authorized_us: bool | None = Field(default=None, strict=True)
+    needs_sponsorship: bool | None = Field(default=None, strict=True)
+    start_date_offset_days: int = Field(default=14, ge=0, le=730)
+    salary_policy: Literal['posting_range'] = 'posting_range'
+    fallback_salary_text: str = ''
+    eeo_policy: Literal['decline'] = 'decline'
+    resume_pdf: str | None = None
+
+    # ApplicationProfile trims strings. Structured location is normalized after validation.
+    @classmethod
+    def clean(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+def load_profile(store, scope, today=None):
+    root = store.app_path.parent.resolve()
+    path = root / 'apply-profile.json'
+    cfg = ApplyProfile.model_validate_json(path.read_text()) if path.is_file() else ApplyProfile()
+    profile = get_application_profile(store, scope)
+    supplied = cfg.model_dump(exclude_unset=True, include=set(ApplicationProfile.model_fields))
+    location = supplied.pop('location', ...)
+    profile.update({k: '' if v is None else v for k, v in supplied.items()})
+    if location is not ...:
+        for key in ('city', 'state', 'country'):
+            profile[key] = location.get(key, '') if isinstance(location, dict) else ''
+        profile['location'] = ', '.join(filter(None, (profile['city'], profile['state'], profile['country']))) if isinstance(location, dict) else location or ''
+    for key, value in [('work_authorization', cfg.work_authorized_us), ('visa_sponsorship', cfg.needs_sponsorship)]:
+        if value is not None:
+            profile[key] = {**profile.get(key, {}), 'United States': value}
+    profile.update(start_date=((today or date.today()) + timedelta(days=cfg.start_date_offset_days)).isoformat(),
+                   salary_expectation=None, eeo={})
+    files = {}
+    if cfg.resume_pdf:
+        pdf = Path(cfg.resume_pdf)
+        if (pdf.is_absolute() and pdf.resolve().is_relative_to(root) and pdf.suffix.lower() == '.pdf'
+                and not pdf.is_symlink() and pdf.is_file() and pdf.stat().st_size <= 5_000_000):
+            files['resume'] = str(pdf.resolve())
+    else:
+        selected = store.get(scope, 'settings', 'finder_resume') or {}
+        document = store.get(scope, 'document', selected.get('document_id')) or {}
+        original = _original(store, document)
+        if original and original.get('media_type') == 'application/pdf':
+            files['resume'] = str(root / 'uploads' / original['storage_key'])
+    return profile, files, cfg
+
+
+def cover_field(field):
+    return 'cover letter' in normalize(field.label) or field.name.startswith('cover_letter')
+
+
+def memory_key(field, company):
+    """Only stable personal facts and generic project questions travel between employers."""
+    q = normalize(field.label).rstrip('?.: ')
+    if (field.type in ('hidden', 'unsupported', 'file', 'date') or human_only(field) or field.survey
+            or cover_field(field) or company.casefold() in q or question_category(q) != 'qualification'
+            or re.search(r'\b(why|here|us at|our|this|role|position|company|employer|above|previous answer|'
+                         r'when|availability|start date|available|sponsor|authorization)\b', q)):
+        return None
+    q = re.sub(r'^please\s+', '', q)
+    q = re.sub(r'^tell us about (?:a|an) ', 'describe a ', q)
+    canonical = LABELS.get(q) or re.sub(r'[^\w]+', ' ', q).strip()
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def standard(value, reason, source='standard answer'):
+    return Answer(value=value, reason=reason, source=source, needs_review=False)
+
+
+def posting_salary(job):
+    if job.get('salary'):
+        return job['salary']
+    # Keep currency and period; multiple location bands need a personal choice.
+    band = rf'(?:USD\s*\$?|US\$|\$|CAD\s*\$?|EUR\s*|€|£)\s*{AMOUNT}\s*(?:[-–—]|to)\s*[$€£]?\s*{AMOUNT}'
+    lines = re.split(r'\n|(?<=[.!?])\s+', job.get('description', ''))
+    pay_lines = [line for line in lines if re.search(r'\b(?:salary|compensation|base pay|hourly rate|pay range|annual pay)\b',
+                                                     line, re.I) or re.fullmatch(band + r'\s*/(?:year|hour)', line.strip(), re.I)]
+    ranges = re.findall(band + r'(?:\s*(?:/|per\s+|a\s+)?(?:hour|year|annum|annually|hourly|yearly)\b)?',
+                        '\n'.join(pay_lines), re.I)
+    return ranges[0] if len(ranges) == 1 else ''
+
+
+def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=()):
+    rows = profile_facts(store, scope)
+    facts = draft_evidence(rows, profile)
+    selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
+    education = [{k: row[k] for k in ('id','key','value','quote','source_kind','source_ref')}
+                 for row in rows if row['id'] in selected_ids]
+    country = posting_country(form)
+    if not country and not form.country and all(site.strip().casefold() in ('','remote','unknown') for site in form.locations):
+        country = label_country(job.get('location') or '')
+    draft = draft_form(form, profile, files, job={**job, 'country': country}, fact_evidence=facts)
+    questions = []
+    for f in form.fields:
+        a = draft.answers[f.id]
+        q = normalize(f.label)
+        category = question_category(q)
+        if f.type in ('unsupported', 'hidden') or human_only(f):
+            continue
+        if form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
+            a = hosted_answer(f, profile, education)
+        elif f.survey or category == 'demographic':
+            a = Answer(reason='Optional self-identification is left blank.', needs_review=False)
+            if f.required:
+                choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
+                a = (standard(choices if f.type == 'multi_select' else choices[0], 'Required survey decline option.', 'job_answer')
+                     if len(choices) == 1 else Answer(reason='No unique decline option.'))
+        elif category == 'salary':
+            a = Answer(reason=cfg.fallback_salary_text or 'Confirm a salary expectation for this question.')
+            salary = posting_salary(job)
+            band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary, re.I)
+            expectation = re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
+            if band and expectation and not re.search(r'history|previous|current salary|earned', q):
+                if f.type in ('text','textarea'):
+                    value = salary
+                    if re.fullmatch(rf'(?:USD\s*\$?|US\$)\s*{re.escape(band[0])}\s*(?:/|per\s+)?'
+                                    r'(?:year|annum|annual(?:ly)?)?', salary.strip(), re.I):
+                        value = '–'.join('$' + format(amount(v), ',.2f').rstrip('0').rstrip('.') for v in band.groups())
+                    a = standard(value, 'Used the advertised pay range: ' + salary)
+                elif f.type == 'number' and not any(re.search(term, q, re.I) and not re.search(term, salary, re.I)
+                        for term in (r'annual|year', r'hour', r'\bUSD\b',r'\bCAD\b',r'\bEUR\b',r'\bGBP\b')):
+                    midpoint = round((amount(band[1]) + amount(band[2])) / 2)
+                    a = standard(str(midpoint), f'Midpoint of the advertised range {salary}.')
+        elif f.file_upload or cover_field(f):
+            pass
+        else:
+            key = memory_key(f, job['company'])
+            memory = store.get(scope, 'apply_answer', key) if key else None
+            if memory and (choice := _choice(f, memory['answer'])) is not None:
+                a = standard(choice, 'Approved for ' + memory['question'], 'answer memory')
+                a.evidence = [dict(finder_id=memory['finder_id'], question=memory['question'],
+                                   approved_at=memory['approved_at'])]
+            if a.value is None and f.type in ('text', 'textarea') and (category == 'motivation' or category == 'qualification' and re.search(
+                    r'\b(why|describe|tell us|what interests|share an example|walk us through|'
+                    r'how (?:do|did|would) you|what (?:draws|attracts|motivates)|summarize your experience)\b', q)):
+                questions.append(f)
+        draft.answers[f.id] = a
+    return draft.answers, questions

@@ -1,0 +1,56 @@
+import {expect,test} from '@playwright/test';
+import type {Card} from '../../app/apply/state';
+
+test('edit and accept a prepared card, inspect dry run, skip with reason', async ({page}) => {
+  const base:Card = {finder_id:1,version:1,status:'needs_you',reason:'',cost_usd:.01,
+    job:{company:'Example Studio',title:'Analyst',location:'Remote',url:'https://example.org/job',ats:'greenhouse'},
+    letter:'Original letter',form:{fields:[{id:'city',type:'text',label:'City',required:true,options:[]}]},
+    answers:{city:{value:null,reason:'Location is unknown.',source:'',needs_review:true}}};
+  const cards = [base,{...base, finder_id:2, job:{...base.job,title:'Engineer'}}];
+  let note = '';
+  await page.route('**/api/apply-deck**', async route => {
+    const req = route.request();
+    if (req.method() === 'POST') {
+      const body = req.postDataJSON();
+      if (body.action === 'accept') {
+        expect(body.edits.city).toBe('Sample City'); expect(body.letter).toBe('Reviewed letter');
+        expect(body.live).toBe(false); expect(body.remember).toBe(true); cards[0].status = 'dry_run_filled';
+      } else {cards[1].status='rejected_by_user'; note=body.note;}
+      return route.fulfill({json:{status:'ok'}});
+    }
+    return route.fulfill({json:{cards,counts:{},cost_usd:.02,unprepared:0,submit_enabled:false}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
+  await expect(page.getByText('Dry run uses placeholder attachments')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Accept A',exact:true})).toBeDisabled();
+  await page.keyboard.press('e');
+  await expect(page.getByLabel('Cover letter')).toBeFocused();
+  await page.getByLabel('Cover letter').fill('Reviewed letter');
+  await page.getByLabel('City').fill('Sample City');
+  await expect(page.getByLabel('Save eligible answers for reuse')).not.toBeChecked();
+  await page.getByLabel('Save eligible answers for reuse').check();
+  await page.getByRole('button',{name:'Accept A',exact:true}).click();
+  await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
+  await page.keyboard.press('n');
+  await page.getByRole('button',{name:'Location',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm skip'}).click();
+  await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
+  expect(note).toBe('Location');
+});
+
+test('tracker distinguishes a dry run from a confirmed submission', async ({page}) => {
+  await page.route('**/api/state', r => r.fulfill({json:{
+    application_tracker:{daily:[{date:'2026-06-01',submitted:0,dry_run_filled:1},{date:'2026-06-03',submitted:1,dry_run_filled:0}],cost_usd:.024},
+    applications:[{id:'demo',job_id:'demo',job:{title:'Analyst',company:'Example Studio'},status:'dry_run_filled',
+      cost_usd:.012,events:[],screenshot:'/apply-deck/1/screenshot'},
+      {id:'second',job_id:'second',job:{title:'Engineer',company:'Sample Studio'},status:'submitted',cost_usd:.012,events:[]}]
+  }}));
+  await page.goto('/tracker');
+  await expect(page.getByRole('heading',{name:'Applications over time'})).toBeVisible();
+  await expect(page.getByRole('img',{name:/daily and cumulative/})).toBeVisible();
+  await expect(page.getByText('Daily bars and cumulative lines · 1 dry runs · 1 submitted')).toBeVisible();
+  await expect(page.getByRole('link',{name:'Screenshot'})).toHaveAttribute('href','/api/apply-deck/1/screenshot');
+  await expect(page.getByRole('table',{name:'Applications'}).locator('tbody tr')).toHaveCount(1);
+});

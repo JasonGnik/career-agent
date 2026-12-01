@@ -15,6 +15,7 @@ from ..profile_import import US_CODES, US_STATES
 from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
 from .job_key import board_employer
+from .employer_url import demo_board
 from .salary import annual_maximum
 from .yaml_config import read_mapping
 
@@ -36,6 +37,7 @@ class Criteria(BaseModel):
     max_years_required: int | None = Field(default=None, ge=0)
     excluded_title_terms: list[Term] = Field(default_factory=list)
     candidate_notes: str = Field(default='', max_length=NOTE_LIMIT)
+    auto_apply_only: bool = True
     prefer_startups: bool = False
     salary_min: int | None = Field(default=None, ge=0)
     must_have_keywords: list[Term] = Field(default_factory=list)
@@ -95,6 +97,8 @@ class JobRecord:
     company_token: str | None = None
     company_type: str | None = None
     company_size: str | None = None
+    apply_url: str = ''
+    direct_apply: bool = False
 
 
 def age_days(posted_at, today: date):
@@ -166,7 +170,16 @@ REMOTE = re.compile(r'(?:\b(?:fully|100%)\s+)?\b(?:remote|anywhere|work from hom
 NOT_REMOTE = re.compile(r'\b(?:non[- ]remote|no remote|not remote|hybrid|on[- ]?site)\b', re.I)
 
 
+def onsite_evidence(job):
+    return NOT_REMOTE.search(job.location) or re.search(
+        r'\b(?:this (?:role|position|job) is (?:fully |strictly |an? )?(?:on[- ]?site|in[- ]office)|'
+        r'(?:must|required to) work (?:on[- ]?site|in (?:the |our )?office)|no remote option)\b',
+        job.description, re.I)
+
+
 def is_remote(job):
+    if onsite_evidence(job):
+        return False
     return job.remote_status == 'remote' or (
         job.remote_status == 'unknown' and bool(REMOTE.search(job.location)) and not NOT_REMOTE.search(job.location))
 
@@ -208,7 +221,7 @@ def remote_region_match(location, regions):
 def location_match(job, criteria):
     if is_remote(job):
         return criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions) is not False
-    if criteria.remote_ok and job.remote_status == 'unknown':
+    if criteria.remote_ok and job.remote_status == 'unknown' and not onsite_evidence(job):
         labels = {country_name(part).casefold() for part in re.split(r'[;,/|]', job.location) if part.strip()}
         selected = {country_name(region).casefold() for region in criteria.remote_regions}
         if len(labels) == 1:
@@ -217,6 +230,8 @@ def location_match(job, criteria):
                 return True
     if criteria.local_workplace is not None:
         mode = (job.remote_status or 'unknown').casefold().replace('-', '')
+        if onsite_evidence(job) and mode != 'hybrid':
+            mode = 'hybrid' if re.search(r'\bhybrid\b', job.location, re.I) else 'onsite'
         if mode not in ('onsite', 'hybrid'):
             if re.search(r'\bhybrid\b', job.location, re.I):
                 mode = 'hybrid'
@@ -239,6 +254,8 @@ def required_years(job, criteria):
         # contains alternatives or preferences, preserve the parser's uncertainty.
         if not re.search(r'\byears?\b', description, re.I):
             return job.experience_years_min
+    description = re.sub(r'\b(six|seven|eight|nine|ten)(?=\s*\+?\s+years?\b)',
+                         lambda m: str(6 + ['six','seven','eight','nine','ten'].index(m[1].lower())), description, flags=re.I)
     evidence = experience_evidence({'description': description})
     return max((item['years'] for item in evidence if not item.get('uncertain')), default=None)
 
@@ -273,6 +290,8 @@ def rule_checks(job, criteria, today):
 
 
 def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None):
+    if demo_board(job.company, job.company_token, job.url) or demo_board(token=job.board, url=job.apply_url):
+        return 'demo or test employer board'
     if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
         return 'title outside configured and rewritten titles'
     if board_employer(job.company):

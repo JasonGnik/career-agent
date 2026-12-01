@@ -13,7 +13,8 @@ export function JobCard({ job, counter, busy, error, onDecide, children }: {
   const location = [job.location, job.remote_status && job.remote_status !== 'unknown' &&
     !job.location.toLowerCase().includes(job.remote_status.toLowerCase()) ? job.remote_status : null].filter(Boolean).join(' / ');
   const employment: Record<string, string> = { FullTime: 'Full-time', PartTime: 'Part-time' };
-  const chips = [job.employment_type && (employment[job.employment_type] || job.employment_type), job.salary, location, posted && Number.isFinite(+posted)
+  const ats = job.ats && (['greenhouse','ashby','lever'].includes(job.ats) ? job.ats : 'Apply manually: ' + job.ats);
+  const chips = [ats, job.employment_type && (employment[job.employment_type] || job.employment_type), job.salary, location, posted && Number.isFinite(+posted)
     ? 'Posted ' + posted.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : null].filter(Boolean);
   const { scores, criteria_checks: checks } = job;
   return <><article className="rv-card" aria-labelledby="finder-job-title" aria-busy={busy}>
@@ -32,7 +33,7 @@ export function JobCard({ job, counter, busy, error, onDecide, children }: {
     </section> : <p className="finder-muted">Reviewed before rubric scoring.</p>}
     {job.mismatch_flag && <p className="rv-flag"><span aria-hidden>!</span>{job.mismatch_flag}</p>}
     <section className="rv-job" aria-label="Employer posting"><div className="rv-panel-head">
-      <h2 className="rv-kicker">Job details</h2><a href={job.url} target="_blank" rel="noopener noreferrer">
+      <h2 className="rv-kicker">Job details</h2><a href={job.employer_url || job.url} target="_blank" rel="noopener noreferrer">
         Open the posting <ArrowUpRight size={14} aria-hidden /></a></div>
       {job.company_token === job.company && <p className="finder-muted">Employer listed by board identifier.</p>}
       {job.eligibility_unverified && <p className="rv-flag">Eligibility unverified</p>}

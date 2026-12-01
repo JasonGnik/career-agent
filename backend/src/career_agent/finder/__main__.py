@@ -60,7 +60,11 @@ def main(argv=None):
     if args.command != 'run':
         backlog = Backlog(store, scope)
         if args.command == 'mark':
-            backlog.mark(args.id, args.feedback, args.note, args.status)
+            if args.feedback == 'yes' and not args.dry_run and args.status in (None, 'saved'):
+                from ..apply_deck import enqueue_prep
+                enqueue_prep(store, scope, args.id, from_finder=True, note=args.note)
+            else:
+                backlog.mark(args.id, args.feedback, args.note, args.status)
             print(f'Recorded {args.feedback} for Finder job {args.id}.')
         else:
             result = backlog.agreement()

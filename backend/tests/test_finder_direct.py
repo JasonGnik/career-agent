@@ -105,10 +105,13 @@ def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch)
     assert params['description_format'] == 'text' and params['work_mode'] == 'remote'
     assert params['countries'] == 'us' and params['posted_within_days'] == '7'
     assert params.get_list('seniority') == ['junior', 'middle']
+    assert params.get_list('source') == ['greenhouse','ashby','lever']
     assert 'cities' not in params
     assert job.remote_status == 'remote' and job.company == 'Sample Platform' and job.salary == 'USD 95000–125000'
     assert job.description.startswith('Lead customer') and job.provider_id == 'freehire:sample-platform'
     assert events[-1][1]['scanned'] == 2 and events[-1][1]['title_matches'] == 1
+    list(source.search('Implementation Manager', criteria.model_copy(update={'auto_apply_only': False}), branch([])))
+    assert 'source' not in requests[-1].url.params
 
 
 

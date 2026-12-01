@@ -97,7 +97,7 @@ def test_freehire_alone_reaches_twenty_using_later_pages_and_all_rewritten_title
             batch = titles.index(query.split(' OR ')[0].removeprefix('title:'))
             rows = [dict(title='Data Analyst', company=f'Company {batch}-{i}', location='Remote',
                          countries=['us'], work_mode='remote', description='SQL reporting',
-                         posted_at=TODAY.isoformat(), url=f'https://example.test/jobs/{batch}-{i}') for i in range(10)]
+                         posted_at=TODAY.isoformat(), url=f'https://job-boards.greenhouse.io/example/jobs/{batch}0{i}') for i in range(10)]
         return httpx.Response(200, json={'data': rows})
 
     source = Freehire(httpx.MockTransport(handle))
@@ -755,6 +755,34 @@ def test_old_backlog_backfills_keys_without_merging_historical_rows(tmp_path):
     assert migrated.duplicate_reason('another-url', company_key(first['company']), key) == 'already in your list'
 
 
+def test_employer_url_deduplicates_distinct_source_names(tmp_path, monkeypatch):
+    aliases = [job(1,company='Example Transit',url='https://freehire.me/jobs/transit'),
+               job(2,company='GoExampleTransit',url='https://freehire.me/jobs/go-transit')]
+    employer = 'https://job-boards.greenhouse.io/example/jobs/123'
+    monkeypatch.setattr('career_agent.finder.graph.destination',
+                        lambda *args, **kwargs: dict(ats='greenhouse',employer_url=employer))
+    runner = graph(tmp_path, aliases)
+    rows, summary = runner.run()
+    assert len(rows) == summary['overall']['judged'] == 1
+    assert runner.backlog.duplicate_reason(canonical_posting(employer+'?utm_source=other'), 'another')
+    # A resolved alias saved by an older version keeps its row and feedback.
+    with runner.store.db() as db:
+        db.execute("""INSERT INTO finder_jobs(scope,run_id,canonical_url,company_key,route,posting,created_at,status,employer_key)
+            SELECT scope,run_id,'another-url','another-company',route,posting,created_at,'saved',employer_key
+            FROM finder_jobs WHERE id=?""", (rows[0]['id'],))
+    visible, _ = runner.backlog.rank(criteria(),TODAY)
+    assert len(visible) == 1 and visible[0]['status'] == 'saved'
+
+
+@pytest.mark.parametrize('mode',['remote','unknown'])
+def test_repeated_us_location_eligible_and_demo_boards_filtered(mode):
+    cfg = criteria(locations=[], local_workplace=[])
+    opening = job(location='United States; United States', remote_status=mode, company='Test Automation Services')
+    assert rejection(opening,cfg,TODAY) is None
+    for board in ('leverdemo','demo','test'):
+        assert rejection(replace(opening,url=f'https://jobs.lever.co/{board}/123'),cfg,TODAY) == 'demo or test employer board'
+
+
 def test_freehire_only_saves_and_retains_100_after_filters(tmp_path, monkeypatch):
     from career_agent.finder.options import Selections, derive
     cities = ['Chicago, IL', 'New York, NY', 'San Francisco Bay Area', 'Austin, TX']
@@ -762,8 +790,13 @@ def test_freehire_only_saves_and_retains_100_after_filters(tmp_path, monkeypatch
                                salary_min=70000, target_count=100))
     pages = []
     def handle(request):
+        if request.url.path.startswith('/api/v1/go/'):
+            slug = request.url.path.rsplit('/',1)[1]
+            batch, row = slug.split('-')[1:]
+            return httpx.Response(302, headers={'Location': f'https://job-boards.greenhouse.io/example/jobs/{batch}00{row}'})
         params = request.url.params
         place = params.get('cities') or 'Remote'
+        assert params.get_list('source') == ['greenhouse', 'ashby', 'lever']
         assert int(params['limit']) == 100 and int(params['offset']) + 100 <= 10000
         if place == 'Remote':
             assert params['countries'] == 'us' and params['work_mode'] == 'remote'
@@ -780,11 +813,13 @@ def test_freehire_only_saves_and_retains_100_after_filters(tmp_path, monkeypatch
                              if i == 2 else {}))
         return httpx.Response(200, json={'data': rows, 'meta': {'total': 10000}})
     monkeypatch.setattr('career_agent.finder.freehire.sleep', lambda _: None)
+    monkeypatch.setattr('career_agent.finder.employer_url.sleep', lambda _: None)
     source = Freehire(httpx.MockTransport(handle))
     runner = graph(tmp_path, config=config, registry={source.route: source})
     ranked, summary = runner.run()
     assert summary['stop_reason'] == 'target_reached' and summary['overall']['search_credits'] == 0
     assert summary['overall']['good_saved'] == len(ranked) == summary['overall']['judged'] == 100
+    assert all(row['ats'] == 'greenhouse' for row in ranked)
     assert {place for place, _ in pages} == {'Chicago', 'New York', 'San Francisco', 'Austin', 'Remote'}
     assert len(set(pages)) == len(pages) == 20 and summary['overall']['filter_rejects'] == 60
 

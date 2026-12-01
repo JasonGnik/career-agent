@@ -1,0 +1,17 @@
+{
+  "first_name": "Example",
+  "last_name": "Applicant",
+  "email": "applicant@example.invalid",
+  "phone": "+1-202-555-0147",
+  "location": null,
+  "linkedin_url": null,
+  "github_url": null,
+  "website": null,
+  "work_authorized_us": true,
+  "needs_sponsorship": false,
+  "start_date_offset_days": 14,
+  "salary_policy": "posting_range",
+  "fallback_salary_text": "Review the responsibilities and specify a range.",
+  "eeo_policy": "decline",
+  "resume_pdf": "/absolute/path/to/private-career-data/base-resume.pdf"
+}

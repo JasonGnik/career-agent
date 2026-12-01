@@ -76,6 +76,7 @@ class Selections(BaseModel):
     workplace: list[Term] = Field(default_factory=lambda: list(WORKPLACE))
     remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
     experience_levels: list[Term] = Field(default_factory=list)
+    auto_apply_only: bool = True
     prefer_startups: bool = False
     salary_min: int = Field(default=0, ge=0, le=300000, multiple_of=10000)
     posted_within_days: int | None = Field(default=None, ge=0)
@@ -167,7 +168,7 @@ def derive(s: Selections) -> Criteria:
     if s.salary_min:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
     return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
-                    remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
+                    auto_apply_only=s.auto_apply_only, remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
                     excluded_title_terms=excluded, salary_min=s.salary_min or None, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
                     posted_within_days=s.posted_within_days, target_count=s.target_count, enabled_routes=s.routes,
@@ -211,5 +212,5 @@ def migrate(c: Criteria) -> Selections:
     return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=['On-site', 'Hybrid', *(['Remote'] if c.remote_ok else [])],
                       remote_regions=unique(c.remote_regions), experience_levels=levels,
-                      prefer_startups=c.prefer_startups, salary_min=salary, posted_within_days=c.posted_within_days,
+                      auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary, posted_within_days=c.posted_within_days,
                       target_count=max(5, min(100, c.target_count)), routes=[r for r in c.enabled_routes if r in ROUTES])

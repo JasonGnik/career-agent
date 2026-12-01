@@ -5,6 +5,7 @@ import { api } from '../api';
 import { TopBar } from '../shell';
 import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
+import { ApplicationTimeline, type Day } from './timeline';
 import { TrackerChart } from './chart';
 import './tracker.css';
 
@@ -38,6 +39,9 @@ function ApplicationList({ rows }: { rows: TrackerRow[] }) {
 
 export default function TrackerPage() {
   const [rows, setRows] = useState<TrackerRow[] | null>(null);
+  const [days,setDays] = useState<Day[]>([]);
+  const [deckRows,setDeckRows] = useState<AppState['applications']>([]);
+  const [cost,setCost] = useState(0);
   const [filter, setFilter] = useState<TrackerStatus | 'All'>('All');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -45,7 +49,13 @@ export default function TrackerPage() {
   useEffect(() => {
     const controller = new AbortController();
     api<AppState>('/state', { signal: controller.signal })
-      .then(state => { if (!controller.signal.aborted) setRows(trackerRows(state.applications ?? [])); })
+      .then(state => {
+        if (controller.signal.aborted) return;
+        setRows(trackerRows(state.applications ?? []));
+        setDays(state.application_tracker?.daily ?? []);
+        setCost(state.application_tracker?.cost_usd ?? 0);
+        setDeckRows((state.applications ?? []).filter(a => a.cost_usd != null));
+      })
       .catch(cause => {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load application activity.');
       });
@@ -66,11 +76,16 @@ export default function TrackerPage() {
             </button>)}
           </div>}
         </div>
+        <ApplicationTimeline days={days}/>
+        {!!deckRows.length && <section className="tracker-chart"><h2>Apply deck activity</h2>
+          <p>Total preparation spend ${cost.toFixed(4)}</p>
+          {deckRows.map(a => <p key={a.id}><strong>{a.job.company}</strong> · {a.job.title} · {a.status.replaceAll('_',' ')}
+            {' · $' + (a.cost_usd ?? 0).toFixed(4)} {a.screenshot && <a href={'/api' + a.screenshot} target="_blank" rel="noreferrer">Screenshot</a>}</p>)}</section>}
         {error ? <div className="tracker-message" role="alert">
           <p>{error}</p>
           <button type="button" className="tracker-chip" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Try again</button>
         </div> : rows === null ? <p role="status">Loading application activity…</p> :
-          rows.length === 0 ? <section className="tracker-message"><h2>No applications yet.</h2>
+          rows.length === 0 && deckRows.length ? null : rows.length === 0 ? <section className="tracker-message"><h2>No applications yet.</h2>
             <p>Your first recorded submission will appear here.</p></section> : <>
             <TrackerChart rows={rows} />
             <p className="sr-only" role="status">{visible.length} {visible.length === 1 ? 'application' : 'applications'} shown.</p>

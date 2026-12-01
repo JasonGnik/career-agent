@@ -248,15 +248,17 @@ class Store:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             experiment = self._experiment_state(db)
-            if experiment and (experiment['status'] == 'paused' or experiment['remaining_usd'] <= 0):
+            paused = experiment and (experiment['status'] == 'paused' or experiment['remaining_usd'] <= 0)
+            if paused:
                 # A Finder submitted just before the pause still needs a terminal UI status.
                 db.execute("""UPDATE runs SET status='partial', payload=json_set(payload, '$.summary', ?)
                     WHERE status='queued' AND json_extract(payload,'$.agent')='finder'""",
                     ('The shared spending allowance was paused or exhausted before the search started.',))
-                return None
             rows = db.execute("SELECT * FROM runs WHERE status='queued' ORDER BY created_at,id").fetchall()
             for row in rows:
                 payload = json.loads(row['payload'])
+                if paused and payload.get('agent') != 'apply_deck':
+                    continue  # Deck browser work is free; metered prep independently enforces the cap.
                 # Explicit application workflows own their runs; the daemon must
                 # never drain these checkpoints after their bounded runner exits.
                 if payload.get('journey_id'):
@@ -300,6 +302,15 @@ class Store:
                     AND parent.scope=runs.scope
                     AND json_extract(parent.payload,'$.journey_id') IS NOT NULL
                 )""")
+
+            # A crashed browser may already have dispatched. Never replay an accepted card.
+            from .apply_deck import _card, transition
+            for row in db.execute("""SELECT * FROM runs WHERE status='interrupted'
+                    AND json_extract(payload,'$.agent')='apply_deck'"""):
+                task = json.loads(row['payload'])
+                card = _card(db, row['scope'], task['finder_id'])
+                if row['id'] in (card.get('prep_run_id'), card.get('apply_run_id')) and card['status'] in ('preparing','filling'):
+                    transition(db, row['scope'], card, 'needs_manual', reason='Worker interrupted. Review the employer state.')
 
     def get_run(self, scope, run_id):
         with self.db() as db:
