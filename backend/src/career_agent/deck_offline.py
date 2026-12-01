@@ -53,10 +53,20 @@ def fixture_schema(posting):
                            source_url=posting.source_url, apply_url=posting.apply_url, fields=fields)
 
 
+def fixture_with_letter(posting):
+    form = fixture_schema(posting)
+    form.fields.append(FormField(id='cover_letter', name='cover_letter', label='Cover letter', type='file',
+                                 raw_type='file', file_upload=True, required=False))
+    return form
+
+
 def offline_services():
     def call(step, context):
         if step.name == 'check_apply_card':
             return {'supported_indices': [u['index'] for u in context['units']]}
+        if step.name == 'select_letter_proof':
+            return dict(reason='helping readers act on analytical results',
+                        proof_id=next(iter(context['proof_points'])))
         job = context['posting']
         opening = [f"The {job.get('title','Engineer')} role at {job.get('company','Example Studio')} interests "
                    "me because it involves turning analytical work into software someone can use.",
@@ -75,6 +85,8 @@ def offline_services():
             text='The analytical work interests me because it would give me a chance to work on reporting. '
                  'A reporting tool I put together is one example I could bring to that conversation.',
             fact_ids=['sample-tool'])) for key in context['motivation_ids']]
+        if step.name == 'draft_apply_answers':
+            return {'responses': responses}
         return {'paragraphs': [dict(purpose=p, sentences=[dict(text=text,
                 fact_ids=['sample-tool'] if p == 'evidence' and index == 0 else [])
                 for index, text in enumerate(lines)]) for p, lines in (
@@ -83,7 +95,7 @@ def offline_services():
     def fill(form, draft, files, hashes, company, screenshot, **_):
         with local_form() as (url, _activity):
             return fill_approved(form.model_copy(update={'apply_url': url}), draft, files, hashes, company, screenshot)
-    return fixture_schema, call, fill
+    return fixture_with_letter, call, fill
 
 
 def seed(store, scope):

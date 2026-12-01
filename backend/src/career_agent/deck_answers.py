@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original
@@ -24,6 +24,25 @@ class Location(StrictModel):
     country: str = ''
 
 
+class StandardAnswer(StrictModel):
+    match: list[str] = Field(min_length=1)
+    answer: str | None
+    flag: bool = False
+    note: str = ''
+
+    @field_validator('match')
+    @classmethod
+    def check_patterns(cls, patterns):
+        for pattern in patterns:
+            if not pattern.strip():
+                raise ValueError('Standard answer match terms must contain text.')
+            try:
+                re.compile(pattern, re.I)
+            except re.error:
+                raise ValueError('Invalid standard answer regex. Escape literal punctuation.') from None
+        return patterns
+
+
 class ApplyProfile(ApplicationProfile):
     location: Location | str | None = None
     linkedin_url: str | None = None
@@ -36,6 +55,7 @@ class ApplyProfile(ApplicationProfile):
     fallback_salary_text: str = ''
     eeo_policy: Literal['decline'] = 'decline'
     resume_pdf: str | None = None
+    standard_answers: list[StandardAnswer] = Field(default_factory=list)
 
     # ApplicationProfile trims strings. Structured location is normalized after validation.
     @classmethod
@@ -76,7 +96,11 @@ def load_profile(store, scope, today=None):
 
 
 def cover_field(field):
-    return 'cover letter' in normalize(field.label) or field.name.startswith('cover_letter')
+    return bool(re.search(r'cover[\s_-]*letter', field.label + ' ' + field.name, re.I))
+
+
+def writable_letter(field):
+    return field.type in ('file', 'text', 'textarea') and cover_field(field) and not field.survey and not human_only(field)
 
 
 def memory_key(field, company):
@@ -95,6 +119,32 @@ def memory_key(field, company):
 
 def standard(value, reason, source='standard answer'):
     return Answer(value=value, reason=reason, source=source, needs_review=False)
+
+
+def configured_answer(field, question, rules):
+    if field.file_upload or cover_field(field):
+        return None
+    for rule in rules:
+        if not any(re.search(pattern, question, re.I) for pattern in rule.match):
+            continue
+        value = (rule.answer or '').strip()
+        if not value:
+            if rule.flag or field.required:
+                return Answer(source='standard answer', reason='Needs your answer: ' + (rule.note or field.label))
+            return Answer(source='standard answer', reason=rule.note or 'Left blank by your profile.', needs_review=False)
+        if field.type in ('single_select', 'multi_select'):
+            labels = [(normalize(o.label), o.value) for o in field.options if o.value]
+            answer = normalize(value)
+            choices = ([v for label, v in labels if label == answer]
+                       or [v for label, v in labels if label.startswith(answer)])
+            value = (choices if field.type == 'multi_select' else choices[0]) if len(choices) == 1 else None
+        else:
+            value = _choice(field, value)
+        if value is None:
+            return Answer(source='standard answer', reason='Needs your answer: no unique matching option.')
+        return Answer(value=value, source='standard answer', needs_review=rule.flag,
+                      reason=rule.note or 'Matched your private standard answer.')
+    return None
 
 
 def posting_salary(job):
@@ -127,14 +177,16 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         category = question_category(q)
         if f.type in ('unsupported', 'hidden') or human_only(f):
             continue
-        if form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
-            a = hosted_answer(f, profile, education)
-        elif f.survey or category == 'demographic':
+        if f.survey or category == 'demographic':
             a = Answer(reason='Optional self-identification is left blank.', needs_review=False)
             if f.required:
                 choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
                 a = (standard(choices if f.type == 'multi_select' else choices[0], 'Required survey decline option.', 'job_answer')
                      if len(choices) == 1 else Answer(reason='No unique decline option.'))
+        elif (configured := configured_answer(f, q, cfg.standard_answers)) is not None:
+            a = configured
+        elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
+            a = hosted_answer(f, profile, education)
         elif category == 'salary':
             a = Answer(reason=cfg.fallback_salary_text or 'Confirm a salary expectation for this question.')
             salary = posting_salary(job)

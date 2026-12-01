@@ -13,6 +13,7 @@ from .ats_drafting import Answer
 from .claim_checker import Step, sentence_texts
 from .cover_letter import Paragraph, STYLE, posting_context
 from .deck_letter import grounded_letter_text, polish_paragraphs
+from .deck_template import grams
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .writing import check_numbers
@@ -28,9 +29,12 @@ class Response(StrictModel):
     answer: ProseAnswer
 
 
-class Materials(StrictModel):
-    paragraphs: list[Paragraph]
+class Responses(StrictModel):
     responses: list[Response]
+
+
+class Materials(Responses):
+    paragraphs: list[Paragraph]
 
 
 class Audit(StrictModel):
@@ -62,6 +66,11 @@ WRITE = Step('draft_apply_card', Materials,
     'work, then relate it to one cited example. Describe interest prospectively. Never invent personal history. '
     'Cite each factual claim about the applicant, including claims in the opening and close. ' + STYLE,
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
+WRITE_ANSWERS = Step('draft_apply_answers', Responses,
+    'Answer only the listed application questions. Cite the supplied fact IDs. Omit unsupported answers. '
+    'For motivation questions, connect a specific part of the posted work to one cited example in '
+    'two or three sentences. Paraphrase the posting and never invent personal history.',
+    None, 1600, 'structured_writing', 'CAREER_COVER_MODEL')
 GROUNDING = (
     'List the indices of fully supported original units. Each candidate claim must follow from its cited facts. '
     'Check actors, scope, causality, tools and numbers. For tracing counts treat N+, over N, more than N, '
@@ -79,12 +88,7 @@ AUDIT = Step('check_apply_card', Review, GROUNDING +
 RECHECK = Step('recheck_apply_card', Audit, GROUNDING, None, 400, 'writing_review', 'CAREER_COVER_MODEL')
 
 
-def grams(text, size=5):
-    words = re.findall(r"\w+", text.casefold())
-    return set(zip(*(words[i:] for i in range(size))))
-
-
-def write_materials(call, job, facts, questions, applicant_name=''):
+def write_materials(call, job, facts, questions, applicant_name='', *, include_letter=True):
     posting = posting_context(job)
     description, flagged = clean_posting(posting['description'])
     posting['description'] = description[:7500]
@@ -93,6 +97,8 @@ def write_materials(call, job, facts, questions, applicant_name=''):
         label, suspicious = clean_posting(' '.join((field.label, field.description)).strip())
         if not suspicious:
             safe_questions[field.id] = label[:600]
+    if not include_letter and not safe_questions:
+        return '', {}, [], []
     if flagged or job.get('posting_flag') or not facts:
         return '', {}, [], ['Writing needs review because posting or profile evidence is unavailable or flagged.']
     # Keep the most relevant source quotes within the cheap model's input budget.
@@ -102,8 +108,12 @@ def write_materials(call, job, facts, questions, applicant_name=''):
     selected = sorted(facts, key=relevance, reverse=True)[:24]
     evidence = {f['id']: {'id': f['id'], 'quote': f['quote'][:340]} for f in selected}
     motivations = {f.id for f in questions if f.id in safe_questions and question_category(f.label) == 'motivation'}
-    draft = WRITE.run(call, dict(posting=posting, questions=safe_questions, motivation_ids=sorted(motivations),
-                                 facts=list(evidence.values())))
+    context = dict(posting=posting, questions=safe_questions, motivation_ids=sorted(motivations),
+                   facts=list(evidence.values()))
+    if include_letter:
+        draft = WRITE.run(call, context)
+    else:
+        draft = Materials(paragraphs=[], responses=WRITE_ANSWERS.run(call, context).responses)
     units = [(i, s) for i, p in enumerate(draft.paragraphs) for s in p.sentences]
     units += [(r.field_id, r.answer) for r in draft.responses if r.field_id in safe_questions]
     company, title = posting.get('company',''), posting.get('title','')
@@ -213,6 +223,8 @@ def write_materials(call, job, facts, questions, applicant_name=''):
             if issue:
                 flags.append(f'{safe_questions[target]} — {reason}')
         citations.append(dict(target=target, text=text, fact_ids=[r['id'] for r in refs], review_issue=issue))
+    if not include_letter:
+        return '', answers, citations, flags
     purposes = [p.purpose for p in draft.paragraphs]
     signature = 'Best regards,' + ('\n' + applicant_name if applicant_name else '')
     greeting = f'Dear {company} hiring team,'

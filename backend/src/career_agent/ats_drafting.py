@@ -32,6 +32,9 @@ LABELS = {
     'name': 'full_name', 'full name': 'full_name', 'legal name': 'full_name',
     'first name': 'first_name', 'last name': 'last_name', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'phone number': 'phone', 'location': 'location', 'current location': 'location',
+    'current city': 'city', 'what is your current city': 'city', 'what city do you currently live in': 'city',
+    'current city/location': 'location', 'current city / location': 'location', 'current city and state': 'city_state',
+    'what is your current location': 'location', 'where are you currently based': 'location',
     'where are you currently located': 'location', 'city': 'city', 'state': 'state', 'country': 'country',
     'please select the country where you currently reside': 'country', 'current company': 'current_company',
     'street address': 'street_address', 'address': 'street_address', 'zip code': 'postal_code', 'postal code': 'postal_code',
@@ -180,6 +183,8 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     if key == 'full_name':
         if all(profile.get(k) for k in ('first_name', 'last_name')):
             return 'profile.full_name', profile['first_name'] + ' ' + profile['last_name']
+    elif key == 'city_state' and profile.get('city') and profile.get('state'):
+        return 'profile.city_state', f"{profile['city']}, {profile['state']}"
     elif key:
         value = profile.get(key)
         if isinstance(value, bool):

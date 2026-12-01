@@ -35,11 +35,14 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
   const [error, setError] = useState('');
   const editRef = useRef<HTMLTextAreaElement>(null);
   const fields = card.form?.fields.filter(f => f.type !== 'hidden') ?? [];
+  const letterFields = card.letter_field_ids ?? fields.filter(f => ['file','text','textarea'].includes(f.type)
+    && /cover[\s_-]*letter/i.test(f.label + ' ' + f.name)
+    && !card.answers?.[f.id]?.reason.includes('personal acknowledgement')).map(f => f.id);
+  const showLetter = letterFields.length > 0;
   const values = {...Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value])), ...edits};
   if (letter !== card.letter) {
     for (const f of fields) {
-      if (!Object.hasOwn(edits,f.id) && (f.label.toLowerCase().includes('cover letter') || f.name?.startsWith('cover_letter'))
-          && ['text','textarea','file'].includes(f.type) && !card.answers?.[f.id]?.reason.includes('personal acknowledgement')) {
+      if (letterFields.includes(f.id) && !Object.hasOwn(edits,f.id)) {
         values[f.id] = letter.trim() ? (f.type === 'file' ? 'cover_letter' : letter.trim()) : null;
       }
     }
@@ -80,8 +83,9 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
     <ul className="rv-job-tags">{[job.location, job.employment_type, job.salary, job.ats].filter(Boolean).map((v,i) => <li key={i}>{v}</li>)}</ul>
     <a href={job.employer_url || job.url} target="_blank" rel="noreferrer">{manual ? 'Apply manually: ' + job.ats : 'Employer posting'} ↗</a>
     {card.already_applied && <p className="rv-flag">Already applied to {job.company} on {card.already_applied}</p>}
-    {!manual && <fieldset disabled={busy} className="apply-fields"><label htmlFor="letter" className="rv-kicker">Cover letter{card.letter_needs_review && ' · Needs review'}</label>
+    {!manual && <fieldset disabled={busy} className="apply-fields">{showLetter && <><label htmlFor="letter" className="rv-kicker">Cover letter{card.letter_needs_review && ' · Needs review'}</label>
       <textarea id="letter" rows={9} ref={editRef} value={letter} onChange={e => setLetter(e.target.value)}/>
+      {card.proof_id && <small>Selected proof point · {card.proof_id}</small>}</>}
       {card.flags?.map(flag => <small key={flag}>{flag}</small>)}
       <h2>Application questions</h2><p>{summary.total} questions · {summary.filled} pre-filled · {needYou.length} need you</p>
       {fields.map(f => {
@@ -97,7 +101,7 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
               const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(f.id)}`,{method:'POST',body:data});
               change(result.token); setNames(prev => ({...prev,[f.id]:file.name}));
             })}/>
-          <small>{changed ? 'Your edit' : sourceLabel(a)}{!changed && a.reason && ' · ' + a.reason}</small>
+          <small>{changed ? 'Your edit' : sourceLabel(a)}{!changed && a.value && a.source === 'standard answer' && a.needs_review && ' · Needs review'}{!changed && a.reason && ' · ' + a.reason}</small>
           {!changed && !!a.evidence?.length && <details><summary>Answer evidence</summary>
             {a.evidence.map((item,i) => <p key={i}>{item.quote || (item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id)}</p>)}</details>}
         </div>;
@@ -111,7 +115,7 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
       <div className="rv-actions">{!manual && <button className="rv-approve" disabled={busy || !!summary.missing.length} onClick={() => decide('accept')}>Accept <kbd>A</kbd></button>}
         {!manual && !!summary.missing.length && <button className="finder-new" disabled={busy} onClick={() => decide('accept',true)}>Accept anyway</button>}
         <button className="rv-skip" disabled={busy} onClick={() => setSkipping(true)}>No <kbd>N</kbd></button>
-        {!manual && <button className="finder-new" disabled={busy} onClick={() => editRef.current?.focus()}>Edit <kbd>E</kbd></button>}
+        {!manual && showLetter && <button className="finder-new" disabled={busy} onClick={() => editRef.current?.focus()}>Edit <kbd>E</kbd></button>}
         {!manual && (letter !== card.letter || Object.keys(edits).length > 0) &&
           <button className="finder-new" disabled={busy} onClick={() => decide('save')}>Save edits</button>}
         {next && <button className="finder-new" disabled={busy} onClick={next}>Next card</button>}
