@@ -141,7 +141,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     guarded_transfer(route)
                     return
                 prepare_route(route, form.apply_url, allowed_write=guarded_transfer,
-                              ashby_live=can_submit and form.ats == 'ashby')
+                              ashby_live=can_submit and form.ats == 'ashby',
+                              live_captcha=can_submit)
 
             context.route('**/*', guard)
             context.add_init_script(SUBMIT_GUARD)
@@ -204,13 +205,17 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     raise ValueError(reason)
                 if can_submit and submit_enabled():
                     before = page.locator('body').inner_text()
-                    button = page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible')
+                    if form.ats == 'ashby':
+                        # Ashby's hosted form has no <form> element; its submit is a styled button.
+                        button = page.locator('button.ashby-application-form-submit-button:visible')
+                    else:
+                        button = page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible')
                     if button.count() != 1 or confirmation(before, company, page.url, form.apply_url):
                         raise ValueError('Cannot identify a unique submission action and fresh confirmation.')
                     armed = True
                     page.evaluate('window.__careerSubmitOnce=true')
                     button.click(timeout=5000)
-                    deadline = monotonic() + 8
+                    deadline = monotonic() + 25
                     while monotonic() < deadline:
                         text = page.locator('body').inner_text(timeout=3000)
                         # Local fixture uses the same URL and an explicit company receipt.
