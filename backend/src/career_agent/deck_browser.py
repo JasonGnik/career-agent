@@ -107,13 +107,19 @@ def blocker(page):
     return ''
 
 
+def submit_hosts(form):
+    """Hosts that may receive the armed submission and serve its receipt."""
+    netloc = urlsplit(form.apply_url).netloc
+    # Greenhouse's job-boards page posts the application to the legacy boards host, same path.
+    if form.ats == 'greenhouse' and netloc in ('job-boards.greenhouse.io', 'boards.greenhouse.io'):
+        return {'job-boards.greenhouse.io', 'boards.greenhouse.io'}
+    return {netloc}
+
+
 def submit_destination(request, form):
     p, expected = urlsplit(request.url), urlsplit(form.apply_url)
     # Greenhouse's job-boards page posts the application to the legacy boards host, same path.
-    hosts = {expected.netloc}
-    if form.ats == 'greenhouse' and expected.netloc in ('job-boards.greenhouse.io', 'boards.greenhouse.io'):
-        hosts = {'job-boards.greenhouse.io', 'boards.greenhouse.io'}
-    if p.scheme != expected.scheme or p.netloc not in hosts or request.method != 'POST':
+    if p.scheme != expected.scheme or p.netloc not in submit_hosts(form) or request.method != 'POST':
         return False
     # Tenant-hosted forms use the reviewed job path or Ashby’s GraphQL submission operation.
     if form.ats == 'ashby' and p.path == '/api/non-user-graphql':
@@ -160,7 +166,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     if receipt and response.status in (302, 303):
                         location = urljoin(route.request.url, response.headers.get('location', ''))
                         origin, target = urlsplit(form.apply_url), urlsplit(location)
-                        if (origin.scheme, origin.netloc) == (target.scheme, target.netloc) and not target.username:
+                        if target.scheme == origin.scheme and target.netloc in submit_hosts(form) and not target.username:
                             response.dispose()
                             response = context.request.get(location, max_redirects=0)
                     if 300 <= response.status < 400:
@@ -181,7 +187,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     return
                 if req.is_navigation_request() and req.frame == page.main_frame:
                     target, origin = urlsplit(req.url), urlsplit(form.apply_url)
-                    if req.method != 'GET' or (target.scheme, target.netloc) != (origin.scheme, origin.netloc) or (
+                    if req.method != 'GET' or target.scheme != origin.scheme or target.netloc not in (
+                            submit_hosts(form) if sent else {origin.netloc}) or (
                             req.url.split('#')[0] != form.apply_url and not sent):
                         redirected = True
                         route.abort()
