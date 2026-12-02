@@ -140,6 +140,10 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
         result['browser'] = browser_mode(live=can_submit)
         try:
             page = context.new_page()
+            inflight = set()
+            page.on('request', lambda r: r.method != 'GET' and inflight.add(r))
+            page.on('requestfinished', lambda r: inflight.discard(r))
+            page.on('requestfailed', lambda r: inflight.discard(r))
             armed = sent = redirected = False
 
             def guarded_transfer(route, *, receipt=False):
@@ -251,6 +255,12 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         button = page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible')
                     if button.count() != 1 or confirmation(before, company, page.url, form.apply_url):
                         raise ValueError('Cannot identify a unique submission action and fresh confirmation.')
+                    # Let autosaves and file attachments finish; Ashby ignores a click while a
+                    # value is still being saved. Then submit promptly.
+                    settle = monotonic() + 10
+                    while inflight and monotonic() < settle:
+                        page.wait_for_timeout(100)
+                    page.wait_for_timeout(600)
                     armed = True
                     page.evaluate('window.__careerSubmitOnce=true')
                     result['readback_to_click_s'] = round(monotonic() - readback_at, 2)
