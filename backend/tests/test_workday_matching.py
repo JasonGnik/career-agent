@@ -48,3 +48,26 @@ def test_complete_date_text_requires_day():
     text, _ = complete_date_text([month, year], {month.id: m, year.id: y})
     assert text is None
 
+
+
+def test_us_sponsorship_and_authorization_variants():
+    from career_agent.application_judgment import normalize
+    cases = {
+        'Do you currently, or will you in the future, need visa sponsorship to work in the United States (e.g. H-1B)?':
+            ('visa_sponsorship', None),
+        'If you reside in the United States, do you require visa sponsorship now or in the future?':
+            ('visa_sponsorship', None),
+        'Will you now or in the future require sponsorship for employment in the United States?':
+            ('visa_sponsorship', None),
+        'Are you legally authorized to work in the United States for any US employer now and in the future?':
+            ('work_authorization', 'United States'),
+    }
+    for question, expected in cases.items():
+        assert _eligibility_scope(normalize(question).rstrip('?.: '), 'Acme') == expected
+
+
+def test_reside_and_based_labels_map_to_location():
+    from career_agent.ats_drafting import LABELS
+    assert LABELS['where do you currently reside'] == 'location'
+    assert LABELS['where are you based from today'] == 'location'
+    assert LABELS['what city do you currently reside in'] == 'city'

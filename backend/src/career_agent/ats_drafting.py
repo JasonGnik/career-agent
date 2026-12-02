@@ -35,7 +35,10 @@ LABELS = {
     'current city': 'city', 'what is your current city': 'city', 'what city do you currently live in': 'city',
     'current city/location': 'location', 'current city / location': 'location', 'current city and state': 'city_state',
     'what is your current location': 'location', 'where are you currently based': 'location',
-    'where are you currently located': 'location', 'city': 'city', 'state': 'state', 'country': 'country',
+    'where are you currently located': 'location', 'where do you currently reside': 'location',
+    'where are you based': 'location', 'where are you based from today': 'location',
+    'what city do you currently reside in': 'city', 'location (city)': 'city',
+    "linkedin profile (write n/a if you don't have one)": 'linkedin_url', 'city': 'city', 'state': 'state', 'country': 'country',
     'please select the country where you currently reside': 'country', 'current company': 'current_company',
     'street address': 'street_address', 'address': 'street_address', 'zip code': 'postal_code', 'postal code': 'postal_code',
     'linkedin profile': 'linkedin_url', 'linkedin url': 'linkedin_url', 'linkedin': 'linkedin_url',
@@ -115,6 +118,15 @@ def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] |
     if re.match(when + r' require (?:visa |immigration |employment )?sponsorship (?:by|from) [^?()]{1,60}? to '
                 r'(?:attain|obtain|maintain|retain)(?: or (?:attain|obtain|maintain|retain))? your employment '
                 r'(?:eligibility|authori[sz]ation)\b', question):
+        return 'visa_sponsorship', None
+    # Common US-only variants (the jurisdiction is named in the question).
+    if re.fullmatch(r'are you legally authori[sz]ed to work in ' + us + r' for any (?:u\.?s\.? )?employer'
+                    r'(?: now and in the future)?', question):
+        return 'work_authorization', 'United States'
+    if re.fullmatch(r'(?:if you reside in ' + us + r' )?(?:do you currently or will you in the future|' + when[3:-1] + r')'
+                    r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
+                    r'(?: now or in the future)?(?: (?:for employment |to work )?in ' + us + r')?'
+                    r'(?: \(e\.?g\.? h-?1b\))?(?: now or in the future)?', question):
         return 'visa_sponsorship', None
     patterns = {
         'work_authorization': r'are you (?:currently |legally )*(?:authorized|authorised|eligible) to work in (.+)',
