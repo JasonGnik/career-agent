@@ -160,3 +160,17 @@ def test_ashby_multiple_forms_submit_is_a_submit_destination():
         req = SimpleNamespace(url='https://jobs.ashbyhq.com/api/non-user-graphql', method='POST',
                               post_data_json={'operationName': op})
         assert submit_destination(req, form) is expected
+
+
+def test_greenhouse_job_boards_form_posts_to_boards_host():
+    from types import SimpleNamespace
+    from career_agent.deck_browser import submit_destination
+    form = SimpleNamespace(ats='greenhouse', apply_url='https://job-boards.greenhouse.io/acme/jobs/1')
+    def req(url, method='POST'):
+        return SimpleNamespace(url=url, method=method, post_data_json=None)
+    assert submit_destination(req('https://boards.greenhouse.io/acme/jobs/1'), form)
+    assert submit_destination(req('https://job-boards.greenhouse.io/acme/jobs/1'), form)
+    assert not submit_destination(req('https://boards.greenhouse.io/other/jobs/1'), form)
+    assert not submit_destination(req('https://evil.example/acme/jobs/1'), form)
+    lever = SimpleNamespace(ats='lever', apply_url='https://jobs.lever.co/acme/1/apply')
+    assert not submit_destination(req('https://boards.greenhouse.io/acme/1/apply'), lever)
