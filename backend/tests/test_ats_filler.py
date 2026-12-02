@@ -216,3 +216,26 @@ def test_review_requires_matching_field_values_and_attachment_contents(board, mo
     resume['sha256'] = 'file replaced under same filename'
     with pytest.raises(ValueError,match='Attached file'):
         ats_preparation.inspect_ats_review(page,packet,job,PROFILE,steps,observation)
+
+
+def test_ashby_upload_and_autosave_allowed_only_for_live_fill():
+    apply = 'https://jobs.ashbyhq.com/acme/123/application'
+    graphql = 'https://jobs.ashbyhq.com/api/non-user-graphql'
+    bucket = 'https://ashbyhq-infra-prd-main-app-uploaded-files-us-east-1.s3.us-east-1.amazonaws.com/'
+    handle = {'operationName': 'ApiCreateFileUploadHandle', 'query': 'mutation ApiCreateFileUploadHandle($a: X) { fileUploadHandle }'}
+    save = {'operationName': 'ApiSetFormValue', 'query': 'mutation ApiSetFormValue($a: X) { setFormValue }'}
+    submit = {'operationName': 'ApiSubmitSingleApplicationFormAction', 'query': 'mutation ApiSubmitSingleApplicationFormAction { submit }'}
+    smuggled = {'operationName': 'ApiSetFormValue', 'query': 'mutation ApiSetFormValue { a } mutation Submit { b }'}
+    multipart = {'content-type': 'multipart/form-data; boundary=x'}
+    cases = [(graphql, handle, {}, True), (graphql, save, {}, True), (bucket, None, multipart, True),
+             (graphql, submit, {}, False), (graphql, smuggled, {}, False),
+             (bucket + 'other', None, multipart, False), (bucket, None, {'content-type': 'application/json'}, False)]
+    for live in (True, False):
+        for url, body, headers, allowed in cases:
+            route = MagicMock()
+            route.request = SimpleNamespace(url=url, method='POST', post_data_json=body, headers=headers,
+                                            is_navigation_request=lambda: False)
+            prepare_route(route, apply, ashby_live=live)
+            permitted = route.continue_.called
+            assert permitted == (allowed and live), (url, body, live)
+            assert route.abort.called != permitted

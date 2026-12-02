@@ -140,7 +140,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     # Playwright only routes the first request in a server redirect chain.
                     guarded_transfer(route)
                     return
-                prepare_route(route, form.apply_url, allowed_write=guarded_transfer)
+                prepare_route(route, form.apply_url, allowed_write=guarded_transfer,
+                              ashby_live=can_submit and form.ats == 'ashby')
 
             context.route('**/*', guard)
             context.add_init_script(SUBMIT_GUARD)
