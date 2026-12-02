@@ -219,3 +219,28 @@ New or expanded families, still Entry/Associate, same cities, $70k floor:
 The previous "Associate Product Manager" custom title is left out of the next run. That title
 made a very short match pattern (`product` + `manager`) and pulled in Product Marketing Manager
 roles, which wasted scoring budget.
+
+## 10. Live run after those decisions (2 Dec 2026, run 3a58762c)
+
+Setup: Freehire + startup ATS boards, 30-day window, pay-floor veto off, expanded roles,
+target 100, caps $3 / $10. Cost: **$0.87**. Stopped because the target of 100 saved jobs
+was reached, not because of the cap. Submit stayed off.
+
+`recheck --apply` first moved 69 `new` backlog rows that now fail a rule (most were older
+than 30 days) to skipped. Saved / already-applied rows were left alone.
+
+| | Prior run (a38d7552, no date window) | This run (30-day window, more roles) |
+|---|---|---|
+| Title matches scanned | 833 | 1,281 (Freehire 566 + boards 715) |
+| Unique considered | 419 | 795 |
+| Passed hard rules + supported ATS | 93 | 100 (hit the target; more may have been left) |
+| Scored ≥ 60 | 47 | 57 (16 of them posted in the last 7 days) |
+| Spend | $0.76 (stopped on the old $1.6 total cap) | $0.87 |
+
+Good fits per day, honestly: **about 2–4 a day** with the 30-day window on. This run scored
+16 jobs at 60+ that were posted in the last 7 days (about 2.3 a day), all at different
+companies. The run stopped at 100 saved jobs, so a few more recent passers may be unscored;
+I would not stretch that past about 4 a day without another uncapped count. The 30-day
+stock of new 60+ jobs is 57, and the reviewable backlog has 81 new 60+ jobs still inside
+the window. The earlier 8–12 a day figure mixed in older open roles and is not the daily
+rate once "Past month" is on.
