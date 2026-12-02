@@ -309,10 +309,11 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         elif result.get('captcha') == 'image_challenge' and not sent:
                             result['captcha'] = 'image_challenge_cleared'
                         text = page.locator('body').inner_text(timeout=3000)
-                        if sent and form.ats == 'greenhouse' and verification_required(text) and code_inputs(page).count():
+                        if (sent and form.ats == 'greenhouse' and not result.get('security_code')
+                                and verification_required(text) and code_inputs(page).count()):
                             # Greenhouse emailed a one-time code. Wait for it once, enter it, resubmit once.
                             code_file = os.getenv('CAREER_SECURITY_CODE_FILE')
-                            if not code_file or result.get('security_code'):
+                            if not code_file:
                                 raise ValueError('Employer emailed a security code; not submitted.')
                             result['security_code'] = 'requested'
                             code = request_code(Path(code_file), company)
