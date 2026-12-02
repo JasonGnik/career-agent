@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlsplit
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from .application_submission import confirmation, verification_required
+from .security_code import request_code
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, prepare_route, readback
 from .ats_schema import required_groups
 from .deck_writing import letter_pdf
@@ -105,6 +106,22 @@ def blocker(page):
                     'input[autocomplete=one-time-code]:visible').count() or verification_required(text):
         return 'Employer requires a login or human verification.'
     return ''
+
+
+def code_inputs(page):
+    """The emailed security-code boxes: inputs grouped under the 'Security code' label."""
+    return page.locator('xpath=//*[normalize-space(text())="Security code"]/ancestor::*[count(.//input)>=6][1]//input[not(@type="hidden")]')
+
+
+def enter_code(page, code):
+    boxes = code_inputs(page)
+    boxes.first.click(timeout=5000)
+    page.keyboard.type(code, delay=60)
+    if ''.join(boxes.evaluate_all('els=>els.map(e=>e.value)')) != code:
+        for i, ch in enumerate(code if boxes.count() == len(code) else ''):
+            boxes.nth(i).fill(ch, timeout=3000)
+    if ''.join(boxes.evaluate_all('els=>els.map(e=>e.value)')) != code:
+        raise ValueError('Security code did not stick; not submitted.')
 
 
 def submit_hosts(form):
@@ -292,6 +309,22 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         elif result.get('captcha') == 'image_challenge' and not sent:
                             result['captcha'] = 'image_challenge_cleared'
                         text = page.locator('body').inner_text(timeout=3000)
+                        if sent and form.ats == 'greenhouse' and verification_required(text) and code_inputs(page).count():
+                            # Greenhouse emailed a one-time code. Wait for it once, enter it, resubmit once.
+                            code_file = os.getenv('CAREER_SECURITY_CODE_FILE')
+                            if not code_file or result.get('security_code'):
+                                raise ValueError('Employer emailed a security code; not submitted.')
+                            result['security_code'] = 'requested'
+                            code = request_code(Path(code_file), company)
+                            if not code:
+                                raise ValueError('No security code arrived in time; not submitted.')
+                            enter_code(page, code)
+                            result['security_code'] = 'entered'
+                            sent = False
+                            page.evaluate('window.__careerSubmitOnce=true')
+                            page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible').last.click(timeout=5000)
+                            deadline = monotonic() + 25
+                            continue
                         # Local fixture uses the same URL and an explicit company receipt.
                         local = urlsplit(form.apply_url).hostname in ('127.0.0.1', 'localhost')
                         if sent and (confirmation(text, company, page.url, form.apply_url) or
