@@ -19,6 +19,10 @@ HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account t
                      r'verify (?:you are|you.re) human|complete the captcha', re.I)
 
 
+# Letter answers whose pasted-text twin is redundant once the same letter PDF is attached.
+LETTER_REASONS = ('Generated cover letter.', 'Reviewed letter.', 'Candidate template with selected proof point.')
+
+
 def submit_enabled():
     return os.getenv('CAREER_ALLOW_SUBMIT') == '1'
 
@@ -164,7 +168,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         raise ValueError('Employer form changed since review.')
                     form = current
                 alternate_text = {f.id for f in form.fields if f.type == 'textarea' and f.alternative_group and
-                                  draft.answers[f.id].reason in ('Generated cover letter.', 'Reviewed letter.')}
+                                  draft.answers[f.id].reason in LETTER_REASONS}
                 report = fill_fields(page, form, draft, files, file_hashes=hashes, alternate_text=alternate_text)
                 page.wait_for_function("""()=>![...document.querySelectorAll('[data-state=uploading],[data-state=pending],.resume-upload-working')]
                     .some(e=>e.getClientRects().length)""", timeout=12000)

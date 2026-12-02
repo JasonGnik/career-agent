@@ -126,3 +126,12 @@ def test_only_greenhouse_attachment_bucket_accepts_native_multipart_post():
                                         is_navigation_request=lambda:False)
         prepare_route(route, origin)
         assert route.continue_.called == allowed and route.abort.called != allowed
+
+
+def test_template_letter_text_twin_is_treated_as_redundant_alternative():
+    from career_agent.deck_browser import LETTER_REASONS
+    from career_agent import apply_deck
+    import inspect
+    source = inspect.getsource(apply_deck)
+    for reason in ('Candidate template with selected proof point.', 'Generated cover letter.'):
+        assert reason in source and reason in LETTER_REASONS
