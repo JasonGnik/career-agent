@@ -48,3 +48,41 @@ def test_complete_date_text_requires_day():
     text, _ = complete_date_text([month, year], {month.id: m, year.id: y})
     assert text is None
 
+
+
+def test_us_sponsorship_and_authorization_variants():
+    from career_agent.application_judgment import normalize
+    cases = {
+        'Do you currently, or will you in the future, need visa sponsorship to work in the United States (e.g. H-1B)?':
+            ('visa_sponsorship', None),
+        'If you reside in the United States, do you require visa sponsorship now or in the future?':
+            ('visa_sponsorship', None),
+        'Will you now or in the future require sponsorship for employment in the United States?':
+            ('visa_sponsorship', None),
+        'Are you legally authorized to work in the United States for any US employer now and in the future?':
+            ('work_authorization', 'United States'),
+        'Do you now, or will you in the future, require sponsorship for employment visa status (e.g., H-1B visa status, etc.) to work legally?':
+            ('visa_sponsorship', None),
+        'Will you now or in the future require employer sponsorship to work in the country where this position is located?':
+            ('visa_sponsorship', None),
+        'Will you now or in the future require employment visa sponsorship?': ('visa_sponsorship', None),
+    }
+    for question, expected in cases.items():
+        assert _eligibility_scope(normalize(question).rstrip('?.: '), 'Acme') == expected
+
+
+def test_reside_and_based_labels_map_to_location():
+    from career_agent.ats_drafting import LABELS
+    assert LABELS['where do you currently reside'] == 'location'
+    assert LABELS['where are you based from today'] == 'location'
+    assert LABELS['what city do you currently reside in'] == 'city'
+
+
+def test_sponsorship_option_restating_no_is_selected():
+    from career_agent.ats_drafting import _profile_choice
+    from career_agent.ats_schema import FormField, Option as FormOption
+    field = FormField(id='q', name='q', raw_type='select', label='If you reside in the United States, do you require visa sponsorship now or in the future?',
+                      type='single_select', required=True,
+                      options=[FormOption(label='No, I do not require sponsorship now or in the future', value='n'),
+                               FormOption(label='Yes, I will require sponsorship now or in the future', value='y')])
+    assert _profile_choice(field, 'No', 'profile.visa_sponsorship.united states', {}) == 'n'
