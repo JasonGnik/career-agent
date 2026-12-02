@@ -109,7 +109,11 @@ def blocker(page):
 
 def submit_destination(request, form):
     p, expected = urlsplit(request.url), urlsplit(form.apply_url)
-    if (p.scheme, p.netloc) != (expected.scheme, expected.netloc) or request.method != 'POST':
+    # Greenhouse's job-boards page posts the application to the legacy boards host, same path.
+    hosts = {expected.netloc}
+    if form.ats == 'greenhouse' and expected.netloc in ('job-boards.greenhouse.io', 'boards.greenhouse.io'):
+        hosts = {'job-boards.greenhouse.io', 'boards.greenhouse.io'}
+    if p.scheme != expected.scheme or p.netloc not in hosts or request.method != 'POST':
         return False
     # Tenant-hosted forms use the reviewed job path or Ashby’s GraphQL submission operation.
     if form.ats == 'ashby' and p.path == '/api/non-user-graphql':
