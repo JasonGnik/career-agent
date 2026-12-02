@@ -247,3 +247,16 @@ def test_location_option_matching_accepts_state_names_and_abbreviations():
     assert not location_matches('Chicago Heights, Illinois, United States', 'Chicago, IL, United States')
     assert not location_matches('Chicago metropolitan area, United States', 'Chicago, IL, United States')
     assert not location_matches('Chicago, Ohio, United States', 'Chicago, IL, United States')
+
+
+def test_recaptcha_widget_posts_pass_only_in_live_runs():
+    for live in (True, False):
+        for url, allowed in [('https://www.google.com/recaptcha/api2/reload?k=x', True),
+                             ('https://www.google.com/recaptcha/enterprise/reload?k=x', True),
+                             ('https://www.google.com/forms/submit', False),
+                             ('https://evil.example/recaptcha/api2/reload', False)]:
+            route = MagicMock()
+            route.request = SimpleNamespace(url=url, method='POST', post_data_json=None, headers={},
+                                            is_navigation_request=lambda: False)
+            prepare_route(route, 'https://jobs.ashbyhq.com/acme/1/application', live_captcha=live)
+            assert route.continue_.called == (allowed and live)

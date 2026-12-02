@@ -53,10 +53,21 @@ def ashby_live_write(req) -> str:
     return ''
 
 
-def prepare_route(route: Route, apply_url: str, *, allowed_write=None, ashby_live=False) -> None:
+def captcha_widget_write(req) -> bool:
+    p = urlsplit(req.url)
+    return (req.method == 'POST' and p.scheme == 'https' and p.hostname in ('www.google.com', 'www.recaptcha.net')
+            and p.path.startswith(('/recaptcha/api2/', '/recaptcha/enterprise/')))
+
+
+def prepare_route(route: Route, apply_url: str, *, allowed_write=None, ashby_live=False, live_captcha=False) -> None:
     """Keep the document on this job. Permit reads and file transfer, never dispatch an application."""
     req = route.request
     p = urlsplit(req.url)
+    if live_captcha and captcha_widget_write(req):
+        # The employer's own reCAPTCHA widget must reach Google to mint its token. This
+        # does not solve or bypass anything; a visible challenge still stops the run.
+        route.continue_()
+        return
     if ashby_live and urlsplit(apply_url).hostname == 'jobs.ashbyhq.com' and (kind := ashby_live_write(req)):
         if kind == 'bucket' or not allowed_write:
             route.continue_()
