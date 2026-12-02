@@ -23,6 +23,38 @@ HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account t
 LETTER_REASONS = ('Generated cover letter.', 'Reviewed letter.', 'Candidate template with selected proof point.')
 
 
+# reCAPTCHA's image-challenge frame (bframe); the checkbox anchor and invisible badge are excluded.
+CHALLENGE = 'iframe[src*="/recaptcha/"][src*="bframe"]:visible, iframe[title*="recaptcha challenge" i]:visible'
+CHALLENGE_WAIT_S = 10
+
+
+def browser_mode(*, live):
+    headed = live and os.getenv('CAREER_BROWSER_HEADED') == '1' and bool(os.getenv('DISPLAY'))
+    return {'headed': headed, 'persistent_profile': bool(live and profile_dir())}
+
+
+def profile_dir():
+    root = os.getenv('CAREER_DATA_DIR')
+    return Path(root) / 'browser-profile' if root and os.getenv('CAREER_BROWSER_PROFILE', '1') != '0' else None
+
+
+def open_browser(pw, *, live):
+    """Dry runs: a fresh throwaway browser. Approved live runs: a full Chromium (not the stripped
+    headless shell), headed when a display is configured, with a persistent profile so the
+    employer's own reCAPTCHA sees an ordinary returning browser. No fingerprint masking."""
+    if not live:
+        return pw.chromium.launch(headless=True), None
+    mode = browser_mode(live=True)
+    folder = profile_dir()
+    if folder:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        context = pw.chromium.launch_persistent_context(str(folder), channel='chromium', headless=not mode['headed'],
+                                                         service_workers='block', viewport={'width': 1280, 'height': 900})
+        return None, context
+    browser = pw.chromium.launch(channel='chromium', headless=not mode['headed'])
+    return browser, browser.new_context(service_workers='block')
+
+
 def submit_enabled():
     return os.getenv('CAREER_ALLOW_SUBMIT') == '1'
 
@@ -102,9 +134,11 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
         if not can_submit:
             draft, files, hashes = dry_run_attachments(form, draft, Path(folder), placeholders)
         result['attachment_mode'] = 'original' if can_submit else ('placeholder' if placeholders else 'skipped')
-        browser = pw.chromium.launch(headless=True)
-        try:
+        browser, context = open_browser(pw, live=can_submit)
+        if context is None:
             context = browser.new_context(service_workers='block')
+        result['browser'] = browser_mode(live=can_submit)
+        try:
             page = context.new_page()
             armed = sent = redirected = False
 
@@ -173,6 +207,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 page.wait_for_function("""()=>![...document.querySelectorAll('[data-state=uploading],[data-state=pending],.resume-upload-working')]
                     .some(e=>e.getClientRects().length)""", timeout=12000)
                 observed = {f['id']: f for f in readback(page, form)}
+                readback_at = monotonic()
                 good = set()
                 mismatch = False
                 for field in form.fields:
@@ -218,16 +253,29 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         raise ValueError('Cannot identify a unique submission action and fresh confirmation.')
                     armed = True
                     page.evaluate('window.__careerSubmitOnce=true')
+                    result['readback_to_click_s'] = round(monotonic() - readback_at, 2)
                     button.click(timeout=5000)
-                    deadline = monotonic() + 25
+                    clicked = monotonic()
+                    deadline = clicked + 25
+                    challenge_since = None
                     while monotonic() < deadline:
+                        if not sent and page.locator(CHALLENGE).count():
+                            # A visible image challenge is never solved or bypassed by the agent.
+                            challenge_since = challenge_since or monotonic()
+                            result['captcha'] = 'image_challenge'
+                            if monotonic() - challenge_since > CHALLENGE_WAIT_S:
+                                raise ValueError('reCAPTCHA image challenge appeared after Submit; not submitted.')
+                        elif result.get('captcha') == 'image_challenge' and not sent:
+                            result['captcha'] = 'image_challenge_cleared'
                         text = page.locator('body').inner_text(timeout=3000)
                         # Local fixture uses the same URL and an explicit company receipt.
                         local = urlsplit(form.apply_url).hostname in ('127.0.0.1', 'localhost')
                         if sent and (confirmation(text, company, page.url, form.apply_url) or
                                 local and page.url == form.apply_url and confirmation(text, company)):
                             result.update(status='submitted', evidence={'kind': 'browser_confirmation',
-                                          'text': text[:2500], 'url': page.url})
+                                          'text': text[:2500], 'url': page.url},
+                                          click_to_confirmation_s=round(monotonic() - clicked, 2))
+                            result.setdefault('captcha', 'none_visible')
                             break
                         page.wait_for_timeout(150)
                     else:
@@ -241,5 +289,5 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
             finally:
                 page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
         finally:
-            browser.close()
+            (browser or context).close()
     return result
