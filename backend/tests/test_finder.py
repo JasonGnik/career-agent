@@ -964,7 +964,7 @@ def test_migrate_required_tier_schema_preserves_history_and_accepts_unscored_leg
     rows, summary = runner.run()
     assert len(rows) == 2 and summary['overall']['judged'] == 1
     new, old = rows
-    assert (new['overall'], new['band'], new['tier'], new['score']) == (0, 'Poor Fit', None, None)
+    assert (new['overall'], new['band'], new['tier'], new['score']) == (0, 'Poor Fit', 'Poor Fit', 0)
     assert (old['id'], old['summary'], old['feedback'], old['note'], old['scores'], old['overall']) == (
         42, 'Old reason', 'yes', 'Original note', None, None)
     assert Backlog(store, 'test').rank(criteria(), TODAY)[0] == rows

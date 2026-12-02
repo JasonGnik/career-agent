@@ -21,17 +21,18 @@ def table(headers, rows):
 
 def report(ranked, summary):
     print(f"Run {summary['run_id']}  {summary['stop_reason']}  "
-          f"{summary['overall']['good_saved']}/{summary['target_count']} new jobs saved")
+          f"{summary['overall']['good_saved']}/{summary['target_count']} new jobs saved, "
+          f"{summary['overall'].get('above_threshold', 0)} at or above the apply threshold")
     if summary.get('warning'):
         print(summary['warning'])
     for route, reason in summary['disabled_routes'].items():
         print(f'{route}: {reason}')
     print('\nRanked backlog')
-    columns = ('id', 'company', 'title', 'location', 'posted_at', 'route', 'overall', 'band',
+    columns = ('id', 'company', 'title', 'location', 'posted_at', 'route', 'overall', 'band', 'apply_ready',
                'status', 'feedback', 'note', 'url')
     table(columns, [[row[key] for key in columns] for row in ranked])
     print('\nRoute comparison (USD; overall includes the shared title rewrite)')
-    columns = ('scanned', 'jobs_found', 'unique', 'passed_filter', 'judged', 'judge_invalid', 'good_saved',
+    columns = ('scanned', 'jobs_found', 'unique', 'passed_filter', 'judged', 'judge_invalid', 'good_saved', 'above_threshold',
                'llm_usd', 'search_usd', 'held_usd', 'cost_per_good_job')
     rows = []
     for route, stats in [*summary['routes'].items(), ('overall', summary['overall'])]:
@@ -51,12 +52,27 @@ def main(argv=None):
     mark.add_argument('--note', default='')
     mark.add_argument('--status', choices=['new', 'saved', 'skipped', 'applied'])
     evaluate = commands.add_parser('eval')
-    for sub in (run, mark, evaluate):
+    recheck = commands.add_parser('recheck', help="Re-apply today's hard rules (vetoes) to new and saved jobs")
+    recheck.add_argument('--criteria', type=Path, required=True)
+    recheck.add_argument('--apply', action='store_true', help='Move new jobs that now fail a rule to skipped')
+    for sub in (run, mark, evaluate, recheck):
         sub.add_argument('--dry-run', action='store_true', help='Use the separate synthetic demo database')
     args = parser.parse_args(argv)
     root = Path(os.environ.get('CAREER_DATA_DIR', ROOT / '.data'))
     scope = DEMO_SCOPE if args.dry_run else 'local-candidate'
     store = demo_store(root) if args.dry_run else Store(root)
+    if args.command == 'recheck':
+        from datetime import datetime, timezone
+        criteria = Criteria.load(args.criteria)
+        results = Backlog(store, scope).recheck(criteria, datetime.now(timezone.utc), apply=args.apply)
+        failing = [r for r in results if r['reason']]
+        table(('id', 'status', 'company', 'title', 'overall', 'reason'),
+              [[r[k] for k in ('id', 'status', 'company', 'title', 'overall', 'reason')] for r in failing])
+        ready = [r for r in results if not r['reason'] and (r['overall'] or 0) >= criteria.apply_threshold]
+        print(f"\n{len(results)} rechecked · {len(failing)} fail a rule · {len(results) - len(failing)} pass · "
+              f"{len(ready)} pass and score >= {criteria.apply_threshold:g}"
+              + (' · failing new jobs moved to skipped' if args.apply else ' · nothing changed (use --apply)'))
+        return 0
     if args.command != 'run':
         backlog = Backlog(store, scope)
         if args.command == 'mark':

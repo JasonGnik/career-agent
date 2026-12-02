@@ -109,7 +109,8 @@ def test_previously_custom_role_that_is_now_a_preset_stays_selected():
 
 
 def test_catalog_and_validation_and_cli_yaml(tmp_path):
-    assert set(options()['routes']) == {'greenhouse_site_search', 'ashby_site_search', 'freehire_search', 'linkedin_guest_search'}
+    assert set(options()['routes']) == {'greenhouse_site_search', 'ashby_site_search', 'freehire_search', 'linkedin_guest_search',
+                                        'ats_board_seed'}
     assert len(options()['roles']) == 13
     for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
         with pytest.raises(ValidationError):
@@ -175,11 +176,13 @@ def test_associate_manager_titles_pass(title):
 
 def test_associate_year_ceiling_only_applies_to_required_experience():
     engine = derive(selection())
-    for years in ('4 years required', '5+ years of experience preferred'):
-        assert rejection(posting(description=years), engine, NOW) is None
-    assert rejection(posting(description='Requires 5+ years of experience.'), engine, NOW) == 'requires 5 years (maximum 4)'
-    assert rejection(posting(description='Requires 5+ yrs. of experience.'), engine, NOW) == 'requires 5 years (maximum 4)'
-    assert rejection(posting(experience_years_min=5), engine, NOW) == 'requires 5 years (maximum 4)'
+    # Entry/Associate: a stated minimum of 4+ years is the senior veto, whatever the saved maximum.
+    assert rejection(posting(description='3 years required'), engine, NOW) is None
+    assert rejection(posting(description='5+ years of experience preferred'), engine, NOW) is None
+    assert rejection(posting(description='4 years of experience required'), engine, NOW) == 'requires 4 years (maximum 3)'
+    assert rejection(posting(description='Requires 5+ years of experience.'), engine, NOW) == 'requires 5 years (maximum 3)'
+    assert rejection(posting(description='Requires 5+ yrs. of experience.'), engine, NOW) == 'requires 5 years (maximum 3)'
+    assert rejection(posting(experience_years_min=5), engine, NOW) == 'requires 5 years (maximum 3)'
     assert rejection(posting(experience_years_min=5, description='5 yrs preferred.'), engine, NOW) is None
     assert rejection(posting(employment_type='internship'), engine, NOW) == 'excluded employment type: internship'
     for level in ('Mid-Senior', 'Director', 'Executive'):
@@ -241,3 +244,44 @@ def test_remote_conflict_years_and_contract_types():
         assert 'requires 6 years' in rejection(posting(description=description), derive(selection()), NOW)
     for kind in ('full-time','part-time','contract','temporary'):
         assert rejection(posting(employment_type=kind), derive(selection()), NOW) is None
+
+
+def test_senior_veto_parser_and_pay_band():
+    from career_agent.finder.criteria import stated_minimum_years
+    engine = derive(selection())
+    # Requirement shapes the shared parser misses.
+    assert stated_minimum_years('* *3+ years* of professional software development') == 3
+    assert stated_minimum_years('You need at least 5 years of experience building software') == 5
+    assert stated_minimum_years('3-6+ years in solutions architecture') == 3
+    assert stated_minimum_years('3 to 5 years in a client-facing technical role') == 3
+    assert stated_minimum_years('We were founded 20 years ago.') is None
+    assert stated_minimum_years('5+ years of experience preferred') is None
+    assert rejection(posting(description='At least 5 years of experience building software.'), engine, NOW) \
+        == 'requires 5 years (maximum 3)'
+    said = posting(description='This is not an entry-level or rotational role. Ship software.')
+    assert rejection(said, engine, NOW) == 'senior veto: posting says it is not entry-level'
+    rich = posting(salary='USD 215000–215000 year', location='Chicago, IL')
+    assert rejection(rich, engine, NOW).startswith('senior veto: pay starts at $215,000')
+    assert rejection(posting(salary='USD 160000–180000 year', location='Chicago, IL'), engine, NOW) is None
+    assert rejection(posting(salary='USD up to 250000 year', location='Chicago, IL'), engine, NOW) is None
+    # Higher levels keep their own limits.
+    higher = derive(selection(experience_levels=['Mid-Senior']))
+    assert not (rejection(said, higher, NOW) or '').startswith('senior veto')
+
+
+def test_description_office_days_outrank_remote_flag_and_country_only_labels():
+    from dataclasses import replace
+    from career_agent.finder.criteria import is_remote, location_match
+    engine = derive(selection())
+    flagged = posting(location='Detroit, MI; United States', remote_status='remote',
+                      description='This is a hybrid role based in Detroit; three days a week in the office.')
+    assert not is_remote(flagged)
+    assert rejection(flagged, engine, NOW) == 'location outside configured locations'
+    plain = replace(flagged, description='Work from anywhere in the US.')
+    assert is_remote(plain)
+    # "United States; United States" names no site: a configured city in the text decides.
+    country_only = posting(location='United States; United States', remote_status='hybrid',
+                           description='Hybrid in our Chicago office, 3 days a week.')
+    assert location_match(country_only, engine)
+    elsewhere = replace(country_only, description='Hybrid in our Denver office, 3 days a week.')
+    assert not location_match(elsewhere, engine)

@@ -22,6 +22,7 @@ REGIONS = {'global', 'eu', 'uk', 'north_america', 'latam', 'apac', 'mena', 'afri
 LEVELS = {'Internship': 'intern', 'Entry': 'junior', 'Associate': 'middle', 'Mid-Senior': 'senior',
           'Director': 'director', 'Executive': 'executive'}
 PAGE_SIZE = 100
+MAX_COUNTRIES = 3
 RESULT_WINDOW = 10_000
 
 
@@ -91,7 +92,9 @@ def opening(row):
     years = enrichment.get('experience_years_min')
     location = row.get('location') or ', '.join(row.get('cities') or [])
     countries = [country_name(c) for c in (row.get('countries') or []) if isinstance(c, str)]
-    if countries:
+    # A long country list marks a global listing ("UK; ad; ae; ... United States"). It would
+    # otherwise satisfy the US region check, so keep only the employer's own location text.
+    if countries and len(countries) <= MAX_COUNTRIES:
         location = '; '.join(filter(None, (location, *countries)))
     return JobRecord(display, title, location, url, row.get('posted_at'), row.get('description') or '',
                      Freehire.route, 'freehire', remote_status=row.get('work_mode') or 'unknown',
@@ -143,7 +146,8 @@ class Freehire:
                   ('limit', str(PAGE_SIZE))]
         if criteria.auto_apply_only:
             params.extend(('source', source) for source in SUPPORTED)
-        params.extend(('seniority', LEVELS[v]) for v in criteria.experience_levels if v in LEVELS)
+        if criteria.freehire_seniority_facet:
+            params.extend(('seniority', LEVELS[v]) for v in criteria.experience_levels if v in LEVELS)
         if criteria.posted_within_days is not None:
             params.append(('posted_within_days', str(criteria.posted_within_days)))
         patterns = budget.patterns if budget.patterns is not None else title_patterns(criteria, titles)

@@ -32,6 +32,7 @@ class Stats:
     unique: int = 0
     passed_filter: int = 0
     good_saved: int = 0
+    above_threshold: int = 0
     searches: int = 0
     search_credits: float = 0
     search_usd: float = 0
@@ -213,6 +214,7 @@ class Branch:
                 self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
             else:
                 stats.good_saved += 1
+                stats.above_threshold += int(verdict.scores.overall >= g.criteria.apply_threshold)
                 self.event('save', **identity, job_id=saved, position=g.backlog.save_position(g.run_id, saved))
         except BudgetStop:
             g.admissions.halt('budget_stop')

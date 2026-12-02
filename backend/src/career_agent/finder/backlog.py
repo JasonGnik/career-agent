@@ -9,7 +9,7 @@ from dataclasses import asdict
 
 from ..job_identity import canonical_posting
 from ..store import now
-from .criteria import display_location
+from .criteria import NOTE_LIMIT, display_location
 from .job_key import company_slug, job_key
 from .model import Scores, verdict_band
 
@@ -139,8 +139,9 @@ class Backlog:
         with self.store.db() as db:
             return self.known(db, key, company, identity)
 
-    def save(self, run_id, job, judgment, key, company, rules=(), *, eligibility_unverified=True, employer=None):
-        identity = job_key(job.company, job.title, job.url, job.provider_id)
+    def save(self, run_id, job, judgment, key, company, rules=(), *, eligibility_unverified=True, employer=None,
+             identity=None):
+        identity = identity or job_key(job.company, job.title, job.url, job.provider_id)
         employer_key = canonical_posting((employer or {}).get('employer_url') or job.url)
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -152,11 +153,13 @@ class Backlog:
             scores = judgment.scores
             cursor = db.execute("""INSERT INTO finder_jobs
                 (scope,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,created_at,assessment,
-                 technical,experience,behavioral,career,overall,strengths,gaps,employer_key)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                 technical,experience,behavioral,career,overall,strengths,gaps,employer_key,score,tier)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
                 (self.scope, run_id, key, company, company, identity, job.route, json.dumps({**asdict(job), **(employer or {})}), now(),
                  json.dumps(assessment), scores.technical, scores.experience, scores.behavioral, scores.career,
-                 scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps),employer_key))
+                 scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps), employer_key,
+                 # Legacy columns: older readers look at score/tier, so mirror the rubric result there.
+                 round(scores.overall), verdict_band(scores.overall)))
             row = cursor.fetchone()
             return row[0] if row else None
 
@@ -203,6 +206,7 @@ class Backlog:
                 row['location'] = display_location(row['location'])
                 row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
                 row['band'] = verdict_band(row['overall']) if row['scores'] else None
+                row['apply_ready'] = bool(row['scores']) and row['overall'] >= criteria.apply_threshold
                 for field in ('strengths', 'gaps'):
                     row[field] = json.loads(row[field]) if row[field] else []
                 row['startup'] = (row['company_type'] == 'startup' if row.get('company_type')
@@ -214,6 +218,31 @@ class Backlog:
             if trim:
                 db.executemany("UPDATE finder_jobs SET status='skipped' WHERE id=?", overflow)
         return rows[:criteria.backlog_cap], [row[0] for row in overflow]
+
+    def recheck(self, criteria, today, *, apply=False):
+        """Re-run today's hard rules on unreviewed rows. With apply, rows that now fail move from new to skipped."""
+        from dataclasses import fields as dataclass_fields
+        from ..ats_schema import parse_deck_posting
+        from .criteria import JobRecord, rejection
+        names = {f.name for f in dataclass_fields(JobRecord)}
+        results = []
+        with self.store.db() as db:
+            if apply:
+                db.execute('BEGIN IMMEDIATE')
+            for row in db.execute("SELECT id,status,posting,overall FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
+                                  (self.scope,)).fetchall():
+                posting = json.loads(row['posting'])
+                job = JobRecord(**{k: v for k, v in posting.items() if k in names})
+                reason = rejection(job, criteria, today)
+                if not reason and criteria.auto_apply_only and not parse_deck_posting(
+                        posting.get('employer_url') or job.url):
+                    reason = 'No verified auto-apply destination'
+                results.append({'id': row['id'], 'status': row['status'], 'company': job.company, 'title': job.title,
+                                'overall': row['overall'], 'reason': reason})
+                if apply and reason and row['status'] == 'new':
+                    db.execute("UPDATE finder_jobs SET status='skipped', note=? WHERE id=?",
+                               (f'recheck: {reason}'[:NOTE_LIMIT], row['id']))
+        return results
 
     def mark(self, job_id, feedback, note, status=None, *, backlog_only=False):
         with self.store.db() as db:
