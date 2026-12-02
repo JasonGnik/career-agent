@@ -239,3 +239,11 @@ def test_ashby_upload_and_autosave_allowed_only_for_live_fill():
             permitted = route.continue_.called
             assert permitted == (allowed and live), (url, body, live)
             assert route.abort.called != permitted
+
+
+def test_location_option_matching_accepts_state_names_and_abbreviations():
+    from career_agent.ats_filler import location_matches
+    assert location_matches('Chicago, Illinois, United States', 'Chicago, IL, United States')
+    assert not location_matches('Chicago Heights, Illinois, United States', 'Chicago, IL, United States')
+    assert not location_matches('Chicago metropolitan area, United States', 'Chicago, IL, United States')
+    assert not location_matches('Chicago, Ohio, United States', 'Chicago, IL, United States')

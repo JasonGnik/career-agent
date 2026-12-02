@@ -20,7 +20,7 @@ SUBMIT_GUARD = """document.addEventListener('submit',event=>{
 },true)"""
 
 
-ASHBY_LIVE_OPERATIONS = ('ApiCreateFileUploadHandle', 'ApiSetFormValue')
+ASHBY_LIVE_OPERATIONS = ('ApiCreateFileUploadHandle', 'ApiSetFormValue', 'ApiSetFormValueToFile')
 ASHBY_UPLOAD_BUCKET = re.compile(r'ashbyhq-infra-prd-main-app-uploaded-files-[a-z0-9-]+\.s3\.[a-z0-9-]+\.amazonaws\.com')
 
 
@@ -186,10 +186,43 @@ def read_lever_location(control, *, pin=False):
     }""", pin)
 
 
+def _location_parts(text):
+    return [country_name(STATE_ABBREVIATIONS.get(s.strip().title(), s)).casefold()
+            for s in text.split(',') if s.strip()]
+
+
+def location_matches(label, value):
+    """Same city, and every other part of the saved location (state, country) appears in the option."""
+    wanted, location = _location_parts(value), _location_parts(label)
+    return bool(wanted and location) and location[0] == wanted[0] and set(wanted[1:]) <= set(location[1:])
+
+
+def select_autocomplete_location(page, control, value):
+    """Ashby-style location typeahead: type the city, pick the unique option for the saved place."""
+    city = value.partition(',')[0].strip()
+    if not city:
+        raise ValueError('A city is required for the employer location search.')
+    for _ in range(2):
+        control.click(timeout=5000)
+        control.fill('', timeout=5000)
+        control.press_sequentially(city, delay=35)
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            options = page.get_by_role('option')
+            labels = [t.strip() for t in options.all_inner_texts()]
+            hits = [t for t in labels if location_matches(t, value)]
+            if len(hits) == 1:
+                option = page.get_by_role('option', name=hits[0], exact=True)
+                if option.count() != 1 or option.evaluate("e=>e.type==='submit' && !!e.form"):
+                    raise ValueError('Location option would submit the form.')
+                option.click(timeout=4000)
+                return hits[0]
+            page.wait_for_timeout(150)
+    raise ValueError('Employer offered no matching location.')
+
+
 def select_lever_location(page, control, value):
-    def parts(text):
-        return [country_name(STATE_ABBREVIATIONS.get(s.strip().title(), s)).casefold()
-                for s in text.split(',') if s.strip()]
+    parts = _location_parts
 
     city = value.partition(',')[0].strip()
     wanted = parts(value)
@@ -336,7 +369,8 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
                 item.set_checked(token in expected, timeout=5000)
             elif token in expected:
                 if kind == 'choice':
-                    if item.evaluate("e=>e.type==='submit'"):
+                    # A <button> defaults to type=submit, but only a form owner can be submitted.
+                    if item.evaluate("e=>e.type==='submit' && !!e.form"):
                         raise ValueError('Option would submit the form.')
                     if item.get_attribute('aria-pressed') != 'true':
                         item.click(timeout=5000)
@@ -347,6 +381,9 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
         controls.select_option(value=values, timeout=5000)
     elif education_list(field) and controls.get_attribute('role') == 'combobox':
         expected = select_education(page, controls, values[0])
+    elif (field.type == 'location' and not field.options and isinstance(value, str)
+          and controls.get_attribute('role') == 'combobox' and controls.is_editable()):
+        expected = select_autocomplete_location(page, controls, value)
     elif controls.get_attribute('role') == 'combobox' or controls.get_attribute('aria-haspopup') == 'listbox':
         labels = [next((o.label for o in field.options if o.value == v), v) for v in values]
         expected = labels if field.type == 'multi_select' else labels[0]
