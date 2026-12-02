@@ -269,6 +269,14 @@ def _profile_choice(field: FormField, text: str, source: str, evidence: dict) ->
                 labels.add(f'{text.lower()}, i {verb} currently legally authorized to work in the country where the job is located.')
             elif text == 'No':
                 labels.add('no, i do not and will not require immigration sponsorship to legally work in the country where the job is located.')
+        if source.startswith('profile.visa_sponsorship.') and text in ('Yes', 'No'):
+            # “No, I do not require sponsorship now or in the future” restates a plain No.
+            if text == 'No':
+                labels.add('no, i do not require sponsorship now or in the future')
+                labels.add('no, i do not require visa sponsorship now or in the future')
+            else:
+                labels.add('yes, i will require sponsorship now or in the future')
+                labels.add('yes, i will require visa sponsorship now or in the future')
         choices = [o.value for o in field.options if o.value and normalize(o.label) in labels]
         if len(choices) != 1:
             return None

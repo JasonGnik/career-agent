@@ -71,3 +71,13 @@ def test_reside_and_based_labels_map_to_location():
     assert LABELS['where do you currently reside'] == 'location'
     assert LABELS['where are you based from today'] == 'location'
     assert LABELS['what city do you currently reside in'] == 'city'
+
+
+def test_sponsorship_option_restating_no_is_selected():
+    from career_agent.ats_drafting import _profile_choice
+    from career_agent.ats_schema import FormField, Option as FormOption
+    field = FormField(id='q', name='q', raw_type='select', label='If you reside in the United States, do you require visa sponsorship now or in the future?',
+                      type='single_select', required=True,
+                      options=[FormOption(label='No, I do not require sponsorship now or in the future', value='n'),
+                               FormOption(label='Yes, I will require sponsorship now or in the future', value='y')])
+    assert _profile_choice(field, 'No', 'profile.visa_sponsorship.united states', {}) == 'n'
