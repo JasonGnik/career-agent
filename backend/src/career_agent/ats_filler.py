@@ -20,10 +20,49 @@ SUBMIT_GUARD = """document.addEventListener('submit',event=>{
 },true)"""
 
 
-def prepare_route(route: Route, apply_url: str, *, allowed_write=None) -> None:
+ASHBY_LIVE_OPERATIONS = ('ApiCreateFileUploadHandle', 'ApiSetFormValue')
+ASHBY_UPLOAD_BUCKET = re.compile(r'ashbyhq-infra-prd-main-app-uploaded-files-[a-z0-9-]+\.s3\.[a-z0-9-]+\.amazonaws\.com')
+
+
+def ashby_live_write(req) -> str:
+    """Ashby writes needed by an approved live fill: 'graphql', 'bucket', or ''.
+
+    The hosted form autosaves each answer (ApiSetFormValue) and uploads files through a
+    presigned S3 form post. Neither submits an application; the submit operation stays guarded.
+    """
+    if req.method != 'POST':
+        return ''
+    p = urlsplit(req.url)
+    if p.scheme != 'https':
+        return ''
+    if p.hostname == 'jobs.ashbyhq.com' and p.path == '/api/non-user-graphql':
+        try:
+            data = req.post_data_json
+        except (ValueError, TypeError, PlaywrightError):
+            return ''
+        if not isinstance(data, dict) or data.get('operationName') not in ASHBY_LIVE_OPERATIONS:
+            return ''
+        query = str(data.get('query', ''))
+        ops = re.findall(r'\b(?:mutation|query)\s+(\w+)', query)
+        if ops != [data['operationName']] or re.search(r'submit|application(?!Form)', query, re.I):
+            return ''
+        return 'graphql'
+    if (ASHBY_UPLOAD_BUCKET.fullmatch(p.netloc) and p.path in ('', '/') and not p.query
+            and req.headers.get('content-type', '').startswith('multipart/form-data;')):
+        return 'bucket'
+    return ''
+
+
+def prepare_route(route: Route, apply_url: str, *, allowed_write=None, ashby_live=False) -> None:
     """Keep the document on this job. Permit reads and file transfer, never dispatch an application."""
     req = route.request
     p = urlsplit(req.url)
+    if ashby_live and urlsplit(apply_url).hostname == 'jobs.ashbyhq.com' and (kind := ashby_live_write(req)):
+        if kind == 'bucket' or not allowed_write:
+            route.continue_()
+        else:
+            allowed_write(route)
+        return
     if req.is_navigation_request() and req.frame == req.frame.page.main_frame:
         if req.method != 'GET' or req.url.split('#')[0] != apply_url:
             route.abort()
