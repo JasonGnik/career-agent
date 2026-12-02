@@ -159,13 +159,13 @@ def test_every_saved_job_passes_and_invalid_judgment_releases_company(tmp_path):
     model = ScriptedModel(decide=decide)
     g = graph(tmp_path, rows, model, config=criteria(dealbreakers=['overnight shift']))
     ranked, summary = g.run()
-    assert {r['url'] for r in ranked} == {job(i).url for i in (2, 11, 12)}
+    assert {r['url'] for r in ranked} == {job(i).url for i in (2, 7, 11, 12)}
     for row in ranked:
         assert rejection(JobRecord(**{k: row[k] for k in asdict(job())}), g.criteria, TODAY) is None
-    assert summary['overall']['passed_filter'] == 5
-    assert summary['overall']['llm_usd'] == pytest.approx(.15)
+    assert summary['overall']['passed_filter'] == 6
+    assert summary['overall']['llm_usd'] == pytest.approx(.17)
     events = g.store.events('test', g.run_id)
-    assert sum(e['kind'] == 'finder_filter_reject' for e in events) == 7
+    assert sum(e['kind'] == 'finder_filter_reject' for e in events) == 6
     assert any(e['kind'] == 'finder_judge_invalid' and 'score' in e['payload']['reason'] for e in events)
     assert not any(job(6).url == e['payload'].get('url') for e in events)
     assert (summary['overall']['scanned'], summary['overall']['jobs_found']) == (13, 12)
@@ -446,6 +446,9 @@ def test_feed_publication_evidence(monkeypatch):
     ashby = {'title': 'Analyst', 'jobUrl': 'https://jobs.ashbyhq.com/ex/00000000-0000-4000-8000-000000000001',
              'publishedAt': '2026-09-01T11:00:00Z'}
     assert employer_boards.parse_board('ashby', 'ex', {'jobs': [ashby]})[0]['source_posted_at'] == ashby['publishedAt']
+    lever = {'text': 'Analyst', 'hostedUrl': 'https://jobs.lever.co/ex/00000000-0000-4000-8000-000000000001',
+             'createdAt': 1_767_225_600_000}  # 2026-01-01T00:00:00Z
+    assert employer_boards.parse_board('lever', 'ex', [lever])[0]['source_posted_at'] == '2026-01-01T00:00:00+00:00'
 
 
 def test_demo_postings_follow_each_branches_title_and_route():

@@ -547,7 +547,7 @@ def test_role_library_moves_independently_of_selection_and_persists_without_live
     path = '/finder/criteria?view=selections'
     presets = list(client.get('/finder/options').json()['roles'])
     original = client.get(path).json()
-    assert len(presets) == 13 and original['role_list'] == presets and not original['role_categories']
+    assert len(presets) == 16 and original['role_list'] == presets and not original['role_categories']
     custom = 'Sample integration specialist'
     edited = {**original, 'role_list': [*presets[1:], custom], 'custom_roles': [custom]}
     assert client.put('/finder/criteria', json=edited).json() == edited

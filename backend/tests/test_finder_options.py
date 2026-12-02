@@ -80,7 +80,7 @@ def test_empty_workplace_gates_and_remote_only_never_uses_a_stale_city():
 
 
 @pytest.mark.parametrize('stamp,accepted', [('2026-10-01T12:00:00Z', True), ('2026-10-01T11:59:59Z', False),
-                                            ('2026-10-02T18:00:00+05:00', False), (None, False)])
+                                            ('2026-10-02T18:00:00+05:00', False), (None, True)])
 def test_timestamp_and_checklist_agree_for_past_24_hours(stamp, accepted):
     engine = derive(selection(posted_within_days=1))
     job = posting(posted_at=stamp)
@@ -111,7 +111,7 @@ def test_previously_custom_role_that_is_now_a_preset_stays_selected():
 def test_catalog_and_validation_and_cli_yaml(tmp_path):
     assert set(options()['routes']) == {'greenhouse_site_search', 'ashby_site_search', 'freehire_search', 'linkedin_guest_search',
                                         'ats_board_seed'}
-    assert len(options()['roles']) == 13
+    assert len(options()['roles']) == 16
     for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
         with pytest.raises(ValidationError):
             Selections(**{field: ['unknown']})
@@ -260,10 +260,13 @@ def test_senior_veto_parser_and_pay_band():
         == 'requires 5 years (maximum 3)'
     said = posting(description='This is not an entry-level or rotational role. Ship software.')
     assert rejection(said, engine, NOW) == 'senior veto: posting says it is not entry-level'
+    # A high pay floor is not a senior veto unless associate_pay_ceiling is set.
     rich = posting(salary='USD 215000–215000 year', location='Chicago, IL')
-    assert rejection(rich, engine, NOW).startswith('senior veto: pay starts at $215,000')
-    assert rejection(posting(salary='USD 160000–180000 year', location='Chicago, IL'), engine, NOW) is None
-    assert rejection(posting(salary='USD up to 250000 year', location='Chicago, IL'), engine, NOW) is None
+    assert rejection(rich, engine, NOW) is None
+    capped = engine.model_copy(update={'associate_pay_ceiling': 175_000})
+    assert rejection(rich, capped, NOW).startswith('senior veto: pay starts at $215,000')
+    assert rejection(posting(salary='USD 160000–180000 year', location='Chicago, IL'), capped, NOW) is None
+    assert rejection(posting(salary='USD up to 250000 year', location='Chicago, IL'), capped, NOW) is None
     # Higher levels keep their own limits.
     higher = derive(selection(experience_levels=['Mid-Senior']))
     assert not (rejection(said, higher, NOW) or '').startswith('senior veto')
@@ -285,3 +288,13 @@ def test_description_office_days_outrank_remote_flag_and_country_only_labels():
     assert location_match(country_only, engine)
     elsewhere = replace(country_only, description='Hybrid in our Denver office, 3 days a week.')
     assert not location_match(elsewhere, engine)
+
+
+def test_posted_within_keeps_jobs_without_a_date():
+    engine = derive(selection(posted_within_days=30))
+    assert engine.posted_within_days == 30
+    fresh = posting(posted_at=NOW.isoformat())
+    assert rejection(fresh, engine, NOW) is None
+    assert rejection(posting(posted_at=None), engine, NOW) is None
+    old = posting(posted_at='2020-01-01T00:00:00+00:00')
+    assert rejection(old, engine, NOW) == 'out-of-window or future posting date'
