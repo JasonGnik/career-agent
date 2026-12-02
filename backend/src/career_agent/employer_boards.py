@@ -1,6 +1,7 @@
 """Learn employer feeds from observed posting URLs and read their public listings."""
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from html import unescape
 from urllib.parse import urlsplit
 
@@ -99,6 +100,19 @@ def mark_scanned(store, scope, board):
     store.put(scope, 'board_scan', board.label.casefold(), {'last_scanned': now()})
 
 
+
+def board_posted_at(ats, row):
+    """Employer publication time when the public feed provides one. Lever uses createdAt (ms)."""
+    if ats == 'lever':
+        value = row.get('createdAt')
+        if isinstance(value, (int, float)) and value > 0:
+            seconds = value / 1000 if value > 10_000_000_000 else value
+            return datetime.fromtimestamp(seconds, tz=timezone.utc).isoformat()
+        return None
+    value = row.get('publishedAt')
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
 def parse_board(ats, board, body, *, eu=False):
     rows = body if ats == 'lever' else body['jobs']
     if not isinstance(rows, list):
@@ -139,7 +153,7 @@ def parse_board(ats, board, body, *, eu=False):
         jobs.append(dict(id=canonical_posting(url), title=title, company=board, url=url,
                          location='; '.join(locations), remote_status=sources.workplace_type(row),
                          **({'posting_flag': True} if flagged else {}), description='\n'.join(details)[:40_000], source=ats,
-                         source_posted_at=row.get('publishedAt'), employment_type=employment, salary=salary, last_checked_at=now()))
+                         source_posted_at=board_posted_at(ats, row), employment_type=employment, salary=salary, last_checked_at=now()))
     return jobs
 
 

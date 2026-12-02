@@ -95,11 +95,17 @@ Measured on 2026-12-02 with rules only ($0, no model):
 * Job text stays untrusted: it is cleaned by `posting_guard` and only parsed, never followed.
 * LinkedIn stays off.
 
-## 5. Open questions for Jason
+## 5. Decisions (2 Dec 2026)
 
-1. Is $175k the right associate pay ceiling, or should top-lab junior roles pass?
-2. 3-year maximum: the brief said 4+ is senior. The old Associate setting allowed 4.
-3. Should `recheck --apply` run automatically after each rules change?
+1. **Pay ceiling: off.** `associate_pay_ceiling` now defaults to unset. The years rule and the
+   "not entry-level" wording veto stay. A high pay floor is not treated as senior on its own.
+   The field is still there if you ever want to turn it back on.
+2. **3-year maximum: kept.** A stated minimum of 4+ years is still the senior line.
+3. **FDE roles are not vetoed or down-weighted.** Scoring is unchanged for them.
+4. **Freehire seniority facet stays off.** See section 4. No further Freehire query changes in
+   this round. Two date fixes apply to every source, including Freehire: a missing posting date
+   is no longer a hard reject, and Lever's `createdAt` timestamp is now read as the posted date.
+5. **`recheck --apply` is still manual.**
 
 ## 6. First live run after the change (2026-12-02, run a38d7552)
 
@@ -134,3 +140,82 @@ Notes:
   * There is also a one-time stock of about 100-200 older open roles.
   * 100 a day is not reachable with Entry/Associate + these four metros + remote US. That would need
     wider roles, levels or places.
+
+
+## 7. How people pick roles, and the "posted within" filter
+
+### Roles and other criteria are per user, not hardcoded
+
+Finder does not hardcode Jason's list into the engine. There are three layers:
+
+1. **The catalog** (`backend/src/career_agent/finder/options.py`, the `ROLES` map). This is the
+   shared menu of role families and the title variants each family searches for. The API exposes
+   it at `GET /finder/options`. Adding a family here makes it appear in the Finder form for
+   everyone.
+2. **The user's saved picks**, stored per candidate scope in the database as
+   `records(kind='settings', id='finder_criteria')`. The Finder page (`web/app/finder/`) is the
+   onboarding step: the user ticks role chips, cities, workplace, experience level, a salary
+   floor, sources, and "Posted within", then clicks **Find jobs**. Each change is saved with
+   `PUT /finder/criteria`. They can also add a custom role that is not in the catalog.
+3. **A YAML or JSON criteria file**, for the CLI: `python -m career_agent.finder run --criteria FILE`.
+   The file can be the same compact "selections" shape the form uses, or the full engine
+   `Criteria` object.
+
+A new user would: open Finder, tick the roles they want (or add a custom title), set location and
+level, and search. There is no separate wizard beyond that form. The CLI path is what the live
+Jason runs use, so that changes can be reviewed in a file before spending.
+
+### "Posted x weeks ago" already existed
+
+The control is `posted_within_days` (not a new `max_age_days` field). The form offers: Any time,
+Past 24 hours, Past 3 days, Past week, Past 2 weeks, Past month (30). The default in the form and
+in the engine is **Any time** (`null`), so older saved searches do not suddenly shrink. For
+Jason's next run it is set to **30 days**.
+
+When the window is on:
+
+* A posting with a known date outside the window (or in the future) is rejected.
+* A posting with **no date is kept** and marked unknown. (Previously a missing date was rejected,
+  which dropped Lever jobs; their public API uses `createdAt` in milliseconds, which we now
+  convert.)
+
+Dates by source:
+
+| Source | Date field | Notes |
+|---|---|---|
+| Freehire | `posted_at` | Also accepted as a search facet, so old pages are not fetched. |
+| Greenhouse | `first_published` | Employer publication date, not `updated_at`. |
+| Ashby | `publishedAt` | ISO timestamp on the public job-board API. |
+| Lever | `createdAt` | Millisecond timestamp; now converted to ISO. Was previously unread. |
+| SmartRecruiters | `releasedDate` | Used if that route is enabled. |
+
+Tavily board search, when that route is on, also passes 1 / 7 / 30 day windows to the index.
+
+## 8. Spend caps for live Jason runs
+
+The shared live environment file is `logs/e2e-overnight/env.sh` (not committed with secrets; it
+only sets data dir and caps). As of 2 Dec 2026:
+
+* `CAREER_RUN_CAP_USD=3` (was $1)
+* `CAREER_TOTAL_CAP_USD=10` (was $1.6)
+
+At about $0.008 per judged job, a $3 run can score a few hundred postings. The previous run
+stopped early on the $1.6 total cap. These env vars are the same `CAREER_RUN_CAP_USD` /
+`CAREER_TOTAL_CAP_USD` the rest of the agent already honors. Submit stays off
+(`unset CAREER_ALLOW_SUBMIT`).
+
+## 9. Roles added to the catalog (and to Jason's next search)
+
+New or expanded families, still Entry/Associate, same cities, $70k floor:
+
+* Solutions Consultant (also a seed of Solutions Engineer)
+* Sales Engineer, including Customer Engineer
+* Customer Success / Technical Account Manager, with technical and onboarding titles
+  (Technical CSM, TAM, Customer Onboarding Manager, Onboarding Manager)
+* Deployment Strategist
+* Product Operations (and Product Operations / Ops Manager)
+* Implementation Engineer, under Implementation Manager / Consultant
+
+The previous "Associate Product Manager" custom title is left out of the next run. That title
+made a very short match pattern (`product` + `manager`) and pulled in Product Marketing Manager
+roles, which wasted scoring budget.

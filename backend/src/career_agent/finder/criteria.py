@@ -40,8 +40,9 @@ class Criteria(BaseModel):
     auto_apply_only: bool = True
     prefer_startups: bool = False
     salary_min: int | None = Field(default=None, ge=0)
-    # Entry/Associate searches veto postings whose pay band *starts* at or above this.
-    associate_pay_ceiling: int | None = Field(default=175_000, ge=0)
+    # Optional. Entry/Associate searches can veto a pay band that *starts* at or above this.
+    # Off by default: a high floor is not treated as senior on its own.
+    associate_pay_ceiling: int | None = Field(default=None, ge=0)
     # Overall rubric score (0-100) at which a saved job counts as worth applying to ("Good Fit" band).
     apply_threshold: float = Field(default=60, ge=0, le=100)
     # Freehire's own seniority tags hide most US listings (7 vs 158 rule-passing jobs in one week).
@@ -411,8 +412,9 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
     if reason := senior_reason(job, criteria):
         return reason
     if criteria.posted_within_days is not None:
-        if not within_window(job.posted_at, criteria.posted_within_days, today):
-            return 'missing, future or out-of-window posting date'
+        # Unknown dates stay eligible; only a known out-of-window or future date is rejected.
+        if job.posted_at and not within_window(job.posted_at, criteria.posted_within_days, today):
+            return 'out-of-window or future posting date'
     return None
 
 

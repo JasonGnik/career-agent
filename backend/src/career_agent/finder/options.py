@@ -6,11 +6,17 @@ from .criteria import NOTE_LIMIT, Criteria, Term
 
 ROLES = {
     'Forward Deployed Engineer': ['Forward Deployed Engineer', 'Forward Deployed Software Engineer', 'Deployment Engineer'],
-    'Solutions Engineer': ['Solutions Engineer', 'Solution Engineer', 'Customer Solutions Engineer'],
+    'Solutions Engineer': ['Solutions Engineer', 'Solution Engineer', 'Customer Solutions Engineer', 'Solutions Consultant'],
+    'Solutions Consultant': ['Solutions Consultant', 'Solution Consultant'],
     'Solutions Architect': ['Solutions Architect', 'Solution Architect', 'Customer Architect'],
-    'Sales Engineer': ['Sales Engineer', 'Presales Engineer', 'Pre-Sales Engineer'],
-    'Implementation Manager / Consultant': ['Implementation Manager', 'Implementation Consultant', 'Implementation Specialist'],
-    'Customer Success / Technical Account Manager': ['Customer Success Manager', 'Technical Account Manager'],
+    'Sales Engineer': ['Sales Engineer', 'Presales Engineer', 'Pre-Sales Engineer', 'Customer Engineer'],
+    'Implementation Manager / Consultant': ['Implementation Manager', 'Implementation Consultant', 'Implementation Specialist', 'Implementation Engineer'],
+    'Customer Success / Technical Account Manager': [
+        'Customer Success Manager', 'Technical Customer Success Manager', 'Technical Account Manager',
+        'Customer Onboarding Manager', 'Onboarding Manager',
+    ],
+    'Deployment Strategist': ['Deployment Strategist'],
+    'Product Operations': ['Product Operations', 'Product Operations Manager', 'Product Ops Manager'],
     'Technical Project / Program Manager': ['Technical Project Manager', 'Technical Program Manager'],
     'Product Manager': ['Product Manager', 'Technical Product Manager'],
     'AI Engineer': ['AI Engineer', 'Machine Learning Engineer', 'Applied AI Engineer'],
