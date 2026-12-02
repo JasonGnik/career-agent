@@ -100,3 +100,37 @@ Measured on 2026-12-02 with rules only ($0, no model):
 1. Is $175k the right associate pay ceiling, or should top-lab junior roles pass?
 2. 3-year maximum: the brief said 4+ is senior. The old Associate setting allowed 4.
 3. Should `recheck --apply` run automatically after each rules change?
+
+## 6. First live run after the change (2026-12-02, run a38d7552)
+
+Setup:
+
+* Routes: `freehire_search` + `ats_board_seed`.
+* No posting-age window.
+* Cost: $0.76. The run stopped on the total spend cap.
+* The real price is about **$0.008 per judged job** at $1/$5 per Mtok. An earlier run reported
+  $0.0008 only because its configured token rates were 10x lower.
+
+| | Before (run 13ff4ae4) | After (run a38d7552) |
+|---|---|---|
+| Title matches scanned | 124 (Freehire only) | 833 (Freehire 320 + boards 513) |
+| Passed hard rules, vetoes and the supported-ATS gate | 69 (no senior veto) | 93 |
+| Judged and saved | 69 | 91 |
+| Overall ≥ 60 | not tracked | 47 |
+| Old backlog rows that still pass today's rules, on a supported ATS, ≥ 60 | — | 11 of 69 |
+
+Notes:
+
+* Adding "Associate Product Manager" as a role made the title pattern `{product, manager}`, which
+  also matched "Product Marketing Manager" and similar titles. Those were judged at about $0.008 each
+  and scored low. Title matching uses token subsets, so a role name made of very generic words is
+  loose.
+* Estimated good fits per day:
+  * **About 8-12** new good-fit jobs a day, posted on a supported ATS. The arithmetic:
+    * Freehire's 7-day rules-only supply is about 22 a day.
+    * About 55% of judged jobs reach 60.
+    * Allowing one role per company leaves about 75% of those.
+    * Seeded boards add about 1 a day.
+  * There is also a one-time stock of about 100-200 older open roles.
+  * 100 a day is not reachable with Entry/Associate + these four metros + remote US. That would need
+    wider roles, levels or places.
