@@ -16,7 +16,7 @@ from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
 from .job_key import board_employer
 from .employer_url import demo_board
-from .salary import annual_maximum
+from .salary import annual_maximum, annual_minimum
 from .yaml_config import read_mapping
 
 NOTE_LIMIT = 4000
@@ -40,6 +40,15 @@ class Criteria(BaseModel):
     auto_apply_only: bool = True
     prefer_startups: bool = False
     salary_min: int | None = Field(default=None, ge=0)
+    # Entry/Associate searches veto postings whose pay band *starts* at or above this.
+    associate_pay_ceiling: int | None = Field(default=175_000, ge=0)
+    # Overall rubric score (0-100) at which a saved job counts as worth applying to ("Good Fit" band).
+    apply_threshold: float = Field(default=60, ge=0, le=100)
+    # Freehire's own seniority tags hide most US listings (7 vs 158 rule-passing jobs in one week).
+    # Off by default: Finder's year, title and pay vetoes do the levelling instead.
+    freehire_seniority_facet: bool = False
+    # Extra "ats:token" boards for the ats_board_seed route, on top of finder/seed_boards.txt.
+    seed_boards: list[Term] = Field(default_factory=list)
     must_have_keywords: list[Term] = Field(default_factory=list)
     dealbreakers: list[Term] = Field(default_factory=list)
     target_count: int = Field(default=20, gt=0)
@@ -170,11 +179,18 @@ REMOTE = re.compile(r'(?:\b(?:fully|100%)\s+)?\b(?:remote|anywhere|work from hom
 NOT_REMOTE = re.compile(r'\b(?:non[- ]remote|no remote|not remote|hybrid|on[- ]?site)\b', re.I)
 
 
+OFFICE_DAYS = re.compile(
+    r'\b(?:this (?:role|position|job) is (?:fully |strictly |an? )?(?:on[- ]?site|in[- ]office|hybrid)|'
+    r'(?:must|required to) (?:be able to )?work (?:on[- ]?site|in (?:the |our |person)|from (?:the |our )office)|'
+    r'no remote option|not (?:a )?(?:fully )?remote(?: role| position)?|'
+    r'(?:\d|one|two|three|four|five)(?:\s*[-–]\s*\w+)? days? (?:a|per|each) week (?:in|at|from) (?:the |our |an? )?(?:\w+ )?office|'
+    r'(?:in[- ]office|on[- ]?site) (?:\d|one|two|three|four|five)(?:\s*[-–]\s*\w+)? days? (?:a|per) week|'
+    r'hybrid (?:role|position|schedule|work model) (?:based )?(?:in|at|from|out of))\b', re.I)
+
+
 def onsite_evidence(job):
-    return NOT_REMOTE.search(job.location) or re.search(
-        r'\b(?:this (?:role|position|job) is (?:fully |strictly |an? )?(?:on[- ]?site|in[- ]office)|'
-        r'(?:must|required to) work (?:on[- ]?site|in (?:the |our )?office)|no remote option)\b',
-        job.description, re.I)
+    """Office evidence. The description outranks the source's work-mode flag."""
+    return NOT_REMOTE.search(job.location) or OFFICE_DAYS.search(job.description)
 
 
 def is_remote(job):
@@ -243,21 +259,88 @@ def location_match(job, criteria):
                 return False
         elif len(selected) != 2:
             return False
-    return any(words(place) <= words(job.location) for place in criteria.locations)
+    if any(words(place) <= words(job.location) for place in criteria.locations):
+        return True
+    # "United States; United States" names no site. Look for a configured city in the description.
+    if not site_named(job.location):
+        return any(re.search(r'\b' + re.escape(place) + r'\b', job.description, re.I) for place in criteria.locations)
+    return False
+
+
+def site_named(location):
+    parts = [p.strip() for p in re.split(r'[;,/|]', location) if p.strip()]
+    return any(country_name(p).casefold() != 'united states' and p.casefold() not in ('us', 'usa', 'remote', 'unknown')
+               for p in parts)
+
+
+YEARS = re.compile(
+    r'(?:\b(?:at least|minimum(?: of)?|min\.?)\s+)?\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)'
+    r'\s*\+?\s*(?:(?:-|–|—|to)\s*\d{1,2}\s*\+?\s*)?(?:\+\s*)?years?\b(?P<tail>.{0,60})', re.I)
+NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
+OPTIONAL = re.compile(r'\b(?:prefer(?:red|ably)?|nice[- ]to[- ]have|bonus|ideal(?:ly)?|a plus|plus\b)', re.I)
+EXPERIENCE = re.compile(r'\b(?:experience|in (?:a|an|the)\b|of (?:professional|hands-on|relevant|work|industry)|'
+                        r'working|building|selling|leading|managing|as an?\b|in (?:solutions|sales|software|customer|technical|consulting|implementation|engineering|product|project))', re.I)
+NOT_ENTRY = re.compile(r'\bnot (?:an? )?(?:entry[- ]level|junior|new[- ]grad(?:uate)?)\b|'
+                       r'\bno (?:entry[- ]level|junior|new[- ]grad) (?:candidates|applicants)\b', re.I)
+
+
+def stated_minimum_years(description):
+    """Smallest years stated per requirement line; the largest required one wins. Optional lines are ignored."""
+    text = re.sub(r'[*_`]+', '', description)
+    found = []
+    for line in re.split(r'\n|(?<=[.;!?])\s+', text):
+        if OPTIONAL.search(line):
+            continue
+        for match in YEARS.finditer(line):
+            if not EXPERIENCE.search(match['tail']):
+                continue
+            raw = match[1].lower()
+            years = int(raw) if raw.isdigit() else NUMBER_WORDS.index(raw) + 1
+            if years <= 15:
+                found.append(years)
+    return max(found, default=None)
 
 
 def required_years(job, criteria):
     description = job.description
-    if criteria.entry_or_associate_only:
-        description = re.sub(r'\byrs?\.?(?=\s|$)', 'years', description, flags=re.I)
-        # Use the source's stated minimum when prose omits years. When prose
-        # contains alternatives or preferences, preserve the parser's uncertainty.
-        if not re.search(r'\byears?\b', description, re.I):
-            return job.experience_years_min
+    description = re.sub(r'\byrs?\.?(?=\s|$)', 'years', description, flags=re.I)
     description = re.sub(r'\b(six|seven|eight|nine|ten)(?=\s*\+?\s+years?\b)',
                          lambda m: str(6 + ['six','seven','eight','nine','ten'].index(m[1].lower())), description, flags=re.I)
     evidence = experience_evidence({'description': description})
-    return max((item['years'] for item in evidence if not item.get('uncertain')), default=None)
+    parsed = max((item['years'] for item in evidence if not item.get('uncertain')), default=None)
+    stated = stated_minimum_years(description)
+    years = max((y for y in (parsed, stated) if y is not None), default=None)
+    # When the prose parsers find no requirement, the source's stated minimum fills in,
+    # unless the prose states years only as a preference ("5 yrs preferred"), which stays unknown.
+    if years is None and not any(OPTIONAL.search(line) for line in re.split(r'\n|(?<=[.;!?])\s+', description)
+                                 if re.search(r'\byears?\b', line, re.I)):
+        return job.experience_years_min
+    return years
+
+
+def years_limit(criteria):
+    """Entry/Associate searches never accept a stated minimum of SENIOR_YEARS or more."""
+    limit = criteria.max_years_required
+    if criteria.entry_or_associate_only:
+        limit = SENIOR_YEARS - 1 if limit is None else min(limit, SENIOR_YEARS - 1)
+    return limit
+
+
+SENIOR_YEARS = 4
+
+
+def senior_reason(job, criteria):
+    """Hard veto for postings above Entry/Associate. Returns None when the posting may be junior enough."""
+    if not criteria.entry_or_associate_only:
+        return None
+    if NOT_ENTRY.search(job.description) or NOT_ENTRY.search(job.title):
+        return 'senior veto: posting says it is not entry-level'
+    ceiling = criteria.associate_pay_ceiling
+    if ceiling:
+        minimum = annual_minimum(job)
+        if minimum is not None and minimum >= ceiling:
+            return f'senior veto: pay starts at ${minimum:,.0f}, above the associate band (${ceiling:,})'
+    return None
 
 
 def rule_checks(job, criteria, today):
@@ -272,10 +355,10 @@ def rule_checks(job, criteria, today):
     else:
         known = job.location.strip().casefold() not in ('', 'unknown')
         add('Location and remote work', location_match(job, criteria) if known else None, display_location(job.location) or 'Location not stated')
-    if criteria.max_years_required is not None:
+    if (limit := years_limit(criteria)) is not None:
         years = required_years(job, criteria)
-        add(f'Up to {criteria.max_years_required} years required',
-            None if years is None else years <= criteria.max_years_required,
+        add(f'Up to {limit} years required',
+            None if years is None else years <= limit,
             'No definite minimum stated' if years is None else f'{years} years required')
     text = f'{job.company} {job.location} {job.title} {job.description}'
     for term in criteria.dealbreakers:
@@ -321,10 +404,12 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
     for term in criteria.must_have_keywords:
         if not contains_term(text, term):
             return f'missing required keyword: {term}'
-    if criteria.max_years_required is not None:
+    if (limit := years_limit(criteria)) is not None:
         years = required_years(job, criteria)
-        if years is not None and years > criteria.max_years_required:
-            return f'requires {years} years (maximum {criteria.max_years_required})'
+        if years is not None and years > limit:
+            return f'requires {years} years (maximum {limit})'
+    if reason := senior_reason(job, criteria):
+        return reason
     if criteria.posted_within_days is not None:
         if not within_window(job.posted_at, criteria.posted_within_days, today):
             return 'missing, future or out-of-window posting date'

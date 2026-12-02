@@ -17,7 +17,7 @@ def amount(value):
     return number * 1000 if value.lower().endswith('k') else number
 
 
-def stated_maximum(text, us_dollars):
+def stated_maximum(text, us_dollars, pick=max):
     if not ANNUAL.search(text) or not (USD.search(text) or (us_dollars and '$' in text)):
         return None
     # Only a fixed amount, explicit cap or closed range qualifies. Extra wording
@@ -26,7 +26,7 @@ def stated_maximum(text, us_dollars):
     match = PAY.fullmatch(' '.join(amounts.split()))
     if not match:
         return None
-    return max(amount(value) for value in match.groups() if value)
+    return pick(amount(value) for value in match.groups() if value)
 
 
 def annual_maximum(job):
@@ -66,3 +66,14 @@ def freehire_salary(row, enrichment):
     else:
         band = f'{low}–{high}'
     return ' '.join(v for v in (pay.get('currency'), band, pay.get('period')) if isinstance(v, str) and v)
+
+
+def annual_minimum(job):
+    """Lowest annual USD base in the structured salary field only; prose stays unverified."""
+    site = re.sub(r'\bremote\b', '', job.location, flags=re.I).strip(' -,;')
+    city, comma, state = site.rpartition(',')
+    if comma and state.strip() in US_CODES and label_country(city) == 'United States':
+        site = city
+    if not job.salary or re.search(r'\bup to\b', job.salary, re.I):
+        return None
+    return stated_maximum(job.salary.replace('from ', ''), label_country(site) == 'United States', pick=min)

@@ -12,6 +12,7 @@ from ..job_identity import canonical_posting
 from .freehire import Freehire
 from .job_key import readable_company
 from .linkedin_guest import LinkedInGuest
+from .seed_boards import SeedBoards
 from .criteria import Criteria, JobRecord, matches_title, title_patterns
 
 DOMAINS = {
@@ -130,7 +131,7 @@ def live_index(provider, store, scope, run_id):
 
 def source_registry(search, feed=employer_boards.read_board, *, optional_sources=()):
     sources = {route: BoardSource(route, search, feed) for route in DOMAINS}
-    for adapter in (MyGreenhouse(), Freehire(), LinkedInGuest(), *optional_sources):
+    for adapter in (MyGreenhouse(), Freehire(), LinkedInGuest(), SeedBoards(feed), *optional_sources):
         sources[adapter.route] = adapter
     return sources
 

@@ -104,8 +104,13 @@ def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch)
     assert params['q'] == 'title:Implementation Manager OR title:Implementation Lead'
     assert params['description_format'] == 'text' and params['work_mode'] == 'remote'
     assert params['countries'] == 'us' and params['posted_within_days'] == '7'
-    assert params.get_list('seniority') == ['junior', 'middle']
+    # Freehire's seniority facet is off by default; Finder's own vetoes level the jobs.
+    assert params.get_list('seniority') == []
     assert params.get_list('source') == ['greenhouse','ashby','lever','workday']
+    requests.clear()
+    list(source.search(('Implementation Manager',), criteria.model_copy(update={'freehire_seniority_facet': True}),
+                       branch([])))
+    assert requests[0].url.params.get_list('seniority') == ['junior', 'middle']
     assert 'cities' not in params
     assert job.remote_status == 'remote' and job.company == 'Sample Platform' and job.salary == 'USD 95000–125000'
     assert job.description.startswith('Lead customer') and job.provider_id == 'freehire:sample-platform'
@@ -299,3 +304,30 @@ def test_terminal_employer_qualifiers_collide_only_as_whole_tokens():
         assert job_key(alias, title) == job_key('Giga', title)
     assert company_key('OpenAI') != company_key('Open')
     assert company_key('Amazon Web Services') != company_key('Amazon')
+
+
+def test_seed_boards_read_listed_feeds_and_keep_only_matching_titles(tmp_path, monkeypatch):
+    from career_agent.finder.seed_boards import SeedBoards, load_seeds
+    private = tmp_path / 'finder-seed-boards.txt'
+    private.write_text('ashby:extra-co  # private addition\nnot a seed\nworkday:nope\n')
+    monkeypatch.setenv('CAREER_DATA_DIR', str(tmp_path))
+    seeds = load_seeds(controls().model_copy(update={'seed_boards': ['lever:criteria-co']}))
+    assert ('ashby', 'serval') in seeds and ('ashby', 'extra-co') in seeds and ('lever', 'criteria-co') in seeds
+    assert not any(ats == 'workday' for ats, _ in seeds)
+    calls = []
+    def feed(ats, token):
+        calls.append((ats, token))
+        url = f'https://jobs.ashbyhq.com/{token}/0b6f3c3e-1111-4a8e-9a9e-000000000001'
+        return [dict(title='Implementation Manager', company=token, url=url, location='Chicago, IL',
+                     description='Lead rollouts.', source_posted_at=None, remote_status='hybrid'),
+                dict(title='Account Executive', company=token, url=url, location='Chicago, IL', description='Sell.'),
+                dict(title='Implementation Manager', company=token, url='https://jobs.ashbyhq.com/other/x',
+                     location='Chicago, IL', description='Mismatch.')], []
+    events = []
+    source = SeedBoards(feed, seeds=[('ashby', 'sample-co'), ('ashby', 'second-co')])
+    jobs = list(source.search(('Implementation Manager',), controls(), BranchBudget(1, lambda: False,
+                                                                                   lambda k, **d: events.append((k, d)))))
+    assert calls == [('ashby', 'sample-co')]  # the search budget caps boards read
+    (job,) = jobs
+    assert job.route == 'ats_board_seed' and job.apply_url == job.url and job.detail_verified
+    assert [k for k, _ in events] == ['search', 'feed_fetch', 'filter_reject']
