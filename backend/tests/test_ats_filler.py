@@ -254,7 +254,9 @@ def test_recaptcha_widget_posts_pass_only_in_live_runs():
         for url, allowed in [('https://www.google.com/recaptcha/api2/reload?k=x', True),
                              ('https://www.google.com/recaptcha/enterprise/reload?k=x', True),
                              ('https://www.google.com/forms/submit', False),
-                             ('https://evil.example/recaptcha/api2/reload', False)]:
+                             ('https://evil.example/recaptcha/api2/reload', False),
+                             ('https://0123456789abcdef0123456789abcdef.seondnsresolve.com/', True),
+                             ('https://seondnsresolve.com.evil.example/', False)]:
             route = MagicMock()
             route.request = SimpleNamespace(url=url, method='POST', post_data_json=None, headers={},
                                             is_navigation_request=lambda: False)

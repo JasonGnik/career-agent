@@ -55,7 +55,12 @@ def ashby_live_write(req) -> str:
 
 def captcha_widget_write(req) -> bool:
     p = urlsplit(req.url)
-    return (req.method == 'POST' and p.scheme == 'https' and p.hostname in ('www.google.com', 'www.recaptcha.net')
+    if req.method != 'POST' or p.scheme != 'https':
+        return False
+    # Ashby's fraud check (SEON device telemetry) runs beside reCAPTCHA on Submit.
+    if re.fullmatch(r'[0-9a-f]{32}\.seondnsresolve\.com', p.hostname or '') and p.path in ('', '/'):
+        return True
+    return (p.hostname in ('www.google.com', 'www.recaptcha.net')
             and p.path.startswith(('/recaptcha/api2/', '/recaptcha/enterprise/')))
 
 
