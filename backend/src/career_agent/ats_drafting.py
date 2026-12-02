@@ -29,7 +29,7 @@ class Draft(BaseModel):
 
 
 LABELS = {
-    'name': 'full_name', 'full name': 'full_name', 'legal name': 'full_name',
+    'name': 'full_name', 'full name': 'full_name', 'legal name': 'full_name', 'legal first and last name': 'full_name',
     'first name': 'first_name', 'last name': 'last_name', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'phone number': 'phone', 'location': 'location', 'current location': 'location',
     'current city': 'city', 'what is your current city': 'city', 'what city do you currently live in': 'city',
@@ -127,6 +127,11 @@ def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] |
                     r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
                     r'(?: now or in the future)?(?: (?:for employment |to work )?in ' + us + r')?'
                     r'(?: \(e\.?g\.? h-?1b\))?(?: now or in the future)?', question):
+        return 'visa_sponsorship', None
+    # Relative wording: the job's own jurisdiction.
+    if re.fullmatch(when + r' require (?:employment visa |employer |visa |employment )?sponsorship'
+                    r'(?: for employment visa status(?: \(e\.?g\.? h-?1b visa status etc\.?\))? to work legally'
+                    r'| to work in the country where (?:this|the) (?:position|job|role) is located)?', question):
         return 'visa_sponsorship', None
     patterns = {
         'work_authorization': r'are you (?:currently |legally )*(?:authorized|authorised|eligible) to work in (.+)',

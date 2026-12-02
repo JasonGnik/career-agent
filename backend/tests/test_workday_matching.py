@@ -61,6 +61,11 @@ def test_us_sponsorship_and_authorization_variants():
             ('visa_sponsorship', None),
         'Are you legally authorized to work in the United States for any US employer now and in the future?':
             ('work_authorization', 'United States'),
+        'Do you now, or will you in the future, require sponsorship for employment visa status (e.g., H-1B visa status, etc.) to work legally?':
+            ('visa_sponsorship', None),
+        'Will you now or in the future require employer sponsorship to work in the country where this position is located?':
+            ('visa_sponsorship', None),
+        'Will you now or in the future require employment visa sponsorship?': ('visa_sponsorship', None),
     }
     for question, expected in cases.items():
         assert _eligibility_scope(normalize(question).rstrip('?.: '), 'Acme') == expected
