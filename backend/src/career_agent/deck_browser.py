@@ -115,7 +115,10 @@ def submit_destination(request, form):
     if form.ats == 'ashby' and p.path == '/api/non-user-graphql':
         try:
             data = request.post_data_json
-            return isinstance(data, dict) and 'application' in str(data.get('operationName', '')).lower()
+            # Single-form postings use ApiSubmitSingleApplicationFormAction; postings with an
+            # attached survey (e.g. EEO) submit application + survey via ApiSubmitMultipleFormsAction.
+            name = str(data.get('operationName', '')) if isinstance(data, dict) else ''
+            return 'application' in name.lower() or name == 'ApiSubmitMultipleFormsAction'
         except (ValueError, PlaywrightError):
             return False
     return p.path.rstrip('/') in {expected.path.rstrip('/'), expected.path.rstrip('/') + '/submit',

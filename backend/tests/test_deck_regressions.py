@@ -149,3 +149,14 @@ def test_live_browser_mode_uses_persistent_profile_and_optional_display(tmp_path
     assert browser_mode(live=False) == {'headed': False, 'persistent_profile': False}
     monkeypatch.setenv('CAREER_BROWSER_PROFILE', '0')
     assert profile_dir() is None
+
+
+def test_ashby_multiple_forms_submit_is_a_submit_destination():
+    from types import SimpleNamespace
+    from career_agent.deck_browser import submit_destination
+    form = SimpleNamespace(ats='ashby', apply_url='https://jobs.ashbyhq.com/acme/1/application')
+    for op, expected in [('ApiSubmitMultipleFormsAction', True), ('ApiSubmitSingleApplicationFormAction', True),
+                         ('ApiSetFormValue', False)]:
+        req = SimpleNamespace(url='https://jobs.ashbyhq.com/api/non-user-graphql', method='POST',
+                              post_data_json={'operationName': op})
+        assert submit_destination(req, form) is expected
