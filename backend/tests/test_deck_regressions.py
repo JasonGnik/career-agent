@@ -135,3 +135,17 @@ def test_template_letter_text_twin_is_treated_as_redundant_alternative():
     source = inspect.getsource(apply_deck)
     for reason in ('Candidate template with selected proof point.', 'Generated cover letter.'):
         assert reason in source and reason in LETTER_REASONS
+
+
+def test_live_browser_mode_uses_persistent_profile_and_optional_display(tmp_path, monkeypatch):
+    from career_agent.deck_browser import browser_mode, profile_dir
+    monkeypatch.setenv('CAREER_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('CAREER_BROWSER_HEADED', '1')
+    monkeypatch.delenv('DISPLAY', raising=False)
+    assert profile_dir() == tmp_path / 'browser-profile'
+    assert browser_mode(live=True) == {'headed': False, 'persistent_profile': True}
+    monkeypatch.setenv('DISPLAY', ':99')
+    assert browser_mode(live=True)['headed'] is True
+    assert browser_mode(live=False) == {'headed': False, 'persistent_profile': False}
+    monkeypatch.setenv('CAREER_BROWSER_PROFILE', '0')
+    assert profile_dir() is None
