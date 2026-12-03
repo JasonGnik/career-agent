@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ApplyCard } from '../../app/apply/card';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boardName, fieldSummary, formatManualAnswers, pipelineStage, sourceLabel, type Field } from '../../app/apply/state';
+import { boardName, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
 import { timeline } from '../../app/tracker/timeline';
 
 test('required alternatives count once when satisfied and whitespace stays blank', () => {
@@ -53,4 +53,27 @@ test('pipeline keeps dry runs and approved fills separate from submissions', () 
   assert.equal(boardName({...job, ats:'other', url:'https://jobs.smartrecruiters.com/example/1'}), 'SmartRecruiters');
   assert.equal(formatManualAnswers({'Favorite tool?':'SQL', 'School':'Example University'}),
     'Favorite tool? — SQL\nSchool — Example University');
+});
+
+test('manual boards identify the destination and keep ready cards out of the fill deck', () => {
+  for (const [url, board] of [
+    ['https://tenant.wd5.myworkdayjobs.com/careers/job/123', 'Workday'],
+    ['https://jobs.icims.com/jobs/123', 'iCIMS'],
+    ['https://jobs.smartrecruiters.com/employer/123', 'SmartRecruiters'],
+    ['https://www.indeed.com/viewjob?jk=123', 'Indeed'],
+    ['https://careers.example.org/123', 'careers.example.org'],
+  ]) {
+    const job = {url: 'https://freehire.me/jobs/123', employer_url: url, ats:'other', company:'Example', title:'Analyst', location:''};
+    const card = {job, finder_id:1, version:1, status:'ready', reason:''};
+    assert.equal(boardName(job), board);
+    assert.equal(reviewable(card), false);
+    assert.equal(pipelineStage(card)?.group, 'Needs attention / manual');
+    assert.equal(pipelineStage({...card, status:'prepared'})?.group, 'Needs attention / manual');
+    assert.match(followUpStep(card), board === 'Indeed' ? /follow its application link/ : /posting/);
+    assert.equal(pipelineStage({...card, status:'dry_run_filled', missing_labels:[['Email']]})?.status,
+      'Dry run filled with gaps (not submitted)');
+  }
+  const job = {url:'javascript:void(0)'};
+  assert.equal(boardName(job), 'Unknown job board');
+  assert.match(followUpStep({job, status:'unsupported'}), /Find this role on the employer’s careers site/);
 });

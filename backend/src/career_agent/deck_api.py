@@ -55,6 +55,14 @@ def deck_router(store, scope):
         response.headers['Cache-Control'] = 'no-store'
         return manual_materials(store, scope, card)
 
+    @router.get('/manual-materials')
+    def application_materials(application_id: str, response: Response):
+        application = store.get(scope, 'application', application_id)
+        if not application:
+            raise HTTPException(404, 'Application not found.')
+        response.headers['Cache-Control'] = 'no-store'
+        return manual_materials(store, scope, {'job': application.get('job') or {}})
+
     @router.get('/activity')
     def activity():
         return tracker_summary(store, scope)

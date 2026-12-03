@@ -193,13 +193,51 @@ def test_yes_batch_manual_and_no_reason(store):
     client.post('/finder/jobs/1/feedback', json={'feedback':'yes'}).raise_for_status()
     assert len(store.runs(SCOPE)) == 1
     assert tick(store)[0]
-    card, = deck(store,SCOPE)['cards']
+    snapshot = client.get('/apply-deck').json()
+    card, = snapshot['cards']
     assert card['status'] == 'unsupported' and card['cost_usd'] == 0
+    row, = snapshot['pipeline']
+    assert row['job']['ats'] == 'icims' and row['job']['employer_url'] == 'https://demo.icims.com/job/1'
+    assert row['status'] == 'unsupported' and not snapshot['submit_enabled']
+    proposal = client.get('/apply-deck/1/manual-materials').json()
+    assert proposal['answers']['Email'] == 'candidate@example.invalid'
+    assert 'Example Studio' in proposal['letter']
+    assert client.post('/apply-deck/1/decision', json=dict(action='accept', version=card['version'])).status_code == 409
     client.post('/apply-deck/1/decision', json=dict(action='reject',version=card['version'],note='Location')).raise_for_status()
     with store.db() as db:
         assert tuple(db.execute('SELECT status,note FROM finder_jobs').fetchone()) == ('skipped','Location')
     assert client.get('/apply-deck/activity').json()['current'] == {'rejected_by_user':1}
     assert len(store.runs(SCOPE)) == 1
+
+
+def test_application_only_manual_materials_are_scoped_and_read_only(store):
+    client = TestClient(create_app(store.app_path.parent))
+    job = dict(company='Fixture Studio', title='Designer', url='https://jobs.smartrecruiters.com/fixture/42')
+    record = dict(job=job, url=job['url'], status='needs_input', events=[])
+    store.put(SCOPE, 'application', 'app:legacy', record)
+    store.put('another-candidate', 'application', 'private', record)
+    before = store.get(SCOPE, 'application', 'app:legacy')
+    row, = client.get('/apply-deck').json()['pipeline']
+    assert row['id'] == 'app:legacy' and 'finder_id' not in row
+    response = client.get('/apply-deck/manual-materials', params={'application_id': row['id']})
+    assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+    assert response.json()['answers']['Email'] == 'candidate@example.invalid'
+    assert 'Fixture Studio' in response.json()['letter']
+    assert client.get('/apply-deck/manual-materials', params={'application_id': 'private'}).status_code == 404
+    assert store.get(SCOPE, 'application', 'app:legacy') == before
+    assert not store.runs(SCOPE)
+
+
+@pytest.mark.parametrize('url', ['https://fixture.icims.com/jobs/42', 'https://jobs.lever.co/fixture',
+                                 'https://careers.example.org/apply/42'])
+def test_previously_ready_manual_card_cannot_queue_a_web_fill(store, url):
+    client = TestClient(create_app(store.app_path.parent))
+    job = dict(company='Fixture Studio', title='Designer', ats='lever', employer_url=url, url=url)
+    store.put(SCOPE, 'apply_card', 'finder-1', dict(job=job, status='ready', finder_id=1, version=1))
+    assert client.get('/apply-deck').json()['pipeline'][0]['job']['web_fill_supported'] is False
+    response = client.post('/apply-deck/1/decision', json=dict(action='accept', version=1))
+    assert response.status_code == 409 and 'manually' in response.json()['detail']
+    assert not store.runs(SCOPE)
 
 
 def test_offline_worker_and_tracker(store):

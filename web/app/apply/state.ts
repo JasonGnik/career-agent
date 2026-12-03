@@ -6,7 +6,7 @@ export type Field = {id: string; name?:string; label: string; type: string; requ
 export type Answer = {value: Value; source: string; reason: string; needs_review: boolean;
   evidence?: {quote?: string; source_kind?:string; id?:string; finder_id?:number}[]};
 export type Card = {finder_id: number; version: number; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
-  job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; employment_type?: string;
+  job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
     salary?: string; overall?: number; band?: string; description?: string; snapshot?: JobSnapshot;
     posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
@@ -14,7 +14,6 @@ export type Card = {finder_id: number; version: number; status: string; reason: 
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type Deck = {cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
   submit_enabled:boolean; placeholder_files?:boolean};
-export const reviewable = (c: Card) => ['ready','needs_you'].includes(c.status) && boardName(c.job) !== 'Workday';
 export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const visible = fields.filter(f => f.type !== 'hidden');
   const present = (f: Field) => Array.isArray(values[f.id]) ? values[f.id]!.length > 0 : Boolean(String(values[f.id] ?? '').trim());
@@ -36,7 +35,7 @@ export function sourceLabel(a: Answer) {
 
 export type PipelineItem = Pick<Card, 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at'> & {
   id?: string; finder_id?: number; reason?: string;
-  job: {title?: string; company?: string; url?: string; employer_url?: string; ats?: string};
+  job: {title?: string; company?: string; url?: string; employer_url?: string; ats?: string; web_fill_supported?: boolean};
 };
 
 export const pipelineGroups = ['To review', 'Fill in progress', 'Approved, filled as a dry run (not submitted)',
@@ -52,7 +51,7 @@ export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups
   }
   if (status === 'filling') return {group: 'Fill in progress', status: 'Approved · fill in progress'};
   if (['needs_manual', 'unsupported', 'needs_input', 'blocked', 'verification_pending'].includes(status)
-      || (['ready', 'needs_you'].includes(status) && boardName(job) === 'Workday')) {
+      || (['ready', 'needs_you', 'prepared', 'ready_for_review'].includes(status) && !supportsFill(job))) {
     return {group: 'Needs attention / manual', status: 'Needs attention / manual'};
   }
   if (['ready', 'needs_you', 'preparing', 'prepared', 'ready_for_review'].includes(status)) {
@@ -60,27 +59,52 @@ export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups
   }
 }
 
-const boardNames: Record<string, string> = {greenhouse: 'Greenhouse', ashby: 'Ashby', lever: 'Lever',
-  workday: 'Workday', smartrecruiters: 'SmartRecruiters', icims: 'iCIMS'};
+const boards = [
+  {name: 'Greenhouse', domains: ['greenhouse.io']},
+  {name: 'Ashby', domains: ['ashbyhq.com']},
+  {name: 'Lever', domains: ['lever.co']},
+  {name: 'Workday', domains: ['myworkdayjobs.com', 'workday.com']},
+  {name: 'iCIMS', domains: ['icims.com']},
+  {name: 'SmartRecruiters', domains: ['smartrecruiters.com']},
+  {name: 'Indeed', domains: ['indeed.com']},
+  {name: 'LinkedIn', domains: ['linkedin.com']},
+  {name: 'Glassdoor', domains: ['glassdoor.com']},
+  {name: 'ZipRecruiter', domains: ['ziprecruiter.com']},
+  {name: 'Freehire', domains: ['freehire.me']},
+];
+const aggregators = new Set(['Indeed', 'LinkedIn', 'Glassdoor', 'ZipRecruiter', 'Freehire']);
 
-export function boardName(job: PipelineItem['job']) {
-  const ats = job.ats?.toLowerCase() ?? '';
-  if (Object.hasOwn(boardNames, ats)) return boardNames[ats];
-  try {
-    const host = new URL(job.employer_url || job.url || '').hostname;
-    const board = host.match(/(?:^|\.)(greenhouse|ashbyhq|lever|myworkdayjobs|workday|smartrecruiters|icims)\.(?:com|io|co)$/)?.[1];
-    return boardNames[board === 'ashbyhq' ? 'ashby' : board === 'myworkdayjobs' ? 'workday' : board ?? ''] ?? 'Other';
-  } catch {
-    return 'Other';
+export function postingLink(job: PipelineItem['job']) {
+  for (const value of [job.employer_url, job.url]) {
+    if (!value) continue;
+    try {
+      const url = new URL(value);
+      if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url;
+    } catch { /* Try the original posting if the saved destination is invalid. */ }
   }
 }
 
+export function boardName(job: PipelineItem['job']) {
+  const host = postingLink(job)?.hostname;
+  const board = boards.find(b => b.domains.some(d => host === d || host?.endsWith('.' + d)));
+  const saved = boards.find(b => b.name.toLowerCase() === job.ats?.toLowerCase());
+  return board?.name ?? (job.employer_url && host ? host : saved?.name ?? host) ?? 'Unknown job board';
+}
+
+export const supportsFill = (job: PipelineItem['job']) =>
+  job.web_fill_supported ?? ['Greenhouse', 'Ashby', 'Lever'].includes(boardName(job));
+export const reviewable = (card: Card) => ['ready', 'needs_you'].includes(card.status) && supportsFill(card.job);
+
 export function followUpStep(item: PipelineItem) {
-  if (boardName(item.job) === 'Workday') return 'Continue manually on Workday and handle the employer account yourself.';
-  if (['Greenhouse', 'Ashby', 'Lever'].includes(boardName(item.job)) && ['ready', 'needs_you'].includes(item.status)) {
-    return 'Review the card and approve a dry-run fill when the answers are ready.';
+  if (item.status === 'verification_pending') return 'Check the employer’s confirmation before taking further action.';
+  if (!postingLink(item.job)) return 'Find this role on the employer’s careers site to continue manually.';
+  const board = boardName(item.job);
+  if (board === 'Workday') return 'Open the Workday posting and sign in yourself if prompted.';
+  if (aggregators.has(board) || item.job.ats?.toLowerCase() === 'aggregator') {
+    return 'Open the listing and follow its application link to the employer.';
   }
-  return 'Continue manually on the employer site.';
+  if (item.missing_labels?.length) return 'Open the employer form and complete the missing required answers listed below.';
+  return `Open the posting on ${board} and complete the form manually.`;
 }
 
 export const formatManualAnswers = (answers: Record<string, string>) =>

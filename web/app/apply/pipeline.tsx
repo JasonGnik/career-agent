@@ -1,45 +1,62 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
-import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, type PipelineItem } from './state';
+import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, postingLink, supportsFill, type PipelineItem } from './state';
 
 type Materials = {letter: string; answers: Record<string, string>};
 
 function CopyText({label, text}: {label: string; text: string}) {
   const textareaId = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
   const [message, setMessage] = useState('');
   return <div className="apply-field">
     <div>
       <label htmlFor={textareaId}>{label}</label>
-      <textarea id={textareaId} readOnly rows={5} value={text}/>
+      <textarea id={textareaId} ref={field} readOnly rows={5} value={text}/>
     </div>
     <button className="finder-new" onClick={async () => {
       try {
         await navigator.clipboard.writeText(text);
         setMessage('Copied');
       } catch {
-        setMessage('Select and copy the text above.');
+        field.current?.focus();
+        field.current?.select();
+        setMessage('Text selected. Use your device’s Copy command.');
       }
     }}>Copy {label.toLowerCase()}</button>
     {message && <small role="status">{message}</small>}
   </div>;
 }
 
-function ManualMaterials({id}: {id: number}) {
+function ManualMaterials({path}: {path: string}) {
   const [materials, setMaterials] = useState<Materials|null>(null);
-  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
+  const [answer, setAnswer] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Materials>(path, {signal: controller.signal})
+      .then(result => { if (!controller.signal.aborted) setMaterials(result); })
+      .catch(cause => {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load proposed materials.');
+      });
+    return () => controller.abort();
+  }, [path, attempt]);
   return <div className="apply-fields">
-    {!materials && <button className="finder-new" disabled={busy} onClick={async () => {
-      setBusy(true);
-      setError('');
-      try { setMaterials(await api<Materials>('/apply-deck/' + id + '/manual-materials')); }
-      catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not load proposed materials.'); }
-      finally { setBusy(false); }
-    }}>{busy ? 'Loading…' : 'Show copyable answers and cover letter'}</button>}
-    {error && <p role="alert">{error}</p>}
+    {!materials && !error && <p role="status">Loading proposed materials…</p>}
+    {error && <><p role="alert">{error}</p>
+      <button className="finder-new" onClick={() => {setError(''); setAttempt(n => n + 1);}}>Retry loading materials</button></>}
     {materials && <>
+      {Object.keys(materials.answers).length > 0 && <>
+        <label>Answers to copy
+          <select value={answer} onChange={event => setAnswer(event.target.value)}>
+            <option value="">All proposed answers</option>
+            {Object.keys(materials.answers).map(label => <option key={label}>{label}</option>)}
+          </select>
+        </label>
+        <CopyText key={answer} label={answer ? 'Selected answer' : 'Proposed answers'}
+          text={answer ? materials.answers[answer] : formatManualAnswers(materials.answers)}/>
+      </>}
       {materials.letter && <CopyText label="Proposed cover letter" text={materials.letter}/>}
-      {Object.keys(materials.answers).length > 0 && <CopyText label="Proposed answers" text={formatManualAnswers(materials.answers)}/>}
       {!materials.letter && !Object.keys(materials.answers).length && <p>No proposed materials are available.</p>}
     </>}
   </div>;
@@ -49,20 +66,24 @@ function PipelineRow({item, status, manual, retry, review}: {
   item: PipelineItem; status: string; manual: boolean; retry?: (id: number) => Promise<void>;
   review?: (id: number) => void;
 }) {
-  const url = item.job.employer_url || item.job.url;
+  const [open, setOpen] = useState(false);
+  const url = postingLink(item.job);
   const id = item.finder_id;
   const canReview = !manual && id != null && ['ready', 'needs_you'].includes(item.status);
-  return <details>
-    <summary>{item.job.company || 'Company unavailable'} · {item.job.title || 'Role unavailable'} · {boardName(item.job)} · {status}</summary>
-    {(manual || canReview) && <p>{followUpStep(item)}</p>}
+  const materialsPath = id != null ? '/apply-deck/' + id + '/manual-materials'
+    : item.id && '/apply-deck/manual-materials?application_id=' + encodeURIComponent(item.id);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary><span>{item.job.company || 'Company unavailable'} · {item.job.title || 'Role unavailable'} · {boardName(item.job)} · {status}</span>
+      {manual && <small className="manual-step">{followUpStep(item)}</small>}</summary>
+    {canReview && <p>Review the card and approve a dry-run fill when the answers are ready.</p>}
     {canReview && review && <button className="finder-new" onClick={() => review(id)}>Open review card</button>}
     {item.reason && <p>{item.reason}</p>}
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
-    {url && /^https?:\/\//i.test(url) && <p><a href={url} target="_blank" rel="noreferrer">
-      {item.job.employer_url ? 'Open employer posting' : 'Open job posting'}</a></p>}
-    {manual && id != null && <ManualMaterials id={id}/>}
-    {retry && id != null && item.status === 'needs_manual' && !item.accepted_at && boardName(item.job) !== 'Workday'
+    {url && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
+    {manual && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath}/>}
+    {retry && id != null && item.status === 'needs_manual' && !item.accepted_at
+      && (supportsFill(item.job) || (boardName(item.job) === 'Freehire' && !item.job.ats))
       && <button className="finder-new" onClick={() => void retry(id)}>Retry preparation</button>}
     {item.screenshot && <p><a href={'/api' + item.screenshot} target="_blank" rel="noreferrer">Screenshot</a></p>}
     {item.readback?.map(field => <p key={field.id}>{field.label} · {field.status} · {
