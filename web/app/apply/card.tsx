@@ -184,7 +184,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
       {error && <p role="alert">{error}</p>}
       {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
         <div className="graphite-decision-row">
-          <div><strong>Keep this answer?</strong><small>← → questions</small></div>
+          <div><strong>Approve this application?</strong><small>← → questions</small></div>
           <p className="graphite-scope">Yes {live ? 'approves live submission' : 'approves a dry run'}. No skips this application.</p>
           <div className="graphite-buttons">
             <button className="graphite-yes" disabled={busy || !!summary.missing.length} onClick={() => decide('accept')}><kbd aria-hidden="true">Y</kbd> Yes</button>

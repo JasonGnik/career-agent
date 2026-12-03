@@ -156,3 +156,40 @@ test('edit intake and copy a manual iCIMS proposal without submitting', async ({
   await row.getByRole('button',{name:'Copy proposed cover letter',exact:true}).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Hello Manual Studio');
 });
+
+test('save an answer without approving, then skip with a reason', async ({page}) => {
+  const card: Card = {finder_id:6, version:1, status:'ready', reason:'',
+    job:{company:'Test Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/123'},
+    form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]},
+    answers:{city:{value:'Chicago', source:'profile.city', reason:'Current city', needs_review:false}}};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards:[card], counts:{}, unprepared:0, cost_usd:0, submit_enabled:false,
+  }}));
+  const decisions: string[] = [];
+  await page.route('**/api/apply-deck/6/decision', r => {
+    const body = r.request().postDataJSON();
+    decisions.push(body.action);
+    expect(body.version).toBe(card.version);
+    card.version++;
+    if (body.action === 'save') {
+      expect(body.edits.city).toBe('Evanston');
+      card.answers!.city.value = body.edits.city;
+    } else {
+      expect(body.note).toBe('Location · Too far');
+      card.status = 'rejected_by_user';
+    }
+    return r.fulfill({json:{status:card.status}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByText('Approve this application?', {exact:true})).toBeVisible();
+  await page.getByRole('textbox', {name:'City'}).fill('Evanston');
+  await page.getByRole('button', {name:'Save edits'}).click();
+  await expect(page.getByRole('button', {name:'Save edits'})).toHaveCount(0);
+  await expect(page.getByRole('textbox', {name:'City'})).toHaveValue('Evanston');
+  await page.getByRole('button', {name:'Skip with reason'}).click();
+  await page.getByRole('button', {name:'Location', exact:true}).click();
+  await page.getByLabel('Optional note').fill('Too far');
+  await page.getByRole('button', {name:'Confirm skip'}).click();
+  await expect(page.getByRole('heading', {name:'Skipped (1)'})).toBeVisible();
+  expect(decisions).toEqual(['save', 'reject']);
+});
