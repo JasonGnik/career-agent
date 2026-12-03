@@ -1,6 +1,9 @@
 """Fill observed controls from candidate evidence and verify each step before advancing."""
+import hashlib
 import re
+from collections import Counter
 from datetime import date
+from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -55,21 +58,6 @@ def required_private_eeo(field, profile):
                     'profile.eeo.hispanic_or_latino')
 
 
-def approved_card_answer(card, field):
-    """Reuse an answer the candidate already gave on this apply card (by id or label)."""
-    answers = card.get('answers') or {}
-    if (row := answers.get(field.id)) and row.get('value'):
-        return Answer.model_validate(row)
-    want = normalize(field.label)
-    if not want:
-        return None
-    for item in (card.get('form') or {}).get('fields') or []:
-        if normalize(item.get('label') or '') == want and (row := answers.get(item['id'])) and row.get('value'):
-            return Answer.model_validate(row)
-    return None
-
-
-
 def _self_identify_step(step):
     return normalize(step).startswith(('self identify', 'self-identif', 'self identif'))
 
@@ -91,7 +79,7 @@ def self_identify_metadata(field, profile, today=None):
     return None
 
 
-def field_answer(f, answer, step, profile, cfg, facts):
+def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     key = f.name.removeprefix('formField-')
     disclosure = normalize(step) == 'voluntary disclosures'
     # An answer the candidate just gave on this card may fill an acknowledgement.
@@ -104,7 +92,7 @@ def field_answer(f, answer, step, profile, cfg, facts):
                 and any(normalize(label) == 'always' for label in cfg.workday_disclosure_consents))):
         return standard('Yes', 'Privacy policy / read acknowledgement (profile consent).', 'profile consent')
     # Accept on the apply card authorizes these acknowledgements for this job only.
-    if kind := accept_authorized_acknowledgement(f):
+    if authorized and (kind := accept_authorized_acknowledgement(f)):
         if value := acknowledgement_yes(f):
             reason = {
                 'certification': 'Application certification authorized by Accepting this card.',
@@ -433,21 +421,34 @@ def observed(control, f):
     if f.raw_type == 'checkbox':
         return 'Yes' if control.is_checked() else None
     if f.raw_type == 'file':
-        return control.evaluate(r"""e=>e.files?.[0]?.name || (e.closest('[data-automation-id^="formField-"]') ||
-            e.parentElement).innerText.match(/dry-run-[\w-]+\.pdf/i)?.[0] || ''""")
+        return control.evaluate("""e=>(e.matches('[data-automation-id=file-upload-item-name]') && e.textContent.trim()) || e.files?.[0]?.name || (e.closest('[data-automation-id^="formField-"]') ||
+            e.parentElement).querySelector('[data-automation-id=file-upload-item-name]')?.textContent.trim() || ''""")
     if f.raw_type == 'prompt':
-        return control.evaluate("""e=>{
+        value = control.evaluate("""e=>{
             const box=e.closest('[data-automation-id^="formField-"]') || e;
             const labels=box.querySelectorAll('[data-automation-id=selectedItem]');
             return [...labels].map(n=>(n.querySelector('[data-automation-id=promptOption]')||n).textContent.trim()).join(', ')
               || box.querySelector('[data-automation-id=promptSelectionLabel]')?.textContent.trim()
               || (e.tagName==='BUTTON'?e.innerText.trim():'');
         }""")
+        return None if value == 'Select One' else value
     if f.type == 'multi_select':
         return control.evaluate('e=>Array.from(e.selectedOptions,o=>o.value)')
     if f.type != 'unsupported' or f.name.startswith('dateSection'):
-        return control.first.input_value().lstrip('0') or None
+        value = control.first.input_value()
+        return (value.lstrip('0') if f.name.startswith('dateSection') else value) or None
     return None
+
+
+def verify_attachment_names(page, approved):
+    visible = page.locator('[data-automation-id=file-upload-item-name]:visible').all_text_contents()
+    if Counter(name.strip() for name in visible) - Counter(approved):
+        raise ValueError('Workday shows an additional saved attachment. Review its file on the employer form.')
+
+
+def upload_filename(path, digest):
+    # Workday can retain an earlier attachment with the same basename after a failed replacement.
+    return f'{path.stem[:100]}-{digest[:16]}{path.suffix}'
 
 
 def complete_date_text(fields, answers):
@@ -489,12 +490,17 @@ def write_complete_date(page, text):
 
 
 
-def write_control(control, field, answer, paths):
+def write_control(control, field, answer, paths, hashes, *, originals):
     value = answer.value
     if not value or control.first.is_disabled() or control.first.get_attribute('readonly') is not None:
         return
     if field.file_upload and value in paths:
-        control.set_input_files(paths[value])
+        path = paths[value]
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != hashes.get(value):
+            raise ValueError('Workday attachment changed since preparation.')
+        filename = upload_filename(path, hashes[value]) if originals else path.name
+        control.set_input_files({'name': filename, 'mimeType': 'application/pdf', 'buffer': content})
         try:  # Workday uploads asynchronously; advancing before it finishes drops the attachment.
             control.page.get_by_text(re.compile(r'successfully uploaded', re.I)).first.wait_for(timeout=20000)
         except PlaywrightTimeout:
@@ -520,10 +526,14 @@ def write_control(control, field, answer, paths):
         control.blur()
 
 
-def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders):
+def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *, originals, written):
     job = card['job']
     profile = dict(profile, _employer=job.get('company') or '')
-    seen, written, letters = {}, {}, {}
+    seen = {key:row[0] for key,row in written.items()}
+    reviewed = {f['id']: f for f in card.get('form', {}).get('fields', [])}
+    documents = {k: Path(v).name for k, v in card.get('files', {}).items()}
+    if placeholders and card.get('offline'):
+        documents.setdefault('resume', 'Dry-run placeholder PDF')
     survey = normalize(step).startswith(('voluntary disclosure', 'self identify', 'self-identif', 'self identif'))
     if (not page.evaluate(SCAN) and normalize(step).startswith(
             ('application question', 'voluntary disclosure', 'self identify', 'self-identif', 'self identif'))):
@@ -536,32 +546,46 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             pass
     for attempt in range(6):
         batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
+        if any(f.type == 'unsupported' and not f.name.startswith('dateSection') for f in batch):
+            raise ValueError('Workday contains a control whose saved value cannot be verified.')
         current_ids = {f.id for f in batch}
         for key in set(written) - current_ids:
             written.pop(key)
             seen.pop(key, None)
-            letters.pop(key, None)
         if attempt and all(seen.get(f.id) == f for f in batch):
             break
         dynamic = form.model_copy(update={'fields':batch})
-        documents = {'resume':'Dry-run placeholder PDF'} if placeholders else {}
-        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True)
-        for f in batch:
-            if approved := approved_card_answer(card, f):
-                answers[f.id] = approved
-            if placeholders and f.file_upload and not human_only(f) and not writable_letter(f) and re.search(
-                    r'resume|résumé|\bcv\b', f.label + ' ' + f.name, re.I):
-                answers[f.id] = standard('resume', 'Dry-run placeholder PDF.', 'document')
-            if writable_letter(f):
-                learned = f.model_copy(update={'id':step + '/' + f.id})
-                letters[f.id] = learned.model_dump()
-                if learned in form.fields and learned.id in card['answers']:
-                    answers[f.id] = Answer.model_validate(card['answers'][learned.id])
+        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
+        for field in batch:
+            key = step + '/' + field.id
+            prior = reviewed.get(key)
+            if prior:
+                if any(prior[k] != getattr(field, k) for k in ('label', 'type', 'raw_type')) or (
+                        field.raw_type != 'prompt' and prior['options'] != [o.model_dump() for o in field.options]):
+                    raise ValueError('Workday questions changed since review.')
+            saved = card.get('answers', {}).get(key)
+            if prior and saved and saved['source'] == 'job_answer':
+                answers[field.id] = Answer.model_validate(saved)
+            elif field.file_upload and 'resume' in documents and not human_only(field) and re.search(
+                    r'resume|résumé|\bcv\b', field.label + ' ' + field.name, re.I):
+                answers[field.id] = standard('resume', 'Selected resume.', 'document')
+            elif writable_letter(field) and card.get('letter'):
+                answers[field.id] = standard('cover_letter' if field.file_upload else card['letter'],
+                                             'Candidate cover letter template.', 'letter template')
         draft = Draft(answers=answers, **coverage(batch, set()))
-        directory = folder / str(attempt)
-        directory.mkdir()
-        draft, paths, hashes = dry_run_attachments(dynamic, draft, directory, placeholders)
-        resolved = {f.id: field_answer(f, draft.answers[f.id], step, profile, cfg, facts) for f in batch}
+        if originals:
+            paths = {k: Path(v) for k, v in card['files'].items()}
+            hashes = card['hashes']
+        else:
+            directory = folder / str(attempt)
+            directory.mkdir()
+            draft, paths, hashes = dry_run_attachments(dynamic, draft, directory, placeholders)
+        def resolve_field(field):
+            answer = draft.answers[field.id]
+            if answer.source == 'job_answer':
+                return answer
+            return field_answer(field, answer, step, profile, cfg, facts, authorized=True)
+        resolved = {f.id: resolve_field(f) for f in batch}
         date_text, date_parts = complete_date_text(batch, resolved)
         date_ids = set()
         if date_text and write_complete_date(page, date_text):
@@ -580,21 +604,33 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     continue
             seen[f.id] = f.model_copy(deep=True)
             answer = resolved[f.id]
+            if f.file_upload and control.count() == 1 and control.get_attribute('data-automation-id') == 'file-upload-item-name':
+                previous = written.get(f.id)
+                if previous and previous[3] and observed(control, f) == previous[2]:
+                    continue
+                raise ValueError('Workday shows a previously attached document that could not be replaced.')
             if f.id in date_ids:
                 written[f.id] = (f, answer, answer.value, None)
                 continue
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
+                    if draft.answers[field.id].source == 'job_answer':
+                        return draft.answers[field.id]
                     current = dynamic.model_copy(update={'fields':[field]})
-                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts, authorized=True)
-                    return field_answer(field, supplied[field.id], step, profile, cfg, facts)
+                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts)
+                    return field_answer(field, supplied[field.id], step, profile, cfg, facts, authorized=True)
                 source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
                                         normalize(f.label)))
                 answer = choose_prompt(page, control, f, resolve, cfg.source_fallbacks if source else ())
             elif control.count():
                 close_popups(page)
-                write_control(control, f, answer, paths)
-            expected = paths[answer.value].name if f.file_upload and answer.value in paths else answer.value
+                if f.file_upload and answer.value and answer.value not in paths:
+                    raise ValueError('Approved Workday attachment is unavailable.')
+                write_control(control, f, answer, paths, hashes, originals=originals)
+            expected = answer.value
+            if f.file_upload and answer.value in paths:
+                path = paths[answer.value]
+                expected = upload_filename(path, hashes[answer.value]) if originals else path.name
             written[f.id] = (f, answer, expected, hashes.get(answer.value) if f.file_upload else None)
         page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
@@ -603,21 +639,33 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
     else:
         if not written:
             raise ValueError('Workday fields kept changing on this step.')
-    rows, gaps = [], []
+    rows, gaps, fields, answers = [], [], [], {}
     for f, answer, expected, digest in written.values():
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
-        if not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
-            expected, matches = value, True  # Workday prefilled this control (e.g. Country); keep it.
+        if not human_only(f) and not f.file_upload and not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
+            expected, matches = value, True
+            answer = standard(value, 'Workday prefilled this control.', 'prefilled')
+        if f.type == 'boolean' and expected == 'No' and matches:
+            value = 'No'
         status = 'filled' if expected and matches else 'blank'
-        if expected and not matches or f.required and not expected:
+        if expected and (not matches or answer.needs_review) or f.required and (not expected or not answer.value):
             status = 'mismatch' if expected else 'blank-required'
             gaps.append(f)
+            answer.needs_review = True
+        key = step + '/' + f.id
+        if f.raw_type == 'prompt' and answer.value and not any(o.value == answer.value for o in f.options):
+            f.options.append(Option(label=answer.value, value=answer.value))
+        fields.append(f.model_copy(update={'id': key}))
+        answers[key] = answer.model_dump()
         labels = {o.value:o.label for o in f.options}
         display = [labels.get(v,v) for v in value] if isinstance(value,list) else labels.get(value,value)
         row = dict(id=f.id, label=f.label, value=display, status=status, step=step, source=answer.source, evidence=answer.evidence)
         if digest and matches:
             row['sha256'] = digest
         rows.append(row)
-    return rows, gaps, list(letters.values())
+    for field in gaps:
+        written.pop(field.id, None)
+    verify_attachment_names(page, [r['value'] for r in rows if r.get('sha256')])
+    return rows, gaps, fields, answers

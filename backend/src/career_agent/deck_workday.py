@@ -1,4 +1,6 @@
-"""Workday dry-run driver. Authentication never enters the application readback."""
+"""Drive one approved Workday application on a single browser page. Authentication never enters the application readback."""
+import hashlib
+import os
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,11 +9,11 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from .deck_answers import load_profile
-from .deck_browser import dry_run_placeholder_files
+from .deck_browser import dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
 from .workday_accounts import WorkdayAccount
-from .workday_dom import STEP
-from .workday_fields import fill_step
+from .workday_dom import REVIEW_ANSWER, SCAN, STEP
+from .workday_fields import fill_step, verify_attachment_names
 from .workday_guard import WorkdayGuard
 
 
@@ -143,30 +145,121 @@ def settle(page):
     page.wait_for_timeout(400)
 
 
-def fill_workday(store, scope, card, form, screenshot, event):
+def open_wizard(page, guard, account, event):
+    entry = action(page, 'Continue Application').or_(action(page, 'Apply', 'adventureButton'))
+    entry.first.click(timeout=30000)
+    manual = action(page, 'Apply Manually', 'applyManually')
+    page.wait_for_function(f"""() => ({STEP})() || ({VERIFY})() ||
+        document.querySelector('input[type=password]') ||
+        [...document.querySelectorAll('button,a')].some(b=>/^(apply manually|sign in with email|continue application)$/i.test(b.innerText.trim()))""")
+    if manual.count():
+        manual.click()
+    with account.signing_in():
+        authenticate(page, guard, account, event)
+    for _ in range(20):
+        step = page.wait_for_function(STEP, timeout=18000).json_value()
+        if step.casefold() == 'my information':
+            return
+        back = action(page, 'Back').or_(action(page, 'Previous'))
+        back.click()
+        page.wait_for_function(f"prev => {{const step=({STEP})(); return step && step !== prev}}", arg=step)
+    raise ValueError('Workday did not expose the first application step.')
+
+
+def replace_existing_resume(page, guard):
+    page.evaluate(SCAN)
+    items = page.locator('[data-career-upload-slot="resumeUpload"] [data-automation-id=file-upload-item]:visible')
+    if items.count() == 1:
+        guard.replacing_attachment = True
+        try:
+            items.locator('[data-automation-id=delete-file]').click()
+            items.wait_for(state='detached')
+        finally:
+            guard.replacing_attachment = False
+
+
+def advance_step(page, button, step):
+    advanced = f'prev => {{const next=({STEP})();return next && next !== prev}}'
+    button.click()
+    try:
+        page.wait_for_function(advanced, arg=step, timeout=16000)
+    except PlaywrightError:
+        settle(page)
+        if page.evaluate(STEP) == step:
+            button.click()
+        page.wait_for_function(advanced, arg=step, timeout=16000)
+
+
+def submit_review(page, guard, rows, text, result):
+    if not guard.observed_draft:
+        raise ValueError('Workday application identity could not be verified.')
+    resume = [r for r in rows if r.get('sha256') and re.search(r'resume|résumé|\bcv\b', r['label'], re.I)]
+    if not resume or not all(r['value'] in text for r in resume):
+        raise ValueError('Workday Review did not show the approved resume.')
+    button = action(page, 'Submit')
+    if button.count() != 1 or not button.is_enabled() or not submit_enabled():
+        raise ValueError('Workday Submit is unavailable.')
+    button.evaluate('b => window.__careerSubmitButton = b')
+    guard.armed = True
+    result.update(status='verification_pending', reason='Workday confirmation unavailable. Check Candidate Home before any further action.')
+    button.click(timeout=5000)
+    result['submit_clicked'] = True
+    for _ in range(100):
+        if guard.receipt:
+            result.update(status='submitted', reason='', evidence=dict(kind='workday_finalize_receipt',
+                          application_id=guard.receipt, url=page.url))
+            return
+        if guard.finalize_answered:
+            return
+        page.wait_for_timeout(250)
+
+
+def fill_workday(store, scope, card, form, screenshot, event, await_answer):
     root = store.app_path.parent
-    profile, _, cfg = load_profile(store, scope)
+    profile, files, cfg = load_profile(store, scope)
     facts = profile_summary(store, scope)['facts']
     account = WorkdayAccount(root, urlsplit(card['job']['employer_url']).hostname, profile.get('email'))
     screenshot.parent.mkdir(parents=True, exist_ok=True)
-    placeholders = dry_run_placeholder_files()
-    result = dict(status='needs_manual', reason='', readback=[], unanswered=[], observed_letter_fields=[],
-                  attachment_mode='placeholder' if placeholders else 'skipped')
+    if card['status'] != 'filling' or not card.get('accepted_at'):
+        raise ValueError('Workday requires approval before opening an application.')
+    live = bool(card.get('authorized_submit'))
+    if live and not submit_enabled():
+        raise ValueError('Live submission was disabled after approval.')
+    if not card.get('offline') and not live:
+        raise ValueError('Enable live submission before starting a Workday application.')
+    card = {**card, 'files':files, 'hashes':{k:hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()}}
+    placeholders = not live and dry_run_placeholder_files()
+    result = dict(status='needs_manual', reason='', readback=[], submit_clicked=False,
+                  attachment_mode='original' if live else 'placeholder' if placeholders else 'skipped')
     with TemporaryDirectory(dir=screenshot.parent) as tmp, sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        desktop = os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')
+        headed = bool(live and desktop)
+        # A background application tab still needs compositor frames for Workday's controls.
+        flags = ['--disable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] if headed else []
+        browser = pw.chromium.launch(headless=not headed, args=flags)
         try:
             context = browser.new_context(service_workers='block', accept_downloads=False)
             page = context.new_page()
             page.set_default_timeout(8000)
+            screenshots_available = True
+
+            def capture(path):
+                nonlocal screenshots_available
+                if screenshots_available:
+                    try:
+                        page.screenshot(path=str(path), full_page=True, timeout=2000)
+                        return True
+                    except PlaywrightError:
+                        # Some virtual displays render the form but cannot capture the surface.
+                        screenshots_available = False
+                return False
+
             guard = WorkdayGuard(context, page, form)
             try:
                 response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
                 if not response or response.status >= 400:
                     raise ValueError('Workday posting is unavailable.')
-                # The posting page can wait on slow CDN assets; allow longer for the entry buttons.
-                action(page, 'Apply', 'adventureButton').click(timeout=30000)
-                action(page, 'Apply Manually', 'applyManually').click(timeout=30000)
-                authenticate(page, guard, account, event)
+                open_wizard(page, guard, account, event)
                 for number in range(1, 21):
                     step = page.wait_for_function(STEP, timeout=18000).json_value()
                     shot = screenshot.with_stem(f'{screenshot.stem}-step{number}')
@@ -176,7 +269,7 @@ def fill_workday(store, scope, card, form, screenshot, event):
                         # Wait until section placeholders finish; locking earlier aborts those reads
                         # and the page flips to "Something went wrong".
                         try:
-                            page.wait_for_function("""() => {
+                            page.wait_for_function(r"""() => {
                                 const loading = document.querySelector('[data-automation-id=applyFlowLoadingPage]');
                                 if (loading && loading.offsetParent !== null) return false;
                                 const main = document.querySelector('main') || document.body;
@@ -187,7 +280,7 @@ def fill_workday(store, scope, card, form, screenshot, event):
                                 return !/\bLoading\b/i.test(text);
                             }""", timeout=30000)
                         except PlaywrightError:
-                            page.wait_for_timeout(3000)
+                            raise ValueError('Workday Review did not finish loading.') from None
                         body = page.locator('main:visible').first
                         if not body.count():
                             body = page.locator('body')
@@ -201,43 +294,61 @@ def fill_workday(store, scope, card, form, screenshot, event):
                             Array.from(e.selectedOptions,o=>o.text).join(', ') : e.value].filter(Boolean).join(' · '))""")
                         result['readback'].append(dict(id='workday-review', label='Workday Review', status='observed',
                                                        value='\n'.join([text, *values]), step=step))
-                        page.screenshot(path=str(shot), full_page=True)
-                        page.screenshot(path=str(screenshot), full_page=True)
-                        guard.locked = True  # after the summary has loaded and been photographed
-                        result.update(status='dry_run_filled', reason='Reached Workday Review; not submitted (dry run)')
+                        capture(shot)
+                        if not guard.saved_sections or guard.failed_sections:
+                            raise ValueError('Workday did not accept an application step.')
+                        for row in result['readback']:
+                            if row.get('candidate_answer'):
+                                values = row['value'] if isinstance(row['value'], list) else [row['value']]
+                                if not body.evaluate(REVIEW_ANSWER, {'label':row['label'], 'values':values}):
+                                    raise ValueError('Workday Review did not show your answer to ' + row['label'])
+                        verify_attachment_names(page, [r['value'] for r in result['readback'] if r.get('sha256')])
+                        guard.locked = True
+                        if live:
+                            submit_review(page, guard, result['readback'], text, result)
+                        else:
+                            result.update(status='dry_run_filled', reason='Reached Workday Review in the offline fixture.')
                         break
                     settle(page)
                     next_button = action(page, 'Save and Continue').or_(action(page, 'Next'))
                     next_button.wait_for()
                     folder = Path(tmp) / str(number)
                     folder.mkdir()
-                    rows, gaps, letters = fill_step(page, form, step, store, scope, card, profile, cfg, facts,
-                                                    folder, placeholders)
-                    result['observed_letter_fields'].extend(letters)
+                    if live:
+                        replace_existing_resume(page, guard)
+                    written = {}
+                    candidate_answers = set()
+                    while True:
+                        with TemporaryDirectory(dir=folder) as attempt:
+                            rows, gaps, fields, answers = fill_step(page, form, step, store, scope, card,
+                                profile, cfg, facts, Path(attempt), placeholders, originals=live, written=written)
+                        if not gaps:
+                            break
+                        if not live and not placeholders and any(f.file_upload for f in gaps):
+                            raise ValueError('Workday requires an attachment and dry-run uploads are disabled.')
+                        gap_ids = {step + '/' + f.id for f in gaps}
+                        pending = [f.model_copy(update={'required':True}) for f in fields if f.id in gap_ids]
+                        for key in gap_ids:
+                            answers[key]['value'] = None
+                        card = await_answer(page, step, card, pending, {key:answers[key] for key in gap_ids})
+                        candidate_answers.update(gap_ids)
                     for row in rows:
+                        row['candidate_answer'] = step + '/' + row['id'] in candidate_answers
                         row['id'] = f"{number}/{row['id']}"
                     result['readback'].extend(rows)
-                    page.screenshot(path=str(shot), full_page=True)
-                    if gaps:
-                        result['unanswered'] = [f.model_dump() for f in gaps]
-                        raise ValueError('Workday needs answers: ' + ', '.join(f.label for f in gaps))
-                    advanced = f'prev => {{const next=({STEP})();return next && next !== prev}}'
-                    next_button.click()
-                    try:
-                        page.wait_for_function(advanced, arg=step, timeout=16000)
-                    except PlaywrightError:
-                        # A click during a pending save is sometimes ignored; retry once.
-                        settle(page)
-                        next_button.click()
-                        page.wait_for_function(advanced, arg=step, timeout=16000)
+                    capture(shot)
+                    advance_step(page, next_button, step)
                 else:
                     raise ValueError('Workday wizard exceeded its step limit.')
             except ValueError as exc:
                 result['reason'] = str(exc) if type(exc) is ValueError else 'Workday form could not be read.'
             except PlaywrightError:
-                result['reason'] = 'Workday could not verify the next control or step.'
+                if guard.sent:
+                    result['submit_clicked'] = True
+                if result['status'] != 'verification_pending':
+                    result['reason'] = 'Workday could not verify the next control or step.'
             finally:
-                page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
+                result['screenshot_captured'] = capture(screenshot)
         finally:
             browser.close()
     return result

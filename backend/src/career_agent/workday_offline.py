@@ -1,5 +1,8 @@
 """Synthetic Workday tenant for the offline CLI and browser integration tests."""
+import hashlib
 import json
+from email import policy
+from email.parser import BytesParser
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -33,7 +36,7 @@ def seed_workday(store, scope):
 
 HTML = r"""<!doctype html><meta charset="utf-8"><main id="app"></main><script>
 const root=document.getElementById('app'), mode=MODE, draft='/wday/cxs/example/jobapplication/fictional/';
-const values = {}, write=(path, data='{}')=>fetch(path,{method:'POST',body:data});
+const values = SAVED_VALUES, resumed = Object.keys(values).length > 0, write=(path, data='{}')=>fetch(path,{method:'POST',body:data});
 const button=(text,fn,id='')=>{const b=document.createElement('button'); b.textContent=text;
   b.type='button'; b.dataset.automationId=id; b.onclick=fn; root.appendChild(b); return b;};
 button('Apply',()=>{root.innerHTML='';
@@ -53,6 +56,7 @@ function auth(create){
       username:root.querySelector('input[type=email]').value,password:passwords[0].value}));
     if(!r.ok) return;
     if(mode==='verification') root.innerHTML='<h1>Check your inbox</h1><p>Verify your email to continue.</p>';
+    else if(resumed) {root.innerHTML='';button('Continue Application',()=>step(5));}
     else step(0);
   },create?'createAccountSubmitButton':'signInSubmitButton');
   button(create?'Sign In':'Create Account',()=>auth(!create),create?'signInLink':'createAccountLink');
@@ -61,10 +65,43 @@ const pages=['My Information','My Experience','Application Questions','Voluntary
 const input=(id,label,kind='text',req=true)=>'<div data-automation-id="formField-'+id+'"><label>'+label
   +'<input data-automation-id="'+id+'" type="'+kind+'" '+(req?'required':'')+'></label></div>';
 function step(n) {
+  delete root.dataset.automationId;
   const title=pages[n];root.innerHTML='<h2>'+title+'</h2>';
   if(n===0) root.insertAdjacentHTML('beforeend',input('legalNameSection_firstName','Given Name')+input('email','Email','email'));
-  if(n===1) root.insertAdjacentHTML('beforeend',input('file-upload-input-ref','Resume/CV','file'));
-  if(n===2 && mode==='unknown') root.insertAdjacentHTML('beforeend',input('unmapped','Which instrument certification do you hold?'));
+  if((mode==='early_question' && n===0) || (mode==='upload_question' && n===1))
+    root.insertAdjacentHTML('beforeend',input('unmapped','Which instrument certification do you hold?'));
+  if(n===1) {
+    const upload=()=>root.insertAdjacentHTML('beforeend',input('file-upload-input-ref','Resume/CV','file'));
+    if(values['file-upload-input-ref']) {
+      const item=document.createElement('div');item.dataset.automationId='file-upload-item';
+      const container=document.createElement('section');container.dataset.automationId='formField-resumeAttachments';
+      const name=document.createElement('span');name.dataset.automationId='file-upload-item-name';
+      name.textContent=values['file-upload-input-ref'];item.appendChild(name);container.appendChild(item);root.appendChild(container);
+      const remove=button('Remove file',()=>{delete values['file-upload-input-ref'];item.remove();upload();},'delete-file');
+      item.appendChild(remove);
+    } else upload();
+    const file = root.querySelector('input[type=file]');
+    if(file) file.addEventListener('change',async()=>{
+      const data = new FormData();data.append('file',file.files[0]);
+      const response=await write('/wday/cxs/example/attachments',data);
+      if(response.ok && mode==='upload_question') {
+        values['file-upload-input-ref']=file.files[0].name;
+        const name=document.createElement('span'); name.dataset.automationId='file-upload-item-name';
+        name.textContent=file.files[0].name;file.replaceWith(name);
+      }
+    });
+  }
+  if(n>0) button('Back',()=>step(n-1));
+  if(n===1) {
+    root.insertAdjacentHTML('beforeend','<p>Successfully uploaded</p>');
+    if(mode==='extra_file') root.insertAdjacentHTML('beforeend','<section><h3>Additional documents</h3>'
+      +'<div data-automation-id="file-upload-item"><span data-automation-id="file-upload-item-name">other-document.pdf</span></div></section>');
+  }
+  if(n===2 && mode!=='unknown' && mode!=='choices') root.insertAdjacentHTML('beforeend',input('notes','Additional comments','text',false));
+  if(n===2 && ['unknown','lost_answer','conditional'].includes(mode)) root.insertAdjacentHTML('beforeend',input('unmapped','Which instrument certification do you hold?'));
+  if(n===2 && mode==='conditional') root.querySelector('[data-automation-id=unmapped]').oninput=()=>{
+    if(!root.querySelector('[data-automation-id=issuer]')) root.insertAdjacentHTML('beforeend',input('issuer','Who issued it?'));
+  };
   if(n===2 && mode==='choices') {
     root.insertAdjacentHTML('beforeend','<fieldset data-automation-id="formField-previousWorker"><legend>Previously employed here? *</legend>'
       +'<label><input type=radio name=worker required>Yes</label><label><input type=radio name=worker>No</label></fieldset>'
@@ -86,10 +123,28 @@ function step(n) {
     root.dataset.automationId='applyFlowReviewPage';
     root.insertAdjacentHTML('beforeend','<p id=summary></p><output id=clicks>Submit clicks 0</output>');
     root.querySelector('#summary').textContent=Object.values(values).join(' · ');
+    for(const [question, value] of [
+      ['Which instrument certification do you hold?', values.unmapped], ['Who issued it?',values.issuer],
+      ['Unrelated question',mode==='lost_answer' ? 'Fixture certificate' : null]]) {
+      if(!value) continue;
+      const pair=document.createElement('dl'), label=document.createElement('dt'), answer=document.createElement('dd');
+      label.textContent=question;answer.textContent=value;pair.append(label,answer);root.appendChild(pair);
+    }
     window.submitClicks=0;
-    button('Submit',()=>{root.querySelector('#clicks').textContent='Submit clicks '+(++window.submitClicks);write(draft+'finalize');});
+    button('Submit',async()=>{root.querySelector('#clicks').textContent='Submit clicks '+(++window.submitClicks);
+      const response=await write(draft+'finalize');const receipt=await response.json();
+      if(receipt.id) root.innerHTML='<h2>Your application was submitted</h2>';});
     // Finalize stays blocked. A draft GET (and draft writes that load the summary) may still run until Python locks after capture.
     write(draft+'address').catch(()=>{});fetch('/review-beacon').catch(()=>{});return;
+  }
+  // A newly opened wizard reads the draft saved by earlier page visits.
+  for(const e of root.querySelectorAll('input:not([type=file]),select')) {
+    const key=e.name||e.dataset.automationId||e.tagName, value=values[key];
+    if(value==null) continue;
+    if(e.type==='radio') e.checked=e.parentElement.innerText.trim()===value;
+    else if(e.tagName==='SELECT') {const opt=[...e.options].find(o=>o.text===value);if(opt)e.value=opt.value;}
+    else if(e.type==='checkbox') e.checked=value==='Yes';
+    else e.value=value;
   }
   // A finalization attempt outside Review must also be denied.
   if(n===0) write(draft+'finalize').catch(()=>{});
@@ -98,9 +153,14 @@ function step(n) {
     for(const e of root.querySelectorAll('input,select')) {
       if(e.type==='radio' && !e.checked) continue;
       values[e.name||e.dataset.automationId||e.tagName]=e.files?.[0]?.name||
-        (e.type==='radio'?e.parentElement.innerText.trim():e.selectedOptions?.[0]?.text||e.value);
+        (e.type==='radio'?e.parentElement.innerText.trim():e.type==='checkbox'?(e.checked?'Yes':'No'):e.selectedOptions?.[0]?.text||e.value);
     }
-    const r=await write(draft+'source');if(r.ok) setTimeout(()=>step(n+1),40);
+    if(mode==='lost_save' && n===1) {
+      await write(draft+'workexperiences',JSON.stringify(values)).catch(()=>{});
+      setTimeout(()=>step(n+1),40);return;
+    }
+    if(mode==='lost_answer') delete values.unmapped;
+    const r=await write(draft+'source',JSON.stringify(values));if(r.ok || mode==='unsaved') setTimeout(()=>step(n+1),40);
   });
 }
 </script>"""
@@ -109,6 +169,7 @@ function step(n) {
 @contextmanager
 def local_wizard(mode='normal'):
     requests = []
+    saved = {'file-upload-input-ref': 'older-resume.pdf'} if mode == 'occupied' else {}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -119,13 +180,30 @@ def local_wizard(mode='normal'):
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.end_headers()
-            self.wfile.write(HTML.replace('MODE', json.dumps(mode)).encode())
+            self.wfile.write(HTML.replace('MODE', json.dumps(mode)).replace('SAVED_VALUES', json.dumps(saved).replace('<',r'\u003c')).encode())
 
         def do_POST(self):
-            self.rfile.read(int(self.headers.get('content-length', 0)))
+            body = self.rfile.read(int(self.headers.get('content-length', 0)))
+            if self.path.endswith('/attachments'):
+                envelope = b'Content-Type: ' + self.headers['Content-Type'].encode() + b'\r\n\r\n' + body
+                message = BytesParser(policy=policy.default).parsebytes(envelope)
+                for part in message.iter_parts():
+                    if part.get_filename():
+                        requests.append(('file_sha256', hashlib.sha256(part.get_payload(decode=True)).hexdigest()))
+            if self.path.endswith('/source'):
+                updated = json.loads(body)
+                if mode == 'lost_edit' and updated.get('legalNameSection_firstName') == 'Edited':
+                    updated['legalNameSection_firstName'] = 'Example'
+                saved.update(updated)
             requests.append(('POST', self.path))
-            self.send_response(200)
+            if mode == 'lost_save' and self.path.endswith('/workexperiences'):
+                self.close_connection = True
+                return
+            self.send_response(503 if mode == 'unsaved' and self.path.endswith('/source') else 200)
             self.end_headers()
+            if self.path.endswith('/finalize'):
+                receipt = {'id': 'fixture-receipt'} if mode != 'unconfirmed' else {}
+                self.wfile.write(json.dumps(receipt).encode())
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     worker = Thread(target=server.serve_forever, daemon=True)
@@ -138,7 +216,7 @@ def local_wizard(mode='normal'):
         worker.join()
 
 
-def fixture_fill(store, scope, card, form, screenshot, event):
+def fixture_fill(store, scope, card, form, screenshot, event, await_answer):
     from .deck_workday import fill_workday
     with local_wizard() as (url, _):
-        return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), screenshot, event)
+        return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), screenshot, event, await_answer)

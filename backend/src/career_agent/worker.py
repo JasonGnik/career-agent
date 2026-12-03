@@ -2,11 +2,12 @@
 
 The daemon-owner lock protects startup recovery. The separate worker.lock is held
 only while recovering/advancing/executing, so explicit journeys can run while the
-daemon is idle or paused. All browser/model execution remains serialized.
+daemon is idle or paused. Approved Workday tabs remain available between queue turns.
 """
 import fcntl
 import os
 import time
+from threading import Thread
 from pathlib import Path
 from .store import Store
 from .finder.queue import execute_finder
@@ -16,7 +17,7 @@ from .writing import execute_writing
 from .campaigns import advance_campaigns
 
 
-def tick(store, *, recover=False):
+def tick(store, *, recover=False, keep_tabs=False):
     """Run at most one generic queued stage; never wait while holding the lease.
 
     Returns (executed, recovery_finished). A busy journey leaves recovery pending.
@@ -45,7 +46,12 @@ def tick(store, *, recover=False):
             execute_finder(store, run)
         elif agent == 'apply_deck':
             from .apply_deck import execute_deck
-            execute_deck(store, run)
+            payload = run['payload']
+            card = store.get(run['scope'], 'apply_card', f"finder-{payload['finder_id']}") if keep_tabs and payload['stage'] == 'fill' else None
+            if card and card.get('workday_on_approval'):
+                Thread(target=execute_deck, args=(store, run), name='workday-' + run['id'], daemon=True).start()
+            else:
+                execute_deck(store, run)
         elif agent == 'writing':
             execute_writing(store, run)
         else:
@@ -61,10 +67,10 @@ def main():
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit('A local worker is already running')
-        print('Shared agent worker ready; all runs execute sequentially', flush=True)
+        print('Shared agent worker ready', flush=True)
         recovery_pending = True
         while True:
-            executed, recovered = tick(store, recover=recovery_pending)
+            executed, recovered = tick(store, recover=recovery_pending, keep_tabs=True)
             recovery_pending = not recovered
             if not executed:
                 time.sleep(0.5)

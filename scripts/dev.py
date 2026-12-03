@@ -1,4 +1,5 @@
 """Start local API, one worker and frontend; Ctrl-C stops all owned processes."""
+import argparse
 import os
 import signal
 import subprocess
@@ -6,6 +7,12 @@ import time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--live-submit', action='store_true', help='Enable live submission after Yes, including Workday sign-in and candidate account creation if required.')
+args = parser.parse_args()
+backend_env = os.environ.copy()
+if args.live_submit:
+    backend_env['CAREER_ALLOW_SUBMIT'] = '1'
 children = []
 try:
     for command, cwd in [
@@ -13,7 +20,7 @@ try:
         (["uv", "run", "python", "-m", "career_agent.worker"], root / "backend"),
         (["npm", "run", "dev"], root / "web"),
     ]:
-        children.append(subprocess.Popen(command, cwd=cwd, start_new_session=True))
+        children.append(subprocess.Popen(command, cwd=cwd, env=backend_env if cwd == root / "backend" else None, start_new_session=True))
     print("Career Agent: http://127.0.0.1:3000", flush=True)
     print("Finder: http://127.0.0.1:3000/finder · API: http://127.0.0.1:8000/docs", flush=True)
     print("Live Finder setup in backend/.env: CAREER_ALLOW_LIVE=1, CAREER_RUN_CAP_USD=1, "

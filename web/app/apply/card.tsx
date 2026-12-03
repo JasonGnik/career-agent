@@ -1,17 +1,21 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
 import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
 import { fieldSummary, sourceLabel, type Card, type Field, type Value } from './state';
 
-function AnswerInput({field, value, change, upload, filename}: {
+export function AnswerInput({field, value, change, upload, filename}: {
   field: Field; value: Value; change: (v: Value) => void; upload: (file: File) => void; filename?: string
 }) {
+  const choicesId = useId();
   const id = 'question-' + field.id;
   if (field.type === 'file') return <><input id={id} aria-label={field.label || field.id} type="file" accept="application/pdf" onChange={e => {
     if (e.target.files?.[0]) upload(e.target.files[0]);
   }}/>{filename && <small>{filename}</small>}</>;
+  if (field.raw_type === 'prompt') return <><input id={id} aria-label={field.label} list={choicesId}
+    value={typeof value === 'string' ? value : ''} onChange={e => change(e.target.value)}/>
+    <datalist id={choicesId}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</datalist></>;
   if (field.type === 'unsupported') return <p>Complete this control on the employer form.</p>;
   if (['boolean','single_select','multi_select'].includes(field.type)) {
     const multi = field.type === 'multi_select';
@@ -43,6 +47,9 @@ export function ApplyCard({card, live, saveDecision, next}: {
   const [error, setError] = useState('');
   const editRef = useRef<HTMLTextAreaElement>(null);
   const fields = card.form?.fields.filter(f => f.type !== 'hidden') ?? [];
+  const waiting = card.status === 'awaiting_answer';
+  const publicWorkday = card.job.ats === 'workday' && !fields.length;
+  const requiresLive = publicWorkday && !live && !card.offline;
   const letterFields = card.letter_field_ids ?? fields.filter(f => ['file','text','textarea'].includes(f.type)
     && /cover[\s_-]*letter/i.test(f.label + ' ' + f.name)
     && !card.answers?.[f.id]?.reason.includes('personal acknowledgement')).map(f => f.id);
@@ -63,9 +70,9 @@ export function ApplyCard({card, live, saveDecision, next}: {
     try { await fn(); } catch (e) {setError(e instanceof Error ? e.message : 'Could not save this card.');}
     finally {lock.current = false; setBusy(false);}
   }
-  function decide(action: 'accept'|'reject'|'save', anyway=false, note='') {
+  function decide(action: 'accept'|'reject'|'save'|'later', anyway=false, note='') {
     return perform(async () => {
-      await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember}, action !== 'save');
+      await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember}, action === 'accept' || action === 'reject');
     });
   }
   const labels = fields.map(f => f.label || f.id);
@@ -110,7 +117,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
           e.preventDefault();
           move(question + (e.key === 'ArrowLeft' ? -1 : 1), tabs.current?.contains(target as Node));
           break;
-        case 'y': if (!summary.missing.length) {e.preventDefault(); void decide('accept');} break;
+        case 'y': if (!requiresLive && !summary.missing.length) {e.preventDefault(); void decide(waiting ? 'save' : 'accept');} break;
         case 'e': if (showLetter) {e.preventDefault(); editLetter();} break;
         case 'n': e.preventDefault(); void decide('reject'); break;
       }
@@ -134,9 +141,11 @@ export function ApplyCard({card, live, saveDecision, next}: {
       <div className="graphite-scroll">
         <div className="graphite-question" key={question} role="tabpanel" id="apply-proposal"
           aria-labelledby={labels.length ? 'apply-tab-' + question : undefined}>
-          <p className="g-label">{isLetter ? 'Document' : 'Question'} {number(labels.length ? question + 1 : 0)} / {number(labels.length)}</p>
-          <h2>{labels[question] || 'No application questions'}</h2>
+          {!publicWorkday && <p className="g-label">{isLetter ? 'Document' : 'Question'} {number(labels.length ? question + 1 : 0)} / {number(labels.length)}</p>}
+          <h2>{publicWorkday ? 'Workday questions open after Yes' : labels[question] || 'No application questions'}</h2>
           {field?.description && <p className="graphite-detail">{field.description.replace(/<[^>]+>/g,' ')}</p>}
+          {requiresLive && <p>Enable live submission to start this Workday application.</p>}
+          {publicWorkday ? <p>Yes opens the employer form and fills it with your profile and resume. Any question that needs you returns at the end of this stack.</p> :
           <fieldset className="graphite-answer" disabled={busy}>
             <label className="g-label" htmlFor={isLetter ? 'letter' : field ? 'question-' + field.id : undefined}>
               {isLetter ? 'Proposed cover letter' : 'Proposed answer'}{field?.required && ' · Required'}
@@ -149,7 +158,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
                 const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(field.id)}`,{method:'POST',body:data});
                 change(result.token); setNames(prev => ({...prev,[field.id]:file.name}));
               })}/> : <p>This form has no editable answers.</p>}
-          </fieldset>
+          </fieldset>}
           {!!labels.length && <div className="graphite-source">
             <h3 className="g-label">Source{answer && ' · ' + sourceLabel(answer)}</h3>
             {answer?.evidence?.map((item,i) => <div key={i}>
@@ -167,15 +176,15 @@ export function ApplyCard({card, live, saveDecision, next}: {
         <aside className="graphite-tools" aria-label="Application actions">
           {card.already_applied && <p>Prior application activity at {card.job.company} on {card.already_applied}</p>}
           {card.flags?.map(flag => <p key={flag}>{flag}</p>)}
-          <p>{summary.total} questions · {summary.filled} filled · {needYou.length} need you</p>
+          {!publicWorkday && <p>{summary.total} questions · {summary.filled} filled · {needYou.length} need you</p>}
           {(Object.keys(edits).length > 0 || fields.some(f => card.answers?.[f.id]?.source === 'model draft')) &&
             <label><input type="checkbox" disabled={busy} checked={remember} onChange={e => setRemember(e.target.checked)}/> Save eligible answers for reuse</label>}
           <div className="graphite-extra-actions">
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
-            {dirty && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-            {!!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
+            {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
+            {!waiting && !live && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
             <button disabled={busy || skipping} onClick={() => setSkipping(true)}>Skip with reason</button>
-            {next && <button disabled={busy} onClick={next}>Next card</button>}
+            {next && !waiting && <button disabled={busy} onClick={next}>Next card</button>}
           </div>
         </aside>
       </div>
@@ -184,10 +193,12 @@ export function ApplyCard({card, live, saveDecision, next}: {
       {error && <p role="alert">{error}</p>}
       {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
         <div className="graphite-decision-row">
-          <div><strong>Approve this application?</strong><small>← → questions</small></div>
-          <p className="graphite-scope">Yes {live ? 'approves live submission' : 'approves a dry run'}. No skips this application.</p>
+          <div><strong>{waiting ? 'Workday is waiting for your answer' : 'Approve this application?'}</strong><small>← → questions</small></div>
+          <p className="graphite-scope">{waiting ? 'Your application tab is open. Answer here to continue.' : <>Yes {live ? 'approves live submission' : 'approves a dry run'}. No skips this application.</>}</p>
           <div className="graphite-buttons">
-            <button className="graphite-yes" disabled={busy || !!summary.missing.length} onClick={() => decide('accept')}><kbd aria-hidden="true">Y</kbd> Yes</button>
+            <button className="graphite-yes" disabled={busy || requiresLive || !!summary.missing.length} onClick={() => decide(waiting ? 'save' : 'accept')}>
+              <kbd aria-hidden="true">Y</kbd> {waiting ? 'Continue application' : 'Yes'}</button>
+            {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
             <button disabled={busy} onClick={() => decide('reject')}><kbd aria-hidden="true">N</kbd> No</button>
           </div>
         </div>}

@@ -6,8 +6,8 @@ test.beforeEach(async ({page}) => {
   await page.route('**/api/apply-deck/*/manual-materials', r => r.fulfill({json:{answers:{}, letter:''}}));
 });
 
-test('Workday goes to the follow-up stack without queuing a browser fill', async ({page}) => {
-  const card:Card = {finder_id:2, version:1, status:'ready', reason:'',
+test('Workday email verification stays in follow-up without queuing a fill', async ({page}) => {
+  const card:Card = {finder_id:2, version:1, status:'needs_manual', reason:'Workday account needs email verification',
     job:{company:'Example Instruments', title:'Fixture Engineer', location:'Sample City', ats:'workday',
       url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'},
     form:{fields:[]}, letter:'', answers:{}};
@@ -19,8 +19,43 @@ test('Workday goes to the follow-up stack without queuing a browser fill', async
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
   await expect(page.getByRole('button',{name:'Yes',exact:true})).toHaveCount(0);
   const row = page.locator('details').filter({has: page.getByText('Example Instruments · Fixture Engineer · Workday · Needs attention / manual')});
-  await expect(row.locator('summary')).toContainText('Open the Workday posting and sign in yourself if prompted.');
+  await expect(row.locator('summary')).toContainText('Verify your email with Workday and continue on the employer site.');
   await expect(page.getByRole('heading', {name:'Submitted (0)', exact:true})).toBeVisible();
+});
+
+test('Workday opens on Yes and returns a question after the remaining cards', async ({page}) => {
+  const card:Card = {finder_id:2, version:4, status:'ready', reason:'',
+    job:{company:'Example Instruments', title:'Fixture Engineer', location:'Remote', ats:'workday',
+      url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'}, form:{fields:[]},answers:{}};
+  const other:Card = {...card, finder_id:3, job:{...card.job,title:'Second role'}};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card,other], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true}}));
+  await page.route('**/api/apply-deck/*/decision', r => {
+    const body = r.request().postDataJSON();
+    if (body.action === 'accept') {
+      expect(body).toMatchObject({version:4,live:true,edits:{}});
+      card.status='awaiting_answer'; card.version++;
+      card.form={fields:[{id:'Questions/cert', label:'Which certificate?', type:'text', required:true, options:[]}]};
+      card.answers={'Questions/cert':{value:null,source:'',reason:'Needs you',needs_review:true}};
+    } else if (body.action === 'reject') other.status='rejected_by_user';
+    else if (body.action === 'later') card.version++;
+    else {
+      expect(body).toMatchObject({action:'save',edits:{'Questions/cert':'Fixture certificate'}});
+      card.status='filling';
+    }
+    return r.fulfill({json:{}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByText('Live submission enabled')).toBeVisible();
+  await expect(page.getByText('Workday questions open after Yes')).toBeVisible();
+  await page.getByRole('button',{name:'Yes',exact:true}).click();
+  await expect(page.locator('article')).toContainText('Second role');
+  await page.getByRole('button',{name:'No',exact:true}).click();
+  await expect(page.getByText('Your application tab is open.',{exact:false})).toBeVisible();
+  await page.getByRole('button',{name:'Answer later'}).click();
+  await page.getByRole('textbox',{name:'Which certificate?'}).fill('Fixture certificate');
+  await page.getByRole('button',{name:'Continue application'}).click();
+  await expect(page.getByRole('heading',{name:'Fill in progress (1)'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();
 });
 
 test('edit and accept a prepared card, inspect dry run, skip with No', async ({page}) => {

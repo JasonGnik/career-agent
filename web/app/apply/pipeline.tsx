@@ -75,13 +75,15 @@ function PipelineRow({item, status, manual, retry, review}: {
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span>{item.job.company || 'Company unavailable'} · {item.job.title || 'Role unavailable'} · {boardName(item.job)} · {status}</span>
       {manual && <small className="manual-step">{followUpStep(item)}</small>}</summary>
-    {canReview && <p>Review the card and approve a dry-run fill when the answers are ready.</p>}
+    {canReview && <p>Review the questions and proposed answers.</p>}
     {canReview && review && <button className="finder-new" onClick={() => review(id)}>Open review card</button>}
     {item.reason && <p>{item.reason}</p>}
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
     {url && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
     {manual && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath}/>}
+    {retry && id != null && item.can_prepare_workday &&
+      <button className="finder-new" onClick={() => void retry(id)}>Return Workday job to review</button>}
     {retry && id != null && item.status === 'needs_manual' && !item.accepted_at
       && (supportsFill(item.job) || (boardName(item.job) === 'Job aggregator' && !item.job.ats))
       && <button className="finder-new" onClick={() => void retry(id)}>Retry preparation</button>}

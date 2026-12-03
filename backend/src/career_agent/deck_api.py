@@ -4,14 +4,14 @@ from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field
 
-from .apply_deck import KIND, app_id, attachment, deck, decide, enqueue_prep, queue_found_jobs
+from .apply_deck import KIND, app_id, attachment, deck, decide, enqueue_prep, legacy_workday_draft, queue_found_jobs
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .applications import tracker_summary
 
 
 class Decision(StrictModel):
-    action: Literal['accept','reject','save']
+    action: Literal['accept','reject','save','later']
     version: int
     edits: dict[str, str | list[str] | None] = Field(default_factory=dict)
     letter: str | None = Field(default=None, max_length=12000)
@@ -74,7 +74,7 @@ def deck_router(store, scope):
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
         try:
-            card = decide(store, scope, job_id, allow_workday=False, **body.model_dump())
+            card = decide(store, scope, job_id, **body.model_dump())
             return {'status': card['status']}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -82,7 +82,7 @@ def deck_router(store, scope):
     @router.post('/{job_id}/retry', status_code=202)
     def retry(job_id: int):
         card = store.get(scope, KIND, app_id(job_id))
-        if not card or card['status'] != 'needs_manual' or card.get('accepted_at'):
+        if not card or not (legacy_workday_draft(card) or card['status'] == 'needs_manual' and not card.get('accepted_at')):
             raise HTTPException(409, 'Only interrupted or failed preparations can be retried.')
         try:
             card = enqueue_prep(store, scope, job_id, offline=card.get('offline', False), from_review=True)
@@ -93,7 +93,7 @@ def deck_router(store, scope):
     @router.post('/{job_id}/attachment')
     def upload(job_id: int, field: str, file: UploadFile = File()):
         card = store.get(scope, KIND, app_id(job_id))
-        if not card or card['status'] not in ('ready','needs_you') or not any(
+        if not card or card['status'] not in ('ready','needs_you','awaiting_answer') or not any(
                 f['id'] == field and f['type'] == 'file' for f in card['form']['fields']):
             raise HTTPException(409, 'File field unavailable.')
         try:

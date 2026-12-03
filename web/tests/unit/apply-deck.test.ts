@@ -59,7 +59,6 @@ test('pipeline keeps dry runs and approved fills separate from submissions', () 
 
 test('manual boards identify the destination and keep ready cards out of the fill deck', () => {
   for (const [url, board] of [
-    ['https://tenant.wd5.myworkdayjobs.com/careers/job/123', 'Workday'],
     ['https://jobs.icims.com/jobs/123', 'iCIMS'],
     ['https://jobs.smartrecruiters.com/employer/123', 'SmartRecruiters'],
     ['https://www.indeed.com/viewjob?jk=123', 'Indeed'],
@@ -86,6 +85,7 @@ test('the decision stack requires prepared questions on a supported board', () =
     fields:[{id:'name', type:'text', label:'Name', required:true, options:[]}],
   }};
   assert.ok(reviewable(ready));
+  assert.ok(reviewable({...ready, job:{...job,url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'}}));
   assert.ok(reviewable({...ready, status:'needs_you'}));
   assert.ok(!reviewable({...ready, form:undefined}));
   assert.ok(!reviewable({...ready, form:{fields:[]}}));
