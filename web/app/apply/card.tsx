@@ -121,7 +121,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
   function change(value: Value) {
     setEdits(prev => ({...prev, [field.id]:value}));
   }
-  return <article ref={article} className="graphite-card" aria-busy={busy}>
+  return <article tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}>
     <i className="graphite-ticks" aria-hidden="true"/>
     <Posting card={card}/>
     <section className="graphite-proposal" aria-label="Proposed application">

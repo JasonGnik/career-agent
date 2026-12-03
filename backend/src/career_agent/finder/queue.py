@@ -61,6 +61,12 @@ def enqueue(store, scope, submitted=None):
     return run_id
 
 
+def latest_run(db, scope):
+    return db.execute("""SELECT id,status FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='finder'
+        AND coalesce(json_extract(payload,'$.dry_run'),0)=0 ORDER BY created_at DESC, id DESC LIMIT 1""",
+                      (scope,)).fetchone()
+
+
 def execute_finder(store, run):
     payload, scope, run_id = run['payload'], run['scope'], run['id']
     try:
@@ -83,4 +89,13 @@ def execute_finder(store, run):
     except Exception as exc:
         # Keep the shared daemon available for the next job. Raw transport errors may be private.
         status, message = 'failed', f'Finder stopped ({type(exc).__name__})'
+    # Already-discovered jobs can survive even a partial search. Prepare them independently of the browser.
+    from ..apply_deck import queue_found_jobs
+    try:
+        queue_found_jobs(store, scope, run_id=run_id)
+    except Exception:
+        # Keep the search outcome and the daemon. Application review can queue any remaining rows.
+        if status == 'completed':
+            status = 'partial'
+        message += ' Open Application review to retry preparation.'
     store.finish(scope, run_id, status, {'summary': message})

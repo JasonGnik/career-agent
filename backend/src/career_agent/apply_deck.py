@@ -31,7 +31,7 @@ from .finder.backlog import Backlog, company_key, visible_job_ids
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.criteria import review_priority
-from .finder.queue import engine_criteria, saved_settings
+from .finder.queue import engine_criteria, latest_run, saved_settings
 from .finder.profile import profile_summary
 from .store import Store, ident, now
 
@@ -44,11 +44,13 @@ def app_id(job_id):
     return 'finder-' + str(int(job_id))
 
 
-def web_fill_supported(job, form=None):
+def web_fill_supported(job, form=None, answers=None):
     posting = parse_posting(job.get('employer_url') or job.get('url'))
     if not posting or form is None:
         return posting is not None
-    return form.get('ats') == posting.ats and form.get('apply_url') == posting.apply_url
+    fields = form.get('fields')
+    return (bool(fields) and form.get('ats') == posting.ats and form.get('apply_url') == posting.apply_url
+            and all(isinstance((answers or {}).get(field['id']), dict) for field in fields))
 
 
 def _card(db, scope, job_id):
@@ -105,6 +107,8 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         existing = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
                               (scope, KIND, app_id(job_id))).fetchone()
         if existing:
+            if from_review and from_finder:
+                raise ValueError('Preparation already queued.')
             current = json.loads(existing[0])
             if refresh:
                 tracked = db.execute("SELECT payload FROM records WHERE scope=? AND kind='application' AND id=?",
@@ -123,7 +127,7 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         job.update(overall=row['overall'], band=verdict_band(row['overall']) if row['overall'] is not None else None)
         rid = queue(db, scope, job_id, 'prepare', offline)
         card = current if existing else {}
-        card.update(finder_id=job_id, job=job, prep_run_id=rid, offline=offline)
+        card.update(finder_id=job_id, job=job, prep_run_id=rid, offline=offline, public_form_only=from_review)
         transition(db, scope, card, 'preparing', reason='')
         return card
 
@@ -202,6 +206,8 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     if not posting:
         return 'unsupported', dict(job=job, reason='This posting has no supported application form.')
     if posting.ats == 'workday':
+        if card.get('public_form_only'):
+            return 'unsupported', dict(job=job, reason='Workday application questions appear after sign-in.')
         if card.get('offline'):
             import httpx
             from .workday_offline import posting_response
@@ -294,7 +300,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             raise ValueError('This Finder job is no longer active.')
         if action == 'accept':
             require_review_label(db, scope, job_id)
-        if action == 'accept' and not allow_workday and not web_fill_supported(card['job'], card.get('form') or {}):
+        if action == 'accept' and not allow_workday and not web_fill_supported(card['job'], card.get('form') or {}, card.get('answers')):
             raise ValueError('Continue manually on the employer site.')
         if action == 'accept' and live != (submit_enabled() and not card.get('offline') and card['form']['ats'] != 'workday'):
             raise ValueError('Submit mode changed. Reload the deck before accepting.')
@@ -451,20 +457,32 @@ def review_order(job, job_id, labels, criteria, today):
     return (labels.get(job_id, {}).get('label') != 'yes', *review_priority(job, criteria, today), job_id)
 
 
-def saved_ids(store, scope, *, include_new=False):
+def saved_ids(store, scope, *, include_new=False, run_id=None):
     labels = labels_for(store, scope)
     criteria = engine_criteria(saved_settings(store, scope))
     today = datetime.now(timezone.utc).date()
     with store.db() as db:
         visible = visible_job_ids(db, scope)
         rows = db.execute("""SELECT id, posting FROM finder_jobs f
-            WHERE scope=? AND (status='saved' OR (? AND status='new'))
+            WHERE scope=? AND (status='saved' OR (? AND status='new')) AND (? IS NULL OR run_id=?)
             AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind=? AND r.id='finder-'||f.id)
-            """, (scope, include_new, KIND))
+            """, (scope, include_new, run_id, run_id, KIND))
         jobs = [(job_id, json.loads(posting)) for job_id, posting in rows
                 if job_id in visible and labels.get(job_id, {}).get('label') != 'no']
     jobs.sort(key=lambda row: review_order(row[1], row[0], labels, criteria, today))
     return [job_id for job_id, _ in jobs]
+
+
+def queue_found_jobs(store, scope, *, run_id=None):
+    queued = 0
+    for job_id in saved_ids(store, scope, include_new=True, run_id=run_id):
+        try:
+            enqueue_prep(store, scope, job_id, from_finder=True, from_review=True)
+        except ValueError:
+            # Another request can prepare, skip or label this job after the snapshot.
+            continue
+        queued += 1
+    return queued
 
 
 def deck(store, scope):
@@ -474,6 +492,12 @@ def deck(store, scope):
     labels = labels_for(store, scope)
     cards.sort(key=lambda card: review_order(card['job'], card['finder_id'], labels, criteria, today))
     with store.db() as db:
+        run = latest_run(db, scope)
+        visible = visible_job_ids(db, scope, include_history=True)
+        rows = db.execute("""SELECT id,status,json_extract(posting,'$.title') AS title,
+            json_extract(posting,'$.company') AS company FROM finder_jobs WHERE scope=? ORDER BY id DESC""", (scope,))
+        found_jobs = [{**dict(row), 'excluded': labels.get(row['id'], {}).get('label') == 'no'}
+                      for row in rows if row['id'] in visible]
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
     skipped.update(job_id for job_id, label in labels.items() if label.get('label') == 'no')
     skipped_cards = [dict(card, status='skipped') for card in cards
@@ -501,7 +525,7 @@ def deck(store, scope):
             form_to_review = card.get('form') or {}
             card['job']['description'] = job.get('description')
             card['job']['snapshot'] = build_snapshot({**job, 'location': job.get('location_source') or job.get('location')})
-        card['job']['web_fill_supported'] = web_fill_supported(job, form_to_review)
+        card['job']['web_fill_supported'] = web_fill_supported(job, form_to_review, card.get('answers'))
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
@@ -530,8 +554,12 @@ def deck(store, scope):
             employer_url=job.get('employer_url'), url=record.get('url') or job.get('url'))
         posting['web_fill_supported'] = web_fill_supported(posting)
         pipeline.append(dict(id=record['id'], status=status, job=posting))
+    prepared_ids = {card['finder_id'] for card in cards + skipped_cards}
+    unprepared = sum(job['status'] in ('new', 'saved') and not job['excluded'] and job['id'] not in prepared_ids
+                     for job in found_jobs)
     counts = Counter(c['status'] for c in cards)
-    return dict(cards=cards, pipeline=pipeline, counts=counts, unprepared=len(saved_ids(store, scope, include_new=True)), submit_enabled=submit_enabled(),
+    return dict(cards=cards, pipeline=pipeline, found_jobs=found_jobs, finder_run=dict(run) if run else None,
+                counts=counts, unprepared=unprepared, submit_enabled=submit_enabled(),
                 placeholder_files=dry_run_placeholder_files(), cost_usd=sum(c.get('cost_usd',0) for c in cards))
 
 

@@ -1,6 +1,6 @@
 # Finder to application review
 
-Open **Application review** from the home page or visit `/apply`. Select **Prepare Finder jobs** to queue public form preparation for active jobs Finder already found, including jobs that have never been saved. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
+Open **Application review** from the home page or visit `/apply`. The **Found jobs** list includes earlier Finder results and shows each job’s preparation or decision status. **Find new jobs** starts a search with the saved Finder criteria. The worker queues the results for preparation when the search ends, even if the page is closed. Opening Application review also queues eligible older jobs, including jobs that have never been saved. Only a supported employer form with prepared questions enters the Yes/No stack. Choose **Ready to review** on a row to open that application. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
 
 `/finder/label` saves evaluation labels independently. Application review prioritizes labeled yeses and leaves labeled nos out of the review queue. Finder's regular **Yes** can still save a job and queue preparation.
 

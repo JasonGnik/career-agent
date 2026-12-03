@@ -185,3 +185,20 @@
   .graphite-buttons { grid-column: 2; grid-row: 1; gap: 6px; }
   .graphite-buttons button { padding: 6px 11px; gap: 7px; }
 }
+
+.graphite-found { padding: 14px var(--side-pad); border-bottom: 1px solid var(--color-border); }
+.graphite-found header, .graphite-found li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.graphite-found h2 { font-size: 18px; font-weight: 500; }
+.graphite-found small, .graphite-found p, .graphite-found li > :last-child { color: var(--color-muted); font-size: 14px; }
+.graphite-found header button { padding: 6px 14px; border: 1px solid var(--color-muted); background: var(--color-surface); }
+.graphite-found ul { max-height: 8rem; overflow-y: auto; padding: 0; margin: 8px 0 0; }
+.graphite-found li { padding: 5px 0; border-top: 1px solid var(--color-border); font-size: 14px; }
+.graphite-found li span:first-child { overflow-wrap: anywhere; }
+.graphite-found li > :last-child { flex-shrink: 0; max-width: 45%; }
+.graphite-found li button { text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; }
+
+@media (min-width: 761px) {
+  .graphite-reviewing { display: flex; flex-direction: column; height: max(100svh, 680px); }
+  .graphite-reviewing .graphite-deck { flex: 1; min-height: 0; }
+  .graphite-reviewing .graphite-card { height: 100%; min-height: 0; }
+}

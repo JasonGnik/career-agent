@@ -12,8 +12,10 @@ export type Card = {finder_id: number; version: number; status: string; reason: 
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
+export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};
+export type SearchRun = {id:string; status:string};
 export type Deck = {cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
-  submit_enabled:boolean; placeholder_files?:boolean};
+  found_jobs?:FoundJob[]; finder_run?:SearchRun|null; submit_enabled:boolean; placeholder_files?:boolean};
 export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const visible = fields.filter(f => f.type !== 'hidden');
   const present = (f: Field) => Array.isArray(values[f.id]) ? values[f.id]!.length > 0 : Boolean(String(values[f.id] ?? '').trim());
@@ -70,9 +72,9 @@ const boards = [
   {name: 'LinkedIn', domains: ['linkedin.com']},
   {name: 'Glassdoor', domains: ['glassdoor.com']},
   {name: 'ZipRecruiter', domains: ['ziprecruiter.com']},
-  {name: 'Freehire', domains: ['freehire.me']},
+  {name: 'Job aggregator', domains: ['freehire.me']},
 ];
-const aggregators = new Set(['Indeed', 'LinkedIn', 'Glassdoor', 'ZipRecruiter', 'Freehire']);
+const aggregators = new Set(['Indeed', 'LinkedIn', 'Glassdoor', 'ZipRecruiter', 'Job aggregator']);
 
 export function postingLink(job: PipelineItem['job']) {
   for (const value of [job.employer_url, job.url]) {
@@ -93,7 +95,18 @@ export function boardName(job: PipelineItem['job']) {
 
 export const supportsFill = (job: PipelineItem['job']) =>
   job.web_fill_supported ?? ['Greenhouse', 'Ashby', 'Lever'].includes(boardName(job));
-export const reviewable = (card: Card) => ['ready', 'needs_you'].includes(card.status) && supportsFill(card.job);
+export const reviewable = (card: Card) => ['ready', 'needs_you'].includes(card.status) && !!card.form?.fields.length && supportsFill(card.job);
+
+export function foundJobStatus(job: FoundJob, item?: PipelineItem) {
+  const stage = item && pipelineStage(item);
+  if (stage?.group === 'Submitted' || (!stage && job.status === 'applied')) return 'Submitted';
+  if (job.status === 'skipped') return 'Skipped';
+  if (job.excluded && (!stage || stage.group === 'Skipped')) return 'Found · excluded by evaluation';
+  if (!stage) return 'Found';
+  if (stage.group === 'Needs attention / manual') return 'Needs manual handling';
+  if (stage.group === 'To review') return item?.status === 'preparing' ? 'Preparing' : 'Ready to review';
+  return stage.status;
+}
 
 export function followUpStep(item: PipelineItem) {
   if (item.status === 'verification_pending') return 'Check the employer’s confirmation before taking further action.';
