@@ -1,12 +1,12 @@
 """Apply-profile overlay, conservative cross-job answer memory and field policies."""
 import hashlib
-import json
+import html
 import re
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, PrivateAttr, field_validator
 
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original, _write
@@ -22,6 +22,7 @@ from .models import StrictModel
 from .profile_facts import profile_facts
 
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
+EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
 
 
 class Location(StrictModel):
@@ -72,6 +73,7 @@ class ApplyProfile(ApplicationProfile):
     salary_estimate_high: int | None = Field(default=None, ge=0)
     resume_pdf: str | None = None
     standard_answers: list[StandardAnswer] = Field(default_factory=list)
+    _private_rule_count: int | None = PrivateAttr(default=None)
 
     # ApplicationProfile trims strings. Structured location is normalized after validation.
     @classmethod
@@ -97,6 +99,7 @@ def load_profile(store, scope, today=None):
           if (remaining := [pattern for pattern in rule.match if pattern not in patterns])),
     ]
     cfg = ApplyProfile.model_validate(supplied_defaults)
+    cfg._private_rule_count = len(private.standard_answers)
     profile = get_application_profile(store, scope)
     supplied = cfg.model_dump(exclude_unset=True, include=set(ApplicationProfile.model_fields))
     location = supplied.pop('location', ...)
@@ -146,7 +149,7 @@ def screening_key(field, company):
     employer = company_key(company)
     us = r'(?:the united states(?: of america)?|(?:the )?u\.?s\.?a?\.?)'
     if limit := travel_limit(q):
-        key = 'travel-up-to:' + str(int(limit[1]))
+        key = f'travel:{limit["kind"]}:{int(limit["limit"])}'
     elif re.fullmatch(r'(?:can|will) you (?:be able to )?provide (?:verification|proof|documentation) '
                       r'of (?:both )?your identity and (?:your )?(?:authorization to work|work authorization) '
                       rf'in {us}(?:,? (?:as required by law|to the extent required by law))?', q):
@@ -154,18 +157,21 @@ def screening_key(field, company):
     elif re.fullmatch(r'(?:based on the (?:below|following) information,? )?'
                       r'(?:(?:would|do|can) you meet the (?:eligibility )?requirements for|are you eligible for) '
                       r'a deemed export licen[cs]e(?: (?:in order )?to access ear\s*-?\s*controlled technology)?', q):
-        key = 'deemed-export-license-eligibility'
+        key = EXPORT_ELIGIBILITY
     elif (m := re.fullmatch(
             r'do you (?:currently )?have any contractual obligations'
             r'(?:, agreements, relationships,? or commitments to another person or entity)? '
             r'that (?:would|could) (?:impact, impede or interfere with|'
             r'interfere with|affect|prevent) your ability to (?:join|work for) (.+)', q
-    )) and employer and (company_key(m[1]) == employer or m[1] in ('us', 'our company', 'this employer')):
-        key = CONTRACTUAL_OBLIGATIONS
-    elif (m := re.fullmatch(
-            r'have you (?:(?:ever|previously) )?(?:been (?:previously )?employed (?:by|at|with)|'
-            r'worked (?:at|for|with) |worked (?=here$))\s*(.+)', q
-    )) and employer and (company_key(m[1]) == employer or m[1] in ('us', 'here', 'our company', 'this employer')):
+    )) and employer:
+        target = m[1]
+        if target in ('any employer', 'an employer', 'a new employer'):
+            key = CONTRACTUAL_OBLIGATIONS
+        elif company_key(target) == employer or target in ('us', 'our company', 'this employer'):
+            key = CONTRACTUAL_OBLIGATIONS + ':' + employer
+        else:
+            return None
+    elif employer and previous_employment_question(field, q, employer):
         key = 'previous-employment:' + employer
     elif employer and re.fullmatch(
             r'(?:please )?confirm (?:your understanding|that you understand) (?:that )?'
@@ -181,33 +187,56 @@ def screening_key(field, company):
     # the control can still add consent or otherwise change the answer's meaning.
     duplicate_text = {attr: '' for attr in ('name', 'id') if normalize(getattr(field, attr)) == normalize(field.label)}
     if not human_only(field.model_copy(update={'label': '', **duplicate_text})):
-        return key
+        description = normalize(html.unescape(re.sub(r'<[^>]*>', ' ', field.description)))
+        return key + ('\n' + description if description else '')
     return None
 
 
-def memory_key(field, company, requisition='', *, employer_only=False):
+def previous_employment_question(field, question, employer):
+    if field.name.removeprefix('formField-') == 'candidateIsPreviousWorker':
+        return True
+    phrasing = re.fullmatch(
+        r'(?:have you (?:ever )?(?:previously )?(?:been (?:previously )?employed|worked)|'
+        r'(?:are|were) you an? (?:former|previous) (?:employee|worker))'
+        r'(?: (?:by|at|for|with|of) (.+?)(?: as an employee)?| (here))?',
+        question.removesuffix(' before'))
+    if not phrasing:
+        return False
+    target = phrasing[1] or phrasing[2] or 'here'
+    return company_key(target) == employer or target in (
+        'us', 'here', 'our company', 'this employer', 'this company')
+
+
+def answer_key(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def label_key(q):
+    q = re.sub(r'^please\s+', '', q)
+    q = re.sub(r'^tell us about (?:a|an) ', 'describe a ', q)
+    return answer_key(LABELS.get(q) or re.sub(r'[^\w]+', ' ', q).strip())
+
+
+def memory_key(field, company, requisition=''):
     q = normalize(field.label).rstrip('?.: ')
     if (field.type in ('hidden', 'unsupported', 'file', 'date') or field.survey
             or field.file_upload or cover_field(field) or not q or question_category(q) == 'demographic'):
         return None
     if key := screening_key(field, company):
-        if key == CONTRACTUAL_OBLIGATIONS and employer_only:
-            key += ':' + company_key(company)
-        return hashlib.sha256(key.encode()).hexdigest()
+        return answer_key(key)
     if human_only(field):
         return None
     if (company and re.search(rf'\b{re.escape(normalize(company))}\b', q)
-            or question_category(q) in ('motivation', 'salary')
+            or question_category(q) in ('legal', 'motivation', 'salary')
             or re.search(r'\b(why|here|us at|this company|this employer|this role|this position|'
                          r'above|previous answer|where the job is located|when|availability|start date|available|'
-                         r'requirements?|ever (?:been employed|worked)|previous(?:ly)? (?:worked|employed|employee))\b', q)):
+                         r'requirements?|(?:former|prior|previous) (?:employee|worker|employment)|'
+                         r'(?:ever|previously) (?:been |been previously )?(?:employed|worked))\b', q)
+            or re.search(r'\b(?:worked|employed)\b.*\b(?:us|our|before)\b', q)):
         if not requisition:
             return None
         q = f'{requisition}\n{q}'
-    q = re.sub(r'^please\s+', '', q)
-    q = re.sub(r'^tell us about (?:a|an) ', 'describe a ', q)
-    canonical = LABELS.get(q) or re.sub(r'[^\w]+', ' ', q).strip()
-    return hashlib.sha256(canonical.encode()).hexdigest()
+    return label_key(q)
 
 
 def standard(value, reason, source='standard answer'):
@@ -219,7 +248,8 @@ def matching_rule(question, rules):
 
 
 def travel_limit(question):
-    return re.fullmatch(r'are you (?:willing(?: and able)?|able) to travel up to (\d+)\s*%', question.rstrip(' ?'))
+    return re.fullmatch(r'are you (?P<kind>willing and able|willing|able) to travel up to '
+                        r'(?P<limit>\d+)\s*(?:%|percent)', question.rstrip(' ?'))
 
 
 def configured_answer(field, question, rules, *, ats=''):
@@ -234,7 +264,8 @@ def configured_answer(field, question, rules, *, ats=''):
             return Answer(source='standard answer', reason=rule.note or 'Left blank by your profile.', needs_review=False)
         limit = travel_limit(question)
         limit_yes = (ats in ('greenhouse', 'lever', 'ashby') and field.type in ('boolean', 'single_select')
-                     and limit and re.fullmatch(rf'up to {limit[1]}\s*%', normalize(value)))
+                     and limit and limit['kind'] != 'able' and not field.description
+                     and re.fullmatch(rf'up to {limit["limit"]}\s*%', normalize(value)))
         if limit_yes:
             value = 'Yes'
         if field.type in ('single_select', 'multi_select'):
@@ -317,15 +348,6 @@ def remember_answer(db, scope, field, job, value, *, finder_id, stamp):
     selected = value if isinstance(value, list) else [value]
     text = '\n'.join(labels.get(choice, choice) for choice in selected)
     memory = dict(question=field.label, answer=text, finder_id=finder_id, approved_at=stamp)
-    if screening_key(field, company) == CONTRACTUAL_OBLIGATIONS:
-        employer_key = memory_key(field, company, employer_only=True)
-        if normalize(text) == 'no':
-            # Keep any previously recorded company-specific answer in sync.
-            db.execute("UPDATE records SET payload=? WHERE scope=? AND kind='apply_answer' AND id=?",
-                       (json.dumps(memory), scope, employer_key))
-        else:
-            _write(db, scope, 'apply_answer', employer_key, memory, stamp)
-            return
     _write(db, scope, 'apply_answer', key, memory, stamp)
 
 
@@ -350,29 +372,41 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None):
     q = normalize(field.label).rstrip('?.: ')
     if not key and human_only(field):
         return None
-    configured = configured_answer(field, q, cfg.standard_answers, ats=ats) if cfg else None
-    if configured and not key and not configured.value:
-        return configured
+    explicit_rules = cfg.standard_answers[:cfg._private_rule_count] if cfg else ()
+    explicit = configured_answer(field, q, explicit_rules, ats=ats)
+    if explicit and (explicit.value or explicit.reason != 'Needs your answer: no unique matching option.'):
+        return explicit
     memory = memories.get(memory_key(field, company, requisition_key(job)))
-    if key == CONTRACTUAL_OBLIGATIONS:
-        # A conflict at one company doesn't establish a conflict at another.
-        employer_memory = memories.get(memory_key(field, company, employer_only=True))
-        if employer_memory:
-            memory = employer_memory
+    if not memory and key:
+        if key == CONTRACTUAL_OBLIGATIONS + ':' + company_key(company):
+            general = memories.get(answer_key(CONTRACTUAL_OBLIGATIONS))
+            if general and normalize(general['answer']) == 'no':
+                memory = general
+        elif key.startswith('travel:') and '\n' not in key:
+            memory = memories.get(label_key(q))
+            if not memory and (limit := travel_limit(q)) and limit['kind'] != 'willing and able':
+                combined = memories.get(answer_key(f'travel:willing and able:{int(limit["limit"])}'))
+                if combined and normalize(combined['answer']) == 'yes':
+                    memory = combined
+        elif key == EXPORT_ELIGIBILITY and not field.description and not q.startswith('based on '):
+            memory = memories.get(label_key(q))
     if memory and (value := remembered_choice(field, memory['answer'])):
         answer = standard(value, 'Approved for ' + memory['question'], 'answer memory')
         answer.evidence = [dict(finder_id=memory['finder_id'], question=memory['question'],
                                 approved_at=memory['approved_at'])]
         return answer
+    configured = explicit or (configured_answer(field, q, cfg.standard_answers, ats=ats) if cfg else None)
+    requires_review = key and key.startswith((EXPORT_ELIGIBILITY, 'cjis-requirement:', 'verify-identity-'))
+    if configured and configured.value and requires_review and configured.value == remembered_choice(field, 'Yes'):
+        return Answer(value=configured.value, reason='Your preference is to propose Yes for requirement questions.',
+                      source='requirement proposal', needs_review=True)
     if configured is not None:
         return configured
     if key and key.startswith('previous-employment:') and cfg:
         if company_key(company) in {company_key(name) for name in cfg.previous_employers}:
             return standard(remembered_choice(field, 'Yes'), 'Previous employer listed in profile.',
                             'profile.previous_employers')
-    requirement = key and (key.startswith(('cjis-requirement:', 'verify-identity-'))
-                           or key == 'deemed-export-license-eligibility')
-    requirement = requirement or re.fullmatch(
+    requirement = requires_review or re.fullmatch(
         r'(?:(?:do|can|could|will|would) you (?:be able to )?(?:meet|satisfy|fulfill) '
         r'(?:all )?(?:the )?(?:[a-z-]+ ){0,4}requirements?(?: for (?:this|the) (?:role|job|position))?'
         r'|(?:do you understand|(?:please )?confirm (?:your understanding|that you understand)) '
@@ -431,7 +465,9 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 answers[field.id] = survey_answer(field, profile, ats=form.ats).model_dump()
                 continue
             answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg)
-            if answer and answer.value and (not stored.get('value') or answer.source == 'answer memory'):
+            if answer and (answer.value or (stored.get('value') and answer.needs_review)) and (
+                not stored.get('value') or answer.source in ('answer memory', 'standard answer')
+            ):
                 answers[field.id] = answer.model_dump()
             elif not stored.get('value'):
                 if letter and answer is None and prose_question(field):

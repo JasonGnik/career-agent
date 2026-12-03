@@ -139,13 +139,6 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
             return standard(_choice(f, name) or name, 'State from profile location.', 'profile.location.state')
         if (key in COUNTY_IDS or normalize(f.label) == 'county') and cfg.county:
             return standard(_choice(f, cfg.county) or cfg.county, 'County from profile.', 'profile.county')
-        if key == 'candidateIsPreviousWorker' and f.options:
-            employer = normalize(profile.get('_employer') or '')
-            previous = [normalize(e) for e in cfg.previous_employers]
-            worked = bool(employer) and any(p and (p in employer or employer in p) for p in previous)
-            pick = [o.value for o in f.options if normalize(o.label) == ('yes' if worked else 'no')]
-            if employer and len(pick) == 1:
-                return standard(pick[0], 'Previous employers listed in profile.', 'profile.previous_employers')
     if answer.value is not None or answer.source == 'standard answer':
         return answer
     if normalize(step) == 'my information' and key in PROFILE_IDS:

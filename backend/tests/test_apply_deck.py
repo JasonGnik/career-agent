@@ -11,13 +11,14 @@ from career_agent.api import create_app, LOCAL_SCOPE
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Answer, Draft
 from career_agent.ats_schema import ApplicationForm, FormField, Option, parse_posting
-from career_agent.deck_answers import ApplyProfile, draft_answers, load_profile, memory_key, refresh_profile_answers
+from career_agent.deck_answers import (ApplyProfile, draft_answers, label_key, load_profile, memory_key,
+                                       refresh_profile_answers, remember_answer)
 from career_agent.deck_browser import fill_approved
 from career_agent.deck_offline import fixture_schema, fixture_with_letter, local_form, offline_services, seed
 from career_agent.deck_writing import letter_pdf, write_materials
 from career_agent.finder.backlog import Backlog
 from career_agent.finder.employer_url import destination
-from career_agent.store import Store
+from career_agent.store import Store, now
 from career_agent.worker import tick
 
 SCOPE = LOCAL_SCOPE
@@ -1110,7 +1111,8 @@ def store_axon_card(store, questions):
     return job, form
 
 
-def test_axon_answer_replay_and_cross_employer_reuse(store):
+@pytest.mark.parametrize('action', ['save', 'accept'])
+def test_axon_answer_replay_and_cross_employer_reuse(store, action):
     questions = axon_fields()
     job, form = store_axon_card(store, questions)
     confirmed = dict(zip((f.id for f in questions), ['1', '1', '1', '0', '1', '0']))
@@ -1119,25 +1121,29 @@ def test_axon_answer_replay_and_cross_employer_reuse(store):
     assert 't131u' in card['answers']['q0']['reason']
     assert 'q0' not in card['review_question_ids']
 
-    saved = decide(store, SCOPE, 1, action='save', version=1, edits=confirmed, remember=True)
-    assert saved['status'] == 'ready' and not store.claim()
-    card, = deck(store, SCOPE)['cards']
-    assert not card['review_question_ids']
-    assert {f.id: card['answers'][f.id]['value'] for f in questions} == confirmed
+    saved = decide(store, SCOPE, 1, action=action, version=1, edits=confirmed, remember=action == 'save')
+    assert saved['status'] == ('ready' if action == 'save' else 'filling')
+    assert bool(store.claim()) == (action == 'accept')
+    assert {f.id: saved['answers'][f.id]['value'] for f in questions} == confirmed
     assert len(store.all(SCOPE, 'apply_answer')) == 6
+    if action == 'save':
+        card, = deck(store, SCOPE)['cards']
+        assert not card['review_question_ids']
 
     profile, files, cfg = load_profile(store, SCOPE)
     same_employer, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
     assert {k: a.value for k, a in same_employer.items()} == confirmed
-    assert all(a.source == 'answer memory' for a in same_employer.values())
+    assert same_employer['q0'].source == 'standard answer'
+    assert all(same_employer[f.id].source == 'answer memory' for f in questions[1:])
     assert memory_key(questions[-1], 'Axon') == memory_key(
         field('Have you previously worked at Axon?', 'boolean'), 'Axon')
+    assert memory_key(questions[-1], 'Axon') == memory_key(field('Are you a former employee?', 'boolean'), 'Axon')
 
     labels = ['Are you willing to travel up to 25%?',
               'Can you provide proof of your identity and work authorization in the United States?',
               'Are you eligible for a deemed export license?',
               'Do you have any contractual obligations that could interfere with your ability to join Other Studio?',
-              'Have you ever been employed by Other Studio?',
+              'Are you a former employee?',
               'Are you willing and able to travel up to 50%?',
               'Do you currently hold an export license?',
               'Are you willing to travel up to 25%?']
@@ -1147,12 +1153,41 @@ def test_axon_answer_replay_and_cross_employer_reuse(store):
         .model_copy(update={'id': 'qualified_travel'}))
     later_form = form.model_copy(update={'fields': later})
     later_job = {**job, 'company': 'Other Studio', 'url': URL + '2'}
-    drafted, _ = draft_answers(store, SCOPE, later_form, later_job, profile, files, cfg)
+    memory_only = ApplyProfile()
+    drafted, _ = draft_answers(store, SCOPE, later_form, later_job, profile, files, memory_only)
+    assert [a.value for a in drafted.values()] == ['Yes', 'Yes', 'Yes', None, None, None, None, None]
+    general_contract = field(
+        'Do you have any contractual obligations that would interfere with your ability to join any employer?', 'boolean')
+    with store.db() as db:
+        remember_answer(db, SCOPE, general_contract, job, 'No', finder_id=1, stamp=now())
+    drafted, _ = draft_answers(store, SCOPE, later_form, later_job, profile, files, memory_only)
     assert [a.value for a in drafted.values()] == ['Yes', 'Yes', 'Yes', 'No', None, None, None, None]
     assert all(drafted[f.id].source == 'answer memory' for f in later[:4])
 
     assert memory_key(field('I agree to the terms and conditions', 'boolean'), 'Axon', URL) is None
     assert memory_key(questions[3].model_copy(update={'description': 'I consent to a background check.'}), 'Axon', URL) is None
+
+
+def test_answer_memory_preserves_current_rules_and_eligibility_context(store):
+    _, _, export, *_ = axon_fields()
+    job = dict(company='Axon', title='Engineer', url=URL, location='Chicago')
+    travel = field('Are you willing and able to travel up to 25%?', 'boolean')
+    able = field('Are you able to travel up to 50%?', 'boolean')
+    combined = field('Are you willing and able to travel up to 50%?', 'boolean')
+    export = export.model_copy(update={'description': 'Eligibility is limited to US citizens.'})
+    incompatible = export.model_copy(update={'id': 'new_export', 'description': 'Eligibility requires Canadian citizenship.'})
+    with store.db() as db:
+        remember_answer(db, SCOPE, able, job, 'Yes', finder_id=1, stamp=now())
+        remember_answer(db, SCOPE, export, job, '1', finder_id=1, stamp=now())
+    store.put(SCOPE, 'apply_answer', label_key(travel.label.lower().rstrip('?')),
+              dict(answer='No', question=travel.label, finder_id=1, approved_at=now()))
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [travel, able, combined, export, incompatible]})
+    answers, _ = draft_answers(store, SCOPE, form, job, {}, {}, ApplyProfile())
+    assert [a.value for a in answers.values()] == ['No', 'Yes', None, '1', '1']
+    assert answers[incompatible.id].source == 'requirement proposal' and answers[incompatible.id].needs_review
+    cfg = ApplyProfile(standard_answers=[dict(match=['travel up to 25%'], answer='Up to 25%', flag=True)])
+    answers, _ = draft_answers(store, SCOPE, form, job, {}, {}, cfg)
+    assert answers[travel.id].value == 'Yes' and answers[travel.id].needs_review
 
 
 @pytest.mark.parametrize('decision', ['accept', 'reject'])
