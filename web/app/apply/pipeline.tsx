@@ -1,13 +1,17 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { api } from '../api';
 import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, type PipelineItem } from './state';
 
 type Materials = {letter: string; answers: Record<string, string>};
 
 function CopyText({label, text}: {label: string; text: string}) {
+  const textareaId = useId();
   const [message, setMessage] = useState('');
   return <div className="apply-field">
-    <label>{label}<textarea readOnly rows={5} value={text}/></label>
+    <div>
+      <label htmlFor={textareaId}>{label}</label>
+      <textarea id={textareaId} readOnly rows={5} value={text}/>
+    </div>
     <button className="finder-new" onClick={async () => {
       try {
         await navigator.clipboard.writeText(text);
