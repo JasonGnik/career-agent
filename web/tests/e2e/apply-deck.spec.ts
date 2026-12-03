@@ -154,7 +154,7 @@ test('a prepared Greenhouse card starts with the first question that needs an an
   await expect(tabs.getByRole('tab', {name:'First Name'})).toHaveCount(0);
   await expect(tabs.getByRole('tab', {name:'Resume/CV'})).toHaveCount(0);
   await expect(tabs.getByRole('tab', {name:'Why this company?'})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tabpanel').getByRole('heading')).toHaveText('Why this company?');
+  await expect(page.getByRole('tabpanel').getByRole('heading', {level:2})).toHaveText('Why this company?');
   await expect(page.getByText('Question 01 / 02')).toBeVisible();
 });
 
