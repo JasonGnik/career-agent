@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from career_agent.api import create_app, LOCAL_SCOPE
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
-from career_agent.ats_drafting import Draft
+from career_agent.ats_drafting import Answer, Draft
 from career_agent.ats_schema import ApplicationForm, FormField, parse_posting
 from career_agent.deck_answers import draft_answers, load_profile, memory_key
 from career_agent.deck_browser import fill_approved
@@ -89,6 +89,66 @@ def test_short_eligibility_questions_follow_private_profile(store,sponsor):
     answers, _ = draft_answers(store,SCOPE,form,dict(company='Example',location='United States'),profile,files,cfg)
     assert [answers[k].value for k in sponsors] == [str(int(sponsor))]*len(sponsors)
     assert [answers[k].value for k in auth] == [str(int(not sponsor))]*len(auth)
+
+
+def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(store):
+    root = store.app_path.parent
+    (root / 'apply-profile.json').write_text(json.dumps(dict(
+        location={'city': 'Chicago'}, work_authorized_us=True, needs_sponsorship=False,
+        eeo={'hispanic_or_latino': 'Yes'},
+        standard_answers=[dict(match=['travel'], answer='Up to 25%')], has_restrictive_agreement=False)))
+    options = [dict(value='1', label='Yes'), dict(value='0', label='No')]
+    first = field('First Name')
+    resume = field('Resume/CV', 'file', file_upload=True, alternative_group='resume').model_copy(update={'id': 'resume'})
+    paste = field('Resume/CV', 'textarea', alternative_group='resume')
+    known = [
+        field('What city do you currently reside in?'),
+        field('Location (City)'),
+        field('Are you legally authorized to work in the United States for any US employer now and in the future?',
+              'single_select', options=options),
+        field('Will you now or in the future require sponsorship for employment in the United States?',
+              'single_select', options=options),
+        field('Are you Hispanic/Latino?'),
+    ]
+    unknown = [
+        field('Why this company?', 'textarea'),
+        field('Are you willing and able to travel up to 25%?', 'single_select', options=options),
+        field('Do you have any contractual obligations, agreements, relationships, or commitments to another '
+              'person or entity that would impact, impede or interfere with your ability to join Example Studio?',
+              'single_select', options=options),
+        field('Can you provide verification of both your identity and authorization to work in the United States, '
+              'to the extent required by law?', 'single_select', options=options),
+    ]
+    form = fixture_schema(parse_posting(URL)).model_copy(update={
+        'fields': [first, resume, paste, *known, *unknown], 'locations': ['Canada', 'United States']})
+    job = dict(company='Example Studio', title='Engineer', location='Remote', ats='greenhouse', url=URL)
+    answers = {f.id: Answer().model_dump() for f in form.fields}
+    answers[first.id] = Answer(value='Alex', source='profile.first_name', needs_review=False).model_dump()
+    answers[resume.id] = Answer(value='resume', source='document', needs_review=False).model_dump()
+    answers[unknown[1].id] = Answer(source='standard answer', reason='Needs your answer: Travel is undecided.').model_dump()
+    store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='needs_you', version=1, job=job,
+        form=form.model_dump(), answers=answers, files={'resume': str(root / 'sample.pdf')}, letter=''))
+
+    with TestClient(create_app(root)) as client:
+        card, = client.get('/apply-deck').json()['cards']
+        assert card['review_question_ids'] == [f.id for f in unknown]
+        assert card['missing_labels'] == [[f.label] for f in unknown]
+        assert [card['answers'][f.id]['value'] for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
+        assert card['answers'][unknown[1].id] == answers[unknown[1].id]
+        assert not store.get(SCOPE, 'apply_card', 'finder-1')['answers'][known[0].id]['value']
+        response = client.post('/apply-deck/1/decision', json=dict(action='save', version=1,
+                                                                  edits={unknown[0].id: 'I like the product.'}))
+        assert response.status_code == 200
+        saved, = client.get('/apply-deck').json()['cards']
+        assert saved['review_question_ids'] == [f.id for f in unknown[1:]]
+        assert [store.get(SCOPE, 'apply_card', 'finder-1')['answers'][f.id]['value'] for f in known] == [
+            'Chicago', 'Chicago', '1', '0', 'Yes']
+
+    profile, files, cfg = load_profile(store, SCOPE)
+    drafted, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    assert [drafted[f.id].value for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
+    assert drafted[unknown[1].id].value == '1'
+    assert all(drafted[f.id].value is None for f in unknown[2:])
 
 
 @pytest.mark.parametrize('required', [False, True])

@@ -32,11 +32,13 @@ test('application card renders posting evidence alongside editable proposed answ
         description:'Build reports with customers.'},
       letter:'Hello from Jason', letter_field_ids:[],
       form:{fields:[{id:'travel', label:'Travel', required:true, options:[], type:'text'}]},
-      answers:{travel:{value:'Yes', reason:'Up to 25%.', source:'standard answer', needs_review:false}}}
+      answers:{travel:{value:null, reason:'Travel is undecided.', source:'standard answer', needs_review:true}},
+      review_question_ids:['travel']}
   }));
   assert.match(html, /aria-label="Job posting".*Build reports with customers\..*aria-label="Proposed application"/);
-  assert.match(html, /role="tab"[^>]*title="Cover letter"/);
-  assert.match(html, /<input[^>]*id="question-travel"[^>]*value="Yes"/);
+  assert.match(html, /Edit cover letter/);
+  assert.doesNotMatch(html, /role="tab"[^>]*title="Cover letter"/);
+  assert.match(html, /<input[^>]*id="question-travel"/);
   assert.match(html, /<kbd aria-hidden="true">Y<\/kbd> Yes<\/button>/);
   assert.match(html, /<kbd aria-hidden="true">N<\/kbd> No<\/button>/);
 });

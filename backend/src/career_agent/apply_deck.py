@@ -13,11 +13,12 @@ from pathlib import Path
 from .application_judgment import normalize
 from .applications import _write
 from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
-from .ats_drafting import Draft
+from .ats_drafting import Draft, draft_evidence
 from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
 from .ats_schema import ApplicationForm, coverage, parse_deck_posting, required_groups, reviewed_form
-from .deck_answers import draft_answers, load_profile, memory_key, posting_salary, standard, writable_letter
+from .deck_answers import (draft_answers, load_profile, memory_key, posting_salary, refresh_profile_answers,
+                           standard, writable_letter)
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
@@ -26,6 +27,7 @@ from .deck_writing import letter_pdf
 from .ats_locations import label_country
 from .deck_workday import fill_workday
 from .posting_guard import clean_posting
+from .profile_facts import profile_facts
 from .sources import public_feed
 from .finder.backlog import Backlog, company_key, visible_job_ids
 from .finder.labels import LABEL_KIND, labels_for
@@ -202,16 +204,36 @@ def missing(form, answers):
     return [sorted(g) for g in required_groups(form.fields) if not g & present]
 
 
+def review_question_ids(fields, answers, letter_field_ids=()):
+    filled_groups = {f['alternative_group'] for f in fields
+                     if f.get('alternative_group') and (answers.get(f['id']) or {}).get('value')}
+    questions = []
+    for field in fields:
+        key = field['id']
+        if field['type'] == 'hidden' or field.get('alternative_group') in filled_groups:
+            continue
+        answer = answers.get(key) or {}
+        if not answer.get('value') and (field['required'] or answer.get('needs_review')):
+            questions.append(key)
+        elif answer.get('needs_review') and key not in letter_field_ids:
+            questions.append(key)
+    return questions
+
+
+def review_profile(store, scope):
+    profile, _, cfg = load_profile(store, scope)
+    return profile, cfg, draft_evidence(profile_facts(store, scope), profile)
+
+
 def record_questions(db, scope, finder_id, prepared):
     fields = prepared['form']['fields']
     answers = prepared['answers']
-    filled_groups = {f['alternative_group'] for f in fields if f['alternative_group'] and answers[f['id']]['value']}
+    outstanding = set(review_question_ids(fields, answers))
     seen = set()
     stamp = now()
     for field in fields:
         answer = answers[field['id']]
-        if (field['type'] == 'hidden' or field['alternative_group'] in filled_groups or answer['value']
-                or not (field['required'] or answer['needs_review'])):
+        if field['id'] not in outstanding or answer['value']:
             continue
         key = normalize(field['label'])
         if not key or key in seen:
@@ -388,6 +410,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         form = ApplicationForm.model_validate(card['form'])
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
+        if form.ats != 'workday':
+            refresh_profile_answers(form, card['job'], answers, *review_profile(store, scope))
         letter_fields = [f for f in form.fields if writable_letter(f)]
         if letter is not None and letter != card['letter']:
             card['letter'] = letter.strip()
@@ -591,6 +615,7 @@ def deck(store, scope):
         if date:
             key = company_key((app.get('job') or {}).get('company', ''))
             by_company.setdefault(key, []).append((app['id'], date[:10]))
+    candidate = None
     for card in cards:
         job = card['job']
         prior = by_company.get(company_key(job['company']), [])
@@ -605,6 +630,17 @@ def deck(store, scope):
         card['job']['web_fill_supported'] = web_fill_supported(job, form_to_review, card.get('answers'))
         if form_to_review is not None and job.get('ats') == 'workday' and not card.get('workday_on_approval'):
             card['job']['web_fill_supported'] = False
+        if form_to_review and (card['job']['web_fill_supported'] or card['status'] == 'awaiting_answer'):
+            answers = card['answers']
+            if form_to_review['ats'] != 'workday':
+                if candidate is None:
+                    candidate = review_profile(store, scope)
+                form = ApplicationForm.model_validate(form_to_review)
+                refresh_profile_answers(form, job, answers, *candidate)
+                card['missing'] = missing(form, answers)
+                card['status'] = 'needs_you' if card['missing'] else 'ready'
+            card['review_question_ids'] = review_question_ids(
+                form_to_review['fields'], answers, card.get('letter_field_ids') or ())
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}

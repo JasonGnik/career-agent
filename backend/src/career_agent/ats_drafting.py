@@ -123,6 +123,9 @@ def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] |
     if re.fullmatch(r'are you legally authori[sz]ed to work in ' + us + r' for any (?:u\.?s\.? )?employer'
                     r'(?: now and in the future)?', question):
         return 'work_authorization', 'United States'
+    if re.fullmatch(when + r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
+                    r'(?: for employment| to work)? in ' + us, question):
+        return 'visa_sponsorship', 'United States'
     if re.fullmatch(r'(?:if you reside in ' + us + r' )?(?:do you currently or will you in the future|' + when[3:-1] + r')'
                     r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
                     r'(?: now or in the future)?(?: (?:for employment |to work )?in ' + us + r')?'

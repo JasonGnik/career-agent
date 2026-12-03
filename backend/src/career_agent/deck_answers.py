@@ -158,6 +158,10 @@ def matching_rule(question, rules):
     return next((rule for rule in rules if any(re.search(pattern, question, re.I) for pattern in rule.match)), None)
 
 
+def travel_limit(question):
+    return re.fullmatch(r'are you willing and able to travel up to (\d+)\s*%', question.rstrip(' ?'))
+
+
 def configured_answer(field, question, rules):
     if field.file_upload or cover_field(field):
         return None
@@ -168,6 +172,10 @@ def configured_answer(field, question, rules):
             if rule.flag or field.required:
                 return Answer(source='standard answer', reason='Needs your answer: ' + (rule.note or field.label))
             return Answer(source='standard answer', reason=rule.note or 'Left blank by your profile.', needs_review=False)
+        limit = travel_limit(question)
+        if field.type in ('boolean', 'single_select') and limit and re.fullmatch(
+                rf'up to {limit[1]}\s*%', normalize(value)):
+            value = 'Yes'
         if field.type in ('single_select', 'multi_select'):
             labels = [(normalize(o.label), o.value) for o in field.options if o.value]
             answer = normalize(value)
@@ -181,6 +189,20 @@ def configured_answer(field, question, rules):
         return Answer(value=value, source='standard answer', needs_review=rule.flag,
                       reason=rule.note or 'Matched a standard answer.')
     return None
+
+
+def survey_answer(field, profile):
+    if not field.required:
+        return Answer(reason='Optional self-identification is left blank.', needs_review=False)
+    choices = [o.value for o in field.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
+    if len(choices) == 1:
+        return standard(choices if field.type == 'multi_select' else choices[0], 'Required survey decline option.', 'job_answer')
+    if not choices and field.type in ('text', 'textarea', 'boolean', 'single_select', 'multi_select'):
+        if hispanic_or_latino_question(field.label) and (value := (profile.get('eeo') or {}).get('hispanic_or_latino')):
+            if picked := _choice(field, value):
+                return standard(picked, 'Private EEO answer used because this required question has no decline option.',
+                                'profile.eeo.hispanic_or_latino')
+    return Answer(reason='No unique decline option.')
 
 
 def posting_salary(job):
@@ -207,16 +229,46 @@ def estimated_salary(cfg):
     return low, high
 
 
+def profile_draft(form, job, profile, files, evidence):
+    country = posting_country(form)
+    if not country and not form.country and all(site.strip().casefold() in ('','remote','unknown') for site in form.locations):
+        country = label_country(job.get('location') or '')
+    return draft_form(form, profile, files, job={**job, 'country': country}, fact_evidence=evidence)
+
+
+def refresh_profile_answers(form, job, answers, profile, cfg, evidence):
+    """Fill the matching blanks on prepared cards without regenerating their proposals."""
+    pending = [f for f in form.fields if f.type not in ('hidden', 'unsupported')
+               and not (answers.get(f.id) or {}).get('value')
+               and (answers.get(f.id) or {}).get('source') != 'job_answer']
+    if not pending:
+        return
+    drafted = profile_draft(form, job, profile, {}, evidence).answers
+    for field in pending:
+        answer = drafted[field.id]
+        if hispanic_or_latino_question(field.label) and not human_only(field):
+            answer = survey_answer(field, profile)
+        elif travel_limit(normalize(field.label)) and not human_only(field):
+            stored = answers.get(field.id) or {}
+            if (stored.get('source') == 'standard answer'
+                    and stored.get('reason') != 'Needs your answer: no unique matching option.'):
+                continue  # Keep a specific decision to ask the candidate on this card.
+            answer = configured_answer(field, normalize(field.label), cfg.standard_answers)
+            if answer and answer.value:
+                answers[field.id] = answer.model_dump()
+            continue
+        if answer.value and (answer.source in ('profile.city', 'profile.eeo.hispanic_or_latino', 'profile.has_restrictive_agreement')
+                             or answer.source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.'))):
+            answers[field.id] = answer.model_dump()
+
+
 def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=(), authorized=False):
     rows = profile_facts(store, scope)
     facts = draft_evidence(rows, profile)
     selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
     education = [{k: row[k] for k in ('id','key','value','quote','source_kind','source_ref')}
                  for row in rows if row['id'] in selected_ids]
-    country = posting_country(form)
-    if not country and not form.country and all(site.strip().casefold() in ('','remote','unknown') for site in form.locations):
-        country = label_country(job.get('location') or '')
-    draft = draft_form(form, profile, files, job={**job, 'country': country}, fact_evidence=facts)
+    draft = profile_draft(form, job, profile, files, facts)
     questions = []
     for f in form.fields:
         a = draft.answers[f.id]
@@ -237,18 +289,8 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             continue
         # "Are you at least 18?" is legal work eligibility, not an age self-identification survey.
         eligibility_age = re.search(r'\b(?:at least|over|older than) (?:the age of )?1[68]\b|\b1[68] years of age or older|legal working age', q)
-        if f.survey or (category == 'demographic' and not eligibility_age):
-            a = Answer(reason='Optional self-identification is left blank.', needs_review=False)
-            if f.required:
-                choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
-                if len(choices) == 1:
-                    a = standard(choices if f.type == 'multi_select' else choices[0], 'Required survey decline option.', 'job_answer')
-                elif hispanic_or_latino_question(f.label) and (value := (profile.get('eeo') or {}).get('hispanic_or_latino')):
-                    picked = _choice(f, value)
-                    a = (standard(picked, 'Private EEO answer used because this required question has no decline option.',
-                                  'profile.eeo.hispanic_or_latino') if picked else Answer(reason='No unique decline option.'))
-                else:
-                    a = Answer(reason='No unique decline option.')
+        if f.survey or hispanic_or_latino_question(f.label) or (category == 'demographic' and not eligibility_age):
+            a = survey_answer(f, profile)
         elif (configured := configured_answer(f, q, cfg.standard_answers)) is not None:
             a = configured
         elif (re.search(r'\b(?:previously|ever|before)\b', q) and
