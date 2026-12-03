@@ -18,13 +18,14 @@ from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Draft, draft_evidence
 from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
-from .ats_schema import ApplicationForm, coverage, parse_deck_posting, required_groups, reviewed_form
-from .deck_answers import (draft_answers, load_profile, memory_key, posting_salary, refresh_profile_answers,
-                           standard, writable_letter)
+from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
+from .deck_answers import (answer_memory, draft_answers, load_profile, posting_salary,
+                           refresh_profile_answers, remember_answer, review_question_ids, screening_key,
+                           standard, template_proposal, writable_letter)
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
-from .finder.snapshot import build_snapshot
+from .finder.snapshot import apply_posting_details
 from .deck_writing import letter_pdf
 from .ats_locations import label_country
 from .deck_workday import fill_workday
@@ -206,22 +207,6 @@ def missing(form, answers):
     return [sorted(g) for g in required_groups(form.fields) if not g & present]
 
 
-def review_question_ids(fields, answers, letter_field_ids=()):
-    filled_groups = {f['alternative_group'] for f in fields
-                     if f.get('alternative_group') and (answers.get(f['id']) or {}).get('value')}
-    questions = []
-    for field in fields:
-        key = field['id']
-        if field['type'] == 'hidden' or field.get('alternative_group') in filled_groups:
-            continue
-        answer = answers.get(key) or {}
-        if not answer.get('value') and (field['required'] or answer.get('needs_review')):
-            questions.append(key)
-        elif answer.get('needs_review') and key not in letter_field_ids:
-            questions.append(key)
-    return questions
-
-
 def review_profile(store, scope):
     try:
         profile, _, cfg = load_profile(store, scope)
@@ -348,8 +333,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     letter_needs_review = bool(flags)
     if letter:
         for field in questions:
-            answers[field.id] = standard(letter, 'Review this template proposal for the question.', 'letter template')
-            answers[field.id].needs_review = True
+            answers[field.id] = template_proposal(letter)
         for f in letter_fields:
             answers[f.id] = standard('cover_letter' if f.file_upload else letter,
                                      'Candidate cover letter template.', 'letter template')
@@ -376,7 +360,7 @@ def attachment(store, job_id, field_id, content):
 
 
 def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
-           remember=True):
+           remember=True, reviewed_answers=None):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         card = _card(db, scope, job_id)
@@ -416,8 +400,12 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
         if form.ats != 'workday':
-            refresh_profile_answers(form, card['job'], answers, lambda: review_profile(store, scope))
+            refresh_profile_answers(form, card['job'], answers, lambda: review_profile(store, scope),
+                                    memories=answer_memory(store, scope), letter=card.get('letter', ''))
         letter_fields = [f for f in form.fields if writable_letter(f)]
+        review_ids = set(review_question_ids(card['form']['fields'], answers, [f.id for f in letter_fields]))
+        if reviewed_answers is not None and reviewed_answers != {key: answers[key]['value'] for key in review_ids}:
+            raise ValueError('The proposed answers changed. Review the latest answers before approving.')
         if letter is not None and letter != card['letter']:
             card['letter'] = letter.strip()
             card['letter_needs_review'] = False
@@ -469,19 +457,28 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         blanks = missing(form, answers)
         if action == 'accept' and blanks and (live or not anyway):
             raise ValueError('Complete required fields or explicitly accept anyway.')
+        company = card['job']['company']
+        approving = action == 'accept' or waiting
         for f in form.fields:
-            value = answers[f.id]['value']
-            key = memory_key(f, card['job']['company'])
-            user_edit = f.id in (edits or {})
-            if value and key and remember and (user_edit or action == 'accept' and answers[f.id]['source'] == 'model draft'):
-                values = value if isinstance(value, list) else [value]
-                labels = {o.value: o.label for o in f.options}
-                _write(db, scope, 'apply_answer', key, dict(question=f.label, answer='\n'.join(labels.get(v,v) for v in values),
-                       finder_id=job_id, approved_at=now()), now())
+            answer = answers[f.id]
+            value = answer['value']
+            if not value or answer['source'] == 'answer memory':
+                continue
+            if approving:
+                if (f.id not in review_ids and answer['source'] != 'job_answer'
+                        and not screening_key(f, company)):
+                    continue
+            elif not remember or f.id not in (edits or {}):
+                continue
+            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now())
         if action == 'save':
             if waiting:
                 if blanks:
                     raise ValueError('Answer the outstanding questions or leave this card for later.')
+                for key in review_ids:
+                    if answers[key]['value']:
+                        answers[key] = standard(answers[key]['value'], 'Reviewed on this application.',
+                                                'job_answer').model_dump()
                 transition(db, scope, card, 'filling', missing=[], reason='')
             else:
                 transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
@@ -624,6 +621,10 @@ def deck(store, scope):
     def candidate():
         return review_profile(store, scope)
 
+    @cache
+    def memories():
+        return answer_memory(store, scope)
+
     for card in cards:
         job = card['job']
         prior = by_company.get(company_key(job['company']), [])
@@ -634,7 +635,7 @@ def deck(store, scope):
         if card['status'] in ('ready','needs_you','awaiting_answer'):
             form_to_review = card.get('form') or {}
             card['job']['description'] = job.get('description')
-            card['job']['snapshot'] = build_snapshot({**job, 'location': job.get('location_source') or job.get('location')})
+            card['job']['location'], card['job']['snapshot'] = apply_posting_details(job)
         card['job']['web_fill_supported'] = web_fill_supported(job, form_to_review, card.get('answers'))
         if form_to_review is not None and job.get('ats') == 'workday' and not card.get('workday_on_approval'):
             card['job']['web_fill_supported'] = False
@@ -642,11 +643,12 @@ def deck(store, scope):
             answers = card['answers']
             if form_to_review['ats'] != 'workday':
                 form = ApplicationForm.model_validate(form_to_review)
-                refresh_profile_answers(form, job, answers, candidate)
+                refresh_profile_answers(form, job, answers, candidate, memories=memories(),
+                                        letter=card.get('letter', ''))
                 card['missing'] = missing(form, answers)
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
-            card['review_question_ids'] = review_question_ids(
-                form_to_review['fields'], answers, card.get('letter_field_ids') or ())
+            letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
+            card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
@@ -687,14 +689,14 @@ def deck(store, scope):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('prepare','accept','status','questions'))
+    parser.add_argument('action', choices=('prepare','accept','save','status','questions'))
     parser.add_argument('id', nargs='?', type=int)
     parser.add_argument('--edits', default='{}', help='JSON object keyed by form field ID')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--refresh', action='store_true', help='Replace a previous dry-run card with a fresh preparation.')
     parser.add_argument('--accept-anyway', action='store_true')
     parser.add_argument('--remember', action=argparse.BooleanOptionalAction, default=False,
-                        help='Save eligible answers to cross-job memory at acceptance (default: no).')
+                        help='Remember explicit answers on save. Approval always remembers eligible answers.')
     args = parser.parse_args()
     if args.refresh and args.action != 'prepare':
         parser.error('--refresh is only valid with prepare.')
@@ -747,8 +749,14 @@ def main():
             edits = json.loads(args.edits)
             if not isinstance(edits, dict):
                 parser.error('--edits requires a JSON object keyed by question ID.')
-            card = decide(store, scope, args.id, action='accept', version=card['version'], edits=edits,
-                          anyway=args.accept_anyway, live=submit_enabled() and not args.offline, remember=args.remember)
+            if args.action == 'save' and (not edits or card['status'] == 'awaiting_answer'):
+                parser.error('Save requires explicit edits to a prepared card.')
+            card = decide(store, scope, args.id, action=args.action, version=card['version'], edits=edits,
+                          anyway=args.accept_anyway, live=args.action == 'accept' and submit_enabled() and not args.offline,
+                          remember=args.remember)
+            if args.action == 'save':
+                print(json.dumps(dict(finder_id=args.id, status=card['status'])))
+                return
             rid = card['apply_run_id']
             if card.get('workday_on_approval') and not args.offline:
                 print(json.dumps(dict(finder_id=args.id, status=card['status'], run_id=rid)))

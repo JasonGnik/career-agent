@@ -1,26 +1,36 @@
-import { Snapshot } from '../finder/job-card';
-import { boardName, postingLink, type Card } from './state';
+import { postingLink, type Card } from './state';
 
 export function Posting({card}: {card: Card}) {
-  const job = card.job;
+  const {job} = card;
+  const snapshot = job.snapshot;
   const url = postingLink(job);
-  const location = [job.location, job.remote_status !== 'unknown' && job.remote_status].filter(Boolean).join(' · ');
+  const mode = snapshot?.work_arrangement || (job.remote_status !== 'unknown' && job.remote_status);
+  const requirements = snapshot?.required.length ? snapshot.required :
+    [snapshot?.experience].filter((item): item is string => !!item && item !== 'Experience not listed');
   return <section className="graphite-posting" aria-label="Job posting">
-    <header className="graphite-spec-head g-label"><h2>Job details</h2><span>#{card.finder_id}</span></header>
+    <header className="graphite-spec-head g-label"><h2>Job details</h2>
+      {url && <a href={url.href} target="_blank" rel="noreferrer">Employer posting ↗</a>}
+    </header>
     <dl className="graphite-spec">
       <div><dt>Company</dt><dd>{job.company}</dd></div>
       <div><dt>Role</dt><dd><h1>{job.title}</h1></dd></div>
-      <div><dt>Location</dt><dd>{location || 'Unlisted'}</dd></div>
-      <div><dt>Type</dt><dd>{job.employment_type || 'Unlisted'}</dd></div>
+      <div><dt>Location</dt><dd>{job.location || 'Unlisted'}{mode && <span className="graphite-location-mode">{mode}</span>}</dd></div>
+      <div><dt>Pay</dt><dd>{snapshot?.pay || job.salary || 'Unlisted'}</dd></div>
     </dl>
-    <h2 className="g-label">Role overview</h2>
-    <p className="graphite-description">{job.description || 'No description was saved for this posting.'}</p>
-    {job.snapshot && <Snapshot snapshot={job.snapshot}/>}
-    <div className="graphite-posting-meta">
-      {url && <a href={url.href} target="_blank" rel="noreferrer">Employer posting ↗</a>}
-      <p>{[boardName(job), !job.snapshot && job.salary, job.posted_at && 'Posted ' + job.posted_at.slice(0, 10)].filter(Boolean).join(' · ')}</p>
-      {job.overall != null && <p>Finder {job.overall} · {job.band}</p>}
-      <p>Prep cost ${(card.cost_usd ?? 0).toFixed(4)}{card.held_usd ? ' · Outstanding reservation $' + card.held_usd.toFixed(4) : ''}</p>
+    <div className="graphite-brief">
+      {snapshot?.company_about && <section>
+        <h2 className="g-label">What the company does</h2>
+        <p>{snapshot.company_about}</p>
+      </section>}
+      {(snapshot?.role_overview || !!snapshot?.duties.length) && <section>
+        <h2 className="g-label">What the job expects</h2>
+        {snapshot.role_overview && <p>{snapshot.role_overview}</p>}
+        {!!snapshot.duties.length && <ul>{snapshot.duties.slice(0, 3).map(duty => <li key={duty}>{duty}</li>)}</ul>}
+      </section>}
+      {!!requirements.length && <section>
+        <h2 className="g-label">Requirements</h2>
+        <ul>{requirements.map(requirement => <li key={requirement}>{requirement}</li>)}</ul>
+      </section>}
     </div>
   </section>;
 }

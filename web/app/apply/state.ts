@@ -7,7 +7,7 @@ export type Answer = {value: Value; source: string; reason: string; needs_review
   evidence?: {quote?: string; source_kind?:string; source_ref?:string; id?:string; finder_id?:number}[]};
 export type Card = {finder_id: number; version: number; deferred_at?:string; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
   job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
-    salary?: string; overall?: number; band?: string; description?: string; snapshot?: JobSnapshot;
+    salary?: string; overall?: number; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};
     posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
@@ -31,6 +31,7 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'document') return 'Base resume';
   if (a.evidence?.some(e => e.source_kind === 'resume') && a.source.startsWith('profile.')) return 'Resume fact';
   if (a.source === 'answer memory' || a.source === 'saved_answer') return 'Answer memory';
+  if (a.source === 'requirement proposal') return 'Your requirements preference';
   if (a.source === 'model draft') return 'Model draft';
   if (a.source === 'letter template') return 'Letter template';
   return 'Standard answer';
@@ -106,17 +107,6 @@ export function reviewStack(cards: Card[]) {
   const waiting = ready.filter(card => card.status === 'awaiting_answer')
     .sort((a,b) => (a.deferred_at ?? '').localeCompare(b.deferred_at ?? ''));
   return [...ready.filter(card => card.status !== 'awaiting_answer'), ...waiting];
-}
-
-export function foundJobStatus(job: FoundJob, item?: PipelineItem) {
-  const stage = item && pipelineStage(item);
-  if (stage?.group === 'Submitted' || (!stage && job.status === 'applied')) return 'Submitted';
-  if (job.status === 'skipped') return 'Skipped';
-  if (job.excluded && (!stage || stage.group === 'Skipped')) return 'Found · excluded by evaluation';
-  if (!stage) return 'Found';
-  if (stage.group === 'Needs attention / manual') return 'Needs manual handling';
-  if (stage.group === 'To review') return item?.status === 'preparing' ? 'Preparing' : 'Ready to review';
-  return stage.status;
 }
 
 export function followUpStep(item: PipelineItem) {

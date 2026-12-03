@@ -1,6 +1,6 @@
 # Finder to application review
 
-Open **Application review** from the home page or visit `/apply`. The **Found jobs** list includes earlier Finder results and shows each job’s preparation or decision status. **Find new jobs** starts a search with the saved Finder criteria. The worker queues the results for preparation when the search ends, even if the page is closed. Opening Application review also queues eligible older jobs, including jobs that have never been saved. Only a supported employer form with prepared questions enters the Yes/No stack. Choose **Ready to review** on a row to open that application. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
+Open **Application review** from the home page or visit `/apply`. **Find new jobs**, below the review card, starts a search with the saved Finder criteria. The worker queues results for preparation when the search ends, even if the page is closed. Opening Application review also queues eligible older jobs. Supported forms enter the Yes/No stack once prepared. The application pipeline gives access to specific review cards and earlier decisions. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
 
 `/finder/label` saves evaluation labels independently. Application review prioritizes labeled yeses and leaves labeled nos out of the review queue. Finder's regular **Yes** can still save a job and queue preparation.
 
@@ -33,11 +33,13 @@ The file overlays the existing application profile for deck preparation. Missing
 
 ## Review and cost
 
-Each card shows the saved job description and posting snapshot on the left, with one editable answer and its recorded source evidence on the right. Select a question tab or use the left and right arrow keys to move between answers. Browsing questions and saving edits leave the application progress counter unchanged. The top bar counts decided applications in the deck. **Yes** saves those edits and queues an approved fill. **No** records a skip. **Y** and **N** make the same whole-application decisions as the buttons. **E** opens and focuses the letter. In dry-run mode, **Yes, with missing answers** queues an inspection fill and leaves the application in follow-up if required fields are still missing.
+Each card shows compact job details on the left and one editable question on the right. Saved answers and filled profile fields stay out of the question navigation. New proposals appear in the answer box with their source. Use the arrows or the left and right keys to move between questions. **Yes** saves edits and queues an approved fill. **No** skips the application. **Y** and **N** make the same decisions as the buttons. **E** opens and focuses the cover letter.
 
 After the cards, open a row under **Needs attention / manual** to see the worker’s reason, missing field labels, and any screenshot or readback. Workday cards use the public posting. The questions appear after Yes opens the employer form. If a question needs you, it returns at the end of the review stack. Choose **Continue application** to use your answer on the open tab, or **Answer later** to move it to the end again. Closing the application or restarting the worker requires manual follow-up.
 
-Answer memory lives in scoped `apply_answer` records. Select **Save eligible answers for reuse** before saving or accepting in the web deck to remember reusable answers. On CLI acceptance, both the default and `--no-remember` keep edits on this card. Pass `--remember` to opt in. Previously stored memory remains available. Salary, legal status, personal consent, demographic choices and employer-specific motivation require the current profile, posting or personal decision.
+Answer memory lives in scoped `apply_answer` records. **Yes** remembers eligible answers, including proposals accepted as shown. **No** skips the application. Reusable screening facts carry forward when the question means the same thing. Prior-employment answers stay with the named employer, and role-specific drafts stay with the posting. Personal consents and demographic disclosures use the existing per-application controls.
+
+To record answers you already confirmed without approving a prepared card, use `python3 -m career_agent.apply_deck save <finder-id> --remember --edits '<JSON object keyed by field ID>'`. For choice questions, use the choice values listed by `apply_deck status <finder-id>`.
 
 ### Cover letter template
 

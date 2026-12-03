@@ -83,7 +83,7 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     key = f.name.removeprefix('formField-')
     disclosure = normalize(step) == 'voluntary disclosures'
     # An answer the candidate just gave on this card may fill an acknowledgement.
-    if answer.source == 'job_answer' and answer.value:
+    if answer.source in ('job_answer', 'answer memory', 'requirement proposal') and answer.value:
         return answer
     if f.type == 'boolean' and f.required and (
             (disclosure and any(normalize(f.label) == normalize(label)
@@ -127,12 +127,6 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
         home = {normalize(state), normalize(US_STATES.get(state.upper(), state))}
         if places and all(re.fullmatch(r'[a-z .]+', p) for p in places):
             return standard(yes_no['yes' if places & home else 'no'], 'Residence from profile state.', 'profile.state')
-    if re.search(r'previously (?:been )?(?:employed|worked) (?:by|for|at)|(?:former|previous) employee of', label) \
-            and {'yes', 'no'} <= set(yes_no):
-        employer = normalize(profile.get('_employer') or '')
-        previous = [normalize(e) for e in cfg.previous_employers]
-        worked = bool(employer) and any(p and (p in employer or employer in p) for p in previous)
-        return standard(yes_no['yes' if worked else 'no'], 'Previous employers listed in profile.', 'profile.previous_employers')
     if f.type in ('text', 'textarea') and re.search(r'notice|transition time', label):
         days = cfg.start_date_offset_days
         text = f'{days // 7} weeks' if days % 7 == 0 and days >= 7 else f'{days} days'

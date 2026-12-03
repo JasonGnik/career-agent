@@ -131,16 +131,17 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
 
     with TestClient(create_app(root)) as client:
         card, = client.get('/apply-deck').json()['cards']
-        assert card['review_question_ids'] == [f.id for f in unknown]
-        assert card['missing_labels'] == [[f.label] for f in unknown]
+        assert card['review_question_ids'] == [f.id for f in (unknown[0], *unknown[2:])]
+        assert card['missing_labels'] == [[f.label] for f in (unknown[0], unknown[2])]
         assert [card['answers'][f.id]['value'] for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
-        assert card['answers'][unknown[1].id] == answers[unknown[1].id]
+        assert card['answers'][unknown[1].id]['value'] == '1'
+        assert card['answers'][unknown[3].id]['source'] == 'requirement proposal'
         assert not store.get(SCOPE, 'apply_card', 'finder-1')['answers'][known[0].id]['value']
         response = client.post('/apply-deck/1/decision', json=dict(action='save', version=1,
                                                                   edits={unknown[0].id: 'I like the product.'}))
         assert response.status_code == 200
         saved, = client.get('/apply-deck').json()['cards']
-        assert saved['review_question_ids'] == [f.id for f in unknown[1:]]
+        assert saved['review_question_ids'] == [f.id for f in unknown[2:]]
         assert [store.get(SCOPE, 'apply_card', 'finder-1')['answers'][f.id]['value'] for f in known] == [
             'Chicago', 'Chicago', '1', '0', 'Yes']
 
@@ -148,12 +149,13 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     drafted, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
     assert [drafted[f.id].value for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
     assert drafted[unknown[1].id].value == '1'
-    assert all(drafted[f.id].value is None for f in unknown[2:])
+    assert drafted[unknown[2].id].value is None
+    assert drafted[unknown[3].id].needs_review and drafted[unknown[3].id].value == '1'
 
     travel = form.model_copy(update={'fields': [unknown[1]]})
     stored_travel = {unknown[1].id: Answer(reason='Candidate has not decided.').model_dump()}
     refresh_profile_answers(travel, job, stored_travel, lambda: (profile, cfg, {}))
-    assert stored_travel[unknown[1].id]['value'] is None
+    assert stored_travel[unknown[1].id]['value'] == '1'
 
     qualified_travel = unknown[1].model_copy(update={'options': [
         Option(value='yes', label='Yes, including overnight travel up to 50%'), Option(value='no', label='No'),
@@ -170,7 +172,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     (root / 'apply-profile.json').write_text('{')
     with TestClient(create_app(root)) as client:
         card, = client.get('/apply-deck').json()['cards']
-        assert card['review_question_ids'] == [f.id for f in unknown[1:]]
+        assert card['review_question_ids'] == [f.id for f in unknown[2:]]
         assert client.post('/apply-deck/1/decision', json=dict(action='save', version=card['version'],
                                                                edits={unknown[1].id: '0'})).status_code == 200
 
@@ -528,14 +530,15 @@ def test_refresh_requires_new_review_and_status_excludes_hidden(store, monkeypat
 
 
 @pytest.mark.parametrize('flags,remember', [([],False),(['--no-remember'],False),(['--remember'],True)])
-def test_cli_operator_edits_are_private_to_one_card_by_default(store, monkeypatch, flags, remember):
+def test_cli_can_save_explicit_answers_without_approving(store, monkeypatch, flags, remember):
     from career_agent.apply_deck import main
     monkeypatch.setenv('CAREER_DATA_DIR',str(store.app_path.parent.parent))
     enqueue_prep(store,SCOPE,1,offline=True)
     execute_deck(store, store.claim())
-    monkeypatch.setattr('sys.argv',['deck','accept','1','--offline','--edits','{"first":"Test Placeholder"}',*flags])
+    monkeypatch.setattr('sys.argv',['deck','save','1','--offline','--edits','{"first":"Test Placeholder"}',*flags])
     main()
     assert store.get(SCOPE,'apply_card','finder-1')['answers']['first']['value'] == 'Test Placeholder'
+    assert not store.claim()
     entries = store.all(SCOPE,'apply_answer')
     assert [e['answer'] for e in entries] == (['Test Placeholder'] if remember else [])
 
@@ -1074,3 +1077,105 @@ def test_incomplete_stored_draft_cannot_queue_a_web_fill(store):
     response = client.post('/apply-deck/1/decision', json={'action':'accept', 'version':1, 'anyway':True})
     assert response.status_code == 409
     assert store.claim() is None
+
+
+def axon_fields():
+    options = [dict(value='1', label='Yes'), dict(value='0', label='No')]
+    labels = [
+        'Are you willing and able to travel up to 25%?',
+        'Can you provide verification of both your identity and authorization to work in the United States, '
+        'to the extent required by law?',
+        'Based on the below information, would you meet the requirements for a deemed export license '
+        'in order to access EAR - controlled technology?',
+        'Do you have any contractual obligations, agreements, relationships, or commitments to another '
+        'person or entity that would impact, impede or interfere with your ability to join Axon?',
+        'Please confirm your understanding that this role requires CJIS clearance '
+        '(https://www.fbi.gov/services/cjis) across all 50 states for the entire time you are employed in this role. '
+        'Your selection for this role and continued employment with Axon is contingent upon maintaining this clearance.',
+        'Have you ever been employed by Axon?',
+    ]
+    return [field(label, 'single_select', options=options).model_copy(update={'id': f'q{index}'})
+            for index, label in enumerate(labels)]
+
+
+def store_axon_card(store, questions):
+    job = dict(company='Axon', title='Deployment Engineer II', location='Chicago', ats='greenhouse', url=URL)
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': questions})
+    answers = {f.id: Answer().model_dump() for f in questions}
+    answers['q0'] = Answer(source='standard answer', reason="Needs your answer: Travel: the candidate has not decided.").model_dump()
+    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(
+        standard_answers=[dict(match=['travel'], answer='Up to 25%', note='Travel: up to 25% (t131u)')])))
+    store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='needs_you', version=1, job=job,
+        form=form.model_dump(), answers=answers, files={}, hashes={}, letter='', offline=True))
+    return job, form
+
+
+def test_axon_answer_replay_and_cross_employer_reuse(store):
+    questions = axon_fields()
+    job, form = store_axon_card(store, questions)
+    confirmed = dict(zip((f.id for f in questions), ['1', '1', '1', '0', '1', '0']))
+    card, = deck(store, SCOPE)['cards']
+    assert card['answers']['q0']['value'] == '1'
+    assert 't131u' in card['answers']['q0']['reason']
+    assert 'q0' not in card['review_question_ids']
+
+    saved = decide(store, SCOPE, 1, action='save', version=1, edits=confirmed, remember=True)
+    assert saved['status'] == 'ready' and not store.claim()
+    card, = deck(store, SCOPE)['cards']
+    assert not card['review_question_ids']
+    assert {f.id: card['answers'][f.id]['value'] for f in questions} == confirmed
+    assert len(store.all(SCOPE, 'apply_answer')) == 6
+
+    profile, files, cfg = load_profile(store, SCOPE)
+    same_employer, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    assert {k: a.value for k, a in same_employer.items()} == confirmed
+    assert all(a.source == 'answer memory' for a in same_employer.values())
+    assert memory_key(questions[-1], 'Axon') == memory_key(
+        field('Have you previously worked at Axon?', 'boolean'), 'Axon')
+
+    labels = ['Are you willing to travel up to 25%?',
+              'Can you provide proof of your identity and work authorization in the United States?',
+              'Are you eligible for a deemed export license?',
+              'Do you have any contractual obligations that could interfere with your ability to join Other Studio?',
+              'Have you ever been employed by Other Studio?',
+              'Are you willing and able to travel up to 50%?',
+              'Do you currently hold an export license?',
+              'Are you willing to travel up to 25%?']
+    later = [field(label, 'boolean') for label in labels[:-1]]
+    later.append(field(labels[-1], 'single_select', options=[
+        dict(value='yes', label='Yes, including overnight travel up to 50%'), dict(value='no', label='No')])
+        .model_copy(update={'id': 'qualified_travel'}))
+    later_form = form.model_copy(update={'fields': later})
+    later_job = {**job, 'company': 'Other Studio', 'url': URL + '2'}
+    drafted, _ = draft_answers(store, SCOPE, later_form, later_job, profile, files, cfg)
+    assert [a.value for a in drafted.values()] == ['Yes', 'Yes', 'Yes', 'No', None, None, None, None]
+    assert all(drafted[f.id].source == 'answer memory' for f in later[:4])
+
+    assert memory_key(field('I agree to the terms and conditions', 'boolean'), 'Axon', URL) is None
+    assert memory_key(questions[3].model_copy(update={'description': 'I consent to a background check.'}), 'Axon', URL) is None
+
+
+@pytest.mark.parametrize('decision', ['accept', 'reject'])
+def test_approval_remembers_visible_proposals_and_skip_does_not(store, decision):
+    requirement = field('Can you meet all requirements for this role?', 'boolean')
+    city = field('City', required=False)
+    job, _ = store_axon_card(store, [axon_fields()[0], requirement, city])
+    card, = deck(store, SCOPE)['cards']
+    assert card['review_question_ids'] == [requirement.id, city.id]
+    assert card['answers'][requirement.id]['value'] == 'Yes'
+    assert card['answers'][requirement.id]['needs_review']
+    assert not store.all(SCOPE, 'apply_answer')
+    seen = {key: card['answers'][key]['value'] for key in card['review_question_ids']}
+    if decision == 'accept':
+        with pytest.raises(ValueError, match='proposed answers changed'):
+            decide(store, SCOPE, 1, action=decision, version=card['version'], reviewed_answers={})
+        assert not store.claim()
+    decide(store, SCOPE, 1, action=decision, version=card['version'],
+           edits={city.id: 'Sample City'}, reviewed_answers=seen, remember=False)
+    entries = store.all(SCOPE, 'apply_answer')
+    assert {e['question']: e['answer'] for e in entries} == (
+        {axon_fields()[0].label: 'Yes', requirement.label: 'Yes', city.label: 'Sample City'}
+        if decision == 'accept' else {})
+    key = memory_key(requirement, job['company'], job['url'])
+    assert bool(store.get(SCOPE, 'apply_answer', key)) == (decision == 'accept')
+    assert bool(store.claim()) == (decision == 'accept')
