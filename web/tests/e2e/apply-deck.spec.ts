@@ -27,19 +27,19 @@ test('prepared Workday questions are editable before live Yes', async ({page}) =
   const card:Card = {finder_id:2, version:4, status:'ready', reason:'',
     job:{company:'Example Instruments', title:'Fixture Engineer', location:'Remote', ats:'workday',
       url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'},
-    form:{fields:[{id:'My Information/name',label:'Given name',type:'text',required:true,options:[]}]},
-    answers:{'My Information/name':{value:'Example',source:'document',reason:'From profile',needs_review:false}}};
+    form:{fields:[{id:'My Information/city',label:'City',type:'single_select',raw_type:'prompt',required:true,options:[{value:'Chicago',label:'Chicago'}]}]},
+    answers:{'My Information/city':{value:'Chicago',source:'document',reason:'From profile',needs_review:false}}};
   await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true}}));
   await page.route('**/api/apply-deck/2/decision', r => {
     const body = r.request().postDataJSON();
-    expect(body).toMatchObject({action:'accept', version:4, live:true, edits:{'My Information/name':'Edited'}});
+    expect(body).toMatchObject({action:'accept', version:4, live:true, edits:{'My Information/city':'Evanston'}});
     card.status='filling';
     return r.fulfill({json:{status:'filling'}});
   });
   await page.goto('/apply');
   await expect(page.getByText('Live submission enabled')).toBeVisible();
-  await expect(page.getByRole('textbox',{name:'Given name'})).toHaveValue('Example');
-  await page.getByRole('textbox',{name:'Given name'}).fill('Edited');
+  await expect(page.getByRole('combobox',{name:'City'})).toHaveValue('Chicago');
+  await page.getByRole('combobox',{name:'City'}).fill('Evanston');
   await page.getByRole('button',{name:'Yes',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Fill in progress (1)'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();

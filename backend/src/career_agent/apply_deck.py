@@ -74,6 +74,8 @@ def transition(db, scope, card, status, **changes):
                   ats=card['job'].get('ats'), status=status, version=card['version'], updated_at=stamp,
                   accepted_at=card.get('accepted_at'), cost_usd=card.get('cost_usd', 0),
                   screenshot=card.get('screenshot'), events=[*record['events'], event])
+    if card.get('workday_draft_id'):
+        record['workday_draft_id'] = card['workday_draft_id']
     if status == 'submitted':
         record['submitted_at'] = stamp
     _write(db, scope, 'application', key, record, stamp)
@@ -99,8 +101,18 @@ def legacy_workday_draft(card):
             ('unsupported', 'ready', 'needs_you', 'dry_run_filled'))
 
 
+def submission_identity(url):
+    posting = parse_deck_posting(url)
+    if not posting:
+        return None
+    if posting.ats == 'workday':
+        req = posting.job_id.rsplit('/', 1)[-1].rsplit('_', 1)[-1]
+        return posting.ats, posting.host.split('.')[0], posting.board, req
+    return posting.apply_url
+
+
 def check_prior_attempt(db, scope, card):
-    posting = parse_deck_posting(card['job'].get('employer_url') or card['job'].get('url'))
+    identity = submission_identity(card['job'].get('employer_url') or card['job'].get('url'))
     rows = db.execute("""SELECT id,payload FROM records WHERE scope=? AND kind='application'
         AND (json_extract(payload,'$.submitted_at') IS NOT NULL OR json_extract(payload,'$.status')
         IN ('submitted','applied','interview','offer','accepted','filling','verification_pending','needs_manual'))""", (scope,))
@@ -109,8 +121,10 @@ def check_prior_attempt(db, scope, card):
         if record.get('status') == 'needs_manual' and not record.get('accepted_at'):
             continue
         job = record.get('job') or {}
-        prior = parse_deck_posting(job.get('employer_url') or record.get('url') or job.get('url'))
-        if key == app_id(card['finder_id']) or (posting and prior and prior.apply_url == posting.apply_url):
+        prior = submission_identity(job.get('employer_url') or record.get('url') or job.get('url'))
+        same_draft = (card.get('workday_draft_id') and record.get('workday_draft_id') == card['workday_draft_id']
+                      and isinstance(identity, tuple) and isinstance(prior, tuple) and identity[:2] == prior[:2])
+        if key == app_id(card['finder_id']) or (identity and identity == prior) or same_draft:
             raise ValueError('This application already has a submission or an unresolved attempt.')
 
 
@@ -366,7 +380,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 card['files'][role], card['hashes'][role], value = str(path), value, role
             if f.type == 'boolean' and value and value not in ('Yes','No'):
                 raise ValueError('Choose Yes or No.')
-            if value and f.type in ('single_select','multi_select'):
+            if value and f.type in ('single_select','multi_select') and not (form.ats == 'workday' and f.raw_type == 'prompt'):
                 if not set(value if isinstance(value, list) else [value]) <= {o.value for o in f.options}:
                     raise ValueError('Choose an offered option.')
             answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()

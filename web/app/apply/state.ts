@@ -1,7 +1,7 @@
 import type { JobSnapshot } from '../types';
 
 export type Value = string | string[] | null;
-export type Field = {id: string; name?:string; label: string; type: string; required: boolean; alternative_group?: string;
+export type Field = {id: string; name?:string; label: string; type: string; raw_type?:string; required: boolean; alternative_group?: string;
   options: {value: string; label: string}[]; section?: string; description?: string};
 export type Answer = {value: Value; source: string; reason: string; needs_review: boolean;
   evidence?: {quote?: string; source_kind?:string; source_ref?:string; id?:string; finder_id?:number}[]};

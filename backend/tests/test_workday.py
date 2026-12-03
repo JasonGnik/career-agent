@@ -167,7 +167,7 @@ def test_explicit_choices_and_narrow_disclosure_consent(store, monkeypatch, mode
     assert any(r.get('source') == ('standard answer' if mode=='choices' else 'profile consent') for r in card['readback'])
 
 
-@pytest.mark.parametrize('mode, final', [('normal', 'submitted'), ('unconfirmed', 'verification_pending')])
+@pytest.mark.parametrize('mode, final', [('normal', 'submitted'), ('unconfirmed', 'verification_pending'), ('lost_edit', 'needs_manual'), ('occupied','submitted')])
 def test_yes_resumes_saved_draft_and_uses_approved_answers_once(store, monkeypatch, mode, final):
     monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
     pdf = store.app_path.parent / 'candidate.pdf'
@@ -187,7 +187,9 @@ def test_yes_resumes_saved_draft_and_uses_approved_answers_once(store, monkeypat
         card = apply_deck.execute_deck(store, store.claim(), transport=httpx.MockTransport(workday_offline.posting_response))
         assert card['status'] == 'ready', card['reason']
         assert 'Submit clicks 0' in card['readback'][-1]['value']
-        assert 'dry-run-resume.pdf' in card['readback'][-1]['value']
+        before = 'older-resume.pdf' if mode == 'occupied' else 'dry-run-resume.pdf'
+        assert before in card['readback'][-1]['value']
+        assert card['answers']['My Experience/resumeUpload']['value'] == 'resume'
         assert not any(path.endswith('/finalize') for _, path in requests)
         assert apply_deck.deck(store, SCOPE)['cards'][0]['job']['web_fill_supported']
         body = dict(action='accept', version=card['version'], live=True,
@@ -198,6 +200,10 @@ def test_yes_resumes_saved_draft_and_uses_approved_answers_once(store, monkeypat
         run = store.claim()
         result = apply_deck.execute_deck(store, run)
         assert result['status'] == final, result['reason']
+        if mode == 'lost_edit':
+            assert 'did not retain' in result['reason'] and not result['submit_clicked']
+            assert not any(path.endswith('/finalize') for _,path in requests)
+            return
         assert result['attachment_mode'] == 'original' and result['submit_clicked']
         review = result['readback'][-1]['value']
         assert 'candidate.pdf' in review and 'Edited' in review and 'dry-run-' not in review
@@ -207,6 +213,14 @@ def test_yes_resumes_saved_draft_and_uses_approved_answers_once(store, monkeypat
         assert bool(tracked.get('submitted_at')) == (final == 'submitted')
         if final == 'submitted':
             assert result['evidence']['application_id'] == 'fixture-receipt'
+
+
+def test_second_finder_card_cannot_submit_same_workday_requisition(store):
+    old_url = URL.replace('/en-US', '').replace('/Sample-City/', '/Alternate-Location/')
+    store.put(SCOPE, 'application','finder-9', dict(status='verification_pending',
+        job={'employer_url':old_url}, events=[]))
+    with store.db() as db, pytest.raises(ValueError, match='unresolved attempt'):
+        apply_deck.check_prior_attempt(db, SCOPE, {'finder_id':2,'job':{'employer_url':URL}})
 
 
 def test_unique_secrets_and_redacted_exception(tmp_path):

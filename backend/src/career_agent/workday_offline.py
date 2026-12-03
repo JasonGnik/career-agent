@@ -69,8 +69,9 @@ function step(n) {
     const upload=()=>root.insertAdjacentHTML('beforeend',input('file-upload-input-ref','Resume/CV','file'));
     if(values['file-upload-input-ref']) {
       const item=document.createElement('div');item.dataset.automationId='file-upload-item';
+      const container=document.createElement('section');container.dataset.automationId='formField-resumeAttachments';
       const name=document.createElement('span');name.dataset.automationId='file-upload-item-name';
-      name.textContent=values['file-upload-input-ref'];item.appendChild(name);root.appendChild(item);
+      name.textContent=values['file-upload-input-ref'];item.appendChild(name);container.appendChild(item);root.appendChild(container);
       const remove=button('Remove file',()=>{delete values['file-upload-input-ref'];item.remove();upload();},'delete-file');
       item.appendChild(remove);
     } else upload();
@@ -107,6 +108,15 @@ function step(n) {
     // Finalize stays blocked. A draft GET (and draft writes that load the summary) may still run until Python locks after capture.
     write(draft+'address').catch(()=>{});fetch('/review-beacon').catch(()=>{});return;
   }
+  // A newly opened wizard reads the draft saved by earlier page visits.
+  for(const e of root.querySelectorAll('input:not([type=file]),select')) {
+    const key=e.name||e.dataset.automationId||e.tagName, value=values[key];
+    if(value==null) continue;
+    if(e.type==='radio') e.checked=e.parentElement.innerText.trim()===value;
+    else if(e.tagName==='SELECT') {const opt=[...e.options].find(o=>o.text===value);if(opt)e.value=opt.value;}
+    else if(e.type==='checkbox') e.checked=value==='Yes';
+    else e.value=value;
+  }
   // A finalization attempt outside Review must also be denied.
   if(n===0) write(draft+'finalize').catch(()=>{});
   button(n%2?'Next':'Save and Continue',async()=>{
@@ -114,7 +124,7 @@ function step(n) {
     for(const e of root.querySelectorAll('input,select')) {
       if(e.type==='radio' && !e.checked) continue;
       values[e.name||e.dataset.automationId||e.tagName]=e.files?.[0]?.name||
-        (e.type==='radio'?e.parentElement.innerText.trim():e.selectedOptions?.[0]?.text||e.value);
+        (e.type==='radio'?e.parentElement.innerText.trim():e.type==='checkbox'?(e.checked?'Yes':'No'):e.selectedOptions?.[0]?.text||e.value);
     }
     const r=await write(draft+'source',JSON.stringify(values));if(r.ok) setTimeout(()=>step(n+1),40);
   });
@@ -125,7 +135,7 @@ function step(n) {
 @contextmanager
 def local_wizard(mode='normal'):
     requests = []
-    saved = {}
+    saved = {'file-upload-input-ref': 'older-resume.pdf'} if mode == 'occupied' else {}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -141,7 +151,10 @@ def local_wizard(mode='normal'):
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get('content-length', 0)))
             if self.path.endswith('/source'):
-                saved.update(json.loads(body))
+                updated = json.loads(body)
+                if mode == 'lost_edit' and updated.get('legalNameSection_firstName') == 'Edited':
+                    updated['legalNameSection_firstName'] = 'Example'
+                saved.update(updated)
             requests.append(('POST', self.path))
             self.send_response(200)
             self.end_headers()

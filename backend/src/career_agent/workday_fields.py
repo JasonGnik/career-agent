@@ -420,7 +420,7 @@ def observed(control, f):
     if f.raw_type == 'checkbox':
         return 'Yes' if control.is_checked() else None
     if f.raw_type == 'file':
-        return control.evaluate("""e=>e.files?.[0]?.name || (e.closest('[data-automation-id^="formField-"]') ||
+        return control.evaluate("""e=>(e.matches('[data-automation-id=file-upload-item-name]') && e.textContent.trim()) || e.files?.[0]?.name || (e.closest('[data-automation-id^="formField-"]') ||
             e.parentElement).querySelector('[data-automation-id=file-upload-item-name]')?.textContent.trim() || ''""")
     if f.raw_type == 'prompt':
         return control.evaluate("""e=>{
@@ -436,6 +436,39 @@ def observed(control, f):
         value = control.first.input_value()
         return (value.lstrip('0') if f.name.startswith('dateSection') else value) or None
     return None
+
+
+def verify_saved_step(page, step, form, card):
+    """Check the independently reopened draft without writing the proposed values again."""
+    controls = {f['id']: f for f in page.evaluate(SCAN)}
+    expected_fields = [f for f in form.fields if f.section == step]
+    checked = set()
+    for field in expected_fields:
+        local_id = field.id.removeprefix(step + '/')
+        live = controls.pop(local_id, None)
+        answer = card['answers'][field.id]['value']
+        if field.file_upload and answer:
+            filename = Path(card['files'][answer]).name
+            uploaded = page.locator('[data-automation-id=file-upload-item-name]:visible').filter(
+                has_text=re.compile('^' + re.escape(filename) + '$'))
+            if uploaded.count() != 1:
+                raise ValueError('Workday did not retain the approved attachment.')
+        else:
+            if not live or live['label'] != field.label or live['raw_type'] != field.raw_type:
+                raise ValueError('Workday saved draft questions changed.')
+            if field.raw_type in ('select', 'radio') and live['options'] != [o.model_dump() for o in field.options]:
+                raise ValueError('Workday saved draft choices changed.')
+            value = observed(page.locator(_attr('data-career-field', local_id)), field)
+            if field.type == 'boolean' and answer == 'No' and value is None:
+                value = 'No'
+            if field.raw_type == 'prompt' and value == 'Select One':
+                value = None
+            if (value or None) != (answer or None):
+                raise ValueError('Workday did not retain the approved answer for ' + field.label)
+        checked.add(field.id)
+    if controls:
+        raise ValueError('Workday saved draft contains additional questions.')
+    return checked
 
 
 def complete_date_text(fields, answers):
@@ -515,7 +548,7 @@ def write_control(control, field, answer, paths, hashes):
 def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *, originals):
     job = card['job']
     profile = dict(profile, _employer=job.get('company') or '')
-    seen, written = {}, {}
+    seen, written, occupied = {}, {}, {}
     replay = card['status'] == 'filling'
     reviewed = {f['id']: f for f in card.get('form', {}).get('fields', [])}
     documents = {k: Path(v).name for k, v in card.get('files', {}).items()}
@@ -552,7 +585,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             answers, questions = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
             if card.get('letter'):
                 for question in questions:
-                    answers[question.id] = standard(card['letter'], 'Review this template proposal for the question.', 'letter template')
+                    text = ' '.join(card['letter'].splitlines()) if question.type == 'text' else card['letter']
+                    answers[question.id] = standard(text, 'Review this template proposal for the question.', 'letter template')
                     answers[question.id].needs_review = True
         for field in batch:
             key = step + '/' + field.id
@@ -602,6 +636,12 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     continue
             seen[f.id] = f.model_copy(deep=True)
             answer = resolved[f.id]
+            if f.file_upload and control.count() == 1 and control.get_attribute('data-automation-id') == 'file-upload-item-name':
+                if replay:
+                    raise ValueError('Workday resume slot changed since review.')
+                occupied[f.id] = observed(control, f)
+                written[f.id] = (f, answer, occupied[f.id], None)
+                continue
             if f.id in date_ids:
                 written[f.id] = (f, answer, answer.value, None)
                 continue
@@ -640,13 +680,14 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         if f.file_upload and digest and not value and uploaded(expected):
             value = expected
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
-        if not replay and not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
+        if not replay and not f.file_upload and not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
             expected, matches = value, True
             answer = standard(value, 'Workday prefilled this control.', 'prefilled')
         status = 'filled' if expected and matches else 'blank'
-        if expected and not matches or f.required and not expected:
+        if expected and not matches or f.required and (not expected or not answer.value):
             status = 'mismatch' if expected else 'blank-required'
             gaps.append(f)
+            answer.needs_review = True
         key = step + '/' + f.id
         if replay and (not matches and (value or expected) or answer.value != card['answers'][key]['value']):
             raise ValueError('Workday answers differ from the approved card.')
@@ -657,6 +698,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         labels = {o.value:o.label for o in f.options}
         display = [labels.get(v,v) for v in value] if isinstance(value,list) else labels.get(value,value)
         row = dict(id=f.id, label=f.label, value=display, status=status, step=step, source=answer.source, evidence=answer.evidence)
+        if f.id in occupied:
+            row['saved_attachment'] = occupied[f.id]
         if digest and matches:
             row['sha256'] = digest
         rows.append(row)

@@ -56,6 +56,7 @@ class WorkdayGuard:
         self.armed = self.sent = False
         self.receipt = None
         self.finalize_answered = False
+        self.replacing_attachment = False
         self.auth_action = None
         self.auth_posts = 0
         context.add_init_script(GUARD)
@@ -88,6 +89,8 @@ class WorkdayGuard:
         if method == 'POST' and re.fullmatch(rf'/wday/(?:cxs|calypso/cxs/common)/{self.tenant}/attachments', path):
             return True
         base = rf'/wday/(?:cxs|calypso/cxs/jobapplication)/{self.tenant}'
+        if method == 'DELETE' and self.replacing_attachment and self.draft_id:
+            return re.fullmatch(base + rf'/jobapplication/{re.escape(self.draft_id)}/(?:resume|resumeattachments|additionalattachments)/[0-9a-f]{{32}}', path)
         if method == 'POST' and re.fullmatch(base + r'/jobpostings/[\w-]+/jobapplications', path):
             return request.post_data == '{}'
         # Questionnaire definitions are read with a POST (no candidate data written).
