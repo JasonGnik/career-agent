@@ -1,23 +1,144 @@
 {
-  "first_name": "Example",
-  "last_name": "Applicant",
-  "email": "applicant@example.invalid",
-  "phone": "+1-202-555-0147",
-  "location": { "city": "Example City", "state": "Oregon", "country": "United States" },
-  "linkedin_url": null,
-  "github_url": null,
-  "website": null,
   "work_authorized_us": true,
   "needs_sponsorship": false,
   "start_date_offset_days": 14,
   "salary_policy": "posting_range",
-  "fallback_salary_text": "Review the responsibilities and specify a range.",
+  "salary_floor": 70000,
+  "salary_estimate_low": 80000,
+  "salary_estimate_high": 120000,
   "eeo_policy": "decline",
-  "standard_answers": [
-    { "match": ["years.*software engineering experience"], "answer": "0", "flag": false, "note": "" },
-    { "match": ["worked at an early[- ]stage startup"], "answer": "Yes", "flag": false, "note": "" },
-    { "match": ["willing to relocate", "open to relocation"], "answer": "Yes", "flag": false, "note": "Example City or Sample Harbor." },
-    { "match": ["\\btravel\\b"], "answer": null, "flag": true, "note": "Check the trip frequency and destinations." }
+  "previous_employers": [
+    "Epic",
+    "Epic Systems",
+    "Epic Systems Corporation",
+    "Dateful"
   ],
-  "resume_pdf": "/absolute/path/to/private-career-data/base-resume.pdf"
+  "current_company": "Rhone",
+  "has_restrictive_agreement": false,
+  "standard_answers": [
+    {
+      "match": [
+        "\\b(?:obtain|meet|eligible for|qualify for|ability to obtain)\\b.*\\b(?:clearance|cjis|export licen[cs]e)\\b",
+        "\\b(?:cjis|export licen[cs]e)\\b.*\\b(?:eligib\\w*|requirement|citizen)\\b",
+        "\\b(?:meet|satisfy)\\b.*\\b(?:cjis|export control)\\b",
+        "\\b(?:eligible for|obtain|qualify for)\\b.*\\bexport licen[cs]e\\b",
+        "\\b(?:are you|do you qualify as)\\b.*\\bu\\.?s\\.? person\\b.*\\b(?:itar|export)\\b"
+      ],
+      "answer": "Yes"
+    },
+    {
+      "match": [
+        "\\b(?:currently hold|currently have|already hold|already have|hold|possess|have)\\s+(?:(?:an?|the|active|current|valid|existing|u\\.?s\\.?)\\s+)*security clearance\\b",
+        "\\b(?:active|existing|valid|current)\\b\\s+(?:security )?clearance\\b"
+      ],
+      "answer": "No"
+    },
+    {
+      "match": [
+        "\\b(?:u\\.?s\\.?|united states) citizen\\b"
+      ],
+      "answer": "Yes"
+    },
+    {
+      "match": [
+        "\\b(?:work|available|availability)\\b.*\\b(?:nights?|weekends?)\\b"
+      ],
+      "answer": "Yes"
+    },
+    {
+      "match": [
+        "\\b(?:willing|able|available|comfortable|can you)\\b.*\\b(?:in[- ]person|on[- ]site|in (?:the |an? |our )?(?:new york |nyc )?office|office days)\\b"
+      ],
+      "answer": "Yes",
+      "note": "Available in person as many days as required, including in New York."
+    },
+    {
+      "match": [
+        "\\b(?:willing|able|available|can you)\\b.{0,25}\\btravel\\s*\\?*\\s*$",
+        "\\b(?:willing|able|available|can you)\\b.{0,25}\\btravel\\b.*\\bup to (?:10|15|20|25)\\s*%(?!\\s*[-\u2013\u2014])"
+      ],
+      "answer": "Yes",
+      "note": "Available to travel up to 25%."
+    },
+    {
+      "match": [
+        "\\b(?:how much|what percentage)\\b.*\\btravel\\b"
+      ],
+      "answer": "25%"
+    },
+    {
+      "match": [
+        "\\bhow did you (?:hear|learn|find)\\b"
+      ],
+      "answer": "Job Board"
+    },
+    {
+      "match": [
+        "\\b(?:at least|over) (?:the age of )?18\\b",
+        "\\b18 years (?:of age )?or older\\b",
+        "\\b18 years of age or older\\b"
+      ],
+      "answer": "Yes"
+    },
+    {
+      "match": [
+        "\\b(?:related to|relative of|relatives? (?:currently )?work(?:ing)? (?:at|for))\\b.*\\b(?:current employee|employee|company|employer|here|us)\\b"
+      ],
+      "answer": "No"
+    },
+    {
+      "match": [
+        "\\b(?:hold|have|are you)\\b.*\\b(?:cpa|professional licen[cs]e|occupational licen[cs]e)\\b"
+      ],
+      "answer": "No"
+    },
+    {
+      "match": [
+        "\\b(?:are|been)\\b.*\\belected official\\b"
+      ],
+      "answer": "No"
+    },
+    {
+      "match": [
+        "^(?:university|school|college)(?: name)?[?* ]*$"
+      ],
+      "answer": "Penn State"
+    },
+    {
+      "match": [
+        "^(?:highest )?(?:education level|degree(?: type)?)[?* ]*$"
+      ],
+      "answer": "Bachelor's Degree"
+    },
+    {
+      "match": [
+        "^(?:major|field of study|discipline)[?* ]*$"
+      ],
+      "answer": "Management Information Systems"
+    },
+    {
+      "match": [
+        "^(?:academic )?minor[?* ]*$"
+      ],
+      "answer": "Economics"
+    },
+    {
+      "match": [
+        "^(?:date of graduation|graduation date|graduation month and year)[?* ]*$"
+      ],
+      "answer": "May 2024"
+    },
+    {
+      "match": [
+        "^(?:graduation year|year of graduation)[?* ]*$"
+      ],
+      "answer": "2024"
+    },
+    {
+      "match": [
+        "^(?:education|educational background)[?* ]*$"
+      ],
+      "answer": "Penn State, BS Management Information Systems, minor Economics, May 2024"
+    }
+  ]
 }

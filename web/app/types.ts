@@ -141,7 +141,7 @@ export type PacketHead = { job_id: string; packet_version: string; attempt_statu
 export type FinderCriteria = {
   role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
   remote_regions: string[]; experience_levels: string[];
-  auto_apply_only?: boolean; prefer_startups: boolean; salary_min: number; posted_within_days: number | null; target_count: number; routes: string[];
+  auto_apply_only?: boolean; prefer_startups: boolean; salary_min: number; posted_within_days: number | null; preferred_posting_days?: number | null; target_count: number; routes: string[];
 };
 export type FinderOptions = {
   roles: Record<string, string[]>; cities: string[]; workplace: string[];
@@ -155,6 +155,7 @@ export type FinderProfile = {
 export type FinderStatus = { live_enabled: boolean; ready: boolean; run_cap_usd: number; message: string };
 export type FinderCheck = { criterion: string; met: boolean | null; note: string; source: 'model' | 'rules' };
 export type JobSnapshot = {
+  company_about?: string | null;
   pay: string;
   pay_note?: string | null;
   experience: string;

@@ -14,6 +14,8 @@ from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_evidence, draft_form
 from .ats_locations import label_country, posting_country
 from .deck_greenhouse import hosted_answer
+from .deck_defaults import default_file
+from .finder.backlog import company_key
 from .finder.salary import AMOUNT, amount
 from .models import StrictModel
 from .profile_facts import profile_facts
@@ -74,10 +76,24 @@ class ApplyProfile(ApplicationProfile):
         return value.strip() if isinstance(value, str) else value
 
 
+def private_profile(path):
+    return ApplyProfile.model_validate_json(path.read_text(encoding='utf-8')) if path.is_file() else ApplyProfile()
+
+
 def load_profile(store, scope, today=None):
     root = store.app_path.parent.resolve()
     path = root / 'apply-profile.json'
-    cfg = ApplyProfile.model_validate_json(path.read_text()) if path.is_file() else ApplyProfile()
+    defaults = ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text())
+    private = private_profile(path)
+    supplied_defaults = defaults.model_dump(exclude_unset=True)
+    supplied_defaults.update(private.model_dump(exclude_unset=True))
+    patterns = {pattern for rule in private.standard_answers for pattern in rule.match}
+    supplied_defaults['standard_answers'] = [
+        *private.standard_answers,
+        *(rule.model_copy(update={'match': remaining}) for rule in defaults.standard_answers
+          if (remaining := [pattern for pattern in rule.match if pattern not in patterns])),
+    ]
+    cfg = ApplyProfile.model_validate(supplied_defaults)
     profile = get_application_profile(store, scope)
     supplied = cfg.model_dump(exclude_unset=True, include=set(ApplicationProfile.model_fields))
     location = supplied.pop('location', ...)
@@ -138,12 +154,15 @@ def standard(value, reason, source='standard answer'):
     return Answer(value=value, reason=reason, source=source, needs_review=False)
 
 
+def matching_rule(question, rules):
+    return next((rule for rule in rules if any(re.search(pattern, question, re.I) for pattern in rule.match)), None)
+
+
 def configured_answer(field, question, rules):
     if field.file_upload or cover_field(field):
         return None
-    for rule in rules:
-        if not any(re.search(pattern, question, re.I) for pattern in rule.match):
-            continue
+    rule = matching_rule(question, rules)
+    if rule:
         value = (rule.answer or '').strip()
         if not value:
             if rule.flag or field.required:
@@ -160,7 +179,7 @@ def configured_answer(field, question, rules):
         if value is None:
             return Answer(source='standard answer', reason='Needs your answer: no unique matching option.')
         return Answer(value=value, source='standard answer', needs_review=rule.flag,
-                      reason=rule.note or 'Matched your private standard answer.')
+                      reason=rule.note or 'Matched a standard answer.')
     return None
 
 
@@ -232,6 +251,12 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
                     a = Answer(reason='No unique decline option.')
         elif (configured := configured_answer(f, q, cfg.standard_answers)) is not None:
             a = configured
+        elif (re.search(r'\b(?:previously|ever|before)\b', q) and
+              re.search(r'\b(?:worked|employed)\b.*\b(?:here|us|this (?:company|employer)|our company|'
+                        rf'{re.escape(normalize(job["company"]))})\b', q)):
+            worked = company_key(job['company']) in {company_key(name) for name in cfg.previous_employers}
+            a = standard(_choice(f, 'Yes' if worked else 'No'), 'Previous employers listed in profile.',
+                         'profile.previous_employers')
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
             a = hosted_answer(f, profile, education)
         elif category == 'salary':
@@ -240,16 +265,16 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary, re.I)
             expectation = re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
             estimated = False
-            if not band and expectation and not re.search(r'history|previous|current salary|earned', q):
+            if (not band and expectation and f.required and
+                    (f.type == 'number' or re.search(r'\b(?:number|numeric|amount|figure|range)\b', q)) and
+                    not re.search(r'history|previous|current salary|earned', q)):
                 if estimate := estimated_salary(cfg):
                     low, high = estimate
                     salary = f'${low:,}–${high:,}'
                     band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary)
                     estimated = True
             if band and expectation and not re.search(r'history|previous|current salary|earned', q):
-                reason = (('Estimated market midpoint for entry/associate PM/SE roles'
-                           + (f' in {job.get("location")}' if job.get('location') else '')
-                           + '; the posting listed no pay range.')
+                reason = ('Used your saved fallback salary range because the posting listed no pay range.'
                           if estimated else 'Used the advertised pay range: ' + salary)
                 if f.type in ('text','textarea'):
                     value = salary
@@ -257,10 +282,16 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
                                     r'(?:year|annum|annual(?:ly)?)?', salary.strip(), re.I):
                         value = '–'.join('$' + format(amount(v), ',.2f').rstrip('0').rstrip('.') for v in band.groups())
                     a = standard(value, reason)
-                elif f.type == 'number' and not any(re.search(term, q, re.I) and not re.search(term, salary, re.I)
-                        for term in (r'annual|year', r'hour', r'\bUSD\b',r'\bCAD\b',r'\bEUR\b',r'\bGBP\b')):
-                    midpoint = round((amount(band[1]) + amount(band[2])) / 2)
-                    a = standard(str(midpoint), f'Midpoint of the {("estimated" if estimated else "advertised")} range {salary}.')
+                elif f.type == 'number':
+                    units = 'USD per year' if estimated else salary
+                    if not any(re.search(term, q, re.I) and not re.search(term, units, re.I)
+                               for term in (r'annual|year', r'hour', r'\bUSD\b', r'\bCAD\b', r'\bEUR\b', r'\bGBP\b')):
+                        midpoint = round((amount(band[1]) + amount(band[2])) / 2)
+                        if cfg.salary_floor and midpoint < cfg.salary_floor and not re.search(r'hour|CAD|EUR|GBP', units, re.I):
+                            a = Answer(reason='The advertised midpoint is below your saved salary floor.')
+                        else:
+                            origin = 'estimated' if estimated else 'advertised'
+                            a = standard(str(midpoint), f'Midpoint of the {origin} range {salary}.')
                 if estimated and a.value:
                     a = a.model_copy(update={'needs_review': True})
         elif f.file_upload or cover_field(f):
@@ -272,7 +303,9 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
                 a = standard(choice, 'Approved for ' + memory['question'], 'answer memory')
                 a.evidence = [dict(finder_id=memory['finder_id'], question=memory['question'],
                                    approved_at=memory['approved_at'])]
-            if a.value is None and f.type in ('text', 'textarea') and (category == 'motivation' or category == 'qualification' and re.search(
+            if a.value is None and f.type in ('text', 'textarea') and (category == 'motivation' or re.search(
+                    r'\b(?:anything else|additional (?:information|comments)|why (?:this|our|us))\b', q)
+                    or category == 'qualification' and re.search(
                     r'\b(why|describe|tell us|what interests|share an example|walk us through|'
                     r'how (?:do|did|would) you|what (?:draws|attracts|motivates)|summarize your experience)\b', q)):
                 questions.append(f)

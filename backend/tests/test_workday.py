@@ -79,12 +79,11 @@ def test_untrusted_workday_identity(url):
 
 
 @pytest.mark.parametrize('open_posting', [True, False])
-def test_public_prep_is_one_get_and_no_writer(store, monkeypatch, open_posting):
+def test_public_prep_is_one_get_and_no_writer(store, open_posting):
     calls = []
     def handle(req):
         calls.append((req.method, str(req.url)))
         return httpx.Response(200, json={'jobPostingInfo':{**DETAILS, 'canApply':open_posting}})
-    monkeypatch.setattr(apply_deck, 'metered_calls', lambda *a, **k: pytest.fail('Unexpected model setup'))
     card = prepare(store, offline=False, transport=httpx.MockTransport(handle))
     assert calls == [('GET','https://' + HOST + API)]
     assert card['cost_usd'] == 0

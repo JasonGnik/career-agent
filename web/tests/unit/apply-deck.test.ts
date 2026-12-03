@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ApplyCard } from '../../app/apply/card';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fieldSummary, sourceLabel, type Field } from '../../app/apply/state';
+import { boardName, fieldSummary, formatManualAnswers, pipelineStage, sourceLabel, type Field } from '../../app/apply/state';
 import { timeline } from '../../app/tracker/timeline';
 
 test('required alternatives count once when satisfied and whitespace stays blank', () => {
@@ -19,4 +22,35 @@ test('template proof and deferred profile answers show their source and review s
   assert.equal(sourceLabel({value:'cover_letter',source:'letter template',reason:'',needs_review:false}), 'Letter template');
   assert.equal(sourceLabel({value:'0',source:'standard answer',reason:'',needs_review:false}), 'Standard answer');
   assert.equal(sourceLabel({value:null,source:'standard answer',reason:'Needs your answer',needs_review:true}), 'Needs you');
+});
+
+test('application card renders posting evidence alongside editable proposed answers', () => {
+  const html = renderToStaticMarkup(createElement(ApplyCard, {
+    live:false, refresh:async () => {},
+    card:{finder_id:1, version:1, status:'ready', reason:'',
+      job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
+        description:'Build reports with customers.'},
+      letter:'Hello from Jason', letter_field_ids:[],
+      form:{fields:[{id:'travel', label:'Travel', required:true, options:[], type:'text'}]},
+      answers:{travel:{value:'Yes', reason:'Up to 25%.', source:'standard answer', needs_review:false}}}
+  }));
+  assert.match(html, /aria-label="Job posting".*Build reports with customers\..*aria-label="Proposed application"/);
+  assert.match(html, /<textarea id="letter"[^>]*>Hello from Jason<\/textarea>/);
+  assert.match(html, /<input[^>]*id="question-travel"[^>]*value="Yes"/);
+  assert.match(html, />Yes <kbd>Y<\/kbd><\/button>/);
+  assert.match(html, />No <kbd>N<\/kbd><\/button>/);
+});
+
+test('pipeline keeps dry runs and approved fills separate from submissions', () => {
+  const job = {company:'Example', title:'Engineer', location:'Chicago', url:'https://example.org/job', ats:'lever'};
+  const item = {job, reason:'', status:'dry_run_filled'};
+  assert.equal(pipelineStage(item)?.group, 'Approved, filled as a dry run (not submitted)');
+  assert.equal(pipelineStage({...item, missing_labels:[['Postal code']]})?.group, 'Needs attention / manual');
+  assert.equal(pipelineStage({...item, status:'filling'})?.status, 'Approved · fill in progress');
+  assert.equal(pipelineStage({...item, status:'ready'})?.group, 'To review');
+  assert.equal(pipelineStage({...item, status:'rejected_by_user'})?.group, 'Skipped');
+  assert.equal(pipelineStage({...item, status:'submitted'})?.group, 'Submitted');
+  assert.equal(boardName({...job, ats:'other', url:'https://jobs.smartrecruiters.com/example/1'}), 'SmartRecruiters');
+  assert.equal(formatManualAnswers({'Favorite tool?':'SQL', 'School':'Example University'}),
+    'Favorite tool? — SQL\nSchool — Example University');
 });

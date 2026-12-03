@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { Snapshot } from '../finder/job-card';
 import { SkipReason } from '../skip-reason';
 import { fieldSummary, sourceLabel, type Card, type Field, type Value } from './state';
 
@@ -38,7 +39,7 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
   const letterFields = card.letter_field_ids ?? fields.filter(f => ['file','text','textarea'].includes(f.type)
     && /cover[\s_-]*letter/i.test(f.label + ' ' + f.name)
     && !card.answers?.[f.id]?.reason.includes('personal acknowledgement')).map(f => f.id);
-  const showLetter = letterFields.length > 0;
+  const showLetter = letterFields.length > 0 || !!card.letter;
   const values = {...Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value])), ...edits};
   if (letter !== card.letter) {
     for (const f of fields) {
@@ -49,7 +50,6 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
   }
   const summary = fieldSummary(fields, values);
   const needYou = fields.filter(f => summary.missing.includes(f) || (!f.required && !values[f.id] && card.answers?.[f.id]?.needs_review));
-  const manual = card.status === 'unsupported';
   async function perform(fn:()=>Promise<void>) {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError('');
@@ -68,9 +68,9 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
       if (busy || skipping || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.isComposing ||
           (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true]'))) return;
       switch (e.key.toLowerCase()) {
-        case 'a': if (!manual && !summary.missing.length) { e.preventDefault(); void decide('accept'); } break;
+        case 'y': if (!summary.missing.length) { e.preventDefault(); void decide('accept'); } break;
         case 'e': e.preventDefault(); editRef.current?.focus(); break;
-        case 'n': e.preventDefault(); setSkipping(true); break;
+        case 'n': e.preventDefault(); void decide('reject'); break;
       }
     }
     window.addEventListener('keydown', key);
@@ -80,10 +80,22 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
   return <article className="rv-card apply-card" aria-busy={busy}>
     <header className="rv-intro"><div><p className="rv-kicker">{job.company}</p><h1>{job.title}</h1></div>
       {job.overall != null && <span className="rv-fit">Finder {job.overall} · {job.band}</span>}</header>
-    <ul className="rv-job-tags">{[job.location, job.employment_type, job.salary, job.ats].filter(Boolean).map((v,i) => <li key={i}>{v}</li>)}</ul>
-    <a href={job.employer_url || job.url} target="_blank" rel="noreferrer">{manual ? 'Apply manually: ' + job.ats : 'Employer posting'} ↗</a>
-    {card.already_applied && <p className="rv-flag">Already applied to {job.company} on {card.already_applied}</p>}
-    {!manual && <fieldset disabled={busy} className="apply-fields">{showLetter && <><label htmlFor="letter" className="rv-kicker">Cover letter{card.letter_needs_review && ' · Needs review'}</label>
+    <div className="apply-split">
+    <section aria-label="Job posting">
+      <h2>Job details</h2>
+      <p>Workplace · {[job.location, job.remote_status !== 'unknown' && job.remote_status].filter(Boolean).join(' · ') || 'Unlisted'}</p>
+      <ul className="rv-job-tags">{[job.employment_type, !job.snapshot && job.salary, job.ats,
+        job.posted_at && 'Posted ' + job.posted_at.slice(0, 10)].filter(Boolean).map((v,i) => <li key={i}>{v}</li>)}</ul>
+      <a href={job.employer_url || job.url} target="_blank" rel="noreferrer">Employer posting ↗</a>
+      {job.snapshot && <Snapshot snapshot={job.snapshot}/>}
+      <h2>Job description</h2>
+      <p className="apply-description">{job.description || 'No description was saved for this posting.'}</p>
+    </section>
+    <section aria-label="Proposed application">
+    <h2>Proposed application</h2>
+    {card.already_applied && <p className="rv-flag">Prior application activity at {job.company} on {card.already_applied}</p>}
+    <fieldset disabled={busy} className="apply-fields">{showLetter && <><label htmlFor="letter" className="rv-kicker">Cover letter{card.letter_needs_review && ' · Needs review'}</label>
+      {!letterFields.length && <small>This form has no cover letter field. Only the answers below will be filled.</small>}
       <textarea id="letter" rows={9} ref={editRef} value={letter} onChange={e => setLetter(e.target.value)}/>
       {card.proof_id && <small>Selected proof point · {card.proof_id}</small>}</>}
       {card.flags?.map(flag => <small key={flag}>{flag}</small>)}
@@ -108,15 +120,18 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
       })}
       {(Object.keys(edits).length > 0 || fields.some(f => card.answers?.[f.id]?.source === 'model draft')) &&
         <label><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> Save eligible answers for reuse</label>}
-      </fieldset>}
+      </fieldset>
+    </section>
+    </div>
     <p className="finder-muted">Prep cost ${(card.cost_usd ?? 0).toFixed(4)}{card.held_usd ? ' · Outstanding reservation $' + card.held_usd.toFixed(4) : ''}</p>
     {error && <p className="rv-message" role="alert">{error}</p>}
     {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
-      <div className="rv-actions">{!manual && <button className="rv-approve" disabled={busy || !!summary.missing.length} onClick={() => decide('accept')}>Accept <kbd>A</kbd></button>}
-        {!manual && !!summary.missing.length && <button className="finder-new" disabled={busy} onClick={() => decide('accept',true)}>Accept anyway</button>}
-        <button className="rv-skip" disabled={busy} onClick={() => setSkipping(true)}>No <kbd>N</kbd></button>
-        {!manual && showLetter && <button className="finder-new" disabled={busy} onClick={() => editRef.current?.focus()}>Edit <kbd>E</kbd></button>}
-        {!manual && (letter !== card.letter || Object.keys(edits).length > 0) &&
+      <div className="rv-actions"><button className="rv-approve" disabled={busy || !!summary.missing.length} onClick={() => decide('accept')}>Yes <kbd>Y</kbd></button>
+        {!!summary.missing.length && <button className="finder-new" disabled={busy} onClick={() => decide('accept',true)}>Yes, with missing answers</button>}
+        <button className="rv-skip" disabled={busy} onClick={() => decide('reject')}>No <kbd>N</kbd></button>
+        <button className="finder-new" disabled={busy} onClick={() => setSkipping(true)}>Skip with reason</button>
+        {showLetter && <button className="finder-new" disabled={busy} onClick={() => editRef.current?.focus()}>Edit <kbd>E</kbd></button>}
+        {(letter !== card.letter || Object.keys(edits).length > 0) &&
           <button className="finder-new" disabled={busy} onClick={() => decide('save')}>Save edits</button>}
         {next && <button className="finder-new" disabled={busy} onClick={next}>Next card</button>}
       </div>}

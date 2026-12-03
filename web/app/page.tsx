@@ -21,7 +21,7 @@ export default function LandingPage() {
   return (
     <>
       <TopBar context={<nav className="home-nav" aria-label="Workspace">
-        <Link href="/finder">Finder</Link><Link href="/finder/label">Label jobs</Link><Link href="/apply">Apply</Link><Link href="/tracker">Tracker</Link>
+        <Link href="/finder">Finder</Link><Link href="/finder/label">Label jobs</Link><Link href="/apply">Application review</Link><Link href="/tracker">Tracker</Link>
       </nav>} />
       <main className="landing">
         <div className="hero-copy">

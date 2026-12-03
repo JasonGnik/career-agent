@@ -42,6 +42,8 @@ ROUTES = {'greenhouse_site_search': 'Greenhouse', 'ashby_site_search': 'Ashby',
           'freehire_search': 'Freehire', 'linkedin_guest_search': 'LinkedIn guest',
           'ats_board_seed': 'Startup ATS boards'}
 DEFAULT_ROUTES = ('freehire_search',)
+DEFAULT_CITIES = ('Chicago, IL', 'San Francisco Bay Area', 'New York, NY')
+DEFAULT_POSTED_WITHIN_DAYS = 30
 
 # Maximum required years and title terms for each experience level.
 LEVELS = {
@@ -87,6 +89,7 @@ class Selections(BaseModel):
     prefer_startups: bool = False
     salary_min: int = Field(default=0, ge=0, le=300000, multiple_of=10000)
     posted_within_days: int | None = Field(default=None, ge=0)
+    preferred_posting_days: int | None = Field(default=None, ge=1)
     target_count: int = Field(default=20, ge=5, le=100)
     routes: list[Term] = Field(default_factory=lambda: list(DEFAULT_ROUTES))
 
@@ -178,7 +181,8 @@ def derive(s: Selections) -> Criteria:
                     auto_apply_only=s.auto_apply_only, remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
                     excluded_title_terms=excluded, salary_min=s.salary_min or None, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
-                    posted_within_days=s.posted_within_days, target_count=s.target_count, enabled_routes=s.routes,
+                    posted_within_days=s.posted_within_days, preferred_posting_days=s.preferred_posting_days,
+                    target_count=s.target_count, enabled_routes=s.routes,
                     **UI_LIMITS)
 
 
@@ -219,5 +223,6 @@ def migrate(c: Criteria) -> Selections:
     return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=['On-site', 'Hybrid', *(['Remote'] if c.remote_ok else [])],
                       remote_regions=unique(c.remote_regions), experience_levels=levels,
-                      auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary, posted_within_days=c.posted_within_days,
+                      auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,
+                      posted_within_days=c.posted_within_days, preferred_posting_days=c.preferred_posting_days,
                       target_count=max(5, min(100, c.target_count)), routes=[r for r in c.enabled_routes if r in ROUTES])

@@ -3,7 +3,7 @@ import json
 
 from ..store import ident, now
 from .criteria import Criteria
-from .options import ROUTES, UI_LIMITS, Selections, derive
+from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive
 from .sources import MyGreenhouse
 from .runtime import require_live, require_profile, run_live
 
@@ -11,7 +11,7 @@ from .runtime import require_live, require_profile, run_live
 def saved_settings(store, scope):
     saved = store.get(scope, 'settings', 'finder_criteria')
     if not saved:
-        return Selections()
+        return Selections(cities=list(DEFAULT_CITIES), posted_within_days=DEFAULT_POSTED_WITHIN_DAYS, preferred_posting_days=7)
     if 'selections' in saved:
         return Selections.model_validate(saved['selections'])
     data = saved['criteria']

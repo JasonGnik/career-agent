@@ -1,33 +1,31 @@
 import {expect,test} from '@playwright/test';
 import type {Card} from '../../app/apply/state';
 
-test('Workday card defers questions and accepts only a dry run', async ({page}) => {
-  const note = 'Workday questions appear after sign-in; they are collected during the dry-run fill';
-  const card:Card = {finder_id:2, version:1, status:'ready', reason:'', flags:[note],
+test.beforeEach(async ({page}) => {
+  await page.route('**/api/apply-deck/intake', r => r.fulfill({json:{answers:[], template:'Dear {company}'}}));
+});
+
+test('Workday goes to the follow-up stack without queuing a browser fill', async ({page}) => {
+  const card:Card = {finder_id:2, version:1, status:'ready', reason:'',
     job:{company:'Example Instruments', title:'Fixture Engineer', location:'Sample City', ats:'workday',
       url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'},
     form:{fields:[]}, letter:'', answers:{}};
-  await page.route('**/api/apply-deck**', async route => {
-    if (route.request().method() === 'POST') {
-      expect(route.request().postDataJSON().live).toBe(false);
-      card.status='needs_manual';
-      card.reason='Workday account needs email verification (example.wd42.myworkdayjobs.com)';
-      return route.fulfill({json:{status:card.status}});
-    }
-    return route.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true}});
+  await page.route(/\/api\/apply-deck(?:$|\/\d+\/decision$)/, async route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false}});
   });
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
-  await expect(page.getByText(note)).toBeVisible();
-  await expect(page.getByLabel('Cover letter')).toHaveCount(0);
-  await page.getByRole('button',{name:'Accept A',exact:true}).click();
-  await page.getByText('Example Instruments · Fixture Engineer · needs manual').click();
-  await expect(page.getByText(/Workday account needs email verification/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'Yes Y',exact:true})).toHaveCount(0);
+  await page.getByText('Example Instruments · Fixture Engineer · Workday · Needs attention / manual').click();
+  await expect(page.getByText(/handle the employer account yourself/)).toBeVisible();
 });
 
-test('edit and accept a prepared card, inspect dry run, skip with reason', async ({page}) => {
+test('edit and accept a prepared card, inspect dry run, skip with No', async ({page}) => {
   const base:Card = {finder_id:1,version:1,status:'needs_you',reason:'',cost_usd:.01,
-    job:{company:'Example Studio',title:'Analyst',location:'Remote',url:'https://example.org/job',ats:'greenhouse'},
+    job:{company:'Example Studio',title:'Analyst',location:'Remote',url:'https://example.org/job',ats:'greenhouse',
+      description:'Build reports with customers.', snapshot:{pay:'$90,000 per year', experience:'At least 1 year',
+        duties:['Build reports'], required:['SQL'], preferred:[], education:null, company_about:'We make reporting tools.'}},
     letter:'Original letter',letter_field_ids:['cover_letter'],proof_id:'reports',
     form:{fields:[{id:'city',type:'text',label:'City',required:true,options:[]},
       {id:'cover_letter',name:'cover_letter',type:'file',label:'Letter PDF',required:false,options:[]},
@@ -35,10 +33,12 @@ test('edit and accept a prepared card, inspect dry run, skip with reason', async
     answers:{city:{value:null,reason:'Location is unknown.',source:'',needs_review:true},
       cover_letter:{value:'cover_letter',reason:'Selected proof.',source:'letter template',needs_review:false},
       travel:{value:null,reason:'Needs your answer: Check the trip frequency.',source:'standard answer',needs_review:true}}};
+  const failed:Card = {...base, finder_id:3, status:'needs_manual', reason:'Employer form requires CAPTCHA.',
+    missing_labels:[['Postal code']], job:{...base.job,title:'Consultant'}};
   const cards = [base,{...base, finder_id:2, letter_field_ids:[], letter:'', proof_id:null,
-    form:{fields:base.form!.fields.filter(f => f.id !== 'cover_letter')}, job:{...base.job,title:'Engineer'}}];
+    form:{fields:base.form!.fields.filter(f => f.id !== 'cover_letter')}, job:{...base.job,title:'Engineer'}}, failed];
   let note = '';
-  await page.route('**/api/apply-deck**', async route => {
+  await page.route(/\/api\/apply-deck(?:$|\/\d+\/decision$)/, async route => {
     const req = route.request();
     if (req.method() === 'POST') {
       const body = req.postDataJSON();
@@ -53,29 +53,42 @@ test('edit and accept a prepared card, inspect dry run, skip with reason', async
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
   await expect(page.getByText('Dry run uses placeholder attachments')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Accept A',exact:true})).toBeDisabled();
+  const posting = page.getByRole('region',{name:'Job posting'});
+  const proposal = page.getByRole('region',{name:'Proposed application'});
+  await expect(posting.getByText('We make reporting tools.')).toBeVisible();
+  await expect(posting.getByText('Build reports with customers.')).toBeVisible();
+  await expect(proposal.getByLabel('Cover letter')).toHaveValue('Original letter');
+  expect((await posting.boundingBox())!.x).toBeLessThan((await proposal.boundingBox())!.x);
+  await expect(page.getByRole('heading',{name:'Needs attention / manual (1)',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Yes Y',exact:true})).toBeDisabled();
   await expect(page.getByText('Selected proof point · reports')).toBeVisible();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
   await expect(page.getByLabel('Travel availability')).toBeEmpty();
   await page.keyboard.press('e');
-  await expect(page.getByLabel('Cover letter')).toBeFocused();
-  await page.getByLabel('Cover letter').fill('Reviewed letter');
+  await expect(page.getByLabel('Cover letter', {exact:true})).toBeFocused();
+  await page.getByLabel('Cover letter', {exact:true}).fill('Reviewed letter');
   await page.getByLabel('City').fill('Sample City');
   await expect(page.getByLabel('Save eligible answers for reuse')).not.toBeChecked();
   await page.getByLabel('Save eligible answers for reuse').check();
-  await page.getByRole('button',{name:'Accept A',exact:true}).click();
+  await page.getByRole('button',{name:'Yes Y',exact:true}).click();
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
-  await expect(page.getByLabel('Cover letter')).toHaveCount(0);
+  await expect(page.getByLabel('Cover letter', {exact:true})).toHaveCount(0);
   await expect(page.getByText(/Selected proof point/)).toHaveCount(0);
-  await page.keyboard.press('n');
-  await page.getByRole('button',{name:'Location',exact:true}).click();
-  await page.getByRole('button',{name:'Confirm skip'}).click();
+  await page.getByRole('button',{name:'No N',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
-  expect(note).toBe('Location');
+  expect(note).toBe('');
+  await page.getByText('Example Studio · Consultant · Greenhouse · Needs attention / manual').click();
+  await expect(page.getByText('Employer form requires CAPTCHA.')).toBeVisible();
+  await expect(page.getByText('Postal code')).toBeVisible();
 });
 
 test('tracker distinguishes a dry run from a confirmed submission', async ({page}) => {
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[], pipeline:[
+    {id:'demo',status:'dry_run_filled',job:{title:'Analyst',company:'Example Studio',ats:'lever'},
+      screenshot:'/apply-deck/1/screenshot'},
+    {id:'second',status:'submitted',job:{title:'Engineer',company:'Sample Studio',ats:'ashby'}},
+  ]}}));
   await page.route('**/api/state', r => r.fulfill({json:{
     application_tracker:{daily:[{date:'2026-06-01',submitted:0,dry_run_filled:1},{date:'2026-06-03',submitted:1,dry_run_filled:0}],cost_usd:.024},
     applications:[{id:'demo',job_id:'demo',job:{title:'Analyst',company:'Example Studio'},status:'dry_run_filled',
@@ -86,6 +99,46 @@ test('tracker distinguishes a dry run from a confirmed submission', async ({page
   await expect(page.getByRole('heading',{name:'Applications over time'})).toBeVisible();
   await expect(page.getByRole('img',{name:/daily and cumulative/})).toBeVisible();
   await expect(page.getByText('Daily bars and cumulative lines · 1 dry runs · 1 submitted')).toBeVisible();
+  await page.getByText('Example Studio · Analyst · Lever · Filled, not submitted (dry run)', {exact:true}).click();
   await expect(page.getByRole('link',{name:'Screenshot'})).toHaveAttribute('href','/api/apply-deck/1/screenshot');
   await expect(page.getByRole('table',{name:'Applications'}).locator('tbody tr')).toHaveCount(1);
+});
+
+test('edit intake and copy a manual application proposal', async ({page, context}) => {
+  const card = {finder_id:5, status:'unsupported', reason:'Manual', job:{company:'Manual Studio', title:'Engineer',
+    location:'Chicago', ats:'icims', url:'https://manual.icims.com/jobs/42'}};
+  const saved = {email: 'sample@example.invalid', template: 'Dear {company}'};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], pipeline:[card], counts:{},
+    cost_usd:0, unprepared:0, submit_enabled:false}}));
+  await page.route('**/api/apply-deck/intake', r => {
+    if (r.request().method() === 'POST') {
+      const {id, value} = r.request().postDataJSON() as {id: keyof typeof saved; value: string};
+      saved[id] = value;
+      return r.fulfill({json:{value}});
+    }
+    return r.fulfill({json:{answers:[{id:'email', label:'Email', value:saved.email}], template:saved.template}});
+  });
+  await page.route('**/api/apply-deck/5/manual-materials', r => r.fulfill({json:{
+    letter:saved.template.replace('{company}', 'Manual Studio'), answers:{Email:saved.email},
+  }}));
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/apply');
+  await page.getByText('Edit reusable answers and cover letter').click();
+  await expect(page.getByLabel('Email', {exact:true})).toHaveValue('sample@example.invalid');
+  await page.getByLabel('Email', {exact:true}).fill('changed@example.invalid');
+  await page.getByRole('button',{name:'Save Email',exact:true}).click();
+  await expect(page.getByText('Saved', {exact:true})).toBeVisible();
+  await page.getByLabel('Cover letter template', {exact:true}).fill('Hello {company}');
+  await page.getByRole('button',{name:'Save Cover letter template',exact:true}).click();
+  await expect(page.getByText('Saved', {exact:true})).toHaveCount(2);
+  await page.reload();
+  await page.getByText('Edit reusable answers and cover letter').click();
+  await expect(page.getByLabel('Email', {exact:true})).toHaveValue('changed@example.invalid');
+  await expect(page.getByLabel('Cover letter template', {exact:true})).toHaveValue('Hello {company}');
+  await page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true}).click();
+  await page.getByRole('button',{name:'Show copyable answers and cover letter'}).click();
+  await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Hello Manual Studio');
+  await page.getByRole('button',{name:'Copy proposed answers', exact:true}).click();
+  await expect(page.getByText('Copied', {exact:true})).toBeVisible();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Email — changed@example.invalid');
 });

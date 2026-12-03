@@ -21,7 +21,8 @@ HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account t
 
 
 # Letter answers whose pasted-text twin is redundant once the same letter PDF is attached.
-LETTER_REASONS = ('Generated cover letter.', 'Reviewed letter.', 'Candidate template with selected proof point.')
+LETTER_REASONS = ('Generated cover letter.', 'Reviewed letter.', 'Candidate template with selected proof point.',
+                  'Candidate cover letter template.')
 
 
 # reCAPTCHA's image-challenge frame (bframe); the checkbox anchor and invisible badge are excluded.

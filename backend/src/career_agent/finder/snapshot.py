@@ -99,6 +99,8 @@ def build_snapshot(posting: dict) -> dict:
     title = posting.get('title') or ''
     pay_text, pay_note = display_pay(salary, description, location)
     return {
+        'company_about': next((body for _, heading, body in split_sections(description)
+                               if body and re.match(r'^about (?:us|the company|the business)\b', heading, re.I)), None),
         'pay': pay_text,
         'pay_note': pay_note,
         'experience': experience_required(description, title, posting.get('experience_years_min')),
