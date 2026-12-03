@@ -130,6 +130,10 @@ function step(n) {
       values[e.name||e.dataset.automationId||e.tagName]=e.files?.[0]?.name||
         (e.type==='radio'?e.parentElement.innerText.trim():e.type==='checkbox'?(e.checked?'Yes':'No'):e.selectedOptions?.[0]?.text||e.value);
     }
+    if(mode==='lost_save' && n===1) {
+      await write(draft+'workexperiences',JSON.stringify(values)).catch(()=>{});
+      setTimeout(()=>step(n+1),40);return;
+    }
     const r=await write(draft+'source',JSON.stringify(values));if(r.ok || mode==='unsaved') setTimeout(()=>step(n+1),40);
   });
 }
@@ -160,6 +164,9 @@ def local_wizard(mode='normal'):
                     updated['legalNameSection_firstName'] = 'Example'
                 saved.update(updated)
             requests.append(('POST', self.path))
+            if mode == 'lost_save' and self.path.endswith('/workexperiences'):
+                self.close_connection = True
+                return
             self.send_response(503 if mode == 'unsaved' and self.path.endswith('/source') else 200)
             self.end_headers()
             if self.path.endswith('/finalize'):

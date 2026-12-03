@@ -282,8 +282,21 @@ def test_persisted_files_are_bound_to_their_own_slots():
         browser.close()
 
 
-def test_review_without_successful_draft_save_is_not_ready(store, monkeypatch):
-    card, requests = run_browser(store, monkeypatch, 'unsaved')
+def test_legacy_workday_verification_can_retry_after_non_submitting_accept(store):
+    job = dict(company='Example Instruments', title='Engineer', ats='workday', url=URL, employer_url=URL)
+    card = dict(finder_id=2, job=job, version=4, status='needs_manual', accepted_at='yesterday',
+                authorized_submit=False, reason='Workday account needs email verification', offline=True)
+    store.put(SCOPE, 'apply_card', 'finder-2', card)
+    store.put(SCOPE, 'application', 'finder-2', dict(job=job, status='needs_manual', accepted_at='yesterday', events=[]))
+    client = TestClient(create_app(store.app_path.parent))
+    assert client.post('/apply-deck/2/retry').status_code == 202
+    assert store.claim()['payload']['stage'] == 'prepare'
+    assert not store.get(SCOPE,'apply_card','finder-2').get('accepted_at')
+
+
+@pytest.mark.parametrize('mode', ['unsaved','lost_save'])
+def test_review_without_successful_draft_save_is_not_ready(store, monkeypatch, mode):
+    card, requests = run_browser(store, monkeypatch, mode)
     assert card['status'] == 'needs_manual' and not card.get('workday_reviewed')
     assert 'saved draft could not be verified' in card['reason']
     assert not any(path.endswith('/finalize') for _,path in requests)

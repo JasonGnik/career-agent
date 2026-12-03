@@ -165,13 +165,13 @@ class WorkdayGuard:
                 route.continue_()
                 return
             # Route interception ends at a server redirect. Never replay a write or follow it outside this guard.
+            section_save = application and req.method in ('POST', 'PUT', 'PATCH') and re.fullmatch(_DRAFT_SECTION, application[2])
+            if section_save:
+                self.failed_sections.add(target.path)
             response = route.fetch(max_redirects=0, timeout=20000)
-            if application and req.method in ('POST', 'PUT', 'PATCH') and re.fullmatch(_DRAFT_SECTION, application[2]):
-                if 200 <= response.status < 300:
-                    self.saved_sections.add(target.path)
-                    self.failed_sections.discard(target.path)
-                else:
-                    self.failed_sections.add(target.path)
+            if section_save and 200 <= response.status < 300:
+                self.saved_sections.add(target.path)
+                self.failed_sections.discard(target.path)
             # Static assets (e.g. www.myworkday.com/wday/asset/...) redirect to versioned paths.
             # Follow read-only subresource redirects only while each hop stays allowlisted.
             # Workday auth answers its POST with 303 See Other; that hop is a same-origin GET (cookies kept).
