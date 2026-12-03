@@ -155,6 +155,26 @@ def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
             assert result['evidence']['application_id'] == 'fixture-receipt'
 
 
+def test_review_requires_exact_visible_answer_under_its_question():
+    from playwright.sync_api import sync_playwright
+    from career_agent.workday_dom import REVIEW_ANSWER
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        for html, expected, matches in [
+                ('No<span hidden>Yes</span>', ['Yes'], False),
+                ('Yes, sometimes', ['Yes'], False),
+                ('Yes', ['Yes'], True),
+                ('<div>Alpha</div><div>Beta</div>', ['Alpha','Beta'], True),
+                ('Unexpected<div>Alpha</div><div>Beta</div>', ['Alpha','Beta'], False),
+                ('<div>Alpha</div><div hidden>Beta</div>', ['Alpha','Beta'], False)]:
+            page.set_content(f'<main><dl><dt>First question?</dt><dd>{html}</dd>'
+                             '<dt>Other question?</dt><dd>Yes</dd></dl></main>')
+            assert page.locator('main').evaluate(REVIEW_ANSWER, dict(label='First question?', values=expected)) == matches
+        browser.close()
+
+
 def test_second_finder_card_cannot_submit_same_workday_requisition(store):
     old_url = URL.replace('/en-US', '').replace('/Careers/', '/External/').replace('/Sample-City/', '/Alternate-Location/')
     store.put(SCOPE, 'application','finder-9', dict(status='verification_pending',

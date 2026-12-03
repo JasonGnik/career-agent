@@ -134,8 +134,13 @@ REVIEW_ANSWER = r"""(root, {label, values}) => {
     ![...e.children].some(c => visible(c) && question(c.innerText) === question(label)));
   if (labels.length !== 1) return false;
   const expected = values.map(clean);
-  const matches = e => e && visible(e) && (clean(e.innerText) === expected.join(', ') ||
-    (e.children.length === expected.length && [...e.children].every((c,i) => clean(c.innerText) === expected[i])));
+  const matches = e => {
+    if (!e || !visible(e)) return false;
+    const text = e.innerText;
+    if (clean(text) === expected.join(', ')) return true;
+    const lines = text.split(/\n+/).map(clean).filter(Boolean);
+    return expected.length > 1 && lines.length === expected.length && lines.every((v,i) => v === expected[i]);
+  };
   let node = labels[0];
   // Workday can wrap the heading. Cross only wrappers containing the same question alone.
   while (node && node !== root && question(node.innerText) === question(label)) {
