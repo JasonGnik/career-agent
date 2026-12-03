@@ -36,6 +36,7 @@ test('Workday opens on Yes and returns a question after the remaining cards', as
       card.status='awaiting_answer'; card.version++;
       card.form={fields:[{id:'Questions/cert', label:'Which certificate?', type:'text', required:true, options:[]}]};
       card.answers={'Questions/cert':{value:null,source:'',reason:'Needs you',needs_review:true}};
+      card.review_question_ids=['Questions/cert'];
     } else if (body.action === 'reject') other.status='rejected_by_user';
     else if (body.action === 'later') card.version++;
     else {
@@ -64,6 +65,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
       description:'Build reports with customers.', snapshot:{pay:'$90,000 per year', experience:'At least 1 year',
         duties:['Build reports'], required:['SQL'], preferred:[], education:null, company_about:'We make reporting tools.'}},
     letter:'Original letter',letter_field_ids:['cover_letter'],
+    review_question_ids:['city','travel'],
     form:{fields:[{id:'city',type:'text',label:'City',required:true,options:[]},
       {id:'cover_letter',name:'cover_letter',type:'file',label:'Letter PDF',required:false,options:[]},
       {id:'travel',type:'text',label:'Travel availability',required:false,options:[]}]},
@@ -100,7 +102,6 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(page.getByRole('button',{name:'Yes',exact:true})).toBeDisabled();
   await proposal.getByRole('tab',{name:'City'}).focus();
   await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowRight');
   await expect(proposal.getByRole('tab',{name:'Travel availability'})).toBeFocused();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
   await expect(proposal.getByRole('textbox', {name:'Travel availability', exact:true})).toBeEmpty();
@@ -124,6 +125,37 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await page.getByText('Example Studio · Consultant · Greenhouse · Needs attention / manual').click();
   await expect(page.getByText('Employer form requires CAPTCHA.')).toBeVisible();
   await expect(page.getByText('Postal code')).toBeVisible();
+});
+
+test('a prepared Greenhouse card starts with the first question that needs an answer', async ({page}) => {
+  const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'',
+    job:{company:'Example Studio', title:'Engineer', location:'Remote',
+      url:'https://job-boards.greenhouse.io/example/jobs/1'},
+    form:{fields:[
+      {id:'first_name', type:'text', label:'First Name', required:true, options:[]},
+      {id:'resume', type:'file', label:'Resume/CV', required:true, alternative_group:'resume', options:[]},
+      {id:'resume_text', type:'textarea', label:'Resume/CV', required:true, alternative_group:'resume', options:[]},
+      {id:'why', type:'textarea', label:'Why this company?', required:true, options:[]},
+      {id:'travel', type:'text', label:'Travel availability', required:true, options:[]},
+    ]},
+    answers:{
+      first_name:{value:'Alex', source:'profile.first_name', reason:'Matched profile.', needs_review:false},
+      resume:{value:'resume', source:'document', reason:'Sample resume.', needs_review:false},
+      resume_text:{value:null, source:'', reason:'Duplicate resume control.', needs_review:true},
+    },
+    review_question_ids:['why','travel'],
+  };
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false,
+  }}));
+  await page.goto('/apply');
+  const tabs = page.getByRole('tablist', {name:'Application questions'});
+  await expect(tabs.getByRole('tab')).toHaveCount(2);
+  await expect(tabs.getByRole('tab', {name:'First Name'})).toHaveCount(0);
+  await expect(tabs.getByRole('tab', {name:'Resume/CV'})).toHaveCount(0);
+  await expect(tabs.getByRole('tab', {name:'Why this company?'})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel').getByRole('heading', {level:2})).toHaveText('Why this company?');
+  await expect(page.getByText('Question 01 / 02')).toBeVisible();
 });
 
 test('tracker distinguishes a dry run from a confirmed submission', async ({page}) => {
@@ -196,7 +228,8 @@ test('save an answer without approving, then skip with a reason', async ({page})
   const card: Card = {finder_id:6, version:1, status:'ready', reason:'',
     job:{company:'Test Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/123'},
     form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]},
-    answers:{city:{value:'Chicago', source:'profile.city', reason:'Current city', needs_review:false}}};
+    answers:{city:{value:null, source:'', reason:'Current city is unknown.', needs_review:true}},
+    review_question_ids:['city']};
   await page.route('**/api/apply-deck', r => r.fulfill({json:{
     cards:[card], counts:{}, unprepared:0, cost_usd:0, submit_enabled:false,
   }}));
@@ -209,6 +242,7 @@ test('save an answer without approving, then skip with a reason', async ({page})
     if (body.action === 'save') {
       expect(body.edits.city).toBe('Evanston');
       card.answers!.city.value = body.edits.city;
+      card.review_question_ids = [];
     } else {
       expect(body.note).toBe('Location · Too far');
       card.status = 'rejected_by_user';
@@ -220,7 +254,7 @@ test('save an answer without approving, then skip with a reason', async ({page})
   await page.getByRole('textbox', {name:'City'}).fill('Evanston');
   await page.getByRole('button', {name:'Save edits'}).click();
   await expect(page.getByRole('button', {name:'Save edits'})).toHaveCount(0);
-  await expect(page.getByRole('textbox', {name:'City'})).toHaveValue('Evanston');
+  await expect(page.getByRole('heading', {name:'No questions need your answer'})).toBeVisible();
   await page.getByRole('button', {name:'Skip with reason'}).click();
   await page.getByRole('button', {name:'Location', exact:true}).click();
   await page.getByLabel('Optional note').fill('Too far');
@@ -287,7 +321,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(find).toBeEnabled();
   await row('Designer').getByRole('button').click();
   await expect(page.locator('article[aria-busy]')).toBeFocused();
-  await expect(page.getByRole('blockquote')).toHaveText('Chicago, IL');
+  await expect(page.getByRole('heading', {name:'No questions need your answer'})).toBeVisible();
   await page.keyboard.press('y');
   await expect(page.getByRole('heading',{name:'Engineer',exact:true})).toBeVisible();
   await expect(row('Designer')).toContainText('fill in progress');

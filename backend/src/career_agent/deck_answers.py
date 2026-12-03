@@ -11,7 +11,7 @@ from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only)
-from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_evidence, draft_form
+from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_evidence, draft_form, required_hispanic_disclosure
 from .ats_locations import label_country, posting_country
 from .deck_greenhouse import hosted_answer
 from .deck_defaults import default_file
@@ -158,7 +158,11 @@ def matching_rule(question, rules):
     return next((rule for rule in rules if any(re.search(pattern, question, re.I) for pattern in rule.match)), None)
 
 
-def configured_answer(field, question, rules):
+def travel_limit(question):
+    return re.fullmatch(r'are you willing and able to travel up to (\d+)\s*%', question.rstrip(' ?'))
+
+
+def configured_answer(field, question, rules, *, ats=''):
     if field.file_upload or cover_field(field):
         return None
     rule = matching_rule(question, rules)
@@ -168,11 +172,17 @@ def configured_answer(field, question, rules):
             if rule.flag or field.required:
                 return Answer(source='standard answer', reason='Needs your answer: ' + (rule.note or field.label))
             return Answer(source='standard answer', reason=rule.note or 'Left blank by your profile.', needs_review=False)
+        limit = travel_limit(question)
+        limit_yes = (ats in ('greenhouse', 'lever', 'ashby') and field.type in ('boolean', 'single_select')
+                     and limit and re.fullmatch(rf'up to {limit[1]}\s*%', normalize(value)))
+        if limit_yes:
+            value = 'Yes'
         if field.type in ('single_select', 'multi_select'):
             labels = [(normalize(o.label), o.value) for o in field.options if o.value]
             answer = normalize(value)
-            choices = ([v for label, v in labels if label == answer]
-                       or [v for label, v in labels if label.startswith(answer)])
+            choices = [v for label, v in labels if label == answer]
+            if not choices and not limit_yes:
+                choices = [v for label, v in labels if label.startswith(answer)]
             value = (choices if field.type == 'multi_select' else choices[0]) if len(choices) == 1 else None
         else:
             value = _choice(field, value)
@@ -181,6 +191,21 @@ def configured_answer(field, question, rules):
         return Answer(value=value, source='standard answer', needs_review=rule.flag,
                       reason=rule.note or 'Matched a standard answer.')
     return None
+
+
+def survey_answer(field, profile, *, ats):
+    if not field.required:
+        return Answer(reason='Optional self-identification is left blank.', needs_review=False)
+    declines = DECLINE_OPTIONS if ats == 'workday' else DECLINE_OPTIONS | {'undeclared', 'decline to state', 'not declared'}
+    choices = [o.value for o in field.options if normalize(o.label).strip(' .') in declines]
+    if len(choices) == 1:
+        return standard(choices if field.type == 'multi_select' else choices[0], 'Required survey decline option.', 'job_answer')
+    eligible = (hispanic_or_latino_question(field.label) if ats == 'workday' else required_hispanic_disclosure(field))
+    if eligible and (value := (profile.get('eeo') or {}).get('hispanic_or_latino')):
+        if picked := _choice(field, value):
+            return standard(picked, 'Private EEO answer used because this required question has no decline option.',
+                            'profile.eeo.hispanic_or_latino')
+    return Answer(reason='No unique decline option.')
 
 
 def posting_salary(job):
@@ -207,16 +232,59 @@ def estimated_salary(cfg):
     return low, high
 
 
+def profile_draft(form, job, profile, files, evidence, *, use_drafted_country=True):
+    country = posting_country(form)
+    if not country and not form.country and all(site.strip().casefold() in ('','remote','unknown') for site in form.locations):
+        country = label_country(job.get('location') or '')
+    return draft_form(form, profile, files, job={**job, 'country': country}, fact_evidence=evidence,
+                      use_drafted_country=use_drafted_country)
+
+
+def refresh_profile_answers(form, job, answers, load_candidate):
+    """Fill matching blanks and reconcile saved private disclosures with the fill policy."""
+    pending = []
+    for field in form.fields:
+        stored = answers.get(field.id) or {}
+        if stored.get('source') == 'profile.eeo.hispanic_or_latino' and not required_hispanic_disclosure(field):
+            answer = (Answer(reason='This field requires a personal acknowledgement or consent on the employer form.')
+                      if human_only(field) else survey_answer(field, {}, ats=form.ats))
+            answers[field.id] = answer.model_dump()
+        elif (field.type not in ('hidden', 'unsupported', 'file') and not field.alternative_group
+              and not stored.get('value') and stored.get('source') != 'job_answer'):
+            pending.append(field)
+    if not pending or (candidate := load_candidate()) is None:
+        return
+    profile, cfg, evidence = candidate
+    # An older card's selected work country can differ from a newly drafted one.
+    drafted = profile_draft(form, job, profile, {}, evidence, use_drafted_country=False).answers
+    for field in pending:
+        answer = drafted[field.id]
+        if hispanic_or_latino_question(field.label) and not human_only(field):
+            answers[field.id] = survey_answer(field, profile, ats=form.ats).model_dump()
+            continue
+        elif travel_limit(normalize(field.label)) and not human_only(field):
+            stored = answers.get(field.id) or {}
+            reason = stored.get('reason') or ''
+            if (re.search(r"\b(?:undecided|not (?:yet )?decided|hasn['’]t decided)\b", reason, re.I)
+                    or (stored.get('source') == 'standard answer'
+                        and reason != 'Needs your answer: no unique matching option.')):
+                continue  # Keep a specific decision to ask the candidate on this card.
+            answer = configured_answer(field, normalize(field.label), cfg.standard_answers, ats=form.ats)
+            if answer and answer.value:
+                answers[field.id] = answer.model_dump()
+            continue
+        if answer.value and (answer.source in ('profile.city', 'profile.has_restrictive_agreement')
+                             or answer.source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.'))):
+            answers[field.id] = answer.model_dump()
+
+
 def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=(), authorized=False):
     rows = profile_facts(store, scope)
     facts = draft_evidence(rows, profile)
     selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
     education = [{k: row[k] for k in ('id','key','value','quote','source_kind','source_ref')}
                  for row in rows if row['id'] in selected_ids]
-    country = posting_country(form)
-    if not country and not form.country and all(site.strip().casefold() in ('','remote','unknown') for site in form.locations):
-        country = label_country(job.get('location') or '')
-    draft = draft_form(form, profile, files, job={**job, 'country': country}, fact_evidence=facts)
+    draft = profile_draft(form, job, profile, files, facts)
     questions = []
     for f in form.fields:
         a = draft.answers[f.id]
@@ -237,19 +305,10 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             continue
         # "Are you at least 18?" is legal work eligibility, not an age self-identification survey.
         eligibility_age = re.search(r'\b(?:at least|over|older than) (?:the age of )?1[68]\b|\b1[68] years of age or older|legal working age', q)
-        if f.survey or (category == 'demographic' and not eligibility_age):
-            a = Answer(reason='Optional self-identification is left blank.', needs_review=False)
-            if f.required:
-                choices = [o.value for o in f.options if normalize(o.label).strip(' .') in DECLINE_OPTIONS]
-                if len(choices) == 1:
-                    a = standard(choices if f.type == 'multi_select' else choices[0], 'Required survey decline option.', 'job_answer')
-                elif hispanic_or_latino_question(f.label) and (value := (profile.get('eeo') or {}).get('hispanic_or_latino')):
-                    picked = _choice(f, value)
-                    a = (standard(picked, 'Private EEO answer used because this required question has no decline option.',
-                                  'profile.eeo.hispanic_or_latino') if picked else Answer(reason='No unique decline option.'))
-                else:
-                    a = Answer(reason='No unique decline option.')
-        elif (configured := configured_answer(f, q, cfg.standard_answers)) is not None:
+        if (f.survey or (category == 'demographic' and not eligibility_age)
+                or (form.ats != 'workday' and hispanic_or_latino_question(f.label))):
+            a = survey_answer(f, profile, ats=form.ats)
+        elif (configured := configured_answer(f, q, cfg.standard_answers, ats=form.ats)) is not None:
             a = configured
         elif (re.search(r'\b(?:previously|ever|before)\b', q) and
               re.search(r'\b(?:worked|employed)\b.*\b(?:here|us|this (?:company|employer)|our company|'

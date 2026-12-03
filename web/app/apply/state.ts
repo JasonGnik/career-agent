@@ -10,6 +10,7 @@ export type Card = {finder_id: number; version: number; deferred_at?:string; sta
     salary?: string; overall?: number; band?: string; description?: string; snapshot?: JobSnapshot;
     posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
+  review_question_ids?: string[];
   letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};

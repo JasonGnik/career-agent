@@ -9,7 +9,7 @@ import re
 
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route
 
-from .ats_drafting import Draft
+from .ats_drafting import Draft, required_hispanic_disclosure
 from .ats_education import education_list, select_education
 from .ats_schema import GREENHOUSE, ApplicationForm, FormField, coverage, required_groups
 from .profile_import import STATE_ABBREVIATIONS
@@ -434,7 +434,8 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
 
 
 def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str, Path],
-                *, file_hashes: dict[str, str] | None = None, alternate_text: set[str] | None = None) -> dict:
+                *, file_hashes: dict[str, str] | None = None, alternate_text: set[str] | None = None,
+                allow_private_eeo: bool = False) -> dict:
     if page.url.split('#')[0] != form.apply_url:
         raise ValueError('Active tab differs from the application URL.')
     page.evaluate('() => {' + SUBMIT_GUARD + '}')
@@ -445,9 +446,13 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
     attached_groups = set()
     unused_alternatives = []
     for field in sorted(form.fields, key=lambda f: (not f.file_upload, f.raw_type != 'phone_country')):
-        value = draft.answers[field.id].value
-        if (value is None or field.type in ('hidden', 'unsupported')
-                or field.survey and draft.answers[field.id].source != 'job_answer'):
+        answer = draft.answers[field.id]
+        value = answer.value
+        if value is None or field.type in ('hidden', 'unsupported'):
+            continue
+        if field.survey and answer.source != 'job_answer' and not (
+                allow_private_eeo and answer.source == 'profile.eeo.hispanic_or_latino'
+                and required_hispanic_disclosure(field)):
             continue
         try:
             # Greenhouse pairs a letter upload with an optional, often unmounted

@@ -10,8 +10,9 @@ import pytest
 from career_agent import applying
 from career_agent.application_approvals import current_draft, approve_application
 from career_agent.applications import save_application_profile
-from career_agent.ats_drafting import draft_form
+from career_agent.ats_drafting import Draft, draft_form
 from career_agent.ats_filler import fill_fields, prepare_route, readback
+from career_agent.ats_schema import FormField, coverage
 from test_applications import setup, SCOPE
 from test_ats_forms import CASES, PROFILE, ROOT, load_form
 
@@ -81,6 +82,36 @@ def test_selector_fill_and_verified_readback(tmp_path, board):
         assert page.locator('form').evaluate('f=>f.checkValidity()')
         assert page.evaluate('window.__careerSubmitOnce === undefined && !submitClicks && !submitEvents')
         assert requests == [('GET',form.apply_url)]
+        browser.close()
+
+
+def test_approved_deck_fill_allows_only_required_hispanic_answer_without_decline():
+    _, form, _ = replica('airbnb')
+    yes_no = [dict(label='Yes', value='yes'), dict(label='No', value='no')]
+    fields = [
+        FormField(id='required', name='required', label='Are you Hispanic/Latino?', required=True,
+                  survey=True, type='single_select', raw_type='select', options=yes_no),
+        FormField(id='optional', name='optional', label='Are you Hispanic/Latino?', required=False,
+                  survey=True, type='single_select', raw_type='select', options=yes_no),
+        FormField(id='declinable', name='declinable', label='Are you Hispanic/Latino?', required=True,
+                  survey=True, type='single_select', raw_type='select',
+                  options=[*yes_no, dict(label='Decline to state', value='decline')]),
+    ]
+    form = form.model_copy(update={'fields': fields})
+    draft = Draft(answers={f.id: dict(value='yes', source='profile.eeo.hispanic_or_latino') for f in fields},
+                  **coverage(fields, {f.id for f in fields}))
+    html = ''.join(f'<select name="{f.name}"><option value="">Choose</option>'
+                   + ''.join(f'<option value="{o.value}">{o.label}</option>' for o in f.options) + '</select>'
+                   for f in fields)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.route('**/*', lambda route: route.fulfill(content_type='text/html', body=html))
+        page.goto(form.apply_url)
+        assert fill_fields(page, form, draft, {})['filled_fields'] == []
+        report = fill_fields(page, form, draft, {}, allow_private_eeo=True)
+        assert report['filled_fields'] == ['required']
+        assert [row['raw_value'] for row in readback(page, form)] == [['yes'], [''], ['']]
         browser.close()
 
 

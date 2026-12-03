@@ -34,7 +34,8 @@ const number = (value: number) => String(value).padStart(2, '0');
 export function ApplyCard({card, live, saveDecision, next}: {
   card: Card; live: boolean; saveDecision: (body: object, animate: boolean) => Promise<void>; next?: () => void
 }) {
-  const [question, setQuestion] = useState(0);
+  const [questionId, setQuestionId] = useState<string>();
+  const [isLetter, setIsLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const [edits, setEdits] = useState<Record<string,Value>>({});
@@ -63,7 +64,8 @@ export function ApplyCard({card, live, saveDecision, next}: {
     }
   }
   const summary = fieldSummary(fields, values);
-  const needYou = fields.filter(f => summary.missing.includes(f) || (!f.required && !values[f.id] && card.answers?.[f.id]?.needs_review));
+  const reviewIds = new Set(card.review_question_ids);
+  const questions = fields.filter(f => reviewIds.has(f.id));
   async function perform(fn:()=>Promise<void>) {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError('');
@@ -75,14 +77,13 @@ export function ApplyCard({card, live, saveDecision, next}: {
       await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember}, action === 'accept' || action === 'reject');
     });
   }
-  const labels = fields.map(f => f.label || f.id);
-  const sections = fields.map(f => f.section?.trim());
+  const labels = questions.map(f => f.label || f.id);
+  const sections = questions.map(f => f.section?.trim());
   const repeatedSections = new Set(sections.filter((section, i) => sections.indexOf(section) !== i));
   const tabLabels = sections.map((section, i) =>
     section && section.length <= 24 && !repeatedSections.has(section) ? section : labels[i]);
-  if (showLetter) labels.push('Cover letter');
-  const field = fields[question];
-  const isLetter = showLetter && question === fields.length;
+  const question = Math.max(0, questions.findIndex(f => f.id === questionId));
+  const field = isLetter ? undefined : questions[question];
   const answer = field ? card.answers?.[field.id] : undefined;
   const changed = isLetter ? letter !== (card.letter ?? '') : field && Object.hasOwn(edits, field.id);
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
@@ -90,7 +91,8 @@ export function ApplyCard({card, live, saveDecision, next}: {
   function move(to: number, focus = false) {
     if (!labels.length || busy) return;
     const position = (to + labels.length) % labels.length;
-    setQuestion(position);
+    setQuestionId(questions[position].id);
+    setIsLetter(false);
     const tab = tabs.current?.querySelectorAll<HTMLButtonElement>('button')[position];
     if (tab && tabs.current) {
       const delta = tab.getBoundingClientRect().left - tabs.current.getBoundingClientRect().left;
@@ -100,7 +102,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
   }
   function editLetter() {
     if (!showLetter) return;
-    move(fields.length);
+    setIsLetter(true);
     requestAnimationFrame(() => editRef.current?.focus());
   }
   useEffect(() => {
@@ -126,27 +128,29 @@ export function ApplyCard({card, live, saveDecision, next}: {
     return () => window.removeEventListener('keydown', key);
   });
   function change(value: Value) {
-    setEdits(prev => ({...prev, [field.id]:value}));
+    if (field) setEdits(prev => ({...prev, [field.id]:value}));
   }
   return <article tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}>
     <i className="graphite-ticks" aria-hidden="true"/>
     <Posting card={card}/>
     <section className="graphite-proposal" aria-label="Proposed application">
       {!!labels.length && <div className="graphite-tabs" ref={tabs} role="tablist" aria-label="Application questions">
-        {labels.map((label, i) => <button key={i} role="tab" id={'apply-tab-' + i} aria-selected={question === i}
+        {labels.map((label, i) => <button key={questions[i].id} role="tab" id={'apply-tab-' + i} aria-selected={!isLetter && question === i}
           aria-controls="apply-proposal" tabIndex={question === i ? 0 : -1} disabled={busy} aria-label={label} title={label} onClick={() => move(i)}>
           <span aria-hidden="true">{number(i + 1)}</span><b>{tabLabels[i] || label}</b>
         </button>)}
       </div>}
       <div className="graphite-scroll">
-        <div className="graphite-question" key={question} role="tabpanel" id="apply-proposal"
-          aria-labelledby={labels.length ? 'apply-tab-' + question : undefined}>
-          {!publicWorkday && <p className="g-label">{isLetter ? 'Document' : 'Question'} {number(labels.length ? question + 1 : 0)} / {number(labels.length)}</p>}
-          <h2>{publicWorkday ? 'Workday questions open after Yes' : labels[question] || 'No application questions'}</h2>
+        <div className="graphite-question" key={isLetter ? 'letter' : field?.id} role={isLetter ? undefined : 'tabpanel'} id="apply-proposal"
+          aria-labelledby={field ? 'apply-tab-' + question : undefined}>
+          {isLetter ? <p className="g-label">Document</p> :
+            field && <p className="g-label">Question {number(question + 1)} / {number(labels.length)}</p>}
+          <h2>{publicWorkday ? 'Workday questions open after Yes' :
+            isLetter ? 'Cover letter' : labels[question] || 'No questions need your answer'}</h2>
           {field?.description && <p className="graphite-detail">{field.description.replace(/<[^>]+>/g,' ')}</p>}
           {requiresLive && <p>Enable live submission to start this Workday application.</p>}
           {publicWorkday ? <p>Yes opens the employer form and fills it with your profile and resume. Any question that needs you returns at the end of this stack.</p> :
-          <fieldset className="graphite-answer" disabled={busy}>
+          (isLetter || field) && <fieldset className="graphite-answer" disabled={busy}>
             <label className="g-label" htmlFor={isLetter ? 'letter' : field ? 'question-' + field.id : undefined}>
               {isLetter ? 'Proposed cover letter' : 'Proposed answer'}{field?.required && ' · Required'}
             </label>
@@ -157,9 +161,9 @@ export function ApplyCard({card, live, saveDecision, next}: {
                 const data = new FormData(); data.append('file',file);
                 const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(field.id)}`,{method:'POST',body:data});
                 change(result.token); setNames(prev => ({...prev,[field.id]:file.name}));
-              })}/> : <p>This form has no editable answers.</p>}
+              })}/> : null}
           </fieldset>}
-          {!!labels.length && <div className="graphite-source">
+          {(isLetter || field) && <div className="graphite-source">
             <h3 className="g-label">Source{answer && ' · ' + sourceLabel(answer)}</h3>
             {answer?.evidence?.map((item,i) => <div key={i}>
               {(item.source_kind || item.source_ref) && <small>{[item.source_kind, item.source_ref].filter(Boolean).join(' · ')}</small>}
@@ -176,11 +180,12 @@ export function ApplyCard({card, live, saveDecision, next}: {
         <aside className="graphite-tools" aria-label="Application actions">
           {card.already_applied && <p>Prior application activity at {card.job.company} on {card.already_applied}</p>}
           {card.flags?.map(flag => <p key={flag}>{flag}</p>)}
-          {!publicWorkday && <p>{summary.total} questions · {summary.filled} filled · {needYou.length} need you</p>}
+          {!publicWorkday && <p>{summary.total} questions · {summary.filled} filled · {questions.length} need you</p>}
           {(Object.keys(edits).length > 0 || fields.some(f => card.answers?.[f.id]?.source === 'model draft')) &&
             <label><input type="checkbox" disabled={busy} checked={remember} onChange={e => setRemember(e.target.checked)}/> Save eligible answers for reuse</label>}
           <div className="graphite-extra-actions">
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
+            {isLetter && <button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
             {!waiting && !live && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
             <button disabled={busy || skipping} onClick={() => setSkipping(true)}>Skip with reason</button>
