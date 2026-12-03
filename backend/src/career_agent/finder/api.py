@@ -12,7 +12,7 @@ from .criteria import Criteria
 from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
 from .options import ROUTES, Selections, migrate, options
-from .queue import engine_criteria, enqueue, saved_settings, stored_settings
+from .queue import engine_criteria, enqueue, latest_run, saved_settings, stored_settings
 from .labels import batch_view, default_csv, load_batch, record_label
 from .runtime import live_status
 from .sources import MyGreenhouse
@@ -122,9 +122,7 @@ def finder_router(store, scope):
     @router.get('/runs/latest')
     def latest():
         with store.db() as db:
-            row = db.execute("""SELECT id FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='finder'
-                AND coalesce(json_extract(payload,'$.dry_run'),0)=0 ORDER BY created_at DESC, id DESC LIMIT 1""",
-                             (scope,)).fetchone()
+            row = latest_run(db, scope)
         return run_view(store, scope, run_row(row['id'])) if row else None
 
     @router.get('/runs/{run_id}')

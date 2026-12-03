@@ -193,3 +193,80 @@ test('save an answer without approving, then skip with a reason', async ({page})
   await expect(page.getByRole('heading', {name:'Skipped (1)'})).toBeVisible();
   expect(decisions).toEqual(['save', 'reject']);
 });
+
+test('find with saved criteria, wait for prepared forms, approve twice and skip the next application', async ({page}) => {
+  const makeCard = (id:number, title:string):Card => ({finder_id:id, version:1, status:'ready', reason:'',
+    job:{company:'Example Studio', title, location:'Remote', url:'https://jobs.lever.co/studio/' + id},
+    form:{fields:[{id:'city', type:'text', label:'City', required:true, options:[]}]},
+    answers:{city:{value:'Chicago', source:'profile.city', reason:'Candidate location', needs_review:false,
+      evidence:[{quote:'Chicago, IL', source_kind:'resume'}]}}});
+  const first = makeCard(1,'Designer');
+  const cards:Card[] = [];
+  const jobs = [{id:1, title:'Designer', company:'Example Studio', status:'new'}];
+  let searchStatus = '';
+  let unprepared = 1;
+  let releasePrep!:() => void;
+  const holdPrep = new Promise<void>(resolve => {releasePrep = resolve;});
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards, counts:{}, found_jobs:jobs, unprepared,
+    finder_run:searchStatus ? {id:'search', status:searchStatus} : null, submit_enabled:false, cost_usd:0}}));
+  await page.route('**/api/apply-deck/prepare', async r => {
+    expect(r.request().method()).toBe('POST');
+    await holdPrep;
+    cards.push({...first, status:'preparing', form:undefined, answers:undefined});
+    unprepared = 0;
+    return r.fulfill({json:{queued:1}});
+  });
+  await page.route('**/api/finder/runs', r => {
+    expect(r.request().method()).toBe('POST');
+    expect(r.request().postData()).toBeNull();
+    searchStatus = 'running';
+    return r.fulfill({status:202, json:{id:'search', status:searchStatus}});
+  });
+  const decisions:string[] = [];
+  await page.route('**/api/apply-deck/*/decision', r => {
+    const id = Number(r.request().url().split('/').at(-2));
+    const body = r.request().postDataJSON();
+    decisions.push(id + '/' + body.action);
+    expect(body.live).toBe(false);
+    cards.find(c => c.finder_id === id)!.status = body.action === 'accept' ? 'filling' : 'rejected_by_user';
+    return r.fulfill({json:{status:'ok'}});
+  });
+  await page.route('**/api/state', r => r.fulfill({json:{applications:[]}}));
+  await page.goto('/apply');
+  const list = page.getByRole('list', {name:'Jobs found by Finder'});
+  const row = (role:string) => list.getByRole('listitem').filter({hasText:role});
+  await expect(row('Designer')).toContainText('Found');
+  const yes = page.getByRole('button', {name:'Yes', exact:true});
+  await expect(yes).toHaveCount(0);
+  releasePrep();
+  await expect(row('Designer')).toContainText('Preparing');
+  await expect(yes).toHaveCount(0);
+  const find = page.getByRole('button', {name:'Find new jobs'});
+  await find.click();
+  await expect(find).toBeDisabled();
+  await expect(page.getByText('Searching with your saved criteria…')).toBeVisible();
+  searchStatus = 'completed';
+  cards.splice(0, 1, first, makeCard(2,'Engineer'), makeCard(3,'Analyst'));
+  jobs.push(...cards.slice(1).map(c => ({id:c.finder_id, title:c.job.title, company:c.job.company, status:'new'})));
+  await expect(row('Engineer')).toContainText('Ready to review');
+  await expect(find).toBeEnabled();
+  await row('Designer').getByRole('button').click();
+  await expect(page.locator('article[aria-busy]')).toBeFocused();
+  await expect(page.getByRole('blockquote')).toHaveText('Chicago, IL');
+  await page.keyboard.press('y');
+  await expect(page.getByRole('heading',{name:'Engineer',exact:true})).toBeVisible();
+  await expect(row('Designer')).toContainText('fill in progress');
+  await yes.click();
+  await expect(page.getByRole('heading',{name:'Analyst',exact:true})).toBeVisible();
+  await page.keyboard.press('n');
+  await expect(row('Analyst')).toContainText('Skipped');
+  expect(decisions).toEqual(['1/accept','2/accept','3/reject']);
+  await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();
+  const pipeline = page.getByRole('region', {name:'Application pipeline'});
+  const theme = () => pipeline.evaluate(el => getComputedStyle(el).getPropertyValue('--color-bg').trim().toLowerCase());
+  expect(await theme()).toBe('#0c0c0c');
+  await page.getByRole('link', {name:'Tracker',exact:true}).click();
+  await expect(page).toHaveURL(/\/tracker$/);
+  await expect(pipeline).toBeVisible();
+  expect(await theme()).toMatch(/^#(?:fff|ffffff)$/);
+});

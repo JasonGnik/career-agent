@@ -864,3 +864,81 @@ def test_private_apply_paths_reject_symlinked_storage(store, tmp_path):
     (root / 'apply-screenshots').symlink_to(elsewhere, target_is_directory=True)
     client = TestClient(create_app(root))
     assert client.get('/apply-deck/1/screenshot').status_code == 404
+
+
+def test_found_job_becomes_reviewable_only_after_worker_reads_public_form(store, monkeypatch):
+    from career_agent.finder import queue
+    from career_agent.finder.criteria import Criteria
+
+    client = TestClient(create_app(store.app_path.parent))
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET status='new', feedback=NULL")
+    found = client.get('/apply-deck').json()
+    assert [(j['id'], j['title']) for j in found['found_jobs']] == [(1, 'Engineer')]
+    assert found['cards'] == [] and found['unprepared'] == 1
+
+    monkeypatch.setattr(queue, 'require_live', lambda routes: None)
+    saved = Criteria.load(Path(__file__).parents[1] / 'criteria.example.yaml').model_dump(mode='json')
+    assert client.put('/finder/criteria', json=saved).status_code == 200
+    saved = client.get('/finder/criteria').json()
+
+    def discover(_store, scope, run_id, criteria):
+        assert criteria.model_dump(mode='json') == saved
+        with store.db() as db:
+            posting = {'company':'Example Two', 'title':'Analyst', 'location':'Remote', 'url':URL.replace('/1','/2')}
+            db.execute("""INSERT INTO finder_jobs (scope,run_id,canonical_url,company_key,route,posting,created_at)
+                VALUES (?,?,?,'second','fixture',?,'today')""", (scope, run_id, posting['url'], json.dumps(posting)))
+        return [], {'stop_reason':'target_reached'}
+    monkeypatch.setattr(queue, 'run_live', discover)
+    response = client.post('/finder/runs')
+    assert response.status_code == 202
+    assert client.get('/apply-deck').json()['finder_run'] == {'id':response.json()['id'], 'status':'queued'}
+    assert tick(store) == (True, True)
+    preparing = client.get('/apply-deck').json()
+    assert preparing['finder_run']['status'] == 'completed'
+    pending, = preparing['cards']
+    assert pending['status'] == 'preparing' and 'form' not in pending
+    assert pending['finder_id'] == 2
+    assert client.post('/apply-deck/2/decision', json={'action':'accept','version':pending['version']}).status_code == 409
+    assert preparing['unprepared'] == 1
+    assert client.post('/apply-deck/prepare').json() == {'queued':1}
+    assert client.post('/apply-deck/prepare').json() == {'queued':0}
+    for _ in range(2):
+        execute_deck(store, store.claim(), reader=fixture_schema)
+    snapshot = client.get('/apply-deck').json()
+    assert snapshot['unprepared'] == 0 and len(snapshot['found_jobs']) == 2
+    for ready in snapshot['cards']:
+        assert ready['status'] in ('ready', 'needs_you') and ready['job']['web_fill_supported']
+        assert ready['form']['fields'] and ready['answers']['first']['value']
+    with store.db() as db:
+        assert all(tuple(r) == ('new', None) for r in db.execute('SELECT status,feedback FROM finder_jobs'))
+    assert store.claim() is None
+
+
+@pytest.mark.parametrize('url', [
+    'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42',
+    'https://example.icims.com/jobs/42', 'https://jobs.smartrecruiters.com/example/42',
+    'https://www.linkedin.com/jobs/view/42',
+])
+def test_public_review_preparation_leaves_manual_boards_out_of_fill(store, url):
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (url,))
+    client = TestClient(create_app(store.app_path.parent))
+    assert client.post('/apply-deck/prepare').json() == {'queued':1}
+    execute_deck(store, store.claim(), reader=lambda *_: pytest.fail('Manual form reader called'))
+    manual, = client.get('/apply-deck').json()['cards']
+    assert manual['status'] == 'unsupported' and not manual['job']['web_fill_supported']
+    assert client.post('/apply-deck/1/decision', json={'action':'accept', 'version':manual['version']}).status_code == 409
+    assert store.claim() is None
+
+
+def test_incomplete_stored_draft_cannot_queue_a_web_fill(store):
+    client = TestClient(create_app(store.app_path.parent))
+    form = fixture_schema(parse_posting(URL)).model_dump()
+    store.put(SCOPE, 'apply_card', 'finder-1', {'finder_id':1, 'version':1, 'status':'ready',
+        'job':{'employer_url':URL, 'company':'Example', 'title':'Engineer'}, 'form':form, 'answers':{}})
+    card, = client.get('/apply-deck').json()['cards']
+    assert not card['job']['web_fill_supported']
+    response = client.post('/apply-deck/1/decision', json={'action':'accept', 'version':1, 'anyway':True})
+    assert response.status_code == 409
+    assert store.claim() is None

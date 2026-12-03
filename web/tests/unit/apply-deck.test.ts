@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ApplyCard } from '../../app/apply/card';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boardName, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
+import { boardName, fieldSummary, foundJobStatus, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
 import { timeline } from '../../app/tracker/timeline';
 
 test('required alternatives count once when satisfied and whitespace stays blank', () => {
@@ -44,6 +44,8 @@ test('application card renders posting evidence alongside editable proposed answ
 test('pipeline keeps dry runs and approved fills separate from submissions', () => {
   const job = {company:'Example', title:'Engineer', location:'Chicago', url:'https://example.org/job', ats:'lever'};
   const item = {job, reason:'', status:'dry_run_filled'};
+  assert.equal(foundJobStatus({id:1, company:'Example', title:'Engineer', status:'applied'}, item),
+    'Filled, not submitted (dry run)');
   assert.equal(pipelineStage(item)?.group, 'Approved, filled as a dry run (not submitted)');
   assert.equal(pipelineStage({...item, missing_labels:[['Postal code']]})?.group, 'Needs attention / manual');
   assert.equal(pipelineStage({...item, status:'filling'})?.status, 'Approved · fill in progress');
@@ -76,4 +78,17 @@ test('manual boards identify the destination and keep ready cards out of the fil
   const job = {url:'javascript:void(0)'};
   assert.equal(boardName(job), 'Unknown job board');
   assert.match(followUpStep({job, status:'unsupported'}), /Find this role on the employer’s careers site/);
+});
+
+test('the decision stack requires prepared questions on a supported board', () => {
+  const job = {url:'https://jobs.lever.co/studio/123', title:'Engineer', company:'Studio', location:'Remote'};
+  const ready = {finder_id:1, version:1, reason:'', status:'ready', job, form:{
+    fields:[{id:'name', type:'text', label:'Name', required:true, options:[]}],
+  }};
+  assert.ok(reviewable(ready));
+  assert.ok(reviewable({...ready, status:'needs_you'}));
+  assert.ok(!reviewable({...ready, form:undefined}));
+  assert.ok(!reviewable({...ready, form:{fields:[]}}));
+  assert.ok(!reviewable({...ready, status:'preparing'}));
+  assert.ok(!reviewable({...ready, job:{...job, web_fill_supported:false}}));
 });

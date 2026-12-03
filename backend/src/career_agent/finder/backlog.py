@@ -34,21 +34,21 @@ def company_key(name):
     return company_slug(name)
 
 
-def visible_job_ids(db, scope):
+def visible_job_ids(db, scope, *, include_history=False):
     """Keep one reviewable row per resolved requisition without deleting feedback or tracker history."""
     seen, ids = set(), set()
     rows = db.execute("""SELECT id,status,employer_key,json_extract(posting,'$.company') AS company,
         json_extract(posting,'$.company_token') AS token,
         coalesce(json_extract(posting,'$.employer_url'),json_extract(posting,'$.url')) AS url
-        FROM finder_jobs f WHERE scope=? AND status!='skipped'
-        ORDER BY status='applied' DESC, EXISTS(SELECT 1 FROM records r WHERE r.scope=f.scope
-        AND r.kind='apply_card' AND r.id='finder-'||f.id) DESC, status='saved' DESC, id""", (scope,))
+        FROM finder_jobs f WHERE scope=? AND (status!='skipped' OR ?)
+        ORDER BY status='applied' DESC, status='skipped', EXISTS(SELECT 1 FROM records r WHERE r.scope=f.scope
+        AND r.kind='apply_card' AND r.id='finder-'||f.id) DESC, status='saved' DESC, id""", (scope, include_history))
     for row in rows:
         key = row['employer_key']
         if (key and key in seen) or demo_board(row['company'],row['token'],row['url']):
             continue
         seen.add(key)
-        if row['status'] != 'applied':
+        if include_history or row['status'] != 'applied':
             ids.add(row['id'])
     return ids
 

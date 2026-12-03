@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field
 
-from .apply_deck import KIND, app_id, attachment, deck, decide, enqueue_prep, saved_ids
+from .apply_deck import KIND, app_id, attachment, deck, decide, enqueue_prep, queue_found_jobs
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .applications import tracker_summary
@@ -69,16 +69,7 @@ def deck_router(store, scope):
 
     @router.post('/prepare', status_code=202)
     def batch():
-        ids = saved_ids(store, scope, include_new=True)
-        queued = 0
-        for job_id in ids:
-            try:
-                enqueue_prep(store, scope, job_id, from_finder=True, from_review=True)
-                queued += 1
-            except ValueError:
-                # A concurrent Finder decision can make a job inactive.
-                continue
-        return {'queued': queued}
+        return {'queued': queue_found_jobs(store, scope)}
 
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
