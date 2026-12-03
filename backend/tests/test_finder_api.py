@@ -420,7 +420,9 @@ def test_empty_profile_and_incomplete_criteria_block_a_search(tmp_path, configur
     app = create_app(tmp_path)
     client = TestClient(app)
     criteria = client.get('/finder/criteria').json()
-    assert not criteria['target_roles'] and not criteria['locations'] and criteria['remote_ok'] and criteria['remote_regions'] == ['US']
+    assert not criteria['target_roles'] and criteria['remote_ok'] and criteria['remote_regions'] == ['US']
+    assert criteria['locations'][0] == 'Chicago' and 'New York' in criteria['locations']
+    assert criteria['posted_within_days'] == 30 and criteria['preferred_posting_days'] == 7
     assert criteria['enabled_routes'] == ['freehire_search']
     assert client.get('/finder/profile').json()['facts'] == []
     message = 'Upload your resume first. The fit judge needs it.'
@@ -475,10 +477,10 @@ Bachelor of Science
     monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
     assert client.get('/finder/status').json()['ready']
     criteria = client.get('/finder/criteria').json()
-    for incomplete in ({}, {'target_roles': ['Data Analyst'], 'remote_ok': False}, {'remote_ok': True}):
+    for incomplete in ({}, {'target_roles': ['Data Analyst'], 'remote_ok': False, 'locations': []}, {'remote_ok': True}):
         result = client.post('/finder/runs', json={'criteria': {**criteria, **incomplete}})
         assert (result.status_code, result.json()['detail']) == (409, 'Add at least one target role and a location or remote.')
-    settings = {**criteria, 'target_roles': ['Data Analyst'], 'remote_ok': True, 'target_count': 1}
+    settings = {**criteria, 'target_roles': ['Data Analyst'], 'remote_ok': True, 'target_count': 1, 'posted_within_days': None}
     model = Demo(Criteria(**settings))
     observed = []
     generate = model.generate
@@ -524,7 +526,7 @@ def test_structured_controls_round_trip_and_freeze_derived_rules_in_queued_run(w
     assert 'Data Analyst' in migrated['role_categories'] and 'note' not in migrated
     assert client.get('/finder/criteria').json() == original
     selection = {**migrated, 'role_categories': ['Implementation Manager / Consultant'], 'custom_roles': ['Field Partner'],
-                 'role_list': [*migrated['role_list'], 'Field Partner'], 'experience_levels': ['Entry','Associate'], 'workplace': ['Hybrid','Remote'],
+                 'role_list': [*migrated['role_list'], 'Field Partner'], 'cities': ['Chicago, IL'], 'experience_levels': ['Entry','Associate'], 'workplace': ['Hybrid','Remote'],
                  'remote_regions': catalog['remote_regions']['US & Canada'], 'salary_min': 120000, 'target_count': 100, 'prefer_startups': True}
     assert client.put('/finder/criteria', json=selection).json() == selection
     assert client.get('/finder/criteria?view=selections').json() == selection

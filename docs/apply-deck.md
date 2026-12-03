@@ -1,12 +1,16 @@
 # Finder to application review
 
-Choose **Yes** in Finder to save the opening and queue preparation. Open **Apply** from the home page. **Prepare N** picks up earlier saved openings. The existing local worker processes cards one at a time. The worker and API must point at the same private `CAREER_DATA_DIR`. Start the worker with `cd backend && uv run python3 -m career_agent.worker`.
+Open **Application review** from the home page or visit `/apply`. Select **Prepare Finder jobs** to queue public form preparation for active jobs Finder already found, including jobs that have never been saved. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
+
+`/finder/label` saves evaluation labels independently. Application review opens existing Finder jobs regardless of those labels. Finder's regular **Yes** can still save a job and queue preparation.
+
+Fresh Finder settings select Chicago, the San Francisco Bay Area and New York City in that order, with a 30-day search window. The review deck orders prepared cards by the selected locations and gives postings within the preferred age window priority within each location. The fresh preference is seven days. Edit these settings in Finder. Startups are eligible by default and **Prefer startups** is off. Existing saved Finder criteria take precedence over these defaults.
 
 Freehire searches default to repeated Greenhouse, Ashby and Lever source filters. Turn off **Only jobs I can auto-apply to** for broader Freehire results. A Freehire source match still needs a supported employer URL. Finder resolves a single Freehire go-link, keeps the cleaned destination and ATS in the saved posting, and fills in older records on backlog read or preparation. Unresolved redirects have a short retry delay. Full-time, part-time, contract and temporary employment are eligible. Entry and Associate exclude internships.
 
 ## Private inputs
 
-Keep the base resume PDF under the private data directory. Copy `backend/apply-profile.example.json` to `$CAREER_DATA_DIR/apply-profile.json` and replace its fictional values. Import the base resume in Finder for qualification facts. The PDF path selects an attachment. The stored profile facts supply writing evidence.
+Keep the base resume PDF under the private data directory. The bundled `backend/apply-profile.example.json` provides Jason's intake defaults. Copy it to `$CAREER_DATA_DIR/apply-profile.json` to edit it, or merge the fields you need into an existing private profile. Add contact and document information in that private file. Explicit values in the private profile override bundled values, including the entire `standard_answers` list when supplied. Import the base resume in Finder for qualification facts. The PDF path selects an attachment. The stored profile facts supply writing evidence.
 
 | Field | Meaning |
 | --- | --- |
@@ -16,10 +20,12 @@ Keep the base resume PDF under the private data directory. Copy `backend/apply-p
 | `work_authorized_us`, `needs_sponsorship` | Boolean US screening facts. Omit unknown facts. Generic questions require a known work country. |
 | `start_date_offset_days` | Days after preparation to propose as the start date. Defaults to 14. |
 | `salary_policy` | `posting_range`. Text fields use the advertised range. Numeric fields use its midpoint when units fit. |
+| `salary_floor`, `salary_estimate_low`, `salary_estimate_high` | Editable fallback for a required numeric or explicitly requested range when the posting has no range. A suggested number uses the band midpoint. |
 | `fallback_salary_text` | Optional suggestion shown for review when the pay question cannot be answered. |
+| `previous_employers`, `current_company` | Employer facts used for screening answers. |
 | `eeo_policy` | `decline`. Optional survey answers stay blank. A required survey needs an identifiable decline option or personal input. |
 | `resume_pdf` | Absolute path inside the private directory, up to 5 MB. If omitted, the worker can use the selected original uploaded PDF. |
-| `standard_answers` | Optional ordered list of screening answers. The fictional profile example includes experience, startup work, relocation and travel. |
+| `standard_answers` | Optional ordered list of screening answers. The bundled list covers clearance, citizenship, office and shift availability, travel and other screening answers. |
 
 Each standard answer has a `match` array, an `answer`, an optional `flag` and an optional `note`. Each match term is a case-insensitive regex search on the question label after whitespace normalization. Plain words match as substrings. The first matching rule wins over answer memory. For select and radio controls the deck prefers an exact option label, then a unique prefix. Ambiguous choices stay blank. A note appears beside the answer. Set `answer` to `null` and `flag` to `true` to leave the field blank and show “Needs your answer” with your note. Personal consents and survey controls keep their existing handling. Current city and location questions use the respective profile values.
 
@@ -27,25 +33,25 @@ The file overlays the existing application profile for deck preparation. Missing
 
 ## Review and cost
 
-The card shows the employer posting, score, cover letter, questions, sources and required gaps. **E** focuses the letter when present. Edit individual fields, then **Save edits** or **Accept**. The worker renders the final letter as a one-page PDF when an upload uses it. A text-only field receives the reviewed text directly. **N** opens skip reasons. Both Finder and Apply save the reason to the Finder job. The already-applied notice also considers a previously accepted deck card at the same employer. A prior card acceptance can therefore produce a notice before any employer submission.
+Each card shows the saved job description and posting snapshot on the left, with the cover letter and editable application questions on the right. **Yes** saves those edits and queues an approved fill. **No** records a skip. **E** focuses the letter. **Yes, with missing answers** queues an inspection fill and leaves the application in follow-up if required fields are still missing.
+
+After the cards, open **Applications needing attention** to see the worker’s reason, missing field labels, and any screenshot or readback. Unsupported forms and Workday jobs appear there for manual handling. Workday account and form steps are outside the web review flow.
 
 Answer memory lives in scoped `apply_answer` records. Select **Save eligible answers for reuse** before saving or accepting in the web deck to remember reusable answers. On CLI acceptance, both the default and `--no-remember` keep edits on this card. Pass `--remember` to opt in. Previously stored memory remains available. Salary, legal status, personal consent, demographic choices and employer-specific motivation require the current profile, posting or personal decision.
 
 ### Cover letter template
 
-Copy `backend/letter-template.example.md` to `$CAREER_DATA_DIR/letter-template.md`. Write the greeting, paragraphs and sign-off as plain text. Use `{company}` and `{role}` for the posting's company and title, and `{name}` for the name in the application profile. Put the sentence frame and punctuation in the template, for example `What stands out to me is {reason}.` If your existing template puts `{reason}` on its own, replace that slot with the framed sentence. Place `{proof}` where you want your evidence. Finish with a line containing `## Proof points`, followed by one `- id: text` line per proof. Use unique IDs without spaces. Order the proofs with your preferred fallback first.
+Fresh preparation uses `backend/letter-template.example.md`. To edit the saved template, copy it to `$CAREER_DATA_DIR/letter-template.md` and edit the plain text there. The approved letter fills `{role}` and `{company}` from the posting using string substitution. Custom templates can also use `{name}`. An older private template with `{reason}` or `{proof}` falls back to the bundled letter and shows a note on the card. Update the private template to use it again.
 
-For a form with a cover-letter upload or text field, one call to `CAREER_COVER_MODEL` selects a proof ID and supplies a noun phrase about the employer’s posted work. The target is 12–20 words, with a maximum of 30. The phrase may start lowercase and must omit numbers, first-person language, applicant claims and references to the proof. The deck strips a trailing period and checks for five-word lifts from the posting or proofs. An invalid selection gets one retry with the specific validation error. If it fails again, the deck inserts “the {role} work described in the posting”, selects the first proof and flags the card for review. The selected proof goes into `{proof}` verbatim. The card shows its ID, and you can edit the assembled letter before acceptance.
-
-Removing the private template restores the existing generated letter and adds “No letter template; using generated letter” to the card. That writer drafts the letter and free-text answers together, then checks them against profile evidence. With a template or a form without a letter field, free-text questions use their own drafting and evidence checks. A form without a letter field incurs zero letter calls. The existing charge ledger, `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD` apply.
+The deck proposes the rendered letter for job-specific free-text prompts such as “Why this company?” and “Anything else?” Review each proposal in its own field. Letter and answer preparation make zero model calls. Previously prepared cards retain their reviewed drafts. Edit an old draft on its card or refresh an eligible dry-run card with the CLI to pick up the latest template and intake.
 
 ## Browser execution
 
-With `CAREER_ALLOW_SUBMIT` unset, the deck displays **DRY RUN — submit disabled**. **A** accepts the current card for a headless Chromium fill. The worker verifies the current public schema, fills approved fields, uploads attachments, reads back selected values and file hashes, and writes a full-page PNG to `$CAREER_DATA_DIR/apply-screenshots/finder-<id>.png`. Dry runs allow public reads and attachment transfers. The submit control is only sought in the live-dispatch branch. Form events and the Playwright route guard block application submission during preparation and dry-run filling.
+With `CAREER_ALLOW_SUBMIT` unset, the deck displays **DRY RUN — submit disabled**. **Y** approves the current card for a headless Chromium fill. The worker verifies the current public schema, fills approved fields, uploads attachments, reads back selected values and file hashes, and writes a full-page PNG to `$CAREER_DATA_DIR/apply-screenshots/finder-<id>.png`. Dry runs allow public reads and attachment transfers. The submit control is only sought in the live-dispatch branch. Form events and the Playwright route guard block application submission during preparation and dry-run filling.
 
 **Dry run uses placeholder attachments** is the default. Each approved file field gets a generated one-page PDF with a generic filename. Readback verifies and records the SHA-256 of the actual placeholder. This applies to the resume, cover-letter PDF and manually replaced attachments. The reviewed prose still fills ordinary text fields. Set `CAREER_DRY_RUN_PLACEHOLDER_FILES=0` on the API and worker to skip dry-run uploads entirely. An unanswered required upload then needs manual attention. The deck uses original documents only when the accepted card authorizes submission and the worker has submission enabled.
 
-**Accept anyway** can queue a partial fill for inspection. Missing required answers prevent submission. A mismatch, closed form, login, captcha, redirect or unrecognized required control leads to **needs manual**. Browser results include a screenshot when Chromium could open the page. Application events and readback are available locally. A browser that fails to launch cannot produce a screenshot.
+**Yes, with missing answers** can queue a partial fill for inspection. Missing required answers prevent submission. A mismatch, closed form, login, captcha, redirect or unrecognized required control leads to **needs manual**. Browser results include a screenshot when Chromium could open the page. Application events and readback are available locally. A browser that fails to launch cannot produce a screenshot.
 
 To enable actual submission, the operator must explicitly set `CAREER_ALLOW_SUBMIT=1` in the API and worker process environments and restart them. Use that environment for a CLI acceptance as well. Reload the deck and review its live banner before accepting. The accepted card freezes its submission authorization. Enabling the flag later does not upgrade a queued dry run. Live dispatch requires successful readback, one identified submit control and fresh employer confirmation. An uncertain attempt needs manual reconciliation. A subsequent worker startup never replays the click.
 
@@ -74,7 +80,7 @@ The CLI takes the worker lease and executes only the requested card. Replace 123
 
 To retest an existing dry run after a form or drafting fix, use `prepare "$JOB_ID" --refresh` with submission disabled. This queues fresh writing and replaces the old draft and card-specific edits. Review the new card before accepting again. The tracker retains prior events and cumulative cost. A card previously authorized for real dispatch cannot be refreshed this way.
 
-Run the synthetic example from `backend/` with a fresh directory and the fixture ID. The offline CLI reads its profile and template from an isolated `deck-offline` subdirectory and uses local Chromium and fake writing.
+Run the synthetic example from `backend/` with a fresh directory and the fixture ID. The offline CLI reads its profile and template from an isolated `deck-offline` subdirectory and uses local Chromium and a local employer form.
 
 ```sh
 export CAREER_DATA_DIR="$(mktemp -d)"

@@ -9,3 +9,11 @@
 .apply-fields input,.apply-fields textarea,.apply-fields select { width:100%; padding:9px; border-radius:8px; border:1px solid var(--color-border); background:var(--color-surface); color:var(--color-ink); font:inherit; }
 .apply-fields textarea { resize:vertical; }
 .apply-overview details { margin:8px 0; }
+
+.apply-card { width:min(100%, 1160px); }
+.apply-split { display:grid; grid-template-columns:1fr 1fr; gap:28px; margin-top:20px; }
+.apply-split > section { min-width:0; overflow-wrap:anywhere; }
+.apply-description { white-space:pre-wrap; }
+.apply-split .apply-fields { margin-top:12px; }
+.apply-fields input[type=checkbox] { width:auto; }
+@media (max-width:760px) { .apply-split { grid-template-columns:1fr; } }

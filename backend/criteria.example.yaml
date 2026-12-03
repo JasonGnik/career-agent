@@ -4,18 +4,20 @@ target_roles:
 seed_titles:
   - Data Analyst
   - Analytics Specialist
-locations: [Chicago]
+locations: [Chicago, San Francisco Bay Area, New York City]
+prefer_startups: false
 remote_ok: true
 remote_regions: [US]
 max_years_required: 4
 excluded_title_terms: []
-candidate_notes: ""
+candidate_notes: "Include temporary and full-time work in Chicago."
 salary_min: null
 must_have_keywords: [SQL]
-dealbreakers: [overnight shift]
+dealbreakers: []
 target_count: 20
 per_branch_search_budget: 2
-posted_within_days: null
+posted_within_days: 30
+preferred_posting_days: 7
 backlog_cap: 120
 tavily_credit_usd: 0.008
 enabled_routes:

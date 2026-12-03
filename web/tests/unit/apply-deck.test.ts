@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ApplyCard } from '../../app/apply/card';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fieldSummary, sourceLabel, type Field } from '../../app/apply/state';
@@ -19,4 +22,21 @@ test('template proof and deferred profile answers show their source and review s
   assert.equal(sourceLabel({value:'cover_letter',source:'letter template',reason:'',needs_review:false}), 'Letter template');
   assert.equal(sourceLabel({value:'0',source:'standard answer',reason:'',needs_review:false}), 'Standard answer');
   assert.equal(sourceLabel({value:null,source:'standard answer',reason:'Needs your answer',needs_review:true}), 'Needs you');
+});
+
+test('application card renders posting evidence alongside editable proposed answers', () => {
+  const html = renderToStaticMarkup(createElement(ApplyCard, {
+    live:false, refresh:async () => {},
+    card:{finder_id:1, version:1, status:'ready', reason:'',
+      job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
+        description:'Build reports with customers.'},
+      letter:'Hello from Jason', letter_field_ids:[],
+      form:{fields:[{id:'travel', label:'Travel', required:true, options:[], type:'text'}]},
+      answers:{travel:{value:'Yes', reason:'Up to 25%.', source:'standard answer', needs_review:false}}}
+  }));
+  assert.match(html, /aria-label="Job posting".*Build reports with customers\..*aria-label="Proposed application"/);
+  assert.match(html, /<textarea id="letter"[^>]*>Hello from Jason<\/textarea>/);
+  assert.match(html, /<input[^>]*id="question-travel"[^>]*value="Yes"/);
+  assert.match(html, />Yes <kbd>Y<\/kbd><\/button>/);
+  assert.match(html, />No <kbd>N<\/kbd><\/button>/);
 });

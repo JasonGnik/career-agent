@@ -33,15 +33,21 @@ def deck_router(store, scope):
 
     @router.post('/prepare', status_code=202)
     def batch():
-        ids = saved_ids(store, scope)
+        ids = saved_ids(store, scope, include_new=True)
+        queued = 0
         for job_id in ids:
-            enqueue_prep(store, scope, job_id, from_finder=True)
-        return {'queued': len(ids)}
+            try:
+                enqueue_prep(store, scope, job_id, from_finder=True, from_review=True)
+                queued += 1
+            except ValueError:
+                # A concurrent Finder decision can make a job inactive.
+                continue
+        return {'queued': queued}
 
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
         try:
-            card = decide(store, scope, job_id, **body.model_dump())
+            card = decide(store, scope, job_id, allow_workday=False, **body.model_dump())
             return {'status': card['status']}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -51,8 +57,11 @@ def deck_router(store, scope):
         card = store.get(scope, KIND, app_id(job_id))
         if not card or card['status'] != 'needs_manual' or card.get('accepted_at'):
             raise HTTPException(409, 'Only interrupted or failed preparations can be retried.')
-        card = enqueue_prep(store, scope, job_id, offline=card.get('offline', False))
-        return {'status': card['status']}
+        try:
+            card = enqueue_prep(store, scope, job_id, offline=card.get('offline', False), from_review=True)
+            return {'status': card['status']}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @router.post('/{job_id}/attachment')
     def upload(job_id: int, field: str, file: UploadFile = File()):

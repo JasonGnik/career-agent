@@ -68,8 +68,9 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
 }
 
 
-function Snapshot({ snapshot }: { snapshot: NonNullable<FinderJob['snapshot']> }) {
+export function Snapshot({ snapshot }: { snapshot: NonNullable<FinderJob['snapshot']> }) {
   const rows: { label: string; value: string | string[] | null | undefined }[] = [
+    { label: 'About the company', value: snapshot.company_about },
     { label: 'Pay', value: snapshot.pay_note ? snapshot.pay + ' · ' + snapshot.pay_note : snapshot.pay },
     { label: 'Experience required', value: snapshot.experience },
     { label: 'What the job does', value: snapshot.duties },

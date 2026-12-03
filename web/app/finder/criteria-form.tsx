@@ -89,6 +89,13 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
             {!Object.values(options.posted_within).includes(s.posted_within_days) &&
               <option value={s.posted_within_days ?? ''}>Past {s.posted_within_days} days</option>}
           </select></label>
+        <label className="finder-inline">Prefer postings from
+          <select value={s.preferred_posting_days ?? ''} onChange={e => update('preferred_posting_days', e.target.value ? Number(e.target.value) : null)}>
+            <option value="">No preference</option>
+            {[3, 7, 14, 30, ...(s.preferred_posting_days && ![3, 7, 14, 30].includes(s.preferred_posting_days) ? [s.preferred_posting_days] : [])]
+              .map(days => <option key={days} value={days}>Past {days} days</option>)}
+          </select>
+        </label>
           <Group label="Sources">{chips('routes', Object.keys(options.routes), options.routes)}</Group>
         </div>
       </fieldset>

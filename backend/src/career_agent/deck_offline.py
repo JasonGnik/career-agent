@@ -64,9 +64,6 @@ def offline_services():
     def call(step, context):
         if step.name == 'check_apply_card':
             return {'supported_indices': [u['index'] for u in context['units']]}
-        if step.name == 'select_letter_proof':
-            return dict(reason='helping readers act on analytical results',
-                        proof_id=next(iter(context['proof_points'])))
         job = context['posting']
         opening = [f"The {job.get('title','Engineer')} role at {job.get('company','Example Studio')} interests "
                    "me because it involves turning analytical work into software someone can use.",

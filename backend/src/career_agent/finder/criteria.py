@@ -55,6 +55,7 @@ class Criteria(BaseModel):
     target_count: int = Field(default=20, gt=0)
     per_branch_search_budget: int = Field(default=1, ge=0)
     posted_within_days: int | None = Field(default=None, ge=0)
+    preferred_posting_days: int | None = Field(default=None, ge=1)
     backlog_cap: int = Field(default=120, gt=0)
     recency_bonus: float = Field(default=5, ge=0)
     tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
@@ -266,6 +267,16 @@ def location_match(job, criteria):
     if not site_named(job.location):
         return any(re.search(r'\b' + re.escape(place) + r'\b', job.description, re.I) for place in criteria.locations)
     return False
+
+
+
+def review_priority(job, criteria, today):
+    location = words(job.get('location') or '')
+    place = next((i for i, candidate in enumerate(criteria.locations) if words(candidate) <= location),
+                 len(criteria.locations))
+    days = criteria.preferred_posting_days
+    age = age_days(job.get('posted_at'), today) if days else None
+    return place, days is not None and (age is None or not 0 <= age <= days)
 
 
 def site_named(location):
