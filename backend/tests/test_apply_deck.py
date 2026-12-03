@@ -670,3 +670,118 @@ def test_fresh_finder_settings_prioritize_chicago_and_recent_jobs(store):
         {'location': 'Chicago, IL', 'posted_at': '2026-11-30'},
     ]
     assert sorted(jobs, key=lambda job: review_priority(job, criteria, today)) == [jobs[i] for i in (3, 1, 2, 0)]
+
+
+@pytest.mark.parametrize('private_answer,expected', [(None, 'Yes'), ('No', 'No')])
+def test_private_standard_answers_merge_with_bundled_clearance(store, private_answer, expected):
+    label = 'Can you obtain or meet a clearance requirement?'
+    private = [{'match': ['^preferred first name$'], 'answer': 'Sam'}]
+    if private_answer:
+        private.append({'match': ['clearance requirement'], 'answer': private_answer})
+    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps({'standard_answers': private}))
+    profile, files, cfg = load_profile(store, SCOPE)
+    fields = [field(label, 'boolean'), field('Do you currently hold a security clearance?', 'boolean'),
+              field('Preferred first name')]
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': fields})
+    answers, _ = draft_answers(store, SCOPE, form, {'company': 'Example Studio'}, profile, files, cfg)
+    assert [a.value for a in answers.values()] == [expected, 'No', 'Sam']
+
+
+def test_intake_round_trip_and_manual_materials(store, monkeypatch):
+    import asyncio
+
+    root = store.app_path.parent
+    monkeypatch.setenv('CAREER_DATA_DIR', str(root))
+    profile_path = root / 'apply-profile.json'
+    profile_path.write_text(json.dumps({'first_name': 'Example', 'postal_code': '00000',
+                                        'location': {'city': 'Sample City', 'state': 'IL', 'country': 'US'}}))
+    for label, count in [('Do you hold a security clearance?', 20), ('Favorite tool?', 4), ('Another question?', 1)]:
+        store.put(SCOPE, 'question_bank', label.casefold(), dict(label=label, count=count, type='text'))
+    store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, version=1, status='unsupported', reason='Manual',
+        job=dict(company='Fixture Inc', title='Engineer', url='https://jobs.smartrecruiters.com/example/1',
+                 ats='smartrecruiters'), form={'fields': [field('Favorite tool?').model_dump()]}, answers={}))
+    original_card = store.get(SCOPE, 'apply_card', 'finder-1')
+
+    async def check():
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+            response = await client.get('/apply-deck/intake')
+            assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+            rows = {r['id']: r['value'] for r in response.json()['answers']}
+            assert rows['first_name'] == 'Example' and rows['postal_code'] == '00000'
+            assert rows['rule:clearance_held'] == 'No' and rows['rule:clearance_eligible'] == 'Yes'
+            assert rows['rule:office'] == 'Yes' and rows['rule:travel_amount'] == '25%'
+            assert list(rows)[-2:] == ['bank:favorite tool?', 'bank:another question?']
+            assert rows['bank:favorite tool?'] == ''
+            for key, value in [('first_name', 'Sample'), ('location.city', 'Example City'),
+                               ('rule:preferred_name', 'Sam'), ('bank:favorite tool?', 'SQL'), ('rule:clearance_held', 'No'),
+                               ('template', 'Hello {company},\nI am applying for {role}.\n{name}')]:
+                saved = await client.post('/apply-deck/intake', json={'id': key, 'value': value})
+                assert saved.status_code == 200 and saved.json() == {'value': value}
+            response = await client.post('/apply-deck/intake', json={'id': 'template', 'value': '{reason}'})
+            assert response.status_code == 422
+            response = await client.get('/apply-deck/intake')
+            rows = {r['id']: r['value'] for r in response.json()['answers']}
+            assert rows['first_name'] == 'Sample' and rows['location.city'] == 'Example City'
+            assert rows['rule:preferred_name'] == 'Sam' and rows['bank:favorite tool?'] == 'SQL'
+            response = await client.get('/apply-deck/1/manual-materials')
+            assert response.status_code == 200
+            materials = response.json()
+            assert materials['letter'] == 'Hello Fixture Inc,\nI am applying for Engineer.\nSample'
+            assert materials['answers']['Favorite tool?'] == 'SQL'
+            assert materials['answers']['Preferred first name'] == 'Sam'
+            assert 'Another question?' not in materials['answers']
+
+    asyncio.run(check())
+    saved = json.loads(profile_path.read_text())
+    assert saved['location'] == {'city': 'Example City', 'state': 'IL', 'country': 'US'}
+    label = 'Do you have the ability to obtain an active security clearance?'
+    profile, files, cfg = load_profile(store, SCOPE)
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [field(label, 'boolean')]})
+    answers, _ = draft_answers(store, SCOPE, form, {'company': 'Example Studio'}, profile, files, cfg)
+    assert answers[label].value == 'Yes'
+    assert (root / 'letter-template.md').read_text().startswith('Hello {company},')
+    assert store.get(SCOPE, 'apply_card', 'finder-1') == original_card
+
+
+def test_review_deck_orders_eval_yes_first_and_omits_eval_no(store):
+    from datetime import datetime, timedelta, timezone
+    from career_agent.apply_deck import saved_ids
+
+    today = datetime.now(timezone.utc).date()
+    jobs = [(1, 'Chicago, IL', today, None), (2, 'New York, NY', today, 'yes'),
+            (3, 'Chicago, IL', today - timedelta(days=45), 'yes'), (4, 'Chicago, IL', today, 'yes'),
+            (5, 'Chicago, IL', today, 'no')]
+    with store.db() as db:
+        for job_id, location, posted, _ in jobs:
+            job = dict(company=f'Example {job_id}', title='Engineer', location=location, posted_at=posted.isoformat(),
+                       url=f'https://example.org/{job_id}')
+            db.execute("""INSERT OR REPLACE INTO finder_jobs
+                (id,scope,run_id,canonical_url,company_key,route,posting,created_at,status)
+                VALUES (?,?,'fixture',?,?,'fixture',?,?,'saved')""",
+                       (job_id, SCOPE, job['url'], job['company'], json.dumps(job), today.isoformat()))
+    for job_id, _, _, label in jobs:
+        if label:
+            store.put(SCOPE, 'eval_label', str(job_id), {'job_id': job_id, 'label': label})
+    assert saved_ids(store, SCOPE) == [2, 3, 4, 1]
+    for job_id, location, posted, _ in jobs:
+        store.put(SCOPE, 'apply_card', f'finder-{job_id}', dict(finder_id=job_id, status='ready',
+            job=dict(company=f'Example {job_id}', title='Engineer', location=location, posted_at=posted.isoformat())))
+    assert [c['finder_id'] for c in deck(store, SCOPE)['cards']] == [4, 3, 2, 1]
+    assert store.get(SCOPE, 'eval_label', '5')['label'] == 'no'
+    assert store.get(SCOPE, 'apply_card', 'finder-5')['status'] == 'ready'
+    assert not store.runs(SCOPE)
+
+
+def test_pipeline_uses_recorded_submission_without_promoting_dry_runs(store, monkeypatch):
+    monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
+    for job_id, status in [(1, 'dry_run_filled'), (2, 'submitted'), (3, 'rejected_by_user'), (4, 'needs_manual')]:
+        store.put(SCOPE, 'apply_card', f'finder-{job_id}', dict(finder_id=job_id, status=status,
+            accepted_at='2026-12-01', job=dict(company='Example', title='Engineer', ats='ashby')))
+    store.put(SCOPE, 'application', 'older', dict(status='interview', submitted_at='2026-10-01',
+        job=dict(company='Legacy', title='Intern', url='https://example.org/job')))
+    snapshot = deck(store, SCOPE)
+    statuses = {row['id']: row['status'] for row in snapshot['pipeline']}
+    assert statuses == {'finder-1': 'dry_run_filled', 'finder-2': 'submitted',
+                        'finder-3': 'rejected_by_user', 'finder-4': 'needs_manual', 'older': 'submitted'}
+    assert snapshot['submit_enabled'] is False

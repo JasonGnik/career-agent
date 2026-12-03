@@ -17,3 +17,9 @@
 .apply-split .apply-fields { margin-top:12px; }
 .apply-fields input[type=checkbox] { width:auto; }
 @media (max-width:760px) { .apply-split { grid-template-columns:1fr; } }
+
+.intake-controls { display:flex; align-items:flex-start; gap:10px; }
+.intake-controls button { flex-shrink:0; }
+.application-pipeline > section { padding:10px 0; border-top:1px solid var(--color-border); }
+.application-pipeline summary, .apply-overview summary { cursor:pointer; overflow-wrap:anywhere; }
+.application-pipeline details > :not(summary) { margin-left:16px; }

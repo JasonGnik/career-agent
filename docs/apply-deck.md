@@ -2,15 +2,15 @@
 
 Open **Application review** from the home page or visit `/apply`. Select **Prepare Finder jobs** to queue public form preparation for active jobs Finder already found, including jobs that have never been saved. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
 
-`/finder/label` saves evaluation labels independently. Application review opens existing Finder jobs regardless of those labels. Finder's regular **Yes** can still save a job and queue preparation.
+`/finder/label` saves evaluation labels independently. Application review prioritizes labeled yeses and leaves labeled nos out of the review queue. Finder's regular **Yes** can still save a job and queue preparation.
 
-Fresh Finder settings select Chicago, the San Francisco Bay Area and New York City in that order, with a 30-day search window. The review deck orders prepared cards by the selected locations and gives postings within the preferred age window priority within each location. The fresh preference is seven days. Edit these settings in Finder. Startups are eligible by default and **Prefer startups** is off. Existing saved Finder criteria take precedence over these defaults.
+Fresh Finder settings select Chicago, the San Francisco Bay Area and New York City in that order, with a 30-day search window. Within each label group, the deck orders prepared cards by the selected locations and gives postings within the preferred age window priority within each location. The fresh preference is seven days. Edit these settings in Finder. Startups are eligible by default and **Prefer startups** is off. Existing saved Finder criteria take precedence over these defaults.
 
 Freehire searches default to repeated Greenhouse, Ashby and Lever source filters. Turn off **Only jobs I can auto-apply to** for broader Freehire results. A Freehire source match still needs a supported employer URL. Finder resolves a single Freehire go-link, keeps the cleaned destination and ATS in the saved posting, and fills in older records on backlog read or preparation. Unresolved redirects have a short retry delay. Full-time, part-time, contract and temporary employment are eligible. Entry and Associate exclude internships.
 
 ## Private inputs
 
-Keep the base resume PDF under the private data directory. The bundled `backend/apply-profile.example.json` provides Jason's intake defaults. Copy it to `$CAREER_DATA_DIR/apply-profile.json` to edit it, or merge the fields you need into an existing private profile. Add contact and document information in that private file. Explicit values in the private profile override bundled values, including the entire `standard_answers` list when supplied. Import the base resume in Finder for qualification facts. The PDF path selects an attachment. The stored profile facts supply writing evidence.
+Keep the base resume PDF under the private data directory. The bundled `backend/apply-profile.example.json` provides Jason's intake defaults. Copy it to `$CAREER_DATA_DIR/apply-profile.json` to edit it, or merge the fields you need into an existing private profile. Add contact and document information in that private file. Explicit private values override bundled values. Private `standard_answers` run first, followed by bundled patterns that do not appear in the private rules. The first matching rule supplies the answer. Import the base resume in Finder for qualification facts. The PDF path selects an attachment. The stored profile facts supply writing evidence.
 
 | Field | Meaning |
 | --- | --- |
@@ -35,13 +35,13 @@ The file overlays the existing application profile for deck preparation. Missing
 
 Each card shows the saved job description and posting snapshot on the left, with the cover letter and editable application questions on the right. **Yes** saves those edits and queues an approved fill. **No** records a skip. **E** focuses the letter. **Yes, with missing answers** queues an inspection fill and leaves the application in follow-up if required fields are still missing.
 
-After the cards, open **Applications needing attention** to see the worker’s reason, missing field labels, and any screenshot or readback. Unsupported forms and Workday jobs appear there for manual handling. Workday account and form steps are outside the web review flow.
+After the cards, open a row under **Needs attention / manual** to see the worker’s reason, missing field labels, and any screenshot or readback. Unsupported forms and Workday jobs appear there for manual handling. Workday account and form steps are outside the web review flow.
 
 Answer memory lives in scoped `apply_answer` records. Select **Save eligible answers for reuse** before saving or accepting in the web deck to remember reusable answers. On CLI acceptance, both the default and `--no-remember` keep edits on this card. Pass `--remember` to opt in. Previously stored memory remains available. Salary, legal status, personal consent, demographic choices and employer-specific motivation require the current profile, posting or personal decision.
 
 ### Cover letter template
 
-Fresh preparation uses `backend/letter-template.example.md`. To edit the saved template, copy it to `$CAREER_DATA_DIR/letter-template.md` and edit the plain text there. The approved letter fills `{role}` and `{company}` from the posting using string substitution. Custom templates can also use `{name}`. An older private template with `{reason}` or `{proof}` falls back to the bundled letter and shows a note on the card. Update the private template to use it again.
+Fresh preparation uses the bundled `backend/letter-template.example.md` as the fallback. Use **Your application answers** to edit the template saved at `$CAREER_DATA_DIR/letter-template.md`. The approved letter fills `{role}` and `{company}` from the posting using string substitution. Custom templates can also use `{name}`. An older private template with `{reason}` or `{proof}` falls back to the bundled letter and shows a note on the card. Update the private template to use it again.
 
 The deck proposes the rendered letter for job-specific free-text prompts such as “Why this company?” and “Anything else?” Review each proposal in its own field. Letter and answer preparation make zero model calls. Previously prepared cards retain their reviewed drafts. Edit an old draft on its card or refresh an eligible dry-run card with the CLI to pick up the latest template and intake.
 
@@ -93,3 +93,9 @@ uv run python3 -m career_agent.apply_deck status --offline
 ```
 
 The API exposes `GET /apply-deck`, `POST /apply-deck/prepare`, `POST /apply-deck/<id>/decision`, `GET /apply-deck/<id>/screenshot` and `GET /apply-deck/activity`. Decisions check the card version. Private SQLite records of kinds `apply_card`, `apply_answer`, `question_bank` and `application` preserve the material, recurring questions, approval and tracker evidence. Compare one card’s required-field readback with its screenshot during the first operator test.
+
+### Editing reusable answers and following up
+
+Open **Your application answers** on `/apply` to edit contact details, reusable screening answers, salary settings, and the cover letter template. The form also surfaces frequent gaps observed during preparation. It saves individual changes in `$CAREER_DATA_DIR/apply-profile.json` and writes the template to `$CAREER_DATA_DIR/letter-template.md`. The bundled letter remains the fallback. Template substitutions are `{role}`, `{company}`, and optionally `{name}`. Edits apply to future preparations. Existing cards keep their saved proposals.
+
+The pipeline on `/apply` and `/tracker` reports preparation, dry-run fill, manual follow-up, skips, and recorded submissions from existing local records. Open a follow-up to see the employer posting and copy proposed materials. Workday and boards without a usable form stay manual in the web workflow.

@@ -1,10 +1,11 @@
 from typing import Literal
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .apply_deck import KIND, app_id, attachment, deck, decide, enqueue_prep, saved_ids
+from .deck_intake import intake, manual_materials, save_intake
 from .models import StrictModel
 from .applications import tracker_summary
 
@@ -20,12 +21,39 @@ class Decision(StrictModel):
     note: str = Field(default='', max_length=2000)
 
 
+class IntakeEdit(StrictModel):
+    id: str = Field(max_length=1000)
+    value: str = Field(max_length=12000)
+
+
 def deck_router(store, scope):
     router = APIRouter(prefix='/apply-deck')
 
     @router.get('')
     def snapshot():
         return deck(store, scope)
+
+    @router.get('/intake')
+    def read_intake(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        return intake(store, scope)
+
+    @router.post('/intake')
+    def edit_intake(body: IntakeEdit):
+        try:
+            return save_intake(store, scope, body.id, body.value)
+        except ValueError as exc:
+            # Validation errors can include the raw profile. Return only explicit field feedback.
+            detail = str(exc) if type(exc) is ValueError else 'Check the answer format or length.'
+            raise HTTPException(422, detail) from exc
+
+    @router.get('/{job_id}/manual-materials')
+    def materials(job_id: int, response: Response):
+        card = store.get(scope, KIND, app_id(job_id))
+        if not card:
+            raise HTTPException(404, 'Apply card not found.')
+        response.headers['Cache-Control'] = 'no-store'
+        return manual_materials(store, scope, card)
 
     @router.get('/activity')
     def activity():

@@ -76,13 +76,23 @@ class ApplyProfile(ApplicationProfile):
         return value.strip() if isinstance(value, str) else value
 
 
+def private_profile(path):
+    return ApplyProfile.model_validate_json(path.read_text(encoding='utf-8')) if path.is_file() else ApplyProfile()
+
+
 def load_profile(store, scope, today=None):
     root = store.app_path.parent.resolve()
     path = root / 'apply-profile.json'
     defaults = ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text())
-    private = ApplyProfile.model_validate_json(path.read_text()) if path.is_file() else ApplyProfile()
+    private = private_profile(path)
     supplied_defaults = defaults.model_dump(exclude_unset=True)
     supplied_defaults.update(private.model_dump(exclude_unset=True))
+    patterns = {pattern for rule in private.standard_answers for pattern in rule.match}
+    supplied_defaults['standard_answers'] = [
+        *private.standard_answers,
+        *(rule.model_copy(update={'match': remaining}) for rule in defaults.standard_answers
+          if (remaining := [pattern for pattern in rule.match if pattern not in patterns])),
+    ]
     cfg = ApplyProfile.model_validate(supplied_defaults)
     profile = get_application_profile(store, scope)
     supplied = cfg.model_dump(exclude_unset=True, include=set(ApplicationProfile.model_fields))
@@ -144,12 +154,15 @@ def standard(value, reason, source='standard answer'):
     return Answer(value=value, reason=reason, source=source, needs_review=False)
 
 
+def matching_rule(question, rules):
+    return next((rule for rule in rules if any(re.search(pattern, question, re.I) for pattern in rule.match)), None)
+
+
 def configured_answer(field, question, rules):
     if field.file_upload or cover_field(field):
         return None
-    for rule in rules:
-        if not any(re.search(pattern, question, re.I) for pattern in rule.match):
-            continue
+    rule = matching_rule(question, rules)
+    if rule:
         value = (rule.answer or '').strip()
         if not value:
             if rule.flag or field.required:
@@ -166,7 +179,7 @@ def configured_answer(field, question, rules):
         if value is None:
             return Answer(source='standard answer', reason='Needs your answer: no unique matching option.')
         return Answer(value=value, source='standard answer', needs_review=rule.flag,
-                      reason=rule.note or 'Matched your private standard answer.')
+                      reason=rule.note or 'Matched a standard answer.')
     return None
 
 

@@ -27,6 +27,7 @@ from .deck_workday import fill_workday
 from .posting_guard import clean_posting
 from .sources import public_feed
 from .finder.backlog import Backlog, company_key, visible_job_ids
+from .finder.labels import labels_for
 from .finder.model import verdict_band
 from .finder.criteria import review_priority
 from .finder.queue import engine_criteria, saved_settings
@@ -35,6 +36,7 @@ from .store import Store, ident, now
 
 KIND = 'apply_card'
 REVIEW = ('ready', 'needs_you', 'unsupported')
+PENDING_REVIEW = (*REVIEW, 'needs_manual', 'preparing')
 
 
 def app_id(job_id):
@@ -426,23 +428,32 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
 
 
 def saved_ids(store, scope, *, include_new=False):
+    labels = labels_for(store, scope)
     with store.db() as db:
         visible = visible_job_ids(db, scope)
-        return [r[0] for r in db.execute("""SELECT id FROM finder_jobs f WHERE scope=? AND (status='saved' OR (? AND status='new'))
+        ids = [r[0] for r in db.execute("""SELECT id FROM finder_jobs f WHERE scope=? AND (status='saved' OR (? AND status='new'))
             AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind=? AND r.id='finder-'||f.id)
-            ORDER BY id""", (scope,include_new,KIND)) if r[0] in visible]
+            ORDER BY id""", (scope,include_new,KIND)) if r[0] in visible and labels.get(r[0], {}).get('label') != 'no']
+    return sorted(ids, key=lambda job_id: labels.get(job_id, {}).get('label') != 'yes')
 
 
 def deck(store, scope):
     cards = store.all(scope, KIND)
     criteria = engine_criteria(saved_settings(store, scope))
     today = datetime.now(timezone.utc).date()
-    cards.sort(key=lambda card: (*review_priority(card['job'], criteria, today), card['finder_id']))
+    labels = labels_for(store, scope)
+    cards.sort(key=lambda card: (labels.get(card['finder_id'], {}).get('label') != 'yes',
+                                 *review_priority(card['job'], criteria, today), card['finder_id']))
     with store.db() as db:
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
-    cards = [card for card in cards if card['status'] not in REVIEW or card['finder_id'] not in skipped]
+    skipped_cards = [dict(card, status='skipped') for card in cards
+                     if card['status'] in PENDING_REVIEW and card['finder_id'] in skipped]
+    cards = [card for card in cards
+             if card['status'] not in PENDING_REVIEW
+             or (card['finder_id'] not in skipped and labels.get(card['finder_id'], {}).get('label') != 'no')]
+    applications = {app['id']: app for app in store.all(scope, 'application')}
     by_company = {}
-    for app in store.all(scope, 'application'):
+    for app in applications.values():
         date = app.get('submitted_at') or app.get('accepted_at')
         if not date and app.get('status') in ('submitted','applied','interview','accepted','offer'):
             date = app.get('updated_at') or app['created_at']
@@ -466,8 +477,26 @@ def deck(store, scope):
         if card['status'] not in REVIEW:
             for key in ('form','answers','letter','attachments'):
                 card.pop(key, None)
+    pipeline = []
+    for card in [*cards, *skipped_cards]:
+        record = applications.get(card['id'], {})
+        item = {key: card.get(key) for key in ('id', 'finder_id', 'status', 'reason',
+                                               'missing_labels', 'screenshot', 'accepted_at', 'readback')}
+        item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats')}
+        if record.get('submitted_at'):
+            item['status'] = 'submitted'
+        pipeline.append(item)
+    card_ids = {card['id'] for card in pipeline}
+    for record in applications.values():
+        if record['id'] in card_ids or record['id'].startswith('finder-'):
+            continue
+        job = record.get('job') or {}
+        status = 'submitted' if record.get('submitted_at') or record['status'] == 'applied' else record['status']
+        pipeline.append(dict(id=record['id'], status=status, job=dict(
+            company=job.get('company'), title=job.get('title'), ats=record.get('ats') or job.get('ats'),
+            employer_url=job.get('employer_url'), url=record.get('url') or job.get('url'))))
     counts = Counter(c['status'] for c in cards)
-    return dict(cards=cards, counts=counts, unprepared=len(saved_ids(store, scope, include_new=True)), submit_enabled=submit_enabled(),
+    return dict(cards=cards, pipeline=pipeline, counts=counts, unprepared=len(saved_ids(store, scope, include_new=True)), submit_enabled=submit_enabled(),
                 placeholder_files=dry_run_placeholder_files(), cost_usd=sum(c.get('cost_usd',0) for c in cards))
 
 

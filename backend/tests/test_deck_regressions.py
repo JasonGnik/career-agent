@@ -130,11 +130,8 @@ def test_only_greenhouse_attachment_bucket_accepts_native_multipart_post():
 
 def test_template_letter_text_twin_is_treated_as_redundant_alternative():
     from career_agent.deck_browser import LETTER_REASONS
-    from career_agent import apply_deck
-    import inspect
-    source = inspect.getsource(apply_deck)
-    for reason in ('Candidate template with selected proof point.', 'Generated cover letter.'):
-        assert reason in source and reason in LETTER_REASONS
+    assert {'Candidate cover letter template.', 'Candidate template with selected proof point.',
+            'Generated cover letter.', 'Reviewed letter.'} <= set(LETTER_REASONS)
 
 
 def test_live_browser_mode_uses_persistent_profile_and_optional_display(tmp_path, monkeypatch):
