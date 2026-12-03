@@ -62,8 +62,8 @@ test('Workday opens on Yes and returns a question after the remaining cards', as
 test('edit and accept a prepared card, inspect dry run, skip with No', async ({page}) => {
   const base:Card = {finder_id:1,version:1,status:'needs_you',reason:'',cost_usd:.01,
     job:{company:'Example Studio',title:'Analyst',location:'Remote',url:'https://example.org/job',ats:'greenhouse',
-      description:'Build reports with customers.', snapshot:{pay:'$90,000 per year', experience:'At least 1 year',
-        duties:['Build reports'], required:['SQL'], preferred:[], education:null, company_about:'We make reporting tools.'}},
+      snapshot:{pay:'$90,000 per year', experience:'At least 1 year',
+        duties:['Build reports with customers.'], required:['SQL'], preferred:[], education:null, company_about:'We make reporting tools.'}},
     letter:'Original letter',letter_field_ids:['cover_letter'],
     review_question_ids:['city','travel'],
     form:{fields:[{id:'city',type:'text',label:'City',required:true,options:[]},
@@ -83,7 +83,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
       const body = req.postDataJSON();
       if (body.action === 'accept') {
         expect(body.edits.city).toBe('Sample City'); expect(body.letter).toBe('Reviewed letter');
-        expect(body.live).toBe(false); expect(body.remember).toBe(true); cards[0].status = 'dry_run_filled';
+        expect(body.live).toBe(false); expect(body.reviewed_answers).toEqual({city:null, travel:null}); cards[0].status = 'dry_run_filled';
       } else {cards[1].status='rejected_by_user'; note=body.note;}
       return route.fulfill({json:{status:'ok'}});
     }
@@ -96,29 +96,26 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   const proposal = page.getByRole('region',{name:'Proposed application'});
   await expect(posting.getByText('We make reporting tools.')).toBeVisible();
   await expect(posting.getByText('Build reports with customers.')).toBeVisible();
-  await expect(proposal.getByRole('tab', {name:'City'})).toHaveAttribute('aria-selected', 'true');
+  await expect(proposal.getByRole('heading',{name:'City'})).toBeVisible();
   expect((await posting.boundingBox())!.x).toBeLessThan((await proposal.boundingBox())!.x);
   await expect(page.getByRole('heading',{name:'Needs attention / manual (1)',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Yes',exact:true})).toBeDisabled();
-  await proposal.getByRole('tab',{name:'City'}).focus();
   await page.keyboard.press('ArrowRight');
-  await expect(proposal.getByRole('tab',{name:'Travel availability'})).toBeFocused();
+  await expect(proposal.getByRole('heading',{name:'Travel availability'})).toBeVisible();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
   await expect(proposal.getByRole('textbox', {name:'Travel availability', exact:true})).toBeEmpty();
   await page.keyboard.press('e');
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toBeFocused();
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveValue('Original letter');
   await proposal.getByRole('textbox', {name:'Cover letter', exact:true}).fill('Reviewed letter');
-  await proposal.getByRole('tab',{name:'City'}).click();
+  await proposal.getByRole('button',{name:'Back to questions'}).click();
+  await page.getByRole('button',{name:'Previous question'}).click();
   await proposal.getByRole('textbox', {name:'City', exact:true}).fill('Sample City');
-  await expect(page.getByLabel('Save eligible answers for reuse')).not.toBeChecked();
-  await page.getByLabel('Save eligible answers for reuse').check();
-  await expect(page.getByRole('meter')).toHaveAttribute('aria-valuetext','0 of 2 applications reviewed');
+  await expect(page.getByRole('meter')).toHaveCount(0);
   await page.getByRole('button',{name:'Yes',exact:true}).click();
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveCount(0);
-  await expect(page.getByRole('meter')).toHaveAttribute('aria-valuetext','1 of 2 applications reviewed');
   await page.getByRole('button',{name:'No',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
   expect(note).toBe('');
@@ -136,26 +133,36 @@ test('a prepared Greenhouse card starts with the first question that needs an an
       {id:'resume', type:'file', label:'Resume/CV', required:true, alternative_group:'resume', options:[]},
       {id:'resume_text', type:'textarea', label:'Resume/CV', required:true, alternative_group:'resume', options:[]},
       {id:'why', type:'textarea', label:'Why this company?', required:true, options:[]},
-      {id:'travel', type:'text', label:'Travel availability', required:true, options:[]},
+      {id:'requirements', type:'boolean', label:'Can you meet all role requirements?', required:true, options:[]},
     ]},
     answers:{
       first_name:{value:'Alex', source:'profile.first_name', reason:'Matched profile.', needs_review:false},
       resume:{value:'resume', source:'document', reason:'Sample resume.', needs_review:false},
       resume_text:{value:null, source:'', reason:'Duplicate resume control.', needs_review:true},
+      requirements:{value:'Yes', source:'requirement proposal', reason:'Your preference is to propose Yes.', needs_review:true},
     },
-    review_question_ids:['why','travel'],
+    review_question_ids:['why','requirements'],
   };
   await page.route('**/api/apply-deck', r => r.fulfill({json:{
     cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false,
   }}));
   await page.goto('/apply');
-  const tabs = page.getByRole('tablist', {name:'Application questions'});
-  await expect(tabs.getByRole('tab')).toHaveCount(2);
-  await expect(tabs.getByRole('tab', {name:'First Name'})).toHaveCount(0);
-  await expect(tabs.getByRole('tab', {name:'Resume/CV'})).toHaveCount(0);
-  await expect(tabs.getByRole('tab', {name:'Why this company?'})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tabpanel').getByRole('heading', {level:2})).toHaveText('Why this company?');
+  const proposal = page.getByRole('region', {name:'Proposed application'});
+  await expect(proposal.getByRole('heading', {level:2})).toHaveText('Why this company?');
   await expect(page.getByText('Question 01 / 02')).toBeVisible();
+  await expect(proposal.getByLabel('First Name')).toHaveCount(0);
+  await expect(proposal.getByLabel('Resume/CV')).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(proposal.getByRole('combobox', {name:'Can you meet all role requirements?'})).toHaveValue('Yes');
+  await expect(proposal.getByRole('textbox', {name:'Why this company?'})).toHaveCount(0);
+  await expect(page.getByText('Question 02 / 02')).toBeVisible();
+  await page.keyboard.press('ArrowLeft');
+  await expect(proposal.getByRole('heading', {level:2})).toHaveText('Why this company?');
+  const cardBox = await page.locator('.graphite-card').boundingBox();
+  const footer = await page.locator('.graphite-decision').boundingBox();
+  expect(footer!.y + footer!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(cardBox!.width).toBe(page.viewportSize()!.width);
+
 });
 
 test('tracker distinguishes a dry run from a confirmed submission', async ({page}) => {
@@ -271,12 +278,11 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
       evidence:[{quote:'Chicago, IL', source_kind:'resume'}]}}});
   const first = makeCard(1,'Designer');
   const cards:Card[] = [];
-  const jobs = [{id:1, title:'Designer', company:'Example Studio', status:'new'}];
   let searchStatus = '';
   let unprepared = 1;
   let releasePrep!:() => void;
   const holdPrep = new Promise<void>(resolve => {releasePrep = resolve;});
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards, counts:{}, found_jobs:jobs, unprepared,
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards, counts:{}, found_jobs:[{id:8, title:'An old job', company:'Example Studio', status:'skipped'}], unprepared,
     finder_run:searchStatus ? {id:'search', status:searchStatus} : null, submit_enabled:false, cost_usd:0}}));
   await page.route('**/api/apply-deck/prepare', async r => {
     expect(r.request().method()).toBe('POST');
@@ -302,13 +308,13 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   });
   await page.route('**/api/state', r => r.fulfill({json:{applications:[]}}));
   await page.goto('/apply');
-  const list = page.getByRole('list', {name:'Jobs found by Finder'});
-  const row = (role:string) => list.getByRole('listitem').filter({hasText:role});
-  await expect(row('Designer')).toContainText('Found');
+  await expect(page.getByRole('heading', {name:'No cards to review.'})).toBeVisible();
+  await expect(page.getByText('An old job')).toHaveCount(0);
+  await expect(page.getByRole('meter')).toHaveCount(0);
   const yes = page.getByRole('button', {name:'Yes', exact:true});
   await expect(yes).toHaveCount(0);
   releasePrep();
-  await expect(row('Designer')).toContainText('Preparing');
+  await expect(page.getByRole('region', {name:'Application pipeline'})).toContainText('Preparing');
   await expect(yes).toHaveCount(0);
   const find = page.getByRole('button', {name:'Find new jobs'});
   await find.click();
@@ -316,19 +322,17 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(page.getByText('Searching with your saved criteria…')).toBeVisible();
   searchStatus = 'completed';
   cards.splice(0, 1, first, makeCard(2,'Engineer'), makeCard(3,'Analyst'));
-  jobs.push(...cards.slice(1).map(c => ({id:c.finder_id, title:c.job.title, company:c.job.company, status:'new'})));
-  await expect(row('Engineer')).toContainText('Ready to review');
   await expect(find).toBeEnabled();
-  await row('Designer').getByRole('button').click();
-  await expect(page.locator('article[aria-busy]')).toBeFocused();
+  await expect(page.getByRole('heading', {name:'Designer', exact:true})).toBeVisible();
+  await page.locator('article[aria-busy]').focus();
   await expect(page.getByRole('heading', {name:'No questions need your answer'})).toBeVisible();
   await page.keyboard.press('y');
   await expect(page.getByRole('heading',{name:'Engineer',exact:true})).toBeVisible();
-  await expect(row('Designer')).toContainText('fill in progress');
+  await expect(page.getByRole('heading',{name:'Fill in progress (1)'})).toBeVisible();
   await yes.click();
   await expect(page.getByRole('heading',{name:'Analyst',exact:true})).toBeVisible();
   await page.keyboard.press('n');
-  await expect(row('Analyst')).toContainText('Skipped');
+  await expect(page.getByRole('heading',{name:'Skipped (1)'})).toBeVisible();
   expect(decisions).toEqual(['1/accept','2/accept','3/reject']);
   await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();
   const pipeline = page.getByRole('region', {name:'Application pipeline'});

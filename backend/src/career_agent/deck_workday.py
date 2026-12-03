@@ -329,7 +329,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                         gap_ids = {step + '/' + f.id for f in gaps}
                         pending = [f.model_copy(update={'required':True}) for f in fields if f.id in gap_ids]
                         for key in gap_ids:
-                            answers[key]['value'] = None
+                            if answers[key]['source'] != 'requirement proposal':
+                                answers[key]['value'] = None
                         card = await_answer(page, step, card, pending, {key:answers[key] for key in gap_ids})
                         candidate_answers.update(gap_ids)
                     for row in rows:

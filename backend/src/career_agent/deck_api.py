@@ -18,6 +18,7 @@ class Decision(StrictModel):
     anyway: bool = False
     live: bool = False
     remember: bool = True
+    reviewed_answers: dict[str, str | list[str] | None] | None = None
     note: str = Field(default='', max_length=2000)
 
 

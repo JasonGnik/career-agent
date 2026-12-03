@@ -32,16 +32,14 @@ export function AnswerInput({field, value, change, upload, filename}: {
 const number = (value: number) => String(value).padStart(2, '0');
 
 export function ApplyCard({card, live, saveDecision, next}: {
-  card: Card; live: boolean; saveDecision: (body: object, animate: boolean) => Promise<void>; next?: () => void
+  card: Card; live: boolean; saveDecision: (body: object) => Promise<void>; next?: () => void
 }) {
   const [questionId, setQuestionId] = useState<string>();
   const [isLetter, setIsLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
-  const tabs = useRef<HTMLDivElement>(null);
   const [edits, setEdits] = useState<Record<string,Value>>({});
   const [names, setNames] = useState<Record<string,string>>({});
   const [letter, setLetter] = useState(card.letter ?? '');
-  const [remember, setRemember] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -74,31 +72,23 @@ export function ApplyCard({card, live, saveDecision, next}: {
   }
   function decide(action: 'accept'|'reject'|'save'|'later', anyway=false, note='') {
     return perform(async () => {
-      await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember}, action === 'accept' || action === 'reject');
+      const approving = action === 'accept' || waiting && action === 'save';
+      const reviewed_answers = approving && card.review_question_ids
+        ? Object.fromEntries(questions.map(f => [f.id, card.answers?.[f.id]?.value ?? null])) : undefined;
+      await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember:false, reviewed_answers});
     });
   }
   const labels = questions.map(f => f.label || f.id);
-  const sections = questions.map(f => f.section?.trim());
-  const repeatedSections = new Set(sections.filter((section, i) => sections.indexOf(section) !== i));
-  const tabLabels = sections.map((section, i) =>
-    section && section.length <= 24 && !repeatedSections.has(section) ? section : labels[i]);
   const question = Math.max(0, questions.findIndex(f => f.id === questionId));
   const field = isLetter ? undefined : questions[question];
   const answer = field ? card.answers?.[field.id] : undefined;
   const changed = isLetter ? letter !== (card.letter ?? '') : field && Object.hasOwn(edits, field.id);
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
 
-  function move(to: number, focus = false) {
+  function move(to: number) {
     if (!labels.length || busy) return;
-    const position = (to + labels.length) % labels.length;
-    setQuestionId(questions[position].id);
+    setQuestionId(questions[(to + labels.length) % labels.length].id);
     setIsLetter(false);
-    const tab = tabs.current?.querySelectorAll<HTMLButtonElement>('button')[position];
-    if (tab && tabs.current) {
-      const delta = tab.getBoundingClientRect().left - tabs.current.getBoundingClientRect().left;
-      if (delta < 0 || delta + tab.offsetWidth > tabs.current.clientWidth) tabs.current.scrollLeft += delta;
-      if (focus) tab.focus({preventScroll:true});
-    }
   }
   function editLetter() {
     if (!showLetter) return;
@@ -117,7 +107,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
         case 'arrowleft':
         case 'arrowright':
           e.preventDefault();
-          move(question + (e.key === 'ArrowLeft' ? -1 : 1), tabs.current?.contains(target as Node));
+          move(question + (e.key === 'ArrowLeft' ? -1 : 1));
           break;
         case 'y': if (!requiresLive && !summary.missing.length) {e.preventDefault(); void decide(waiting ? 'save' : 'accept');} break;
         case 'e': if (showLetter) {e.preventDefault(); editLetter();} break;
@@ -134,17 +124,10 @@ export function ApplyCard({card, live, saveDecision, next}: {
     <i className="graphite-ticks" aria-hidden="true"/>
     <Posting card={card}/>
     <section className="graphite-proposal" aria-label="Proposed application">
-      {!!labels.length && <div className="graphite-tabs" ref={tabs} role="tablist" aria-label="Application questions">
-        {labels.map((label, i) => <button key={questions[i].id} role="tab" id={'apply-tab-' + i} aria-selected={!isLetter && question === i}
-          aria-controls="apply-proposal" tabIndex={question === i ? 0 : -1} disabled={busy} aria-label={label} title={label} onClick={() => move(i)}>
-          <span aria-hidden="true">{number(i + 1)}</span><b>{tabLabels[i] || label}</b>
-        </button>)}
-      </div>}
       <div className="graphite-scroll">
-        <div className="graphite-question" key={isLetter ? 'letter' : field?.id} role={isLetter ? undefined : 'tabpanel'} id="apply-proposal"
-          aria-labelledby={field ? 'apply-tab-' + question : undefined}>
+        <div className="graphite-question" key={isLetter ? 'letter' : field?.id}>
           {isLetter ? <p className="g-label">Document</p> :
-            field && <p className="g-label">Question {number(question + 1)} / {number(labels.length)}</p>}
+            field && <p className="g-label">Question{labels.length > 1 && ' ' + number(question + 1) + ' / ' + number(labels.length)}</p>}
           <h2>{publicWorkday ? 'Workday questions open after Yes' :
             isLetter ? 'Cover letter' : labels[question] || 'No questions need your answer'}</h2>
           {field?.description && <p className="graphite-detail">{field.description.replace(/<[^>]+>/g,' ')}</p>}
@@ -163,26 +146,21 @@ export function ApplyCard({card, live, saveDecision, next}: {
                 change(result.token); setNames(prev => ({...prev,[field.id]:file.name}));
               })}/> : null}
           </fieldset>}
-          {(isLetter || field) && <div className="graphite-source">
-            <h3 className="g-label">Source{answer && ' · ' + sourceLabel(answer)}</h3>
+          {(answer?.reason || !!answer?.evidence?.length || changed || isLetter && card.letter_needs_review) && <div className="graphite-source">
+            <h3 className="g-label">{answer?.value ? 'Source · ' + sourceLabel(answer) : 'Review notes'}</h3>
             {answer?.evidence?.map((item,i) => <div key={i}>
               {(item.source_kind || item.source_ref) && <small>{[item.source_kind, item.source_ref].filter(Boolean).join(' · ')}</small>}
               {item.quote && <blockquote>{item.quote}</blockquote>}
               {!item.quote && (item.finder_id || item.id) && <p>{item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id}</p>}
             </div>)}
-            {!answer?.evidence?.some(item => item.quote) && <p>No source excerpt recorded.</p>}
             {answer?.reason && <p className="graphite-detail">{answer.reason}</p>}
             {changed && <p>Your edit · Original source shown above</p>}
-            {(answer?.needs_review || (isLetter && card.letter_needs_review)) && !changed && <p>Needs review</p>}
           </div>}
           {isLetter && !letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}
         </div>
         <aside className="graphite-tools" aria-label="Application actions">
           {card.already_applied && <p>Prior application activity at {card.job.company} on {card.already_applied}</p>}
           {card.flags?.map(flag => <p key={flag}>{flag}</p>)}
-          {!publicWorkday && <p>{summary.total} questions · {summary.filled} filled · {questions.length} need you</p>}
-          {(Object.keys(edits).length > 0 || fields.some(f => card.answers?.[f.id]?.source === 'model draft')) &&
-            <label><input type="checkbox" disabled={busy} checked={remember} onChange={e => setRemember(e.target.checked)}/> Save eligible answers for reuse</label>}
           <div className="graphite-extra-actions">
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {isLetter && <button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</button>}
@@ -198,7 +176,14 @@ export function ApplyCard({card, live, saveDecision, next}: {
       {error && <p role="alert">{error}</p>}
       {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
         <div className="graphite-decision-row">
-          <div><strong>{waiting ? 'Workday is waiting for your answer' : 'Approve this application?'}</strong><small>← → questions</small></div>
+          <div>
+            <strong>{waiting ? 'Workday is waiting for your answer' : 'Approve this application?'}</strong>
+            {labels.length > 1 && <nav className="graphite-question-nav" aria-label="Application questions">
+              <button type="button" aria-label="Previous question" disabled={busy} onClick={() => move(question - 1)}>←</button>
+              <button type="button" aria-label="Next question" disabled={busy} onClick={() => move(question + 1)}>→</button>
+              <span>questions</span>
+            </nav>}
+          </div>
           <p className="graphite-scope">{waiting ? 'Your application tab is open. Answer here to continue.' : <>Yes {live ? 'approves live submission' : 'approves a dry run'}. No skips this application.</>}</p>
           <div className="graphite-buttons">
             <button className="graphite-yes" disabled={busy || requiresLive || !!summary.missing.length} onClick={() => decide(waiting ? 'save' : 'accept')}>

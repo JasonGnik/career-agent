@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { FoundJobs } from './found-jobs';
+import { DeckSearch } from './deck-search';
 import { ReviewBar } from './review-bar';
 import { ApplyCard } from './card';
 import { ApplicationIntake } from './intake';
@@ -19,7 +19,6 @@ import './graphite.css';
 export default function ApplyPage() {
   const [data,setData] = useState<Deck|null>(null);
   const [selectedId, setSelectedId] = useState<number>();
-  const [confirmedId, setConfirmedId] = useState<number>();
   const deciding = useRef(false);
   const [error,setError] = useState('');
   const generation = useRef(0);
@@ -45,35 +44,25 @@ export default function ApplyPage() {
     setSelectedId(id);
     requestAnimationFrame(() => {
       deckStart.current?.querySelector('article')?.focus({preventScroll:true});
-      deckStart.current?.scrollIntoView();
+      deckStart.current?.parentElement?.scrollIntoView();
     });
   }
   const live = !!data?.submit_enabled && !card?.offline;
-  async function saveDecision(body: object, animate: boolean) {
+  async function saveDecision(body: object) {
     if (!card || deciding.current) return;
     deciding.current = true;
     generation.current++; // An earlier poll must not replace the card during feedback.
     try {
       await api('/apply-deck/' + card.finder_id + '/decision', {method: 'POST', body: JSON.stringify(body)});
-      if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        setConfirmedId(card.finder_id);
-        // CSS draws the answer line first, then fills this application's segment.
-        await new Promise(resolve => window.setTimeout(resolve, 440));
-      }
       setSelectedId(undefined);
       await refresh();
     } finally {
-      setConfirmedId(undefined);
       deciding.current = false;
     }
   }
-  return <main className="graphite" data-confirmed={confirmedId != null || undefined}>
+  return <main className="graphite">
     <div className={card ? 'graphite-reviewing' : undefined}>
-      <ReviewBar data={data} currentId={card?.finder_id} confirmedId={confirmedId} live={live}/>
-      {data && <FoundJobs deck={data} refresh={refresh} searchStarted={run => {
-        generation.current++;
-        setData(previous => previous && {...previous, finder_run:run});
-      }} review={openReview}/>}
+      <ReviewBar loaded={!!data} live={live}/>
       {error && <p role="alert">{error}</p>}
       <div ref={deckStart} className="graphite-deck">
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} saveDecision={saveDecision}
@@ -90,6 +79,10 @@ export default function ApplyPage() {
         <p>{data.counts.ready || 0} prepared · {data.counts.preparing || 0} preparing · {data.counts.needs_you || 0} need you · {data.counts.unsupported || 0} unsupported · ${data.cost_usd.toFixed(4)} total</p>
       </>}
     </header>
+    {data && <DeckSearch deck={data} refresh={refresh} searchStarted={run => {
+      generation.current++;
+      setData(previous => previous && {...previous, finder_run:run});
+    }}/>}
     <ApplicationIntake/>
     {data && <ApplicationPipeline items={data.pipeline ?? data.cards} review={openReview} retry={async id => {
       try {await api('/apply-deck/' + id + '/retry', {method: 'POST'}); await refresh();}

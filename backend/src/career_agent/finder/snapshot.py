@@ -65,12 +65,12 @@ SECTION_KINDS = (
         r'skills that are nice to have|bonus qualifications|preferred requirements', re.I)),
     ('duties', re.compile(
         r"what you(?:['’]ll| will) (?:do|be doing)|responsibilit|about the role|"
-        r'^(?:the )?role\b|core responsibilities|key (?:responsibilit|duties)|day[- ]to[- ]day|'
+        r'^(?:(?:the )?role|your impact)\b|core responsibilities|key (?:responsibilit|duties)|day[- ]to[- ]day|'
         r"you(?:['’]re| are) excited about this opportunity|join to help us|what you(?:['’]ll| will) be doing",
         re.I)),
     ('pay', re.compile(r'salary|compensation|base pay|pay range|ote (?:range|compensation)', re.I)),
     ('required', re.compile(
-        r"requirements?|qualifications|what (?:you(?:['’]ll| will)|we) bring|who you are|"
+        r"requirements?|qualifications|what (?:you(?:['’]ll| will)?|we) bring|who you are|"
         r'must have|minimum qualifications|basic qualifications|skills you must have|'
         r"what we(?:['’]re| are) (?:require|looking for)|what we require|"
         r'qualifications (?:and|&) experience|^(?:education|experience|skills)\b|'
@@ -109,6 +109,63 @@ def build_snapshot(posting: dict) -> dict:
         'preferred': requirement_bullets(description, 'preferred'),
         'education': education(description),
     }
+
+
+def apply_posting_details(posting):
+    """Compact source excerpts for review, including explicit posting logistics."""
+    description = posting.get('description') or ''
+    snapshot = build_snapshot({**posting, 'location': posting.get('location_source') or posting.get('location')})
+    sections = split_sections(description)
+    intro = sections[0][2] if sections and not sections[0][1] else ''
+    about = snapshot['company_about']
+    if not about and posting.get('company'):
+        company = re.escape(posting['company'])
+        about = next((part for part in re.split(r'\n\s*\n', intro)
+                      if re.match(rf'(?:at )?{company}\b', part, re.I)), '')
+    if about:
+        snapshot['company_about'] = short_excerpt(' '.join(re.split(r'(?<=[.!?])\s+', tidy(about))[:2]))
+    overview = next((body for kind, _, body in sections if kind == 'duties' and body
+                     and not BULLET_LINE.match(body) and not extract_bullets(body)), '')
+    if overview:
+        sentences_in_overview = re.split(r'(?<=[.!?])\s+', tidy(overview))
+        snapshot['role_overview'] = short_excerpt(next((sentence for sentence in sentences_in_overview
+                                                        if re.match(r'you will |in this role,', sentence, re.I)),
+                                                       sentences_in_overview[0]))
+    duties_for_review = [bullet for kind, _, body in sections if kind == 'duties' for bullet in extract_bullets(body)]
+    specific_duties = [bullet for bullet in duties_for_review
+                       if not re.match(r'work (?:as a|with a team)\b', bullet, re.I)]
+    snapshot['duties'] = [short_excerpt(row, 110) for row in
+                          (specific_duties or snapshot['duties'])[:3]]
+    requirements = [bullet for kind, _, body in sections if kind == 'required' for bullet in extract_bullets(body)
+                    if not re.search(r'\b(?:highly preferred|a plus|not (?:a requirement|required))\b', bullet, re.I)]
+    if requirements:
+        essential = [bullet for bullet in requirements if re.match(r'must\b', bullet, re.I)]
+        first = [bullet for bullet in requirements if bullet not in essential][:3 if essential else 4]
+        snapshot['required'] = [short_excerpt(row, 110) for row in (*first, *essential[:1])]
+    location = posting.get('location') or ''
+    location = '; '.join(dict.fromkeys(part.strip() for part in location.split(';')
+                                        if part.strip() and not any(
+                                            other.strip().endswith(', ' + part.strip())
+                                            for other in location.split(';'))))
+    logistics = next((m[1] for line in description.splitlines()
+                      if (m := re.match(r'^location:\s*(.+)', tidy(line), re.I))), '')
+    mode = re.search(r'\b(hybrid in office|hybrid|on[- ]?site|remote)\b', logistics, re.I)
+    if not mode and not logistics:
+        mode = re.search(r'\b(hybrid|on[- ]?site|remote)\b', location, re.I)
+    arrangement = mode[0].capitalize() if mode else {
+        'hybrid': 'Hybrid', 'onsite': 'On-site', 'remote': 'Remote',
+    }.get(posting.get('remote_status'), '')
+    trip_pattern = r'\b((?:up to )?\d{1,3}\s*%)\s*(?:of (?:your |the )?time )?(?:domestic |international )?travel\b'
+    trips = {m[1] for m in re.finditer(trip_pattern, logistics or description, re.I)}
+    if len(trips) == 1:
+        amount, = trips
+        arrangement = ' · '.join(filter(None, (arrangement, f'{amount} travel')))
+    snapshot['work_arrangement'] = arrangement if arrangement.casefold() != location.casefold() else ''
+    return location, snapshot
+
+
+def short_excerpt(text, limit=240):
+    return text if len(text) <= limit else text[:limit - 1].rsplit(' ', 1)[0] + '…'
 
 
 def display_pay(salary, description, location=''):

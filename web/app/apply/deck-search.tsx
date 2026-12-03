@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { foundJobStatus, type Deck, type SearchRun } from './state';
+import { type Deck, type SearchRun } from './state';
 
-export function FoundJobs({deck, refresh, searchStarted, review}: {
-  deck:Deck; refresh:() => Promise<void>; searchStarted:(run:SearchRun) => void; review:(id:number) => void
+export function DeckSearch({deck, refresh, searchStarted}: {
+  deck:Deck; refresh:() => Promise<void>; searchStarted:(run:SearchRun) => void
 }) {
   const [starting, setStarting] = useState(false);
   const [searchError, setSearchError] = useState('');
@@ -11,9 +11,6 @@ export function FoundJobs({deck, refresh, searchStarted, review}: {
   const preparing = useRef(false);
   const runStatus = deck.finder_run?.status;
   const searching = starting || runStatus === 'queued' || runStatus === 'running';
-  const jobs = deck.found_jobs ?? [];
-  const pipeline = new Map((deck.pipeline ?? deck.cards).map(item => [item.finder_id, item]));
-
   const prepare = useCallback(async () => {
     if (preparing.current) return;
     preparing.current = true;
@@ -45,20 +42,12 @@ export function FoundJobs({deck, refresh, searchStarted, review}: {
     }
   }
 
-  return <section className="graphite-found" aria-label="Found jobs">
-    <header><h2>Found jobs <small>{jobs.length}</small></h2>
-      <button disabled={searching} onClick={find}>Find new jobs</button>
-    </header>
+  return <section className="graphite-search" aria-label="Job search">
+    <button disabled={searching} onClick={find}>Find new jobs</button>
     <p role="status">{searching ? 'Searching with your saved criteria…'
       : runStatus === 'failed' || runStatus === 'interrupted' ? 'Search stopped. See the run in Finder.'
-      : runStatus === 'partial' ? 'Search ended early. Available jobs are listed below.' : ''}</p>
+      : runStatus === 'partial' ? 'Search ended early. Review the available applications.' : ''}</p>
     {searchError && <p role="alert">{searchError} <a href="/finder">Open Finder</a></p>}
     {prepError && <p role="alert">Could not queue preparation. <button onClick={prepare}>Retry preparation</button></p>}
-    {jobs.length ? <ul aria-label="Jobs found by Finder">{jobs.map(job => {
-      const status = foundJobStatus(job, pipeline.get(job.id));
-      return <li key={job.id}><span>{job.company} · {job.title}</span>
-        {status === 'Ready to review' ? <button onClick={() => review(job.id)} aria-label={'Review ' + job.title + ' at ' + job.company}>{status}</button>
-          : <span>{status}</span>}</li>;
-    })}</ul> : <p>No jobs found yet.</p>}
   </section>;
 }

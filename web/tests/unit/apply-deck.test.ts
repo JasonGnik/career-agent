@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ApplyCard } from '../../app/apply/card';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boardName, fieldSummary, foundJobStatus, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
+import { boardName, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
 import { timeline } from '../../app/tracker/timeline';
 
 test('required alternatives count once when satisfied and whitespace stays blank', () => {
@@ -29,7 +29,8 @@ test('application card renders posting evidence alongside editable proposed answ
     live:false, saveDecision:async () => {},
     card:{finder_id:1, version:1, status:'ready', reason:'',
       job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
-        description:'Build reports with customers.'},
+        snapshot:{pay:'$90,000', experience:'At least 1 year', company_about:'We make reporting tools.',
+          duties:['Build reports with customers.'], required:['SQL'], preferred:[], education:null}},
       letter:'Hello from Jason', letter_field_ids:[],
       form:{fields:[{id:'travel', label:'Travel', required:true, options:[], type:'text'}]},
       answers:{travel:{value:null, reason:'Travel is undecided.', source:'standard answer', needs_review:true}},
@@ -46,8 +47,6 @@ test('application card renders posting evidence alongside editable proposed answ
 test('pipeline keeps dry runs and approved fills separate from submissions', () => {
   const job = {company:'Example', title:'Engineer', location:'Chicago', url:'https://example.org/job', ats:'lever'};
   const item = {job, reason:'', status:'dry_run_filled'};
-  assert.equal(foundJobStatus({id:1, company:'Example', title:'Engineer', status:'applied'}, item),
-    'Filled, not submitted (dry run)');
   assert.equal(pipelineStage(item)?.group, 'Approved, filled as a dry run (not submitted)');
   assert.equal(pipelineStage({...item, missing_labels:[['Postal code']]})?.group, 'Needs attention / manual');
   assert.equal(pipelineStage({...item, status:'filling'})?.status, 'Approved · fill in progress');
