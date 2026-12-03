@@ -308,6 +308,26 @@ def test_legacy_failed_dry_run_can_prepare_but_not_a_live_attempt():
     assert not apply_deck.legacy_workday_draft({**card, 'authorized_submit':True})
 
 
+def test_attachment_replacement_leaves_other_slots_alone():
+    from types import SimpleNamespace
+    from playwright.sync_api import sync_playwright
+    from career_agent.deck_workday import clear_reviewed_uploads
+    guard = SimpleNamespace(observed_draft=True, draft_id='fixture')
+    card = dict(workday_draft_id='fixture', readback=[dict(step='Experience', id='2/resumeUpload', label='Resume/CV',
+                value='dry-run-resume.pdf', sha256='fixture')])
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content(''.join(f'<section><h3>{label}</h3><div data-automation-id="file-upload-item">'
+            f'<span data-automation-id="file-upload-item-name">{name}</span>'
+            '<button data-automation-id="delete-file" onclick="this.parentNode.remove()">Remove</button></div></section>'
+            for label,name in [('Resume/CV','other.pdf'),('Cover letter','dry-run-resume.pdf')]))
+        with pytest.raises(ValueError, match='attachment changed'):
+            clear_reviewed_uploads(page, guard, card, 'Experience', replay=True)
+        assert page.locator('[data-automation-id=file-upload-item]').count() == 2
+        browser.close()
+
+
 def test_unique_secrets_and_redacted_exception(tmp_path):
     class BrokenControl:
         def get_attribute(self, _):

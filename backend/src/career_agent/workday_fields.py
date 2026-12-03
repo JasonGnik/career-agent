@@ -580,6 +580,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             pass
     for attempt in range(6):
         batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
+        if any(f.type == 'unsupported' and not f.name.startswith('dateSection') for f in batch):
+            raise ValueError('Workday contains a control whose saved value cannot be verified.')
         current_ids = {f.id for f in batch}
         for key in set(written) - current_ids:
             written.pop(key)
@@ -599,7 +601,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             key = step + '/' + field.id
             prior = reviewed.get(key)
             if replay:
-                if not prior or any(prior[k] != getattr(field, k) for k in ('label', 'type', 'required', 'raw_type')) or (
+                if not prior or any(prior[k] != getattr(field, k) for k in ('label', 'type', 'raw_type')) or (
+                        not field.file_upload and prior['required'] != field.required) or (
                         field.raw_type != 'prompt' and prior['options'] != [o.model_dump() for o in field.options]):
                     raise ValueError('Workday questions changed since review.')
             saved = card.get('answers', {}).get(key)
@@ -644,8 +647,13 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             seen[f.id] = f.model_copy(deep=True)
             answer = resolved[f.id]
             if f.file_upload and control.count() == 1 and control.get_attribute('data-automation-id') == 'file-upload-item-name':
+                previous = written.get(f.id)
+                if previous and previous[3] and observed(control, f) == previous[2]:
+                    continue
                 if replay:
                     raise ValueError('Workday resume slot changed since review.')
+                if not answer.value and f.id != 'resumeUpload':
+                    raise ValueError('Review the additional saved attachment on the employer form.')
                 occupied[f.id] = observed(control, f)
                 written[f.id] = (f, answer, occupied[f.id], None)
                 continue

@@ -35,6 +35,15 @@ SCAN = r"""() => {
     || [...(e.labels || [])].map(labelText).join(' '));
   const container = '[data-automation-id^="formField-"],fieldset,[role=radiogroup],[data-automation-id="multiselectInputContainer"]';
   const selector = 'input,textarea,select,[role=radio],[role=checkbox],[role=combobox],button[aria-haspopup],[aria-required=true],[data-automation-id="multiselectInputContainer"]';
+  const uploadBox = e => e.closest('[data-automation-id^="formField-"],[data-automation-id*="resume" i],section,[role=group]');
+  const uploadIdentity = (box, name) => {
+    const descriptor = name + ' ' + auto(box);
+    if (/resume|résumé|\bcv\b/i.test(descriptor)) return {key:'resumeUpload', label:'Resume/CV'};
+    if (/cover[ _-]*letter/i.test(descriptor)) return {key:'coverLetterUpload', label:'Cover letter'};
+    // A stable employer slot can be bound again after Workday replaces the input with a filename.
+    if (auto(box).startsWith('formField-')) return {key:auto(box), label:name || auto(box).slice(10)};
+    return null;
+  };
   const groups = new Map(), ids = new Set(), covered = new Set();
   const fields = [];
   const root = [...document.querySelectorAll('[data-automation-id^="applyFlow"][data-automation-id$="Page"]')].find(visible)
@@ -69,22 +78,22 @@ SCAN = r"""() => {
     const types = {select:e.multiple?'multi_select':'single_select',radio:'single_select',checkbox:'boolean',
       prompt:'single_select',tel:'phone',search:'text',text:'text',textarea:'textarea',url:'url',email:'email',
       date:'date',number:'number',file:'file'};
-    const isResume = raw === 'file' && /resume|résumé|\bcv\b/i.test(label + ' ' + key);
-    const isLetter = raw === 'file' && /cover[ _-]*letter/i.test(label + ' ' + key);
-    if (isResume) key = 'resumeUpload';
-    else if (isLetter) key = 'coverLetterUpload';
+    const fileBox = raw === 'file' ? uploadBox(e) : null;
+    const upload = raw === 'file' ? uploadIdentity(fileBox,label) : null;
+    if (upload) key = upload.key;
     let f = group && groups.get(group);
     if (!f) {
       let id = key;
       for (let i=2; ids.has(id); i++) id = key+'-'+i;
       ids.add(id);
-      f = {id,name:key,raw_type:raw,type:types[raw] || 'unsupported',required:isResume || required,label:isResume ? 'Resume/CV' : isLetter ? 'Cover letter' : label.replace(/\s*\*\s*$/,''),
+      f = {id,name:key,raw_type:raw,type:types[raw] || 'unsupported',required:upload?.key === 'resumeUpload' || required,label:upload?.label || label.replace(/\s*\*\s*$/,''),
         file_upload:raw === 'file',options:[],description:references(e,'aria-describedby')};
       fields.push(f);
       if (group) groups.set(group,f);
     }
     f.required ||= required;
     e.setAttribute('data-career-field',f.id);
+    if (fileBox) fileBox.setAttribute('data-career-upload-slot',f.id);
     if (outer) covered.add(outer);
     if (raw === 'radio') f.options.push({label:name(e) || e.value,value:String(f.options.length)});
     if (raw === 'select') f.options = [...e.options].filter(o=>!o.disabled && o.value)
@@ -92,17 +101,16 @@ SCAN = r"""() => {
   }
   // A full single-file slot can render the attachment in place of the input.
   for (const item of root.querySelectorAll('[data-automation-id=file-upload-item-name]')) {
-    const box = item.closest('[data-automation-id^="formField-"],[data-automation-id*="resume" i],section,[role=group]');
+    const box = uploadBox(item);
     if (!box || !visible(item)) continue;
-    const label = auto(box) + ' ' + (box.querySelector('h2,h3,h4,legend,label')?.textContent || '');
-    const resume = /resume|résumé|\bcv\b/i.test(label);
-    const letter = /cover[ _-]*letter/i.test(label);
-    const id = resume ? 'resumeUpload' : letter ? 'coverLetterUpload' : '';
-    if (!id || ids.has(id)) continue;
+    const upload = uploadIdentity(box,clean(box.querySelector('h2,h3,h4,legend,label')?.textContent));
+    if (!upload || ids.has(upload.key)) continue;
+    const {key:id,label} = upload;
     ids.add(id);
     item.setAttribute('data-career-field',id);
-    fields.push({id,name:id,raw_type:'file',type:'file',label:resume ? 'Resume/CV' : 'Cover letter',
-      required:resume || box.getAttribute('aria-required') === 'true',file_upload:true,options:[]});
+    box.setAttribute('data-career-upload-slot',id);
+    fields.push({id,name:id,raw_type:'file',type:'file',label,required:id==='resumeUpload' || box.getAttribute('aria-required') === 'true',
+      file_upload:true,options:[]});
     covered.add(box);
   }
   for (const box of root.querySelectorAll('[data-automation-id^="formField-"]')) {

@@ -10,7 +10,8 @@ from .deck_answers import load_profile
 from .deck_browser import dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
 from .workday_accounts import WorkdayAccount
-from .workday_dom import STEP
+from .workday_dom import SCAN, STEP
+from .ats_filler import _attr
 from .workday_fields import fill_step, verify_attachment_names, verify_saved_step
 from .workday_guard import WorkdayGuard
 
@@ -166,13 +167,20 @@ def open_wizard(page, guard, account, event):
 def clear_reviewed_uploads(page, guard, card, step, *, replay):
     if not guard.observed_draft or replay and card.get('workday_draft_id') != guard.draft_id:
         return
+    page.evaluate(SCAN)
     for row in card.get('readback', []):
         name = row.get('value')
         placeholder = row.get('sha256') and name in ('dry-run-resume.pdf', 'dry-run-cover-letter.pdf',
                                                       'dry-run-attachment.pdf')
         if row.get('step') != step or not (placeholder or replay and row.get('saved_attachment') == name and name):
             continue
-        item = page.locator('[data-automation-id=file-upload-item]').filter(has=page.get_by_text(name, exact=True))
+        field_id = row['id'].split('/', 1)[-1]
+        if row['label'] == 'Resume/CV':
+            field_id = 'resumeUpload'
+        slot = page.locator(_attr('data-career-upload-slot', field_id))
+        item = slot.locator('[data-automation-id=file-upload-item]').filter(has=page.get_by_text(name, exact=True))
+        if replay and (slot.count() != 1 or item.count() != 1):
+            raise ValueError('Workday saved attachment changed since review.')
         if item.count() == 1:
             guard.replacing_attachment = True
             try:
@@ -197,8 +205,6 @@ def advance_step(page, button, step):
 def submit_review(page, guard, card, rows, text, result):
     if not guard.observed_draft or guard.draft_id != card.get('workday_draft_id'):
         raise ValueError('Workday saved draft identity changed.')
-    if 'dry-run-' in text.casefold():
-        raise ValueError('Workday Review still contains a placeholder attachment.')
     resume = [r for r in rows if r.get('sha256') and re.search(r'resume|résumé|\bcv\b', r['label'], re.I)]
     if not resume or not all(r['value'] in text for r in resume):
         raise ValueError('Workday Review did not show the approved resume.')
