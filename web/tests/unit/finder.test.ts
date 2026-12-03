@@ -154,3 +154,18 @@ test('a positive result still explains which titles and locations were passed ov
     counter:'1 of 1', busy:false, error:'', onDecide() {}}));
   assert.match(card, /This posting contains unusual instructions/);
 });
+
+
+test('label mode hides Finder scores and uses a No shortcut', () => {
+  const html = renderToStaticMarkup(createElement(JobCard, {
+    job: opening, counter: '1 of 2', busy: false, error: '', onDecide() {}, mode: 'label',
+  }));
+  for (const text of ['Overall 82/100', 'Strong Fit', 'Career alignment', 'Technical skills',
+                      'Model assessment', 'Deploy software with clinic customers.', 'Matches your criteria']) {
+    assert.equal(html.includes(text), false, text);
+  }
+  assert.match(html, />No <kbd[^>]*>N<\/kbd></);
+  assert.doesNotMatch(html, />Skip /);
+  assert.match(html, /Forward Deployed Engineer/);
+  assert.match(html, /Sample Co/);
+});

@@ -165,6 +165,7 @@ export type FinderJob = {
   scores: Record<'technical' | 'experience' | 'behavioral' | 'career', number> | null;
   overall: number | null; band: string | null; strengths: string[]; gaps: string[];
   eligibility_unverified: boolean | null;
+  description?: string | null;
   status: 'new' | 'saved'; feedback: 'yes' | 'no' | null;
 };
 export type FinderOutcome = {
