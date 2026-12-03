@@ -17,7 +17,7 @@ test('Workday goes to the follow-up stack without queuing a browser fill', async
   });
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Yes Y',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Yes',exact:true})).toHaveCount(0);
   const row = page.locator('details').filter({has: page.getByText('Example Instruments · Fixture Engineer · Workday · Needs attention / manual')});
   await expect(row.locator('summary')).toContainText('Open the Workday posting and sign in yourself if prompted.');
   await expect(page.getByRole('heading', {name:'Submitted (0)', exact:true})).toBeVisible();
@@ -59,23 +59,31 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   const proposal = page.getByRole('region',{name:'Proposed application'});
   await expect(posting.getByText('We make reporting tools.')).toBeVisible();
   await expect(posting.getByText('Build reports with customers.')).toBeVisible();
-  await expect(proposal.getByLabel('Cover letter')).toHaveValue('Original letter');
+  await expect(proposal.getByRole('tab', {name:'City'})).toHaveAttribute('aria-selected', 'true');
   expect((await posting.boundingBox())!.x).toBeLessThan((await proposal.boundingBox())!.x);
   await expect(page.getByRole('heading',{name:'Needs attention / manual (1)',exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Yes Y',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Yes',exact:true})).toBeDisabled();
+  await proposal.getByRole('tab',{name:'City'}).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(proposal.getByRole('tab',{name:'Travel availability'})).toBeFocused();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
-  await expect(page.getByLabel('Travel availability')).toBeEmpty();
+  await expect(proposal.getByRole('textbox', {name:'Travel availability', exact:true})).toBeEmpty();
   await page.keyboard.press('e');
-  await expect(page.getByLabel('Cover letter', {exact:true})).toBeFocused();
-  await page.getByLabel('Cover letter', {exact:true}).fill('Reviewed letter');
-  await page.getByLabel('City').fill('Sample City');
+  await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toBeFocused();
+  await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveValue('Original letter');
+  await proposal.getByRole('textbox', {name:'Cover letter', exact:true}).fill('Reviewed letter');
+  await proposal.getByRole('tab',{name:'City'}).click();
+  await proposal.getByRole('textbox', {name:'City', exact:true}).fill('Sample City');
   await expect(page.getByLabel('Save eligible answers for reuse')).not.toBeChecked();
   await page.getByLabel('Save eligible answers for reuse').check();
-  await page.getByRole('button',{name:'Yes Y',exact:true}).click();
+  await expect(page.getByRole('meter')).toHaveAttribute('aria-valuetext','0 of 2 applications reviewed');
+  await page.getByRole('button',{name:'Yes',exact:true}).click();
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
-  await expect(page.getByLabel('Cover letter', {exact:true})).toHaveCount(0);
-  await page.getByRole('button',{name:'No N',exact:true}).click();
+  await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveCount(0);
+  await expect(page.getByRole('meter')).toHaveAttribute('aria-valuetext','1 of 2 applications reviewed');
+  await page.getByRole('button',{name:'No',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
   expect(note).toBe('');
   await page.getByText('Example Studio · Consultant · Greenhouse · Needs attention / manual').click();
@@ -147,4 +155,41 @@ test('edit intake and copy a manual iCIMS proposal without submitting', async ({
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('changed@example.invalid');
   await row.getByRole('button',{name:'Copy proposed cover letter',exact:true}).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Hello Manual Studio');
+});
+
+test('save an answer without approving, then skip with a reason', async ({page}) => {
+  const card: Card = {finder_id:6, version:1, status:'ready', reason:'',
+    job:{company:'Test Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/123'},
+    form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]},
+    answers:{city:{value:'Chicago', source:'profile.city', reason:'Current city', needs_review:false}}};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards:[card], counts:{}, unprepared:0, cost_usd:0, submit_enabled:false,
+  }}));
+  const decisions: string[] = [];
+  await page.route('**/api/apply-deck/6/decision', r => {
+    const body = r.request().postDataJSON();
+    decisions.push(body.action);
+    expect(body.version).toBe(card.version);
+    card.version++;
+    if (body.action === 'save') {
+      expect(body.edits.city).toBe('Evanston');
+      card.answers!.city.value = body.edits.city;
+    } else {
+      expect(body.note).toBe('Location · Too far');
+      card.status = 'rejected_by_user';
+    }
+    return r.fulfill({json:{status:card.status}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByText('Approve this application?', {exact:true})).toBeVisible();
+  await page.getByRole('textbox', {name:'City'}).fill('Evanston');
+  await page.getByRole('button', {name:'Save edits'}).click();
+  await expect(page.getByRole('button', {name:'Save edits'})).toHaveCount(0);
+  await expect(page.getByRole('textbox', {name:'City'})).toHaveValue('Evanston');
+  await page.getByRole('button', {name:'Skip with reason'}).click();
+  await page.getByRole('button', {name:'Location', exact:true}).click();
+  await page.getByLabel('Optional note').fill('Too far');
+  await page.getByRole('button', {name:'Confirm skip'}).click();
+  await expect(page.getByRole('heading', {name:'Skipped (1)'})).toBeVisible();
+  expect(decisions).toEqual(['save', 'reject']);
 });

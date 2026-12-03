@@ -33,7 +33,7 @@ The file overlays the existing application profile for deck preparation. Missing
 
 ## Review and cost
 
-Each card shows the saved job description and posting snapshot on the left, with the cover letter and editable application questions on the right. **Yes** saves those edits and queues an approved fill. **No** records a skip. **E** focuses the letter. **Yes, with missing answers** queues an inspection fill and leaves the application in follow-up if required fields are still missing.
+Each card shows the saved job description and posting snapshot on the left, with one editable answer and its recorded source evidence on the right. Select a question tab or use the left and right arrow keys to move between answers. Browsing questions and saving edits leave the application progress counter unchanged. The top bar counts decided applications in the deck. **Yes** saves those edits and queues an approved fill. **No** records a skip. **Y** and **N** make the same whole-application decisions as the buttons. **E** opens and focuses the letter. **Yes, with missing answers** queues an inspection fill and leaves the application in follow-up if required fields are still missing.
 
 After the cards, open a row under **Needs attention / manual** to see the worker’s reason, missing field labels, and any screenshot or readback. Unsupported forms and Workday jobs appear there for manual handling. Workday account and form steps are outside the web review flow.
 
