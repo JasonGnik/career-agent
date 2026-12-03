@@ -98,7 +98,7 @@ The API exposes `GET /apply-deck`, `POST /apply-deck/prepare`, `POST /apply-deck
 
 Open **Your application answers** on `/apply` to edit contact details, reusable screening answers, salary settings, and the cover letter template. The form also surfaces frequent gaps observed during preparation. It saves individual changes in `$CAREER_DATA_DIR/apply-profile.json` and writes the template to `$CAREER_DATA_DIR/letter-template.md`. The bundled letter remains the fallback. Template substitutions are `{role}`, `{company}`, and optionally `{name}`. Edits apply to future preparations. Existing cards keep their saved proposals.
 
-The pipeline on `/apply` and `/tracker` reports preparation, dry-run fill, manual follow-up, skips, and recorded submissions from existing local records. Open a follow-up to see the employer posting and copy proposed materials. Workday and boards without a usable form stay manual in the web workflow.
+On `/apply` and `/tracker`, each **Needs attention / manual** row names the board (or the posting’s hostname) and gives the next step. Open the row for the posting link and your proposed materials. **Copy proposed answers** copies the full list. Choose a question under **Answers to copy** to copy just its value, or use **Copy proposed cover letter** for the letter. For an aggregator listing, follow its application link to the employer. Handle Workday sign-in yourself if prompted. A completed dry run stays in the dry-run group, and a dry run with required gaps appears in manual follow-up.
 
 ### Optional Codex model provider
 

@@ -23,3 +23,4 @@
 .application-pipeline > section { padding:10px 0; border-top:1px solid var(--color-border); }
 .application-pipeline summary, .apply-overview summary { cursor:pointer; overflow-wrap:anywhere; }
 .application-pipeline details > :not(summary) { margin-left:16px; }
+.application-pipeline .manual-step { display:block; margin-left:16px; color:var(--color-muted); }

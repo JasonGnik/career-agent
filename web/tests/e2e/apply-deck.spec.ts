@@ -3,6 +3,7 @@ import type {Card} from '../../app/apply/state';
 
 test.beforeEach(async ({page}) => {
   await page.route('**/api/apply-deck/intake', r => r.fulfill({json:{answers:[], template:'Dear {company}'}}));
+  await page.route('**/api/apply-deck/*/manual-materials', r => r.fulfill({json:{answers:{}, letter:''}}));
 });
 
 test('Workday goes to the follow-up stack without queuing a browser fill', async ({page}) => {
@@ -17,8 +18,9 @@ test('Workday goes to the follow-up stack without queuing a browser fill', async
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
   await expect(page.getByRole('button',{name:'Yes Y',exact:true})).toHaveCount(0);
-  await page.getByText('Example Instruments · Fixture Engineer · Workday · Needs attention / manual').click();
-  await expect(page.getByText(/handle the employer account yourself/)).toBeVisible();
+  const row = page.locator('details').filter({has: page.getByText('Example Instruments · Fixture Engineer · Workday · Needs attention / manual')});
+  await expect(row.locator('summary')).toContainText('Open the Workday posting and sign in yourself if prompted.');
+  await expect(page.getByRole('heading', {name:'Submitted (0)', exact:true})).toBeVisible();
 });
 
 test('edit and accept a prepared card, inspect dry run, skip with No', async ({page}) => {
@@ -102,7 +104,7 @@ test('tracker distinguishes a dry run from a confirmed submission', async ({page
   await expect(page.getByRole('table',{name:'Applications'}).locator('tbody tr')).toHaveCount(1);
 });
 
-test('edit intake and copy a manual application proposal', async ({page, context}) => {
+test('edit intake and copy a manual iCIMS proposal without submitting', async ({page, context}) => {
   const card = {finder_id:5, status:'unsupported', reason:'Manual', job:{company:'Manual Studio', title:'Engineer',
     location:'Chicago', ats:'icims', url:'https://manual.icims.com/jobs/42'}};
   const saved = {email: 'sample@example.invalid', template: 'Dear {company}'};
@@ -131,10 +133,18 @@ test('edit intake and copy a manual application proposal', async ({page, context
   await page.reload();
   await expect(page.getByLabel('Email', {exact:true})).toHaveValue('changed@example.invalid');
   await expect(page.getByLabel('Cover letter template', {exact:true})).toHaveValue('Hello {company}');
-  await page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true}).click();
-  await page.getByRole('button',{name:'Show copyable answers and cover letter'}).click();
-  await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Hello Manual Studio');
+  const row = page.locator('details').filter({has: page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true})});
+  await expect(row.locator('summary')).toContainText('Open the posting on iCIMS and complete the form manually.');
+  await expect(page.getByRole('heading',{name:'Submitted (0)',exact:true})).toBeVisible();
+  await row.locator('summary').click();
+  await expect(row.getByRole('link',{name:'Open job posting'})).toHaveAttribute('href', card.job.url);
+  await expect(row.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Hello Manual Studio');
   await page.getByRole('button',{name:'Copy proposed answers', exact:true}).click();
   await expect(page.getByText('Copied', {exact:true})).toBeVisible();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Email — changed@example.invalid');
+  await row.getByLabel('Answers to copy').selectOption({label:'Email'});
+  await row.getByRole('button',{name:'Copy selected answer',exact:true}).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('changed@example.invalid');
+  await row.getByRole('button',{name:'Copy proposed cover letter',exact:true}).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Hello Manual Studio');
 });

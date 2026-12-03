@@ -215,6 +215,6 @@ def manual_materials(store, scope, card):
         answers[field.label] = ', '.join(options.get(v, v) for v in values)
     name = ' '.join(profile[key] for key in ('first_name', 'last_name') if profile.get(key))
     letter = card.get('letter')
-    if not letter:
+    if not letter and card['job'].get('company') and card['job'].get('title'):
         letter, _ = template_letter(template_path(store), card['job'], name, fields)
-    return dict(answers=answers, letter=letter)
+    return dict(answers=answers, letter=letter or '')

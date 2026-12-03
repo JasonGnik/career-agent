@@ -16,7 +16,7 @@ from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, Draft
 from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
-from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
+from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, parse_posting, required_groups, reviewed_form
 from .deck_answers import draft_answers, load_profile, memory_key, posting_salary, standard, writable_letter
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_template import template_letter
@@ -42,6 +42,13 @@ PENDING_REVIEW = (*REVIEW, 'needs_manual', 'preparing')
 
 def app_id(job_id):
     return 'finder-' + str(int(job_id))
+
+
+def web_fill_supported(job, form=None):
+    posting = parse_posting(job.get('employer_url') or job.get('url'))
+    if not posting or form is None:
+        return posting is not None
+    return form.get('ats') == posting.ats and form.get('apply_url') == posting.apply_url
 
 
 def _card(db, scope, job_id):
@@ -193,7 +200,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     job['salary'] = posting_salary(job) or None
     posting = parse_deck_posting(job['employer_url'])
     if not posting:
-        return 'unsupported', dict(job=job, reason='Apply manually: ' + job['ats'])
+        return 'unsupported', dict(job=job, reason='This posting has no supported application form.')
     if posting.ats == 'workday':
         if card.get('offline'):
             import httpx
@@ -287,8 +294,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             raise ValueError('This Finder job is no longer active.')
         if action == 'accept':
             require_review_label(db, scope, job_id)
-        if action == 'accept' and not allow_workday and card['form']['ats'] == 'workday':
-            raise ValueError('Workday requires manual review of the employer account and form.')
+        if action == 'accept' and not allow_workday and not web_fill_supported(card['job'], card.get('form') or {}):
+            raise ValueError('Continue manually on the employer site.')
         if action == 'accept' and live != (submit_enabled() and not card.get('offline') and card['form']['ats'] != 'workday'):
             raise ValueError('Submit mode changed. Reload the deck before accepting.')
         form = ApplicationForm.model_validate(card['form'])
@@ -489,9 +496,12 @@ def deck(store, scope):
         card['already_applied'] = max((day for key, day in prior if key != card['id']), default=None)
         card['job'] = {k:job.get(k) for k in ('company','title','location','url','employer_url','ats',
                                                'overall','band','employment_type','salary','remote_status','posted_at')}
+        form_to_review = None
         if card['status'] in ('ready','needs_you'):
+            form_to_review = card.get('form') or {}
             card['job']['description'] = job.get('description')
             card['job']['snapshot'] = build_snapshot({**job, 'location': job.get('location_source') or job.get('location')})
+        card['job']['web_fill_supported'] = web_fill_supported(job, form_to_review)
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
@@ -505,7 +515,7 @@ def deck(store, scope):
         record = applications.get(card['id'], {})
         item = {key: card.get(key) for key in ('id', 'finder_id', 'status', 'reason',
                                                'missing_labels', 'screenshot', 'accepted_at', 'readback')}
-        item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats')}
+        item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats', 'web_fill_supported')}
         if record.get('submitted_at'):
             item['status'] = 'submitted'
         pipeline.append(item)
@@ -515,9 +525,11 @@ def deck(store, scope):
             continue
         job = record.get('job') or {}
         status = 'submitted' if record.get('submitted_at') or record['status'] == 'applied' else record['status']
-        pipeline.append(dict(id=record['id'], status=status, job=dict(
+        posting = dict(
             company=job.get('company'), title=job.get('title'), ats=record.get('ats') or job.get('ats'),
-            employer_url=job.get('employer_url'), url=record.get('url') or job.get('url'))))
+            employer_url=job.get('employer_url'), url=record.get('url') or job.get('url'))
+        posting['web_fill_supported'] = web_fill_supported(posting)
+        pipeline.append(dict(id=record['id'], status=status, job=posting))
     counts = Counter(c['status'] for c in cards)
     return dict(cards=cards, pipeline=pipeline, counts=counts, unprepared=len(saved_ids(store, scope, include_new=True)), submit_enabled=submit_enabled(),
                 placeholder_files=dry_run_placeholder_files(), cost_usd=sum(c.get('cost_usd',0) for c in cards))
