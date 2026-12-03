@@ -13,6 +13,7 @@ from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
 from .options import ROUTES, Selections, migrate, options
 from .queue import engine_criteria, enqueue, saved_settings, stored_settings
+from .labels import batch_view, default_csv, load_batch, record_label
 from .runtime import live_status
 from .sources import MyGreenhouse
 
@@ -24,6 +25,11 @@ class StartRun(StrictModel):
 class Label(StrictModel):
     feedback: Literal['yes', 'no']
     note: str | None = Field(default=None, max_length=2000)
+
+
+class EvalLabel(StrictModel):
+    label: Literal['yes', 'no']
+    reason: str | None = Field(default='', max_length=2000)
 
 
 def run_view(store, scope, row):
@@ -178,5 +184,22 @@ def finder_router(store, scope):
         except ValueError as exc:
             raise HTTPException(404, 'Job is no longer in this Finder backlog') from exc
         return {'id': job_id, 'status': status, 'feedback': body.feedback}
+
+    @router.get('/label-batch')
+    def label_batch():
+        """Jobs for the labeling deck. Finder scores are omitted. Swipes never queue an application."""
+        if batch_view(store, scope)['total'] == 0 and default_csv(store.app_path.parent).is_file():
+            load_batch(store, scope, default_csv(store.app_path.parent))
+        return batch_view(store, scope)
+
+    @router.post('/labels/{job_id}')
+    def save_label(job_id: int, body: EvalLabel):
+        try:
+            saved = record_label(store, scope, job_id, body.label, body.reason or '')
+        except ValueError as exc:
+            raise HTTPException(404 if 'Unknown' in str(exc) else 422, str(exc)) from exc
+        view = batch_view(store, scope)
+        return {'id': job_id, 'label': saved['label'], 'reason': saved['reason'],
+                'queued_application': False, 'labeled': view['labeled'], 'remaining': view['remaining']}
 
     return router

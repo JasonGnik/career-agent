@@ -31,7 +31,7 @@ export default function ApplyPage() {
   const card = cards[index % (cards.length || 1)];
   const live = !!data?.submit_enabled && card?.job.ats !== 'workday';
   const finished = data?.cards.filter(c => !reviewable(c) && c.status !== 'preparing') ?? [];
-  return <><TopBar context={<nav className="home-nav"><Link href="/finder">Finder</Link><Link href="/tracker">Tracker</Link></nav>}/>
+  return <><TopBar context={<nav className="home-nav"><Link href="/finder">Finder</Link><Link href="/finder/label">Label jobs</Link><Link href="/tracker">Tracker</Link></nav>}/>
     <main className="rv-stage apply-stage"><header className="apply-overview"><p className="rv-kicker">Apply deck</p>
       {data && <><strong className="rv-flag">{live ? 'Live submission enabled' : 'DRY RUN — submit disabled'}</strong>
         {!live && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}

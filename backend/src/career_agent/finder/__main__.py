@@ -51,11 +51,15 @@ def main(argv=None):
     mark.add_argument('feedback', choices=['yes', 'no'])
     mark.add_argument('--note', default='')
     mark.add_argument('--status', choices=['new', 'saved', 'skipped', 'applied'])
-    evaluate = commands.add_parser('eval')
+    evaluate = commands.add_parser('eval', help="Compare Finder scores to yes/no labels from the labeling deck")
+    load = commands.add_parser('label-load', help='Load a CSV of Finder job ids into the labeling deck')
+    load.add_argument('--csv', type=Path, help='Defaults to $CAREER_DATA_DIR/evals/label-set.csv')
+    load.add_argument('--seed', type=int, default=146)
+    load.add_argument('--replace', action='store_true', help='Reshuffle the batch and rewrite imported labels')
     recheck = commands.add_parser('recheck', help="Re-apply today's hard rules (vetoes) to new and saved jobs")
     recheck.add_argument('--criteria', type=Path, required=True)
     recheck.add_argument('--apply', action='store_true', help='Move new jobs that now fail a rule to skipped')
-    for sub in (run, mark, evaluate, recheck):
+    for sub in (run, mark, evaluate, load, recheck):
         sub.add_argument('--dry-run', action='store_true', help='Use the separate synthetic demo database')
     args = parser.parse_args(argv)
     root = Path(os.environ.get('CAREER_DATA_DIR', ROOT / '.data'))
@@ -73,6 +77,13 @@ def main(argv=None):
               f"{len(ready)} pass and score >= {criteria.apply_threshold:g}"
               + (' · failing new jobs moved to skipped' if args.apply else ' · nothing changed (use --apply)'))
         return 0
+    if args.command == 'label-load':
+        from .labels import default_csv, load_batch
+        path = args.csv or default_csv(root)
+        view = load_batch(store, scope, path, seed=args.seed, replace=args.replace)
+        print(f"Loaded {view['total']} jobs from {path} · {view['labeled']} already labeled · "
+              f"{view['remaining']} to review")
+        return 0
     if args.command != 'run':
         backlog = Backlog(store, scope)
         if args.command == 'mark':
@@ -83,10 +94,17 @@ def main(argv=None):
                 backlog.mark(args.id, args.feedback, args.note, args.status)
             print(f'Recorded {args.feedback} for Finder job {args.id}.')
         else:
+            from .labels import evaluate, export_labels, labels_for, report as label_report
+            known = labels_for(store, scope)
+            if known:
+                _, rows = export_labels(store, scope)
+                print(label_report(evaluate(rows)))
             result = backlog.agreement()
             pct = result['agreement_pct']
-            print('No labels yet (0 reviewed jobs).' if pct is None else
-                  f"Agreement on reviewed recommendations: {pct:.1f}% ({result['agree']}/{result['labels']}).")
+            if known and pct is None:
+                return 0
+            print(('No labels yet (0 reviewed jobs).' if pct is None else
+                   f"Agreement on reviewed apply-deck recommendations: {pct:.1f}% ({result['agree']}/{result['labels']})."))
         return 0
     criteria = Criteria.load(args.criteria)
     run_id = ident()
