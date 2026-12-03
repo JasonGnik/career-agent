@@ -74,6 +74,8 @@ def transition(db, scope, card, status, **changes):
                   ats=card['job'].get('ats'), status=status, version=card['version'], updated_at=stamp,
                   accepted_at=card.get('accepted_at'), cost_usd=card.get('cost_usd', 0),
                   screenshot=card.get('screenshot'), events=[*record['events'], event])
+    if 'authorized_submit' in card:
+        record['authorized_submit'] = card['authorized_submit']
     if card.get('workday_draft_id'):
         record['workday_draft_id'] = card['workday_draft_id']
     if status == 'submitted':
@@ -118,8 +120,14 @@ def check_prior_attempt(db, scope, card):
         IN ('submitted','applied','interview','offer','accepted','filling','verification_pending','needs_manual'))""", (scope,))
     for key, payload in rows:
         record = json.loads(payload)
-        if record.get('status') == 'needs_manual' and not record.get('accepted_at'):
-            continue
+        if not record.get('submitted_at') and record.get('status') in ('filling', 'needs_manual'):
+            authorized = record.get('authorized_submit')
+            if authorized is None:
+                old = db.execute("SELECT json_extract(payload,'$.authorized_submit') FROM records WHERE scope=? AND kind=? AND id=?",
+                                 (scope, KIND, key)).fetchone()
+                authorized = old[0] if old and old[0] is not None else bool(record.get('accepted_at'))
+            if not authorized:
+                continue
         job = record.get('job') or {}
         prior = submission_identity(job.get('employer_url') or record.get('url') or job.get('url'))
         same_draft = (card.get('workday_draft_id') and record.get('workday_draft_id') == card['workday_draft_id']
@@ -144,8 +152,6 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         if existing:
             current = json.loads(existing[0])
             upgrade = from_review and legacy_workday_draft(current)
-            if upgrade:
-                check_prior_attempt(db, scope, current)
             if from_review and from_finder and not upgrade:
                 raise ValueError('Preparation already queued.')
             if refresh:
@@ -160,6 +166,8 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
             elif not upgrade and (from_finder or current['status'] != 'needs_manual' or current.get('accepted_at')):
                 return current
         job = json.loads(row['posting'])
+        if (existing and upgrade) or submission_identity(job.get('employer_url') or job.get('url')):
+            check_prior_attempt(db, scope, {'finder_id': job_id, 'job': job})
         assessment = json.loads(row['assessment'] or '{}')
         job.update({k: assessment[k] for k in ('salary','employment_type') if not job.get(k) and assessment.get(k)})
         job.update(overall=row['overall'], band=verdict_band(row['overall']) if row['overall'] is not None else None)
@@ -251,6 +259,11 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         info = public_feed(posting.source_url, transport=transport).get('jobPostingInfo') or {}
         if info.get('canApply') is False or info.get('isExpired') or not (info.get('title') and info.get('jobDescription')):
             raise ValueError('Workday posting is closed or unavailable.')
+        if not card.get('offline') and not submit_enabled():
+            raise ValueError('Start Application review with --live-submit to prepare a signed-in Workday draft.')
+        # A resolved Finder alias can point back to a submission still awaiting reconciliation.
+        with store.db() as db:
+            check_prior_attempt(db, scope, card)
         description, flagged = clean_posting(info['jobDescription'])
         job.update(ats='workday', title=info['title'], description=description, posting_flag=flagged,
                    location=info.get('location') or job.get('location'), verification_url=posting.source_url)

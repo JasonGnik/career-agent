@@ -424,13 +424,14 @@ def observed(control, f):
         return control.evaluate("""e=>(e.matches('[data-automation-id=file-upload-item-name]') && e.textContent.trim()) || e.files?.[0]?.name || (e.closest('[data-automation-id^="formField-"]') ||
             e.parentElement).querySelector('[data-automation-id=file-upload-item-name]')?.textContent.trim() || ''""")
     if f.raw_type == 'prompt':
-        return control.evaluate("""e=>{
+        value = control.evaluate("""e=>{
             const box=e.closest('[data-automation-id^="formField-"]') || e;
             const labels=box.querySelectorAll('[data-automation-id=selectedItem]');
             return [...labels].map(n=>(n.querySelector('[data-automation-id=promptOption]')||n).textContent.trim()).join(', ')
               || box.querySelector('[data-automation-id=promptSelectionLabel]')?.textContent.trim()
               || (e.tagName==='BUTTON'?e.innerText.trim():'');
         }""")
+        return None if value == 'Select One' else value
     if f.type == 'multi_select':
         return control.evaluate('e=>Array.from(e.selectedOptions,o=>o.value)')
     if f.type != 'unsupported' or f.name.startswith('dateSection'):
@@ -458,9 +459,8 @@ def verify_saved_step(page, step, form, card):
         if field.file_upload and answer:
             filename = Path(card['files'][answer]).name
             approved_files.append(filename)
-            uploaded = page.locator('[data-automation-id=file-upload-item-name]:visible').filter(
-                has_text=re.compile('^' + re.escape(filename) + '$'))
-            if uploaded.count() != 1:
+            control = page.locator(_attr('data-career-field', local_id))
+            if not live or live['raw_type'] != 'file' or observed(control, field) != filename:
                 raise ValueError('Workday did not retain the approved attachment.')
         else:
             if not live or live['label'] != field.label or live['raw_type'] != field.raw_type:
@@ -470,8 +470,6 @@ def verify_saved_step(page, step, form, card):
             value = observed(page.locator(_attr('data-career-field', local_id)), field)
             if field.type == 'boolean' and answer == 'No' and value is None:
                 value = 'No'
-            if field.raw_type == 'prompt' and value == 'Select One':
-                value = None
             if (value or None) != (answer or None):
                 raise ValueError('Workday did not retain the approved answer for ' + field.label)
         checked.add(field.id)
@@ -574,17 +572,10 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             }""", timeout=15000)
         except PlaywrightTimeout:
             pass
-    def uploaded(name):
-        return name and page.locator('[data-automation-id=file-upload-item-name]:visible').filter(
-            has_text=re.compile('^' + re.escape(name) + '$')).count() == 1
-
     for attempt in range(6):
         batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
         current_ids = {f.id for f in batch}
         for key in set(written) - current_ids:
-            field, _, filename, digest = written[key]
-            if field.file_upload and digest and uploaded(filename):
-                continue
             written.pop(key)
             seen.pop(key, None)
         if attempt and all(seen.get(f.id) == f for f in batch):
@@ -687,8 +678,6 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
     for f, answer, expected, digest in written.values():
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
-        if f.file_upload and digest and not value and uploaded(expected):
-            value = expected
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
         if not replay and not f.file_upload and not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
             expected, matches = value, True

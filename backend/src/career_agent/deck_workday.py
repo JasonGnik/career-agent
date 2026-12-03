@@ -230,7 +230,7 @@ def fill_workday(store, scope, card, form, screenshot, event):
     live = bool(replay and card.get('authorized_submit') and submit_enabled())
     if replay and card.get('authorized_submit') and not live:
         raise ValueError('Live submission was disabled after approval.')
-    placeholders = not live and (submit_enabled() and not replay or dry_run_placeholder_files())
+    placeholders = not live and dry_run_placeholder_files()
     captured, answers = {}, {}
     verifying = False
     verified = set()
@@ -337,7 +337,7 @@ def fill_workday(store, scope, card, form, screenshot, event):
                     if gaps:
                         if not live and not placeholders and any(f.file_upload for f in gaps):
                             raise ValueError('Workday requires an attachment and dry-run uploads are disabled.')
-                        if not replay:
+                        if not replay and all(f.type != 'unsupported' for f in gaps):
                             result['status'] = 'needs_input'
                         raise ValueError('Workday needs answers: ' + ', '.join(f.label for f in gaps))
                     advance_step(page, next_button, step)

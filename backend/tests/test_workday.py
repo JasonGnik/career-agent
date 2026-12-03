@@ -230,9 +230,56 @@ def test_saved_extra_file_is_never_implicitly_approved(store, monkeypatch):
 
 
 def test_disabled_dry_run_uploads_give_actionable_handoff(store, monkeypatch):
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
     monkeypatch.setenv('CAREER_DRY_RUN_PLACEHOLDER_FILES', '0')
     card, _ = run_browser(store, monkeypatch)
     assert card['status'] == 'needs_manual' and 'dry-run uploads are disabled' in card['reason']
+
+
+def test_duplicate_reconciliation_blocks_workday_preparation_before_sign_in(store, monkeypatch):
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    old_url = URL.replace('/en-US', '').replace('/Sample-City/', '/Another-Site/')
+    store.put(SCOPE, 'application','finder-9', dict(status='verification_pending', job={'employer_url':old_url}, events=[]))
+    monkeypatch.setattr(apply_deck, 'run_workday', lambda *args: pytest.fail('Prior attempt opened'))
+    with pytest.raises(ValueError, match='unresolved attempt'):
+        prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))
+    assert store.claim() is None
+
+
+def test_accepted_dry_run_does_not_block_other_card(store):
+    store.put(SCOPE, 'application','finder-9', dict(status='needs_manual', accepted_at='today', job={'employer_url':URL}, events=[]))
+    store.put(SCOPE, 'apply_card', 'finder-9', dict(authorized_submit=False))
+    with store.db() as db:
+        apply_deck.check_prior_attempt(db, SCOPE, {'finder_id':2, 'job':{'employer_url':URL}})
+
+
+def test_signed_in_live_preparation_requires_launch_opt_in(store, monkeypatch):
+    monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
+    monkeypatch.setattr(apply_deck, 'run_workday', lambda *args: pytest.fail('Unexpected account action'))
+    card = prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))
+    assert card['status'] == 'needs_manual' and '--live-submit' in card['reason']
+
+
+def test_persisted_files_are_bound_to_their_own_slots():
+    from playwright.sync_api import sync_playwright
+    from career_agent.ats_schema import ApplicationForm, FormField
+    from career_agent.workday_dom import SCAN
+    from career_agent.workday_fields import verify_saved_step
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content(''.join(f'<section><h3>{label}</h3><span data-automation-id="file-upload-item-name">{name}</span></section>'
+                                 for label,name in [('Resume/CV','letter.pdf'), ('Cover letter','cv.pdf')]))
+        fields = [FormField(**data, section='My Experience') for data in page.evaluate(SCAN)]
+        assert [f.id for f in fields] == ['resumeUpload','coverLetterUpload']
+        for f in fields:
+            f.id = f.section + '/' + f.id
+        form = ApplicationForm(ats='workday',board='example',job_id='1',title='Role',source_url=URL,apply_url=URL,fields=fields)
+        card = dict(files={'resume':'cv.pdf','cover_letter':'letter.pdf'},
+                    answers={f.id:{'value':role} for f,role in zip(fields, ('resume','cover_letter'))})
+        with pytest.raises(ValueError, match='approved attachment'):
+            verify_saved_step(page,'My Experience',form,card)
+        browser.close()
 
 
 def test_unique_secrets_and_redacted_exception(tmp_path):

@@ -70,13 +70,15 @@ SCAN = r"""() => {
       prompt:'single_select',tel:'phone',search:'text',text:'text',textarea:'textarea',url:'url',email:'email',
       date:'date',number:'number',file:'file'};
     const isResume = raw === 'file' && /resume|résumé|\bcv\b/i.test(label + ' ' + key);
+    const isLetter = raw === 'file' && /cover[ _-]*letter/i.test(label + ' ' + key);
     if (isResume) key = 'resumeUpload';
+    else if (isLetter) key = 'coverLetterUpload';
     let f = group && groups.get(group);
     if (!f) {
       let id = key;
       for (let i=2; ids.has(id); i++) id = key+'-'+i;
       ids.add(id);
-      f = {id,name:key,raw_type:raw,type:types[raw] || 'unsupported',required:isResume || required,label:isResume ? 'Resume/CV' : label.replace(/\s*\*\s*$/,''),
+      f = {id,name:key,raw_type:raw,type:types[raw] || 'unsupported',required:isResume || required,label:isResume ? 'Resume/CV' : isLetter ? 'Cover letter' : label.replace(/\s*\*\s*$/,''),
         file_upload:raw === 'file',options:[],description:references(e,'aria-describedby')};
       fields.push(f);
       if (group) groups.set(group,f);
@@ -90,13 +92,17 @@ SCAN = r"""() => {
   }
   // A full single-file slot can render the attachment in place of the input.
   for (const item of root.querySelectorAll('[data-automation-id=file-upload-item-name]')) {
-    const box = item.closest('[data-automation-id*="resume" i],section,[role=group]');
-    if (ids.has('resumeUpload') || !visible(item) || !box || !/resume|résumé|\bcv\b/i.test(
-        auto(box) + ' ' + (box.querySelector('h2,h3,h4,legend,label')?.textContent || ''))) continue;
-    ids.add('resumeUpload');
-    item.setAttribute('data-career-field','resumeUpload');
-    fields.push({id:'resumeUpload',name:'resumeUpload',raw_type:'file',type:'file',label:'Resume/CV',
-      required:true,file_upload:true,options:[]});
+    const box = item.closest('[data-automation-id^="formField-"],[data-automation-id*="resume" i],section,[role=group]');
+    if (!box || !visible(item)) continue;
+    const label = auto(box) + ' ' + (box.querySelector('h2,h3,h4,legend,label')?.textContent || '');
+    const resume = /resume|résumé|\bcv\b/i.test(label);
+    const letter = /cover[ _-]*letter/i.test(label);
+    const id = resume ? 'resumeUpload' : letter ? 'coverLetterUpload' : '';
+    if (!id || ids.has(id)) continue;
+    ids.add(id);
+    item.setAttribute('data-career-field',id);
+    fields.push({id,name:id,raw_type:'file',type:'file',label:resume ? 'Resume/CV' : 'Cover letter',
+      required:resume || box.getAttribute('aria-required') === 'true',file_upload:true,options:[]});
     covered.add(box);
   }
   for (const box of root.querySelectorAll('[data-automation-id^="formField-"]')) {
