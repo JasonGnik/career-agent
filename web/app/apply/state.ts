@@ -9,7 +9,7 @@ export type Card = {finder_id: number; version: number; status: string; reason: 
   job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; employment_type?: string;
     salary?: string; overall?: number; band?: string; description?: string; snapshot?: JobSnapshot;
     posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
-  attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[]; proof_id?: string | null;
+  attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type Deck = {cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;

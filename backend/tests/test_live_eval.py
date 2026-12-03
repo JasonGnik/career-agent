@@ -351,7 +351,7 @@ def test_failed_stage_records_redacted_diagnostic(workspace, remote, monkeypatch
 def judge_reply(monkeypatch):
     events = []
     store = SimpleNamespace(event=lambda scope, rid, kind, payload: events.append((kind, payload)))
-    monkeypatch.setattr(finder, 'AnthropicProvider', lambda *args, **kwargs: object())
+    monkeypatch.setattr(finder, 'create_provider', lambda *args, **kwargs: object())
 
     def evaluate(schema, raw):
         def reply(store, scope, rid, provider, tool, context, system, stage, limit):

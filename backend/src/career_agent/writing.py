@@ -9,7 +9,7 @@ import json
 import re
 import time
 from pathlib import Path
-from .providers import AnthropicProvider, BudgetStop
+from .providers import create_provider, BudgetStop
 from .research import retrieve
 from .store import now
 from .writing_models import DraftSubmission, WritingMemory
@@ -216,7 +216,7 @@ def execute_writing(store, run, provider=None):
             store.event(scope, run_id, 'checkpoint_reused', {'agent': 'writing', 'reason': 'Validated draft was saved before interruption; no provider request'})
             finish('completed', 'checkpoint_recovered')
             return
-        provider = provider or AnthropicProvider(store, scope, run_id, search_required=False)
+        provider = provider or create_provider(store, scope, run_id, search_required=False)
         system = (ROOT / 'agents/writing/system.md').read_text()
         initial = {'goal': 'Prepare useful, factual, reviewable application drafts; preserve good existing wording.',
                    **snapshot, 'resume_base': {k: v for k, v in snapshot['resume_base'].items() if k != 'text'},

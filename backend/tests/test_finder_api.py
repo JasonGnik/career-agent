@@ -491,7 +491,7 @@ Bachelor of Science
         return generate(messages, tools, system, stage=stage, output_limit=output_limit)
 
     monkeypatch.setattr(model, 'generate', capture)
-    monkeypatch.setattr(runtime, 'AnthropicProvider', lambda *args, **kwargs: model)
+    monkeypatch.setattr(runtime, 'create_provider', lambda *args, **kwargs: model)
     monkeypatch.setattr(runtime, 'live_index', lambda *_: model)
     monkeypatch.setattr(runtime, 'source_registry', lambda provider: provider.sources())
     started = client.post('/finder/runs', json={'criteria': settings})

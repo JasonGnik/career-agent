@@ -9,7 +9,7 @@ from ..employer_boards import Board, SmartDetails, board_plan, discovered_boards
 from ..store import now
 from ..job_identity import canonical_posting
 from ..relevance import QUEUE_TIERS, RUBRIC, TIERS, Relevance, queue_rank, relevance_context, tier_fields
-from ..providers import AnthropicProvider, BudgetStop
+from ..providers import create_provider, BudgetStop
 from ..writing_structured import structured_result
 from .boards import BoardIndex, DEFAULT_TARGETS, DOMAINS
 
@@ -40,7 +40,7 @@ def clamp_explanations(value, schema, definitions, path=''):
 
 def judge(store, rid, schema, tool_name, rubric, context, output_limit, *, model=None, stage='writing_review',
           scope=SCOPE, application_job_id=None):
-    provider = AnthropicProvider(store, scope, rid, search_required=False, model_key='CAREER_JUDGMENT_MODEL', model=model)
+    provider = create_provider(store, scope, rid, search_required=False, model_key='CAREER_JUDGMENT_MODEL', model=model)
     if application_job_id is not None:
         provider.application_job_id = application_job_id
         provider.application_stage = stage
@@ -135,7 +135,7 @@ def benchmark(store, targets, facts, result):
             result['jobs_via_auto_added_boards'] = len(learned_jobs)
 
         known_jobs = set(result['verified'])
-        provider = AnthropicProvider(store, SCOPE, rid, model_key='CAREER_FINDER_MODEL')
+        provider = create_provider(store, SCOPE, rid, model_key='CAREER_FINDER_MODEL')
         for role, location in product(targets['roles'], targets['locations']):
             query, domains = f'{role} jobs {location}', DOMAINS
             source = 'Tavily ATS'

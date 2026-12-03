@@ -149,7 +149,7 @@ def test_base_resume_only_completes_without_a_model(tmp_path, monkeypatch):
     def reject_provider(*args, **kwargs):
         pytest.fail('Base resume reuse should not create a model provider')
 
-    monkeypatch.setattr('career_agent.writing_structured.AnthropicProvider', reject_provider)
+    monkeypatch.setattr('career_agent.writing_structured.create_provider', reject_provider)
     execute_writing(store, {'id': run_id, 'scope': 'one', 'payload': row})
     result = next(run for run in store.runs('one') if run['id'] == run_id)
     assert result['status'] == 'completed'

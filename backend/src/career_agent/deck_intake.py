@@ -98,19 +98,31 @@ def bundled_rules():
     return ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text(encoding='utf-8')).standard_answers
 
 
+def private_apply_path(store, *parts):
+    path = store.app_path.parent
+    for part in parts:
+        if Path(part).name != part or part in ('', '.', '..'):
+            raise ValueError('Invalid private application path.')
+        path /= part
+        if path.is_symlink():
+            raise ValueError('The private application path cannot be a symbolic link.')
+    return path
+
+
 def template_path(store):
-    return store.app_path.parent / 'letter-template.md'
+    return private_apply_path(store, 'letter-template.md')
 
 
 def profile_path(store):
-    return store.app_path.parent / 'apply-profile.json'
+    return private_apply_path(store, 'apply-profile.json')
 
 
 def intake(store, scope):
+    private = private_profile(profile_path(store))
     profile, _, cfg = load_profile(store, scope)
     path = template_path(store)
     template = (path if path.is_file() else default_file('letter-template.md')).read_text(encoding='utf-8')
-    return dict(answers=list(answer_rows(store, scope, profile, cfg, private_profile(profile_path(store)))),
+    return dict(answers=list(answer_rows(store, scope, profile, cfg, private)),
                 template=template)
 
 
@@ -135,7 +147,7 @@ def save_intake(store, scope, key, value):
         return {'value': value}
 
     path = profile_path(store)
-    with path.with_suffix('.lock').open('a') as lock:
+    with private_apply_path(store, 'apply-profile.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         private = private_profile(path)
         profile, _, cfg = load_profile(store, scope)
@@ -181,8 +193,9 @@ def save_intake(store, scope, key, value):
 
 
 def manual_materials(store, scope, card):
+    private = private_profile(profile_path(store))
     profile, _, cfg = load_profile(store, scope)
-    rows = answer_rows(store, scope, profile, cfg, private_profile(profile_path(store)))
+    rows = answer_rows(store, scope, profile, cfg, private)
     answers = {r['label']: r['value'] for r in rows if r['value'] and not r['id'].startswith(('salary_', 'bank:'))}
     if band := estimated_salary(cfg):
         answers['Desired salary range'] = f'${band[0]:,}–${band[1]:,}'

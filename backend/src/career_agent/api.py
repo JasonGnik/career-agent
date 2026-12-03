@@ -105,7 +105,9 @@ def create_app(data_dir=None):
     async def local_write_guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
-            if origin and origin not in ("http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:8000"):
+            allowed = ("http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:8000")
+            cross_origin = request.headers.get("sec-fetch-site") in ("cross-site", "same-site")
+            if (origin is not None and origin not in allowed) or (origin is None and cross_origin):
                 return JSONResponse({"detail": "Local requests only"}, status_code=403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -500,8 +502,9 @@ def create_app(data_dir=None):
     @app.post('/campaigns', status_code=202)
     def campaign(body: CampaignRequest):
         require_experiment_capacity()
-        if not readiness(require_search=body.source == 'web' or body.company_research or body.recruiter_research)['ready']:
-            raise HTTPException(409, 'Configure the requested model and sources before starting')
+        state = readiness(require_search=body.source == 'web' or body.company_research or body.recruiter_research)
+        if not state['ready']:
+            raise HTTPException(409, 'Campaign setup incomplete: ' + '; '.join(state['missing']))
         if body.source == 'greenhouse' and not store.preferences(LOCAL_SCOPE)['boards']:
             raise HTTPException(422, 'Configure at least one employer board')
         try:

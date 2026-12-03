@@ -231,7 +231,7 @@ def test_job_blocked_after_queue_stops_before_provider_and_preserves_artifact(tm
     store.put('one', 'job', JOB['id'], {**JOB, 'review_status': 'blocked'})
     def no_provider(*args, **kwargs):
         pytest.fail('Blocked source must not create a provider or spend money')
-    monkeypatch.setattr('career_agent.writing.AnthropicProvider', no_provider)
+    monkeypatch.setattr('career_agent.writing.create_provider', no_provider)
     execute_writing(store, run)
     result = store.runs('one')[0]
     assert result['status'] == 'partial' and result['stop_reason'] == 'source_quality_blocked'

@@ -8,7 +8,7 @@ from anthropic import transform_schema
 from pydantic import Field, ValidationError
 
 from .models import StrictModel
-from .providers import AnthropicProvider
+from .providers import create_provider
 from .quantities import dropped_quantities, quantities, quantity_evidence, unsupported_quantities
 from .writing_structured import IncompleteStructuredResponse, structured_result
 
@@ -57,7 +57,7 @@ def metered_calls(store, scope, run_id, *, job_id=None):
     def call(step, context):
         key = (step.model, step.model_key)
         if key not in providers:
-            providers[key] = AnthropicProvider(store, scope, run_id, search_required=False,
+            providers[key] = create_provider(store, scope, run_id, search_required=False,
                                               model=step.model, model_key=step.model_key)
             providers[key].application_job_id = job_id
         cover = (step.model_key == 'CAREER_COVER_MODEL' or step.name == 'read_letter_instructions' or

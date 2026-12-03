@@ -60,7 +60,7 @@ export function ApplicationIntake() {
     <h2 id="application-answers">Your application answers</h2>
     <p>Saved edits apply to jobs prepared after the save. Existing review cards keep their prepared answers.</p>
     {error ? <p role="alert">{error}</p> : !data ? <p role="status">Loading application answers…</p> :
-      <details>
+      <details open>
         <summary>Edit reusable answers and cover letter</summary>
         <div className="apply-fields">
           {data.answers.map(row => <EditableAnswer key={row.id} row={row}/>)}
