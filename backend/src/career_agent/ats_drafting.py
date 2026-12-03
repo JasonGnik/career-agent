@@ -200,7 +200,7 @@ def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] |
 
 
 def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
-          reference: str | None, employer: str, ats: str) -> tuple[str, str] | None:
+          reference: str | None, employer: str, *, ats: str = '') -> tuple[str, str] | None:
     q = normalize(field.label).rstrip('?.: ')
     if reference:
         return _country_answer(profile, reference, prior_country) if prior_country else None
@@ -382,7 +382,7 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
                 answer = Answer(value=role, source='document', reason=files[role], needs_review=False)
         elif (not f.label or labels[normalize(f.label)] > 1 or normalize(f.label) in ('yes','no','other')) and f.id not in profile.get('answers', {}):
             answer = Answer(reason='No unique question label. A field-specific answer is needed.')
-        elif fact := _fact(f, profile, job, prior_country, reference, employer, form.ats):
+        elif fact := _fact(f, profile, job, prior_country, reference, employer, ats=form.ats):
             source, text = fact
             value = _profile_choice(f, text, source, fact_evidence or {})
             if value is not None:

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from career_agent.api import create_app, LOCAL_SCOPE
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Answer, Draft
-from career_agent.ats_schema import ApplicationForm, FormField, parse_posting
+from career_agent.ats_schema import ApplicationForm, FormField, Option, parse_posting
 from career_agent.deck_answers import ApplyProfile, draft_answers, load_profile, memory_key, refresh_profile_answers
 from career_agent.deck_browser import fill_approved
 from career_agent.deck_offline import fixture_schema, fixture_with_letter, local_form, offline_services, seed
@@ -150,6 +150,18 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     assert drafted[unknown[1].id].value == '1'
     assert all(drafted[f.id].value is None for f in unknown[2:])
 
+    travel = form.model_copy(update={'fields': [unknown[1]]})
+    stored_travel = {unknown[1].id: Answer(reason='Candidate has not decided.').model_dump()}
+    refresh_profile_answers(travel, job, stored_travel, lambda: (profile, cfg, {}))
+    assert stored_travel[unknown[1].id]['value'] is None
+
+    qualified_travel = unknown[1].model_copy(update={'options': [
+        Option(value='yes', label='Yes, including overnight travel up to 50%'), Option(value='no', label='No'),
+    ]})
+    qualified = form.model_copy(update={'fields': [qualified_travel]})
+    answers, _ = draft_answers(store, SCOPE, qualified, job, profile, files, cfg)
+    assert answers[qualified_travel.id].value is None
+
     workday = form.model_copy(update={'ats': 'workday'})
     unchanged, _ = draft_answers(store, SCOPE, workday, job, profile, files, cfg)
     assert unchanged[known[3].id].value is None
@@ -177,6 +189,20 @@ def test_existing_country_selection_does_not_inherit_a_newly_drafted_jurisdictio
     stored = {where.id: Answer(value='ca', source='job_answer').model_dump(), followup.id: Answer().model_dump()}
     refresh_profile_answers(form, job, stored, lambda: (profile, cfg, {}))
     assert stored[where.id]['value'] == 'ca' and stored[followup.id]['value'] is None
+
+
+def test_existing_private_disclosure_is_reconciled_even_when_profile_is_unavailable():
+    options = [dict(value='1', label='Yes'), dict(value='0', label='No'), dict(value='decline', label='Decline to state')]
+    fields = [field('Hispanic or Latino', 'single_select', options=options, survey=True),
+              field('Hispanic/Latino', 'single_select', options=options, survey=True, required=False),
+              field('Are you Hispanic/Latino?', 'single_select', options=options, survey=True)]
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': fields})
+    stored = {f.id: Answer(value='1', source='profile.eeo.hispanic_or_latino', needs_review=False).model_dump()
+              for f in fields}
+    stored[fields[-1].id]['source'] = 'job_answer'
+    refresh_profile_answers(form, {'company': 'Example Studio'}, stored, lambda: None)
+    assert [a['value'] for a in stored.values()] == ['decline', None, '1']
+    assert not stored[fields[1].id]['needs_review']
 
 
 @pytest.mark.parametrize('required', [False, True])

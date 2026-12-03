@@ -162,7 +162,7 @@ def travel_limit(question):
     return re.fullmatch(r'are you willing and able to travel up to (\d+)\s*%', question.rstrip(' ?'))
 
 
-def configured_answer(field, question, rules, *, ats):
+def configured_answer(field, question, rules, *, ats=''):
     if field.file_upload or cover_field(field):
         return None
     rule = matching_rule(question, rules)
@@ -173,14 +173,16 @@ def configured_answer(field, question, rules, *, ats):
                 return Answer(source='standard answer', reason='Needs your answer: ' + (rule.note or field.label))
             return Answer(source='standard answer', reason=rule.note or 'Left blank by your profile.', needs_review=False)
         limit = travel_limit(question)
-        if ats != 'workday' and field.type in ('boolean', 'single_select') and limit and re.fullmatch(
-                rf'up to {limit[1]}\s*%', normalize(value)):
+        limit_yes = (ats in ('greenhouse', 'lever', 'ashby') and field.type in ('boolean', 'single_select')
+                     and limit and re.fullmatch(rf'up to {limit[1]}\s*%', normalize(value)))
+        if limit_yes:
             value = 'Yes'
         if field.type in ('single_select', 'multi_select'):
             labels = [(normalize(o.label), o.value) for o in field.options if o.value]
             answer = normalize(value)
-            choices = ([v for label, v in labels if label == answer]
-                       or [v for label, v in labels if label.startswith(answer)])
+            choices = [v for label, v in labels if label == answer]
+            if not choices and not limit_yes:
+                choices = [v for label, v in labels if label.startswith(answer)]
             value = (choices if field.type == 'multi_select' else choices[0]) if len(choices) == 1 else None
         else:
             value = _choice(field, value)
@@ -239,10 +241,17 @@ def profile_draft(form, job, profile, files, evidence, *, use_drafted_country=Tr
 
 
 def refresh_profile_answers(form, job, answers, load_candidate):
-    """Fill the matching blanks on prepared cards without regenerating their proposals."""
-    pending = [f for f in form.fields if f.type not in ('hidden', 'unsupported', 'file') and not f.alternative_group
-               and not (answers.get(f.id) or {}).get('value')
-               and (answers.get(f.id) or {}).get('source') != 'job_answer']
+    """Fill matching blanks and reconcile saved private disclosures with the fill policy."""
+    pending = []
+    for field in form.fields:
+        stored = answers.get(field.id) or {}
+        if stored.get('source') == 'profile.eeo.hispanic_or_latino' and not required_hispanic_disclosure(field):
+            answer = (Answer(reason='This field requires a personal acknowledgement or consent on the employer form.')
+                      if human_only(field) else survey_answer(field, {}, ats=form.ats))
+            answers[field.id] = answer.model_dump()
+        elif (field.type not in ('hidden', 'unsupported', 'file') and not field.alternative_group
+              and not stored.get('value') and stored.get('source') != 'job_answer'):
+            pending.append(field)
     if not pending or (candidate := load_candidate()) is None:
         return
     profile, cfg, evidence = candidate
@@ -255,8 +264,10 @@ def refresh_profile_answers(form, job, answers, load_candidate):
             continue
         elif travel_limit(normalize(field.label)) and not human_only(field):
             stored = answers.get(field.id) or {}
-            if (stored.get('source') == 'standard answer'
-                    and stored.get('reason') != 'Needs your answer: no unique matching option.'):
+            reason = stored.get('reason') or ''
+            if (re.search(r"\b(?:undecided|not (?:yet )?decided|hasn['’]t decided)\b", reason, re.I)
+                    or (stored.get('source') == 'standard answer'
+                        and reason != 'Needs your answer: no unique matching option.')):
                 continue  # Keep a specific decision to ask the candidate on this card.
             answer = configured_answer(field, normalize(field.label), cfg.standard_answers, ats=form.ats)
             if answer and answer.value:
