@@ -77,7 +77,7 @@ def fake(monkeypatch):
                 raw = batch_response(ctx, atomic) if name.endswith('_batch') else atomic(ctx)
             return SimpleNamespace(stop_reason='tool_use', blocks=[dict(type='tool_use', id='test', name=name, input=raw)])
 
-    monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', Provider)
+    monkeypatch.setattr('career_agent.claim_checker.create_provider', Provider)
     return script
 
 

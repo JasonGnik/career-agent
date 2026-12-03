@@ -224,6 +224,8 @@ def execute(args):
         return
     if not args.out:
         raise ConfigurationError('Paid evaluations require --out for the private ledger and reports')
+    if settings()['CAREER_MODEL_PROVIDER'] == 'codex':
+        raise ConfigurationError('USD-capped evaluations require CAREER_MODEL_PROVIDER=anthropic')
     out = args.out.resolve()
     cache = args.cache or out / 'posting-cache'
     cap, _ = configure_limits(args.cap_usd, out / 'data')

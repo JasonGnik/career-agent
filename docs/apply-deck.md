@@ -99,3 +99,32 @@ The API exposes `GET /apply-deck`, `POST /apply-deck/prepare`, `POST /apply-deck
 Open **Your application answers** on `/apply` to edit contact details, reusable screening answers, salary settings, and the cover letter template. The form also surfaces frequent gaps observed during preparation. It saves individual changes in `$CAREER_DATA_DIR/apply-profile.json` and writes the template to `$CAREER_DATA_DIR/letter-template.md`. The bundled letter remains the fallback. Template substitutions are `{role}`, `{company}`, and optionally `{name}`. Edits apply to future preparations. Existing cards keep their saved proposals.
 
 The pipeline on `/apply` and `/tracker` reports preparation, dry-run fill, manual follow-up, skips, and recorded submissions from existing local records. Open a follow-up to see the employer posting and copy proposed materials. Workday and boards without a usable form stay manual in the web workflow.
+
+### Optional Codex model provider
+
+Anthropic is the default. To use your own ChatGPT plan for model calls, install
+the [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode) and put
+`codex` on the backend user's PATH. Sign in with `codex login` on a machine with
+a browser or `codex login --device-auth` on a headless machine. In the backend
+environment or `.env`, set `CAREER_MODEL_PROVIDER=codex` and
+`CAREER_ALLOW_LIVE=1`, then restart the backend and worker. Keep Codex's auth file
+(`~/.codex/auth.json` when file storage is used) private and never commit it. [Codex authentication](https://learn.chatgpt.com/docs/auth)
+
+The adapter runs one ephemeral, read-only CLI turn per model request from a
+temporary directory. It skips user configuration, disables shell tools, hooks,
+plugins and Codex web search, and asks for one structured response. The
+application's existing harness executes and validates the proposed tool call.
+Tool availability depends on the installed CLI. Each call has coding-agent
+startup overhead and consumes the ChatGPT plan's Codex limits. The trace marks
+subscription usage with a zero USD entry. OpenAI recommends API-key
+authentication for programmatic automation.
+[Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)
+
+Codex model calls need neither an Anthropic key nor Anthropic token rates.
+Tavily-backed routes still require a Tavily key and USD limits for search.
+With Codex selected, use `CAREER_SEARCH_PROVIDER=tavily` for search.
+Selecting `CAREER_SEARCH_PROVIDER=anthropic` with Codex causes workflows that
+require search to fail setup. Model-only calls still use Codex. Anthropic's
+server-side search requires the Anthropic model provider. Finder's Greenhouse and Ashby discovery routes use Tavily.
+Use Anthropic for experiments that enforce a USD model allowance. The Codex
+adapter cannot enforce a subscription limit in dollars.

@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .apply_deck import KIND, app_id, attachment, deck, decide, enqueue_prep, saved_ids
-from .deck_intake import intake, manual_materials, save_intake
+from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .applications import tracker_summary
 
@@ -107,6 +107,12 @@ def deck_router(store, scope):
         card = store.get(scope, KIND, app_id(job_id))
         if not card or not card.get('screenshot'):
             raise HTTPException(404, 'Screenshot unavailable.')
-        return FileResponse(store.app_path.parent / 'apply-screenshots' / (app_id(job_id) + '.png'),
+        try:
+            path = private_apply_path(store, 'apply-screenshots', app_id(job_id) + '.png')
+        except ValueError:
+            raise HTTPException(404, 'Screenshot unavailable.') from None
+        if not path.is_file():
+            raise HTTPException(404, 'Screenshot unavailable.')
+        return FileResponse(path,
                             media_type='image/png', headers={'Cache-Control':'no-store'})
     return router

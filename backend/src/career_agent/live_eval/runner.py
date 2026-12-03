@@ -289,6 +289,8 @@ def execute(inputs, out, state, requested, max_postings):
     if rejudge and not missing_jobs:
         paid.clear()
     if paid:
+        if settings()['CAREER_MODEL_PROVIDER'] == 'codex':
+            raise ConfigurationError('USD-capped evaluations require CAREER_MODEL_PROVIDER=anthropic')
         ready = readiness(require_search='finder' in work)
         if not ready['ready']:
             raise ConfigurationError('Live configuration incomplete: ' + ', '.join(ready['missing']))

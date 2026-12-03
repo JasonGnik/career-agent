@@ -97,7 +97,7 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
     <fieldset disabled={busy} className="apply-fields">{showLetter && <><label htmlFor="letter" className="rv-kicker">Cover letter{card.letter_needs_review && ' · Needs review'}</label>
       {!letterFields.length && <small>This form has no cover letter field. Only the answers below will be filled.</small>}
       <textarea id="letter" rows={9} ref={editRef} value={letter} onChange={e => setLetter(e.target.value)}/>
-      {card.proof_id && <small>Selected proof point · {card.proof_id}</small>}</>}
+    </>}
       {card.flags?.map(flag => <small key={flag}>{flag}</small>)}
       <h2>Application questions</h2><p>{summary.total} questions · {summary.filled} pre-filled · {needYou.length} need you</p>
       {fields.map(f => {

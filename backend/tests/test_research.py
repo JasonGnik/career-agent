@@ -305,7 +305,7 @@ def test_observed_company_link_is_available_without_guessing_a_domain(tmp_path):
 def test_harness_rejects_missing_employer_before_constructing_provider(tmp_path, monkeypatch, company):
     store = Store(tmp_path)
     ids = store.enqueue_research('one', {**JOB, 'company': company}, ['company'])
-    monkeypatch.setattr('career_agent.research.AnthropicProvider', lambda *a: pytest.fail('No provider construction for unknown employer'))
+    monkeypatch.setattr('career_agent.research.create_provider', lambda *a: pytest.fail('No provider construction for unknown employer'))
     execute_research(store, store.claim())
     run = next(r for r in store.runs('one') if r['id'] == ids['company'])
     assert run['status'] == 'failed'

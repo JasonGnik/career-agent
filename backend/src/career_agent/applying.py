@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from .store import ident, now
-from .providers import AnthropicProvider
+from .providers import create_provider
 from .applications import prepare_application, refresh_application, _original
 from .browser_source import _locked, _connection, BrowserStop
 from .search_policy import linkedin_host
@@ -478,7 +478,7 @@ def submit_approved_application(store, scope, job_id, app_id, draft_version):
         return report
 
 
-def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,max_turns=12,max_seconds=300,restart=False,application_url=None,writing_run_id=None,journey_id=None,materials_snapshot=None):
+def execute_application(store,scope,job_id,*,provider_factory=create_provider,max_turns=12,max_seconds=300,restart=False,application_url=None,writing_run_id=None,journey_id=None,materials_snapshot=None):
     job=store.get(scope,'job',job_id)
     if not job: raise ValueError('Saved job not found')
     store.assert_job_usable(scope,job)
@@ -554,15 +554,17 @@ def execute_application(store,scope,job_id,*,provider_factory=AnthropicProvider,
         from .config import readiness
         from .harness_contracts import record_contract
         provider = judgment_provider = None
-        if provider_factory is not AnthropicProvider or not posting or readiness(require_search=False)['ready']:
+        if provider_factory is not create_provider or not posting or readiness(require_search=False)['ready']:
             model_key = 'CAREER_JUDGMENT_MODEL' if posting else 'CAREER_APPLICATION_MODEL'
             provider = provider_factory(store, scope, rid, search_required=False,
-                **({'model_key': model_key} if provider_factory is AnthropicProvider else {}))
-            provider.run_cap = min(provider.run_cap, .25)
+                **({'model_key': model_key} if provider_factory is create_provider else {}))
+            if hasattr(provider, 'run_cap'):
+                provider.run_cap = min(provider.run_cap, .25)
             judgment_provider = provider
-            if not posting and provider_factory is AnthropicProvider:
+            if not posting and provider_factory is create_provider:
                 judgment_provider = provider_factory(store, scope, rid, search_required=False, model_key='CAREER_JUDGMENT_MODEL')
-                judgment_provider.run_cap = provider.run_cap
+                if hasattr(provider, 'run_cap'):
+                    judgment_provider.run_cap = provider.run_cap
         record_contract(store, scope, rid, 'applying', max_turns=max_turns, model=getattr(provider, 'model', 'deterministic'))
         from playwright.sync_api import sync_playwright
         with _locked(store) as root, sync_playwright() as p:

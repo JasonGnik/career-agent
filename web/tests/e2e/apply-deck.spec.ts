@@ -26,16 +26,16 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
     job:{company:'Example Studio',title:'Analyst',location:'Remote',url:'https://example.org/job',ats:'greenhouse',
       description:'Build reports with customers.', snapshot:{pay:'$90,000 per year', experience:'At least 1 year',
         duties:['Build reports'], required:['SQL'], preferred:[], education:null, company_about:'We make reporting tools.'}},
-    letter:'Original letter',letter_field_ids:['cover_letter'],proof_id:'reports',
+    letter:'Original letter',letter_field_ids:['cover_letter'],
     form:{fields:[{id:'city',type:'text',label:'City',required:true,options:[]},
       {id:'cover_letter',name:'cover_letter',type:'file',label:'Letter PDF',required:false,options:[]},
       {id:'travel',type:'text',label:'Travel availability',required:false,options:[]}]},
     answers:{city:{value:null,reason:'Location is unknown.',source:'',needs_review:true},
-      cover_letter:{value:'cover_letter',reason:'Selected proof.',source:'letter template',needs_review:false},
+      cover_letter:{value:'cover_letter',reason:'Candidate template.',source:'letter template',needs_review:false},
       travel:{value:null,reason:'Needs your answer: Check the trip frequency.',source:'standard answer',needs_review:true}}};
   const failed:Card = {...base, finder_id:3, status:'needs_manual', reason:'Employer form requires CAPTCHA.',
     missing_labels:[['Postal code']], job:{...base.job,title:'Consultant'}};
-  const cards = [base,{...base, finder_id:2, letter_field_ids:[], letter:'', proof_id:null,
+  const cards = [base,{...base, finder_id:2, letter_field_ids:[], letter:'',
     form:{fields:base.form!.fields.filter(f => f.id !== 'cover_letter')}, job:{...base.job,title:'Engineer'}}, failed];
   let note = '';
   await page.route(/\/api\/apply-deck(?:$|\/\d+\/decision$)/, async route => {
@@ -61,7 +61,6 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   expect((await posting.boundingBox())!.x).toBeLessThan((await proposal.boundingBox())!.x);
   await expect(page.getByRole('heading',{name:'Needs attention / manual (1)',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Yes Y',exact:true})).toBeDisabled();
-  await expect(page.getByText('Selected proof point · reports')).toBeVisible();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
   await expect(page.getByLabel('Travel availability')).toBeEmpty();
   await page.keyboard.press('e');
@@ -74,7 +73,6 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
   await expect(page.getByLabel('Cover letter', {exact:true})).toHaveCount(0);
-  await expect(page.getByText(/Selected proof point/)).toHaveCount(0);
   await page.getByRole('button',{name:'No N',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
   expect(note).toBe('');
@@ -123,7 +121,6 @@ test('edit intake and copy a manual application proposal', async ({page, context
   }}));
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/apply');
-  await page.getByText('Edit reusable answers and cover letter').click();
   await expect(page.getByLabel('Email', {exact:true})).toHaveValue('sample@example.invalid');
   await page.getByLabel('Email', {exact:true}).fill('changed@example.invalid');
   await page.getByRole('button',{name:'Save Email',exact:true}).click();
@@ -132,7 +129,6 @@ test('edit intake and copy a manual application proposal', async ({page, context
   await page.getByRole('button',{name:'Save Cover letter template',exact:true}).click();
   await expect(page.getByText('Saved', {exact:true})).toHaveCount(2);
   await page.reload();
-  await page.getByText('Edit reusable answers and cover letter').click();
   await expect(page.getByLabel('Email', {exact:true})).toHaveValue('changed@example.invalid');
   await expect(page.getByLabel('Cover letter template', {exact:true})).toHaveValue('Hello {company}');
   await page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true}).click();

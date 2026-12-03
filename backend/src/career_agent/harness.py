@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from .models import DiscoverySubmission, DiscoveryResult, MemoryInput, ReadPostings
-from .providers import AnthropicProvider, BudgetStop
+from .providers import create_provider, BudgetStop
 from .store import now
 from .learning import evaluate_job, preference_episode_allowed
 from .postings import inspect_posting, validated_checks
@@ -323,7 +323,7 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                 accepted_jobs.pop(id, None)
                 rejected_jobs.pop(id, None)
                 defer(id, 'Source is blocked pending employer-identity review.', 'source_review_required')
-        provider = provider or AnthropicProvider(store, scope, run_id, search_required=payload['source'] == 'web')
+        provider = provider or create_provider(store, scope, run_id, search_required=payload['source'] == 'web')
         store.event(scope, run_id, 'run_started', {'agent': 'opportunity', 'harness_version': VERSION, 'max_results': context['max_results'], 'source': payload['source'], 'max_turns': max_turns, 'max_searches': max_searches, 'max_read_batches': max_reads})
         store.event(scope, run_id, 'retrieval_gate', {'decision': 'retrieve' if feedback_context else 'skip', 'reason': 'Load explicit recent search feedback.' if feedback_context else 'Search settings suffice initially; the agent may request relevant memory.', 'memory_ids': [m['id'] for m in feedback_context]})
         store.event(scope, run_id, 'context', {'resume_included': False, 'facts_loaded': 0, 'skills_loaded': [], 'available_skills': ['discovery'], 'provider': provider.name})

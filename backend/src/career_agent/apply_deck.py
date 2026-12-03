@@ -20,6 +20,7 @@ from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting
 from .deck_answers import draft_answers, load_profile, memory_key, posting_salary, standard, writable_letter
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_template import template_letter
+from .deck_intake import private_apply_path, template_path
 from .finder.snapshot import build_snapshot
 from .deck_writing import letter_pdf
 from .ats_locations import label_country
@@ -27,7 +28,7 @@ from .deck_workday import fill_workday
 from .posting_guard import clean_posting
 from .sources import public_feed
 from .finder.backlog import Backlog, company_key, visible_job_ids
-from .finder.labels import labels_for
+from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.criteria import review_priority
 from .finder.queue import engine_criteria, saved_settings
@@ -76,13 +77,22 @@ def queue(db, scope, job_id, stage, offline):
     return rid
 
 
+def require_review_label(db, scope, job_id):
+    row = db.execute("SELECT json_extract(payload, '$.label') FROM records WHERE scope=? AND kind=? AND id=?",
+                     (scope, LABEL_KIND, str(job_id))).fetchone()
+    if row and row[0] == 'no':
+        raise ValueError('This Finder job has a No evaluation label.')
+
+
 def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note=None, refresh=False, from_review=False):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM finder_jobs WHERE scope=? AND id=?', (scope, job_id)).fetchone()
         if not row or row['status'] not in ('new','saved'):
             raise ValueError('Choose an active Finder job.')
-        if not from_review:
+        if from_review:
+            require_review_label(db, scope, job_id)
+        else:
             db.execute("UPDATE finder_jobs SET status='saved',feedback='yes',note=coalesce(?,note) WHERE scope=? AND id=?",
                        (note, scope, job_id))
         existing = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
@@ -111,11 +121,11 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         return card
 
 
-def save_pdf(root, content):
+def save_pdf(store, content):
     digest = hashlib.sha256(content).hexdigest()
-    folder = root / 'apply-documents' / digest
+    path = private_apply_path(store, 'apply-documents', digest, 'cover-letter.pdf')
+    folder = path.parent
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / 'cover-letter.pdf'
     temp = folder / ident()
     temp.write_bytes(content)
     temp.replace(path)
@@ -210,7 +220,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
                                risk_flags=['Workday questions appear after sign-in; they are collected during the dry-run fill'])
         if not form.fields:
             return 'ready', dict(job=job, form=form.model_dump(), answers={}, files={}, hashes={}, letter='',
-                                 proof_id=None, letter_field_ids=[], letter_needs_review=False, citations=[], missing=[],
+                                 letter_field_ids=[], letter_needs_review=False, citations=[], missing=[],
                                  flags=form.risk_flags)
     else:
         form = reader(posting)
@@ -225,7 +235,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     prepare_education(posting, form.fields, answers, transport)
     name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
     letter_fields = [f for f in form.fields if writable_letter(f)]
-    template = store.app_path.parent / 'letter-template.md'
+    template = template_path(store)
     letter, flags = template_letter(template, job, name, letter_fields)
     letter_needs_review = bool(flags)
     if letter:
@@ -240,7 +250,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     blanks = missing(form, values)
     return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), answers=values,
         files=files, hashes={k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()},
-        letter=letter, proof_id=None, letter_field_ids=[f.id for f in letter_fields], letter_needs_review=letter_needs_review,
+        letter=letter, letter_field_ids=[f.id for f in letter_fields], letter_needs_review=letter_needs_review,
         citations=[], flags=form.risk_flags + flags, missing=blanks)
 
 
@@ -248,7 +258,7 @@ def attachment(store, job_id, field_id, content):
     if not content.startswith(b'%PDF-') or len(content) > 5_000_000:
         raise ValueError('Choose a PDF of at most 5 MB.')
     digest = hashlib.sha256(content).hexdigest()
-    folder = store.app_path.parent / 'apply-uploads' / app_id(job_id) / hashlib.sha256(field_id.encode()).hexdigest()
+    folder = private_apply_path(store, 'apply-uploads', app_id(job_id), hashlib.sha256(field_id.encode()).hexdigest())
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / (digest + '.pdf')
     temp = folder / ident()
@@ -275,6 +285,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 "SELECT 1 FROM finder_jobs WHERE scope=? AND id=? AND status IN ('new','saved')",
                 (scope, job_id)).fetchone():
             raise ValueError('This Finder job is no longer active.')
+        if action == 'accept':
+            require_review_label(db, scope, job_id)
         if action == 'accept' and not allow_workday and card['form']['ats'] == 'workday':
             raise ValueError('Workday requires manual review of the employer account and form.')
         if action == 'accept' and live != (submit_enabled() and not card.get('offline') and card['form']['ats'] != 'workday'):
@@ -306,7 +318,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if value and f.file_upload:
                 if not re.fullmatch('[0-9a-f]{64}', value):
                     raise ValueError('Choose a local PDF for this field.')
-                path = store.app_path.parent / 'apply-uploads' / app_id(job_id) / hashlib.sha256(key.encode()).hexdigest() / (value + '.pdf')
+                path = private_apply_path(store, 'apply-uploads', app_id(job_id),
+                                          hashlib.sha256(key.encode()).hexdigest(), value + '.pdf')
                 if not path.is_file():
                     raise ValueError('Selected upload is unavailable.')
                 role = 'upload-' + value
@@ -347,7 +360,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             return card
         if card['letter'] and any(f.file_upload and answers[f.id]['value'] == 'cover_letter' for f in letter_fields):
             data = letter_pdf(card['letter'])
-            card['files']['cover_letter'] = save_pdf(store.app_path.parent, data)
+            card['files']['cover_letter'] = save_pdf(store, data)
             card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
         db.execute("UPDATE finder_jobs SET status='saved',feedback='yes' WHERE scope=? AND id=? AND status='new'",
                    (scope, job_id))
@@ -377,7 +390,7 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             posting = parse_deck_posting(card['job']['employer_url'])
             if not posting or form.apply_url != posting.apply_url or form.ats != posting.ats:
                 raise ValueError('Employer identity changed since review.')
-            shot = store.app_path.parent / 'apply-screenshots' / (app_id(card['finder_id']) + '.png')
+            shot = private_apply_path(store, 'apply-screenshots', app_id(card['finder_id']) + '.png')
             if form.ats == 'workday':
                 workday_browser = fill_workday
                 if payload.get('offline'):
@@ -427,14 +440,24 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
     return current
 
 
+def review_order(job, job_id, labels, criteria, today):
+    return (labels.get(job_id, {}).get('label') != 'yes', *review_priority(job, criteria, today), job_id)
+
+
 def saved_ids(store, scope, *, include_new=False):
     labels = labels_for(store, scope)
+    criteria = engine_criteria(saved_settings(store, scope))
+    today = datetime.now(timezone.utc).date()
     with store.db() as db:
         visible = visible_job_ids(db, scope)
-        ids = [r[0] for r in db.execute("""SELECT id FROM finder_jobs f WHERE scope=? AND (status='saved' OR (? AND status='new'))
+        rows = db.execute("""SELECT id, posting FROM finder_jobs f
+            WHERE scope=? AND (status='saved' OR (? AND status='new'))
             AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind=? AND r.id='finder-'||f.id)
-            ORDER BY id""", (scope,include_new,KIND)) if r[0] in visible and labels.get(r[0], {}).get('label') != 'no']
-    return sorted(ids, key=lambda job_id: labels.get(job_id, {}).get('label') != 'yes')
+            """, (scope, include_new, KIND))
+        jobs = [(job_id, json.loads(posting)) for job_id, posting in rows
+                if job_id in visible and labels.get(job_id, {}).get('label') != 'no']
+    jobs.sort(key=lambda row: review_order(row[1], row[0], labels, criteria, today))
+    return [job_id for job_id, _ in jobs]
 
 
 def deck(store, scope):
@@ -442,19 +465,19 @@ def deck(store, scope):
     criteria = engine_criteria(saved_settings(store, scope))
     today = datetime.now(timezone.utc).date()
     labels = labels_for(store, scope)
-    cards.sort(key=lambda card: (labels.get(card['finder_id'], {}).get('label') != 'yes',
-                                 *review_priority(card['job'], criteria, today), card['finder_id']))
+    cards.sort(key=lambda card: review_order(card['job'], card['finder_id'], labels, criteria, today))
     with store.db() as db:
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
+    skipped.update(job_id for job_id, label in labels.items() if label.get('label') == 'no')
     skipped_cards = [dict(card, status='skipped') for card in cards
                      if card['status'] in PENDING_REVIEW and card['finder_id'] in skipped]
     cards = [card for card in cards
              if card['status'] not in PENDING_REVIEW
-             or (card['finder_id'] not in skipped and labels.get(card['finder_id'], {}).get('label') != 'no')]
+             or card['finder_id'] not in skipped]
     applications = {app['id']: app for app in store.all(scope, 'application')}
     by_company = {}
     for app in applications.values():
-        date = app.get('submitted_at') or app.get('accepted_at')
+        date = app.get('submitted_at')
         if not date and app.get('status') in ('submitted','applied','interview','accepted','offer'):
             date = app.get('updated_at') or app['created_at']
         if date:
@@ -472,7 +495,7 @@ def deck(store, scope):
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
-        for key in ('hashes','citations'):
+        for key in ('hashes','citations','proof_id'):
             card.pop(key, None)
         if card['status'] not in REVIEW:
             for key in ('form','answers','letter','attachments'):

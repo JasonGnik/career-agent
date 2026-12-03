@@ -250,8 +250,8 @@ def execute_distillation(store, scope, agent, *, model, provider_factory=None):
     if agent not in AGENTS or not model:
         raise ValueError('A scoped agent and configured memory model are required')
     if provider_factory is None:
-        from .providers import AnthropicProvider
-        provider_factory = AnthropicProvider
+        from .providers import create_provider
+        provider_factory = create_provider
     run_id = 'memory:' + ident()
     configuration = {'agent': agent, 'model': model, 'model_key': 'CAREER_MEMORY_MODEL',
         'configuration_kind': 'run_snapshot', 'memory_scope': agent,

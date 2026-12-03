@@ -69,7 +69,7 @@ def test_nested_quotes_in_writer_tool_and_one_bad_requirement(tmp_path, monkeypa
                 raw = dict(claims=[claim(prose, [ctx['cited_facts'][0]['id']])])
             return SimpleNamespace(stop_reason='tool_use', blocks=[dict(id='test', type='tool_use', name=name, input=raw)])
 
-    monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', Provider)
+    monkeypatch.setattr('career_agent.claim_checker.create_provider', Provider)
     result = tailor_resume(store, 'test', {'description': 'Audit\nreadiness'}, resume_id=base['id'],
                            call=metered_calls(store, 'test', 'test-run'))
     assert [r['quote'] for r in result['requirement_map']['requirements']] == ['Audit\nreadiness']

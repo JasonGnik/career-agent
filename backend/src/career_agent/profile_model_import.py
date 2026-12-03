@@ -8,7 +8,7 @@ from .config import settings
 from .profile_import import BULLET_MARKER, _slug, document_skills, offline_facts, skill_entries
 from .profile_import_coverage import candidate_lines, excerpts, roles_at_headers, uncovered_lines
 from .profile_import_schema import TOOL, observation_fields
-from .providers import AnthropicProvider
+from .providers import create_provider
 from .store import ident
 from .writing_structured import IncompleteStructuredResponse
 
@@ -246,7 +246,7 @@ def extract(store, scope, text, kind, doc_id, version):
                            extraction_attempts=[], coverage=None, truncated=False)
 
     run_id = 'profile-import-' + ident()
-    provider = AnthropicProvider(store, scope, run_id, search_required=False, model_key=MODEL_KEY)
+    provider = create_provider(store, scope, run_id, search_required=False, model_key=MODEL_KEY)
     store.event(scope, run_id, 'profile_import_started', {'document_id': doc_id, 'source_kind': kind})
     candidates = candidate_lines(text)
     missing = candidates

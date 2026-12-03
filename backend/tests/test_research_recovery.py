@@ -60,7 +60,7 @@ def resume(store, run_id, provider=None):
 @pytest.mark.parametrize('agent', ['company', 'recruiter'])
 def test_terminal_submission_recovers_before_provider_setup(tmp_path, monkeypatch, agent):
     store, run_id, saved = crash_after_submission(tmp_path, monkeypatch, agent)
-    monkeypatch.setattr(research, 'AnthropicProvider', lambda *a, **k: pytest.fail('No provider setup needed'))
+    monkeypatch.setattr(research, 'create_provider', lambda *a, **k: pytest.fail('No provider setup needed'))
     result = resume(store, run_id)
     assert result['status'] == 'completed'
     assert result['stop_reason'] == 'checkpoint_recovered'
@@ -99,7 +99,7 @@ def test_failed_repair_does_not_erase_saved_report_or_evidence(tmp_path, monkeyp
 def test_legacy_terminal_report_recovers_without_rebuying_it(tmp_path, monkeypatch):
     store, run_id, saved = crash_after_submission(tmp_path, monkeypatch)
     store.finish('one', run_id, 'interrupted', {'research_checkpoint': None})
-    monkeypatch.setattr(research, 'AnthropicProvider', lambda *a, **k: pytest.fail('No provider setup needed'))
+    monkeypatch.setattr(research, 'create_provider', lambda *a, **k: pytest.fail('No provider setup needed'))
     result = resume(store, run_id)
     assert result['status'] == 'completed' and result['report'] == saved['report']
 
@@ -128,7 +128,7 @@ def test_quality_block_after_queue_prevents_calls_and_checkpoint_completion(tmp_
         prior_report = None
     reason = 'Observed description belonged to another employer.'
     store.put('one', 'job', JOB['id'], {**JOB, 'review_status': 'blocked', 'review_reason': reason})
-    monkeypatch.setattr(research, 'AnthropicProvider', lambda *a, **k: pytest.fail('Blocked job must not construct provider'))
+    monkeypatch.setattr(research, 'create_provider', lambda *a, **k: pytest.fail('Blocked job must not construct provider'))
     result = resume(store, run_id)
     assert result['status'] == 'partial' and result['stop_reason'] == 'source_quality_blocked'
     assert result['review_status'] == 'blocked' and result['review_reason'] == reason

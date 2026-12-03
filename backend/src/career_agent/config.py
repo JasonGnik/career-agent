@@ -2,10 +2,12 @@
 import json
 import math
 import os
+import shutil
 from pathlib import Path
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[3]
+CODEX_SETUP = 'Install Codex CLI and run codex login --device-auth to sign in with ChatGPT.'
 HAIKU = 'claude-haiku-5-5'
 KEYS = ('CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
         'CAREER_MODEL_PROVIDER', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
@@ -33,13 +35,28 @@ def settings():
     return resolved
 
 
+def model_provider(values):
+    return values.get('CAREER_MODEL_PROVIDER') or 'anthropic'
+
+
 def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY_MODEL'):
     v = values if values is not None else settings()
+    provider = model_provider(v)
     missing = []
-    for key, label in [('ANTHROPIC_API_KEY', 'Anthropic API key'), (model_key, 'Model ID')]:
-        if not v.get(key, '').strip():
-            missing.append(label)
+    anthropic = provider == 'anthropic'
+    if anthropic:
+        for key, label in [('ANTHROPIC_API_KEY', 'Anthropic API key'), (model_key, 'Model ID')]:
+            if not v.get(key, '').strip():
+                missing.append(label)
+    elif provider == 'codex':
+        if not shutil.which('codex'):
+            missing.append(CODEX_SETUP)
+    else:
+        missing.append('Unsupported model provider')
     search_provider = v.get('CAREER_SEARCH_PROVIDER') or 'tavily'
+    if require_search and provider == 'codex' and search_provider == 'anthropic':
+        missing.append('Anthropic server-side search requires CAREER_MODEL_PROVIDER=anthropic. '
+                       'To use search with Codex, set CAREER_SEARCH_PROVIDER=tavily.')
     if require_search and search_provider not in ('tavily', 'anthropic'):
         missing.append('Search provider must be tavily or anthropic')
     if require_search and search_provider == 'tavily' and not v.get('TAVILY_API_KEY', '').strip():
@@ -47,6 +64,8 @@ def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY
     numbers = {}
     for key, label in [('CAREER_INPUT_USD_PER_MTOK', 'Input token rate'), ('CAREER_OUTPUT_USD_PER_MTOK', 'Output token rate'),
                        ('CAREER_RUN_CAP_USD', 'Per-run spending limit'), ('CAREER_TOTAL_CAP_USD', 'Total spending limit')]:
+        if not anthropic and not (require_search and key in ('CAREER_RUN_CAP_USD', 'CAREER_TOTAL_CAP_USD')):
+            continue
         try:
             default = 1 if key == 'CAREER_RUN_CAP_USD' and model_key == 'CAREER_FINDER_MODEL' else 0
             number = float(v.get(key) or default)
@@ -60,7 +79,7 @@ def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY
     configured = not missing
     if v.get('CAREER_ALLOW_LIVE') != '1':
         missing.append('Execution is paused until run behavior is reviewed')
-    return {'ready': not missing, 'configured': configured, 'key_present': bool(v.get('ANTHROPIC_API_KEY', '').strip()),
+    return {'model_provider': provider, 'ready': not missing, 'configured': configured, 'key_present': bool(v.get('ANTHROPIC_API_KEY', '').strip()),
             'search_provider': search_provider, 'search_key_present': bool(v.get('TAVILY_API_KEY', '').strip()),
-            'model': v.get(model_key) or 'Not configured', 'missing': missing,
+            'model': 'Codex CLI' if provider == 'codex' else v.get(model_key) or 'Not configured', 'missing': missing,
             'run_cap': numbers.get('CAREER_RUN_CAP_USD', 0), 'total_cap': numbers.get('CAREER_TOTAL_CAP_USD', 0)}

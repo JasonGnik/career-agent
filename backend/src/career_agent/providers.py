@@ -1,11 +1,9 @@
-"""Provider-neutral message boundary. Live Anthropic access is explicit opt-in.
-Only real Anthropic generation is available at runtime. Test fakes live in tests/.
-"""
+"""Provider-neutral message boundary and Anthropic USD accounting."""
 import hashlib
 import json
 import math
 import time
-from .config import settings, readiness
+from .config import model_provider, settings, readiness
 from dataclasses import dataclass
 from .store import ident
 
@@ -35,6 +33,21 @@ def token_rates(model, input_rate, output_rate, tokens):
     return input_rate, output_rate
 
 
+def create_provider(store, scope, run_id, *, search_required=True, **options):
+    provider = AnthropicProvider
+    if model_provider(settings()) == 'codex':
+        from .codex_provider import CodexProvider
+        provider = CodexProvider
+    return provider(store, scope, run_id, search_required=search_required, **options)
+
+
+def forces_tool(stage):
+    return (stage or '').startswith('finder_judge/') or stage in (
+        'finder_rewrite', 'rubric', 'resume_gate', 'profile_import', 'structured_writing',
+        'writing_review', 'writing_revision', 'application_answer_judgment', 'application_navigation',
+    )
+
+
 class AnthropicProvider:
     name = "anthropic"
 
@@ -43,7 +56,7 @@ class AnthropicProvider:
         config = settings()
         if config.get('CAREER_MODEL_PROVIDER') == 'muse-ember':
             raise NotImplementedError('Muse Ember is a reserved provider slot. No client or pricing is implemented.')
-        if config.get('CAREER_MODEL_PROVIDER') not in (None, '', 'anthropic'):
+        if model_provider(config) != 'anthropic':
             raise ValueError('Unknown model provider')
         self.readiness_model = model_key if config.get(model_key) else 'CAREER_OPPORTUNITY_MODEL'
         state = readiness(config, require_search=search_required, model_key=self.readiness_model)
@@ -120,6 +133,8 @@ class AnthropicProvider:
 
     def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
         current = readiness(require_search=self.search_required, model_key=self.readiness_model)
+        if current['model_provider'] != self.name:
+            raise BudgetStop('Model provider changed during this run')
         if not current["ready"]:
             raise BudgetStop("Provider execution paused or configuration incomplete")
         self.run_cap = min(self.run_cap, current["run_cap"])
@@ -138,7 +153,7 @@ class AnthropicProvider:
         if stage == "application_navigation":
             args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
         finder_judge = (stage or '').startswith('finder_judge/')
-        if finder_judge or stage in ('finder_rewrite','rubric','resume_gate','profile_import','structured_writing','writing_review','writing_revision','application_answer_judgment','application_navigation'):
+        if forces_tool(stage):
             if self.model == 'claude-haiku-5-5':
                 args['thinking'] = {'type':'disabled'}
             args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}

@@ -241,6 +241,9 @@ def test_duplicate_notice_and_personal_required_override(store, monkeypatch):
         return form
     card = execute_deck(store,store.claim(),reader=schema)
     assert card['missing'] == [['I agree to binding arbitration']]
+    assert deck(store,SCOPE)['cards'][0]['already_applied'] is None
+    store.put(SCOPE, 'application', 'earlier', dict(job={'company':'Example Studio'},
+              submitted_at='2026-05-01', status='submitted', events=[]))
     assert deck(store,SCOPE)['cards'][0]['already_applied'] == '2026-05-01'
     with pytest.raises(ValueError,match='required'):
         decide(store,SCOPE,1,action='accept',version=card['version'],live=True)
@@ -400,7 +403,7 @@ def test_saved_template_slots_and_edit(store, kind):
     enqueue_prep(store, SCOPE, 1)
     card = execute_deck(store, store.claim(), reader=schema)
     assert card['letter'] == 'Hello Example Studio,\n\nRegarding Engineer.\n\nRegards,\nSample Applicant'
-    assert card['letter_field_ids'] == ['Cover letter'] and card['proof_id'] is None and not card['letter_needs_review']
+    assert card['letter_field_ids'] == ['Cover letter'] and not card['letter_needs_review']
     answer = card['answers']['Cover letter']
     assert answer['source'] == 'letter template' and answer['value'] == ('cover_letter' if kind == 'file' else card['letter'])
     edited = decide(store, SCOPE, 1, action='save', version=card['version'], letter='My reviewed version.')
@@ -438,7 +441,7 @@ def test_template_respects_employer_letter_prohibition(store):
         return form
     enqueue_prep(store, SCOPE, 1)
     card = execute_deck(store, store.claim(), reader=reader)
-    assert card['letter_needs_review'] and not card['letter'] and card['proof_id'] is None
+    assert card['letter_needs_review'] and not card['letter']
 
 
 def test_private_standard_answers_and_current_location(store):
@@ -718,6 +721,12 @@ def test_intake_round_trip_and_manual_materials(store, monkeypatch):
                                ('template', 'Hello {company},\nI am applying for {role}.\n{name}')]:
                 saved = await client.post('/apply-deck/intake', json={'id': key, 'value': value})
                 assert saved.status_code == 200 and saved.json() == {'value': value}
+                assert saved.headers['cache-control'] == 'no-store'
+            response = await client.post('/apply-deck/intake', json={'id': 'standard_answers', 'value': 'Unavailable'})
+            assert response.status_code == 422
+            response = await client.post('/apply-deck/intake', headers={'Sec-Fetch-Site': 'cross-site'},
+                                         json={'id': 'first_name', 'value': 'Unavailable'})
+            assert response.status_code == 403
             response = await client.post('/apply-deck/intake', json={'id': 'template', 'value': '{reason}'})
             assert response.status_code == 422
             response = await client.get('/apply-deck/intake')
@@ -725,7 +734,7 @@ def test_intake_round_trip_and_manual_materials(store, monkeypatch):
             assert rows['first_name'] == 'Sample' and rows['location.city'] == 'Example City'
             assert rows['rule:preferred_name'] == 'Sam' and rows['bank:favorite tool?'] == 'SQL'
             response = await client.get('/apply-deck/1/manual-materials')
-            assert response.status_code == 200
+            assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
             materials = response.json()
             assert materials['letter'] == 'Hello Fixture Inc,\nI am applying for Engineer.\nSample'
             assert materials['answers']['Favorite tool?'] == 'SQL'
@@ -763,11 +772,15 @@ def test_review_deck_orders_eval_yes_first_and_omits_eval_no(store):
     for job_id, _, _, label in jobs:
         if label:
             store.put(SCOPE, 'eval_label', str(job_id), {'job_id': job_id, 'label': label})
-    assert saved_ids(store, SCOPE) == [2, 3, 4, 1]
+    assert saved_ids(store, SCOPE) == [4, 3, 2, 1]
     for job_id, location, posted, _ in jobs:
-        store.put(SCOPE, 'apply_card', f'finder-{job_id}', dict(finder_id=job_id, status='ready',
+        store.put(SCOPE, 'apply_card', f'finder-{job_id}', dict(finder_id=job_id, status='ready', version=1,
             job=dict(company=f'Example {job_id}', title='Engineer', location=location, posted_at=posted.isoformat())))
-    assert [c['finder_id'] for c in deck(store, SCOPE)['cards']] == [4, 3, 2, 1]
+    snapshot = deck(store, SCOPE)
+    assert [c['finder_id'] for c in snapshot['cards']] == [4, 3, 2, 1]
+    assert next(c for c in snapshot['pipeline'] if c['finder_id'] == 5)['status'] == 'skipped'
+    with pytest.raises(ValueError, match='No evaluation label'):
+        decide(store, SCOPE, 5, action='accept', version=1)
     assert store.get(SCOPE, 'eval_label', '5')['label'] == 'no'
     assert store.get(SCOPE, 'apply_card', 'finder-5')['status'] == 'ready'
     assert not store.runs(SCOPE)
@@ -785,3 +798,31 @@ def test_pipeline_uses_recorded_submission_without_promoting_dry_runs(store, mon
     assert statuses == {'finder-1': 'dry_run_filled', 'finder-2': 'submitted',
                         'finder-3': 'rejected_by_user', 'finder-4': 'needs_manual', 'older': 'submitted'}
     assert snapshot['submit_enabled'] is False
+    store.put(SCOPE, 'application', 'finder-1', dict(status='dry_run_filled', accepted_at='2026-12-01',
+        job=dict(company='Example', title='Engineer')))
+    store.put(SCOPE, 'apply_card', 'finder-5', dict(finder_id=5, status='ready',
+        job=dict(company='Example', title='Another role')))
+    pending = next(card for card in deck(store, SCOPE)['cards'] if card['finder_id'] == 5)
+    assert pending['already_applied'] is None
+
+
+def test_private_apply_paths_reject_symlinked_storage(store, tmp_path):
+    from career_agent.apply_deck import attachment
+    from career_agent.deck_intake import save_intake
+
+    elsewhere = tmp_path / 'other-test-data'
+    elsewhere.mkdir()
+    root = store.app_path.parent
+    (root / 'apply-uploads').symlink_to(elsewhere, target_is_directory=True)
+    (root / 'apply-profile.lock').symlink_to(elsewhere / 'lock')
+    with pytest.raises(ValueError, match='symbolic link'):
+        attachment(store, 1, 'Resume', b'%PDF-fixture')
+    with pytest.raises(ValueError, match='symbolic link'):
+        save_intake(store, SCOPE, 'first_name', 'Example')
+    assert not list(elsewhere.iterdir())
+
+    store.put(SCOPE, 'apply_card', 'finder-1', {'screenshot': '/apply-deck/1/screenshot'})
+    (elsewhere / 'finder-1.png').write_bytes(b'fixture')
+    (root / 'apply-screenshots').symlink_to(elsewhere, target_is_directory=True)
+    client = TestClient(create_app(root))
+    assert client.get('/apply-deck/1/screenshot').status_code == 404

@@ -315,8 +315,8 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
                 dict(type='tool_use', name=tool['name'], id='offline', input=data)])
 
     monkeypatch.setattr(packet_writing, 'readiness', lambda **kwargs: {'ready': True})
-    monkeypatch.setattr('career_agent.claim_checker.AnthropicProvider', FakeProvider)
-    monkeypatch.setattr('career_agent.live_eval.finder.AnthropicProvider', FakeProvider)
+    monkeypatch.setattr('career_agent.claim_checker.create_provider', FakeProvider)
+    monkeypatch.setattr('career_agent.live_eval.finder.create_provider', FakeProvider)
     packet = build_packet(w.store, SCOPE, JOB, BuildPacketRequest(form=w.form, use_model=True))
     gate = packet['resume']['gate']
     assert gate['selected'] == 'base' and packet['resume']['flags'][0] == gate['message']

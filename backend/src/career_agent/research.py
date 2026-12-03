@@ -5,7 +5,7 @@ import re
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
-from .providers import AnthropicProvider, BudgetStop
+from .providers import create_provider, BudgetStop
 from .research_models import ResearchSubmission, SourceRead, ResearchMemory, known_employer
 from .research_sources import search_sources, read_sources, source_id, source_evidence, evidence_view
 from .discovery import public_url
@@ -314,7 +314,7 @@ def execute_research(store, run, provider=None, source_loader=None, page_reader=
                 'reason': 'Validated terminal report recovered; no provider request'})
             finish('completed', 'checkpoint_recovered')
             return
-        provider = provider or AnthropicProvider(store, scope, run_id)
+        provider = provider or create_provider(store, scope, run_id)
         from .harness_contracts import record_contract
         record_contract(store, scope, run_id, agent, model=getattr(provider, 'model', None))
         store.finish(scope, run_id, 'running', {'summary': f"Researching {job['company']} {'company context' if agent == 'company' else 'recruiting contacts'}…"})
