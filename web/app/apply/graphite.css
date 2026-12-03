@@ -83,7 +83,7 @@
 .graphite-spec dd { margin: 0; }
 .graphite-spec h1 { font-size: 22px; line-height: 1.35; font-weight: 500; letter-spacing: -.02em; }
 .graphite-location-mode { display: block; margin-top: 2px; color: #cecece; }
-.graphite-brief { display: grid; gap: 14px; margin-top: 18px; }
+.graphite-brief { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 18px; }
 .graphite-brief section { border-top: 1px solid var(--color-border); padding-top: 12px; }
 .graphite-brief h2 { margin-bottom: 6px; }
 .graphite-brief p, .graphite-brief li { color: #cecece; font-size: 15px; line-height: 1.45; }
@@ -180,5 +180,6 @@
   .graphite-brief { gap: 10px; margin-top: 12px; }
   .graphite-brief section { padding-top: 8px; }
   .graphite-brief p, .graphite-brief li { font-size: 14px; line-height: 1.35; }
-  .graphite-brief li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .graphite-brief ul { padding-left: 0; }
+  .graphite-brief li { list-style-position: inside; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
