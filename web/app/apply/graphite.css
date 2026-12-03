@@ -1,0 +1,187 @@
+/* Apply owns these tokens. The pipeline is also rendered in Tracker. */
+.graphite {
+  --color-bg: #0c0c0c;
+  --color-surface: #141414;
+  --color-border: #2e2e2e;
+  --color-ink: #f5f5f5;
+  --color-muted: #ababab;
+  --color-subtle: #202020;
+  --color-primary: #f5f5f5;
+  --color-on-primary: #0c0c0c;
+  --color-accent: #f5f5f5;
+  --color-secondary: #ababab;
+  --font-body: "IBM Plex Sans", sans-serif;
+  --font-display: var(--font-body);
+  --side-pad: clamp(20px, 2vw, 36px);
+  --answer-pad: clamp(22px, 2.5vw, 44px);
+  color-scheme: dark;
+  min-height: 100svh;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font: 400 16px/1.55 var(--font-body);
+}
+.graphite :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+.graphite button, .graphite input, .graphite select, .graphite textarea { border-radius: 0; box-shadow: none; }
+.graphite button:disabled { opacity: .5; }
+.graphite a { color: inherit; text-underline-offset: 3px; }
+.graphite .g-label, .graphite-spec dt, .graphite-posting .label-snapshot-block h2 {
+  font: 500 12px/1.5 var(--font-mono), monospace;
+  text-transform: uppercase;
+  letter-spacing: .075em;
+  color: var(--color-muted);
+}
+.graphite-bar {
+  min-height: 56px;
+  padding: 10px var(--side-pad);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.graphite-brand { display: inline-flex; gap: 12px; align-items: center; font-weight: 500; font-size: 15px; white-space: nowrap; text-decoration: none; }
+.graphite-brand i {
+  width: 17px; height: 17px;
+  border: 1px solid currentColor;
+  background: linear-gradient(currentColor,currentColor) center/1px 100% no-repeat,
+    linear-gradient(currentColor,currentColor) center/100% 1px no-repeat;
+  color: var(--color-muted);
+}
+.graphite-context { border-left: 1px solid var(--color-border); padding-left: 14px; }
+.graphite-mode, .graphite-progress { font: 400 12px/1.5 var(--font-mono), monospace; color: var(--color-muted); }
+.graphite-progress { margin-left: auto; display: flex; align-items: center; gap: 15px; white-space: nowrap; }
+.graphite-progress > :nth-child(2) { color: var(--color-ink); }
+.graphite-segments { display: flex; gap: 4px; }
+.graphite-segments i { position: relative; width: clamp(9px, 2.2vw, 32px); height: 4px; background: var(--color-border); }
+.graphite-segments i[data-done] { background: var(--color-ink); }
+.graphite-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 34.72fr) minmax(0, 65.28fr);
+  grid-template-rows: minmax(0,1fr) auto;
+  height: calc(100svh - 56px);
+  min-height: 480px;
+  border-bottom: 1px solid var(--color-border);
+}
+.graphite-ticks {
+  position: absolute; inset: 12px; z-index: 1; pointer-events: none;
+  --mark: linear-gradient(#828282,#828282);
+  background: var(--mark) left top/14px 1px, var(--mark) left top/1px 14px,
+    var(--mark) right top/14px 1px, var(--mark) right top/1px 14px,
+    var(--mark) left bottom/14px 1px, var(--mark) left bottom/1px 14px,
+    var(--mark) right bottom/14px 1px, var(--mark) right bottom/1px 14px;
+  background-repeat: no-repeat;
+}
+.graphite-posting {
+  grid-row: 1 / span 2;
+  padding: 27px var(--side-pad) 35px;
+  border-right: 1px solid var(--color-border);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.graphite-spec-head { display: flex; align-items: center; justify-content: space-between; }
+.graphite-spec-head h2 { font: inherit; }
+.graphite-spec { margin: 16px 0 26px; border-top: 1px solid var(--color-border); }
+.graphite-spec > div {
+  display: grid; grid-template-columns: minmax(76px, 22%) 1fr; gap: 12px; align-items: baseline;
+  padding: 15px 0; border-bottom: 1px solid var(--color-border);
+}
+.graphite-spec dd { margin: 0; }
+.graphite-spec h1 { font-size: 22px; line-height: 1.35; font-weight: 500; letter-spacing: -.02em; }
+.graphite-description { margin-top: 12px; white-space: pre-wrap; }
+.graphite-description, .graphite-posting .label-snapshot { color: #cecece; }
+.graphite-posting-meta { margin-top: 24px; color: var(--color-muted); font-size: 14px; }
+.graphite-posting-meta p { margin-top: 4px; }
+.graphite-proposal { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.graphite-tabs { flex: none; display: flex; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--color-border); }
+.graphite-tabs button {
+  position: relative; flex: none; max-width: min(230px, 70%);
+  display: flex; align-items: center; gap: 10px; height: 51px; padding: 0 22px;
+  color: var(--color-muted); font-size: 14px; background: transparent; border: 0; border-right: 1px solid var(--color-border);
+}
+.graphite-tabs button span { font: 500 11px var(--font-mono), monospace; }
+.graphite-tabs button b { font-weight: 400; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.graphite-tabs button[aria-selected=true] { box-shadow: inset 0 -2px var(--color-ink); color: var(--color-ink); }
+.graphite-tabs button:focus-visible { outline-offset: -3px; }
+.graphite-scroll { min-height: 0; overflow: auto; display: flex; flex: 1; flex-direction: column; }
+.graphite-question { padding: 31px var(--answer-pad) 24px; overflow-wrap: anywhere; }
+.graphite-question h2 { margin: 12px 0 28px; font-size: clamp(25px, 2.15vw, 34px); font-weight: 500; line-height: 1.23; letter-spacing: -.02em; }
+.graphite-detail { color: var(--color-muted); font-size: 14px; }
+.graphite-question h2 + .graphite-detail { margin: -14px 0 18px; }
+.graphite-answer {
+  position: relative; min-width: 0; display: grid; gap: 10px; margin: 0; padding: 17px 21px;
+  border: 1px solid var(--color-border); background: var(--color-surface);
+}
+.graphite-answer:focus-within { border-color: var(--color-muted); }
+.graphite-answer :is(textarea,input,select) {
+  width: 100%; min-width: 0; max-width: 100%; padding: 0;
+  background: var(--color-surface); color: var(--color-ink); border: 0; font: 400 16.5px/1.6 var(--font-body);
+}
+.graphite-answer :is(textarea,input,select):focus-visible { outline: 0; }
+.graphite-answer textarea { field-sizing: content; min-height: 2lh; resize: vertical; }
+.graphite-answer input::file-selector-button { font: inherit; background: transparent; border: 1px solid var(--color-border); color: var(--color-ink); }
+.graphite-source { margin-top: 28px; padding-left: 20px; border-left: 1px solid var(--color-border); color: #c7c7c7; font-size: 15px; }
+.graphite-source blockquote { margin: 4px 0; white-space: pre-wrap; }
+.graphite-source > * + *, .graphite-source p { margin-top: 6px; }
+.graphite-source small { color: var(--color-muted); }
+.graphite-tools { margin-top: auto; padding: 15px var(--answer-pad); color: var(--color-muted); font-size: 13px; }
+.graphite-tools label { display: inline-flex; align-items: center; gap: 5px; margin: 4px 0; }
+.graphite-extra-actions { display: flex; flex-wrap: wrap; gap: 4px 17px; }
+.graphite-extra-actions button { border: 0; border-bottom: 1px solid transparent; padding: 3px 0; background: none; }
+.graphite-extra-actions button:hover { border-bottom-color: currentColor; }
+.graphite-decision { grid-column: 2; padding: 18px var(--answer-pad); border-top: 1px solid var(--color-border); background: var(--color-bg); }
+.graphite-decision-row { display: flex; align-items: center; gap: 20px; }
+.graphite-decision strong { font-size: 15px; font-weight: 500; }
+.graphite-decision small { display: block; color: var(--color-muted); font: 400 12px/1.5 var(--font-mono), monospace; }
+.graphite-scope { max-width: 210px; color: var(--color-muted); font-size: 12px; line-height: 1.45; }
+.graphite-buttons { display: flex; gap: 10px; margin-left: auto; }
+.graphite-buttons button {
+  display: inline-flex; min-height: 44px; padding: 8px 18px; align-items: center; justify-content: center; gap: 10px;
+  border: 1px solid var(--color-border); background: transparent; font-size: 15px; font-weight: 500;
+}
+.graphite .graphite-yes { background: var(--color-ink); color: var(--color-bg); border-color: var(--color-ink); }
+.graphite-buttons button:hover:enabled { border-color: #9a9a9a; }
+.graphite kbd { padding: 1px 5px; border: 1px solid currentColor; font: 500 11px/1.4 var(--font-mono), monospace; }
+.graphite-decision [role=alert] { margin-bottom: 8px; }
+.graphite-empty, .graphite-support { padding: 32px var(--side-pad); }
+.graphite-empty h1 { font-size: 24px; font-weight: 500; }
+.graphite-support { display: grid; gap: 26px; border-top: 1px solid var(--color-border); }
+.graphite-support h2 { margin-bottom: 7px; font-size: 22px; font-weight: 500; }
+.graphite-support h3 { font-size: 17px; font-weight: 500; }
+.graphite-support nav { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 8px; }
+.graphite :is(.rv-approve,.rv-skip) { padding: 8px 14px; border: 1px solid var(--color-border); color: var(--color-ink); background: var(--color-surface); font: inherit; }
+.graphite :is(.rv-approve,.rv-skip):hover { transform: none; }
+.graphite .apply-fields :is(input,textarea,select) { border-radius: 0; }
+
+@keyframes graphite-question-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes graphite-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  .graphite-question { animation: graphite-question-in 160ms ease-out; }
+  .graphite[data-confirmed] .graphite-answer::before, .graphite-segments i[data-fill]::after {
+    content: ''; position: absolute; inset: -1px -1px auto; height: 1px;
+    background: var(--color-ink); transform-origin: left; animation: graphite-fill 280ms ease-out both;
+  }
+  .graphite-segments i[data-fill]::after { inset: 0; height: 100%; animation-duration: 120ms; animation-delay: 280ms; }
+}
+@media (max-width: 760px) {
+  .graphite { --side-pad: 20px; --answer-pad: 20px; }
+  .graphite-bar { min-height: 72px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
+  .graphite-context { display: none; }
+  .graphite-mode { grid-column: 1 / -1; grid-row: 2; font-size: 11px; }
+  .graphite-progress { justify-self: end; gap: 8px; font-size: 11px; }
+  .graphite-progress .g-label { font-size: 10px; }
+  .graphite-segments { gap: 2px; max-width: 70px; }
+  .graphite-card { display: flex; flex-direction: column; min-height: calc(100svh - 72px); height: auto; }
+  .graphite-ticks { inset: 7px; }
+  .graphite-posting { padding: 22px var(--side-pad); overflow: visible; border-right: 0; border-bottom: 1px solid var(--color-border); }
+  .graphite-spec > div { padding: 9px 0; }
+  .graphite-proposal, .graphite-scroll { overflow: visible; }
+  .graphite-question { padding-block: 24px 14px; }
+  .graphite-decision {
+    position: sticky; z-index: 2; bottom: 0; margin-top: auto;
+    max-height: 58svh; overflow: auto; padding: 12px var(--side-pad) max(12px,env(safe-area-inset-bottom));
+  }
+  .graphite-decision-row { display: grid; grid-template-columns: 1fr auto; gap: 5px 9px; }
+  .graphite-scope { grid-column: 1 / -1; grid-row: 2; max-width: none; font-size: 11px; }
+  .graphite-buttons { grid-column: 2; grid-row: 1; gap: 6px; }
+  .graphite-buttons button { padding: 6px 11px; gap: 7px; }
+}

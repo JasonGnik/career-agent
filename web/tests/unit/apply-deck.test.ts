@@ -26,7 +26,7 @@ test('template and deferred profile answers show their source and review state',
 
 test('application card renders posting evidence alongside editable proposed answers', () => {
   const html = renderToStaticMarkup(createElement(ApplyCard, {
-    live:false, refresh:async () => {},
+    live:false, saveDecision:async () => {},
     card:{finder_id:1, version:1, status:'ready', reason:'',
       job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
         description:'Build reports with customers.'},
@@ -35,10 +35,10 @@ test('application card renders posting evidence alongside editable proposed answ
       answers:{travel:{value:'Yes', reason:'Up to 25%.', source:'standard answer', needs_review:false}}}
   }));
   assert.match(html, /aria-label="Job posting".*Build reports with customers\..*aria-label="Proposed application"/);
-  assert.match(html, /<textarea id="letter"[^>]*>Hello from Jason<\/textarea>/);
+  assert.match(html, /role="tab"[^>]*title="Cover letter"/);
   assert.match(html, /<input[^>]*id="question-travel"[^>]*value="Yes"/);
-  assert.match(html, />Yes <kbd>Y<\/kbd><\/button>/);
-  assert.match(html, />No <kbd>N<\/kbd><\/button>/);
+  assert.match(html, /<kbd aria-hidden="true">Y<\/kbd> Yes<\/button>/);
+  assert.match(html, /<kbd aria-hidden="true">N<\/kbd> No<\/button>/);
 });
 
 test('pipeline keeps dry runs and approved fills separate from submissions', () => {

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { Snapshot } from '../finder/job-card';
+import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
 import { fieldSummary, sourceLabel, type Card, type Field, type Value } from './state';
 
@@ -9,23 +9,30 @@ function AnswerInput({field, value, change, upload, filename}: {
   field: Field; value: Value; change: (v: Value) => void; upload: (file: File) => void; filename?: string
 }) {
   const id = 'question-' + field.id;
-  if (field.type === 'file') return <><input id={id} type="file" accept="application/pdf" onChange={e => {
+  if (field.type === 'file') return <><input id={id} aria-label={field.label || field.id} type="file" accept="application/pdf" onChange={e => {
     if (e.target.files?.[0]) upload(e.target.files[0]);
   }}/>{filename && <small>{filename}</small>}</>;
   if (field.type === 'unsupported') return <p>Complete this control on the employer form.</p>;
   if (['boolean','single_select','multi_select'].includes(field.type)) {
     const multi = field.type === 'multi_select';
     const options = field.type === 'boolean' ? ['Yes','No'].map(v => ({value:v,label:v})) : field.options;
-    return <select id={id} multiple={multi} value={value ?? (multi ? [] : '')} onChange={e =>
+    return <select id={id} aria-label={field.label || field.id} multiple={multi} value={value ?? (multi ? [] : '')} onChange={e =>
       change(multi ? Array.from(e.target.selectedOptions, o => o.value) : e.target.value)}>
       {!multi && <option value="">Choose an answer</option>}{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>;
   }
-  const props = {id, value: typeof value === 'string' ? value : '', onChange:(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value)};
+  const props = {id, 'aria-label': field.label || field.id, value: typeof value === 'string' ? value : '', onChange:(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value)};
   if (field.type === 'textarea') return <textarea rows={3} {...props}/>;
   return <input type={field.type === 'phone' ? 'tel' : ['date','number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
 }
 
-export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean; refresh:()=>Promise<void>; next?:()=>void}) {
+const number = (value: number) => String(value).padStart(2, '0');
+
+export function ApplyCard({card, live, saveDecision, next}: {
+  card: Card; live: boolean; saveDecision: (body: object, animate: boolean) => Promise<void>; next?: () => void
+}) {
+  const [question, setQuestion] = useState(0);
+  const article = useRef<HTMLElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
   const [edits, setEdits] = useState<Record<string,Value>>({});
   const [names, setNames] = useState<Record<string,string>>({});
   const [letter, setLetter] = useState(card.letter ?? '');
@@ -41,7 +48,7 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
     && !card.answers?.[f.id]?.reason.includes('personal acknowledgement')).map(f => f.id);
   const showLetter = letterFields.length > 0 || !!card.letter;
   const values = {...Object.fromEntries(Object.entries(card.answers ?? {}).map(([k,a]) => [k,a.value])), ...edits};
-  if (letter !== card.letter) {
+  if (letter !== (card.letter ?? '')) {
     for (const f of fields) {
       if (letterFields.includes(f.id) && !Object.hasOwn(edits,f.id)) {
         values[f.id] = letter.trim() ? (f.type === 'file' ? 'cover_letter' : letter.trim()) : null;
@@ -58,82 +65,132 @@ export function ApplyCard({card, live, refresh, next}: {card:Card; live:boolean;
   }
   function decide(action: 'accept'|'reject'|'save', anyway=false, note='') {
     return perform(async () => {
-      await api('/apply-deck/' + card.finder_id + '/decision', {method:'POST',
-        body:JSON.stringify({action, version:card.version, edits, letter, anyway, note, live, remember})});
-      await refresh();
+      await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember}, action !== 'save');
     });
+  }
+  const labels = fields.map(f => f.label || f.id);
+  const sections = fields.map(f => f.section?.trim());
+  const repeatedSections = new Set(sections.filter((section, i) => sections.indexOf(section) !== i));
+  const tabLabels = sections.map((section, i) =>
+    section && section.length <= 24 && !repeatedSections.has(section) ? section : labels[i]);
+  if (showLetter) labels.push('Cover letter');
+  const field = fields[question];
+  const isLetter = showLetter && question === fields.length;
+  const answer = field ? card.answers?.[field.id] : undefined;
+  const changed = isLetter ? letter !== (card.letter ?? '') : field && Object.hasOwn(edits, field.id);
+  const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
+
+  function move(to: number, focus = false) {
+    if (!labels.length || busy) return;
+    const position = (to + labels.length) % labels.length;
+    setQuestion(position);
+    const tab = tabs.current?.querySelectorAll<HTMLButtonElement>('button')[position];
+    if (tab && tabs.current) {
+      const delta = tab.getBoundingClientRect().left - tabs.current.getBoundingClientRect().left;
+      if (delta < 0 || delta + tab.offsetWidth > tabs.current.clientWidth) tabs.current.scrollLeft += delta;
+      if (focus) tab.focus({preventScroll:true});
+    }
+  }
+  function editLetter() {
+    if (!showLetter) return;
+    move(fields.length);
+    requestAnimationFrame(() => editRef.current?.focus());
   }
   useEffect(() => {
     function key(e:KeyboardEvent) {
-      if (busy || skipping || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.isComposing ||
-          (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true]'))) return;
+      const target = e.target;
+      const bounds = article.current?.getBoundingClientRect();
+      if (!bounds || bounds.bottom <= 0 || bounds.top >= window.innerHeight || busy || skipping ||
+          e.repeat || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing ||
+          (target instanceof HTMLElement && (target.closest('input,textarea,select,[contenteditable=true]') ||
+           (target !== document.body && !article.current?.contains(target))))) return;
       switch (e.key.toLowerCase()) {
-        case 'y': if (!summary.missing.length) { e.preventDefault(); void decide('accept'); } break;
-        case 'e': e.preventDefault(); editRef.current?.focus(); break;
+        case 'arrowleft':
+        case 'arrowright':
+          e.preventDefault();
+          move(question + (e.key === 'ArrowLeft' ? -1 : 1), tabs.current?.contains(target as Node));
+          break;
+        case 'y': if (!summary.missing.length) {e.preventDefault(); void decide('accept');} break;
+        case 'e': if (showLetter) {e.preventDefault(); editLetter();} break;
         case 'n': e.preventDefault(); void decide('reject'); break;
       }
     }
     window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown',key);
+    return () => window.removeEventListener('keydown', key);
   });
-  const job = card.job;
-  return <article className="rv-card apply-card" aria-busy={busy}>
-    <header className="rv-intro"><div><p className="rv-kicker">{job.company}</p><h1>{job.title}</h1></div>
-      {job.overall != null && <span className="rv-fit">Finder {job.overall} · {job.band}</span>}</header>
-    <div className="apply-split">
-    <section aria-label="Job posting">
-      <h2>Job details</h2>
-      <p>Workplace · {[job.location, job.remote_status !== 'unknown' && job.remote_status].filter(Boolean).join(' · ') || 'Unlisted'}</p>
-      <ul className="rv-job-tags">{[job.employment_type, !job.snapshot && job.salary, job.ats,
-        job.posted_at && 'Posted ' + job.posted_at.slice(0, 10)].filter(Boolean).map((v,i) => <li key={i}>{v}</li>)}</ul>
-      <a href={job.employer_url || job.url} target="_blank" rel="noreferrer">Employer posting ↗</a>
-      {job.snapshot && <Snapshot snapshot={job.snapshot}/>}
-      <h2>Job description</h2>
-      <p className="apply-description">{job.description || 'No description was saved for this posting.'}</p>
-    </section>
-    <section aria-label="Proposed application">
-    <h2>Proposed application</h2>
-    {card.already_applied && <p className="rv-flag">Prior application activity at {job.company} on {card.already_applied}</p>}
-    <fieldset disabled={busy} className="apply-fields">{showLetter && <><label htmlFor="letter" className="rv-kicker">Cover letter{card.letter_needs_review && ' · Needs review'}</label>
-      {!letterFields.length && <small>This form has no cover letter field. Only the answers below will be filled.</small>}
-      <textarea id="letter" rows={9} ref={editRef} value={letter} onChange={e => setLetter(e.target.value)}/>
-    </>}
-      {card.flags?.map(flag => <small key={flag}>{flag}</small>)}
-      <h2>Application questions</h2><p>{summary.total} questions · {summary.filled} pre-filled · {needYou.length} need you</p>
-      {fields.map(f => {
-        const a = card.answers![f.id];
-        const changed = Object.hasOwn(edits,f.id);
-        const change = (v:Value) => setEdits(prev => ({...prev,[f.id]:v}));
-        return <div key={f.id} className={'apply-field' + (summary.missing.includes(f) ? ' missing' : '')}>
-          <label htmlFor={'question-' + f.id}>{f.label || f.id}{f.required && ' *'}</label>
-          {f.description && <small>{f.description.replace(/<[^>]+>/g,' ')}</small>}
-          <AnswerInput field={f} value={values[f.id]} change={change} filename={names[f.id] || card.attachments?.[String(a.value)]}
-            upload={file => void perform(async () => {
-              const data = new FormData(); data.append('file',file);
-              const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(f.id)}`,{method:'POST',body:data});
-              change(result.token); setNames(prev => ({...prev,[f.id]:file.name}));
-            })}/>
-          <small>{changed ? 'Your edit' : sourceLabel(a)}{!changed && a.value && a.source === 'standard answer' && a.needs_review && ' · Needs review'}{!changed && a.reason && ' · ' + a.reason}</small>
-          {!changed && !!a.evidence?.length && <details><summary>Answer evidence</summary>
-            {a.evidence.map((item,i) => <p key={i}>{item.quote || (item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id)}</p>)}</details>}
-        </div>;
-      })}
-      {(Object.keys(edits).length > 0 || fields.some(f => card.answers?.[f.id]?.source === 'model draft')) &&
-        <label><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> Save eligible answers for reuse</label>}
-      </fieldset>
-    </section>
-    </div>
-    <p className="finder-muted">Prep cost ${(card.cost_usd ?? 0).toFixed(4)}{card.held_usd ? ' · Outstanding reservation $' + card.held_usd.toFixed(4) : ''}</p>
-    {error && <p className="rv-message" role="alert">{error}</p>}
-    {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
-      <div className="rv-actions"><button className="rv-approve" disabled={busy || !!summary.missing.length} onClick={() => decide('accept')}>Yes <kbd>Y</kbd></button>
-        {!!summary.missing.length && <button className="finder-new" disabled={busy} onClick={() => decide('accept',true)}>Yes, with missing answers</button>}
-        <button className="rv-skip" disabled={busy} onClick={() => decide('reject')}>No <kbd>N</kbd></button>
-        <button className="finder-new" disabled={busy} onClick={() => setSkipping(true)}>Skip with reason</button>
-        {showLetter && <button className="finder-new" disabled={busy} onClick={() => editRef.current?.focus()}>Edit <kbd>E</kbd></button>}
-        {(letter !== card.letter || Object.keys(edits).length > 0) &&
-          <button className="finder-new" disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-        {next && <button className="finder-new" disabled={busy} onClick={next}>Next card</button>}
+  function change(value: Value) {
+    setEdits(prev => ({...prev, [field.id]:value}));
+  }
+  return <article ref={article} className="graphite-card" aria-busy={busy}>
+    <i className="graphite-ticks" aria-hidden="true"/>
+    <Posting card={card}/>
+    <section className="graphite-proposal" aria-label="Proposed application">
+      {!!labels.length && <div className="graphite-tabs" ref={tabs} role="tablist" aria-label="Application questions">
+        {labels.map((label, i) => <button key={i} role="tab" id={'apply-tab-' + i} aria-selected={question === i}
+          aria-controls="apply-proposal" tabIndex={question === i ? 0 : -1} disabled={busy} aria-label={label} title={label} onClick={() => move(i)}>
+          <span aria-hidden="true">{number(i + 1)}</span><b>{tabLabels[i] || label}</b>
+        </button>)}
       </div>}
+      <div className="graphite-scroll">
+        <div className="graphite-question" key={question} role="tabpanel" id="apply-proposal"
+          aria-labelledby={labels.length ? 'apply-tab-' + question : undefined}>
+          <p className="g-label">{isLetter ? 'Document' : 'Question'} {number(labels.length ? question + 1 : 0)} / {number(labels.length)}</p>
+          <h2>{labels[question] || 'No application questions'}</h2>
+          {field?.description && <p className="graphite-detail">{field.description.replace(/<[^>]+>/g,' ')}</p>}
+          <fieldset className="graphite-answer" disabled={busy}>
+            <label className="g-label" htmlFor={isLetter ? 'letter' : field ? 'question-' + field.id : undefined}>
+              {isLetter ? 'Proposed cover letter' : 'Proposed answer'}{field?.required && ' · Required'}
+            </label>
+            {isLetter ? <textarea ref={editRef} id="letter" rows={6} aria-label="Cover letter" value={letter}
+              onChange={e => setLetter(e.target.value)}/> : field ? <AnswerInput field={field} value={values[field.id]}
+              filename={names[field.id] || card.attachments?.[String(values[field.id])]} change={change}
+              upload={file => void perform(async () => {
+                const data = new FormData(); data.append('file',file);
+                const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(field.id)}`,{method:'POST',body:data});
+                change(result.token); setNames(prev => ({...prev,[field.id]:file.name}));
+              })}/> : <p>This form has no editable answers.</p>}
+          </fieldset>
+          {!!labels.length && <div className="graphite-source">
+            <h3 className="g-label">Source{answer && ' · ' + sourceLabel(answer)}</h3>
+            {answer?.evidence?.map((item,i) => <div key={i}>
+              {(item.source_kind || item.source_ref) && <small>{[item.source_kind, item.source_ref].filter(Boolean).join(' · ')}</small>}
+              {item.quote && <blockquote>{item.quote}</blockquote>}
+              {!item.quote && (item.finder_id || item.id) && <p>{item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id}</p>}
+            </div>)}
+            {!answer?.evidence?.some(item => item.quote) && <p>No source excerpt recorded.</p>}
+            {answer?.reason && <p className="graphite-detail">{answer.reason}</p>}
+            {changed && <p>Your edit · Original source shown above</p>}
+            {(answer?.needs_review || (isLetter && card.letter_needs_review)) && !changed && <p>Needs review</p>}
+          </div>}
+          {isLetter && !letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}
+        </div>
+        <aside className="graphite-tools" aria-label="Application actions">
+          {card.already_applied && <p>Prior application activity at {card.job.company} on {card.already_applied}</p>}
+          {card.flags?.map(flag => <p key={flag}>{flag}</p>)}
+          <p>{summary.total} questions · {summary.filled} filled · {needYou.length} need you</p>
+          {(Object.keys(edits).length > 0 || fields.some(f => card.answers?.[f.id]?.source === 'model draft')) &&
+            <label><input type="checkbox" disabled={busy} checked={remember} onChange={e => setRemember(e.target.checked)}/> Save eligible answers for reuse</label>}
+          <div className="graphite-extra-actions">
+            {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
+            {dirty && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
+            {!!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
+            <button disabled={busy || skipping} onClick={() => setSkipping(true)}>Skip with reason</button>
+            {next && <button disabled={busy} onClick={next}>Next card</button>}
+          </div>
+        </aside>
+      </div>
+    </section>
+    <footer className="graphite-decision">
+      {error && <p role="alert">{error}</p>}
+      {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
+        <div className="graphite-decision-row">
+          <div><strong>Keep this answer?</strong><small>← → questions</small></div>
+          <p className="graphite-scope">Yes {live ? 'approves live submission' : 'approves a dry run'}. No skips this application.</p>
+          <div className="graphite-buttons">
+            <button className="graphite-yes" disabled={busy || !!summary.missing.length} onClick={() => decide('accept')}><kbd aria-hidden="true">Y</kbd> Yes</button>
+            <button disabled={busy} onClick={() => decide('reject')}><kbd aria-hidden="true">N</kbd> No</button>
+          </div>
+        </div>}
+    </footer>
   </article>;
 }

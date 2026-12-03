@@ -4,7 +4,7 @@ export type Value = string | string[] | null;
 export type Field = {id: string; name?:string; label: string; type: string; required: boolean; alternative_group?: string;
   options: {value: string; label: string}[]; section?: string; description?: string};
 export type Answer = {value: Value; source: string; reason: string; needs_review: boolean;
-  evidence?: {quote?: string; source_kind?:string; id?:string; finder_id?:number}[]};
+  evidence?: {quote?: string; source_kind?:string; source_ref?:string; id?:string; finder_id?:number}[]};
 export type Card = {finder_id: number; version: number; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
   job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
     salary?: string; overall?: number; band?: string; description?: string; snapshot?: JobSnapshot;
