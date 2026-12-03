@@ -284,7 +284,7 @@ def fill_workday(store, scope, card, form, screenshot, event):
                                                        value='\n'.join([text, *values]), step=step))
                         page.screenshot(path=str(shot), full_page=True)
                         page.screenshot(path=str(screenshot), full_page=True)
-                        if not captured or not guard.observed_draft:
+                        if not captured or not guard.saved_sections or guard.failed_sections:
                             raise ValueError('Workday saved draft could not be verified.')
                         if replay and set(captured) != {f.id for f in form.fields}:
                             raise ValueError('Workday questions changed since review.')

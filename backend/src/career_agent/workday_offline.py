@@ -130,7 +130,7 @@ function step(n) {
       values[e.name||e.dataset.automationId||e.tagName]=e.files?.[0]?.name||
         (e.type==='radio'?e.parentElement.innerText.trim():e.type==='checkbox'?(e.checked?'Yes':'No'):e.selectedOptions?.[0]?.text||e.value);
     }
-    const r=await write(draft+'source',JSON.stringify(values));if(r.ok) setTimeout(()=>step(n+1),40);
+    const r=await write(draft+'source',JSON.stringify(values));if(r.ok || mode==='unsaved') setTimeout(()=>step(n+1),40);
   });
 }
 </script>"""
@@ -160,7 +160,7 @@ def local_wizard(mode='normal'):
                     updated['legalNameSection_firstName'] = 'Example'
                 saved.update(updated)
             requests.append(('POST', self.path))
-            self.send_response(200)
+            self.send_response(503 if mode == 'unsaved' and self.path.endswith('/source') else 200)
             self.end_headers()
             if self.path.endswith('/finalize'):
                 receipt = {'id': 'fixture-receipt'} if mode != 'unconfirmed' else {}

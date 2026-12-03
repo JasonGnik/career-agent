@@ -206,7 +206,7 @@ def test_yes_resumes_saved_draft_and_uses_approved_answers_once(store, monkeypat
             return
         assert result['attachment_mode'] == 'original' and result['submit_clicked']
         review = result['readback'][-1]['value']
-        assert 'candidate.pdf' in review and 'Edited' in review and 'dry-run-' not in review
+        assert f'candidate-{card["hashes"]["resume"][:16]}.pdf' in review and 'Edited' in review and 'dry-run-' not in review
         assert apply_deck.execute_deck(store, run)['status'] == final
         assert sum(path.endswith('/finalize') for _, path in requests) == 1
         tracked = store.get(SCOPE, 'application', 'finder-2')
@@ -216,7 +216,7 @@ def test_yes_resumes_saved_draft_and_uses_approved_answers_once(store, monkeypat
 
 
 def test_second_finder_card_cannot_submit_same_workday_requisition(store):
-    old_url = URL.replace('/en-US', '').replace('/Sample-City/', '/Alternate-Location/')
+    old_url = URL.replace('/en-US', '').replace('/Careers/', '/External/').replace('/Sample-City/', '/Alternate-Location/')
     store.put(SCOPE, 'application','finder-9', dict(status='verification_pending',
         job={'employer_url':old_url}, events=[]))
     with store.db() as db, pytest.raises(ValueError, match='unresolved attempt'):
@@ -269,17 +269,30 @@ def test_persisted_files_are_bound_to_their_own_slots():
         browser = pw.chromium.launch()
         page = browser.new_page()
         page.set_content(''.join(f'<section><h3>{label}</h3><span data-automation-id="file-upload-item-name">{name}</span></section>'
-                                 for label,name in [('Resume/CV','letter.pdf'), ('Cover letter','cv.pdf')]))
+                                 for label,name in [('Resume/CV','letter-'+'b'*16+'.pdf'), ('Cover letter','cv-'+'a'*16+'.pdf')]))
         fields = [FormField(**data, section='My Experience') for data in page.evaluate(SCAN)]
         assert [f.id for f in fields] == ['resumeUpload','coverLetterUpload']
         for f in fields:
             f.id = f.section + '/' + f.id
         form = ApplicationForm(ats='workday',board='example',job_id='1',title='Role',source_url=URL,apply_url=URL,fields=fields)
-        card = dict(files={'resume':'cv.pdf','cover_letter':'letter.pdf'},
+        card = dict(files={'resume':'cv.pdf','cover_letter':'letter.pdf'}, hashes={'resume':'a'*64,'cover_letter':'b'*64},
                     answers={f.id:{'value':role} for f,role in zip(fields, ('resume','cover_letter'))})
         with pytest.raises(ValueError, match='approved attachment'):
             verify_saved_step(page,'My Experience',form,card)
         browser.close()
+
+
+def test_review_without_successful_draft_save_is_not_ready(store, monkeypatch):
+    card, requests = run_browser(store, monkeypatch, 'unsaved')
+    assert card['status'] == 'needs_manual' and not card.get('workday_reviewed')
+    assert 'saved draft could not be verified' in card['reason']
+    assert not any(path.endswith('/finalize') for _,path in requests)
+
+
+def test_legacy_failed_dry_run_can_prepare_but_not_a_live_attempt():
+    card = {'job':{'ats':'workday'}, 'accepted_at':'yesterday', 'status':'needs_manual', 'authorized_submit':False}
+    assert apply_deck.legacy_workday_draft(card)
+    assert not apply_deck.legacy_workday_draft({**card, 'authorized_submit':True})
 
 
 def test_unique_secrets_and_redacted_exception(tmp_path):

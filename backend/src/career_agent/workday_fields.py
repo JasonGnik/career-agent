@@ -446,6 +446,11 @@ def verify_attachment_names(page, approved):
         raise ValueError('Workday shows an additional saved attachment. Review its file on the employer form.')
 
 
+def upload_filename(path, digest):
+    # Workday can retain an earlier attachment with the same basename after a failed replacement.
+    return f'{path.stem[:100]}-{digest[:16]}{path.suffix}'
+
+
 def verify_saved_step(page, step, form, card):
     """Check the independently reopened draft without writing the proposed values again."""
     controls = {f['id']: f for f in page.evaluate(SCAN)}
@@ -457,7 +462,7 @@ def verify_saved_step(page, step, form, card):
         live = controls.pop(local_id, None)
         answer = card['answers'][field.id]['value']
         if field.file_upload and answer:
-            filename = Path(card['files'][answer]).name
+            filename = upload_filename(Path(card['files'][answer]), card['hashes'][answer])
             approved_files.append(filename)
             control = page.locator(_attr('data-career-field', local_id))
             if not live or live['raw_type'] != 'file' or observed(control, field) != filename:
@@ -518,7 +523,7 @@ def write_complete_date(page, text):
 
 
 
-def write_control(control, field, answer, paths, hashes):
+def write_control(control, field, answer, paths, hashes, *, originals):
     value = answer.value
     if not value or control.first.is_disabled() or control.first.get_attribute('readonly') is not None:
         return
@@ -527,7 +532,8 @@ def write_control(control, field, answer, paths, hashes):
         content = path.read_bytes()
         if hashlib.sha256(content).hexdigest() != hashes.get(value):
             raise ValueError('Workday attachment changed since preparation.')
-        control.set_input_files({'name': path.name, 'mimeType': 'application/pdf', 'buffer': content})
+        filename = upload_filename(path, hashes[value]) if originals else path.name
+        control.set_input_files({'name': filename, 'mimeType': 'application/pdf', 'buffer': content})
         try:  # Workday uploads asynchronously; advancing before it finishes drops the attachment.
             control.page.get_by_text(re.compile(r'successfully uploaded', re.I)).first.wait_for(timeout=20000)
         except PlaywrightTimeout:
@@ -660,12 +666,20 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 close_popups(page)
                 if f.file_upload and answer.value and answer.value not in paths:
                     raise ValueError('Approved Workday attachment is unavailable.')
-                if replay and not answer.value and f.type in ('text', 'textarea', 'url', 'email', 'phone', 'number'):
-                    if observed(control, f):
+                if replay and not answer.value and observed(control, f):
+                    if f.type == 'boolean':
+                        control.set_checked(False)
+                    elif f.raw_type == 'select':
+                        control.select_option([] if f.type == 'multi_select' else '')
+                    elif f.type in ('text', 'textarea', 'url', 'email', 'phone', 'number', 'date'):
                         control.fill('')
+                        control.blur()
                 else:
-                    write_control(control, f, answer, paths, hashes)
-            expected = paths[answer.value].name if f.file_upload and answer.value in paths else answer.value
+                    write_control(control, f, answer, paths, hashes, originals=originals)
+            expected = answer.value
+            if f.file_upload and answer.value in paths:
+                path = paths[answer.value]
+                expected = upload_filename(path, hashes[answer.value]) if originals else path.name
             written[f.id] = (f, answer, expected, hashes.get(answer.value) if f.file_upload else None)
         page.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')

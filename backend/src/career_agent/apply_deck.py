@@ -99,8 +99,9 @@ def require_review_label(db, scope, job_id):
 
 def legacy_workday_draft(card):
     return (card['job'].get('ats') == 'workday' and not card.get('workday_reviewed')
-            and not card.get('authorized_submit') and card['status'] in
-            ('unsupported', 'ready', 'needs_you', 'dry_run_filled'))
+            and not card.get('authorized_submit') and (
+                card['status'] in ('unsupported', 'ready', 'needs_you', 'dry_run_filled') or
+                card['status'] == 'needs_manual' and card.get('accepted_at') and card.get('authorized_submit') is False))
 
 
 def submission_identity(url):
@@ -109,7 +110,7 @@ def submission_identity(url):
         return None
     if posting.ats == 'workday':
         req = posting.job_id.rsplit('/', 1)[-1].rsplit('_', 1)[-1]
-        return posting.ats, posting.host.split('.')[0], posting.board, req
+        return posting.ats, posting.host.split('.')[0], req
     return posting.apply_url
 
 
@@ -382,6 +383,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 raise ValueError('Invalid answer type.')
             if isinstance(value, str):
                 value = value.strip()
+            if (form.ats == 'workday' and not value and answers[key]['value'] and f.raw_type in ('prompt', 'radio')):
+                raise ValueError('Choose a replacement for this saved Workday selection.')
             if value and f.file_upload:
                 if not re.fullmatch('[0-9a-f]{64}', value):
                     raise ValueError('Choose a local PDF for this field.')
