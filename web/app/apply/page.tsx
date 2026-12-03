@@ -2,13 +2,12 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { PreparationQuestions } from './preparation-questions';
 import { FoundJobs } from './found-jobs';
 import { ReviewBar } from './review-bar';
 import { ApplyCard } from './card';
 import { ApplicationIntake } from './intake';
 import { ApplicationPipeline } from './pipeline';
-import { reviewable, type Deck } from './state';
+import { reviewStack, type Deck } from './state';
 import '../review/review.css';
 import '../finder/finder.css';
 import './style.css';
@@ -37,7 +36,7 @@ export default function ApplyPage() {
     const timer = setInterval(() => {if (!deciding.current) void refresh();}, 4000);
     return () => {clearInterval(timer); generation.current++;};
   },[refresh]);
-  const cards = data?.cards.filter(reviewable) ?? [];
+  const cards = reviewStack(data?.cards ?? []);
   const card = cards.find(item => item.finder_id === selectedId) ?? cards[0];
   // Keep the open draft selected when another preparation finishes ahead of it.
   useEffect(() => {setSelectedId(card?.finder_id);}, [card?.finder_id]);
@@ -61,6 +60,7 @@ export default function ApplyPage() {
         // CSS draws the answer line first, then fills this application's segment.
         await new Promise(resolve => window.setTimeout(resolve, 440));
       }
+      setSelectedId(undefined);
       await refresh();
     } finally {
       setConfirmedId(undefined);
@@ -90,8 +90,6 @@ export default function ApplyPage() {
         <p>{data.counts.ready || 0} prepared · {data.counts.preparing || 0} preparing · {data.counts.needs_you || 0} need you · {data.counts.unsupported || 0} unsupported · ${data.cost_usd.toFixed(4)} total</p>
       </>}
     </header>
-    {data?.cards.filter(item => item.status === 'needs_input').map(item =>
-      <PreparationQuestions key={item.finder_id + '-' + item.version} card={item} refresh={refresh}/>)}
     <ApplicationIntake/>
     {data && <ApplicationPipeline items={data.pipeline ?? data.cards} review={openReview} retry={async id => {
       try {await api('/apply-deck/' + id + '/retry', {method: 'POST'}); await refresh();}

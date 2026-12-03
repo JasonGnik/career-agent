@@ -11,7 +11,7 @@ from .applications import tracker_summary
 
 
 class Decision(StrictModel):
-    action: Literal['accept','reject','save']
+    action: Literal['accept','reject','save','later']
     version: int
     edits: dict[str, str | list[str] | None] = Field(default_factory=dict)
     letter: str | None = Field(default=None, max_length=12000)
@@ -93,7 +93,7 @@ def deck_router(store, scope):
     @router.post('/{job_id}/attachment')
     def upload(job_id: int, field: str, file: UploadFile = File()):
         card = store.get(scope, KIND, app_id(job_id))
-        if not card or card['status'] not in ('ready','needs_you','needs_input') or not any(
+        if not card or card['status'] not in ('ready','needs_you','awaiting_answer') or not any(
                 f['id'] == field and f['type'] == 'file' for f in card['form']['fields']):
             raise HTTPException(409, 'File field unavailable.')
         try:

@@ -1,4 +1,6 @@
-"""Prepare and replay a candidate’s saved Workday draft. Authentication never enters the application readback."""
+"""Drive one approved Workday application on a single browser page. Authentication never enters the application readback."""
+import hashlib
+import os
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,9 +12,8 @@ from .deck_answers import load_profile
 from .deck_browser import dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
 from .workday_accounts import WorkdayAccount
-from .workday_dom import SCAN, STEP
-from .ats_filler import _attr
-from .workday_fields import fill_step, verify_attachment_names, verify_saved_step
+from .workday_dom import REVIEW_ANSWER, SCAN, STEP
+from .workday_fields import fill_step, verify_attachment_names
 from .workday_guard import WorkdayGuard
 
 
@@ -153,7 +154,8 @@ def open_wizard(page, guard, account, event):
         [...document.querySelectorAll('button,a')].some(b=>/^(apply manually|sign in with email|continue application)$/i.test(b.innerText.trim()))""")
     if manual.count():
         manual.click()
-    authenticate(page, guard, account, event)
+    with account.signing_in():
+        authenticate(page, guard, account, event)
     for _ in range(20):
         step = page.wait_for_function(STEP, timeout=18000).json_value()
         if step.casefold() == 'my information':
@@ -161,33 +163,19 @@ def open_wizard(page, guard, account, event):
         back = action(page, 'Back').or_(action(page, 'Previous'))
         back.click()
         page.wait_for_function(f"prev => {{const step=({STEP})(); return step && step !== prev}}", arg=step)
-    raise ValueError('Workday could not reopen the first step of the saved draft.')
+    raise ValueError('Workday did not expose the first application step.')
 
 
-def clear_reviewed_uploads(page, guard, card, step, *, replay):
-    if not guard.observed_draft or replay and card.get('workday_draft_id') != guard.draft_id:
-        return
+def replace_existing_resume(page, guard):
     page.evaluate(SCAN)
-    for row in card.get('readback', []):
-        name = row.get('value')
-        placeholder = row.get('sha256') and name in ('dry-run-resume.pdf', 'dry-run-cover-letter.pdf',
-                                                      'dry-run-attachment.pdf')
-        if row.get('step') != step or not (placeholder or replay and row.get('saved_attachment') == name and name):
-            continue
-        field_id = row['id'].split('/', 1)[-1]
-        if row['label'] == 'Resume/CV':
-            field_id = 'resumeUpload'
-        slot = page.locator(_attr('data-career-upload-slot', field_id))
-        item = slot.locator('[data-automation-id=file-upload-item]').filter(has=page.get_by_text(name, exact=True))
-        if replay and (slot.count() != 1 or item.count() != 1):
-            raise ValueError('Workday saved attachment changed since review.')
-        if item.count() == 1:
-            guard.replacing_attachment = True
-            try:
-                item.locator('[data-automation-id=delete-file]').click()
-                item.wait_for(state='detached')
-            finally:
-                guard.replacing_attachment = False
+    items = page.locator('[data-career-upload-slot="resumeUpload"] [data-automation-id=file-upload-item]:visible')
+    if items.count() == 1:
+        guard.replacing_attachment = True
+        try:
+            items.locator('[data-automation-id=delete-file]').click()
+            items.wait_for(state='detached')
+        finally:
+            guard.replacing_attachment = False
 
 
 def advance_step(page, button, step):
@@ -202,9 +190,9 @@ def advance_step(page, button, step):
         page.wait_for_function(advanced, arg=step, timeout=16000)
 
 
-def submit_review(page, guard, card, rows, text, result):
-    if not guard.observed_draft or guard.draft_id != card.get('workday_draft_id'):
-        raise ValueError('Workday saved draft identity changed.')
+def submit_review(page, guard, rows, text, result):
+    if not guard.observed_draft:
+        raise ValueError('Workday application identity could not be verified.')
     resume = [r for r in rows if r.get('sha256') and re.search(r'resume|résumé|\bcv\b', r['label'], re.I)]
     if not resume or not all(r['value'] in text for r in resume):
         raise ValueError('Workday Review did not show the approved resume.')
@@ -226,35 +214,53 @@ def submit_review(page, guard, card, rows, text, result):
         page.wait_for_timeout(250)
 
 
-def fill_workday(store, scope, card, form, screenshot, event):
+def fill_workday(store, scope, card, form, screenshot, event, await_answer):
     root = store.app_path.parent
-    profile, _, cfg = load_profile(store, scope)
+    profile, files, cfg = load_profile(store, scope)
     facts = profile_summary(store, scope)['facts']
     account = WorkdayAccount(root, urlsplit(card['job']['employer_url']).hostname, profile.get('email'))
     screenshot.parent.mkdir(parents=True, exist_ok=True)
-    replay = card['status'] == 'filling'
-    live = bool(replay and card.get('authorized_submit') and submit_enabled())
-    if replay and card.get('authorized_submit') and not live:
+    if card['status'] != 'filling' or not card.get('accepted_at'):
+        raise ValueError('Workday requires approval before opening an application.')
+    live = bool(card.get('authorized_submit'))
+    if live and not submit_enabled():
         raise ValueError('Live submission was disabled after approval.')
+    if not card.get('offline') and not live:
+        raise ValueError('Enable live submission before starting a Workday application.')
+    card = {**card, 'files':files, 'hashes':{k:hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()}}
     placeholders = not live and dry_run_placeholder_files()
-    captured, answers = {}, {}
-    verifying = False
-    verified = set()
     result = dict(status='needs_manual', reason='', readback=[], submit_clicked=False,
                   attachment_mode='original' if live else 'placeholder' if placeholders else 'skipped')
     with TemporaryDirectory(dir=screenshot.parent) as tmp, sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        desktop = os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')
+        headed = bool(live and desktop)
+        # A background application tab still needs compositor frames for Workday's controls.
+        flags = ['--disable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] if headed else []
+        browser = pw.chromium.launch(headless=not headed, args=flags)
         try:
             context = browser.new_context(service_workers='block', accept_downloads=False)
             page = context.new_page()
             page.set_default_timeout(8000)
-            guard = WorkdayGuard(context, page, form, card.get('workday_draft_id'))
+            screenshots_available = True
+
+            def capture(path):
+                nonlocal screenshots_available
+                if screenshots_available:
+                    try:
+                        page.screenshot(path=str(path), full_page=True, timeout=2000)
+                        return True
+                    except PlaywrightError:
+                        # Some virtual displays render the form but cannot capture the surface.
+                        screenshots_available = False
+                return False
+
+            guard = WorkdayGuard(context, page, form)
             try:
                 response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
                 if not response or response.status >= 400:
                     raise ValueError('Workday posting is unavailable.')
                 open_wizard(page, guard, account, event)
-                for number in range(1, 41 if live else 21):
+                for number in range(1, 21):
                     step = page.wait_for_function(STEP, timeout=18000).json_value()
                     shot = screenshot.with_stem(f'{screenshot.stem}-step{number}')
                     if step == 'Review':
@@ -288,80 +294,61 @@ def fill_workday(store, scope, card, form, screenshot, event):
                             Array.from(e.selectedOptions,o=>o.text).join(', ') : e.value].filter(Boolean).join(' · '))""")
                         result['readback'].append(dict(id='workday-review', label='Workday Review', status='observed',
                                                        value='\n'.join([text, *values]), step=step))
-                        page.screenshot(path=str(shot), full_page=True)
-                        page.screenshot(path=str(screenshot), full_page=True)
-                        if not captured or not guard.saved_sections or guard.failed_sections:
-                            raise ValueError('Workday saved draft could not be verified.')
-                        if replay and set(captured) != {f.id for f in form.fields}:
-                            raise ValueError('Workday questions changed since review.')
-                        if live and not verifying:
-                            # A step can advance even when Workday retained the previous answer.
-                            # Discard client state and inspect the persisted draft on a fresh page load.
-                            verifying = True
-                            page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
-                            open_wizard(page, guard, account, event)
-                            continue
-                        verify_attachment_names(page, [r['value'] for r in result['readback']
-                                                       if r.get('sha256') or r.get('saved_attachment')])
+                        capture(shot)
+                        if not guard.saved_sections or guard.failed_sections:
+                            raise ValueError('Workday did not accept an application step.')
+                        for row in result['readback']:
+                            if row.get('candidate_answer'):
+                                values = row['value'] if isinstance(row['value'], list) else [row['value']]
+                                if not body.evaluate(REVIEW_ANSWER, {'label':row['label'], 'values':values}):
+                                    raise ValueError('Workday Review did not show your answer to ' + row['label'])
+                        verify_attachment_names(page, [r['value'] for r in result['readback'] if r.get('sha256')])
                         guard.locked = True
                         if live:
-                            if verified != set(captured):
-                                raise ValueError('Workday could not verify every saved answer.')
-                            submit_review(page, guard, card, result['readback'], text, result)
-                        elif replay:
-                            result.update(status='dry_run_filled', reason='Reached Workday Review; not submitted (dry run)')
+                            submit_review(page, guard, result['readback'], text, result)
                         else:
-                            resumes = [f for f in captured.values() if f.file_upload and re.search(
-                                r'resume|résumé|\bcv\b', f.name + ' ' + f.label, re.I)]
-                            if not resumes:
-                                raise ValueError('Workday did not expose a resume upload slot in the saved draft.')
-                            if not any(answers[f.id]['value'] for f in resumes):
-                                for f in resumes:
-                                    answers[f.id]['needs_review'] = True
-                                result.update(status='needs_input', reason='Choose a resume to complete Workday preparation.')
-                            else:
-                                result.update(status='ready', workday_reviewed=True)
+                            result.update(status='dry_run_filled', reason='Reached Workday Review in the offline fixture.')
                         break
                     settle(page)
                     next_button = action(page, 'Save and Continue').or_(action(page, 'Next'))
                     next_button.wait_for()
-                    if verifying:
-                        verified.update(verify_saved_step(page, step, form, card))
-                        advance_step(page, next_button, step)
-                        continue
-                    clear_reviewed_uploads(page, guard, card, step, replay=live)
                     folder = Path(tmp) / str(number)
                     folder.mkdir()
-                    rows, gaps, fields, step_answers = fill_step(page, form, step, store, scope, card,
-                        profile, cfg, facts, folder, placeholders, originals=live)
-                    captured.update({f.id: f for f in fields})
-                    answers.update(step_answers)
-                    for row in rows:
-                        row['id'] = f"{number}/{row['id']}"
-                    result['readback'].extend(rows)
-                    page.screenshot(path=str(shot), full_page=True)
-                    if gaps:
+                    if live:
+                        replace_existing_resume(page, guard)
+                    written = {}
+                    candidate_answers = set()
+                    while True:
+                        with TemporaryDirectory(dir=folder) as attempt:
+                            rows, gaps, fields, answers = fill_step(page, form, step, store, scope, card,
+                                profile, cfg, facts, Path(attempt), placeholders, originals=live, written=written)
+                        if not gaps:
+                            break
                         if not live and not placeholders and any(f.file_upload for f in gaps):
                             raise ValueError('Workday requires an attachment and dry-run uploads are disabled.')
-                        if not replay and all(f.type != 'unsupported' for f in gaps):
-                            result['status'] = 'needs_input'
-                        raise ValueError('Workday needs answers: ' + ', '.join(f.label for f in gaps))
+                        gap_ids = {step + '/' + f.id for f in gaps}
+                        pending = [f.model_copy(update={'required':True}) for f in fields if f.id in gap_ids]
+                        for key in gap_ids:
+                            answers[key]['value'] = None
+                        card = await_answer(page, step, card, pending, {key:answers[key] for key in gap_ids})
+                        candidate_answers.update(gap_ids)
+                    for row in rows:
+                        row['candidate_answer'] = step + '/' + row['id'] in candidate_answers
+                        row['id'] = f"{number}/{row['id']}"
+                    result['readback'].extend(rows)
+                    capture(shot)
                     advance_step(page, next_button, step)
                 else:
                     raise ValueError('Workday wizard exceeded its step limit.')
             except ValueError as exc:
                 result['reason'] = str(exc) if type(exc) is ValueError else 'Workday form could not be read.'
             except PlaywrightError:
+                if guard.sent:
+                    result['submit_clicked'] = True
                 if result['status'] != 'verification_pending':
                     result['reason'] = 'Workday could not verify the next control or step.'
             finally:
-                if not replay:
-                    result.update(form=form.model_copy(update={'fields': list(captured.values())}).model_dump(),
-                                  answers=answers, workday_draft_id=guard.draft_id)
-                try:
-                    page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
-                except PlaywrightError:
-                    pass
+                result['screenshot_captured'] = capture(screenshot)
         finally:
             browser.close()
     return result

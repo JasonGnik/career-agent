@@ -5,7 +5,7 @@ export type Field = {id: string; name?:string; label: string; type: string; raw_
   options: {value: string; label: string}[]; section?: string; description?: string};
 export type Answer = {value: Value; source: string; reason: string; needs_review: boolean;
   evidence?: {quote?: string; source_kind?:string; source_ref?:string; id?:string; finder_id?:number}[]};
-export type Card = {finder_id: number; version: number; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
+export type Card = {finder_id: number; version: number; deferred_at?:string; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
   job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
     salary?: string; overall?: number; band?: string; description?: string; snapshot?: JobSnapshot;
     posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
@@ -51,6 +51,7 @@ export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups
     if (item.missing_labels?.length) return {group: 'Needs attention / manual', status: 'Dry run filled with gaps (not submitted)'};
     return {group: 'Approved, filled as a dry run (not submitted)', status: 'Filled, not submitted (dry run)'};
   }
+  if (status === 'awaiting_answer') return {group:'To review', status:'Workday needs your answer'};
   if (status === 'filling') return {group: 'Fill in progress', status: 'Approved · fill in progress'};
   if (['needs_manual', 'unsupported', 'needs_input', 'blocked', 'verification_pending'].includes(status)
       || (['ready', 'needs_you', 'prepared', 'ready_for_review'].includes(status) && !supportsFill(job))) {
@@ -95,7 +96,16 @@ export function boardName(job: PipelineItem['job']) {
 
 export const supportsFill = (job: PipelineItem['job']) =>
   job.web_fill_supported ?? ['Greenhouse', 'Ashby', 'Lever', 'Workday'].includes(boardName(job));
-export const reviewable = (card: Card) => ['ready', 'needs_you'].includes(card.status) && !!card.form?.fields.length && supportsFill(card.job);
+export const reviewable = (card: Card) => card.status === 'awaiting_answer' ||
+  (['ready', 'needs_you'].includes(card.status) && supportsFill(card.job) && !!card.form &&
+    (boardName(card.job) === 'Workday' || card.form.fields.length > 0));
+
+export function reviewStack(cards: Card[]) {
+  const ready = cards.filter(reviewable);
+  const waiting = ready.filter(card => card.status === 'awaiting_answer')
+    .sort((a,b) => (a.deferred_at ?? '').localeCompare(b.deferred_at ?? ''));
+  return [...ready.filter(card => card.status !== 'awaiting_answer'), ...waiting];
+}
 
 export function foundJobStatus(job: FoundJob, item?: PipelineItem) {
   const stage = item && pipelineStage(item);
@@ -112,7 +122,7 @@ export function followUpStep(item: PipelineItem) {
   if (item.status === 'verification_pending') return 'Check the employer’s confirmation before taking further action.';
   if (!postingLink(item.job)) return 'Find this role on the employer’s careers site to continue manually.';
   const board = boardName(item.job);
-  if (board === 'Workday' && item.reason?.includes('email verification')) return 'Verify your email with Workday, then retry preparation.';
+  if (board === 'Workday' && item.reason?.includes('email verification')) return 'Verify your email with Workday and continue on the employer site.';
   if (item.status === 'needs_input') return 'Answer the outstanding questions to continue preparation.';
   if (board === 'Workday') return 'Open the Workday posting and sign in yourself if prompted.';
   if (aggregators.has(board) || item.job.ats?.toLowerCase() === 'aggregator') {

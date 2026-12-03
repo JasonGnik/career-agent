@@ -8,7 +8,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--live-submit', action='store_true', help='Prepare signed-in Workday drafts (including candidate account creation) and submit approved applications on Yes.')
+parser.add_argument('--live-submit', action='store_true', help='Enable live submission after Yes, including Workday sign-in and candidate account creation if required.')
 args = parser.parse_args()
 backend_env = os.environ.copy()
 if args.live_submit:

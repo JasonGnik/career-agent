@@ -123,3 +123,24 @@ SCAN = r"""() => {
   }
   return fields;
 }"""
+
+# Match a candidate-supplied answer to its own visible question on the Review page.
+REVIEW_ANSWER = r"""(root, {label, values}) => {
+  const clean = s => (s || '').trim().replace(/\s+/g,' ').toLowerCase();
+  const question = s => clean(s).replace(/[:* ]+$/,'');
+  const visible = e => !!e.getClientRects().length;
+  const nodes = [...root.querySelectorAll('dt,th,label,p,span,div,h3,h4,h5')].filter(visible);
+  const labels = nodes.filter(e => question(e.innerText) === question(label) &&
+    ![...e.children].some(c => visible(c) && question(c.innerText) === question(label)));
+  if (labels.length !== 1) return false;
+  const expected = values.map(clean);
+  const matches = e => e && visible(e) && (clean(e.innerText) === expected.join(', ') ||
+    (e.children.length === expected.length && [...e.children].every((c,i) => clean(c.innerText) === expected[i])));
+  let node = labels[0];
+  // Workday can wrap the heading. Cross only wrappers containing the same question alone.
+  while (node && node !== root && question(node.innerText) === question(label)) {
+    if (matches(node.nextElementSibling)) return true;
+    node = node.parentElement;
+  }
+  return false;
+}"""

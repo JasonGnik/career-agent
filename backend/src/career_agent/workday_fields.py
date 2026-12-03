@@ -451,39 +451,6 @@ def upload_filename(path, digest):
     return f'{path.stem[:100]}-{digest[:16]}{path.suffix}'
 
 
-def verify_saved_step(page, step, form, card):
-    """Check the independently reopened draft without writing the proposed values again."""
-    controls = {f['id']: f for f in page.evaluate(SCAN)}
-    expected_fields = [f for f in form.fields if f.section == step]
-    checked = set()
-    approved_files = []
-    for field in expected_fields:
-        local_id = field.id.removeprefix(step + '/')
-        live = controls.pop(local_id, None)
-        answer = card['answers'][field.id]['value']
-        if field.file_upload and answer:
-            filename = upload_filename(Path(card['files'][answer]), card['hashes'][answer])
-            approved_files.append(filename)
-            control = page.locator(_attr('data-career-field', local_id))
-            if not live or live['raw_type'] != 'file' or observed(control, field) != filename:
-                raise ValueError('Workday did not retain the approved attachment.')
-        else:
-            if not live or live['label'] != field.label or live['raw_type'] != field.raw_type:
-                raise ValueError('Workday saved draft questions changed.')
-            if field.raw_type in ('select', 'radio') and live['options'] != [o.model_dump() for o in field.options]:
-                raise ValueError('Workday saved draft choices changed.')
-            value = observed(page.locator(_attr('data-career-field', local_id)), field)
-            if field.type == 'boolean' and answer == 'No' and value is None:
-                value = 'No'
-            if (value or None) != (answer or None):
-                raise ValueError('Workday did not retain the approved answer for ' + field.label)
-        checked.add(field.id)
-    verify_attachment_names(page, approved_files)
-    if controls:
-        raise ValueError('Workday saved draft contains additional questions.')
-    return checked
-
-
 def complete_date_text(fields, answers):
     """Build MM/DD/YYYY when month, day, and year parts all have values.
     Month+year only (Workday experience dates) is left to the per-spin writer."""
@@ -559,11 +526,10 @@ def write_control(control, field, answer, paths, hashes, *, originals):
         control.blur()
 
 
-def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *, originals):
+def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *, originals, written):
     job = card['job']
     profile = dict(profile, _employer=job.get('company') or '')
-    seen, written, occupied = {}, {}, {}
-    replay = card['status'] == 'filling'
+    seen = {key:row[0] for key,row in written.items()}
     reviewed = {f['id']: f for f in card.get('form', {}).get('fields', [])}
     documents = {k: Path(v).name for k, v in card.get('files', {}).items()}
     if placeholders and card.get('offline'):
@@ -589,24 +555,16 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         if attempt and all(seen.get(f.id) == f for f in batch):
             break
         dynamic = form.model_copy(update={'fields':batch})
-        answers = {}
-        if not replay:
-            answers, questions = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
-            if card.get('letter'):
-                for question in questions:
-                    text = ' '.join(card['letter'].splitlines()) if question.type == 'text' else card['letter']
-                    answers[question.id] = standard(text, 'Review this template proposal for the question.', 'letter template')
-                    answers[question.id].needs_review = True
+        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
         for field in batch:
             key = step + '/' + field.id
             prior = reviewed.get(key)
-            if replay:
-                if not prior or any(prior[k] != getattr(field, k) for k in ('label', 'type', 'raw_type')) or (
-                        not field.file_upload and prior['required'] != field.required) or (
+            if prior:
+                if any(prior[k] != getattr(field, k) for k in ('label', 'type', 'raw_type')) or (
                         field.raw_type != 'prompt' and prior['options'] != [o.model_dump() for o in field.options]):
                     raise ValueError('Workday questions changed since review.')
             saved = card.get('answers', {}).get(key)
-            if prior and saved and (replay or saved['source'] == 'job_answer'):
+            if prior and saved and saved['source'] == 'job_answer':
                 answers[field.id] = Answer.model_validate(saved)
             elif field.file_upload and 'resume' in documents and not human_only(field) and re.search(
                     r'resume|résumé|\bcv\b', field.label + ' ' + field.name, re.I):
@@ -624,9 +582,9 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             draft, paths, hashes = dry_run_attachments(dynamic, draft, directory, placeholders)
         def resolve_field(field):
             answer = draft.answers[field.id]
-            if replay or answer.source == 'job_answer':
+            if answer.source == 'job_answer':
                 return answer
-            return field_answer(field, answer, step, profile, cfg, facts, authorized=False)
+            return field_answer(field, answer, step, profile, cfg, facts, authorized=True)
         resolved = {f.id: resolve_field(f) for f in batch}
         date_text, date_parts = complete_date_text(batch, resolved)
         date_ids = set()
@@ -650,23 +608,17 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 previous = written.get(f.id)
                 if previous and previous[3] and observed(control, f) == previous[2]:
                     continue
-                if replay:
-                    raise ValueError('Workday resume slot changed since review.')
-                if not answer.value and f.id != 'resumeUpload':
-                    raise ValueError('Review the additional saved attachment on the employer form.')
-                occupied[f.id] = observed(control, f)
-                written[f.id] = (f, answer, occupied[f.id], None)
-                continue
+                raise ValueError('Workday shows a previously attached document that could not be replaced.')
             if f.id in date_ids:
                 written[f.id] = (f, answer, answer.value, None)
                 continue
             if f.raw_type == 'prompt' and control.count() and not control.first.is_disabled():
                 def resolve(field):
-                    if replay or draft.answers[field.id].source == 'job_answer':
+                    if draft.answers[field.id].source == 'job_answer':
                         return draft.answers[field.id]
                     current = dynamic.model_copy(update={'fields':[field]})
                     supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts)
-                    return field_answer(field, supplied[field.id], step, profile, cfg, facts, authorized=False)
+                    return field_answer(field, supplied[field.id], step, profile, cfg, facts, authorized=True)
                 source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
                                         normalize(f.label)))
                 answer = choose_prompt(page, control, f, resolve, cfg.source_fallbacks if source else ())
@@ -674,16 +626,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 close_popups(page)
                 if f.file_upload and answer.value and answer.value not in paths:
                     raise ValueError('Approved Workday attachment is unavailable.')
-                if replay and not answer.value and observed(control, f):
-                    if f.type == 'boolean':
-                        control.set_checked(False)
-                    elif f.raw_type == 'select':
-                        control.select_option([] if f.type == 'multi_select' else '')
-                    elif f.type in ('text', 'textarea', 'url', 'email', 'phone', 'number', 'date'):
-                        control.fill('')
-                        control.blur()
-                else:
-                    write_control(control, f, answer, paths, hashes, originals=originals)
+                write_control(control, f, answer, paths, hashes, originals=originals)
             expected = answer.value
             if f.file_upload and answer.value in paths:
                 path = paths[answer.value]
@@ -701,17 +644,17 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
-        if not replay and not f.file_upload and not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
+        if not human_only(f) and not f.file_upload and not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
             expected, matches = value, True
             answer = standard(value, 'Workday prefilled this control.', 'prefilled')
+        if f.type == 'boolean' and expected == 'No' and matches:
+            value = 'No'
         status = 'filled' if expected and matches else 'blank'
-        if expected and not matches or f.required and (not expected or not answer.value):
+        if expected and (not matches or answer.needs_review) or f.required and (not expected or not answer.value):
             status = 'mismatch' if expected else 'blank-required'
             gaps.append(f)
             answer.needs_review = True
         key = step + '/' + f.id
-        if replay and (not matches and (value or expected) or answer.value != card['answers'][key]['value']):
-            raise ValueError('Workday answers differ from the approved card.')
         if f.raw_type == 'prompt' and answer.value and not any(o.value == answer.value for o in f.options):
             f.options.append(Option(label=answer.value, value=answer.value))
         fields.append(f.model_copy(update={'id': key}))
@@ -719,10 +662,10 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         labels = {o.value:o.label for o in f.options}
         display = [labels.get(v,v) for v in value] if isinstance(value,list) else labels.get(value,value)
         row = dict(id=f.id, label=f.label, value=display, status=status, step=step, source=answer.source, evidence=answer.evidence)
-        if f.id in occupied:
-            row['saved_attachment'] = occupied[f.id]
         if digest and matches:
             row['sha256'] = digest
         rows.append(row)
-    verify_attachment_names(page, [r['value'] for r in rows if r.get('sha256') or r.get('saved_attachment')])
+    for field in gaps:
+        written.pop(field.id, None)
+    verify_attachment_names(page, [r['value'] for r in rows if r.get('sha256')])
     return rows, gaps, fields, answers

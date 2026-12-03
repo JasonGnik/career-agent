@@ -25,6 +25,15 @@ class WorkdayAccount:
         self.path = folder / 'workday-accounts.json'
 
     @contextmanager
+    def signing_in(self):
+        # Concurrent applications at one employer share the same candidate account.
+        path = self.path.parent / (self.host + '.signin.lock')
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'r+') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    @contextmanager
     def _locked(self):
         path = self.path
         fd = os.open(path.with_suffix('.lock'), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)

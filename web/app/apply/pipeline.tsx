@@ -83,7 +83,7 @@ function PipelineRow({item, status, manual, retry, review}: {
     {url && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
     {manual && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath}/>}
     {retry && id != null && item.can_prepare_workday &&
-      <button className="finder-new" onClick={() => void retry(id)}>Prepare Workday draft for review</button>}
+      <button className="finder-new" onClick={() => void retry(id)}>Return Workday job to review</button>}
     {retry && id != null && item.status === 'needs_manual' && !item.accepted_at
       && (supportsFill(item.job) || (boardName(item.job) === 'Job aggregator' && !item.job.ats))
       && <button className="finder-new" onClick={() => void retry(id)}>Retry preparation</button>}
