@@ -38,8 +38,8 @@ test('prepared Workday questions are editable before live Yes', async ({page}) =
   });
   await page.goto('/apply');
   await expect(page.getByText('Live submission enabled')).toBeVisible();
-  await expect(page.getByRole('combobox',{name:'City'})).toHaveValue('Chicago');
-  await page.getByRole('combobox',{name:'City'}).fill('Evanston');
+  await expect(page.getByRole('combobox',{name:'City',exact:true})).toHaveValue('Chicago');
+  await page.getByRole('combobox',{name:'City',exact:true}).fill('Evanston');
   await page.getByRole('button',{name:'Yes',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Fill in progress (1)'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();

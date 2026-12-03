@@ -11,7 +11,7 @@ from .deck_browser import dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
 from .workday_accounts import WorkdayAccount
 from .workday_dom import STEP
-from .workday_fields import fill_step, verify_saved_step
+from .workday_fields import fill_step, verify_attachment_names, verify_saved_step
 from .workday_guard import WorkdayGuard
 
 
@@ -295,6 +295,8 @@ def fill_workday(store, scope, card, form, screenshot, event):
                             page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
                             open_wizard(page, guard, account, event)
                             continue
+                        verify_attachment_names(page, [r['value'] for r in result['readback']
+                                                       if r.get('sha256') or r.get('saved_attachment')])
                         guard.locked = True
                         if live:
                             if verified != set(captured):
@@ -333,6 +335,8 @@ def fill_workday(store, scope, card, form, screenshot, event):
                     result['readback'].extend(rows)
                     page.screenshot(path=str(shot), full_page=True)
                     if gaps:
+                        if not live and not placeholders and any(f.file_upload for f in gaps):
+                            raise ValueError('Workday requires an attachment and dry-run uploads are disabled.')
                         if not replay:
                             result['status'] = 'needs_input'
                         raise ValueError('Workday needs answers: ' + ', '.join(f.label for f in gaps))

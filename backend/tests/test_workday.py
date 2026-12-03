@@ -223,6 +223,18 @@ def test_second_finder_card_cannot_submit_same_workday_requisition(store):
         apply_deck.check_prior_attempt(db, SCOPE, {'finder_id':2,'job':{'employer_url':URL}})
 
 
+def test_saved_extra_file_is_never_implicitly_approved(store, monkeypatch):
+    card, requests = run_browser(store, monkeypatch, 'extra_file')
+    assert card['status'] == 'needs_manual' and 'additional saved attachment' in card['reason']
+    assert not card['workday_reviewed'] and not any(p.endswith('/finalize') for _,p in requests)
+
+
+def test_disabled_dry_run_uploads_give_actionable_handoff(store, monkeypatch):
+    monkeypatch.setenv('CAREER_DRY_RUN_PLACEHOLDER_FILES', '0')
+    card, _ = run_browser(store, monkeypatch)
+    assert card['status'] == 'needs_manual' and 'dry-run uploads are disabled' in card['reason']
+
+
 def test_unique_secrets_and_redacted_exception(tmp_path):
     class BrokenControl:
         def get_attribute(self, _):

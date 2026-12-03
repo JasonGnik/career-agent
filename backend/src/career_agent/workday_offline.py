@@ -77,7 +77,11 @@ function step(n) {
     } else upload();
   }
   if(n>0) button('Back',()=>step(n-1));
-  if(n===1) root.insertAdjacentHTML('beforeend','<p>Successfully uploaded</p>');
+  if(n===1) {
+    root.insertAdjacentHTML('beforeend','<p>Successfully uploaded</p>');
+    if(mode==='extra_file') root.insertAdjacentHTML('beforeend','<section><h3>Additional documents</h3>'
+      +'<div data-automation-id="file-upload-item"><span data-automation-id="file-upload-item-name">other-document.pdf</span></div></section>');
+  }
   if(n===2 && mode!=='unknown' && mode!=='choices') root.insertAdjacentHTML('beforeend',input('notes','Additional comments','text',false));
   if(n===2 && mode==='unknown') root.insertAdjacentHTML('beforeend',input('unmapped','Which instrument certification do you hold?'));
   if(n===2 && mode==='choices') {

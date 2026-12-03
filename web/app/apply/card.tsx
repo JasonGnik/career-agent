@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
 import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
@@ -8,13 +8,14 @@ import { fieldSummary, sourceLabel, type Card, type Field, type Value } from './
 export function AnswerInput({field, value, change, upload, filename}: {
   field: Field; value: Value; change: (v: Value) => void; upload: (file: File) => void; filename?: string
 }) {
+  const choicesId = useId();
   const id = 'question-' + field.id;
   if (field.type === 'file') return <><input id={id} aria-label={field.label || field.id} type="file" accept="application/pdf" onChange={e => {
     if (e.target.files?.[0]) upload(e.target.files[0]);
   }}/>{filename && <small>{filename}</small>}</>;
-  if (field.raw_type === 'prompt') return <><input id={id} aria-label={field.label} list={id + '-choices'}
+  if (field.raw_type === 'prompt') return <><input id={id} aria-label={field.label} list={choicesId}
     value={typeof value === 'string' ? value : ''} onChange={e => change(e.target.value)}/>
-    <datalist id={id + '-choices'}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</datalist></>;
+    <datalist id={choicesId}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</datalist></>;
   if (field.type === 'unsupported') return <p>Complete this control on the employer form.</p>;
   if (['boolean','single_select','multi_select'].includes(field.type)) {
     const multi = field.type === 'multi_select';

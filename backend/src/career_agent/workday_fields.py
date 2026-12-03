@@ -1,6 +1,7 @@
 """Fill observed controls from candidate evidence and verify each step before advancing."""
 import hashlib
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -438,17 +439,25 @@ def observed(control, f):
     return None
 
 
+def verify_attachment_names(page, approved):
+    visible = page.locator('[data-automation-id=file-upload-item-name]:visible').all_text_contents()
+    if Counter(name.strip() for name in visible) - Counter(approved):
+        raise ValueError('Workday shows an additional saved attachment. Review its file on the employer form.')
+
+
 def verify_saved_step(page, step, form, card):
     """Check the independently reopened draft without writing the proposed values again."""
     controls = {f['id']: f for f in page.evaluate(SCAN)}
     expected_fields = [f for f in form.fields if f.section == step]
     checked = set()
+    approved_files = []
     for field in expected_fields:
         local_id = field.id.removeprefix(step + '/')
         live = controls.pop(local_id, None)
         answer = card['answers'][field.id]['value']
         if field.file_upload and answer:
             filename = Path(card['files'][answer]).name
+            approved_files.append(filename)
             uploaded = page.locator('[data-automation-id=file-upload-item-name]:visible').filter(
                 has_text=re.compile('^' + re.escape(filename) + '$'))
             if uploaded.count() != 1:
@@ -466,6 +475,7 @@ def verify_saved_step(page, step, form, card):
             if (value or None) != (answer or None):
                 raise ValueError('Workday did not retain the approved answer for ' + field.label)
         checked.add(field.id)
+    verify_attachment_names(page, approved_files)
     if controls:
         raise ValueError('Workday saved draft contains additional questions.')
     return checked
@@ -703,4 +713,5 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         if digest and matches:
             row['sha256'] = digest
         rows.append(row)
+    verify_attachment_names(page, [r['value'] for r in rows if r.get('sha256') or r.get('saved_attachment')])
     return rows, gaps, fields, answers
