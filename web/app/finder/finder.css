@@ -105,3 +105,34 @@
 .finder-scores dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .finder-bullets h3 { margin: 12px 0 4px; font-size: var(--text-sm); }
 .finder-bullets ul { margin: 0; padding-inline-start: 1.25rem; }
+
+.label-snapshot {
+  margin: 18px 0 0;
+  display: grid;
+  gap: 14px;
+}
+.label-snapshot-block h2 {
+  margin: 0 0 4px;
+  color: var(--color-muted);
+  font: 700 var(--text-sm)/var(--leading-sm) var(--font-display);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.label-snapshot-block p,
+.label-snapshot-block li {
+  margin: 0;
+  font: 400 var(--text-md)/var(--leading-md) var(--font-body);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+.label-snapshot-block ul {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+}
+.label-snapshot-block li + li { margin-top: 4px; }
+.label-apply-note {
+  margin: 16px 0 0;
+  color: var(--color-muted);
+  font: 400 var(--text-sm)/var(--leading-sm) var(--font-body);
+}

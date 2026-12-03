@@ -154,6 +154,15 @@ export type FinderProfile = {
 };
 export type FinderStatus = { live_enabled: boolean; ready: boolean; run_cap_usd: number; message: string };
 export type FinderCheck = { criterion: string; met: boolean | null; note: string; source: 'model' | 'rules' };
+export type JobSnapshot = {
+  pay: string;
+  pay_note?: string | null;
+  experience: string;
+  duties: string[];
+  required: string[];
+  preferred: string[];
+  education: string | null;
+};
 export type FinderJob = {
   ats?: string; employer_url?: string;
   company_token?: string | null;
@@ -166,6 +175,7 @@ export type FinderJob = {
   overall: number | null; band: string | null; strengths: string[]; gaps: string[];
   eligibility_unverified: boolean | null;
   description?: string | null;
+  snapshot?: JobSnapshot | null;
   status: 'new' | 'saved'; feedback: 'yes' | 'no' | null;
 };
 export type FinderOutcome = {

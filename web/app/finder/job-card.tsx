@@ -17,7 +17,9 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
     !job.location.toLowerCase().includes(job.remote_status.toLowerCase()) ? job.remote_status : null].filter(Boolean).join(' / ');
   const employment: Record<string, string> = { FullTime: 'Full-time', PartTime: 'Part-time' };
   const ats = job.ats && (['greenhouse','ashby','lever','workday'].includes(job.ats) ? job.ats : 'Apply manually: ' + job.ats);
-  const chips = [ats, job.employment_type && (employment[job.employment_type] || job.employment_type), job.salary, location, posted && Number.isFinite(+posted)
+  const snapshot = labeling ? job.snapshot : undefined;
+  const pay = snapshot?.pay || (!labeling && job.salary) || null;
+  const chips = [ats, job.employment_type && (employment[job.employment_type] || job.employment_type), pay, location, posted && Number.isFinite(+posted)
     ? 'Posted ' + posted.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : null].filter(Boolean);
   const scores = job.scores ?? null;
   const checks = job.criteria_checks ?? [];
@@ -26,7 +28,7 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
       <h1 id="finder-job-title">{job.title}</h1></div>
       {!labeling && job.overall !== null && <span className="rv-fit">Overall {job.overall}/100</span>}</header>
     {!labeling && job.summary && <p className="rv-why" title={job.summary} aria-label="Model summary">{job.summary}</p>}
-    {labeling && job.description && <p className="rv-why">{job.description}</p>}
+    {labeling && snapshot && <Snapshot snapshot={snapshot} />}
     {!labeling && (scores ? <section aria-label="Model assessment">
       <h2 className="rv-kicker">Model assessment · {job.band}</h2>
       <dl className="finder-scores">{(Object.keys(dimensions) as (keyof typeof dimensions)[]).map(key =>
@@ -54,6 +56,7 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
       })}</ul> : <p className="finder-muted">This earlier judgment has no recorded checklist.</p>}
     </section>}
     {children}
+    {labeling && <p className="label-apply-note">Yes records a label. It does not start an application.</p>}
     {error && <p className="rv-message" role="alert">{error}</p>}
     <footer className="rv-footer"><div className="rv-actions">
       <button type="button" className="rv-approve" aria-keyshortcuts="Y" disabled={busy} onClick={() => onDecide('yes')}>Yes <kbd aria-hidden>Y</kbd></button>
@@ -62,4 +65,26 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
     </div><strong className="rv-counter" role="status">{counter}</strong></footer></article>
     <aside className="rv-shortcuts" aria-label="Keyboard shortcuts"><ul><li><kbd>Y</kbd> Yes</li>
       <li><kbd>{labeling ? 'N' : 'S'}</kbd> {labeling ? 'No' : 'Skip'}</li></ul></aside></>;
+}
+
+
+function Snapshot({ snapshot }: { snapshot: NonNullable<FinderJob['snapshot']> }) {
+  const rows: { label: string; value: string | string[] | null | undefined }[] = [
+    { label: 'Pay', value: snapshot.pay_note ? snapshot.pay + ' · ' + snapshot.pay_note : snapshot.pay },
+    { label: 'Experience required', value: snapshot.experience },
+    { label: 'What the job does', value: snapshot.duties },
+    { label: 'Requirements', value: snapshot.required },
+    { label: 'Preferred', value: snapshot.preferred },
+    { label: 'Education', value: snapshot.education },
+  ];
+  return <section className="label-snapshot" aria-label="Posting snapshot">
+    {rows.map(row => {
+      const items = Array.isArray(row.value) ? row.value : (row.value ? [row.value] : []);
+      if (!items.length) return null;
+      return <div key={row.label} className="label-snapshot-block">
+        <h2>{row.label}</h2>
+        {items.length === 1 && !Array.isArray(row.value) ? <p>{items[0]}</p> : <ul>{items.map(item => <li key={item}>{item}</li>)}</ul>}
+      </div>;
+    })}
+  </section>;
 }
