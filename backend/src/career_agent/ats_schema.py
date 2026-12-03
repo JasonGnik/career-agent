@@ -87,7 +87,7 @@ def parse_posting(url: str, *, board: str = '', saved_id: str = '') -> Posting |
 
 
 def parse_deck_posting(url: str) -> Posting | None:
-    """Workday support is specific to the dry-run deck browser."""
+    """Workday support is specific to the application deck browser."""
     posting = parse_posting(url)
     if posting or not url:
         return posting

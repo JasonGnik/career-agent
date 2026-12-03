@@ -1,6 +1,10 @@
 import json
 import re
 from contextlib import contextmanager
+
+from fastapi.testclient import TestClient
+from career_agent.api import create_app
+from career_agent.deck_writing import letter_pdf
 from stat import S_IMODE
 
 import httpx
@@ -14,7 +18,7 @@ from career_agent.store import Store
 from career_agent.workday_accounts import WorkdayAccount
 from career_agent.workday_offline import API, DETAILS, HOST, URL, local_wizard, seed_workday
 
-SCOPE = 'fictional-candidate'
+SCOPE = 'local-candidate'
 
 
 @pytest.fixture
@@ -42,14 +46,7 @@ def run_browser(store, monkeypatch, mode='normal', refresh=False):
 
     monkeypatch.setattr(workday_offline, 'local_wizard', wizard)
     card = prepare(store, refresh=refresh)
-    assert card['status'] == 'ready'
-    apply_deck.decide(store, SCOPE, 2, action='accept', version=card['version'])
-    run = store.claim()
-    card = apply_deck.execute_deck(store, run)
-    assert card['authorized_submit'] is False
-    # Finalize and disallowed methods stay blocked. A draft write (address) may run while the Review summary loads.
     assert not any(path.endswith(('/finalize','/wrong-method')) for _, path in seen)
-    assert apply_deck.execute_deck(store, run)['version'] == card['version']
     return card, seen
 
 
@@ -78,27 +75,22 @@ def test_untrusted_workday_identity(url):
     assert parse_deck_posting(url) is None
 
 
-@pytest.mark.parametrize('open_posting', [True, False])
-def test_public_prep_is_one_get_and_no_writer(store, open_posting):
+def test_closed_posting_never_starts_wizard(store):
     calls = []
     def handle(req):
         calls.append((req.method, str(req.url)))
-        return httpx.Response(200, json={'jobPostingInfo':{**DETAILS, 'canApply':open_posting}})
+        return httpx.Response(200, json={'jobPostingInfo':{**DETAILS, 'canApply':False}})
     card = prepare(store, offline=False, transport=httpx.MockTransport(handle))
     assert calls == [('GET','https://' + HOST + API)]
-    assert card['cost_usd'] == 0
-    if open_posting:
-        assert card['status'] == 'ready' and card['form']['fields'] == [] and card['letter'] == ''
-        assert card['job']['description'] == 'Build reporting tools for fictional instruments.'
-        assert 'Workday questions appear after sign-in' in card['flags'][0]
-    else:
-        assert card['status'] == 'needs_manual' and 'closed' in card['reason']
+    assert card['status'] == 'needs_manual' and 'closed' in card['reason']
 
 
 def test_create_then_sign_in_and_stop_at_review(store, monkeypatch, capfd):
     card, seen = run_browser(store, monkeypatch)
-    assert card['status'] == 'dry_run_filled', card['reason']
-    assert card['reason'] == 'Reached Workday Review; not submitted (dry run)'
+    assert card['status'] == 'ready', card['reason']
+    assert card['workday_reviewed'] and card['workday_draft_id'] == 'fictional'
+    assert card['answers']['My Information/legalNameSection_firstName']['value'] == 'Example'
+    assert apply_deck.deck(store, SCOPE)['cards'][0]['job']['web_fill_supported']
     assert seen.count(('POST','/en-US/Careers/register')) == 1
     assert seen.count(('POST','/wday/cxs/example/jobapplication/fictional/source')) == 5
     review = card['readback'][-1]['value']
@@ -117,7 +109,7 @@ def test_create_then_sign_in_and_stop_at_review(store, monkeypatch, capfd):
     for suffix in ['', *(f'-step{n}' for n in range(1,7))]:
         assert (root / 'apply-screenshots' / f'finder-2{suffix}.png').read_bytes().startswith(b'\x89PNG')
     repeat, seen = run_browser(store, monkeypatch, refresh=True)
-    assert repeat['status'] == 'dry_run_filled' and ('POST','/en-US/Careers/login') in seen
+    assert repeat['status'] == 'ready' and ('POST','/en-US/Careers/login') in seen
     assert ('POST','/en-US/Careers/register') not in seen
     application = store.get(SCOPE, 'application','finder-2')
     assert sum('account_created' in e['note'] for e in application['events']) == 1
@@ -136,29 +128,32 @@ def test_verification_handoff_then_resume(store, monkeypatch):
     notes = [e['note'] for e in store.get(SCOPE,'application','finder-2')['events']]
     assert f'account_created ({HOST})' in notes and f'needs_email_verification ({HOST})' in notes
     card, seen = run_browser(store, monkeypatch, refresh=True)
-    assert card['status'] == 'dry_run_filled' and ('POST','/en-US/Careers/login') in seen
+    assert card['status'] == 'ready' and ('POST','/en-US/Careers/login') in seen
 
 
 def test_required_gaps_recorded_before_continuing(store, monkeypatch):
     label = 'Which instrument certification do you hold?'
     card, seen = run_browser(store, monkeypatch, 'unknown')
-    assert card['status'] == 'needs_you' and card['reason'] == 'Workday needs answers: ' + label
+    assert card['status'] == 'needs_input' and card['reason'] == 'Workday needs answers: ' + label
     gaps = [r['label'] for r in card['readback'] if r['status'] == 'blank-required']
     assert gaps == [label]
     assert any(f['label'] == label for f in card['form']['fields'])
     assert card['missing']
-    bank, = store.all(SCOPE, 'question_bank')
+    bank, = [q for q in store.all(SCOPE, 'question_bank') if q['label'] == label]
     assert bank['label'] == label and bank['count'] == 1 and bank['finder_id'] == 2
     assert seen.count(('POST','/wday/cxs/example/jobapplication/fictional/source')) == 2
 
 
-def test_disclosure_terms_auto_checked_on_accept(store, monkeypatch):
+def test_disclosure_needs_candidate_answer_before_preparation_continues(store, monkeypatch):
     card, seen = run_browser(store, monkeypatch, 'consent')
-    assert card['status'] == 'dry_run_filled', card['reason']
-    assert not store.all(SCOPE, 'question_bank')
-    assert any(r.get('label') == 'I accept the disclosure terms' and r.get('source') == 'accept authorization'
-               for r in card['readback'])
-    assert seen.count(('POST','/wday/cxs/example/jobapplication/fictional/source')) == 5
+    assert card['status'] == 'needs_input', card['reason']
+    field, = (f for f in card['form']['fields'] if f['label'] == 'I accept the disclosure terms')
+    with pytest.raises(ValueError):
+        apply_deck.decide(store, SCOPE, 2, action='accept', version=card['version'])
+    pending = apply_deck.decide(store, SCOPE, 2, action='save', version=card['version'], edits={field['id']:'Yes'})
+    assert pending['status'] == 'preparing'
+    ready = apply_deck.execute_deck(store, store.claim())
+    assert ready['status'] == 'ready' and ready['answers'][field['id']]['value'] == 'Yes'
 
 
 @pytest.mark.parametrize('mode', ['choices','consent'])
@@ -167,9 +162,51 @@ def test_explicit_choices_and_narrow_disclosure_consent(store, monkeypatch, mode
                                        {'match':['previously employed'], 'answer':'No'}],
               workday_disclosure_consents=['I accept the disclosure terms'])
     card, _ = run_browser(store, monkeypatch, mode)
-    assert card['status'] == 'dry_run_filled', card['reason']
-    assert not store.all(SCOPE,'question_bank')
+    assert card['status'] == 'ready', card['reason']
+    assert not card['missing']
     assert any(r.get('source') == ('standard answer' if mode=='choices' else 'profile consent') for r in card['readback'])
+
+
+@pytest.mark.parametrize('mode, final', [('normal', 'submitted'), ('unconfirmed', 'verification_pending')])
+def test_yes_resumes_saved_draft_and_uses_approved_answers_once(store, monkeypatch, mode, final):
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    pdf = store.app_path.parent / 'candidate.pdf'
+    pdf.write_bytes(letter_pdf('Fixture resume'))
+    configure(store, resume_pdf=str(pdf))
+    client = TestClient(create_app(store.app_path.parent))
+    # Use the normal HTTP decision and worker. Substitute only the employer origin and public feed.
+    with local_wizard(mode) as (url, requests):
+        def employer(store, scope, card, form, shot, event):
+            from career_agent.deck_workday import fill_workday
+            result = fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), shot, event)
+            if 'form' in result:
+                result['form']['apply_url'] = form.apply_url
+            return result
+        monkeypatch.setattr(apply_deck, 'fill_workday', employer)
+        apply_deck.enqueue_prep(store, SCOPE, 2, from_review=True)
+        card = apply_deck.execute_deck(store, store.claim(), transport=httpx.MockTransport(workday_offline.posting_response))
+        assert card['status'] == 'ready', card['reason']
+        assert 'Submit clicks 0' in card['readback'][-1]['value']
+        assert 'dry-run-resume.pdf' in card['readback'][-1]['value']
+        assert not any(path.endswith('/finalize') for _, path in requests)
+        assert apply_deck.deck(store, SCOPE)['cards'][0]['job']['web_fill_supported']
+        body = dict(action='accept', version=card['version'], live=True,
+                    edits={'My Information/legalNameSection_firstName':'Edited'})
+        response = client.post('/apply-deck/2/decision', json=body)
+        assert response.status_code == 200, response.text
+        assert client.post('/apply-deck/2/decision', json=body).status_code == 409
+        run = store.claim()
+        result = apply_deck.execute_deck(store, run)
+        assert result['status'] == final, result['reason']
+        assert result['attachment_mode'] == 'original' and result['submit_clicked']
+        review = result['readback'][-1]['value']
+        assert 'candidate.pdf' in review and 'Edited' in review and 'dry-run-' not in review
+        assert apply_deck.execute_deck(store, run)['status'] == final
+        assert sum(path.endswith('/finalize') for _, path in requests) == 1
+        tracked = store.get(SCOPE, 'application', 'finder-2')
+        assert bool(tracked.get('submitted_at')) == (final == 'submitted')
+        if final == 'submitted':
+            assert result['evidence']['application_id'] == 'fixture-receipt'
 
 
 def test_unique_secrets_and_redacted_exception(tmp_path):

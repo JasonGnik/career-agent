@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { PreparationQuestions } from './preparation-questions';
 import { FoundJobs } from './found-jobs';
 import { ReviewBar } from './review-bar';
 import { ApplyCard } from './card';
@@ -89,6 +90,8 @@ export default function ApplyPage() {
         <p>{data.counts.ready || 0} prepared · {data.counts.preparing || 0} preparing · {data.counts.needs_you || 0} need you · {data.counts.unsupported || 0} unsupported · ${data.cost_usd.toFixed(4)} total</p>
       </>}
     </header>
+    {data?.cards.filter(item => item.status === 'needs_input').map(item =>
+      <PreparationQuestions key={item.finder_id + '-' + item.version} card={item} refresh={refresh}/>)}
     <ApplicationIntake/>
     {data && <ApplicationPipeline items={data.pipeline ?? data.cards} review={openReview} retry={async id => {
       try {await api('/apply-deck/' + id + '/retry', {method: 'POST'}); await refresh();}

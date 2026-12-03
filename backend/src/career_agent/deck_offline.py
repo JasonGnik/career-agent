@@ -10,7 +10,7 @@ from .store import now
 
 
 @contextmanager
-def local_form():
+def local_form(ats='greenhouse'):
     activity = []
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -20,13 +20,16 @@ def local_form():
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
-            self.wfile.write(b"""<form method="post"><label>First name<input id="first" required></label>
+            self.wfile.write("""<form method="post" id="application-form"><label>First name<input id="first" required></label>
                 <label>Resume<input type=file id="resume"></label>
-                <label>Cover letter<input type=file id="cover_letter"></label><button type=submit>Submit</button></form>
+                <label>Cover letter<input type=file id="cover_letter"></label><button type=submit class=ashby-application-form-submit-button>Submit</button></form>
                 <script>document.querySelector('#first').oninput=()=>fetch('/application',{method:'POST'}).catch(()=>{});
                 document.querySelector('form').onsubmit=async e=>{e.preventDefault();
-                await fetch(location.pathname,{method:'POST'});document.body.innerText='Example Studio: Application submitted';};
-                document.querySelector('button').onclick=()=>fetch('/click');</script>""")
+                const ashby=ATS==='ashby';
+                const r=await fetch(ashby?'/api/non-user-graphql':location.pathname,{method:'POST',
+                  headers:{'Content-Type':'application/json'},body:JSON.stringify({operationName:'ApiSubmitSingleApplicationFormAction'})});
+                if(r.ok) document.body.innerText='Example Studio: Application submitted';};
+                document.querySelector('button').onclick=()=>fetch('/click');</script>""".replace('ATS',json.dumps(ats)).encode())
             if self.path == '/click':
                 activity.append('click')
 

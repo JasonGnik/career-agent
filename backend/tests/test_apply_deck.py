@@ -153,7 +153,7 @@ def test_browser_against_local_employer(store, monkeypatch, enabled, status):
     with local_form() as (url, activity):
         form.apply_url = url
         result = fill_approved(form, draft, {'resume':pdf}, {'resume':hashlib.sha256(pdf.read_bytes()).hexdigest()},
-                               'Example Studio', root/'shot.png', authorized=True)
+                               'Example Studio', root/'shot.png', authorized=enabled)
         assert result['status'] == status, result
         assert sorted(activity) == (['POST','click'] if enabled else [])
     assert [f['status'] for f in result['readback']] == ['filled','filled']
@@ -161,6 +161,33 @@ def test_browser_against_local_employer(store, monkeypatch, enabled, status):
     assert upload['value'] == (['base.pdf'] if enabled else ['dry-run-resume.pdf'])
     assert len(upload['sha256']) == 64 and (upload['sha256'] == hashlib.sha256(pdf.read_bytes()).hexdigest()) == enabled
     assert (root/'shot.png').read_bytes().startswith(b'\x89PNG')
+
+
+@pytest.mark.parametrize('url', [URL, 'https://jobs.lever.co/studio/id',
+    'https://jobs.ashbyhq.com/studio/00000000-0000-0000-0000-000000000001'])
+def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    client = TestClient(create_app(store.app_path.parent))
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (url,))
+    def schema(posting):
+        return fixture_schema(posting).model_copy(update={'ats':posting.ats})
+    assert client.post('/apply-deck/prepare').json()['queued'] == 1
+    card = execute_deck(store, store.claim(), reader=schema)
+    assert card['answers']['first']['value'] == 'Example'
+    body = dict(action='accept', live=True, version=card['version'])
+    assert client.post('/apply-deck/1/decision', json=body).status_code == 200
+    assert client.post('/apply-deck/1/decision', json=body).status_code == 409
+    def employer(form, *args, **kwargs):
+        with local_form(form.ats) as (local, activity):
+            fresh = kwargs['verify_schema']().model_copy(update={'apply_url':local})
+            result = fill_approved(fresh, *args, **{**kwargs,'verify_schema':lambda: fresh})
+            assert sorted(activity) == ['POST', 'click']
+            return result
+    result = execute_deck(store, store.claim(), reader=schema, filler=employer)
+    assert result['status'] == 'submitted', result['reason']
+    assert result['evidence']['kind'] == 'browser_confirmation'
+    assert store.claim() is None
 
 
 def test_placeholder_files_and_disabled_uploads(store,monkeypatch,tmp_path):
@@ -285,17 +312,9 @@ def test_duplicate_notice_and_personal_required_override(store, monkeypatch):
     assert deck(store,SCOPE)['cards'][0]['already_applied'] == '2026-05-01'
     with pytest.raises(ValueError,match='required'):
         decide(store,SCOPE,1,action='accept',version=card['version'],live=True)
-    accepted = decide(store,SCOPE,1,action='accept',version=card['version'],anyway=True,live=True)
-    assert not accepted['authorized_submit']
-    def fill(form, *args, **kwargs):
-        with local_form() as (url, activity):
-            verified = kwargs['verify_schema']()
-            kwargs['verify_schema'] = lambda: verified.model_copy(update={'apply_url':url})
-            result = fill_approved(form.model_copy(update={'apply_url':url}), *args, **kwargs)
-            assert not activity
-            return result
-    result = execute_deck(store,store.claim(), reader=schema, filler=fill)
-    assert result['status'] == 'needs_manual' and result['screenshot']
+    with pytest.raises(ValueError, match='required'):
+        decide(store,SCOPE,1,action='accept',version=card['version'],anyway=True,live=True)
+    assert store.claim() is None
 
 
 def test_echo_rule_and_partial_provider_failure_preserve_review(store):
@@ -916,7 +935,6 @@ def test_found_job_becomes_reviewable_only_after_worker_reads_public_form(store,
 
 
 @pytest.mark.parametrize('url', [
-    'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42',
     'https://example.icims.com/jobs/42', 'https://jobs.smartrecruiters.com/example/42',
     'https://www.linkedin.com/jobs/view/42',
 ])

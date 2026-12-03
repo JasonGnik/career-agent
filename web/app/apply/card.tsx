@@ -5,7 +5,7 @@ import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
 import { fieldSummary, sourceLabel, type Card, type Field, type Value } from './state';
 
-function AnswerInput({field, value, change, upload, filename}: {
+export function AnswerInput({field, value, change, upload, filename}: {
   field: Field; value: Value; change: (v: Value) => void; upload: (file: File) => void; filename?: string
 }) {
   const id = 'question-' + field.id;
@@ -173,7 +173,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
           <div className="graphite-extra-actions">
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {dirty && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-            {!!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
+            {!live && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
             <button disabled={busy || skipping} onClick={() => setSkipping(true)}>Skip with reason</button>
             {next && <button disabled={busy} onClick={next}>Next card</button>}
           </div>

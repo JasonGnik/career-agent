@@ -36,7 +36,7 @@ export function sourceLabel(a: Answer) {
 }
 
 export type PipelineItem = Pick<Card, 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at'> & {
-  id?: string; finder_id?: number; reason?: string;
+  id?: string; finder_id?: number; reason?: string; can_prepare_workday?: boolean;
   job: {title?: string; company?: string; url?: string; employer_url?: string; ats?: string; web_fill_supported?: boolean};
 };
 
@@ -94,7 +94,7 @@ export function boardName(job: PipelineItem['job']) {
 }
 
 export const supportsFill = (job: PipelineItem['job']) =>
-  job.web_fill_supported ?? ['Greenhouse', 'Ashby', 'Lever'].includes(boardName(job));
+  job.web_fill_supported ?? ['Greenhouse', 'Ashby', 'Lever', 'Workday'].includes(boardName(job));
 export const reviewable = (card: Card) => ['ready', 'needs_you'].includes(card.status) && !!card.form?.fields.length && supportsFill(card.job);
 
 export function foundJobStatus(job: FoundJob, item?: PipelineItem) {
@@ -112,6 +112,8 @@ export function followUpStep(item: PipelineItem) {
   if (item.status === 'verification_pending') return 'Check the employer’s confirmation before taking further action.';
   if (!postingLink(item.job)) return 'Find this role on the employer’s careers site to continue manually.';
   const board = boardName(item.job);
+  if (board === 'Workday' && item.reason?.includes('email verification')) return 'Verify your email with Workday, then retry preparation.';
+  if (item.status === 'needs_input') return 'Answer the outstanding questions to continue preparation.';
   if (board === 'Workday') return 'Open the Workday posting and sign in yourself if prompted.';
   if (aggregators.has(board) || item.job.ats?.toLowerCase() === 'aggregator') {
     return 'Open the listing and follow its application link to the employer.';

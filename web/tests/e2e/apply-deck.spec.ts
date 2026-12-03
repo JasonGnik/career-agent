@@ -6,8 +6,8 @@ test.beforeEach(async ({page}) => {
   await page.route('**/api/apply-deck/*/manual-materials', r => r.fulfill({json:{answers:{}, letter:''}}));
 });
 
-test('Workday goes to the follow-up stack without queuing a browser fill', async ({page}) => {
-  const card:Card = {finder_id:2, version:1, status:'ready', reason:'',
+test('Workday email verification stays in follow-up without queuing a fill', async ({page}) => {
+  const card:Card = {finder_id:2, version:1, status:'needs_manual', reason:'Workday account needs email verification',
     job:{company:'Example Instruments', title:'Fixture Engineer', location:'Sample City', ats:'workday',
       url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'},
     form:{fields:[]}, letter:'', answers:{}};
@@ -19,8 +19,30 @@ test('Workday goes to the follow-up stack without queuing a browser fill', async
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
   await expect(page.getByRole('button',{name:'Yes',exact:true})).toHaveCount(0);
   const row = page.locator('details').filter({has: page.getByText('Example Instruments · Fixture Engineer · Workday · Needs attention / manual')});
-  await expect(row.locator('summary')).toContainText('Open the Workday posting and sign in yourself if prompted.');
+  await expect(row.locator('summary')).toContainText('Verify your email with Workday, then retry preparation.');
   await expect(page.getByRole('heading', {name:'Submitted (0)', exact:true})).toBeVisible();
+});
+
+test('prepared Workday questions are editable before live Yes', async ({page}) => {
+  const card:Card = {finder_id:2, version:4, status:'ready', reason:'',
+    job:{company:'Example Instruments', title:'Fixture Engineer', location:'Remote', ats:'workday',
+      url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'},
+    form:{fields:[{id:'My Information/name',label:'Given name',type:'text',required:true,options:[]}]},
+    answers:{'My Information/name':{value:'Example',source:'document',reason:'From profile',needs_review:false}}};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true}}));
+  await page.route('**/api/apply-deck/2/decision', r => {
+    const body = r.request().postDataJSON();
+    expect(body).toMatchObject({action:'accept', version:4, live:true, edits:{'My Information/name':'Edited'}});
+    card.status='filling';
+    return r.fulfill({json:{status:'filling'}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByText('Live submission enabled')).toBeVisible();
+  await expect(page.getByRole('textbox',{name:'Given name'})).toHaveValue('Example');
+  await page.getByRole('textbox',{name:'Given name'}).fill('Edited');
+  await page.getByRole('button',{name:'Yes',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Fill in progress (1)'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();
 });
 
 test('edit and accept a prepared card, inspect dry run, skip with No', async ({page}) => {

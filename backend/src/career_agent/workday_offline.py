@@ -33,7 +33,7 @@ def seed_workday(store, scope):
 
 HTML = r"""<!doctype html><meta charset="utf-8"><main id="app"></main><script>
 const root=document.getElementById('app'), mode=MODE, draft='/wday/cxs/example/jobapplication/fictional/';
-const values = {}, write=(path, data='{}')=>fetch(path,{method:'POST',body:data});
+const values = SAVED_VALUES, resumed = Object.keys(values).length > 0, write=(path, data='{}')=>fetch(path,{method:'POST',body:data});
 const button=(text,fn,id='')=>{const b=document.createElement('button'); b.textContent=text;
   b.type='button'; b.dataset.automationId=id; b.onclick=fn; root.appendChild(b); return b;};
 button('Apply',()=>{root.innerHTML='';
@@ -53,6 +53,7 @@ function auth(create){
       username:root.querySelector('input[type=email]').value,password:passwords[0].value}));
     if(!r.ok) return;
     if(mode==='verification') root.innerHTML='<h1>Check your inbox</h1><p>Verify your email to continue.</p>';
+    else if(resumed) {root.innerHTML='';button('Continue Application',()=>step(5));}
     else step(0);
   },create?'createAccountSubmitButton':'signInSubmitButton');
   button(create?'Sign In':'Create Account',()=>auth(!create),create?'signInLink':'createAccountLink');
@@ -61,9 +62,22 @@ const pages=['My Information','My Experience','Application Questions','Voluntary
 const input=(id,label,kind='text',req=true)=>'<div data-automation-id="formField-'+id+'"><label>'+label
   +'<input data-automation-id="'+id+'" type="'+kind+'" '+(req?'required':'')+'></label></div>';
 function step(n) {
+  delete root.dataset.automationId;
   const title=pages[n];root.innerHTML='<h2>'+title+'</h2>';
   if(n===0) root.insertAdjacentHTML('beforeend',input('legalNameSection_firstName','Given Name')+input('email','Email','email'));
-  if(n===1) root.insertAdjacentHTML('beforeend',input('file-upload-input-ref','Resume/CV','file'));
+  if(n===1) {
+    const upload=()=>root.insertAdjacentHTML('beforeend',input('file-upload-input-ref','Resume/CV','file'));
+    if(values['file-upload-input-ref']) {
+      const item=document.createElement('div');item.dataset.automationId='file-upload-item';
+      const name=document.createElement('span');name.dataset.automationId='file-upload-item-name';
+      name.textContent=values['file-upload-input-ref'];item.appendChild(name);root.appendChild(item);
+      const remove=button('Remove file',()=>{delete values['file-upload-input-ref'];item.remove();upload();},'delete-file');
+      item.appendChild(remove);
+    } else upload();
+  }
+  if(n>0) button('Back',()=>step(n-1));
+  if(n===1) root.insertAdjacentHTML('beforeend','<p>Successfully uploaded</p>');
+  if(n===2 && mode!=='unknown' && mode!=='choices') root.insertAdjacentHTML('beforeend',input('notes','Additional comments','text',false));
   if(n===2 && mode==='unknown') root.insertAdjacentHTML('beforeend',input('unmapped','Which instrument certification do you hold?'));
   if(n===2 && mode==='choices') {
     root.insertAdjacentHTML('beforeend','<fieldset data-automation-id="formField-previousWorker"><legend>Previously employed here? *</legend>'
@@ -87,7 +101,9 @@ function step(n) {
     root.insertAdjacentHTML('beforeend','<p id=summary></p><output id=clicks>Submit clicks 0</output>');
     root.querySelector('#summary').textContent=Object.values(values).join(' · ');
     window.submitClicks=0;
-    button('Submit',()=>{root.querySelector('#clicks').textContent='Submit clicks '+(++window.submitClicks);write(draft+'finalize');});
+    button('Submit',async()=>{root.querySelector('#clicks').textContent='Submit clicks '+(++window.submitClicks);
+      const response=await write(draft+'finalize');const receipt=await response.json();
+      if(receipt.id) root.innerHTML='<h2>Your application was submitted</h2>';});
     // Finalize stays blocked. A draft GET (and draft writes that load the summary) may still run until Python locks after capture.
     write(draft+'address').catch(()=>{});fetch('/review-beacon').catch(()=>{});return;
   }
@@ -100,7 +116,7 @@ function step(n) {
       values[e.name||e.dataset.automationId||e.tagName]=e.files?.[0]?.name||
         (e.type==='radio'?e.parentElement.innerText.trim():e.selectedOptions?.[0]?.text||e.value);
     }
-    const r=await write(draft+'source');if(r.ok) setTimeout(()=>step(n+1),40);
+    const r=await write(draft+'source',JSON.stringify(values));if(r.ok) setTimeout(()=>step(n+1),40);
   });
 }
 </script>"""
@@ -109,6 +125,7 @@ function step(n) {
 @contextmanager
 def local_wizard(mode='normal'):
     requests = []
+    saved = {}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -119,13 +136,18 @@ def local_wizard(mode='normal'):
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.end_headers()
-            self.wfile.write(HTML.replace('MODE', json.dumps(mode)).encode())
+            self.wfile.write(HTML.replace('MODE', json.dumps(mode)).replace('SAVED_VALUES', json.dumps(saved).replace('<',r'\u003c')).encode())
 
         def do_POST(self):
-            self.rfile.read(int(self.headers.get('content-length', 0)))
+            body = self.rfile.read(int(self.headers.get('content-length', 0)))
+            if self.path.endswith('/source'):
+                saved.update(json.loads(body))
             requests.append(('POST', self.path))
             self.send_response(200)
             self.end_headers()
+            if self.path.endswith('/finalize'):
+                receipt = {'id': 'fixture-receipt'} if mode != 'unconfirmed' else {}
+                self.wfile.write(json.dumps(receipt).encode())
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     worker = Thread(target=server.serve_forever, daemon=True)
@@ -141,4 +163,7 @@ def local_wizard(mode='normal'):
 def fixture_fill(store, scope, card, form, screenshot, event):
     from .deck_workday import fill_workday
     with local_wizard() as (url, _):
-        return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), screenshot, event)
+        result = fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), screenshot, event)
+        if 'form' in result:
+            result['form']['apply_url'] = form.apply_url
+        return result

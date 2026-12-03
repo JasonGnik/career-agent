@@ -146,7 +146,7 @@ def submit_destination(request, form):
             # Single-form postings use ApiSubmitSingleApplicationFormAction; postings with an
             # attached survey (e.g. EEO) submit application + survey via ApiSubmitMultipleFormsAction.
             name = str(data.get('operationName', '')) if isinstance(data, dict) else ''
-            return 'application' in name.lower() or name == 'ApiSubmitMultipleFormsAction'
+            return name in ('ApiSubmitSingleApplicationFormAction', 'ApiSubmitMultipleFormsAction')
         except (ValueError, PlaywrightError):
             return False
     return p.path.rstrip('/') in {expected.path.rstrip('/'), expected.path.rstrip('/') + '/submit',
@@ -155,11 +155,13 @@ def submit_destination(request, form):
 
 def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None):
     if form.ats == 'workday':
-        raise ValueError('Workday requires the guarded dry-run wizard.')
+        raise ValueError('Workday requires the signed-in wizard.')
     screenshot = Path(screenshot)
     screenshot.parent.mkdir(parents=True, exist_ok=True)
-    result = dict(status='needs_manual', reason='', readback=[])
+    result = dict(status='needs_manual', reason='', readback=[], submit_clicked=False)
     can_submit = bool(authorized and submit_enabled())
+    if authorized and not can_submit:
+        return {**result, 'reason': 'Live submission was disabled after approval.'}
     placeholders = dry_run_placeholder_files()
     with TemporaryDirectory(dir=screenshot.parent) as folder, sync_playwright() as pw:
         if not can_submit:
@@ -297,6 +299,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     page.evaluate('window.__careerSubmitOnce=true')
                     result['readback_to_click_s'] = round(monotonic() - readback_at, 2)
                     button.click(timeout=5000)
+                    result['submit_clicked'] = True
                     clicked = monotonic()
                     deadline = clicked + 25
                     challenge_since = None
@@ -346,7 +349,12 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
             except PlaywrightError:
                 result['reason'] = 'Unexpected employer redirect.' if redirected else 'Employer form unavailable or browser control timed out.'
             finally:
-                page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
+                if sent and result['status'] != 'submitted':
+                    result['status'] = 'verification_pending'
+                try:
+                    page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
+                except PlaywrightError:
+                    pass
         finally:
             (browser or context).close()
     return result
