@@ -11,7 +11,7 @@ from career_agent.api import create_app, LOCAL_SCOPE
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Answer, Draft
 from career_agent.ats_schema import ApplicationForm, FormField, parse_posting
-from career_agent.deck_answers import draft_answers, load_profile, memory_key
+from career_agent.deck_answers import ApplyProfile, draft_answers, load_profile, memory_key, refresh_profile_answers
 from career_agent.deck_browser import fill_approved
 from career_agent.deck_offline import fixture_schema, fixture_with_letter, local_form, offline_services, seed
 from career_agent.deck_writing import letter_pdf, write_materials
@@ -149,6 +149,34 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     assert [drafted[f.id].value for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
     assert drafted[unknown[1].id].value == '1'
     assert all(drafted[f.id].value is None for f in unknown[2:])
+
+    workday = form.model_copy(update={'ats': 'workday'})
+    unchanged, _ = draft_answers(store, SCOPE, workday, job, profile, files, cfg)
+    assert unchanged[known[3].id].value is None
+    assert unchanged[unknown[1].id].value is None
+
+    (root / 'apply-profile.json').write_text('{')
+    with TestClient(create_app(root)) as client:
+        card, = client.get('/apply-deck').json()['cards']
+        assert card['review_question_ids'] == [f.id for f in unknown[1:]]
+        assert client.post('/apply-deck/1/decision', json=dict(action='save', version=card['version'],
+                                                               edits={unknown[1].id: '0'})).status_code == 200
+
+
+def test_existing_country_selection_does_not_inherit_a_newly_drafted_jurisdiction(store):
+    countries = [{'value': 'ca', 'label': 'Canada'}, {'value': 'us', 'label': 'United States'}]
+    where = field('Which country do you intend to work from?', 'single_select', options=countries)
+    followup = field('Are you authorized to work in the location(s) you selected in your previous response?')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [where, followup]})
+    job = {'company': 'Example Studio'}
+    profile = dict(work_countries=['United States'], work_authorization={'United States': True, 'Canada': False})
+    cfg = ApplyProfile()
+    drafted, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
+    assert drafted[followup.id].value == 'Yes'
+
+    stored = {where.id: Answer(value='ca', source='job_answer').model_dump(), followup.id: Answer().model_dump()}
+    refresh_profile_answers(form, job, stored, lambda: (profile, cfg, {}))
+    assert stored[where.id]['value'] == 'ca' and stored[followup.id]['value'] is None
 
 
 @pytest.mark.parametrize('required', [False, True])
@@ -702,7 +730,7 @@ def test_required_hispanic_draft_uses_private_eeo_only_without_decline(store):
     answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
     assert answers['h'].value == 'Yes'
     with_decline = hispanic()
-    with_decline.options.append(Option(label='I do not wish to answer', value='decline'))
+    with_decline.options.append(Option(label='Decline to state', value='decline'))
     form = form.model_copy(update={'fields': [with_decline]})
     answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
     assert answers['h'].value == 'decline'

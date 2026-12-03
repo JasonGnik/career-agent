@@ -7,8 +7,10 @@ import os
 import re
 from collections import Counter
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
 
+from pydantic import ValidationError
 
 from .application_judgment import normalize
 from .applications import _write
@@ -221,7 +223,10 @@ def review_question_ids(fields, answers, letter_field_ids=()):
 
 
 def review_profile(store, scope):
-    profile, _, cfg = load_profile(store, scope)
+    try:
+        profile, _, cfg = load_profile(store, scope)
+    except (OSError, ValidationError):
+        return None  # Prepared cards remain reviewable while the profile is unavailable.
     return profile, cfg, draft_evidence(profile_facts(store, scope), profile)
 
 
@@ -411,7 +416,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
         if form.ats != 'workday':
-            refresh_profile_answers(form, card['job'], answers, *review_profile(store, scope))
+            refresh_profile_answers(form, card['job'], answers, lambda: review_profile(store, scope))
         letter_fields = [f for f in form.fields if writable_letter(f)]
         if letter is not None and letter != card['letter']:
             card['letter'] = letter.strip()
@@ -615,7 +620,10 @@ def deck(store, scope):
         if date:
             key = company_key((app.get('job') or {}).get('company', ''))
             by_company.setdefault(key, []).append((app['id'], date[:10]))
-    candidate = None
+    @cache
+    def candidate():
+        return review_profile(store, scope)
+
     for card in cards:
         job = card['job']
         prior = by_company.get(company_key(job['company']), [])
@@ -633,10 +641,8 @@ def deck(store, scope):
         if form_to_review and (card['job']['web_fill_supported'] or card['status'] == 'awaiting_answer'):
             answers = card['answers']
             if form_to_review['ats'] != 'workday':
-                if candidate is None:
-                    candidate = review_profile(store, scope)
                 form = ApplicationForm.model_validate(form_to_review)
-                refresh_profile_answers(form, job, answers, *candidate)
+                refresh_profile_answers(form, job, answers, candidate)
                 card['missing'] = missing(form, answers)
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
             card['review_question_ids'] = review_question_ids(

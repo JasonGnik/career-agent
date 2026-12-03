@@ -241,7 +241,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     form = current
                 alternate_text = {f.id for f in form.fields if f.type == 'textarea' and f.alternative_group and
                                   draft.answers[f.id].reason in LETTER_REASONS}
-                report = fill_fields(page, form, draft, files, file_hashes=hashes, alternate_text=alternate_text)
+                report = fill_fields(page, form, draft, files, file_hashes=hashes, alternate_text=alternate_text,
+                                     allow_private_eeo=True)
                 page.wait_for_function("""()=>![...document.querySelectorAll('[data-state=uploading],[data-state=pending],.resume-upload-working')]
                     .some(e=>e.getClientRects().length)""", timeout=12000)
                 observed = {f['id']: f for f in readback(page, form)}

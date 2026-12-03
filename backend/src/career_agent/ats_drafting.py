@@ -6,7 +6,7 @@ import re
 from pydantic import BaseModel, Field
 
 from .application_judgment import confirmed_equivalent, normalize, question_category
-from .ats_consent import human_only, restrictive_agreement_answer
+from .ats_consent import hispanic_or_latino_question, human_only, restrictive_agreement_answer
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
 from .profile_projection import application_evidence, country_name
@@ -78,13 +78,23 @@ DECLINE_OPTIONS = {
 }
 
 
+def required_hispanic_disclosure(field):
+    if (not field.required or field.type not in ('text', 'textarea', 'boolean', 'single_select', 'multi_select')
+            or not hispanic_or_latino_question(field.label) or human_only(field)):
+        return False
+    choices = [normalize(o.label).strip(' .') for o in field.options if o.value]
+    if field.type in ('single_select', 'multi_select') or choices:
+        return sorted(choices) == ['no', 'yes']
+    return True
+
+
 JOB_LOCATIONS = {
     'country where the job is located', 'country where this role is based', 'this country', 'this location',
     'country where this job is located', 'country where the role is located', 'country where this role is located',
 }
 
 
-def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] | None:
+def _eligibility_scope(question: str, employer: str, *, ats: str = '') -> tuple[str, str | None] | None:
     """Identify the legal fact and its jurisdiction. A relative question needs posting evidence."""
     question = question.replace(',', '')
     if question in ('work authorization', 'visa sponsorship'):
@@ -123,8 +133,9 @@ def _eligibility_scope(question: str, employer: str) -> tuple[str, str | None] |
     if re.fullmatch(r'are you legally authori[sz]ed to work in ' + us + r' for any (?:u\.?s\.? )?employer'
                     r'(?: now and in the future)?', question):
         return 'work_authorization', 'United States'
-    if re.fullmatch(when + r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
-                    r'(?: for employment| to work)? in ' + us, question):
+    if ats in ('greenhouse', 'lever', 'ashby') and re.fullmatch(
+            when + r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
+            r'(?: for employment| to work)? in ' + us, question):
         return 'visa_sponsorship', 'United States'
     if re.fullmatch(r'(?:if you reside in ' + us + r' )?(?:do you currently or will you in the future|' + when[3:-1] + r')'
                     r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
@@ -189,11 +200,11 @@ def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] |
 
 
 def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
-          reference: str | None, employer: str) -> tuple[str, str] | None:
+          reference: str | None, employer: str, ats: str) -> tuple[str, str] | None:
     q = normalize(field.label).rstrip('?.: ')
     if reference:
         return _country_answer(profile, reference, prior_country) if prior_country else None
-    scope = _eligibility_scope(q, employer)
+    scope = _eligibility_scope(q, employer, ats=ats)
     if scope:
         field_key, explicit_country = scope
         if explicit_country is None:
@@ -336,6 +347,7 @@ def draft_evidence(facts: list[dict], profile: dict, *, resume_id: str | None = 
 def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, job: dict | None = None,
                job_answers: dict[str, str] | None = None,
                fact_evidence: dict[str, list[dict]] | None = None,
+               use_drafted_country: bool = True,
                assess: Callable[[list[str]], list[dict]] | None = None) -> Draft:
     """File values are attachment roles, never an employer- or model-supplied path."""
     answers: dict[str, Answer] = {}
@@ -370,7 +382,7 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
                 answer = Answer(value=role, source='document', reason=files[role], needs_review=False)
         elif (not f.label or labels[normalize(f.label)] > 1 or normalize(f.label) in ('yes','no','other')) and f.id not in profile.get('answers', {}):
             answer = Answer(reason='No unique question label. A field-specific answer is needed.')
-        elif fact := _fact(f, profile, job, prior_country, reference, employer):
+        elif fact := _fact(f, profile, job, prior_country, reference, employer, form.ats):
             source, text = fact
             value = _profile_choice(f, text, source, fact_evidence or {})
             if value is not None:
@@ -386,7 +398,7 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
             answer.evidence = list(fact_evidence.get(path, []))
             if prior_country and reference and answer.source.startswith('profile.' + reference + '.'):
                 answer.evidence.extend(fact_evidence.get('profile.work_countries', []))
-        if answer.source == 'profile.work_countries' and len(profile['work_countries']) == 1:
+        if use_drafted_country and answer.source == 'profile.work_countries' and len(profile['work_countries']) == 1:
             prior_country = profile['work_countries'][0]
         answers[f.id] = answer
     if assess and prose:
