@@ -11,7 +11,7 @@ from career_agent.api import create_app, LOCAL_SCOPE
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Answer, Draft
 from career_agent.ats_schema import ApplicationForm, FormField, Option, parse_posting
-from career_agent.deck_answers import (ApplyProfile, draft_answers, label_key, load_profile, memory_key,
+from career_agent.deck_answers import (ApplyProfile, answer_memory, draft_answers, label_key, load_profile, memory_key,
                                        refresh_profile_answers, remember_answer)
 from career_agent.deck_browser import fill_approved
 from career_agent.deck_offline import fixture_schema, fixture_with_letter, local_form, offline_services, seed
@@ -1156,16 +1156,23 @@ def test_axon_answer_replay_and_cross_employer_reuse(store, action):
     memory_only = ApplyProfile()
     drafted, _ = draft_answers(store, SCOPE, later_form, later_job, profile, files, memory_only)
     assert [a.value for a in drafted.values()] == ['Yes', 'Yes', 'Yes', None, None, None, None, None]
+    assert drafted[later[2].id].source == 'requirement proposal'
     general_contract = field(
         'Do you have any contractual obligations that would interfere with your ability to join any employer?', 'boolean')
     with store.db() as db:
         remember_answer(db, SCOPE, general_contract, job, 'No', finder_id=1, stamp=now())
+        remember_answer(db, SCOPE, later[2], job, 'Yes', finder_id=1, stamp=now())
     drafted, _ = draft_answers(store, SCOPE, later_form, later_job, profile, files, memory_only)
     assert [a.value for a in drafted.values()] == ['Yes', 'Yes', 'Yes', 'No', None, None, None, None]
     assert all(drafted[f.id].source == 'answer memory' for f in later[:4])
 
     assert memory_key(field('I agree to the terms and conditions', 'boolean'), 'Axon', URL) is None
     assert memory_key(questions[3].model_copy(update={'description': 'I consent to a background check.'}), 'Axon', URL) is None
+    former = field('Are you a former employee?', 'boolean')
+    assert memory_key(former, 'Axon') != memory_key(former, 'Axon Labs')
+    assert memory_key(questions[-1], 'Axon') != memory_key(field('Have you worked with Axon?', 'boolean'), 'Axon', URL)
+    collaboration = field('Have you worked with this organization?', 'boolean')
+    assert memory_key(collaboration, 'Axon', URL) != memory_key(collaboration, 'Other Studio', URL+'2')
 
 
 def test_answer_memory_preserves_current_rules_and_eligibility_context(store):
@@ -1176,18 +1183,29 @@ def test_answer_memory_preserves_current_rules_and_eligibility_context(store):
     combined = field('Are you willing and able to travel up to 50%?', 'boolean')
     export = export.model_copy(update={'description': 'Eligibility is limited to US citizens.'})
     incompatible = export.model_copy(update={'id': 'new_export', 'description': 'Eligibility requires Canadian citizenship.'})
+    missing_context = export.model_copy(update={'id': 'missing_context', 'description': '<p>&nbsp;</p>'})
     with store.db() as db:
         remember_answer(db, SCOPE, able, job, 'Yes', finder_id=1, stamp=now())
         remember_answer(db, SCOPE, export, job, '1', finder_id=1, stamp=now())
+        remember_answer(db, SCOPE, field('Are you eligible for a deemed export license?', 'boolean'),
+                        job, 'No', finder_id=1, stamp=now())
     store.put(SCOPE, 'apply_answer', label_key(travel.label.lower().rstrip('?')),
               dict(answer='No', question=travel.label, finder_id=1, approved_at=now()))
-    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [travel, able, combined, export, incompatible]})
+    form = fixture_schema(parse_posting(URL)).model_copy(update={
+        'fields': [travel, able, combined, export, incompatible, missing_context]})
     answers, _ = draft_answers(store, SCOPE, form, job, {}, {}, ApplyProfile())
-    assert [a.value for a in answers.values()] == ['No', 'Yes', None, '1', '1']
+    assert [a.value for a in answers.values()] == ['No', 'Yes', None, '1', '1', '1']
     assert answers[incompatible.id].source == 'requirement proposal' and answers[incompatible.id].needs_review
+    assert answers[missing_context.id].source == 'requirement proposal' and answers[missing_context.id].needs_review
     cfg = ApplyProfile(standard_answers=[dict(match=['travel up to 25%'], answer='Up to 25%', flag=True)])
     answers, _ = draft_answers(store, SCOPE, form, job, {}, {}, cfg)
     assert answers[travel.id].value == 'Yes' and answers[travel.id].needs_review
+    optional_travel = travel.model_copy(update={'required': False})
+    stored = {travel.id: Answer(value='Yes', source='answer memory', needs_review=False).model_dump()}
+    cfg = ApplyProfile(standard_answers=[dict(match=['travel up to 25%'], answer=None)])
+    refresh_profile_answers(form.model_copy(update={'fields': [optional_travel]}), job, stored,
+                            lambda: ({}, cfg, {}), memories=answer_memory(store, SCOPE))
+    assert stored[travel.id]['value'] is None and not stored[travel.id]['needs_review']
 
 
 @pytest.mark.parametrize('decision', ['accept', 'reject'])

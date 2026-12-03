@@ -16,13 +16,16 @@ from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_eviden
 from .ats_locations import label_country, posting_country
 from .deck_greenhouse import hosted_answer
 from .deck_defaults import default_file
-from .finder.backlog import company_key
 from .finder.salary import AMOUNT, amount
 from .models import StrictModel
 from .profile_facts import profile_facts
 
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
+EXPORT_QUESTION = re.compile(
+    r'(?:based on the (?:below|following) information,? )?'
+    r'(?:(?:would|do|can) you meet the (?:eligibility )?requirements for|are you eligible for) '
+    r'a deemed export licen[cs]e(?: (?:in order )?to access ear\s*-?\s*controlled technology)?')
 
 
 class Location(StrictModel):
@@ -141,12 +144,17 @@ def writable_letter(field):
     return field.type in ('file', 'text', 'textarea') and cover_field(field) and not field.survey and not human_only(field)
 
 
+def question_context(field):
+    return normalize(html.unescape(re.sub(r'<[^>]*>', ' ', field.description)))
+
+
 def screening_key(field, company):
     """Only merge variants whose answer has the same meaning across forms."""
     q = normalize(field.label).rstrip('?.: ')
     if field.type not in ('boolean', 'single_select', 'multi_select') or field.survey:
         return None
-    employer = company_key(company)
+    employer = normalize(company)
+    description = question_context(field)
     us = r'(?:the united states(?: of america)?|(?:the )?u\.?s\.?a?\.?)'
     if limit := travel_limit(q):
         key = f'travel:{limit["kind"]}:{int(limit["limit"])}'
@@ -154,9 +162,9 @@ def screening_key(field, company):
                       r'of (?:both )?your identity and (?:your )?(?:authorization to work|work authorization) '
                       rf'in {us}(?:,? (?:as required by law|to the extent required by law))?', q):
         key = 'verify-identity-and-work-authorization:us'
-    elif re.fullmatch(r'(?:based on the (?:below|following) information,? )?'
-                      r'(?:(?:would|do|can) you meet the (?:eligibility )?requirements for|are you eligible for) '
-                      r'a deemed export licen[cs]e(?: (?:in order )?to access ear\s*-?\s*controlled technology)?', q):
+    elif EXPORT_QUESTION.fullmatch(q):
+        if q.startswith('based on ') and not description:
+            return None
         key = EXPORT_ELIGIBILITY
     elif (m := re.fullmatch(
             r'do you (?:currently )?have any contractual obligations'
@@ -167,7 +175,7 @@ def screening_key(field, company):
         target = m[1]
         if target in ('any employer', 'an employer', 'a new employer'):
             key = CONTRACTUAL_OBLIGATIONS
-        elif company_key(target) == employer or target in ('us', 'our company', 'this employer'):
+        elif target == employer or target in ('us', 'our company', 'this employer'):
             key = CONTRACTUAL_OBLIGATIONS + ':' + employer
         else:
             return None
@@ -187,7 +195,6 @@ def screening_key(field, company):
     # the control can still add consent or otherwise change the answer's meaning.
     duplicate_text = {attr: '' for attr in ('name', 'id') if normalize(getattr(field, attr)) == normalize(field.label)}
     if not human_only(field.model_copy(update={'label': '', **duplicate_text})):
-        description = normalize(html.unescape(re.sub(r'<[^>]*>', ' ', field.description)))
         return key + ('\n' + description if description else '')
     return None
 
@@ -198,12 +205,12 @@ def previous_employment_question(field, question, employer):
     phrasing = re.fullmatch(
         r'(?:have you (?:ever )?(?:previously )?(?:been (?:previously )?employed|worked)|'
         r'(?:are|were) you an? (?:former|previous) (?:employee|worker))'
-        r'(?: (?:by|at|for|with|of) (.+?)(?: as an employee)?| (here))?',
+        r'(?: (?:by|at|for|of) (.+?)(?: as an employee)?| (here))?',
         question.removesuffix(' before'))
     if not phrasing:
         return False
     target = phrasing[1] or phrasing[2] or 'here'
-    return company_key(target) == employer or target in (
+    return target == employer or target in (
         'us', 'here', 'our company', 'this employer', 'this company')
 
 
@@ -227,15 +234,16 @@ def memory_key(field, company, requisition=''):
     if human_only(field):
         return None
     if (company and re.search(rf'\b{re.escape(normalize(company))}\b', q)
+            or question_context(field)
             or question_category(q) in ('legal', 'motivation', 'salary')
-            or re.search(r'\b(why|here|us at|this company|this employer|this role|this position|'
+            or re.search(r'\b(why|here|us at|(?:this|our) (?:company|employer|organi[sz]ation)|this role|this position|'
                          r'above|previous answer|where the job is located|when|availability|start date|available|'
                          r'requirements?|(?:former|prior|previous) (?:employee|worker|employment)|'
                          r'(?:ever|previously) (?:been |been previously )?(?:employed|worked))\b', q)
             or re.search(r'\b(?:worked|employed)\b.*\b(?:us|our|before)\b', q)):
         if not requisition:
             return None
-        q = f'{requisition}\n{q}'
+        q = f'{normalize(company)}\n{requisition}\n{q}\n{question_context(field)}'
     return label_key(q)
 
 
@@ -378,7 +386,7 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None):
         return explicit
     memory = memories.get(memory_key(field, company, requisition_key(job)))
     if not memory and key:
-        if key == CONTRACTUAL_OBLIGATIONS + ':' + company_key(company):
+        if key == CONTRACTUAL_OBLIGATIONS + ':' + normalize(company):
             general = memories.get(answer_key(CONTRACTUAL_OBLIGATIONS))
             if general and normalize(general['answer']) == 'no':
                 memory = general
@@ -396,14 +404,15 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None):
                                 approved_at=memory['approved_at'])]
         return answer
     configured = explicit or (configured_answer(field, q, cfg.standard_answers, ats=ats) if cfg else None)
-    requires_review = key and key.startswith((EXPORT_ELIGIBILITY, 'cjis-requirement:', 'verify-identity-'))
+    requires_review = EXPORT_QUESTION.fullmatch(q) or (key and key.startswith(
+        ('cjis-requirement:', 'verify-identity-')))
     if configured and configured.value and requires_review and configured.value == remembered_choice(field, 'Yes'):
         return Answer(value=configured.value, reason='Your preference is to propose Yes for requirement questions.',
                       source='requirement proposal', needs_review=True)
     if configured is not None:
         return configured
     if key and key.startswith('previous-employment:') and cfg:
-        if company_key(company) in {company_key(name) for name in cfg.previous_employers}:
+        if normalize(company) in {normalize(name) for name in cfg.previous_employers}:
             return standard(remembered_choice(field, 'Yes'), 'Previous employer listed in profile.',
                             'profile.previous_employers')
     requirement = requires_review or re.fullmatch(
@@ -459,15 +468,16 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                       if human_only(field) else survey_answer(field, {}, ats=form.ats))
             answers[field.id] = answer.model_dump()
         elif field.type not in ('hidden', 'unsupported', 'file') and not field.alternative_group:
-            if stored.get('value') and not stored.get('needs_review') and not screening_key(field, job['company']):
+            if (stored.get('value') and not stored.get('needs_review')
+                    and stored.get('source') not in ('answer memory', 'standard answer')
+                    and not screening_key(field, job['company'])):
                 continue
             if hispanic_or_latino_question(field.label) and not human_only(field) and candidate:
                 answers[field.id] = survey_answer(field, profile, ats=form.ats).model_dump()
                 continue
             answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg)
-            if answer and (answer.value or (stored.get('value') and answer.needs_review)) and (
-                not stored.get('value') or answer.source in ('answer memory', 'standard answer')
-            ):
+            if answer and (answer.source in ('answer memory', 'standard answer')
+                           or answer.value and not stored.get('value')):
                 answers[field.id] = answer.model_dump()
             elif not stored.get('value'):
                 if letter and answer is None and prose_question(field):
