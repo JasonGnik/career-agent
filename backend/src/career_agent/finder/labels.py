@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..store import now
 from .criteria import display_location
+from .snapshot import build_snapshot
 
 LABEL_KIND = 'eval_label'
 BATCH_KIND = 'settings'
@@ -113,17 +114,24 @@ def _posting(store, scope, job_id):
     return {
         'id': row['id'], 'company': posting.get('company') or '', 'title': posting.get('title') or '',
         'location': display_location(posting.get('location') or ''),
+        'location_source': posting.get('location') or '',
         'salary': posting.get('salary'), 'url': posting.get('employer_url') or posting.get('apply_url') or posting.get('url') or '',
         'posted_at': posting.get('posted_at'), 'employment_type': posting.get('employment_type'),
         'remote_status': posting.get('remote_status') or 'unknown',
-        'ats': posting.get('ats'), 'description': (posting.get('description') or '')[:DESCRIPTION_LIMIT],
+        'ats': posting.get('ats'), 'description': posting.get('description') or '',
         'overall': row['overall'], 'status': row['status'],
     }
 
 
 def public_job(posting):
     """Job card for the labeling deck: employer facts only, no Finder score."""
-    return {k: v for k, v in posting.items() if k not in HIDDEN and k != 'overall'}
+    card = {k: v for k, v in posting.items() if k not in HIDDEN and k != 'overall'}
+    snapshot_source = {**posting, 'location': posting.get('location_source') or posting.get('location')}
+    card['snapshot'] = build_snapshot(snapshot_source)
+    card.pop('location_source', None)
+    # The snapshot is built from the full posting; do not send a clipped wall of text.
+    card['description'] = None
+    return card
 
 
 def batch_view(store, scope):

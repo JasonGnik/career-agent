@@ -169,3 +169,34 @@ test('label mode hides Finder scores and uses a No shortcut', () => {
   assert.match(html, /Forward Deployed Engineer/);
   assert.match(html, /Sample Co/);
 });
+
+test('label mode shows a posting snapshot instead of a clipped description', () => {
+  const description = 'A very long posting that would previously render as one clipped line. '.repeat(8);
+  const html = renderToStaticMarkup(createElement(JobCard, {
+    job: {
+      ...opening,
+      description,
+      snapshot: {
+        pay: '$88,200–$141,120 per year',
+        pay_note: null,
+        experience: 'At least 2 years',
+        duties: ['Guide merchants through onboarding.', 'Partner with product and engineering.'],
+        required: ['Python and SQL.', 'Customer-facing implementation work.'],
+        preferred: ['Grocery or retail experience.'],
+        education: "Bachelor's degree in Computer Science",
+      },
+    },
+    counter: '1 of 2', busy: false, error: '', onDecide() {}, mode: 'label',
+  }));
+  for (const text of ['Pay', '$88,200–$141,120 per year', 'Experience required', 'At least 2 years',
+                      'What the job does', 'Guide merchants through onboarding.',
+                      'Requirements', 'Python and SQL.', 'Preferred', 'Grocery or retail experience.',
+                      'Education', 'Yes records a label. It does not start an application.']) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.match(html, /Bachelor.+s degree in Computer Science/);
+  assert.equal(html.includes(description), false);
+  assert.equal(html.includes('Overall 82/100'), false);
+  assert.match(html, /label-snapshot/);
+  assert.doesNotMatch(html, /class="rv-why"/);
+});
