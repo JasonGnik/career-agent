@@ -68,7 +68,7 @@
 }
 .graphite-posting {
   grid-row: 1 / span 2;
-  padding: 22px var(--side-pad) 12px;
+  padding: 22px var(--side-pad) 4px;
   border-right: 1px solid var(--color-border);
   overflow: auto;
   overflow-wrap: anywhere;
