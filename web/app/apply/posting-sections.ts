@@ -119,8 +119,18 @@ function briefBlocks(blocks: PostingBlock[]) {
   const result: PostingBlock[] = [];
   for (const block of blocks) {
     if (block.kind === 'list') {
-      const items = block.items.map(excerpt).filter(Boolean);
+      const items: string[] = [];
+      let truncated = false;
+      for (const item of block.items) {
+        const text = excerpt(item);
+        if (text) items.push(text);
+        if (text !== item) {
+          truncated = true;
+          break;
+        }
+      }
       if (items.length) result.push({kind: 'list', items});
+      if (truncated) break;
     } else {
       const text = excerpt(block.text);
       if (text) result.push({kind: 'paragraph', text});

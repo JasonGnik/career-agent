@@ -59,8 +59,8 @@ test('review sidebar uses opportunity headings and leaves out pay and policies w
         'What will I be doing?', '* Lead new customer deployments.', '* Coordinate technical handoffs.',
         'What skills do I need?', '* Experience running workshops.',
         'Minimum Qualifications', '* SQL.',
+        'Example is an Equal Opportunity Employer.', '* See our applicant data policy.',
         '', 'The annual base salary range is $90,000.',
-        '', 'Example is an Equal Opportunity Employer.',
         'Bonus:', '* Video editing.',
         'Comp: $110,000', '* 401k match.',
         'Perks', '* Unlimited vacation.',
@@ -79,7 +79,7 @@ test('review sidebar uses opportunity headings and leaves out pay and policies w
   await expect(posting.getByRole('listitem')).toHaveText([
     'Lead new customer deployments.', 'Coordinate technical handoffs.', 'Experience running workshops.', 'SQL.',
   ]);
-  await expect(posting).not.toContainText(/annual base salary|Equal Opportunity Employer|Video editing|\$110,000|401k match|Unlimited vacation/);
+  await expect(posting).not.toContainText(/annual base salary|Equal Opportunity Employer|applicant data policy|Video editing|\$110,000|401k match|Unlimited vacation/);
   await expect(posting.getByText('$90,000', {exact: true})).toHaveCount(1);
 });
 
