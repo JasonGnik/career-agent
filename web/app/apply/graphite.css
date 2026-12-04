@@ -49,6 +49,7 @@
 .graphite-context { border-left: 1px solid var(--color-border); padding-left: 14px; }
 .graphite-queue { font: 500 13px/1.5 var(--font-mono), monospace; }
 .graphite-mode { margin-left: auto; font: 400 12px/1.5 var(--font-mono), monospace; color: var(--color-muted); }
+.graphite-nav { display: flex; gap: 14px; font-size: 13px; }
 .graphite-card {
   position: relative;
   display: grid;
@@ -162,6 +163,7 @@
   .graphite-context { display: none; }
   .graphite-queue { justify-self: end; text-align: right; }
   .graphite-mode { grid-column: 1 / -1; grid-row: 2; margin-left: 0; font-size: 11px; }
+  .graphite-nav { grid-column: 1 / -1; grid-row: 3; }
   .graphite-card { display: flex; flex-direction: column; min-height: calc(100svh - 72px); height: auto; }
   .graphite-ticks { inset: 7px; }
   .graphite-posting { padding: 22px var(--side-pad); overflow: visible; border-right: 0; border-bottom: 1px solid var(--color-border); }

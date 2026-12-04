@@ -105,7 +105,8 @@ def test_ats_coverage_with_imported_profile_and_interview(tmp_path):
     for ats in required:
         print(f'{ats}: {baseline[ats]}/{required[ats]} -> {answered[ats]}/{required[ats]}')
     print(f'Total: {baseline.total()}/{required.total()} -> {answered.total()}/{required.total()}')
-    assert dict(baseline) == {'ashby': 15, 'greenhouse': 17, 'lever': 14}
+    # The partial profile now supplies scoped eligibility on both Reddit and Stripe.
+    assert dict(baseline) == {'ashby': 15, 'greenhouse': 19, 'lever': 14}
     assert dict(required) == {'ashby': 26, 'greenhouse': 44, 'lever': 26}
     assert dict(answered) == {'ashby': 19, 'greenhouse': 27, 'lever': 14}
     assert (answered.total(), required.total()) == (60, 96)

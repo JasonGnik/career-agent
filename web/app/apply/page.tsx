@@ -75,7 +75,7 @@ export default function ApplyPage() {
       </div>
     </div>
     <div className="graphite-support"><header className="apply-overview"><h2>Application review</h2>
-      <nav aria-label="Career Agent"><Link href="/finder">Finder</Link><Link href="/finder/label">Label jobs</Link><Link href="/tracker">Tracker</Link></nav>
+      <nav aria-label="Finder tools"><Link href="/finder">Finder</Link><Link href="/finder/label">Label jobs</Link></nav>
       {data && <>
         {!live && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}
         <p>{data.counts.ready || 0} prepared · {data.counts.preparing || 0} preparing · {data.counts.needs_you || 0} need you · {data.counts.unsupported || 0} unsupported · ${data.cost_usd.toFixed(4)} total</p>

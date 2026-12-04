@@ -10,9 +10,10 @@ function Group({label, children}: {label: string; children: ReactNode}) {
     <div className="rv-pills finder-choices">{children}</div></fieldset>;
 }
 
-export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, onStatus, error}: {
+export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, onStatus, error, applicationSearch}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
   onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; onStatus: (status: FinderStatus) => void; error: string;
+  applicationSearch?: boolean;
 }) {
   const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
@@ -74,7 +75,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
         </Group>
         <Group label="Experience level"><div className="finder-segmented">{chips('experience_levels', options.experience_levels)}</div></Group>
         <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only ?? true}
-          onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs I can auto-apply to (Greenhouse, Ashby, Lever, Workday dry runs)</label>
+          onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs on supported application boards</label>
         <label className="finder-inline"><input type="checkbox" checked={s.prefer_startups}
           onChange={e => update('prefer_startups', e.target.checked)} /> Prefer startups</label>
         <div className="finder-limits">
@@ -100,7 +101,11 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
         </div>
       </fieldset>
       {(saveError || error || warning) && <p role="alert" className="rv-message">{saveError || error || warning}</p>}
-      <div className="rv-actions finder-submit"><button className="rv-approve" type="submit" disabled={disabled}>Find jobs</button></div>
+      <div className="rv-actions finder-submit">
+        {applicationSearch && <button type="button" className="rv-skip" disabled={busy || saving || uploading}
+          onClick={() => void persist(s)}>Save criteria</button>}
+        <button className="rv-approve" type="submit" disabled={disabled}>{applicationSearch ? 'Find new jobs' : 'Find jobs'}</button>
+      </div>
       <p className="finder-muted finder-cap">Spend cap ${status.run_cap_usd} per run</p>
     </form></article>;
 }

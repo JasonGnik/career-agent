@@ -2,6 +2,7 @@
 from collections import Counter
 from collections.abc import Callable
 import re
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -31,6 +32,7 @@ class Draft(BaseModel):
 
 LABELS = {
     'name': 'full_name', 'full name': 'full_name', 'legal name': 'full_name', 'legal first and last name': 'full_name',
+    'first and last name': 'full_name', 'first & last name': 'full_name', 'legal full name': 'full_name',
     'first name': 'first_name', 'legal first name': 'first_name',
     'last name': 'last_name', 'legal last name': 'last_name', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'phone number': 'phone', 'location': 'location', 'current location': 'location',
@@ -38,19 +40,26 @@ LABELS = {
     'current city/location': 'location', 'current city / location': 'location', 'current city and state': 'city_state',
     'what is your current location': 'location', 'where are you currently based': 'location',
     'where are you currently located': 'location', 'where do you currently reside': 'location',
-    'where are you based': 'location', 'where are you based from today': 'location',
+    'where are you based': 'location', 'where are you based from today': 'location', 'where are you located': 'location',
     'what city do you currently reside in': 'city', 'location (city)': 'city',
     "linkedin profile (write n/a if you don't have one)": 'linkedin_url', 'city': 'city', 'state': 'state', 'country': 'country',
     'please select the country where you currently reside': 'country', 'current company': 'current_company',
     'street address': 'street_address', 'address': 'street_address', 'zip code': 'postal_code', 'postal code': 'postal_code',
-    'linkedin profile': 'linkedin_url', 'linkedin url': 'linkedin_url', 'linkedin': 'linkedin_url',
-    'github url': 'github_url', 'github': 'github_url', 'github profile': 'github_url',
+    'linkedin profile': 'linkedin_url', 'linkedin url': 'linkedin_url', 'linkedin': 'linkedin_url', 'linked in': 'linkedin_url',
+    'github url': 'github_url', 'github': 'github_url', 'github profile': 'github_url', 'github link': 'github_url',
+    'github profile url': 'github_url', 'github profile or equivalent': 'github_url',
+    'portfolio or github link': 'github_url',
     'portfolio url': 'portfolio_url', 'portfolio': 'portfolio_url', 'website': 'website', 'other website': 'website',
     'personal website': 'website', 'other website url': 'website', 'start date': 'start_date',
     'earliest start date': 'start_date', 'when can you start a new role': 'start_date',
     'when are you available to start': 'start_date', 'available start date': 'start_date',
     'availability to start': 'start_date', 'available from': 'start_date',
     'when would you be available to start': 'start_date', 'what is your earliest start date': 'start_date',
+    'when is the earliest you would want to start working with us': 'start_date',
+    'what date can you start by': 'start_date',
+    'what is your earliest possible start date? or what is your notice period': 'start_date',
+    'what is your notice period/when is the earliest you could start': 'start_date',
+    'notice period / earliest possible start date': 'start_date',
     'are you open to relocation': 'willing_to_relocate', 'willing to relocate': 'willing_to_relocate',
     'when can you start': 'start_date', 'are you willing to relocate': 'willing_to_relocate',
     'please provide the name of your current (or most recent) company': 'recent_company',
@@ -61,6 +70,20 @@ LABELS = {
     'how much notice do you need to give your current employer': 'notice_period',
     'please provide a link to your linkedin profile': 'linkedin_url', 'linkedin profile url': 'linkedin_url',
 }
+
+
+def profile_label(question):
+    q = re.sub(r' \((?:optional|if applicable|if different|indicate n/a if you don.t have one)\)$', '', question)
+    q = re.sub(r'^(?:(?:please )?add |what is |links? to )?(?:your )?(?=(?:linked ?in|github)\b)', '', q).rstrip('.')
+    if re.fullmatch(r'please select your current state of residence(?:\. select .+)?', q):
+        return 'state'
+    if q in ('preferred first name', 'preferred name', 'preferred name or nickname'):
+        return 'first_name'
+    if q == 'preferred full name':
+        return 'full_name'
+    if q == 'preferred last name':
+        return 'last_name'
+    return LABELS.get(q)
 # Match a single disclosure topic. A gender choice cannot answer a question about
 # pronouns, sexual orientation, or an employer's combined identity categories.
 EEO_LABELS = {
@@ -94,116 +117,118 @@ def required_hispanic_disclosure(field):
 JOB_LOCATIONS = {
     'country where the job is located', 'country where this role is based', 'this country', 'this location',
     'country where this job is located', 'country where the role is located', 'country where this role is located',
+    'country in which this role is located', 'location where this job is posted', 'country where this position is located',
+    'country where you are applying for this role', 'country that you are applying to', 'country where this role is advertised',
+    'that country', 'that location', 'country where this job is based',
 }
 
-SPONSORSHIP = re.compile(
-    r'(?P<when>will you now or in the future|do you now or will you (?:at any time )?in the future|'
-    r'do you currently or will you in the future|will you now|will you in the future|do you|will you) '
-    r'(?:require|need) (?:visa |immigration |employment )?sponsorship'
-    r'(?: for (?:any )?employment(?: visa status)?)?'
-    r'(?: (?:by|from) (?P<employer>[^?()]{1,60}?) to (?:attain or maintain|obtain or maintain) '
-    r'your employment eligibility)?'
-    r'(?: (?:to work )?in (?P<country>[^?()]+?))?'
-    r'(?P<combined> now or in the future)?'
-    r'(?: \((?P<examples>(?:e\.?g\.?|i\.?e\.?|including but not limited to)[^()]*)\))?')
+SPONSORSHIP_WHEN = (
+    r'will you now or (?:will you )?in the future|do you now or will you (?:at any time )?in the future|'
+    r'do you currently or will you in the future|'
+    r'do you now or will you within the next \d+ months|will you now|will you in the future|'
+    r'in the future will you|do you|will you'
+)
+US = r'(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
 US_VISA_EXAMPLES = re.compile(
-    r'(?:e\.?g\.?|i\.?e\.?|including but not limited to) '
-    r'(?:(?:h-?1b(?: visa status| transfer)?|opt/cpt|e-3|tn|o-1|stem opt) ?)+'
-    r'(?:etc\.?|or any immigration work authorization(?: requiring a written submission from the company to a government agency)?)?')
+    r'(?:e\.?g\.?|i\.?e\.?|including but not limited to|for example) '
+    r'(?:(?:h-?1b(?: visa status| transfer)?|h1-b|opt/cpt|opt|e-3|tn|o-1|stem[- ]opt|visa) ?)+'
+    r'(?:etc\.?|or other employment[- ]based immigration(?: case)?|or any immigration work authorization'
+    r'(?: requiring a written submission from the company to a government agency)?)?')
+
+
+def eligibility_wording(question):
+    return question.translate(str.maketrans({'“': '"', '”': '"'})).replace(',', '').rstrip('?. ')
 
 
 def sponsorship_scope(question, employer, country):
-    explain = question.endswith('? if yes, please explain')
-    if explain:
-        question = question.removesuffix('? if yes, please explain')
-    match = SPONSORSHIP.fullmatch(question.rstrip('?. ').replace(',', ''))
+    """Return the timeframe, work country and whether a positive answer needs detail."""
+    question = eligibility_wording(question)
+    question = re.sub(rf'^if you reside in (?:the )?{US} ', '', question)
+    parts = re.split(r'\? if yes,? please (?:explain|specify the type)', question, maxsplit=1)
+    question, explain = parts[0], len(parts) > 1
+    question = re.sub(r'\? this is sometimes called "sponsorship" for an employment-based visa status$', '', question)
+    question = question.replace('currently require or will you in the future require', 'currently or will you in the future require')
+    country_mentions = re.findall(rf'\b(?:in|within|for) (?:the )?({US})(?= |\(|$)', question)
+    examples = re.findall(r' \(((?:e\.?g\.?|i\.?e\.?|for example|including but not limited to) [^()]*)\)', question)
+    if examples:
+        if any(not US_VISA_EXAMPLES.fullmatch(example) and example != 'e.g. visa sponsorship' for example in examples):
+            return None
+        question = re.sub(r' \(((?:e\.?g\.?|i\.?e\.?|for example|including but not limited to) [^()]*)\)', '', question)
+    sponsor = r'our company|the company|this employer'
+    if employer:
+        sponsor = re.escape(eligibility_wording(normalize(employer))) + '|' + sponsor
+    sponsor = f'(?:{sponsor})'
+    action = (
+        r'(?:require|need) (?:(?:employer|company|employment visa|immigration|employment|visa) )?sponsorship'
+        rf'(?: (?:by|from) {sponsor}(?: to (?:attain or maintain|obtain or maintain) your employment eligibility)?)?'
+        r'(?: for (?:any )?(?:(?P<us>u\.?s\.?) )?(?:employment(?: visa status| authorization)?'
+        r'|work authorization|an employment visa))?'
+        rf'(?: for employment by {sponsor})?'
+        rf'(?: to work (?:at|for) {sponsor}| to work legally'
+        r'| to obtain or maintain authorization to work| to retain or extend your work authorization)?'
+        rf'|require (?:(?:{sponsor}) to |to )(?:commence (?:\("?sponsor"?\)|or sponsor)|sponsor)'
+        r' an immigration case in order to employ you'
+        rf'|require {sponsor} to (?:sponsor you for (?:an employment visa|a work permit)'
+        r'|sponsor a visa or work permit in order to work|sponsor or extend a work visa or employment authorization)'
+        r'|require employer sponsored work authorization'
+    )
+    match = re.fullmatch(
+        rf'(?P<when>{SPONSORSHIP_WHEN}) (?:{action})'
+        r'(?P<combined> now or in the future)?'
+        r'(?: (?:to work )?(?:in|within) (?P<region>[^?()]+?))?'
+        r'(?P<combined_end> now or in the future)?', question)
     if not match:
         return None
-    sponsor = match['employer']
-    if sponsor and sponsor not in ('our company', normalize(employer).replace(',', '')):
-        return None
     timing = match['when']
-    if timing in ('do you', 'will you'):
-        if not match['combined']:
-            return None
-    elif match['combined']:
-        return None  # The question specifies the timeframe twice.
-    when = {'will you now': 'now', 'will you in the future': 'future'}.get(timing, 'both')
-    named = (match['country'] or '').removeprefix('the ')
+    combined = bool(match['combined'] or match['combined_end'])
+    if (timing not in ('do you', 'will you') and combined) or (match['combined'] and match['combined_end']):
+        return None
+    when = {'will you now': 'now', 'will you in the future': 'future', 'in the future will you': 'future'}.get(timing, 'both')
+    if 'within the next' in timing:
+        when = 'limited'
+    named = (match['region'] or '').removeprefix('the ')
     if named and named not in JOB_LOCATIONS:
         country = country_name(named)
-    examples = match['examples']
-    if examples:
-        if not US_VISA_EXAMPLES.fullmatch(examples) or country and country.casefold() != 'united states':
+    elif country_mentions or match['us']:
+        country = 'United States'
+    if any(example != 'e.g. visa sponsorship' for example in examples):
+        if country and country_name(country) != 'United States':
             return None
         country = 'United States'
     return when, country, explain
 
 
-def _eligibility_scope(question: str, employer: str, *, ats: str = '') -> tuple[str, str | None] | None:
+def _eligibility_scope(question: str, employer: str, *, posting_country: str = '') -> tuple[str, str | None] | None:
     """Identify the legal fact and its jurisdiction. A relative question needs posting evidence."""
-    question = question.replace(',', '')
+    question = eligibility_wording(question)
     if question in ('work authorization', 'visa sponsorship'):
         return question.replace(' ', '_'), None
-    if question in ('do you require visa sponsorship', 'do you require visa sponsorship now or in the future',
-                    'do you now or will you in the future require sponsorship',
-                    'will you now or in the future require sponsorship for employment visa status',
-                    'do you now or will you in the future require sponsorship for employment visa status'):
+    if sponsorship_scope(question, employer, posting_country):
         return 'visa_sponsorship', None
-    when = (r'(?:will you now or in the future|do you now or will you in the future|'
-            r'do you now or will you at any time in the future|will you|do you)')
-    if re.fullmatch(when + r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
-                    r'(?: now or in the future)?', question):
+    # These common qualifiers refer to the same jurisdiction as the posting.
+    relative = '|'.join(map(re.escape, sorted(JOB_LOCATIONS)))
+    region = rf'(?P<region>(?:the )?(?:{US}|{relative})|[^?()]+?)'
+    scope = re.fullmatch(
+        rf'(?:(?:are you (?:currently |legally )*(?:authori[sz]ed|eligible|permitted)'
+        rf' to (?:reside and )?work(?: lawfully)?|do you (?:currently )?have (?:the )?'
+        rf'(?:full |legal )?(?:right|authorization|work authorization) (?:to work|))'
+        rf' (?:in|within) {region}'
+        rf'(?: for (?P<employer>.+?))?(?: now and in the future)?'
+        rf'|(?:do you have authorization|i have the right) to work'
+        rf'(?: for any (?:u\.?s\.? )?employer)? in (?P<us>(?:the )?{US}))', question)
+    if scope:
+        named_employer = scope['employer']
+        if named_employer and named_employer not in (
+                eligibility_wording(normalize(employer)), 'any employer', 'any us employer', 'any u.s. employer',
+                'our company', 'the company', 'this employer'):
+            return None
+        named = (scope['region'] or scope['us']).removeprefix('the ')
+        return 'work_authorization', None if named in JOB_LOCATIONS else country_name(named)
+    # The posting still needs to identify the jurisdiction for abbreviated forms.
+    if re.fullmatch(rf'(?:{SPONSORSHIP_WHEN}) (?:require|need) (?:visa )?sponsorship for employment'
+                    r' \((?:(?:h-?1b|visa|opt|etc\.?)\s*)+\)', question):
         return 'visa_sponsorship', None
-    us = r'(?:the )?(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
-    if re.fullmatch(r'(?:are you (?:currently |legally )*(?:authori[sz]ed|eligible|permitted)'
-                    r' to work in|do you have (?:the )?(?:legal (?:right|authorization)|work authorization)'
-                    r' (?:to work in|in)) ' + us, question):
-        return 'work_authorization', 'United States'
-    if re.fullmatch(when + r' require (?:visa )?sponsorship for employment'
-                    r'(?: \((?:(?:h-?1b|visa|opt|etc\.?)\s*)+\))?', question):
-        return 'visa_sponsorship', None
-    if employer:
-        name = re.escape(employer.replace(',', ''))
-        if re.fullmatch(when + rf' require (?:visa |immigration )?sponsorship to work (?:at|for) {name}', question):
-            return 'visa_sponsorship', None
-        if re.fullmatch(when + rf' require {name} to sponsor an immigration case in order to employ you', question):
-            return 'visa_sponsorship', None
-    # This employer-qualified Workday wording uses the posting's jurisdiction.
-    if ('sponsorship by ' in question or 'sponsorship from ' in question):
-        scope = sponsorship_scope(question, employer, '')
-        if scope and scope[0] == 'both' and not scope[2]:
-            return 'visa_sponsorship', None
-    # Common US-only variants (the jurisdiction is named in the question).
-    if re.fullmatch(r'are you legally authori[sz]ed to work in ' + us + r' for any (?:u\.?s\.? )?employer'
-                    r'(?: now and in the future)?', question):
-        return 'work_authorization', 'United States'
-    if ats in ('greenhouse', 'lever', 'ashby') and re.fullmatch(
-            when + r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
-            r'(?: for employment| to work)? in ' + us, question):
-        return 'visa_sponsorship', 'United States'
-    if re.fullmatch(r'(?:if you reside in ' + us + r' )?(?:do you currently or will you in the future|' + when[3:-1] + r')'
-                    r' (?:require|need) (?:visa |employment |immigration )?sponsorship'
-                    r'(?: now or in the future)?(?: (?:for employment |to work )?in ' + us + r')?'
-                    r'(?: \(e\.?g\.? h-?1b\))?(?: now or in the future)?', question):
-        return 'visa_sponsorship', None
-    # Relative wording: the job's own jurisdiction.
-    if re.fullmatch(when + r' require (?:employment visa |employer |visa |employment )?sponsorship'
-                    r'(?: for employment visa status(?: \(e\.?g\.? h-?1b visa status etc\.?\))? to work legally'
-                    r'| to work in the country where (?:this|the) (?:position|job|role) is located)?', question):
-        return 'visa_sponsorship', None
-    patterns = {
-        'work_authorization': r'are you (?:currently |legally )*(?:authorized|authorised|eligible) to work in (.+)',
-        'visa_sponsorship': when + r' require (?:visa sponsorship|immigration sponsorship|sponsorship|'
-            r'sponsorship for employment visa status|company sponsorship to retain or extend your work authorization)'
-            r'(?: to work)? in (.+)',
-    }
-    for key, pattern in patterns.items():
-        if match := re.fullmatch(pattern, question):
-            country = match[1].removeprefix('the ')
-            return key, None if country in JOB_LOCATIONS else country
     return None
-
 
 def _country_answer(profile, key, country):
     name = country_name(country).casefold()
@@ -250,15 +275,21 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     if reference:
         return _country_answer(profile, reference, prior_country) if prior_country else None
     posting_region = job.get('country') or ''
+    if re.fullmatch(rf'are you (?:legally )?(?:authori[sz]ed|eligible) to work in (?:the )?{US} '
+                    r'without (?:visa )?sponsorship', q):
+        auth = _country_answer(profile, 'work_authorization', 'United States')
+        sponsor = _country_answer(profile, 'visa_sponsorship', 'United States')
+        if auth and sponsor and auth[1] == 'Yes' and sponsor[1] == 'No':
+            return 'confirmed_equivalent', 'Yes'
+        return None
     if sponsorship := sponsorship_scope(q, employer, posting_region):
         when, country, explain_yes = sponsorship
-        if ats == 'workday' and (not posting_region or country != posting_region):
+        if ats == 'workday' and (not posting_region or country_name(country) != country_name(posting_region)):
             return None
         # A general profile flag does not specify when a positive need applies.
         answer = _country_answer(profile, 'visa_sponsorship', country)
         return answer if answer and (answer[1] == 'No' or when == 'both' and not explain_yes) else None
-    scope = _eligibility_scope(q.replace('country in which this role is located', 'country where the job is located'),
-                               employer, ats=ats)
+    scope = _eligibility_scope(q, employer, posting_country=posting_region)
     if scope:
         field_key, explicit_country = scope
         if explicit_country is None:
@@ -273,7 +304,14 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         if value.strip() and (label == field.id or field.label and normalize(label) == normalize(field.label)):
             return 'saved_answer', value.strip()
     # Generic HTML names such as 'email' are also used for references and managers.
-    key = 'first_name' if q == 'preferred first name' else LABELS.get(q)
+    if q == 'github (username only)':
+        try:
+            url = urlsplit(profile.get('github_url') or '')
+        except ValueError:
+            return None
+        if url.hostname == 'github.com' and re.fullmatch(r'/[a-z0-9-]+/?', url.path, re.I):
+            return 'profile.github_url', url.path.strip('/')
+    key = profile_label(q)
     if key == 'full_name':
         if all(profile.get(k) for k in ('first_name', 'last_name')):
             return 'profile.full_name', profile['first_name'] + ' ' + profile['last_name']
@@ -355,26 +393,30 @@ def _profile_choice(field: FormField, text: str, source: str, evidence: dict, pr
         if source == 'profile.country' and not evidence.get(source) and _choice(field, text) is None:
             return None
         return _choice(field, text, country_options=True)
+    if source == 'profile.state' and field.type == 'single_select':
+        return _choice(field, text) or _choice(field, next(
+            (name for name, code in STATE_ABBREVIATIONS.items() if code.casefold() == text.casefold()), text))
 
     if source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.')) and field.options:
         labels = {normalize(text)}
         # Some options restate the entire question. Compare their displayed meaning.
         # “Yes, now” and “Yes, in the future” each require a fact about timing.
-        if 'country where the job is located' in normalize(field.label):
-            if source.startswith('profile.work_authorization.'):
-                verb = 'am' if text == 'Yes' else 'am not'
-                labels.add(f'{text.lower()}, i {verb} currently legally authorized to work in the country where the job is located.')
-            elif text == 'No':
-                labels.add('no, i do not and will not require immigration sponsorship to legally work in the country where the job is located.')
+        if source.startswith('profile.work_authorization.'):
+            verb = 'am' if text == 'Yes' else 'am not'
+            labels.add(f'{text.lower()}, i {verb} currently legally authorized to work in the country where the job is located')
+            labels.add(f'{text.lower()}, i {verb} currently legally authorized to work in the country where the jobs is located')
         if source.startswith('profile.visa_sponsorship.') and text in ('Yes', 'No'):
             # “No, I do not require sponsorship now or in the future” restates a plain No.
             if text == 'No':
                 labels.add('no, i do not require sponsorship now or in the future')
                 labels.add('no, i do not require visa sponsorship now or in the future')
+                labels.add('no, i do not and will not require sponsorship')
+                labels.add('no, i do not and will not require immigration sponsorship to legally work in the country where the job is located')
+                labels.add('no, i do not require sponsorship to work in the country where this role is located')
             else:
                 labels.add('yes, i will require sponsorship now or in the future')
                 labels.add('yes, i will require visa sponsorship now or in the future')
-        choices = [o.value for o in field.options if o.value and normalize(o.label) in labels]
+        choices = [o.value for o in field.options if o.value and normalize(o.label).rstrip('.') in labels]
         if len(choices) != 1:
             return None
         return choices if field.type == 'multi_select' else choices[0]

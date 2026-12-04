@@ -286,6 +286,33 @@ def test_consistent_us_sponsorship_no_covers_each_period(store, source, ats):
     assert [(a.value, a.needs_review) for a in answers.values()] == [('No', False)] * 3
 
 
+def test_relative_us_eligibility_reuses_memory_and_profile_on_saved_cards(store):
+    sponsor = field('Will you now or in the future require Example Studio to commence or sponsor an '
+                    'immigration case in order to employ you (for example H1-B or other employment based immigration)?',
+                    'boolean')
+    authorization = field('Are you authorized to work lawfully in the United States for Example Studio?', 'boolean')
+    relative = field('Are you authorized to work in the country where the job is located?', 'boolean')
+    other = field('Will you now or in the future require Another Studio to sponsor an immigration case '
+                  'in order to employ you?', 'boolean')
+    job, form = store_axon_card(store, [sponsor, authorization, relative, other])
+    job.update(company='Example Studio', location='Palo Alto HQ; United States')
+    form.locations = ['Palo Alto HQ']
+    cfg = ApplyProfile()
+    profile = {'work_authorization': {'United States': True}}
+    with store.db() as db:
+        original = field('Will you in the future require immigration sponsorship?', 'boolean')
+        remember_answer(db, SCOPE, original, job, 'No', finder_id=1, stamp=now(), country='United States')
+    drafted, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
+    assert [x.value for x in drafted.values()] == ['No', 'Yes', 'Yes', None]
+    answers = {f.id: Answer().model_dump() for f in form.fields}
+    refresh_profile_answers(form, job, answers, lambda: (profile, cfg, {}),
+                            memories=answer_memory(store, SCOPE))
+    assert [x['value'] for x in answers.values()] == ['No', 'Yes', 'Yes', None]
+    form.locations.append('Toronto')
+    drafted, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
+    assert drafted[relative.id].value is None
+
+
 def test_legacy_sponsorship_keeps_now_and_future_answers_separate(store):
     current = field('Will you now require immigration sponsorship by our company to attain or maintain your employment eligibility (e.g., H-1B)?', 'boolean')
     future = field('Will you in the future require immigration sponsorship by our company to attain or maintain your employment eligibility (e.g., H-1B)?', 'boolean')
@@ -420,7 +447,10 @@ def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
     assert client.post('/apply-deck/prepare').json()['queued'] == 1
     card = execute_deck(store, store.claim(), reader=schema)
     assert card['answers']['first']['value'] == 'Example'
-    body = dict(action='accept', live=True, version=card['version'])
+    assert store.claim() is None and not client.get('/apply-deck/activity').json()['totals']['submitted']
+    snapshot, = client.get('/apply-deck').json()['cards']
+    seen = {key: snapshot['answers'][key]['value'] for key in snapshot['review_question_ids']}
+    body = dict(action='accept', live=True, version=card['version'], reviewed_answers=seen)
     assert client.post('/apply-deck/1/decision', json=body).status_code == 200
     assert client.post('/apply-deck/1/decision', json=body).status_code == 409
     def employer(form, *args, **kwargs):
@@ -432,6 +462,10 @@ def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
     result = execute_deck(store, store.claim(), reader=schema, filler=employer)
     assert result['status'] == 'submitted', result['reason']
     assert result['evidence']['kind'] == 'browser_confirmation'
+    record, = client.get('/state').json()['applications']
+    assert record['status'] == 'submitted' and record['submitted_at']
+    assert record['events'][-1]['origin'] == 'browser_confirmation'
+    assert client.get('/apply-deck').json()['pipeline'][0]['status'] == 'submitted'
     assert store.claim() is None
 
 

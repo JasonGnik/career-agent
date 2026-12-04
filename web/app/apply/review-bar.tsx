@@ -10,5 +10,9 @@ export function ReviewBar({loaded, live, position, pending}: {
       {position ? `${position} of ${pending} to review` : `${pending} left to review`}
     </span>}
     {loaded && <span className="graphite-mode">{live ? 'Live submission enabled' : 'DRY RUN — submit disabled'}</span>}
+    <nav className="graphite-nav" aria-label="Application workflow">
+      <Link href="/finder?view=applications">Search criteria</Link>
+      <Link href="/tracker">Tracker</Link>
+    </nav>
   </header>;
 }

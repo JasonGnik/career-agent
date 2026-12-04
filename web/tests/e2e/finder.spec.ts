@@ -75,6 +75,29 @@ async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvaila
   return state;
 }
 
+test('application search opens editable criteria and goes straight to the review deck', async ({page}) => {
+  const state = await mockFinder(page, true);
+  state.started = state.finish = true;
+  await page.goto('/finder?view=applications');
+  await expect(page.getByRole('heading', {name:'Review your applications'})).toBeVisible();
+  await page.getByRole('button', {name:'New search'}).click();
+  const count = page.getByRole('slider', {name:'Number of jobs'});
+  await count.press('Home');
+  await count.press('ArrowRight');
+  const saved = page.waitForResponse(response =>
+    response.url().endsWith('/api/finder/criteria') && response.request().method() === 'PUT');
+  await page.getByRole('button', {name:'Save criteria'}).click();
+  expect((await saved).ok()).toBe(true);
+  state.started = state.finish = false;
+  await page.reload();
+  await expect(count).toHaveValue('6');
+  await page.getByRole('button', {name:'Find new jobs'}).click();
+  expect(state.criteria?.target_count).toBe(6);
+  state.finish = true;
+  await expect(page.getByRole('link', {name:'Open application review'})).toHaveAttribute('href', '/apply');
+  expect(state.labels).toEqual([]);
+});
+
 test('Find jobs shows progress and reviews one posting at a time with Y and S', async ({page}) => {
   const state = await mockFinder(page,true);
   await page.goto('/finder');

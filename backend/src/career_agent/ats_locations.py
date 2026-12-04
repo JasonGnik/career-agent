@@ -17,6 +17,7 @@ _COUNTRIES = {name.casefold(): name for name in (
 _PLACES = {
     'amsterdam': 'Netherlands', 'north holland': 'Netherlands', 'barcelona': 'Spain',
     'berlin': 'Germany', 'stockholm': 'Sweden', 'toronto': 'Canada',
+    'bengaluru': 'India', 'sao paulo': 'Brazil', 'são paulo': 'Brazil', 'porto alegre': 'Brazil',
     **{place.casefold(): 'United States' for place in (
         'Atlanta', 'Austin', 'Boston', 'Chicago', 'New York City', 'San Francisco', 'Seattle',
         'NYC', 'Washington DC', 'District of Columbia', *US_STATES - {'Georgia'},

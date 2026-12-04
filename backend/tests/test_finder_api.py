@@ -148,6 +148,10 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
     jobs = client.get(endpoint).json()
     assert len(jobs) == 3 and jobs == sorted(jobs, key=lambda r: -r['overall'])
     assert {'location', 'url', 'title', 'company', 'strengths', 'gaps', 'scores', 'band', 'posted_at', 'overall', 'route'} <= jobs[0].keys()
+    deck = client.get('/apply-deck').json()
+    assert deck['counts'] == {'preparing': 3}
+    assert {card['finder_id'] for card in deck['cards']} == {job['id'] for job in jobs}
+    assert not deck['unprepared']
     first, second = [j['id'] for j in jobs[:2]]
     assert client.post(f'/finder/jobs/{first}/feedback?dry_run=false', json={'feedback': 'yes'}).status_code == 422
     assert client.post(f'/finder/jobs/{first}/feedback', json={'feedback': 'yes'}).json()['status'] == 'saved'
