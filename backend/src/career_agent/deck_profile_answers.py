@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 from .application_judgment import normalize
 from .ats_drafting import Answer, _choice
-from .ats_education import main_label, words
+from .ats_education import ashby_education_part, main_label, words
 from .profile_projection import usable
 
 
@@ -28,14 +28,87 @@ def evidence_rows(rows):
     return [{key: row[key] for key in ('id', 'quote', 'source_kind', 'source_ref') if key in row} for row in rows]
 
 
-def completed_date(value):
+def education_month(value):
     for fmt in ('%B %Y', '%b %Y', '%b. %Y'):
         try:
-            month = datetime.strptime(value, fmt).date().replace(day=1)
+            return datetime.strptime(value, fmt).date().replace(day=1)
         except ValueError:
             continue
-        return month < date.today().replace(day=1)
-    return False
+    return None
+
+
+def completed_date(value):
+    month = education_month(value)
+    return month is not None and month < date.today().replace(day=1)
+
+
+def education_records(rows):
+    schools = defaultdict(dict)
+    for row in rows:
+        parts = row['key'].split('.')
+        if len(parts) == 3 and parts[0] == 'education' and usable(row):
+            schools[parts[1]].setdefault(parts[2], []).append(row)
+    return schools
+
+
+def ashby_education_answer(field, rows):
+    part = ashby_education_part(field)
+    if not part:
+        return None
+    schools = education_records(rows)
+    if len(schools) != 1:
+        return Answer(reason='Confirm the school record to enter in the employer’s education history.')
+    record = next(iter(schools.values()))
+    data = {key: items[0]['value'] for key, items in record.items()
+            if len(items) == 1 and isinstance(items[0]['value'], str)}
+    if not data.get('school'):
+        return Answer(reason='The profile has no unique school for this education record.')
+    degree = data.get('degree', '')
+    level, separator, _ = degree.partition(' in ')
+    dates = re.split(r'\s*(?:[–—]|\s-\s|\sto\s)\s*', data.get('dates', ''), maxsplit=1)
+    start = education_month(dates[0]) if len(dates) == 2 else None
+    end = education_month(dates[-1])
+    values = {
+        'school': data['school'].removesuffix(', UP'),
+        'degree': level if separator else degree,
+        'major': data.get('discipline') or (main_label(degree) if separator else ''),
+        'startDate-month': str(start.month) if start else '',
+        'startDate-year': str(start.year) if start else '',
+        'endDate-month': str(end.month) if end else '',
+        'endDate-year': str(end.year) if end else '',
+        'isCurrent': 'No' if end and completed_date(dates[-1]) else '',
+    }
+    if not values.get(part):
+        return Answer(reason='The imported education record does not specify this detail.')
+    return Answer(value=values[part], source='profile.education', needs_review=False,
+                  reason='Matched the imported education record.',
+                  evidence=evidence_rows(row for items in record.values() for row in items))
+
+
+def reconcile_ashby_education(form, answers, rows, *, edits=(), previous_school=None):
+    if form.ats != 'ashby':
+        return
+    fields = {part: field for field in form.fields if (part := ashby_education_part(field))}
+    if not fields:
+        return
+    school = fields['school']
+    current = answers[school.id]['value'] or ''
+    changed = (school.id in edits or previous_school) and words(current) != words(previous_school or '')
+    imported = ashby_education_answer(school, rows).value or ''
+    same_school = bool(current and words(current) == words(imported))
+    for part, field in fields.items():
+        if part == 'school':
+            continue
+        answer = answers[field.id]
+        stale_manual = changed and answer['source'] == 'job_answer' and field.id not in edits
+        if stale_manual or (not same_school and answer['source'] == 'profile.education'):
+            answers[field.id] = Answer(reason='Enter the details for the selected school.').model_dump()
+    if answers[fields['isCurrent'].id]['value'] == 'Yes':
+        for part in ('endDate-month', 'endDate-year'):
+            key = fields[part].id
+            if key in edits and answers[key]['value']:
+                raise ValueError('Clear the education end date for a current student.')
+            answers[key] = Answer(needs_review=False, reason='The selected school is marked as current.').model_dump()
 
 
 def education_answer(field, question, rows):
@@ -44,13 +117,8 @@ def education_answer(field, question, rows):
         return None
     requires_completion = key in ('degree_held', 'degree', 'graduation', 'year', 'education') or 'graduate' in question
     bachelor_required = 'year university' in question or 'bachelor' in question
-    schools = defaultdict(dict)
-    for row in rows:
-        parts = row['key'].split('.')
-        if len(parts) == 3 and parts[0] == 'education' and usable(row):
-            schools[parts[1]].setdefault(parts[2], []).append(row)
     records = []
-    for record in schools.values():
+    for record in education_records(rows).values():
         if any(len(items) != 1 or not isinstance(items[0]['value'], str) for items in record.values()):
             return None
         data = {key: items[0]['value'] for key, items in record.items()}
@@ -220,6 +288,55 @@ def experience_proposal(field, job, question, rows):
                  'so teams can agree on priorities and resolve them before go-live.')
     return Answer(value=value, needs_review=True, source='experience draft', reason=reason,
                   evidence=evidence_rows([row]))
+
+
+def resume_screening_proposal(field, question, rows):
+    """Keep evidence-backed interpretations of employer screening questions reviewable."""
+    if question == 'please select what type of industry experience you have' and field.type == 'multi_select':
+        titles = [row for row in rows if row['key'].endswith('.title')
+                  and re.search(r'\b(?:supply chain|supply management|procurement)\b', row['value'], re.I)]
+        if titles and (value := _choice(field, 'General Logistics / Supply Chain')) is not None:
+            return Answer(value=value, source='experience draft', evidence=evidence_rows(titles),
+                          reason='Proposed from the supply management or procurement role on your resume.')
+
+    if re.fullmatch(r'do you have at least 1 year of experience in technical support, customer success, '
+                    r'pre-sales, or a similar customer-facing technical role', question):
+        profiles = defaultdict(dict)
+        for row in rows:
+            key = row['key'].split('.')
+            if len(key) >= 3 and key[-1] in ('title', 'start', 'end'):
+                profiles[key[1]].setdefault(key[-1], []).append(row)
+        for key, record in profiles.items():
+            if any(len(record.get(part, [])) != 1 for part in ('title', 'start', 'end')):
+                continue
+            start, end = (education_month(record[part][0]['value']) for part in ('start', 'end'))
+            if not start or not end or (end.year - start.year) * 12 + end.month - start.month <= 12:
+                continue
+            supported = [row for row in rows if row['key'].startswith(f'experience.{key}.bullet.')
+                         and re.search(r'\b(?:clinical staff|customers?|clients?)\b', row['value'], re.I)
+                         and re.search(r'\b(?:implementation|resolve issues|technical support)\b', row['value'], re.I)]
+            if supported and (value := _choice(field, 'Yes')) is not None:
+                return Answer(value=value, source='experience draft',
+                              evidence=evidence_rows([record['start'][0], record['end'][0], supported[0]]),
+                              reason='The dated resume role spans more than a year and includes technical implementation for customers.')
+
+    if question == 'are you proficient in speaking and writing in english' and field.type in ('boolean', 'single_select'):
+        presentations = [row for row in rows if re.search(r'\b(?:presented|briefed)\b.*\bleadership\b', row['value'], re.I)]
+        if presentations and (value := _choice(field, 'Yes')) is not None:
+            return Answer(value=value, source='experience draft', evidence=evidence_rows(presentations[:1]),
+                          reason='Proposed from the English-language resume and documented presentations. Confirm your proficiency.')
+
+    if question == 'do you have experience working with apis? if so, elaborate' and field.type in ('text', 'textarea'):
+        for row in rows:
+            if (re.search(r'\b(?:ticketmaster|apis?|endpoints?)\b', row['value'], re.I)
+                    and not re.search(r'\b(?:csv|spreadsheet|manually|no apis?|without (?:an? )?apis?)\b', row['value'], re.I)
+                    and (match := re.search(r'\b(pulls events [^.]+ from [^.]+)\.', row['value'], re.I))):
+                value = ('One project on my resume ' + match[1] +
+                         '. I can confirm those data sources and would need to verify the API details.')
+                return Answer(value=value, source='experience draft',
+                              evidence=evidence_rows([row]),
+                              reason='Draft describes the data integration on your resume. Confirm the API or import method used.')
+    return None
 
 
 def search_preference_answer(field, question, criteria, job):
