@@ -732,8 +732,12 @@ def workplace_answer(field, q, job, profile, cfg):
                 return standard(_choice(field, choices[0].label), 'Matched your saved willingness to relocate.')
     if (value := _choice(field, 'Yes')) is None:
         return None
-    if nyc and has_named_site and not re.search(r'\b(?:5|five)\s*(?:days|x)|every day|monday.friday', q):
+    if nyc and re.fullmatch(
+            rf'(?:are you (?:able|willing) to work|can you work) (?:from |in |at )?(?:our |the )?'
+            rf'{NYC} office(?: (?:up to |at least )?[1-4] days per week)?', q):
         return standard(value, 'Matched your saved willingness to work in the New York office.')
+    if re.search(r'\b(?:overnight|weekends?|out of hours)\b|relocate to (?!new york|nyc|san francisco|chicago)', q):
+        return None
     return Answer(value=value, source='workplace proposal',
                   reason='Confirm this schedule. The proposed answer uses your saved office and relocation preferences.',
                   needs_review=True)

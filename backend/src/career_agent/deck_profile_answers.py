@@ -28,10 +28,21 @@ def evidence_rows(rows):
     return [{key: row[key] for key in ('id', 'quote', 'source_kind', 'source_ref') if key in row} for row in rows]
 
 
+def completed_date(value):
+    for fmt in ('%B %Y', '%b %Y', '%b. %Y'):
+        try:
+            month = datetime.strptime(value, fmt).date().replace(day=1)
+        except ValueError:
+            continue
+        return month < date.today().replace(day=1)
+    return False
+
+
 def education_answer(field, question, rows):
     key = next((key for key, pattern in EDUCATION_PROMPTS.items() if re.fullmatch(pattern, question)), None)
     if not key:
         return None
+    requires_completion = key in ('degree_held', 'degree', 'graduation', 'year', 'education') or 'graduate' in question
     schools = defaultdict(dict)
     for row in rows:
         parts = row['key'].split('.')
@@ -42,6 +53,8 @@ def education_answer(field, question, rows):
         if any(len(items) != 1 or not isinstance(items[0]['value'], str) for items in record.values()):
             return None
         data = {key: items[0]['value'] for key, items in record.items()}
+        if requires_completion and not completed_date(data.get('dates', '')):
+            continue
         level = 3 if re.search(r'\b(?:master|ph\.?d|doctorate|mba)\b', data.get('degree', ''), re.I) else (
             2 if re.search(r'\b(?:bachelor|b\.?[as]\.?)\b', data.get('degree', ''), re.I) else 1)
         if ('undergraduate' in question or 'year university' in question) and level != 2:
@@ -59,14 +72,7 @@ def education_answer(field, question, rows):
     minor_match = re.search(r'\bminor in ([^,;]+)', degree, re.I)
     minor = data.get('minor') or (minor_match[1] if minor_match else '')
     graduated = data.get('dates', '')
-    separate = False
-    for fmt in ('%B %Y', '%b %Y', '%b. %Y'):
-        try:
-            month = datetime.strptime(graduated, fmt).date().replace(day=1)
-        except ValueError:
-            continue
-        separate = month < date.today().replace(day=1)
-        break
+    separate = completed_date(graduated)
     school = data.get('school', '').removesuffix(', UP')
     bachelor_required = 'year university' in question or 'bachelor' in question
     values = {

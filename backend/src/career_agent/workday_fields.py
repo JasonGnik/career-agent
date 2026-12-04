@@ -353,6 +353,11 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     labels = [label for _, label, _ in offered]
     field.options = [Option(value=s, label=s) for s in labels]
     answer = answer_for(field)
+    if answer.value and answer.needs_review:
+        close_popups(page)
+        if searchable:
+            target.fill('')
+        return answer
     pick = closest_option(answer.value, labels) if isinstance(answer.value, str) else None
     if pick is not None and answer.value and not acceptable_prompt_prefill(answer.value, labels[pick]):
         pick = None
@@ -639,7 +644,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             value = 'No'
         status = 'filled' if expected and matches else 'blank'
         if expected and (not matches or answer.needs_review) or f.required and (not expected or not answer.value):
-            status = 'mismatch' if expected else 'blank-required'
+            status = 'proposed' if answer.value and answer.needs_review else 'mismatch' if expected else 'blank-required'
             gaps.append(f)
             answer.needs_review = True
         key = step + '/' + f.id

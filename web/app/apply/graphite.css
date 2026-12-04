@@ -215,8 +215,12 @@
 
 @media (min-width: 1400px) {
   .graphite-questions:has(> :nth-child(17)) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     column-gap: 14px;
     padding-inline: var(--side-pad);
   }
+  .graphite-questions:has(> :nth-child(17)) .graphite-question-item h2 { font-size: 13px; line-height: 1.3; }
+  .graphite-questions:has(> :nth-child(17)) .graphite-question-item .graphite-answer { padding: 3px 6px; }
+  .graphite-questions:has(> :nth-child(17)) .graphite-answer textarea { max-height: 2lh; }
+  .graphite-questions:has(> :nth-child(17)) .graphite-answer select[multiple] { block-size: 2.5lh; }
 }

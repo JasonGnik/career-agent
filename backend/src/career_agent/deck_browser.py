@@ -11,7 +11,7 @@ from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from .application_submission import confirmation, verification_required
 from .security_code import request_code
-from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, prepare_route, readback
+from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, has_invalid_controls, prepare_route, readback
 from .ats_schema import required_groups
 from .deck_writing import letter_pdf
 
@@ -272,8 +272,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     result['readback'].append(item)
                 if mismatch or any(not group & good for group in required_groups(form.fields)):
                     raise ValueError('Required answers are blank or approved values differ on readback.')
-                if page.evaluate("""()=>[...document.querySelectorAll('input,select,textarea')].some(
-                        e=>e.willValidate && !e.validity.valid)"""):
+                if has_invalid_controls(page, form, report['verified_values']):
                     raise ValueError('The employer has an additional required or invalid control.')
                 if page.locator('[aria-invalid=true]:visible, [role=checkbox][aria-required=true][aria-checked=false]:visible').count():
                     raise ValueError('The employer reports an invalid or unanswered control.')
