@@ -75,6 +75,117 @@ def test_profile_policies(store):
     assert answers['Desired salary'].value is None and answers['Desired salary'].needs_review
 
 
+def test_post_graduation_experience_range_stays_visible_for_review(store):
+    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(standard_answers=[
+        dict(match=['^how many years of (?:professional |relevant |work )?experience do you have\\??$'], answer='2'),
+    ])))
+    profile, files, cfg = load_profile(store, SCOPE)
+    options = [Option(value='early', label='1–3 years'), Option(value='mid', label='3-5 years')]
+    question = field('How many years of industry experience do you have?', 'single_select',
+                     options=options, description="<p>Exclude internships or personal projects. Include jobs you've held after graduating university.</p>")
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [question]})
+    job = dict(company='Example Studio', title='Engineer', url=URL)
+
+    drafted, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    assert drafted[question.id].value == 'early' and drafted[question.id].needs_review
+    stored = {question.id: Answer().model_dump()}
+    refresh_profile_answers(form, job, stored, lambda: (profile, cfg, {}))
+    assert stored[question.id] == drafted[question.id].model_dump()
+
+    for changed in (
+        question.model_copy(update={'description': 'Include fintech industry experience only.'}),
+        question.model_copy(update={'options': options + [Option(value='overlap', label='2–4 years')]}),
+    ):
+        other_form = form.model_copy(update={'fields': [changed]})
+        answers, _ = draft_answers(store, SCOPE, other_form, job, profile, files, cfg)
+        assert answers[changed.id].value is None
+
+    cfg.standard_answers[0].answer = '8'
+    overlap = question.model_copy(update={'options': [
+        Option(value='mid', label='5-8 years'), Option(value='senior', label='8-10+ years'),
+    ]})
+    answers, _ = draft_answers(store, SCOPE, form.model_copy(update={'fields': [overlap]}), job, profile, files, cfg)
+    assert answers[overlap.id].value is None
+
+
+@pytest.mark.parametrize('confirm_with_edit', [False, True])
+@pytest.mark.parametrize('live', [False, True])
+def test_approval_requires_confirmation_of_an_experience_range_proposal(store, monkeypatch, confirm_with_edit, live):
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1' if live else '0')
+    question = field('How many years of industry experience do you have?', 'single_select',
+                     options=[Option(value='early', label='1–3 years'), Option(value='mid', label='3–5 years')],
+                     description="<p>Exclude internships or personal projects. Include jobs you've held after graduating university.</p>")
+    store_axon_card(store, [question])
+    stored = store.get(SCOPE, 'apply_card', 'finder-1')
+    store.put(SCOPE, 'apply_card', 'finder-1', {**stored, 'offline': False})
+    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(standard_answers=[
+        dict(match=['how many years of experience do you have'], answer='2'),
+    ])))
+    client = TestClient(create_app(store.app_path.parent))
+    card, = client.get('/apply-deck').json()['cards']
+    assert card['review_question_ids'] == [question.id]
+    payload = dict(action='accept', version=card['version'], live=live)
+    blocked = client.post('/apply-deck/1/decision', json={**payload, 'anyway': True})
+    assert blocked.status_code == 409
+    assert 'experience range' in blocked.json()['detail']
+    assert store.claim() is None
+    if confirm_with_edit:
+        payload['edits'] = {question.id: 'mid'}
+    else:
+        payload.update(reviewed_answers={question.id: 'early'}, reviewed_snapshot=card['review_snapshot'])
+    assert client.post('/apply-deck/1/decision', json=payload).json() == {'status': 'filling'}
+    assert store.get(SCOPE, 'apply_card', 'finder-1')['authorized_submit'] == live
+
+
+def test_resuming_workday_requires_confirmation_of_an_experience_range_proposal(store, monkeypatch):
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    question = field('How many years of industry experience do you have?', 'single_select',
+                     options=[Option(value='early', label='1–3 years')])
+    _, form = store_axon_card(store, [question])
+    stored = store.get(SCOPE, 'apply_card', 'finder-1')
+    stored.update(status='awaiting_answer', offline=False, authorized_submit=True,
+                  form=form.model_copy(update={'ats': 'workday'}).model_dump())
+    stored['answers'][question.id] = Answer(value='early', source='profile.experience_years', needs_review=True).model_dump()
+    store.put(SCOPE, 'apply_card', 'finder-1', stored)
+    payload = dict(action='save', version=stored['version'], live=True)
+    client = TestClient(create_app(store.app_path.parent))
+    rejected = client.post('/apply-deck/1/decision', json=payload)
+    assert rejected.status_code == 409
+    assert 'experience range' in rejected.json()['detail']
+    assert store.get(SCOPE, 'apply_card', 'finder-1')['status'] == 'awaiting_answer'
+    card, = client.get('/apply-deck').json()['cards']
+    payload.update(reviewed_answers={question.id: 'early'}, reviewed_snapshot=card['review_snapshot'])
+    assert client.post('/apply-deck/1/decision', json=payload).json() == {'status': 'filling'}
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_confirmed_enrollment_answer_reuses_equivalent_degree_program_question(store, legacy):
+    description = "<p>Like a Bachelor's, Master's, or PhD program</p>"
+    original = field('Are you currently enrolled in full-time education program?', 'boolean', description=description)
+    equivalent = field('Are you currently enrolled in Full time\xa0 Education?', 'boolean',
+                       description=description.replace('</p>', '.</p>'))
+    part_time = field('Are you currently enrolled in part-time education?', 'boolean', description=description)
+    other_context = equivalent.model_copy(update={'id': 'different', 'description': 'Select Yes only if you study abroad.'})
+    alpha = dict(company='Example Studio', title='Engineer', url=URL)
+    beta = dict(company='Example Two', title='Engineer', url=URL.replace('/1', '/2'))
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [equivalent, part_time, other_context]})
+    answers, _ = draft_answers(store, SCOPE, form, beta, {}, {}, ApplyProfile())
+    assert all(a.value is None for a in answers.values())
+
+    if legacy:
+        old_form = form.model_copy(update={'fields': [original]})
+        store.put(SCOPE, 'apply_card', 'finder-1', dict(job=alpha, form=old_form.model_dump()))
+        old_key = label_key(f"example studio\n{URL}\nare you currently enrolled in full-time education program\n"
+                            "like a bachelor's, master's, or phd program")
+        store.put(SCOPE, 'apply_answer', old_key, dict(question=original.label, answer='No', finder_id=1, approved_at=now()))
+    else:
+        with store.db() as db:
+            remember_answer(db, SCOPE, original, alpha, 'No', finder_id=1, stamp=now())
+    answers, _ = draft_answers(store, SCOPE, form, beta, {}, {}, ApplyProfile())
+    assert [a.value for a in answers.values()] == ['No', None, None]
+    assert not answers[equivalent.id].needs_review
+
+
 @pytest.mark.parametrize('sponsor', [False,True])
 def test_short_eligibility_questions_follow_private_profile(store,sponsor):
     (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(
