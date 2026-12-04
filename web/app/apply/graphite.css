@@ -204,13 +204,13 @@
   .graphite-brief li { list-style-position: inside; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (min-width: 1100px) {
-  .graphite-questions:has(> :nth-child(9)) {
+  .graphite-questions:has(> :nth-child(8)) {
     row-gap: 8px;
     padding-top: 14px;
   }
-  .graphite-questions:has(> :nth-child(9)) .graphite-question-item { padding-top: 5px; }
-  .graphite-questions:has(> :nth-child(9)) .graphite-answer { padding-block: 4px; }
-  .graphite-questions:has(> :nth-child(9)) textarea { max-height: 3lh; }
+  .graphite-questions:has(> :nth-child(8)) .graphite-question-item { padding-top: 5px; }
+  .graphite-questions:has(> :nth-child(8)) .graphite-answer { padding-block: 4px; }
+  .graphite-questions:has(> :nth-child(8)) textarea { max-height: 3lh; }
 }
 
 @media (min-width: 1400px) {

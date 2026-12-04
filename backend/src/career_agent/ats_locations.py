@@ -29,6 +29,8 @@ _COUNTRY_CODES = {'CA': 'Canada', 'SG': 'Singapore', 'DE': 'Germany', 'ES': 'Spa
 # Recognize qualified city/state labels as a whole. An unqualified Georgia or
 # an isolated US state abbreviation can also identify a country.
 _QUALIFIED = {'atlanta, georgia': 'United States', 'new york, ny': 'United States',
+              'colorado springs, co': 'United States', 'honolulu, hi': 'United States',
+              'omaha, ne': 'United States', 'st. louis, mo': 'United States',
               'chicago, il': 'United States',
               'new york city, ny': 'United States',
               'san francisco, ca': 'United States', 'austin, tx': 'United States',
@@ -89,8 +91,11 @@ def label_country(label: str) -> str:
 
 def posting_country(form: ApplicationForm) -> str:
     """Every advertised site must resolve to one country before using its legal answers."""
-    countries = {label_country(label) for label in form.locations}
+    countries = set()
     if form.country:
         name = country_name(form.country)
         countries.add(_COUNTRY_CODES.get(name.upper()) or _COUNTRIES.get(name.casefold(), ''))
+    known_country = any(countries)
+    countries.update(label_country(label) for label in form.locations
+                     if not (known_country and label.strip().casefold() == 'remote'))
     return countries.pop() if len(countries) == 1 else ''

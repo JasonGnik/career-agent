@@ -16,14 +16,16 @@ from pydantic import ValidationError
 from .application_judgment import normalize
 from .applications import _write
 from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
-from .ats_drafting import Draft
-from .ats_education import prepare_education
+from .ats_drafting import Answer, Draft
+from .ats_education import ashby_education_fields, ashby_education_part, prepare_education
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
 from .deck_answers import (answer_memory, deck_evidence, draft_answers, eligibility_country, load_profile, posting_salary,
-                           refresh_profile_answers, remember_answer, resolve_follow_ups, review_question_ids, screening_key,
+                           refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
+                           review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
                            standard, writable_letter)
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
+from .deck_profile_answers import reconcile_ashby_education
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
 from .finder.snapshot import apply_posting_details
@@ -221,12 +223,20 @@ def answer_snapshot(answers):
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
+def normalize_deck_form(form):
+    if form.ats == 'ashby':
+        fields = ashby_education_fields(form.fields)
+        if fields != form.fields:
+            return form.model_copy(update={'fields': fields})
+    return normalize_hosted_form(form)
+
+
 def normalize_prepared_card(card):
     form = ApplicationForm.model_validate(card['form'])
-    normalized = normalize_hosted_form(form)
+    normalized = normalize_deck_form(form)
     if normalized is not form:
         card['form'] = normalized.model_dump()
-        card['answers'] = {f.id: card['answers'][f.id] for f in normalized.fields}
+        card['answers'] = {f.id: card['answers'].get(f.id) or Answer().model_dump() for f in normalized.fields}
     return normalized
 
 
@@ -353,7 +363,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         return 'ready', dict(job=job, form=form.model_dump(), answers={}, missing=[], files={}, hashes={},
                              letter='', flags=flags, workday_on_approval=True)
     else:
-        form = normalize_hosted_form(reader(posting))
+        form = normalize_deck_form(reader(posting))
     if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
         raise ValueError('Employer form identity changed.')
     profile, files, cfg = load_profile(store, scope)
@@ -433,8 +443,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
         candidate = review_profile(store, scope)
+        memories = {}
         if form.ats != 'workday':
-            refresh_profile_answers(form, card['job'], answers, lambda: candidate, memories=answer_memory(store, scope))
+            memories = answer_memory(store, scope)
+            refresh_profile_answers(form, card['job'], answers, lambda: candidate, memories=memories)
         if reviewed_snapshot is not None and reviewed_snapshot != answer_snapshot(answers):
             raise ValueError('The prepared answers changed. Review the latest application before approving.')
         letter_fields = [f for f in form.fields if writable_letter(f)]
@@ -450,6 +462,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             for f in letter_fields:
                 value = ('cover_letter' if f.file_upload else card['letter']) if card['letter'] else None
                 answers[f.id] = standard(value, 'Reviewed letter.', 'job_answer').model_dump()
+        school_before = next((answers[f.id]['value'] for f in form.fields if ashby_education_part(f) == 'school'), None)
         for key, value in (edits or {}).items():
             f = fields.get(key)
             if not f or f.type in ('hidden','unsupported'):
@@ -477,6 +490,9 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     raise ValueError('Choose an offered option.')
             answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
         if edits and form.ats != 'workday':
+            profile, _, evidence = candidate or ({}, None, {})
+            resolve_selected_sponsorship(form, card['job'], answers, profile, memories, edits=edits)
+            reconcile_ashby_education(form, answers, evidence.get('education', []), edits=edits, previous_school=school_before)
             resolve_follow_ups(form, answers)
         if action == 'accept':
             # Accepting the card is the candidate's approval to check these boxes on this job.
@@ -497,6 +513,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         company = card['job']['company']
         approving = action == 'accept' or waiting
         country = eligibility_country(form, card['job'])
+        country_fields = selected_sponsorship_fields(form)
         for f in form.fields:
             answer = answers[f.id]
             value = answer['value']
@@ -508,7 +525,12 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     continue
             elif not remember or f.id not in (edits or {}):
                 continue
-            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now(), country=country,
+            answer_country = country
+            if country_field := country_fields.get(f.id):
+                answer_country = selected_sponsorship_country(form, country_field, answers)
+                if not answer_country:
+                    continue
+            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now(), country=answer_country,
                             profile=candidate[0] if candidate else None)
         if action == 'save':
             if waiting:
@@ -563,7 +585,7 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                 draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
                 updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
-                                 verify_schema=lambda: reviewed_form(form, normalize_hosted_form(reader(posting))))
+                                 verify_schema=lambda: reviewed_form(form, normalize_deck_form(reader(posting))))
             status = updates.pop('status')
             if form.ats != 'workday' and shot.is_file():
                 updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"

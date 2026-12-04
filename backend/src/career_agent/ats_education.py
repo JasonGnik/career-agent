@@ -2,10 +2,77 @@
 import json
 import re
 import unicodedata
+from calendar import month_name
 from time import monotonic
 
 import httpx
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+from .ats_schema import Option
+
+
+ASHBY_EDUCATION = '_systemfield_education_history'
+
+
+def ashby_education_fields(fields):
+    """Expose the first education entry's actual controls from Ashby's grouped schema."""
+    if sum(field.name == ASHBY_EDUCATION for field in fields) != 1:
+        return fields
+    result = []
+    months = [Option(value=str(month), label=month_name[month]) for month in range(1, 13)]
+    for field in fields:
+        if (field.name != ASHBY_EDUCATION or field.raw_type != 'EducationHistory' or field.type != 'unsupported'
+                or not field.required or field.survey):
+            result.append(field)
+            continue
+        for part, label, kind, options in (
+            ('school', 'School', 'text', []),
+            ('degree', 'Degree', 'text', []),
+            ('major', 'Field of Study', 'text', []),
+            ('startDate-month', 'Start month', 'single_select', months),
+            ('startDate-year', 'Start year', 'number', []),
+            ('endDate-month', 'End month', 'single_select', months),
+            ('endDate-year', 'End year', 'number', []),
+            ('isCurrent', 'Still a student?', 'boolean', []),
+        ):
+            result.append(field.model_copy(update={
+                'id': field.id if part == 'school' else f'{field.id}-{part}',
+                'name': f'{ASHBY_EDUCATION}-{part}', 'label': f'{field.label} — {label}', 'type': kind,
+                'raw_type': f'EducationHistory.{part}', 'section': 'Education',
+                'required': part == 'school', 'options': options,
+            }))
+    return result
+
+
+def ashby_education_part(field):
+    return field.raw_type.removeprefix('EducationHistory.') if field.raw_type.startswith('EducationHistory.') else ''
+
+
+def select_ashby_school(page, control, value):
+    school = value.strip()
+    control.click(timeout=5000)
+    control.fill(school, timeout=5000)
+    deadline = monotonic() + 6
+    while monotonic() < deadline:
+        if menu := control.get_attribute('aria-controls'):
+            options = page.locator('[id=' + json.dumps(menu) + ']').get_by_role('option')
+            names = options.locator('[class*="canonicalSchoolResultName"]').all_text_contents()
+            matches = [name for name in names if words(name) == words(school)]
+            if len(matches) == 1:
+                name = options.locator('[class*="canonicalSchoolResultName"]').get_by_text(matches[0], exact=True)
+                if name.count() != 1 or name.evaluate("e=>e.closest('button')?.type==='submit'"):
+                    raise ValueError('The school option cannot be selected safely.')
+                name.click(timeout=5000)
+                control.locator('xpath=self::*[@aria-expanded="false"]').wait_for(timeout=5000)
+                if control.input_value() != matches[0]:
+                    raise ValueError('The employer did not retain the school selection.')
+                control.evaluate("""(e, name) => {
+                    e.__careerSelectedSchool = name;
+                    e.addEventListener('input', () => { e.__careerSelectedSchool = null; }, {once: true});
+                }""", matches[0])
+                return matches[0]
+        page.wait_for_timeout(100)
+    raise ValueError('No unique employer school option matched the approved school.')
 
 
 def education_list(field):

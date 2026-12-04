@@ -10,7 +10,7 @@ import re
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route
 
 from .ats_drafting import Draft, required_hispanic_disclosure
-from .ats_education import education_list, select_education
+from .ats_education import ASHBY_EDUCATION, ashby_education_part, education_list, select_ashby_school, select_education
 from .ats_schema import GREENHOUSE, ApplicationForm, FormField, coverage, required_groups
 from .profile_import import STATE_ABBREVIATIONS
 from .profile_projection import country_name
@@ -136,6 +136,22 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
         controls = f'input[type={field.raw_type}]'
     native = f':is({controls})'
     if form.ats == 'ashby':
+        if part := ashby_education_part(field):
+            group = page.locator(_attr('data-field-path', ASHBY_EDUCATION))
+            row = group.locator('.ashby-application-form-input-education-entry')
+            if group.count() != 1 or row.count() != 1:
+                raise SelectorMissing('Cannot identify a unique employer education entry.')
+            if part == 'school':
+                return row.locator('input[role=combobox]')
+            if part.endswith(('-month', '-year')):
+                date, unit = part.split('-')
+                controls = row.locator(_attr('id', f'{ASHBY_EDUCATION}-{date}') + ' select')
+                if controls.count() != 2:
+                    if part.startswith('endDate-') and row.locator(_attr('id', ASHBY_EDUCATION + '-isCurrent')).is_checked():
+                        raise SelectorMissing('End date is hidden for a current student.')
+                    raise SelectorMissing('Cannot identify the employer education date controls.')
+                return controls.nth(0 if unit == 'month' else 1)
+            return row.locator('input' + _attr('id', field.name))
         group = page.locator(_attr('data-field-entry-id', field.control_id))
         if not group.count():
             group = page.locator(_attr('data-field-path', field.name))
@@ -267,6 +283,8 @@ def select_lever_location(page, control, value):
 
 
 def _read(controls: Locator, kind: str, field=None):
+    if field and ashby_education_part(field) == 'school':
+        return controls.evaluate("e=>e.value === e.__careerSelectedSchool ? e.value : ''")
     if field and field.name == 'location' and lever_location(controls):
         return read_lever_location(controls)
     if field and education_list(field):
@@ -376,7 +394,9 @@ def _receipt(page: Page, field: FormField) -> dict | None:
 
 def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str | list[str]):
     values = value if isinstance(value, list) else [value]
-    if kind in ('radio', 'choice', 'checkbox') and field.type in ('boolean', 'single_select', 'multi_select'):
+    if kind == 'text' and ashby_education_part(field) == 'school' and isinstance(value, str):
+        expected = select_ashby_school(page, controls, value)
+    elif kind in ('radio', 'choice', 'checkbox') and field.type in ('boolean', 'single_select', 'multi_select'):
         options = _options(controls)
         expected = _choices(options, kind, field, values)
         for item, option in zip(controls.all(), options, strict=True):

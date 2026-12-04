@@ -25,6 +25,10 @@ _RESTRICTION = re.compile(
     r')'
     r'(?:[?.:].*)?'
 )
+_SIGNED_RESTRICTION = re.compile(
+    r'have you signed any non ?competition or non ?solicitation agreement with any other employer '
+    r'that might restrict you from working for this company'
+    r'(?: \(you may be required to furnish a copy of the agreement\))?\? if yes,? please explain')
 _PERSONAL_DECISION = re.compile(
     r'\b(?:attest(?:s|ation|ations)?|acknowledg(?:e|es|ement|ment|ements|ments|ing)|'
     r'consent(?:s|ed|ing)?|agree(?:s|d|ing)?|opt ?(?:in|out)|subscrib(?:e|ing)|'
@@ -50,7 +54,7 @@ def human_only(field: FormField) -> bool:
         return True
     # The factual non-compete question asks about an existing contract. A separate
     # agreement in the instructions or options still needs a fresh human decision.
-    if _RESTRICTION.fullmatch(label):
+    if _RESTRICTION.fullmatch(label) or _SIGNED_RESTRICTION.fullmatch(label.rstrip('.')):
         details = [re.sub(r'\bnon ?(?:compete|solicitation) agreements?\b', '', part) for part in details]
     else:
         details.append(label)
@@ -61,6 +65,9 @@ def human_only(field: FormField) -> bool:
 
 def restrictive_agreement_answer(label: str, has_agreement: bool | None, employer: str) -> str | None:
     """Knowing an agreement exists does not establish its effect at a specific employer."""
+    q = _plain(label).rstrip('.')
+    if _SIGNED_RESTRICTION.fullmatch(q):
+        return 'No' if has_agreement is False else None
     question = _RESTRICTION.fullmatch(_plain(label))
     if not question or type(has_agreement) is not bool:
         return None

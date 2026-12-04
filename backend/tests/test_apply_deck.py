@@ -585,6 +585,162 @@ def test_saved_greenhouse_checkbox_options_use_the_parent_control(store):
     assert card['missing'] == [[unknown.id]]
 
 
+def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_school(store, monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    from career_agent.apply_deck import normalize_deck_form
+    from career_agent.ats_education import ASHBY_EDUCATION
+    from career_agent.ats_filler import fill_fields, readback
+    from career_agent.ats_schema import reviewed_form
+    from career_agent.profile_facts import _insert, _manual_fact
+
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    url = 'https://jobs.ashbyhq.com/studio/00000000-0000-0000-0000-000000000001/application'
+    parent = field('Education History', 'unsupported').model_copy(update={
+        'id': ASHBY_EDUCATION, 'name': ASHBY_EDUCATION, 'raw_type': 'EducationHistory',
+    })
+    saved_form = fixture_schema(parse_posting(url)).model_copy(update={'ats': 'ashby', 'fields': [parent]})
+    job = dict(company='Example Studio', title='Engineer', url=url, employer_url=url, ats='ashby', location='Chicago')
+    store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='needs_you', version=1, job=job,
+        form=saved_form.model_dump(), answers={parent.id: Answer().model_dump()}, files={}, hashes={}, letter=''))
+    with pytest.raises(ValueError, match='Complete required fields'):
+        decide(store, SCOPE, 1, action='accept', version=1, live=True)
+    assert not store.claim()
+    with store.db() as db:
+        for key, value in [('school', 'Example University'), ('degree', 'Bachelor of Science in Mathematics'),
+                           ('dates', 'June 2022')]:
+            _insert(db, SCOPE, _manual_fact('education.example.' + key, value), now())
+
+    def save_education(edits):
+        latest, = deck(store, SCOPE)['cards']
+        return decide(store, SCOPE, 1, action='save', version=latest['version'], edits=edits)
+
+    save_education({ASHBY_EDUCATION: 'Other University', ASHBY_EDUCATION + '-degree': 'Associate degree'})
+    moved, = deck(store, SCOPE)['cards']
+    assert moved['answers'][ASHBY_EDUCATION + '-degree']['value'] == 'Associate degree'
+    assert moved['answers'][ASHBY_EDUCATION + '-major']['value'] is None
+    assert moved['answers'][ASHBY_EDUCATION + '-endDate-year']['value'] is None
+    save_education({ASHBY_EDUCATION: 'Example University'})
+    save_education({ASHBY_EDUCATION + '-isCurrent': 'Yes'})
+    enrolled, = deck(store, SCOPE)['cards']
+    assert enrolled['answers'][ASHBY_EDUCATION + '-endDate-year']['value'] is None
+    assert ASHBY_EDUCATION + '-endDate-year' not in enrolled['review_question_ids']
+    save_education({ASHBY_EDUCATION + '-isCurrent': 'No'})
+    card, = deck(store, SCOPE)['cards']
+    assert card['status'] == 'ready'
+    assert set(card['review_question_ids']) == {ASHBY_EDUCATION + '-startDate-' + unit for unit in ('month', 'year')}
+    seen = {key: card['answers'][key]['value'] for key in card['review_question_ids']}
+    approved = decide(store, SCOPE, 1, action='accept', version=card['version'], live=True, reviewed_answers=seen,
+                      reviewed_snapshot=card['review_snapshot'])
+    assert approved['authorized_submit']
+    form = reviewed_form(ApplicationForm.model_validate(approved['form']), normalize_deck_form(saved_form))
+    assert form is not None
+    relabeled = saved_form.model_copy(update={'fields': [parent.model_copy(update={'label': 'Graduate education only'})]})
+    assert reviewed_form(form, normalize_deck_form(relabeled)) is None
+
+    fixture = f"""
+      <div data-field-path="{ASHBY_EDUCATION}">
+        <div class="ashby-application-form-input-education-entry">
+          <input role="combobox" aria-controls="schools" aria-expanded="false">
+          <input id="{ASHBY_EDUCATION}-degree">
+          <input id="{ASHBY_EDUCATION}-major">
+          <div id="{ASHBY_EDUCATION}-startDate">
+            <select><option value=""></option></select><select><option value=""></option></select>
+          </div>
+          <div id="{ASHBY_EDUCATION}-endDate">
+            <select><option value=""></option><option value="6">June</option></select>
+            <select><option value=""></option><option value="2022">2022</option></select>
+          </div>
+          <input type="checkbox" id="{ASHBY_EDUCATION}-isCurrent">
+        </div>
+      </div>
+      <div id="schools" role="listbox" hidden>
+        <div role="option"><span class="test_canonicalSchoolResultName">Example University</span><span>US</span></div>
+        <div role="option"><span class="test_canonicalSchoolResultName">Example University — Other Campus</span></div>
+      </div>
+      <script>
+        const school = document.querySelector('[role=combobox]');
+        const menu = document.querySelector('#schools');
+        school.oninput = () => {{
+          school.setAttribute('aria-expanded', 'true');
+          menu.hidden = false;
+        }};
+        menu.onclick = (event) => {{
+          school.value = event.target.textContent;
+          school.setAttribute('aria-expanded', 'false');
+          menu.hidden = true;
+        }};
+      </script>
+    """
+    draft = Draft(answers=approved['answers'], required_fields=1, answered_required=1, field_coverage=1)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers='block')
+        page.route('**/*', lambda route: route.fulfill(body=fixture, content_type='text/html')
+                   if route.request.url == url and route.request.method == 'GET' else route.abort())
+        page.goto(url)
+        report = fill_fields(page, form, draft, {})
+        assert not report['failures'] and not report['missing_required']
+        result = {row['id']: row['raw_value'] for row in readback(page, form)}
+        assert result[ASHBY_EDUCATION] == 'Example University'
+        assert result[ASHBY_EDUCATION + '-degree'] == 'Bachelor of Science'
+        assert result[ASHBY_EDUCATION + '-major'] == 'Mathematics'
+        assert result[ASHBY_EDUCATION + '-endDate-month'] == ['6']
+        assert result[ASHBY_EDUCATION + '-endDate-year'] == ['2022']
+        assert result[ASHBY_EDUCATION + '-startDate-year'] == ['']
+        page.get_by_role('combobox').and_(page.locator('input')).fill('Example University — Other Campus')
+        assert readback(page, form)[0]['raw_value'] == ''
+        browser.close()
+
+
+def test_sponsorship_proposal_requires_reconfirmation_when_the_selected_country_changes(store, monkeypatch):
+    from career_agent.deck_answers import answer_key
+
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    url = 'https://jobs.ashbyhq.com/studio/00000000-0000-0000-0000-000000000001/application'
+    country = field('Which country do you intend to work from?', 'location')
+    sponsorship = field('Will you now or in the future require sponsorship for employment visa status to work in this location?',
+                        'boolean')
+    form = fixture_schema(parse_posting(url)).model_copy(update={
+        'ats': 'ashby', 'fields': [country, sponsorship], 'locations': ['Remote - US', 'Remote - Canada']})
+    job = dict(company='Example Studio', title='Engineer', url=url, employer_url=url,
+               ats='ashby', location='Remote - US; Remote - Canada')
+    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(needs_sponsorship=False,
+        location=dict(city='Boston', state='MA', country='United States'))))
+    store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='needs_you', version=1, job=job,
+        form=form.model_dump(), answers={f.id: Answer().model_dump() for f in form.fields},
+        files={}, hashes={}, letter=''))
+    card, = deck(store, SCOPE)['cards']
+    assert card['review_question_ids'] == [country.id, sponsorship.id]
+    seen = {key: card['answers'][key]['value'] for key in card['review_question_ids']}
+    assert seen == {country.id: 'United States', sponsorship.id: 'No'}
+    decision = dict(action='accept', version=1, live=True, reviewed_answers=seen, reviewed_snapshot=card['review_snapshot'])
+    with pytest.raises(ValueError, match='Complete required fields'):
+        decide(store, SCOPE, 1, edits={country.id: 'Canada'}, **decision)
+    assert not store.claim()
+    accepted = decide(store, SCOPE, 1, edits={country.id: 'Canada', sponsorship.id: 'Yes'}, **decision)
+    assert accepted['authorized_submit'] and accepted['answers'][sponsorship.id]['value'] == 'Yes'
+    assert store.get(SCOPE, 'apply_answer', answer_key('visa_sponsorship:Canada:both'))['answer'] == 'Yes'
+    assert store.get(SCOPE, 'apply_answer', answer_key('visa_sponsorship:United States:both')) is None
+
+
+def test_salary_alignment_draft_is_limited_to_the_pay_question():
+    from career_agent.deck_answers import salary_alignment_proposal
+
+    cfg = ApplyProfile(salary_floor=70_000)
+    cfg._private_salary_floor = True
+    label = ("We do not negotiate compensation offers, and the salary for this role is $100,000 or $120,000, "
+             "depending on seniority. Please confirm that this aligns with your desired salary expectations "
+             "and that you're comfortable to move forward.")
+    options = [{'value': '1', 'label': 'Yes, I understand the possible salary and that this is non-negotiable. '
+                                      'I am still interested in moving forward with this process.'}]
+    pay = field(label, 'single_select', options=options)
+    draft = salary_alignment_proposal(pay, cfg)
+    assert draft.value == '1' and draft.needs_review
+    compound = pay.model_copy(update={'label': label + ' By selecting Yes, you consent to a drug test.'})
+    assert salary_alignment_proposal(compound, cfg) is None
+
+
 def test_placeholder_files_and_disabled_uploads(store,monkeypatch,tmp_path):
     from pypdf import PdfReader
     from career_agent.deck_browser import dry_run_attachments
