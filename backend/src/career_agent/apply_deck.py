@@ -15,13 +15,13 @@ from pydantic import ValidationError
 from .application_judgment import normalize
 from .applications import _write
 from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
-from .ats_drafting import Draft, draft_evidence
+from .ats_drafting import Draft
 from .ats_education import prepare_education
 from .deck_greenhouse import read_deck_form
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
-from .deck_answers import (answer_memory, draft_answers, load_profile, posting_salary,
+from .deck_answers import (answer_memory, deck_evidence, draft_answers, eligibility_country, load_profile, posting_salary,
                            refresh_profile_answers, remember_answer, review_question_ids, screening_key,
-                           standard, template_proposal, writable_letter)
+                           standard, writable_letter)
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
@@ -212,7 +212,7 @@ def review_profile(store, scope):
         profile, _, cfg = load_profile(store, scope)
     except (OSError, ValidationError):
         return None  # Prepared cards remain reviewable while the profile is unavailable.
-    return profile, cfg, draft_evidence(profile_facts(store, scope), profile)
+    return profile, cfg, deck_evidence(profile_facts(store, scope), profile)
 
 
 def record_questions(db, scope, finder_id, prepared):
@@ -323,8 +323,8 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         raise ValueError('Employer form identity changed.')
     profile, files, cfg = load_profile(store, scope)
     facts = profile_summary(store, scope)['facts']
-    answers, questions = draft_answers(store, scope, form, job, profile,
-                                       {k: Path(v).name for k, v in files.items()}, cfg, facts)
+    answers, _ = draft_answers(store, scope, form, job, profile,
+                               {k: Path(v).name for k, v in files.items()}, cfg, facts)
     prepare_education(posting, form.fields, answers, transport)
     name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
     letter_fields = [f for f in form.fields if writable_letter(f)]
@@ -332,8 +332,6 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     letter, flags = template_letter(template, job, name, letter_fields)
     letter_needs_review = bool(flags)
     if letter:
-        for field in questions:
-            answers[field.id] = template_proposal(letter)
         for f in letter_fields:
             answers[f.id] = standard('cover_letter' if f.file_upload else letter,
                                      'Candidate cover letter template.', 'letter template')
@@ -401,7 +399,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         answers = card['answers']
         if form.ats != 'workday':
             refresh_profile_answers(form, card['job'], answers, lambda: review_profile(store, scope),
-                                    memories=answer_memory(store, scope), letter=card.get('letter', ''))
+                                    memories=answer_memory(store, scope))
         letter_fields = [f for f in form.fields if writable_letter(f)]
         review_ids = set(review_question_ids(card['form']['fields'], answers, [f.id for f in letter_fields]))
         if reviewed_answers is not None and reviewed_answers != {key: answers[key]['value'] for key in review_ids}:
@@ -459,6 +457,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             raise ValueError('Complete required fields or explicitly accept anyway.')
         company = card['job']['company']
         approving = action == 'accept' or waiting
+        country = eligibility_country(form, card['job'])
         for f in form.fields:
             answer = answers[f.id]
             value = answer['value']
@@ -470,7 +469,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     continue
             elif not remember or f.id not in (edits or {}):
                 continue
-            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now())
+            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now(), country=country)
         if action == 'save':
             if waiting:
                 if blanks:
@@ -643,8 +642,7 @@ def deck(store, scope):
             answers = card['answers']
             if form_to_review['ats'] != 'workday':
                 form = ApplicationForm.model_validate(form_to_review)
-                refresh_profile_answers(form, job, answers, candidate, memories=memories(),
-                                        letter=card.get('letter', ''))
+                refresh_profile_answers(form, job, answers, candidate, memories=memories())
                 card['missing'] = missing(form, answers)
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]

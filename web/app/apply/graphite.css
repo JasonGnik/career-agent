@@ -47,7 +47,8 @@
   color: var(--color-muted);
 }
 .graphite-context { border-left: 1px solid var(--color-border); padding-left: 14px; }
-.graphite-mode { font: 400 12px/1.5 var(--font-mono), monospace; color: var(--color-muted); }
+.graphite-queue { font: 500 13px/1.5 var(--font-mono), monospace; }
+.graphite-mode { margin-left: auto; font: 400 12px/1.5 var(--font-mono), monospace; color: var(--color-muted); }
 .graphite-card {
   position: relative;
   display: grid;
@@ -93,8 +94,14 @@
 .graphite-scroll { min-height: 0; overflow: auto; display: flex; flex: 1; flex-direction: column; }
 .graphite-question { padding: 28px var(--answer-pad) 18px; overflow-wrap: anywhere; }
 .graphite-question h2 { margin: 10px 0 22px; font-size: clamp(25px, 2.25vw, 32px); font-weight: 500; line-height: 1.23; letter-spacing: -.02em; }
+.graphite-questions {
+  display: grid; gap: 14px 20px; align-items: start;
+  padding: 24px var(--answer-pad) 10px;
+}
+.graphite-question-item { min-width: 0; overflow-wrap: anywhere; border-top: 1px solid var(--color-border); padding-top: 8px; }
+.graphite-question-item h2 { margin: 0 0 6px; font-size: 15px; line-height: 1.35; font-weight: 500; }
+.graphite-question-item h2 small { margin-left: 8px; color: var(--color-muted); font-size: 11px; font-weight: 400; }
 .graphite-detail { color: var(--color-muted); font-size: 14px; }
-.graphite-question h2 + .graphite-detail { margin: -14px 0 18px; }
 .graphite-answer {
   position: relative; min-width: 0; display: grid; gap: 8px; margin: 0; padding: 16px 20px;
   border: 1px solid var(--color-border); background: var(--color-surface);
@@ -107,7 +114,13 @@
 .graphite-answer :is(textarea,input,select):focus-visible { outline: 0; }
 .graphite-answer textarea { field-sizing: content; min-height: 2lh; max-height: min(32svh, 18lh); resize: vertical; }
 .graphite-answer input::file-selector-button { font: inherit; background: transparent; border: 1px solid var(--color-border); color: var(--color-ink); }
-.graphite-source { margin-top: 22px; padding-left: 20px; border-left: 1px solid var(--color-border); color: #c7c7c7; font-size: 15px; }
+.graphite-question-item .graphite-answer { padding: 6px 10px; }
+.graphite-question-item .graphite-answer :is(input, textarea, select) { font-size: 14px; line-height: 1.45; }
+.graphite-question-item .graphite-answer textarea { max-height: 5lh; }
+.graphite-source, .graphite-instructions { color: var(--color-muted); font-size: 12px; }
+.graphite-instructions { margin-bottom: 5px; }
+.graphite-source { margin-top: 4px; }
+.graphite-source summary, .graphite-instructions summary { cursor: pointer; }
 .graphite-source blockquote { margin: 4px 0; white-space: pre-wrap; }
 .graphite-source > * + *, .graphite-source p { margin-top: 6px; }
 .graphite-source small { color: var(--color-muted); }
@@ -119,8 +132,6 @@
 .graphite-decision { grid-column: 2; padding: 16px var(--answer-pad); border-top: 1px solid var(--color-border); background: var(--color-bg); }
 .graphite-decision-row { display: flex; align-items: center; gap: 20px; }
 .graphite-decision strong { font-size: 15px; font-weight: 500; }
-.graphite-question-nav { display: flex; align-items: center; gap: 6px; color: var(--color-muted); font: 400 12px/1.5 var(--font-mono), monospace; }
-.graphite-question-nav button { padding: 0 2px; background: none; border: 0; }
 .graphite-scope { flex: 1; max-width: 280px; color: var(--color-muted); font-size: 12px; line-height: 1.45; }
 .graphite-buttons { display: flex; gap: 10px; margin-left: auto; }
 .graphite-buttons button {
@@ -149,7 +160,8 @@
   .graphite { --side-pad: 20px; --answer-pad: 20px; }
   .graphite-bar { min-height: 72px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
   .graphite-context { display: none; }
-  .graphite-mode { grid-column: 1 / -1; grid-row: 2; font-size: 11px; }
+  .graphite-queue { justify-self: end; text-align: right; }
+  .graphite-mode { grid-column: 1 / -1; grid-row: 2; margin-left: 0; font-size: 11px; }
   .graphite-card { display: flex; flex-direction: column; min-height: calc(100svh - 72px); height: auto; }
   .graphite-ticks { inset: 7px; }
   .graphite-posting { padding: 22px var(--side-pad); overflow: visible; border-right: 0; border-bottom: 1px solid var(--color-border); }
@@ -174,6 +186,10 @@
   .graphite-reviewing .graphite-card { height: 100%; min-height: 0; }
 }
 
+@media (min-width: 1100px) {
+  .graphite-questions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (min-width: 761px) and (max-height: 780px) {
   .graphite-posting { padding-block: 16px; }
   .graphite-spec > div { padding-block: 7px; }
@@ -182,4 +198,13 @@
   .graphite-brief p, .graphite-brief li { font-size: 14px; line-height: 1.35; }
   .graphite-brief ul { padding-left: 0; }
   .graphite-brief li { list-style-position: inside; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (min-width: 1100px) {
+  .graphite-questions:has(> :nth-child(9)) {
+    row-gap: 8px;
+    padding-top: 14px;
+  }
+  .graphite-questions:has(> :nth-child(9)) .graphite-question-item { padding-top: 5px; }
+  .graphite-questions:has(> :nth-child(9)) .graphite-answer { padding-block: 4px; }
+  .graphite-questions:has(> :nth-child(9)) textarea { max-height: 3lh; }
 }

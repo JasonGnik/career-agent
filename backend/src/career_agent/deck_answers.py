@@ -6,19 +6,23 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, PrivateAttr, field_validator
+from pydantic import Field, PrivateAttr, ValidationError, field_validator
 
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only)
-from .ats_drafting import Answer, DECLINE_OPTIONS, LABELS, _choice, draft_evidence, draft_form, required_hispanic_disclosure
+from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, _choice, _profile_choice, draft_evidence, draft_form,
+                           required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country
+from .ats_schema import ApplicationForm
 from .deck_greenhouse import hosted_answer
 from .deck_defaults import default_file
 from .finder.salary import AMOUNT, amount
 from .models import StrictModel
+from .posting_guard import clean_posting
 from .profile_facts import profile_facts
+from .profile_projection import country_name, usable
 
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
@@ -224,18 +228,47 @@ def label_key(q):
     return answer_key(LABELS.get(q) or re.sub(r'[^\w]+', ' ', q).strip())
 
 
-def memory_key(field, company, requisition=''):
+def eligibility_key(field, company, country):
+    if (field.type not in ('boolean', 'single_select', 'text', 'textarea') or field.survey
+            or field.file_upload or question_context(field) or human_only(field)):
+        return None
+    q = normalize(field.label).rstrip('?.: ')
+    if sponsorship := sponsorship_scope(q, normalize(company), country):
+        when, region, explain_yes = sponsorship
+        if explain_yes and field.type not in ('text', 'textarea'):
+            return None
+        resolved = label_country(region)
+        region = resolved if resolved.casefold() == country_name(region).casefold() else ''
+        return f'visa_sponsorship:{region}:{when}' if region else None
+    q = q.replace('country in which this role is located', 'country where the job is located')
+    if match := re.fullmatch(
+            r'(?:are you (?:currently |legally )*authori[sz]ed to work in|'
+            r'do you have (?:the )?(?:legal (?:right|authorization)|work authorization) (?:to work in|in)) (?:the )?(.+)', q):
+        named = match[1]
+        if named == 'country where the job is located':
+            region = country
+        else:
+            region = label_country(named)
+            if region.casefold() != country_name(named).casefold():
+                return None
+        return f'work_authorization:{region}' if region else None
+    return None
+
+
+def memory_key(field, company, requisition='', *, country='', reuse_eligibility=True):
     q = normalize(field.label).rstrip('?.: ')
     if (field.type in ('hidden', 'unsupported', 'file', 'date') or field.survey
             or field.file_upload or cover_field(field) or not q or question_category(q) == 'demographic'):
         return None
     if key := screening_key(field, company):
         return answer_key(key)
+    if reuse_eligibility and (key := eligibility_key(field, company, country)):
+        return answer_key(key)
     if human_only(field):
         return None
     if (company and re.search(rf'\b{re.escape(normalize(company))}\b', q)
             or question_context(field)
-            or question_category(q) in ('legal', 'motivation', 'salary')
+            or question_category(q) in ('legal', 'motivation', 'salary') or motivation_question(field, company)
             or re.search(r'\b(why|here|us at|(?:this|our) (?:company|employer|organi[sz]ation)|this role|this position|'
                          r'above|previous answer|where the job is located|when|availability|start date|available|'
                          r'requirements?|(?:former|prior|previous) (?:employee|worker|employment)|'
@@ -331,11 +364,15 @@ def estimated_salary(cfg):
     return low, high
 
 
-def profile_draft(form, job, profile, files, evidence, *, use_drafted_country=True):
+def eligibility_country(form, job):
     country = posting_country(form)
     if not country and not form.country and all(site.strip().casefold() in ('','remote','unknown') for site in form.locations):
         country = label_country(job.get('location') or '')
-    return draft_form(form, profile, files, job={**job, 'country': country}, fact_evidence=evidence,
+    return country
+
+
+def profile_draft(form, job, profile, files, evidence, *, use_drafted_country=True):
+    return draft_form(form, profile, files, job={**job, 'country': eligibility_country(form, job)}, fact_evidence=evidence,
                       use_drafted_country=use_drafted_country)
 
 
@@ -344,18 +381,48 @@ def requisition_key(job):
 
 
 def answer_memory(store, scope):
-    return {row['id']: row for row in store.all(scope, 'apply_answer')}
+    memories = {row['id']: row for row in store.all(scope, 'apply_answer')}
+    legacy = {}
+    for row in memories.values():
+        if (normalize(row['answer']) not in ('yes', 'no') or not row.get('finder_id')
+                or question_category(row['question']) != 'legal'):
+            continue
+        card = store.get(scope, 'apply_card', f"finder-{row['finder_id']}")
+        if not card or not card.get('form'):
+            continue
+        job = card['job']
+        try:
+            form = ApplicationForm.model_validate(card['form'])
+        except ValidationError:
+            continue
+        # Old records have no country or description. Use the original form
+        # and old key to prove the saved answer actually belongs to this control.
+        for field in form.fields:
+            if field.label != row['question'] or row['id'] != memory_key(
+                    field, job['company'], requisition_key(job), reuse_eligibility=False):
+                continue
+            if key := eligibility_key(field, job['company'], eligibility_country(form, job)):
+                legacy.setdefault(answer_key(key), []).append(row)
+    for key, rows in legacy.items():
+        if key not in memories and len({normalize(row['answer']) for row in rows}) == 1:
+            memories[key] = max(rows, key=lambda row: row['approved_at'])
+    return memories
 
 
-def remember_answer(db, scope, field, job, value, *, finder_id, stamp):
+def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country=''):
     company = job['company']
-    key = memory_key(field, company, requisition_key(job))
-    if not key:
-        return
     labels = {option.value: option.label for option in field.options}
     selected = value if isinstance(value, list) else [value]
     text = '\n'.join(labels.get(choice, choice) for choice in selected)
-    memory = dict(question=field.label, answer=text, finder_id=finder_id, approved_at=stamp)
+    legal_key = eligibility_key(field, company, country)
+    binary = None
+    if legal_key:
+        binary = next((choice for choice in ('Yes', 'No')
+                       if normalize(text) == choice.lower() or eligibility_choice(field, legal_key, choice) == value), None)
+    key = memory_key(field, company, requisition_key(job), country=country, reuse_eligibility=bool(binary))
+    if not key:
+        return
+    memory = dict(question=field.label, answer=binary or text, finder_id=finder_id, approved_at=stamp)
     _write(db, scope, 'apply_answer', key, memory, stamp)
 
 
@@ -373,7 +440,14 @@ def remembered_choice(field, text):
     return selections[0] if len(selections) == 1 else None
 
 
-def resolve_screening_answer(field, job, memories, *, ats, cfg=None):
+def eligibility_choice(field, key, text):
+    fact, region, *timing = key.split(':')
+    if timing and timing[0] != 'both':
+        return remembered_choice(field, text)
+    return _profile_choice(field, text, f'profile.{fact}.{region}', {}, {})
+
+
+def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country=''):
     """Resolve a saved screening answer or a proposal identically on old and new cards."""
     company = job['company']
     key = screening_key(field, company)
@@ -384,7 +458,37 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None):
     explicit = configured_answer(field, q, explicit_rules, ats=ats)
     if explicit and (explicit.value or explicit.reason != 'Needs your answer: no unique matching option.'):
         return explicit
-    memory = memories.get(memory_key(field, company, requisition_key(job)))
+    legal_key = eligibility_key(field, company, country)
+    memory = memories.get(answer_key(legal_key)) if legal_key else None
+    sponsorship = sponsorship_scope(q, normalize(company), country) if legal_key else None
+    if sponsorship:
+        timing = sponsorship[0]
+        prefix = legal_key.rsplit(':', 1)[0] + ':'
+        periods = {when: row for when in ('now', 'future')
+                   if (row := memories.get(answer_key(prefix + when)))}
+        combined = memories.get(answer_key(prefix + 'both'))
+        newer = {when: row for when, row in periods.items()
+                 if not combined or row['approved_at'] >= combined['approved_at']}
+        # A combined No covers both periods. A combined Yes does not say which period.
+        if timing != 'both' and combined and normalize(combined['answer']) == 'no':
+            memory = newer.get(timing, combined)
+        elif timing == 'both' and any(normalize(row['answer']) == 'yes' for row in newer.values()):
+            if not combined or normalize(combined['answer']) != 'yes':
+                return Answer(source='answer memory', reason='Confirm the combined answer. Your saved answers cover separate time periods.')
+        if newer and all(normalize(row['answer']) == 'no' for row in newer.values()):
+            # The candidate reuses a consistent US No across employers and timeframes.
+            if (sponsorship[1] == 'United States' and not combined) or len(newer) == 2:
+                memory = newer.get(timing) or max(newer.values(), key=lambda row: row['approved_at'])
+        if not memory and (combined or newer):
+            return Answer(source='answer memory', reason='Confirm which time period your sponsorship answer covers.')
+    if memory and normalize(memory['answer']) in ('yes', 'no'):
+        yes_no = 'Yes' if normalize(memory['answer']) == 'yes' else 'No'
+        if sponsorship and sponsorship[2] and yes_no == 'Yes':
+            return Answer(source='answer memory', reason='Your saved answer is Yes. This question also asks you to explain.')
+        if (value := eligibility_choice(field, legal_key, yes_no)) is not None:
+            return saved_screening_answer(memory, value)
+        return Answer(source='answer memory', reason='Saved answer does not uniquely match an offered option.')
+    memory = memories.get(memory_key(field, company, requisition_key(job), reuse_eligibility=False))
     if not memory and key:
         if key == CONTRACTUAL_OBLIGATIONS + ':' + normalize(company):
             general = memories.get(answer_key(CONTRACTUAL_OBLIGATIONS))
@@ -399,10 +503,7 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None):
         elif key == EXPORT_ELIGIBILITY and not field.description and not q.startswith('based on '):
             memory = memories.get(label_key(q))
     if memory and (value := remembered_choice(field, memory['answer'])):
-        answer = standard(value, 'Approved for ' + memory['question'], 'answer memory')
-        answer.evidence = [dict(finder_id=memory['finder_id'], question=memory['question'],
-                                approved_at=memory['approved_at'])]
-        return answer
+        return saved_screening_answer(memory, value)
     configured = explicit or (configured_answer(field, q, cfg.standard_answers, ats=ats) if cfg else None)
     requires_review = EXPORT_QUESTION.fullmatch(q) or (key and key.startswith(
         ('cjis-requirement:', 'verify-identity-')))
@@ -427,14 +528,80 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None):
     return None
 
 
-def prose_question(field):
-    if (field.type not in ('text', 'textarea') or field.file_upload or field.survey
+def saved_screening_answer(memory, value):
+    answer = standard(value, 'Approved for ' + memory['question'], 'answer memory')
+    answer.evidence = [dict(finder_id=memory['finder_id'], question=memory['question'],
+                            approved_at=memory['approved_at'])]
+    return answer
+
+
+def motivation_question(field, company):
+    if (field.type not in ('text', 'textarea') or field.file_upload or field.survey or field.alternative_group
             or cover_field(field) or human_only(field)):
         return False
-    q = normalize(field.label)
-    category = question_category(q)
-    return category == 'motivation' or bool(re.search(
-        r'\b(?:anything else|additional (?:information|comments)|why (?:this|our|us))\b', q))
+    q = normalize(field.label).rstrip('?.: ')
+    name = normalize(company)
+    if name and q in {f'why {name}', f'why {name.split()[0]}'}:
+        return True
+    return bool(re.match(
+        r'why (?:us|(?:this|our) (?:company|role|position|opportunity))$'
+        r'|why (?:are you interested in|do you want to (?:join|work|apply)|does this role interest you)\b'
+        r'|what (?:excites|interests|attracts) you\b|what made you want to (?:apply|join|work)\b'
+        r'|which .+ value resonates\b', q))
+
+
+def deck_evidence(rows, profile):
+    evidence = draft_evidence(rows, profile)
+    evidence['experience'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
+                              and '.bullet.' in row['key'] and isinstance(row['value'], str)]
+    return evidence
+
+
+def motivation_proposal(field, job, evidence):
+    description, flagged = clean_posting(job.get('description') or '')
+    question, prompt_flagged = clean_posting(field.label)
+    if flagged or prompt_flagged or job.get('posting_flag') or not job.get('title'):
+        return None
+    posting = normalize(job['title'] + ' ' + description)
+    focus = ''
+    if 'customer success' in posting or 'customer experiences' in posting:
+        focus = 'help customers get more out of the tools they use'
+    elif re.search(r'\bdeploy\w* ai agents\b', posting):
+        focus = 'deploy AI agents in real customer environments'
+    values_prompt = bool(re.match(r'which .+ value resonates\b', normalize(question)))
+    fin_value = (normalize(job['company']) in ('intercom', 'fin') and
+                 normalize(question).startswith('which fin value resonates'))
+    if values_prompt and not fin_value:
+        return None
+    terms = set(re.findall(r'[a-z]{5,}', normalize(job['title'] + ' ' + description[:3500])))
+    examples = []
+    for fact in evidence.get('experience', []):
+        sentence = re.split(r'(?<=[.!?])\s+', fact['value'].strip(), maxsplit=1)[0]
+        if len(sentence) > 240 or not re.match(r'(?:Led|Built|Implemented|Managed|Developed|Coordinated|Designed)\b', sentence):
+            continue
+        relevance = len(terms.intersection(re.findall(r'[a-z]{5,}', normalize(sentence))))
+        if relevance:
+            examples.append((relevance, sentence, fact))
+    if not examples:
+        return None
+    _, sentence, fact = max(examples, key=lambda example: example[0])
+    citations = [{k: fact[k] for k in ('id', 'quote', 'source_kind', 'source_ref')}]
+    if fin_value:
+        opening = 'Customer Obsessed resonates with me because I enjoy helping people get from rollout to using a new tool in their day-to-day work.'
+        citations.append(dict(source_kind='employer', source_ref='Fin Careers', source_url='https://fin.ai/careers',
+                              quote='Customer Obsessed'))
+    else:
+        opening = f'I’m interested in the {job["title"]} role at {job["company"]}'
+        opening += f' because I’d like to {focus}.' if focus else '.'
+    example = 'I ' + sentence[0].lower() + sentence[1:].rstrip('.') + '.'
+    return Answer(value=f'{opening} {example}', source='experience draft',
+                  reason='Draft based on the posting and a documented example from your background.',
+                  evidence=citations)
+
+
+def blank_website(field, cfg):
+    return (cfg and 'website' in cfg.model_fields_set and not cfg.website and not field.required
+            and LABELS.get(normalize(field.label).rstrip('?.: ')) == 'website')
 
 
 def review_question_ids(fields, answers, letter_field_ids=()):
@@ -453,11 +620,12 @@ def review_question_ids(fields, answers, letter_field_ids=()):
     return questions
 
 
-def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None, letter=''):
+def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None):
     """Fill matching blanks and reconcile saved private disclosures with the fill policy."""
     memories = memories or {}
     candidate = load_candidate()
     profile, cfg, evidence = candidate or ({}, None, {})
+    country = eligibility_country(form, job)
     pending = []
     for field in form.fields:
         stored = answers.get(field.id) or {}
@@ -468,45 +636,55 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                       if human_only(field) else survey_answer(field, {}, ats=form.ats))
             answers[field.id] = answer.model_dump()
         elif field.type not in ('hidden', 'unsupported', 'file') and not field.alternative_group:
+            screen = screening_key(field, job['company'])
+            if stored.get('value') and not screen and human_only(field):
+                answers[field.id] = Answer(
+                    reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
+                continue
+            is_eligibility = eligibility_key(field, job['company'], country)
             if (stored.get('value') and not stored.get('needs_review')
                     and stored.get('source') not in ('answer memory', 'standard answer')
-                    and not screening_key(field, job['company'])):
+                    and not is_eligibility and not screen):
                 continue
             if hispanic_or_latino_question(field.label) and not human_only(field) and candidate:
                 answers[field.id] = survey_answer(field, profile, ats=form.ats).model_dump()
                 continue
-            answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg)
+            answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg, country=country)
             if answer and (answer.source in ('answer memory', 'standard answer')
                            or answer.value and not stored.get('value')):
                 answers[field.id] = answer.model_dump()
+            elif is_eligibility and stored.get('source') == 'answer memory':
+                answers[field.id] = Answer().model_dump()
+                pending.append(field)
+            elif not stored.get('value') and blank_website(field, cfg):
+                answers[field.id] = standard(None, 'No website in your profile.', 'profile.website').model_dump()
+            elif (stored.get('source') in ('letter template', 'experience draft') and not cover_field(field)
+                  or not stored.get('value') and motivation_question(field, job['company'])):
+                proposal = motivation_proposal(field, job, evidence) if motivation_question(field, job['company']) else None
+                answers[field.id] = (proposal or Answer()).model_dump()
             elif not stored.get('value'):
-                if letter and answer is None and prose_question(field):
-                    answers[field.id] = template_proposal(letter).model_dump()
-                else:
-                    pending.append(field)
+                pending.append(field)
     if not pending or not candidate:
         return
     # An older card's selected work country can differ from a newly drafted one.
     drafted = profile_draft(form, job, profile, {}, evidence, use_drafted_country=False).answers
     for field in pending:
         answer = drafted[field.id]
-        if answer.value and (answer.source in ('profile.city', 'profile.has_restrictive_agreement')
+        if answer.value and (answer.source in ('profile.city', 'profile.city_state', 'profile.location',
+                                               'profile.first_name', 'profile.last_name', 'profile.current_company',
+                                               'profile.recent_company', 'profile.has_restrictive_agreement')
                              or answer.source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.'))):
             answers[field.id] = answer.model_dump()
 
 
-def template_proposal(letter):
-    return Answer(value=letter, reason='Review this template proposal for the question.',
-                  source='letter template', needs_review=True)
-
-
 def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=(), authorized=False):
     rows = profile_facts(store, scope)
-    facts = draft_evidence(rows, profile)
+    facts = deck_evidence(rows, profile)
     selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
     education = [{k: row[k] for k in ('id','key','value','quote','source_kind','source_ref')}
                  for row in rows if row['id'] in selected_ids]
     draft = profile_draft(form, job, profile, files, facts)
+    country = eligibility_country(form, job)
     memories = answer_memory(store, scope)
     questions = []
     for f in form.fields:
@@ -531,7 +709,7 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         if (f.survey or (category == 'demographic' and not eligibility_age)
                 or (form.ats != 'workday' and hispanic_or_latino_question(f.label))):
             a = survey_answer(f, profile, ats=form.ats)
-        elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg)) is not None:
+        elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg, country=country)) is not None:
             a = resolved
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
             a = hosted_answer(f, profile, education)
@@ -570,7 +748,10 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
                             a = standard(str(midpoint), f'Midpoint of the {origin} range {salary}.')
                 if estimated and a.value:
                     a = a.model_copy(update={'needs_review': True})
-        elif a.value is None and prose_question(f):
+        elif a.value is None and blank_website(f, cfg):
+            a = standard(None, 'No website in your profile.', 'profile.website')
+        elif a.value is None and motivation_question(f, job['company']):
             questions.append(f)
+            a = motivation_proposal(f, job, facts) or a
         draft.answers[f.id] = a
     return draft.answers, questions
