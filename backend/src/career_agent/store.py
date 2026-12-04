@@ -310,7 +310,12 @@ class Store:
                 task = json.loads(row['payload'])
                 card = _card(db, row['scope'], task['finder_id'])
                 if row['id'] in (card.get('prep_run_id'), card.get('apply_run_id')) and card['status'] in ('preparing','filling','awaiting_answer'):
-                    transition(db, row['scope'], card, 'needs_manual', reason='Worker interrupted. Review the employer state.')
+                    if (task['stage'] == 'fill' and card.get('authorized_submit')
+                            and (card.get('form') or {}).get('ats') in ('ashby', 'greenhouse', 'lever')):
+                        transition(db, row['scope'], card, 'submission_unconfirmed',
+                                   reason='Worker interrupted during a live attempt. Check for an employer receipt before taking further action.')
+                    else:
+                        transition(db, row['scope'], card, 'needs_manual', reason='Worker interrupted. Review the employer state.')
 
     def get_run(self, scope, run_id):
         with self.db() as db:

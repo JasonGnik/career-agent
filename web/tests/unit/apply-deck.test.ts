@@ -67,6 +67,19 @@ test('pipeline keeps dry runs and approved fills separate from submissions', () 
     'Favorite tool? — SQL\nSchool — Example University');
 });
 
+test('pipeline distinguishes a CAPTCHA handoff, email verification and a missing receipt', () => {
+  const ashby = {url:'https://jobs.ashbyhq.com/example/1'};
+  const captcha = {job:ashby, status:'needs_manual', captcha:'image_challenge'} as const;
+  const email = {job:{url:'https://job-boards.greenhouse.io/example/jobs/1'}, status:'verification_pending'};
+  const unconfirmed = {job:ashby, status:'submission_unconfirmed'};
+  assert.equal(pipelineStage(captcha)?.status, 'CAPTCHA requires manual completion');
+  assert.match(followUpStep(captcha), /complete the CAPTCHA yourself/);
+  assert.equal(pipelineStage(email)?.status, 'Email verification required');
+  assert.match(followUpStep(email), /receipt before continuing/);
+  assert.deepEqual(pipelineStage(unconfirmed), {group:'Submission unconfirmed', status:'Possibly submitted'});
+  assert.match(followUpStep(unconfirmed), /receipt before applying again/);
+});
+
 test('manual boards identify the destination and keep ready cards out of the fill deck', () => {
   for (const [url, board] of [
     ['https://jobs.icims.com/jobs/123', 'iCIMS'],

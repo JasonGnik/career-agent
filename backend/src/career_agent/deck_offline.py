@@ -10,8 +10,11 @@ from .store import now
 
 
 @contextmanager
-def local_form(ats='greenhouse', *, grouped_source=False):
+def local_form(ats='greenhouse', *, grouped_source=False, receipt=None):
     activity = []
+    if receipt is None:
+        receipt = ("Example Studio\nWe've received your application." if ats == 'greenhouse'
+                   else 'Example Studio: Application submitted')
     submit = ('<button id="btn-submit" type="button" data-qa="btn-submit">Submit application</button>'
               if ats == 'lever' else '<button type=submit class=ashby-application-form-submit-button>Submit</button>')
     class Handler(BaseHTTPRequestHandler):
@@ -44,8 +47,7 @@ def local_form(ats='greenhouse', *, grouped_source=False):
                   if (selected.length===1 && selected[0].value==='1' && document.querySelector('#first').validity.valid) void send();
                 };</script>"""
                 .replace('ATS', json.dumps(ats)).replace('GROUPED_SOURCE', json.dumps(grouped_source))
-                .replace('RECEIPT', json.dumps("Example Studio\nWe've received your application." if ats == 'greenhouse'
-                                               else 'Example Studio: Application submitted'))
+                .replace('RECEIPT', json.dumps(receipt))
                 .replace('SUBMIT_BUTTON', submit)
                 .replace('CHECKBOX_GROUP', '<input required type=checkbox name="question_2[]" value="1">'
                          '<input required type=checkbox name="question_2[]" value="2">' if grouped_source else '').encode())

@@ -961,14 +961,29 @@ def test_browser_against_local_employer(store, monkeypatch, enabled, status):
     assert (root/'shot.png').read_bytes().startswith(b'\x89PNG')
 
 
-def test_manual_receipt_reconciles_verification_pending_in_tracker(store):
+def test_browser_marks_dispatched_application_without_receipt_unconfirmed(store, monkeypatch):
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    monkeypatch.setenv('CAREER_BROWSER_PROFILE', '0')
+    monkeypatch.setattr('career_agent.deck_browser.RECEIPT_WAIT_S', 1, raising=False)
+    form = fixture_schema(parse_posting(URL))
+    draft = Draft(answers={'first': {'value': 'Example'}, 'resume': {'value': None}},
+                  field_coverage=1, required_fields=1, answered_required=1)
+    with local_form(receipt='The employer returned no receipt.') as (url, activity):
+        result = fill_approved(form.model_copy(update={'apply_url': url}), draft, {}, {},
+                               'Example Studio', store.app_path.parent / 'shot.png', authorized=True)
+    assert activity.count('POST') == 1
+    assert result['status'] == 'submission_unconfirmed'
+
+
+@pytest.mark.parametrize('status', ['verification_pending', 'submission_unconfirmed'])
+def test_manual_receipt_reconciles_pending_submission_in_tracker(store, status):
     client = TestClient(create_app(store.app_path.parent))
     enqueue_prep(store, SCOPE, 1)
     card = execute_deck(store, store.claim(), reader=fixture_schema)
     key = 'finder-1'
     record = store.get(SCOPE, 'application', key)
-    store.put(SCOPE, 'apply_card', key, {**card, 'status': 'verification_pending', 'reason': 'Missing receipt.'})
-    store.put(SCOPE, 'application', key, {**record, 'status': 'verification_pending'})
+    store.put(SCOPE, 'apply_card', key, {**card, 'status': status, 'reason': 'Missing receipt.'})
+    store.put(SCOPE, 'application', key, {**record, 'status': status})
     url = f'/applications/{key}/events'
     event = {'status': 'submitted', 'idempotency_key': 'receipt'}
     assert client.post(url, json=event).status_code == 409
@@ -984,6 +999,23 @@ def test_manual_receipt_reconciles_verification_pending_in_tracker(store):
     assert snapshot['cards'][0]['status'] == 'submitted' and snapshot['counts'] == {'submitted': 1}
     assert store.get(SCOPE, 'apply_card', key)['version'] == card['version'] + 1
     assert client.get('/apply-deck/activity').json()['totals']['submitted'] == 1
+
+
+def test_interrupted_live_browser_attempt_blocks_another_approval(store, monkeypatch):
+    from career_agent.apply_deck import check_prior_attempt
+
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=fixture_schema)
+    decide(store, SCOPE, 1, action='accept', version=card['version'], live=True)
+    run = store.claim()
+    store.recover()
+
+    assert store.get_run(SCOPE, run['id'])['status'] == 'interrupted'
+    assert store.get(SCOPE, 'apply_card', 'finder-1')['status'] == 'submission_unconfirmed'
+    assert store.get(SCOPE, 'application', 'finder-1')['status'] == 'submission_unconfirmed'
+    with store.db() as db, pytest.raises(ValueError, match='unresolved attempt'):
+        check_prior_attempt(db, SCOPE, {**card, 'finder_id': 2})
 
 
 @pytest.mark.parametrize('url', [URL, 'https://jobs.lever.co/studio/id',
