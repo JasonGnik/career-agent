@@ -164,8 +164,12 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
     if form.ats == 'greenhouse' and field.id == 'location' and field.control_id == 'candidate-location':
         return page.locator('#application-form').locator('input[role=combobox]' + _attr('id', field.control_id))
     if form.ats == 'greenhouse' and field.name == GREENHOUSE_DATA_CONSENT and field.control_id == field.name + '_1':
-        box = root.locator(native + _attr('id', field.control_id) + _attr('name', field.name))
-        return box.and_(root.get_by_label(re.compile(r'^' + re.escape(field.label) + r'\s*\*?$')))
+        box = root.locator(native + _attr('id', field.control_id) + _attr('name', field.name) + '[value="1"]')
+        label = root.locator('label' + _attr('for', field.control_id) + ':visible')
+        if box.count() != 1 or label.count() != 1 or (
+                ' '.join(label.inner_text().split()).removesuffix('*').rstrip() != field.label):
+            raise SelectorMissing('Employer data-retention consent differs from the approved terms.')
+        return box
     hints = [('name', field.name), ('id', field.control_id), ('id', field.id), ('data-qa', field.data_qa)]
     if field.control_id and field.id != field.name:
         hints.insert(0, ('id', field.control_id))

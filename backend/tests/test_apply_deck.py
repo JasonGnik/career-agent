@@ -1091,7 +1091,43 @@ def test_greenhouse_required_data_retention_consent_stays_in_review(store, monke
         page.set_content(markup.replace('548 days', '600 days'))
         assert fill_fields(page, form, draft, {})['missing_required'] == [[consent.id]]
         assert not page.locator('#gdpr_consent_given_1').is_checked()
+        misleading = markup.replace('548 days', '600 days').replace(
+            'value="1"', f'value="1" aria-label="{consent.label}"')
+        page.set_content(misleading)
+        assert fill_fields(page, form, draft, {})['missing_required'] == [[consent.id]]
+        assert not page.locator('#gdpr_consent_given_1').is_checked()
         browser.close()
+
+
+def test_existing_greenhouse_card_returns_to_review_for_new_consent(store, monkeypatch):
+    from career_agent.ats_forms import normalize_form
+
+    normal = field('First name', required=False)
+    _, old = store_axon_card(store, [normal])
+    consent, = normalize_form(parse_posting(URL), dict(
+        id=1, title='Engineer', language='en', company_name='Example Studio',
+        data_compliance=[dict(type='gdpr', requires_consent=True, requires_processing_consent=True,
+                              requires_retention_consent=True, retention_period=548,
+                              demographic_data_consent_applies=False)])).fields
+    fresh = old.model_copy(update={'fields': [normal, consent]})
+    saved = store.get(SCOPE, 'apply_card', 'finder-1')
+    saved.update(offline=False, hashes={}, job={**saved['job'], 'employer_url': URL})
+    store.put(SCOPE, 'apply_card', 'finder-1', saved)
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    card, = deck(store, SCOPE)['cards']
+    decide(store, SCOPE, 1, action='accept', version=card['version'], live=True)
+    def stop_on_change(*args, verify_schema, **kwargs):
+        assert verify_schema() is None
+        return dict(status='needs_manual', submit_clicked=False, reason='Employer form changed since review.')
+    result = execute_deck(store, store.claim(), reader=lambda posting: fresh, filler=stop_on_change)
+    assert result['status'] == 'needs_you'
+    assert not result['authorized_submit'] and not result['accepted_at']
+    next_card, = deck(store, SCOPE)['cards']
+    assert next_card['missing'] == [[consent.id]]
+    with pytest.raises(ValueError, match='Complete required fields'):
+        decide(store, SCOPE, 1, action='accept', version=next_card['version'], live=True)
+    assert decide(store, SCOPE, 1, action='accept', live=True, version=next_card['version'],
+                  edits={consent.id: ['1']})['authorized_submit']
 
 
 def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_school(store, monkeypatch):
