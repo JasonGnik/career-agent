@@ -6,17 +6,20 @@ test.beforeEach(async ({page}) => {
   await page.route('**/api/apply-deck/*/manual-materials', r => r.fulfill({json:{answers:{}, letter:''}}));
 });
 
-test('review sidebar keeps the posting headings and complete lists on a compact screen', async ({page}) => {
+test('review sidebar shows only the three posting sections on a compact screen', async ({page}) => {
   await page.setViewportSize({width: 1200, height: 720});
   const duties = Array.from({length: 7}, (_, index) =>
     `Duty ${index + 1}: Work with customers to plan changes to their integrations, verify the rollout against their existing workflows, and document the handoff to their support team.`);
   const lastSkill = 'Respond to integration incidents and explain the resolution to customer teams.';
   const description = [
-    'Our company makes software.',
+    'Example makes software.',
     '--------', '*The role*', '--------', 'Help customer teams launch their integrations.',
     'Key Responsibilities:', ...duties.map(duty => '* ' + duty),
     'Qualifications', '--------------', '*', '', 'SQL', '*', '', lastSkill,
-    '## Additional experience', '• Familiarity with accessibility testing.',
+    '## Bonus Skills & Attributes', '• Familiarity with accessibility testing.',
+    '## Benefits', 'Unlimited vacation.',
+    '## Compensation', '$90,000',
+    '## Policies', 'Read our recruitment policy.',
   ].join('\n');
   const card: Card = {finder_id: 1, version: 1, status: 'ready', reason: '',
     job: {company: 'Example', title: 'Implementation Engineer', location: 'Remote', salary: '$90,000',
@@ -28,11 +31,13 @@ test('review sidebar keeps the posting headings and complete lists on a compact 
   await page.goto('/apply');
 
   const posting = page.getByRole('region', {name: 'Job posting'});
-  await expect(posting.getByText('Our company makes software.')).toHaveCount(0);
+  await expect(posting.getByText('Example makes software.')).toBeVisible();
+  await expect(posting).not.toContainText(/Familiarity with accessibility testing|Unlimited vacation|recruitment policy/);
+  await expect(posting.getByText('$90,000', {exact: true})).toHaveCount(1);
   await expect(posting.getByRole('heading', {level: 2})).toHaveText([
-    'Job details', 'The role', 'Key Responsibilities:', 'Qualifications', 'Additional experience',
+    'Job details', 'What the company does', 'What the job expects', 'Requirements',
   ]);
-  await expect(posting.getByRole('listitem')).toHaveText([...duties, 'SQL', lastSkill, 'Familiarity with accessibility testing.']);
+  await expect(posting.getByRole('listitem')).toHaveText([...duties, 'SQL', lastSkill]);
   await expect(posting.getByRole('listitem').first()).toHaveCSS('white-space', 'pre-line');
   await expect(posting.locator('dd')).toHaveText(['Example', 'Implementation Engineer', 'Remote', '$90,000']);
   const last = posting.getByRole('listitem').last();
@@ -43,17 +48,22 @@ test('review sidebar keeps the posting headings and complete lists on a compact 
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
-test('review sidebar preserves role context and plain export headings and bullets', async ({page}) => {
-  const context = 'The delivery team helps enterprise customers plan and carry out their migrations.';
-  const expectation = '**Work Location:* Most projects require traveling to a customer site during onboarding.*';
+test('review sidebar uses opportunity headings and leaves out pay and policies within a section', async ({page}) => {
   const card: Card = {finder_id: 1, version: 1, status: 'ready', reason: '',
-    job: {company: 'Example', title: 'Implementation Engineer', location: 'Remote', url: 'https://jobs.lever.co/example/1',
-      description: [context, '', 'About the Role:', 'Work with new customers on their deployments.', '',
-        'Duties and Responsibilities:', 'Implementation & Project Leadership', '', '· Lead new customer deployments.',
-        '· Coordinate technical handoffs.', '', 'We are looking for someone who brings', '', '✔ SQL', '',
-        "Skills You'll Need to Bring:", '• Experience running workshops.', '',
-        "What You'll Achieve:", 'Help customers use the product independently.', '', expectation, '',
-        '*', 'What This Role Is*', '', 'Help customers build integrations.',
+    job: {company: 'Example', title: 'Customer Success Manager', location: 'Remote',
+      salary: '$90,000', url: 'https://boards.greenhouse.io/example/jobs/1',
+      description: [
+        'Example makes customer support tools.',
+        '--------', "*What's the opportunity?*", '--------',
+        'Our scaled customer success team helps customers get more from the product.',
+        'What will I be doing?', '* Lead new customer deployments.', '* Coordinate technical handoffs.',
+        'What skills do I need?', '* Experience running workshops.',
+        'Minimum Qualifications', '* SQL.',
+        '', 'The annual base salary range is $90,000.',
+        '', 'Example is an Equal Opportunity Employer.',
+        'Bonus:', '* Video editing.',
+        'Comp: $110,000', '* 401k match.',
+        'Perks', '* Unlimited vacation.',
       ].join('\n')},
     form: {fields: [{id: 'name', label: 'Name', type: 'text', required: true, options: []}]}, answers: {}};
   await page.route('**/api/apply-deck', route => route.fulfill({json: {
@@ -62,15 +72,15 @@ test('review sidebar preserves role context and plain export headings and bullet
   await page.goto('/apply');
 
   const posting = page.getByRole('region', {name: 'Job posting'});
-  await expect(posting.getByText(context, {exact: true})).toBeVisible();
   await expect(posting.getByRole('heading', {level: 2})).toHaveText([
-    'Job details', 'About the Role:', 'Duties and Responsibilities:', 'Implementation & Project Leadership',
-    'We are looking for someone who brings', "Skills You'll Need to Bring:", "What You'll Achieve:", 'What This Role Is',
+    'Job details', 'What the company does', 'What the job expects', 'Requirements',
   ]);
+  await expect(posting.getByText('Our scaled customer success team helps customers get more from the product.')).toBeVisible();
   await expect(posting.getByRole('listitem')).toHaveText([
-    'Lead new customer deployments.', 'Coordinate technical handoffs.', 'SQL', 'Experience running workshops.',
+    'Lead new customer deployments.', 'Coordinate technical handoffs.', 'Experience running workshops.', 'SQL.',
   ]);
-  await expect(posting.locator('p').filter({hasText: expectation})).toBeVisible();
+  await expect(posting).not.toContainText(/annual base salary|Equal Opportunity Employer|Video editing|\$110,000|401k match|Unlimited vacation/);
+  await expect(posting.getByText('$90,000', {exact: true})).toHaveCount(1);
 });
 
 test('Workday email verification stays in follow-up without queuing a fill', async ({page}) => {
