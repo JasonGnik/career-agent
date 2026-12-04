@@ -391,6 +391,16 @@ def test_confirming_a_saved_eligibility_answer_resolves_a_profile_conflict(store
     assert drafted[sponsor.id].value == 'No' and not drafted[sponsor.id].needs_review
 
 
+@pytest.mark.parametrize(('posting_region', 'expected'), [('Canada', 'Yes'), ('United States', None)])
+def test_workday_sponsorship_names_the_posting_country(store, posting_region, expected):
+    question = field('Will you now or in the future require visa sponsorship to work in Canada?', 'boolean')
+    job, form = store_axon_card(store, [question])
+    form = form.model_copy(update={'ats': 'workday', 'locations': [posting_region]})
+    profile = {'visa_sponsorship': {'Canada': True}}
+    answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, ApplyProfile())
+    assert answers[question.id].value == expected
+
+
 def test_legacy_sponsorship_keeps_now_and_future_answers_separate(store):
     current = field('Will you now require immigration sponsorship by our company to attain or maintain your employment eligibility (e.g., H-1B)?', 'boolean')
     future = field('Will you in the future require immigration sponsorship by our company to attain or maintain your employment eligibility (e.g., H-1B)?', 'boolean')
