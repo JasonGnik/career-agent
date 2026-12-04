@@ -105,6 +105,7 @@ def test_ats_coverage_with_imported_profile_and_interview(tmp_path):
     for ats in required:
         print(f'{ats}: {baseline[ats]}/{required[ats]} -> {answered[ats]}/{required[ats]}')
     print(f'Total: {baseline.total()}/{required.total()} -> {answered.total()}/{required.total()}')
+    # The partial profile now supplies scoped eligibility on both Reddit and Stripe.
     assert dict(baseline) == {'ashby': 15, 'greenhouse': 19, 'lever': 14}
     assert dict(required) == {'ashby': 26, 'greenhouse': 44, 'lever': 26}
     assert dict(answered) == {'ashby': 19, 'greenhouse': 27, 'lever': 14}
@@ -199,6 +200,19 @@ def test_employer_specific_sponsorship_requires_matching_employer_and_single_iss
         form = single_field(label, 'boolean')
         answer = draft_form(form, profile, {}, job={'company': 'Notion', 'country': 'United States'}).answers['response']
         assert answer.value is None and answer.needs_review
+
+
+@pytest.mark.parametrize('label,region', [
+    ('Are you legally authorized to reside and work in the United States?', 'United States'),
+    ('Are you authorized to work in the United States now and in the future?', 'United States'),
+    ('Will you now or in the future require sponsorship for US employment authorization in Canada?', 'United States'),
+    ('Will you now or in the future require sponsorship for US employment authorization in this country?', 'Canada'),
+])
+def test_eligibility_with_additional_conditions_stays_open(label, region):
+    form = single_field(label, 'boolean')
+    profile = {'work_authorization': {'US': True}, 'visa_sponsorship': {'US': False, 'Canada': False}}
+    answer = draft_form(form, profile, {}, job={'country': region}).answers['response']
+    assert answer.value is None and answer.needs_review
 
 
 @pytest.mark.parametrize('label', ['US', 'USA', 'U.S.', 'United States', 'United States of America'])

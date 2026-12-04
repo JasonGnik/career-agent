@@ -11,6 +11,7 @@ export type Card = {finder_id: number; version: number; deferred_at?:string; sta
     posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
+  review_snapshot?: string;
   letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};
@@ -31,6 +32,7 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'document') return 'Base resume';
   if (a.evidence?.some(e => e.source_kind === 'resume') && a.source.startsWith('profile.')) return 'Resume fact';
   if (a.source === 'answer memory' || a.source === 'saved_answer') return 'Answer memory';
+  if (a.source === 'eligibility proposal') return 'Saved answer needs confirmation';
   if (a.source === 'requirement proposal') return 'Your requirements preference';
   if (a.source === 'model draft') return 'Model draft';
   if (a.source === 'experience draft') return 'Draft from your background';

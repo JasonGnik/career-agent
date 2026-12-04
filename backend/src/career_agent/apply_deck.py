@@ -207,6 +207,11 @@ def missing(form, answers):
     return [sorted(g) for g in required_groups(form.fields) if not g & present]
 
 
+def answer_snapshot(answers):
+    values = {key: answer['value'] for key, answer in answers.items()}
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
 def review_profile(store, scope):
     try:
         profile, _, cfg = load_profile(store, scope)
@@ -358,7 +363,7 @@ def attachment(store, job_id, field_id, content):
 
 
 def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
-           remember=True, reviewed_answers=None):
+           remember=False, reviewed_answers=None, reviewed_snapshot=None):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         card = _card(db, scope, job_id)
@@ -397,9 +402,11 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         form = ApplicationForm.model_validate(card['form'])
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
+        candidate = review_profile(store, scope)
         if form.ats != 'workday':
-            refresh_profile_answers(form, card['job'], answers, lambda: review_profile(store, scope),
-                                    memories=answer_memory(store, scope))
+            refresh_profile_answers(form, card['job'], answers, lambda: candidate, memories=answer_memory(store, scope))
+        if reviewed_snapshot is not None and reviewed_snapshot != answer_snapshot(answers):
+            raise ValueError('The prepared answers changed. Review the latest application before approving.')
         letter_fields = [f for f in form.fields if writable_letter(f)]
         review_ids = set(review_question_ids(card['form']['fields'], answers, [f.id for f in letter_fields]))
         if reviewed_answers is not None and reviewed_answers != {key: answers[key]['value'] for key in review_ids}:
@@ -469,7 +476,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     continue
             elif not remember or f.id not in (edits or {}):
                 continue
-            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now(), country=country)
+            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now(), country=country,
+                            profile=candidate[0] if candidate else None)
         if action == 'save':
             if waiting:
                 if blanks:
@@ -647,6 +655,7 @@ def deck(store, scope):
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
             card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
+            card['review_snapshot'] = answer_snapshot(answers)
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}

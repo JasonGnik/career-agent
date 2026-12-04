@@ -50,25 +50,36 @@ export default function TrackerPage() {
   const [filter, setFilter] = useState<TrackerStatus | 'All'>('All');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-
   useEffect(() => {
     const controller = new AbortController();
-    api<AppState>('/state', { signal: controller.signal })
-      .then(state => {
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      let processing = false;
+      try {
+        const data = await api<Deck>('/apply-deck', {signal: controller.signal});
         if (controller.signal.aborted) return;
+        const items = data.pipeline ?? data.cards;
+        processing = items.some(item => item.status === 'filling' || item.status === 'preparing');
+        setPipeline(items);
+        setPipelineError('');
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        setPipelineError(cause instanceof Error ? cause.message : 'Could not load the application pipeline.');
+      }
+      try {
+        const state = await api<AppState>('/state', {signal: controller.signal});
+        if (controller.signal.aborted) return;
+        setError('');
         setRows(trackerRows(state.applications ?? []));
         setDays(state.application_tracker?.daily ?? []);
         if (state.applications?.some(a => a.cost_usd != null)) setCost(state.application_tracker?.cost_usd);
-      })
-      .catch(cause => {
+      } catch (cause) {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load application activity.');
-      });
-    api<Deck>('/apply-deck', {signal: controller.signal}).then(data => {
-      if (!controller.signal.aborted) setPipeline(data.pipeline ?? data.cards);
-    }).catch(cause => {
-      if (!controller.signal.aborted) setPipelineError(cause instanceof Error ? cause.message : 'Could not load the application pipeline.');
-    });
-    return () => controller.abort();
+      }
+      if (processing && !controller.signal.aborted) timer = setTimeout(load, 4000);
+    }
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [attempt]);
 
   const visible = rows?.filter(row => filter === 'All' || row.status === filter) ?? [];

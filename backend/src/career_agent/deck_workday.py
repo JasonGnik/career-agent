@@ -53,7 +53,7 @@ def auth_state(page, *, after='', timeout=18000):
     return handle.json_value()
 
 
-def authenticate(page, guard, account, event):
+def authenticate(page, guard, account, event, *, allow_registration=False):
     state = auth_state(page)
     if state == 'wizard':
         return
@@ -65,6 +65,8 @@ def authenticate(page, guard, account, event):
             action(page, 'Sign In with Email').click()
             state = auth_state(page, after=state)
             continue
+        if not exists and not allow_registration:
+            raise ValueError('Workday requires an employer account. Continue on the employer site.')
         creating = not exists
         desired = 'create' if creating else 'login'
         if state != desired:
@@ -145,7 +147,7 @@ def settle(page):
     page.wait_for_timeout(400)
 
 
-def open_wizard(page, guard, account, event):
+def open_wizard(page, guard, account, event, *, allow_registration=False):
     entry = action(page, 'Continue Application').or_(action(page, 'Apply', 'adventureButton'))
     entry.first.click(timeout=30000)
     manual = action(page, 'Apply Manually', 'applyManually')
@@ -155,7 +157,7 @@ def open_wizard(page, guard, account, event):
     if manual.count():
         manual.click()
     with account.signing_in():
-        authenticate(page, guard, account, event)
+        authenticate(page, guard, account, event, allow_registration=allow_registration)
     for _ in range(20):
         step = page.wait_for_function(STEP, timeout=18000).json_value()
         if step.casefold() == 'my information':
@@ -214,7 +216,7 @@ def submit_review(page, guard, rows, text, result):
         page.wait_for_timeout(250)
 
 
-def fill_workday(store, scope, card, form, screenshot, event, await_answer):
+def fill_workday(store, scope, card, form, screenshot, event, await_answer, *, allow_registration=False):
     root = store.app_path.parent
     profile, files, cfg = load_profile(store, scope)
     facts = profile_summary(store, scope)['facts']
@@ -259,7 +261,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                 response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
                 if not response or response.status >= 400:
                     raise ValueError('Workday posting is unavailable.')
-                open_wizard(page, guard, account, event)
+                open_wizard(page, guard, account, event, allow_registration=allow_registration)
                 for number in range(1, 21):
                     step = page.wait_for_function(STEP, timeout=18000).json_value()
                     shot = screenshot.with_stem(f'{screenshot.stem}-step{number}')

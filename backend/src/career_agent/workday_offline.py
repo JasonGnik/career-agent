@@ -219,4 +219,5 @@ def local_wizard(mode='normal'):
 def fixture_fill(store, scope, card, form, screenshot, event, await_answer):
     from .deck_workday import fill_workday
     with local_wizard() as (url, _):
-        return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), screenshot, event, await_answer)
+        return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), screenshot, event,
+                            await_answer, allow_registration=True)

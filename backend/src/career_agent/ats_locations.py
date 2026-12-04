@@ -17,6 +17,7 @@ _COUNTRIES = {name.casefold(): name for name in (
 _PLACES = {
     'amsterdam': 'Netherlands', 'north holland': 'Netherlands', 'barcelona': 'Spain',
     'berlin': 'Germany', 'stockholm': 'Sweden', 'toronto': 'Canada',
+    'bengaluru': 'India', 'sao paulo': 'Brazil', 'são paulo': 'Brazil', 'porto alegre': 'Brazil',
     **{place.casefold(): 'United States' for place in (
         'Atlanta', 'Austin', 'Boston', 'Chicago', 'New York City', 'San Francisco', 'Seattle',
         'NYC', 'Washington DC', 'District of Columbia', *US_STATES - {'Georgia'},
@@ -58,11 +59,17 @@ def posting_locations(ats: str, payload: dict) -> list[str]:
     return list(dict.fromkeys(v.strip() if isinstance(v, str) else '' for v in labels))
 
 
+def work_site_label(site: str) -> str:
+    site = re.sub(r'^remote\s*(?:[-–:(]\s*|in\s+)', '', site.strip(), flags=re.I).rstrip(')').strip()
+    site = re.sub(r'(?:\s+only|\s*[-–:]\s*remote)$', '', site, flags=re.I)
+    return site.strip()
+
+
 def label_country(label: str) -> str:
     """Resolve a work-site label when every component identifies the same country."""
     countries = set()
     for site in re.split(r'[;/|\n]|\s+(?:or|and|&)\s+', label, flags=re.I):
-        site = re.sub(r'^remote\s*(?:[-–:(]\s*|in\s+)', '', site.strip(), flags=re.I).rstrip(')').strip()
+        site = work_site_label(site)
         site = re.sub(r'^greater (.+?)(?: metropolitan| bay)? area$', r'\1', site, flags=re.I)
         parts = [part.strip() for part in site.split(',')]
         if qualified := _QUALIFIED.get(', '.join(parts[:2]).casefold()):

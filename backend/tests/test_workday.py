@@ -71,6 +71,22 @@ def test_closed_posting_never_starts_wizard(store):
     assert card['status'] == 'needs_manual' and 'closed' in card['reason']
 
 
+def test_live_workday_hands_off_account_required_before_registration(store, monkeypatch):
+    from career_agent.deck_workday import fill_workday
+
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    with local_wizard('normal') as (url, requests):
+        def employer(store, scope, card, form, shot, event, await_answer):
+            return fill_workday(store, scope, card, form.model_copy(update={'apply_url': url}),
+                                shot, event, await_answer)
+        monkeypatch.setattr(apply_deck, 'fill_workday', employer)
+        card = prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))
+        apply_deck.decide(store, SCOPE, 2, action='accept', version=card['version'], live=True)
+        result = apply_deck.execute_deck(store, store.claim())
+        assert result['status'] == 'needs_manual' and 'requires an employer account' in result['reason']
+        assert all(method != 'POST' for method, _ in requests)
+
+
 def wait_for_card(store, statuses):
     deadline = time.monotonic() + 55
     while time.monotonic() < deadline:
@@ -93,7 +109,8 @@ def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
     with local_wizard(mode) as (url, requests):
         def employer(store, scope, card, form, shot, event, await_answer):
             from career_agent.deck_workday import fill_workday
-            return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), shot, event, await_answer)
+            return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), shot, event,
+                                await_answer, allow_registration=True)
         monkeypatch.setattr(apply_deck, 'fill_workday', employer)
         ready = prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))
         assert ready['status'] == 'ready' and ready['form']['fields'] == [] and ready['answers'] == {}

@@ -105,7 +105,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     known = [
         field('What city do you currently reside in?'),
         field('Location (City)'),
-        field('Are you legally authorized to work in the United States for any US employer now and in the future?',
+        field('Are you legally authorized to work in the United States for any US employer?',
               'single_select', options=options),
         field('Will you now or in the future require sponsorship for employment in the United States?',
               'single_select', options=options),
@@ -286,6 +286,111 @@ def test_consistent_us_sponsorship_no_covers_each_period(store, source, ats):
     assert [(a.value, a.needs_review) for a in answers.values()] == [('No', False)] * 3
 
 
+def test_relative_us_eligibility_reuses_memory_and_profile_on_saved_cards(store):
+    sponsor = field('Will you now or in the future require Example Studio to commence or sponsor an '
+                    'immigration case in order to employ you (for example H1-B or other employment based immigration)?',
+                    'boolean')
+    authorization = field('Are you authorized to work lawfully in the United States for Example Studio?', 'boolean')
+    relative = field('Are you authorized to work in the country where the job is located?', 'boolean')
+    other = field('Will you now or in the future require Another Studio to sponsor an immigration case '
+                  'in order to employ you?', 'boolean')
+    job, form = store_axon_card(store, [sponsor, authorization, relative, other])
+    job.update(company='Example Studio', location='Palo Alto HQ; United States')
+    form.locations = ['Palo Alto HQ']
+    cfg = ApplyProfile()
+    profile = {'work_authorization': {'United States': True}}
+    with store.db() as db:
+        original = field('Will you in the future require immigration sponsorship?', 'boolean')
+        remember_answer(db, SCOPE, original, job, 'No', finder_id=1, stamp=now(), country='United States')
+    drafted, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
+    assert [x.value for x in drafted.values()] == ['No', 'Yes', 'Yes', None]
+    answers = {f.id: Answer().model_dump() for f in form.fields}
+    refresh_profile_answers(form, job, answers, lambda: (profile, cfg, {}),
+                            memories=answer_memory(store, SCOPE))
+    assert [x['value'] for x in answers.values()] == ['No', 'Yes', 'Yes', None]
+    for locations, location in [
+        (['Palo Alto HQ', 'Toronto'], job['location']),
+        (['Unknown; Canada'], 'United States'),
+        (['Remote (Canada Only)'], 'United States'),
+        (['Toronto, Canada; Seattle, WA'], 'United States'),
+        (['Remote'], 'United States; Europe'),
+    ]:
+        form.locations = locations
+        drafted, _ = draft_answers(store, SCOPE, form, {**job, 'location': location}, profile, {}, cfg)
+        assert drafted[relative.id].value is None
+
+
+def test_changed_hidden_profile_values_require_fresh_review(store):
+    sponsor = field('Will you now or in the future require visa sponsorship?', 'boolean')
+    start = field('Start date', 'date')
+    job, form = store_axon_card(store, [sponsor, start])
+    form.locations = ['United States']
+    card = store.get(SCOPE, 'apply_card', 'finder-1')
+    card['form'] = form.model_dump()
+    card['answers'][sponsor.id] = Answer(value='No', source='profile.visa_sponsorship.United States',
+                                         needs_review=False).model_dump()
+    card['answers'][start.id] = Answer(value='2000-01-01', source='profile.start_date',
+                                        needs_review=False).model_dump()
+    store.put(SCOPE, 'apply_card', 'finder-1', card)
+    profile = store.app_path.parent / 'apply-profile.json'
+    profile.write_text('{"needs_sponsorship":false}')
+    client = TestClient(create_app(store.app_path.parent))
+    original, = client.get('/apply-deck').json()['cards']
+    assert original['answers'][sponsor.id]['value'] == 'No'
+    assert original['answers'][start.id]['value'] > '2000-01-01'
+    assert not original['review_question_ids']
+
+    profile.write_text('{"needs_sponsorship":true}')
+    body = dict(action='accept', version=card['version'], reviewed_answers={},
+                reviewed_snapshot=original['review_snapshot'])
+    stale = client.post('/apply-deck/1/decision', json=body)
+    assert stale.status_code == 409 and 'prepared answers changed' in stale.json()['detail']
+    assert store.claim() is None
+    latest, = client.get('/apply-deck').json()['cards']
+    assert latest['answers'][sponsor.id]['value'] == 'Yes'
+    approved = client.post('/apply-deck/1/decision', json={**body, 'reviewed_snapshot': latest['review_snapshot']})
+    assert approved.json() == {'status': 'filling'}
+
+
+def test_saving_web_draft_before_yes_does_not_write_answer_memory(store):
+    city = field('City')
+    store_axon_card(store, [city])
+    client = TestClient(create_app(store.app_path.parent))
+    saved = client.post('/apply-deck/1/decision', json=dict(action='save', version=1, remember=True,
+                                                           edits={city.id: 'Sample City'}))
+    assert saved.json() == {'status': 'ready'}
+    assert not store.all(SCOPE, 'apply_answer')
+    card, = client.get('/apply-deck').json()['cards']
+    approved = client.post('/apply-deck/1/decision', json=dict(action='accept', version=card['version'],
+                                                               reviewed_snapshot=card['review_snapshot']))
+    assert approved.json() == {'status': 'filling'}
+    assert [entry['answer'] for entry in store.all(SCOPE, 'apply_answer')] == ['Sample City']
+
+
+def test_confirming_a_saved_eligibility_answer_resolves_a_profile_conflict(store):
+    sponsor = field('Will you now or in the future require visa sponsorship?', 'boolean')
+    job, form = store_axon_card(store, [sponsor])
+    form.locations = ['United States']
+    card = store.get(SCOPE, 'apply_card', 'finder-1')
+    card['form'] = form.model_dump()
+    store.put(SCOPE, 'apply_card', 'finder-1', card)
+    store.app_path.parent.joinpath('apply-profile.json').write_text('{"needs_sponsorship":true}')
+    with store.db() as db:
+        remember_answer(db, SCOPE, sponsor, job, 'No', finder_id=1, stamp=now(), country='United States')
+
+    client = TestClient(create_app(store.app_path.parent))
+    outstanding, = client.get('/apply-deck').json()['cards']
+    assert outstanding['review_question_ids'] == [sponsor.id]
+    assert outstanding['answers'][sponsor.id]['value'] == 'No'
+    accepted = client.post('/apply-deck/1/decision', json=dict(
+        action='accept', version=card['version'], reviewed_snapshot=outstanding['review_snapshot'],
+        reviewed_answers={sponsor.id: 'No'}))
+    assert accepted.json() == {'status': 'filling'}
+    profile, files, cfg = load_profile(store, SCOPE)
+    drafted, _ = draft_answers(store, SCOPE, form, {**job, 'company': 'Different Company'}, profile, files, cfg)
+    assert drafted[sponsor.id].value == 'No' and not drafted[sponsor.id].needs_review
+
+
 @pytest.mark.parametrize(('posting_region', 'expected'), [('Canada', 'Yes'), ('United States', None)])
 def test_workday_sponsorship_names_the_posting_country(store, posting_region, expected):
     question = field('Will you now or in the future require visa sponsorship to work in Canada?', 'boolean')
@@ -430,7 +535,11 @@ def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
     assert client.post('/apply-deck/prepare').json()['queued'] == 1
     card = execute_deck(store, store.claim(), reader=schema)
     assert card['answers']['first']['value'] == 'Example'
-    body = dict(action='accept', live=True, version=card['version'])
+    assert store.claim() is None and not client.get('/apply-deck/activity').json()['totals']['submitted']
+    snapshot, = client.get('/apply-deck').json()['cards']
+    seen = {key: snapshot['answers'][key]['value'] for key in snapshot['review_question_ids']}
+    body = dict(action='accept', live=True, version=card['version'], reviewed_answers=seen,
+                reviewed_snapshot=snapshot['review_snapshot'])
     assert client.post('/apply-deck/1/decision', json=body).status_code == 200
     assert client.post('/apply-deck/1/decision', json=body).status_code == 409
     def employer(form, *args, **kwargs):
@@ -442,6 +551,10 @@ def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
     result = execute_deck(store, store.claim(), reader=schema, filler=employer)
     assert result['status'] == 'submitted', result['reason']
     assert result['evidence']['kind'] == 'browser_confirmation'
+    record, = client.get('/state').json()['applications']
+    assert record['status'] == 'submitted' and record['submitted_at']
+    assert record['events'][-1]['origin'] == 'browser_confirmation'
+    assert client.get('/apply-deck').json()['pipeline'][0]['status'] == 'submitted'
     assert store.claim() is None
 
 

@@ -167,18 +167,21 @@ test('a prepared Greenhouse card shows every review question and the decision in
 });
 
 test('tracker distinguishes a dry run from a confirmed submission', async ({page}) => {
+  let submitted = false;
   await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[], pipeline:[
     {id:'demo',status:'dry_run_filled',job:{title:'Analyst',company:'Example Studio',ats:'lever'},
       screenshot:'/apply-deck/1/screenshot'},
-    {id:'second',status:'submitted',job:{title:'Engineer',company:'Sample Studio',ats:'ashby'}},
+    {id:'second',status:submitted ? 'submitted' : 'filling',job:{title:'Engineer',company:'Sample Studio',ats:'ashby'}},
   ]}}));
   await page.route('**/api/state', r => r.fulfill({json:{
     application_tracker:{daily:[{date:'2026-06-01',submitted:0,dry_run_filled:1},{date:'2026-06-03',submitted:1,dry_run_filled:0}],cost_usd:.024},
     applications:[{id:'demo',job_id:'demo',job:{title:'Analyst',company:'Example Studio'},status:'dry_run_filled',
       cost_usd:.012,events:[],screenshot:'/apply-deck/1/screenshot'},
-      {id:'second',job_id:'second',job:{title:'Engineer',company:'Sample Studio'},status:'submitted',cost_usd:.012,events:[]}]
+      {id:'second',job_id:'second',job:{title:'Engineer',company:'Sample Studio'},status:submitted ? 'submitted' : 'filling',cost_usd:.012,events:[]}]
   }}));
   await page.goto('/tracker');
+  await expect(page.getByRole('heading', {name:'Fill in progress (1)'})).toBeVisible();
+  submitted = true;
   await expect(page.getByRole('heading',{name:'Applications over time'})).toBeVisible();
   await expect(page.getByRole('img',{name:/daily and cumulative/})).toBeVisible();
   await expect(page.getByText('Daily bars and cumulative lines · 1 dry runs · 1 submitted')).toBeVisible();
@@ -317,7 +320,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   releasePrep();
   await expect(page.getByRole('region', {name:'Application pipeline'})).toContainText('Preparing');
   await expect(yes).toHaveCount(0);
-  const find = page.getByRole('button', {name:'Find new jobs'});
+  const find = page.getByRole('button', {name:'Find with saved criteria'});
   await find.click();
   await expect(find).toBeDisabled();
   await expect(page.getByText('Searching with your saved criteria…')).toBeVisible();

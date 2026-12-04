@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { TopBar } from '../shell';
 import type { FinderCriteria, FinderOptions, FinderEvents, FinderJob, FinderProfile, FinderRun, FinderStatus } from '../types';
@@ -17,6 +19,11 @@ const errorText = (e: unknown) => e instanceof Error ? e.message : 'Could not re
 const unread = (jobs: FinderJob[]) => jobs.filter(j => j.status === 'new' && !j.feedback);
 
 export default function FinderPage() {
+  return <Suspense fallback={<main className="rv-stage" role="status">Loading Finder…</main>}><Finder /></Suspense>;
+}
+
+function Finder() {
+  const applicationSearch = useSearchParams().get('view') === 'applications';
   const [screen, setScreen] = useState<'loading' | 'criteria' | 'running' | 'results'>('loading');
   const [criteria, setCriteria] = useState<FinderCriteria | null>(null);
   const [options, setOptions] = useState<FinderOptions | null>(null);
@@ -42,10 +49,10 @@ export default function FinderPage() {
         if (ctrl.signal.aborted) return;
         const queue = unread(rows);
         setOptions(catalog); setProfile(loadedProfile); setCriteria(c); setStatus(s); setRun(latest); setJobs(queue); setIndex(0); setError('');
-        setScreen(latest && active(latest) ? 'running' : queue.length || latest ? 'results' : 'criteria');
+        setScreen(latest && active(latest) ? 'running' : !applicationSearch && (queue.length || latest) ? 'results' : 'criteria');
       }).catch(err => { if (!ctrl.signal.aborted) setError(errorText(err)); });
     return () => ctrl.abort();
-  }, [retry]);
+  }, [applicationSearch, retry]);
 
   const runId = run?.id;
   useEffect(() => {
@@ -60,6 +67,7 @@ export default function FinderPage() {
         progress = applyEvents(progress, batch.events);
         setView(progress); setRun(batch.run); setError('');
         if (batch.has_more || active(batch.run)) timer = setTimeout(poll, batch.has_more ? 0 : 1000);
+        else if (applicationSearch) setScreen('results');
         else {
           const rows = await api<FinderJob[]>('/finder/backlog', { signal: ctrl.signal });
           if (!ctrl.signal.aborted) { setJobs(unread(rows)); setIndex(0); setScreen('results'); }
@@ -70,7 +78,7 @@ export default function FinderPage() {
     }
     void poll();
     return () => { ctrl.abort(); clearTimeout(timer); };
-  }, [screen, runId]);
+  }, [applicationSearch, screen, runId]);
 
   async function refreshProfile() {
     const [loaded, current] = await Promise.all([api<FinderProfile>('/finder/profile'), api<FinderStatus>('/finder/status')]);
@@ -85,7 +93,7 @@ export default function FinderPage() {
     } catch (err) { setError(errorText(err)); }
     finally { locked.current = false; setBusy(false); }
   }
-  const job = jobs[index];
+  const job = applicationSearch ? undefined : jobs[index];
   const decide = useCallback(async (feedback: Decision, note?: string) => {
     if (locked.current || !job) return;
     if (feedback === 'no' && note === undefined) { setSkipping(true); return; }
@@ -108,14 +116,20 @@ export default function FinderPage() {
     return () => window.removeEventListener('keydown', keydown);
   }, [screen, job, decide, skipping]);
   const counter = (index + 1) + ' of ' + jobs.length;
-  return <><TopBar context={screen === 'results' ? <><span>Finder{job ? ' · ' + counter : ''}</span>
-    <button className="finder-new" disabled={busy} onClick={() => { setScreen('criteria'); setError(''); }}>New search</button></> : 'Finder'} />
+  return <><TopBar context={<><span>Finder{job && screen === 'results' ? ' · ' + counter : ''}</span>
+    {screen === 'results' && <button className="finder-new" disabled={busy} onClick={() => { setScreen('criteria'); setError(''); }}>New search</button>}
+    {applicationSearch && screen !== 'results' && <Link className="finder-new" href="/apply">Application review</Link>}</>} />
     <main className="rv-stage">
       {screen === 'loading' && <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&
         <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}
-      {screen === 'criteria' && options && criteria && status && profile && <CriteriaForm options={options} profile={profile} onImport={refreshProfile} criteria={criteria} status={status} onStatus={setStatus} busy={busy} onFind={find} error={error} />}
+      {screen === 'criteria' && options && criteria && status && profile && <CriteriaForm options={options} profile={profile} onImport={refreshProfile} criteria={criteria} status={status} onStatus={setStatus} busy={busy} onFind={find} error={error} applicationSearch={applicationSearch} />}
       {screen === 'running' && run && <RunProgress run={run} view={view} error={error} />}
-      {screen === 'results' && (job ? <JobCard job={job} counter={counter} busy={busy} error={error} onDecide={decide}>{skipping && <SkipReason busy={busy} onCancel={() => setSkipping(false)} onSave={note => decide('no', note)}/>}<RunOutcome run={run} /></JobCard> :
+      {screen === 'results' && applicationSearch && <article className="rv-card">
+        <h1>Review your applications</h1>
+        <RunOutcome run={run} />
+        <Link className="rv-approve" href="/apply">Open application review</Link>
+      </article>}
+      {screen === 'results' && !applicationSearch && (job ? <JobCard job={job} counter={counter} busy={busy} error={error} onDecide={decide}>{skipping && <SkipReason busy={busy} onCancel={() => setSkipping(false)} onSave={note => decide('no', note)}/>}<RunOutcome run={run} /></JobCard> :
         <article className="rv-card"><p className="rv-kicker">Finder</p><h1>{jobs.length ? 'All caught up.' : 'No jobs to review.'}</h1>
           <RunOutcome run={run} /></article>)}
     </main></>;

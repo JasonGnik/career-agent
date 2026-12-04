@@ -17,8 +17,9 @@ class Decision(StrictModel):
     letter: str | None = Field(default=None, max_length=12000)
     anyway: bool = False
     live: bool = False
-    remember: bool = True
+    remember: bool = False
     reviewed_answers: dict[str, str | list[str] | None] | None = None
+    reviewed_snapshot: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     note: str = Field(default='', max_length=2000)
 
 
@@ -75,7 +76,8 @@ def deck_router(store, scope):
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
         try:
-            card = decide(store, scope, job_id, **body.model_dump())
+            # Saving an unapproved web draft only edits this application.
+            card = decide(store, scope, job_id, **body.model_dump(exclude={'remember'}))
             return {'status': card['status']}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc

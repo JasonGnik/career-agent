@@ -26,9 +26,10 @@ export default function LandingPage() {
       <main className="landing">
         <div className="hero-copy">
           <h1>Applications,<br />without the slog.</h1>
-          <p>Start with a short interview. Review each tailored application and choose which to send.</p>
+          <p>Set your search criteria, then review each application before sending it.</p>
           <div className="hero-actions">
-            <Link className="sticker-button" href="/interview">Start the interview</Link>
+            <Link className="sticker-button" href="/finder?view=applications">Find jobs</Link>
+            <Link className="queue-link" href="/interview">Start the interview</Link>
             {count !== null && count > 0 && <Link className="queue-link" href="/review">Review queue ({count})</Link>}
             {failed && <Link className="queue-link" href="/review">Check review queue</Link>}
           </div>

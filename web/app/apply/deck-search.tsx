@@ -43,7 +43,7 @@ export function DeckSearch({deck, refresh, searchStarted}: {
   }
 
   return <section className="graphite-search" aria-label="Job search">
-    <button disabled={searching} onClick={find}>Find new jobs</button>
+    <button disabled={searching} onClick={find}>Find with saved criteria</button>
     <p role="status">{searching ? 'Searching with your saved criteria…'
       : runStatus === 'failed' || runStatus === 'interrupted' ? 'Search stopped. See the run in Finder.'
       : runStatus === 'partial' ? 'Search ended early. Review the available applications.' : ''}</p>
