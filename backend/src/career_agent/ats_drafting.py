@@ -196,6 +196,8 @@ def sponsorship_scope(question, employer, country):
         if us_explicit and country != 'United States':
             return None
     elif us_explicit:
+        if named and country and country_name(country) != 'United States':
+            return None
         country = 'United States'
     if abbreviated or any(example != 'e.g. visa sponsorship' for example in examples):
         if country and country_name(country) != 'United States':

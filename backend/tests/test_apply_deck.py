@@ -311,6 +311,7 @@ def test_relative_us_eligibility_reuses_memory_and_profile_on_saved_cards(store)
     for locations, location in [
         (['Palo Alto HQ', 'Toronto'], job['location']),
         (['Unknown; Canada'], 'United States'),
+        (['Remote (Canada Only)'], 'United States'),
         (['Toronto, Canada; Seattle, WA'], 'United States'),
         (['Remote'], 'United States; Europe'),
     ]:

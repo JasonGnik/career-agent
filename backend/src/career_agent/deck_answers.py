@@ -14,7 +14,7 @@ from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement
                          hispanic_or_latino_question, human_only)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
                            draft_evidence, draft_form, required_hispanic_disclosure, sponsorship_scope)
-from .ats_locations import label_country, posting_country
+from .ats_locations import label_country, posting_country, work_site_label
 from .ats_schema import ApplicationForm
 from .deck_greenhouse import hosted_answer
 from .deck_defaults import default_file
@@ -375,7 +375,7 @@ def eligibility_country(form, job):
                   for part in re.split(r'[,;/|\n]|\s+(?:or|and|&)\s+', site, flags=re.I)]
     known = {label_country(part) for part in [*form.locations, *sites, *components]} - {''}
     broad_regions = {'africa', 'asia', 'apac', 'emea', 'europe', 'global', 'latam', 'north america', 'worldwide'}
-    if known - {'United States'} or any(part.casefold() in broad_regions for part in components):
+    if known - {'United States'} or any(work_site_label(part).casefold() in broad_regions for part in components):
         return ''
     if any(re.fullmatch(rf'\s*(?:remote[\s,:-]*(?:in )?)?(?:the )?{US}(?:[\s:-]+remote|\s*\(remote\))?\s*', part, re.I)
            for part in re.split(r'[,;/|]', location)):
