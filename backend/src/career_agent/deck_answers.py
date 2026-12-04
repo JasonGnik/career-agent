@@ -266,6 +266,10 @@ def adjacent_follow_up(field):
         q == PROJECT_OUTCOME_QUESTION or SHORT_OTHER_FOLLOW_UP.fullmatch(q) is not None)
 
 
+def follow_up_in_same_section(parent, field):
+    return not parent.survey and not field.survey and parent.section == field.section
+
+
 def memory_key(field, company, requisition='', *, country='', reuse_eligibility=True):
     q = normalize(field.label).rstrip('?.: ')
     if (field.type in ('hidden', 'unsupported', 'file', 'date') or field.survey
@@ -1108,7 +1112,8 @@ def resolve_follow_ups(form, answers):
                 answer = answers[field.id] = Answer().model_dump()
             if index and not answer.get('value') and answer.get('source') != 'job_answer':
                 previous = form.fields[index - 1]
-                if proposal := project_outcome_proposal(previous, answers.get(previous.id, {})):
+                if follow_up_in_same_section(previous, field) and (
+                        proposal := project_outcome_proposal(previous, answers.get(previous.id, {}))):
                     answers[field.id] = proposal.model_dump()
             continue
         if field.type in ('boolean', 'single_select', 'multi_select'):
@@ -1125,7 +1130,8 @@ def resolve_follow_ups(form, answers):
             excludes = r'^(?!no\b)' if re.match(r'were you referred', normalize(parent.label)) else r'referr'
             applies = True
         elif re.match(r'^if you selected [“"\x27]?other\b', q) or (
-                SHORT_OTHER_FOLLOW_UP.fullmatch(q) and parent == form.fields[index - 1]):
+                SHORT_OTHER_FOLLOW_UP.fullmatch(q) and parent == form.fields[index - 1]
+                and follow_up_in_same_section(parent, field)):
             excludes = r'\bother\b'
             applies = any(re.search(excludes, normalize(o.label)) for o in parent.options)
         elif re.match(r'^(?:please provide visa status|if you do require immigration support|if so,? please describe your current visa status)', q):

@@ -329,6 +329,14 @@ def test_other_follow_up_uses_only_a_confirmed_answer():
     resolve_follow_ups(form, answers)
     assert answers[follow_up.id]['value'] is None
     assert memory_key(follow_up, 'Example Studio', 'studio/1') is None
+    answers[source.id]['value'] = 'board'
+    for previous, dependent in [
+        (source.model_copy(update={'survey': True}), follow_up),
+        (source, follow_up.model_copy(update={'survey': True})),
+        (source, follow_up.model_copy(update={'section': 'Another section'})),
+    ]:
+        resolve_follow_ups(form.model_copy(update={'fields': [previous, dependent]}), answers)
+        assert answers[follow_up.id]['value'] is None
 
 
 def test_outcome_follow_up_uses_only_the_documented_result_of_the_previous_draft(store):
@@ -347,6 +355,15 @@ def test_outcome_follow_up_uses_only_the_documented_result_of_the_previous_draft
     answer = prepared[outcome.id]
     assert answer.value == 'The reporting dashboards gave 80 employees visibility into 180 open tickets.'
     assert answer.needs_review and answer.evidence == prepared[project.id].evidence
+
+    for previous, dependent in [
+        (project.model_copy(update={'survey': True}), outcome),
+        (project, outcome.model_copy(update={'survey': True})),
+        (project, outcome.model_copy(update={'section': 'Another section'})),
+    ]:
+        saved = {key: value.model_dump() for key, value in prepared.items()}
+        resolve_follow_ups(form.model_copy(update={'fields': [previous, dependent]}), saved)
+        assert saved[outcome.id]['value'] is None
 
     saved = {key: value.model_dump() for key, value in prepared.items()}
     saved[project.id] = Answer(value='I released a pilot application.', source='job_answer').model_dump()
