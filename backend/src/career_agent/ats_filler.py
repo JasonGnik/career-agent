@@ -160,6 +160,8 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
             return choices
         if group.locator(native).count():
             return group.locator(native)
+    if form.ats == 'greenhouse' and field.id == 'location' and field.control_id == 'candidate-location':
+        return page.locator('#application-form').locator('input[role=combobox]' + _attr('id', field.control_id))
     hints = [('name', field.name), ('id', field.control_id), ('id', field.id), ('data-qa', field.data_qa)]
     if field.control_id and field.id != field.name:
         hints.insert(0, ('id', field.control_id))

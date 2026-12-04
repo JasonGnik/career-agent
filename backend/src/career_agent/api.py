@@ -100,14 +100,16 @@ def create_app(data_dir=None):
     app.include_router(deck_router(store, LOCAL_SCOPE))
     app.include_router(finder_router(store, LOCAL_SCOPE))
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+    web_port = os.getenv("CAREER_WEB_PORT", "3000")
+    api_port = os.getenv("CAREER_API_PORT", "8000")
+    local_origins = {f"http://localhost:{web_port}", f"http://127.0.0.1:{web_port}", f"http://127.0.0.1:{api_port}"}
 
     @app.middleware("http")
     async def local_write_guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
-            allowed = ("http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:8000")
             cross_origin = request.headers.get("sec-fetch-site") in ("cross-site", "same-site")
-            if (origin is not None and origin not in allowed) or (origin is None and cross_origin):
+            if (origin is not None and origin not in local_origins) or (origin is None and cross_origin):
                 return JSONResponse({"detail": "Local requests only"}, status_code=403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"

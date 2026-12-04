@@ -24,6 +24,7 @@ TRANSITIONS = {
     'interview': {'interview', 'offer', 'rejected', 'withdrawn'},
     'offer': {'accepted', 'rejected', 'withdrawn'},
     'needs_manual': {'submitted','withdrawn'}, 'dry_run_filled': {'submitted','withdrawn'},
+    'verification_pending': {'submitted'},
     'accepted': set(), 'rejected': set(), 'withdrawn': set(),
 }
 
@@ -270,7 +271,15 @@ def record_application_event(store, scope, id, status, note='', idempotency_key=
         event = {'id': ident(), **args, 'occurred_at': stamp, 'origin': 'user_report'}
         payload = {k: v for k, v in current.items() if k not in ('id', 'created_at')}
         payload.update(status=status, updated_at=stamp, events=[*current.get('events', []), event])
-        if status == 'submitted': payload['submitted_at'] = stamp
+        if status == 'submitted':
+            payload['submitted_at'] = stamp
+            if current['status'] == 'verification_pending':
+                card_row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='apply_card' AND id=?",
+                                      (scope, id)).fetchone()
+                if card_row and (card := json.loads(card_row[0]))['status'] == 'verification_pending':
+                    card.update(status=status, reason='', updated_at=stamp, version=card['version'] + 1)
+                    payload['version'] = card['version']
+                    _write(db, scope, 'apply_card', id, card, stamp)
         _write(db, scope, 'application', id, payload, stamp)
     return {'id': id, **payload, 'created_at': current['created_at']}
 
