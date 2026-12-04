@@ -330,6 +330,10 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         if url.hostname == 'github.com' and re.fullmatch(r'/[a-z0-9-]+/?', url.path, re.I):
             return 'profile.github_url', url.path.strip('/')
     key = profile_label(q)
+    if (q == 'other web profile' and field.type in ('text', 'url')
+            and re.fullmatch(r"github, portfolio or other social profile you[’']d like to share\?",
+                             normalize(re.sub(r'<[^>]*>', ' ', field.description)))):
+        key = 'github_url'
     if key == 'full_name':
         if all(profile.get(k) for k in ('first_name', 'last_name')):
             return 'profile.full_name', profile['first_name'] + ' ' + profile['last_name']

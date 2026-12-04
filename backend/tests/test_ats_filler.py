@@ -115,6 +115,32 @@ def test_approved_deck_fill_allows_only_required_hispanic_answer_without_decline
         browser.close()
 
 
+def test_approved_deck_fill_honors_only_the_employer_offered_pronouns_decline():
+    _, form, _ = replica('airbnb')
+    instruction = 'If you prefer not to answer, please enter "n/a".'
+    field = FormField(id='decline', name='decline', label='Pronouns', description=instruction,
+                      required=True, survey=True, type='text', raw_type='text')
+    fields = [
+        field,
+        field.model_copy(update={'id': 'unoffered', 'name': 'unoffered', 'description': ''}),
+        field.model_copy(update={'id': 'private', 'name': 'private'}),
+    ]
+    form = form.model_copy(update={'fields': fields})
+    draft = Draft(answers={f.id: dict(value='they/them' if f.id == 'private' else 'n/a',
+                                      source='survey decline') for f in fields},
+                  **coverage(fields, {f.id for f in fields}))
+    html = ''.join(f'<input name="{f.name}" required>' for f in fields)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.route('**/*', lambda route: route.fulfill(content_type='text/html', body=html))
+        page.goto(form.apply_url)
+        report = fill_fields(page, form, draft, {})
+        assert report['filled_fields'] == ['decline']
+        assert [row['raw_value'] for row in readback(page, form)] == ['n/a', '', '']
+        browser.close()
+
+
 @pytest.mark.parametrize('url,body', [
     ('https://boards-api.greenhouse.io/v1/boards/demo/jobs/8172510',None),
     ('https://api.lever.co/v0/postings/demo/posting?key=forbidden',None),

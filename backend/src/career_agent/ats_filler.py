@@ -9,6 +9,7 @@ import re
 
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route
 
+from .ats_consent import pronouns_decline_text
 from .ats_drafting import Draft, required_hispanic_disclosure
 from .ats_education import ASHBY_EDUCATION, ashby_education_part, education_list, select_ashby_school, select_education
 from .ats_schema import GREENHOUSE, ApplicationForm, FormField, coverage, required_groups
@@ -476,10 +477,12 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
         value = answer.value
         if value is None or field.type in ('hidden', 'unsupported'):
             continue
-        if field.survey and answer.source != 'job_answer' and not (
-                allow_private_eeo and answer.source == 'profile.eeo.hispanic_or_latino'
-                and required_hispanic_disclosure(field)):
-            continue
+        if field.survey and answer.source != 'job_answer':
+            offered_decline = answer.source == 'survey decline' and value == pronouns_decline_text(field)
+            private_eeo = (allow_private_eeo and answer.source == 'profile.eeo.hispanic_or_latino'
+                           and required_hispanic_disclosure(field))
+            if not offered_decline and not private_eeo:
+                continue
         try:
             # Greenhouse pairs a letter upload with an optional, often unmounted
             # manual-paste control. The PDF already supplies this exact letter.

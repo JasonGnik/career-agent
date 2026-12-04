@@ -1,4 +1,5 @@
 """Public posting identities, form controls and required-question coverage."""
+from collections.abc import Collection
 from dataclasses import dataclass
 import re
 from typing import Literal
@@ -156,7 +157,8 @@ def required_groups(fields: list[FormField]) -> list[set[str]]:
     return list(groups.values())
 
 
-def reviewed_form(reviewed: ApplicationForm, fresh: ApplicationForm) -> ApplicationForm | None:
+def reviewed_form(reviewed: ApplicationForm, fresh: ApplicationForm, *,
+                  keep_preceding: Collection[str] = ()) -> ApplicationForm | None:
     """Bind fresh Ashby selectors to approved answer IDs, including older cards."""
     if reviewed.model_dump(exclude={'fields','risk_flags'}) != fresh.model_dump(exclude={'fields','risk_flags'}):
         return None
@@ -172,15 +174,21 @@ def reviewed_form(reviewed: ApplicationForm, fresh: ApplicationForm) -> Applicat
                 data[key] = data['control_id']
         return data
 
-    current = {stable(f)['id']: f for f in fresh.fields}
+    current = {stable(f)['id']: (index, f) for index, f in enumerate(fresh.fields)}
     if len(current) != len(fresh.fields) or len(current) != len(reviewed.fields):
         return None
+    current_ids = list(current)
     fields = []
-    for old in reviewed.fields:
+    for index, old in enumerate(reviewed.fields):
         approved = stable(old)
-        new = current.pop(approved['id'], None)
+        current_index, new = current.pop(approved['id'], (0, None))
         if new is None or stable(new) != approved:
             return None
+        if old.id in keep_preceding:
+            reviewed_previous = stable(reviewed.fields[index - 1])['id'] if index else None
+            current_previous = current_ids[current_index - 1] if current_index else None
+            if reviewed_previous != current_previous:
+                return None
         fields.append(new.model_copy(update={'id': old.id}))
     return fresh.model_copy(update={'fields': fields})
 

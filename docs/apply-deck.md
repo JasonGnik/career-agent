@@ -39,6 +39,8 @@ After the cards, open a row under **Needs attention / manual** to see the worker
 
 Answer memory lives in scoped `apply_answer` records. **Yes** remembers eligible answers, including proposals accepted as shown. **No** skips the application. Reusable screening facts carry forward when the question means the same thing. Prior-employment answers stay with the named employer, and role-specific drafts stay with the posting. Personal consents and demographic disclosures use the existing per-application controls.
 
+The decline policy uses a required pronouns field's explicit free-text opt-out when the employer supplies one. An optional “Other” follow-up is filled as inapplicable once the preceding selection rules it out. A draft about project results can cite the same resume evidence as the preceding project answer and stays visible for review. The browser checks that these follow-ups still refer to the reviewed questions before it fills them.
+
 To record answers you already confirmed without approving a prepared card, use `python3 -m career_agent.apply_deck save <finder-id> --remember --edits '<JSON object keyed by field ID>'`. For choice questions, use the choice values listed by `apply_deck status <finder-id>`.
 
 ### Cover letter template
