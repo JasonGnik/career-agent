@@ -10,7 +10,7 @@ Tracker shows recorded applications and their progress, including dry runs and c
 
 ## How to get to it (user POV)
 
-- Choose **Tracker** from home, **View tracker** from the packet queue, or **Open the tracker** on the completion screen.
+- Choose **Tracker** from home or application review, **View tracker** from the packet queue, or **Open the tracker** on the completion screen.
 - Open `/tracker` directly.
 
 ## Driving it with Playwright

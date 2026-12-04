@@ -12,8 +12,9 @@ The packet queue lets the candidate inspect the evidence behind a prepared draft
 ## How to get to it (user POV)
 
 - Choose **Review queue** from home when packets are available, or open `/review`.
+- If the home page could not load the queue count, choose **Check review queue**.
 - Use the review link after completing the career interview.
-- Open `/done` to check the queue's completion state.
+- Open `/done` to check the queue's completion state. If packets remain, the page returns you to the queue.
 
 ## Driving it with Playwright
 

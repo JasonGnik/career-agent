@@ -11,7 +11,7 @@ Finder saves search criteria and finds jobs for browsing or application preparat
 ## How to get to it (user POV)
 
 - Choose **Finder** from home, application review, or the labeling screen to open `/finder`.
-- Choose **Find jobs** from home to open the application search at `/finder?view=applications`.
+- Choose **Find jobs** from home or **Search criteria** from application review to open `/finder?view=applications`.
 - On `/apply`, choose **Find with saved criteria** to run the saved application search.
 
 ## Driving it with Playwright
