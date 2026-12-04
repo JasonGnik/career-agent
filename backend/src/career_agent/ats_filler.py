@@ -12,7 +12,7 @@ from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route
 from .ats_consent import pronouns_decline_text
 from .ats_drafting import Draft, required_hispanic_disclosure
 from .ats_education import ASHBY_EDUCATION, ashby_education_part, education_list, select_ashby_school, select_education
-from .ats_schema import GREENHOUSE, ApplicationForm, FormField, coverage, required_groups
+from .ats_schema import GREENHOUSE, GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, required_groups
 from .profile_import import STATE_ABBREVIATIONS
 from .profile_projection import country_name
 
@@ -163,6 +163,18 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
             return group.locator(native)
     if form.ats == 'greenhouse' and field.id == 'location' and field.control_id == 'candidate-location':
         return page.locator('#application-form').locator('input[role=combobox]' + _attr('id', field.control_id))
+    if form.ats == 'greenhouse' and field.name == GREENHOUSE_DATA_CONSENT and field.control_id == field.name + '_1':
+        box = root.locator(native + _attr('id', field.control_id) + _attr('name', field.name) + '[value="1"]')
+        if box.count() != 1:
+            raise SelectorMissing('Cannot identify the approved data-retention consent checkbox.')
+        label = box.evaluate('''input => {
+            if (input.labels.length !== 1) return '';
+            const label = input.labels[0];
+            return label.checkVisibility({visibilityProperty: true, opacityProperty: true}) ? label.innerText : '';
+        }''')
+        if ' '.join(label.split()).removesuffix('*').rstrip() != field.label:
+            raise SelectorMissing('Employer data-retention consent differs from the approved terms.')
+        return box
     hints = [('name', field.name), ('id', field.control_id), ('id', field.id), ('data-qa', field.data_qa)]
     if field.control_id and field.id != field.name:
         hints.insert(0, ('id', field.control_id))

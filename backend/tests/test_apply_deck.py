@@ -75,6 +75,68 @@ def test_profile_policies(store):
     assert answers['Desired salary'].value is None and answers['Desired salary'].needs_review
 
 
+def test_conditional_visa_details_require_saved_citizenship_in_the_posting_country(store):
+    path = store.app_path.parent / 'apply-profile.json'
+    prompt = field('Please provide visa status and expiration if applicable.', required=False)
+    citizenship = field('Are you a US citizen?', 'boolean')
+    sponsorship = field('Will you now or in the future require sponsorship for employment visa status '
+                        '(e.g. H-1B visa status)? If yes, please explain.')
+    fields = [citizenship, sponsorship, prompt]
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': fields, 'locations': ['United States']})
+    job = dict(company='Example Studio', title='Engineer', url=URL)
+
+    profile, files, cfg = load_profile(store, SCOPE)
+    answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    assert answers[citizenship.id].value is None
+    assert answers[prompt.id].value is None
+
+    stored = {f.id: Answer().model_dump() for f in fields}
+    stored[citizenship.id] = Answer(value='Yes', needs_review=False, source='standard answer').model_dump()
+    refresh_profile_answers(form, job, stored, lambda: None)
+    assert stored[citizenship.id]['value'] is None
+
+    path.write_text(json.dumps(dict(standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
+    profile, files, cfg = load_profile(store, SCOPE)
+    answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    assert answers[citizenship.id].value == 'Yes'
+    assert answers[prompt.id].value == 'Not applicable'
+    assert not answers[prompt.id].needs_review
+
+    stored = {key: answer.model_dump() for key, answer in answers.items()}
+    refresh_profile_answers(form, job, stored, lambda: (profile, cfg, {}))
+    assert stored[prompt.id]['value'] == 'Not applicable'
+
+    for question, value in ((citizenship, 'No'), (sponsorship, 'Yes, I need a visa transfer.')):
+        edited = {**stored, question.id: Answer(value=value, source='job_answer', needs_review=False).model_dump()}
+        resolve_follow_ups(form, edited, job=job, cfg=cfg)
+        assert edited[prompt.id]['value'] is None
+        assert edited[question.id]['value'] == value
+
+    with_description = prompt.model_copy(update={'description': 'Provide all countries and expiration dates.'})
+    refresh_profile_answers(form.model_copy(update={'fields': [citizenship, sponsorship, with_description]}), job, stored,
+                            lambda: (profile, cfg, {}))
+    assert stored[prompt.id]['value'] is None
+
+    select = sponsorship.model_copy(update={'type': 'single_select', 'options': [Option(value='No', label='No')]})
+    conditional = {select.id: Answer(value='No', needs_review=False).model_dump(),
+                   with_description.id: Answer().model_dump()}
+    foreign = form.model_copy(update={'locations': ['Canada'], 'fields': [select, with_description]})
+    resolve_follow_ups(foreign, conditional, job=job)
+    assert conditional[with_description.id]['value'] is None
+
+    assert memory_key(prompt, job['company'], URL)
+    saved = {**stored, prompt.id: Answer(value='H-1B, expires in 2027', source='answer memory',
+                                         needs_review=False).model_dump()}
+    resolve_follow_ups(form, saved, job=job, cfg=cfg)
+    assert saved[prompt.id]['value'] == 'H-1B, expires in 2027'
+
+    refresh_profile_answers(form, job, stored, lambda: (profile, cfg, {}))
+    assert stored[prompt.id]['value'] == 'Not applicable'
+    foreign = form.model_copy(update={'locations': ['Canada']})
+    refresh_profile_answers(foreign, job, stored, lambda: (profile, cfg, {}))
+    assert stored[prompt.id]['value'] is None
+
+
 def test_post_graduation_experience_range_stays_visible_for_review(store):
     (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(standard_answers=[
         dict(match=['^how many years of (?:professional |relevant |work )?experience do you have\\??$'], answer='2'),
@@ -984,6 +1046,93 @@ def test_saved_greenhouse_checkbox_options_use_the_parent_control(store):
     assert card['form']['fields'][0]['options'] == [o.model_dump() for o in parent.options]
     assert card['review_question_ids'] == [unknown.id]
     assert card['missing'] == [[unknown.id]]
+
+
+def test_greenhouse_required_data_retention_consent_stays_in_review(store, monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    from career_agent.ats_filler import fill_fields, readback
+    from career_agent.ats_forms import normalize_form
+
+    payload = dict(id=1, title='Engineer', language='en', company_name='Example Studio',
+                   data_compliance=[dict(type='gdpr', requires_consent=True, requires_processing_consent=True,
+                                         requires_retention_consent=True, retention_period=548,
+                                         demographic_data_consent_applies=False)])
+    form = normalize_form(parse_posting(URL), payload)
+    consent, = form.fields
+    store_axon_card(store, [consent])
+    saved = store.get(SCOPE, 'apply_card', 'finder-1')
+    store.put(SCOPE, 'apply_card', 'finder-1', {**saved, 'offline': False})
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+
+    card, = deck(store, SCOPE)['cards']
+    assert card['review_question_ids'] == [consent.id]
+    assert card['missing'] == [[consent.id]]
+    assert '548 days' in consent.label
+    reviewed = dict(version=card['version'], reviewed_snapshot=card['review_snapshot'],
+                    reviewed_answers={consent.id: None})
+    with pytest.raises(ValueError, match='Complete required fields'):
+        decide(store, SCOPE, 1, action='accept', live=True, **reviewed)
+    result = decide(store, SCOPE, 1, action='accept', live=True,
+                    edits={consent.id: ['1']}, **reviewed)
+    assert result['authorized_submit'] and result['answers'][consent.id]['source'] == 'job_answer'
+    assert not store.all(SCOPE, 'apply_answer')
+
+    markup = ('<form><input type="checkbox" id="gdpr_consent_given_1" name="gdpr_consent_given" '
+              'value="1" required><label for="gdpr_consent_given_1">' + consent.label + '<span>*</span></label></form>')
+    draft = Draft(answers=result['answers'], required_fields=1, answered_required=1, field_coverage=1)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.route(URL, lambda route: route.fulfill(body=markup, content_type='text/html'))
+        page.goto(URL)
+        assert fill_fields(page, form, draft, {})['filled_fields'] == [consent.id]
+        assert readback(page, form)[0]['raw_value'] == ['1']
+        page.set_content(markup.replace('548 days', '600 days'))
+        assert fill_fields(page, form, draft, {})['missing_required'] == [[consent.id]]
+        assert not page.locator('#gdpr_consent_given_1').is_checked()
+        misleading = markup.replace('548 days', '600 days').replace(
+            'value="1"', f'value="1" aria-label="{consent.label}"')
+        page.set_content(misleading)
+        assert fill_fields(page, form, draft, {})['missing_required'] == [[consent.id]]
+        assert not page.locator('#gdpr_consent_given_1').is_checked()
+        conflicting = markup.replace('<input', '<label>Consent for 600 days <input').replace(
+            'required><label', 'required></label><label')
+        page.set_content(conflicting)
+        assert fill_fields(page, form, draft, {})['missing_required'] == [[consent.id]]
+        assert not page.locator('#gdpr_consent_given_1').is_checked()
+        browser.close()
+
+
+def test_existing_greenhouse_card_returns_to_review_for_new_consent(store, monkeypatch):
+    from career_agent.ats_forms import normalize_form
+
+    normal = field('First name', required=False)
+    _, old = store_axon_card(store, [normal])
+    consent, = normalize_form(parse_posting(URL), dict(
+        id=1, title='Engineer', language='en', company_name='Example Studio',
+        data_compliance=[dict(type='gdpr', requires_consent=True, requires_processing_consent=True,
+                              requires_retention_consent=True, retention_period=548,
+                              demographic_data_consent_applies=False)])).fields
+    fresh = old.model_copy(update={'fields': [normal, consent]})
+    saved = store.get(SCOPE, 'apply_card', 'finder-1')
+    saved.update(offline=False, hashes={}, job={**saved['job'], 'employer_url': URL})
+    store.put(SCOPE, 'apply_card', 'finder-1', saved)
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    card, = deck(store, SCOPE)['cards']
+    decide(store, SCOPE, 1, action='accept', version=card['version'], live=True)
+    def stop_on_change(*args, verify_schema, **kwargs):
+        assert verify_schema() is None
+        return dict(status='needs_manual', submit_clicked=False, reason='Employer form changed since review.')
+    result = execute_deck(store, store.claim(), reader=lambda posting: fresh, filler=stop_on_change)
+    assert result['status'] == 'needs_you'
+    assert not result['authorized_submit'] and not result['accepted_at']
+    next_card, = deck(store, SCOPE)['cards']
+    assert next_card['missing'] == [[consent.id]]
+    with pytest.raises(ValueError, match='Complete required fields'):
+        decide(store, SCOPE, 1, action='accept', version=next_card['version'], live=True)
+    assert decide(store, SCOPE, 1, action='accept', live=True, version=next_card['version'],
+                  edits={consent.id: ['1']})['authorized_submit']
 
 
 def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_school(store, monkeypatch):

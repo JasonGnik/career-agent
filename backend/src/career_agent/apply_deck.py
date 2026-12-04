@@ -19,12 +19,13 @@ from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, Draft
 from .ats_education import ashby_education_fields, ashby_education_part, prepare_education
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
-from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
+from .ats_schema import (GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, parse_deck_posting,
+                         required_groups, reviewed_form)
 from .deck_answers import (adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
                            load_profile, posting_salary,
                            refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
-                           standard, writable_letter)
+                           standard, visa_details_follow_up, writable_letter)
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
 from .deck_template import template_letter
@@ -501,10 +502,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     raise ValueError('Choose an offered option.')
             answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
         if edits and form.ats != 'workday':
-            profile, _, evidence = candidate or ({}, None, {})
+            profile, cfg, evidence = candidate or ({}, None, {})
             resolve_selected_sponsorship(form, card['job'], answers, profile, memories, edits=edits)
             reconcile_ashby_education(form, answers, evidence.get('education', []), edits=edits, previous_school=school_before)
-            resolve_follow_ups(form, answers)
+            resolve_follow_ups(form, answers, job=card['job'], cfg=cfg)
         if action == 'accept':
             # Accepting the card is the candidate's approval to check these boxes on this job.
             for f in form.fields:
@@ -598,11 +599,32 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                 updates = run_workday(store, scope, card, form)
             else:
                 draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
-                keep_preceding = {f.id for f in form.fields if draft.answers[f.id].value and adjacent_follow_up(f)}
+                keep_preceding = {f.id for f in form.fields if draft.answers[f.id].value and
+                                  (adjacent_follow_up(f) or visa_details_follow_up(f) and
+                                   draft.answers[f.id].source == 'derived follow-up')}
+                fresh_consent_form = None
+
+                def verify_schema():
+                    nonlocal fresh_consent_form
+                    fresh = normalize_deck_form(reader(posting))
+                    if form.ats == 'greenhouse' and GREENHOUSE_DATA_CONSENT not in draft.answers:
+                        remaining = [field for field in fresh.fields
+                                     if not (field.id == GREENHOUSE_DATA_CONSENT and field.required)]
+                        if (len(remaining) == len(fresh.fields) - 1 and
+                                reviewed_form(form, fresh.model_copy(update={'fields': remaining})) is not None):
+                            fresh_consent_form = fresh
+                    return reviewed_form(form, fresh, keep_preceding=keep_preceding)
+
                 updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
-                                 verify_schema=lambda: reviewed_form(form, normalize_deck_form(reader(posting)),
-                                                                     keep_preceding=keep_preceding))
+                                 verify_schema=verify_schema)
+                if (fresh_consent_form is not None and updates['status'] == 'needs_manual'
+                        and updates.get('submit_clicked') is False):
+                    answers = {**card['answers'], GREENHOUSE_DATA_CONSENT: Answer().model_dump()}
+                    updates = dict(status='needs_you', form=fresh_consent_form.model_dump(), answers=answers,
+                                   missing=missing(fresh_consent_form, answers), authorized_submit=False,
+                                   accepted_at=None, apply_run_id=None,
+                                   reason='The employer added a required consent. Review it before approving again.')
             status = updates.pop('status')
             if form.ats != 'workday' and shot.is_file():
                 updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"

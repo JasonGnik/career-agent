@@ -35,12 +35,6 @@
     },
     {
       "match": [
-        "\\b(?:u\\.?s\\.?|united states) citizen\\b"
-      ],
-      "answer": "Yes"
-    },
-    {
-      "match": [
         "\\b(?:work|available|availability)\\b.*\\b(?:nights?|weekends?)\\b"
       ],
       "answer": "Yes"
