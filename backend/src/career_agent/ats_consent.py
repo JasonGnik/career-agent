@@ -138,6 +138,16 @@ def hispanic_or_latino_question(label: str) -> bool:
         q))
 
 
+def pronouns_decline_text(field: FormField) -> str | None:
+    if (field.required and field.type in ('text', 'textarea') and not field.options
+            and _plain(field.label) in ('pronouns', 'preferred pronouns') and not human_only(field)
+            and re.search(r'\bif you prefer not to answer(?: or wish to self identify privately)?[,]? '
+                          r'(?:please )?(?:enter|put|type) [“"\x27]?n/a(?=[”"\x27).:;, ]|$)',
+                          _plain(field.description))):
+        return 'n/a'
+    return None
+
+
 def accept_authorized_acknowledgement(field: FormField) -> str | None:
     """Kind of box that may be checked only during an Accept-initiated fill.
 

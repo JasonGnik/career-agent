@@ -20,7 +20,8 @@ from .ats_drafting import Answer, Draft
 from .ats_education import ashby_education_fields, ashby_education_part, prepare_education
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
-from .deck_answers import (answer_memory, deck_evidence, draft_answers, eligibility_country, load_profile, posting_salary,
+from .deck_answers import (adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
+                           load_profile, posting_salary,
                            refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
                            standard, writable_letter)
@@ -593,9 +594,11 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                 updates = run_workday(store, scope, card, form)
             else:
                 draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
+                keep_preceding = {f.id for f in form.fields if draft.answers[f.id].value and adjacent_follow_up(f)}
                 updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
-                                 verify_schema=lambda: reviewed_form(form, normalize_deck_form(reader(posting))))
+                                 verify_schema=lambda: reviewed_form(form, normalize_deck_form(reader(posting)),
+                                                                     keep_preceding=keep_preceding))
             status = updates.pop('status')
             if form.ats != 'workday' and shot.is_file():
                 updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"

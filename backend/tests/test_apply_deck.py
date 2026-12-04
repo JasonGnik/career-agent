@@ -325,6 +325,10 @@ def test_other_follow_up_uses_only_a_confirmed_answer():
     answers[source.id]['value'] = 'other'
     resolve_follow_ups(form, answers)
     assert answers[follow_up.id]['value'] is None
+    answers[source.id]['value'] = 'no-longer-offered'
+    resolve_follow_ups(form, answers)
+    assert answers[follow_up.id]['value'] is None
+    assert memory_key(follow_up, 'Example Studio', 'studio/1') is None
 
 
 def test_outcome_follow_up_uses_only_the_documented_result_of_the_previous_draft(store):
@@ -348,6 +352,49 @@ def test_outcome_follow_up_uses_only_the_documented_result_of_the_previous_draft
     saved[project.id] = Answer(value='I released a pilot application.', source='job_answer').model_dump()
     resolve_follow_ups(form, saved)
     assert saved[outcome.id]['value'] is None
+    saved[outcome.id] = Answer(value=answer.value, source='answer memory', needs_review=False).model_dump()
+    resolve_follow_ups(form, saved)
+    assert saved[outcome.id]['value'] is None
+    saved[outcome.id] = Answer(value='The pilot reached five users.', source='job_answer').model_dump()
+    resolve_follow_ups(form, saved)
+    assert saved[outcome.id]['value'] == 'The pilot reached five users.'
+    assert memory_key(outcome, job['company'], 'studio/1') is None
+
+
+@pytest.mark.parametrize('follows_source', [True, False])
+def test_ashby_fill_rechecks_the_preceding_question_of_a_reviewed_follow_up(store, monkeypatch, follows_source):
+    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    url = 'https://jobs.ashbyhq.com/studio/00000000-0000-0000-0000-000000000001'
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?) WHERE id=1", (url,))
+    source = field('How did you hear about this job?', 'single_select', options=[
+        Option(value='board', label='Job board'), Option(value='other', label='Other (please specify)')])
+    follow_up = field('If other, please specify below', required=False)
+    unrelated = field('Unrelated optional note', required=False)
+
+    def schema(posting):
+        form = fixture_schema(posting).model_copy(update={'ats': 'ashby'})
+        form.fields.extend([source, follow_up, unrelated])
+        return form
+
+    enqueue_prep(store, SCOPE, 1)
+    prepared = execute_deck(store, store.claim(), reader=schema)
+    assert prepared['answers'][follow_up.id]['value'] == 'Not applicable'
+    approved = decide(store, SCOPE, 1, action='accept', live=True, version=prepared['version'])
+    assert approved['authorized_submit']
+
+    form = schema(parse_posting(url))
+    prefix = form.fields[:-3]
+    reordered = [unrelated, source, follow_up] if follows_source else [source, unrelated, follow_up]
+    fresh = form.model_copy(update={'fields': [*prefix, *reordered]})
+    observed = []
+
+    def fill(*args, verify_schema, **kwargs):
+        observed.append(verify_schema())
+        return {'status': 'dry_run_filled'}
+
+    execute_deck(store, store.claim(), reader=lambda _posting: fresh, filler=fill)
+    assert len(observed) == 1 and (observed[0] is not None) is follows_source
 
 
 def test_saved_previous_employment_answers_require_current_evidence(store):

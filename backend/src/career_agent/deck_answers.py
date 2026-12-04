@@ -11,7 +11,7 @@ from pydantic import Field, PrivateAttr, ValidationError, field_validator
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
-                         hispanic_or_latino_question, human_only)
+                         hispanic_or_latino_question, human_only, pronouns_decline_text)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
                            draft_evidence, draft_form, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
@@ -35,6 +35,7 @@ EXPORT_QUESTION = re.compile(
     r'(?:based on the (?:below|following) information,? )?'
     r'(?:(?:would|do|can) you meet the (?:eligibility )?requirements for|are you eligible for) '
     r'a deemed export licen[cs]e(?: (?:in order )?to access ear\s*-?\s*controlled technology)?')
+SHORT_OTHER_FOLLOW_UP = re.compile(r'if other,? please specify(?: below)?[.:]?')
 
 
 class Location(StrictModel):
@@ -259,10 +260,16 @@ def eligibility_key(field, company, country):
     return None
 
 
+def adjacent_follow_up(field):
+    q = normalize(field.label)
+    return field.type in ('text', 'textarea') and (
+        q == PROJECT_OUTCOME_QUESTION or SHORT_OTHER_FOLLOW_UP.fullmatch(q) is not None)
+
+
 def memory_key(field, company, requisition='', *, country='', reuse_eligibility=True):
     q = normalize(field.label).rstrip('?.: ')
     if (field.type in ('hidden', 'unsupported', 'file', 'date') or field.survey
-            or field.file_upload or cover_field(field) or ashby_education_part(field)
+            or field.file_upload or cover_field(field) or ashby_education_part(field) or adjacent_follow_up(field)
             or not q or question_category(q) == 'demographic'):
         return None
     if key := screening_key(field, company):
@@ -273,12 +280,11 @@ def memory_key(field, company, requisition='', *, country='', reuse_eligibility=
         return None
     if (company and re.search(rf'\b{re.escape(normalize(company))}\b', q)
             or question_context(field)
-            or normalize(field.label) == PROJECT_OUTCOME_QUESTION
             or question_category(q) in ('legal', 'motivation', 'salary') or motivation_question(field, company)
             or re.search(r'\b(why|here|us at|(?:this|our) (?:company|employer|organi[sz]ation)|this role|this position|'
                          r'above|previous answer|where the job is located|work in this location|when|availability|start date|available|'
                          r'(?:our|local|the posted) (?:office|location)|(?:in.office|on.site|relocat\w*)|'
-                         r'if (?:you selected|yes|so|other|applicable)|(?:how|where) did you (?:first )?(?:hear|learn|find)|'
+                         r'if (?:you selected|yes|so|applicable)|(?:how|where) did you (?:first )?(?:hear|learn|find)|'
                          r'requirements?|(?:former|prior|previous) (?:employee|worker|employment)|'
                          r'(?:ever|previously) (?:been |been previously )?(?:employed|worked))\b', q)
             or re.search(r'\b(?:worked|employed)\b.*\b(?:us|our|before)\b', q)):
@@ -368,12 +374,8 @@ def job_board_proposal(options, kind, url):
 
 
 def text_survey_decline(field, cfg):
-    if (cfg and cfg.eeo_policy == 'decline' and field.required and field.type in ('text', 'textarea')
-            and not field.options and normalize(field.label).rstrip('?.: ') in ('pronouns', 'preferred pronouns')
-            and re.search(r'\bif you prefer not to answer(?: or wish to self-identify privately)?[,]? '
-                          r'(?:please )?(?:enter|put|type) [“"\x27]?n/a(?=[”"\x27).:;, ]|$)',
-                          question_context(field))):
-        return standard('n/a', 'The employer offers this response to decline sharing pronouns.', 'survey decline')
+    if cfg and cfg.eeo_policy == 'decline' and (value := pronouns_decline_text(field)):
+        return standard(value, 'The employer offers this response to decline sharing pronouns.', 'survey decline')
     return None
 
 
@@ -1097,7 +1099,8 @@ def resolve_follow_ups(form, answers):
     parents = []
     for index, field in enumerate(form.fields):
         answer = answers.get(field.id, {})
-        if answer.get('source') == 'derived follow-up':
+        if (answer.get('source') == 'derived follow-up'
+                or answer.get('source') == 'answer memory' and adjacent_follow_up(field)):
             answer = answers[field.id] = Answer().model_dump()
         q = normalize(field.label)
         if q == PROJECT_OUTCOME_QUESTION and field.type in ('text', 'textarea') and not human_only(field):
@@ -1122,8 +1125,7 @@ def resolve_follow_ups(form, answers):
             excludes = r'^(?!no\b)' if re.match(r'were you referred', normalize(parent.label)) else r'referr'
             applies = True
         elif re.match(r'^if you selected [“"\x27]?other\b', q) or (
-                re.fullmatch(r'if other,? please specify(?: below)?[.:]?', q)
-                and parent == form.fields[index - 1]):
+                SHORT_OTHER_FOLLOW_UP.fullmatch(q) and parent == form.fields[index - 1]):
             excludes = r'\bother\b'
             applies = any(re.search(excludes, normalize(o.label)) for o in parent.options)
         elif re.match(r'^(?:please provide visa status|if you do require immigration support|if so,? please describe your current visa status)', q):
@@ -1140,6 +1142,8 @@ def resolve_follow_ups(form, answers):
             continue
         values = previous['value'] if isinstance(previous['value'], list) else [previous['value']]
         options = {o.value: o.label for o in parent.options}
+        if SHORT_OTHER_FOLLOW_UP.fullmatch(q) and not set(values) <= options.keys():
+            continue
         if all(not re.search(excludes, normalize(options.get(v, v))) for v in values):
             answers[field.id] = standard('Not applicable', 'The previous answer makes this follow-up inapplicable.',
                                          'derived follow-up').model_dump()
