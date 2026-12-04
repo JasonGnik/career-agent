@@ -202,6 +202,18 @@ def test_employer_specific_sponsorship_requires_matching_employer_and_single_iss
         assert answer.value is None and answer.needs_review
 
 
+@pytest.mark.parametrize('label', [
+    'Are you legally authorized to reside and work in the United States?',
+    'Are you authorized to work in the United States now and in the future?',
+    'Will you now or in the future require sponsorship for US employment authorization in Canada?',
+])
+def test_eligibility_with_additional_conditions_stays_open(label):
+    form = single_field(label, 'boolean')
+    profile = {'work_authorization': {'US': True}, 'visa_sponsorship': {'US': False, 'Canada': False}}
+    answer = draft_form(form, profile, {}, job={'country': 'United States'}).answers['response']
+    assert answer.value is None and answer.needs_review
+
+
 @pytest.mark.parametrize('label', ['US', 'USA', 'U.S.', 'United States', 'United States of America'])
 def test_evidenced_residence_matches_one_offered_country_alias(label):
     form = single_field('Please select the country where you currently reside.', 'single_select',

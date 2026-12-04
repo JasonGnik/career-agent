@@ -320,7 +320,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   releasePrep();
   await expect(page.getByRole('region', {name:'Application pipeline'})).toContainText('Preparing');
   await expect(yes).toHaveCount(0);
-  const find = page.getByRole('button', {name:'Find new jobs'});
+  const find = page.getByRole('button', {name:'Find with saved criteria'});
   await find.click();
   await expect(find).toBeDisabled();
   await expect(page.getByText('Searching with your saved criteria…')).toBeVisible();

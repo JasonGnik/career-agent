@@ -88,7 +88,8 @@ export function ApplyCard({card, live, saveDecision, next}: {
       const approving = action === 'accept' || waiting && action === 'save';
       const reviewed_answers = approving && card.review_question_ids
         ? Object.fromEntries(questions.map(f => [f.id, card.answers?.[f.id]?.value ?? null])) : undefined;
-      await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember:false, reviewed_answers});
+      await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember:false, reviewed_answers,
+        reviewed_snapshot:approving ? card.review_snapshot : undefined});
     });
   }
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;

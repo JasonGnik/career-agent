@@ -134,6 +134,7 @@ US_VISA_EXAMPLES = re.compile(
     r'(?:(?:h-?1b(?: visa status| transfer)?|h1-b|opt/cpt|opt|e-3|tn|o-1|stem[- ]opt|visa) ?)+'
     r'(?:etc\.?|or other employment[- ]based immigration(?: case)?|or any immigration work authorization'
     r'(?: requiring a written submission from the company to a government agency)?)?')
+ABBREVIATED_US_VISA_EXAMPLES = re.compile(r' \((?P<examples>h-?1b(?: (?:visa|opt|etc\.?))*)\)')
 
 
 def eligibility_wording(question):
@@ -150,10 +151,12 @@ def sponsorship_scope(question, employer, country):
     question = question.replace('currently require or will you in the future require', 'currently or will you in the future require')
     country_mentions = re.findall(rf'\b(?:in|within|for) (?:the )?({US})(?= |\(|$)', question)
     examples = re.findall(r' \(((?:e\.?g\.?|i\.?e\.?|for example|including but not limited to) [^()]*)\)', question)
+    abbreviated = ABBREVIATED_US_VISA_EXAMPLES.search(question)
     if examples:
         if any(not US_VISA_EXAMPLES.fullmatch(example) and example != 'e.g. visa sponsorship' for example in examples):
             return None
         question = re.sub(r' \(((?:e\.?g\.?|i\.?e\.?|for example|including but not limited to) [^()]*)\)', '', question)
+    question = ABBREVIATED_US_VISA_EXAMPLES.sub('', question)
     sponsor = r'our company|the company|this employer'
     if employer:
         sponsor = re.escape(eligibility_wording(normalize(employer))) + '|' + sponsor
@@ -187,11 +190,14 @@ def sponsorship_scope(question, employer, country):
     if 'within the next' in timing:
         when = 'limited'
     named = (match['region'] or '').removeprefix('the ')
+    us_explicit = bool(country_mentions or match['us'])
     if named and named not in JOB_LOCATIONS:
         country = country_name(named)
-    elif country_mentions or match['us']:
+        if us_explicit and country != 'United States':
+            return None
+    elif us_explicit:
         country = 'United States'
-    if any(example != 'e.g. visa sponsorship' for example in examples):
+    if abbreviated or any(example != 'e.g. visa sponsorship' for example in examples):
         if country and country_name(country) != 'United States':
             return None
         country = 'United States'
@@ -210,7 +216,7 @@ def _eligibility_scope(question: str, employer: str, *, posting_country: str = '
     region = rf'(?P<region>(?:the )?(?:{US}|{relative})|[^?()]+?)'
     scope = re.fullmatch(
         rf'(?:(?:are you (?:currently |legally )*(?:authori[sz]ed|eligible|permitted)'
-        rf' to (?:reside and )?work(?: lawfully)?|do you (?:currently )?have (?:the )?'
+        rf' to work(?: lawfully)?|do you (?:currently )?have (?:the )?'
         rf'(?:full |legal )?(?:right|authorization|work authorization) (?:to work|))'
         rf' (?:in|within) {region}'
         rf'(?: for (?P<employer>.+?))?(?: now and in the future)?'
@@ -224,10 +230,6 @@ def _eligibility_scope(question: str, employer: str, *, posting_country: str = '
             return None
         named = (scope['region'] or scope['us']).removeprefix('the ')
         return 'work_authorization', None if named in JOB_LOCATIONS else country_name(named)
-    # The posting still needs to identify the jurisdiction for abbreviated forms.
-    if re.fullmatch(rf'(?:{SPONSORSHIP_WHEN}) (?:require|need) (?:visa )?sponsorship for employment'
-                    r' \((?:(?:h-?1b|visa|opt|etc\.?)\s*)+\)', question):
-        return 'visa_sponsorship', None
     return None
 
 def _country_answer(profile, key, country):
@@ -292,11 +294,12 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     scope = _eligibility_scope(q, employer, posting_country=posting_region)
     if scope:
         field_key, explicit_country = scope
-        if explicit_country is None:
-            # A saved answer to “this country” on another posting has no reusable scope.
-            return _country_answer(profile, field_key, job.get('country') or '')
-        if answer := _country_answer(profile, field_key, explicit_country):
-            return answer
+        # A current authorization alone cannot establish future eligibility.
+        if field_key != 'work_authorization' or not q.endswith(' now and in the future'):
+            if explicit_country is None:
+                return _country_answer(profile, field_key, posting_region)
+            if answer := _country_answer(profile, field_key, explicit_country):
+                return answer
     agreement = restrictive_agreement_answer(field.label, profile.get('has_restrictive_agreement'), employer)
     if agreement is not None:
         return 'profile.has_restrictive_agreement', agreement

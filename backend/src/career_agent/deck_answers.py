@@ -242,6 +242,8 @@ def eligibility_key(field, company, country):
         return f'visa_sponsorship:{region}:{when}' if region else None
     if scope := _eligibility_scope(q, normalize(company), posting_country=country):
         fact, named = scope
+        if fact == 'work_authorization' and q.endswith(' now and in the future'):
+            return None
         region = label_country(named) if named else country
         if region and (not named or region.casefold() == country_name(named).casefold()):
             return f'{fact}:{region}' + (':both' if fact == 'visa_sponsorship' else '')
@@ -367,8 +369,13 @@ def eligibility_country(form, job):
         return country
     location = job.get('location') or ''
     sites = re.split(r'[;/|]', location)
-    known = {label_country(site) for site in [*form.locations, *sites]} - {''}
-    if known - {'United States'}:
+    # A label can contain several sites, including a known foreign site alongside
+    # an unreadable one. Keep that evidence when considering the Finder fallback.
+    components = [part.strip() for site in [*form.locations, *sites]
+                  for part in re.split(r'[,;/|\n]|\s+(?:or|and|&)\s+', site, flags=re.I)]
+    known = {label_country(part) for part in [*form.locations, *sites, *components]} - {''}
+    broad_regions = {'africa', 'asia', 'apac', 'emea', 'europe', 'global', 'latam', 'north america', 'worldwide'}
+    if known - {'United States'} or any(part.casefold() in broad_regions for part in components):
         return ''
     if any(re.fullmatch(rf'\s*(?:remote[\s,:-]*(?:in )?)?(?:the )?{US}(?:[\s:-]+remote|\s*\(remote\))?\s*', part, re.I)
            for part in re.split(r'[,;/|]', location)):
@@ -653,10 +660,14 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 answers[field.id] = Answer(
                     reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
+            source = stored.get('source', '')
+            refresh_fact = (source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.')) or
+                            source in ('confirmed_equivalent', 'profile.start_date') or
+                            source == 'answer memory' and _eligibility_scope(normalize(field.label), job['company']))
             is_eligibility = eligibility_key(field, job['company'], country)
             if (stored.get('value') and not stored.get('needs_review')
                     and stored.get('source') not in ('answer memory', 'standard answer')
-                    and not is_eligibility and not screen):
+                    and not (is_eligibility or refresh_fact or screen)):
                 continue
             if hispanic_or_latino_question(field.label) and not human_only(field) and candidate:
                 answers[field.id] = survey_answer(field, profile, ats=form.ats).model_dump()
@@ -665,7 +676,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
             if answer and (answer.source in ('answer memory', 'standard answer')
                            or answer.value and not stored.get('value')):
                 answers[field.id] = answer.model_dump()
-            elif is_eligibility and stored.get('source') == 'answer memory':
+            elif (is_eligibility or refresh_fact) and (candidate or source == 'answer memory'):
                 answers[field.id] = Answer().model_dump()
                 pending.append(field)
             elif not stored.get('value') and blank_website(field, cfg):
