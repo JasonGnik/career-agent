@@ -8,7 +8,7 @@ export type Answer = {value: Value; source: string; reason: string; needs_review
 export type Card = {finder_id: number; version: number; deferred_at?:string; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
   job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
     salary?: string; overall?: number; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};
-    posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
+    description?: string | null; posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
   review_snapshot?: string;

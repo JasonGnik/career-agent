@@ -88,9 +88,10 @@
 .graphite-brief { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 18px; }
 .graphite-brief section { border-top: 1px solid var(--color-border); padding-top: 12px; }
 .graphite-brief h2 { margin-bottom: 6px; }
-.graphite-brief p, .graphite-brief li { color: #cecece; font-size: 15px; line-height: 1.45; }
+.graphite-brief p, .graphite-brief li { color: #cecece; font-size: 15px; line-height: 1.45; white-space: pre-line; }
 .graphite-brief ul { margin: 0; padding-left: 18px; }
 .graphite-brief li + li { margin-top: 3px; }
+.graphite-brief :is(p, ul) + :is(p, ul) { margin-top: .55em; }
 .graphite-proposal { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .graphite-scroll { min-height: 0; overflow: auto; display: flex; flex: 1; flex-direction: column; }
 .graphite-question { padding: 28px var(--answer-pad) 18px; overflow-wrap: anywhere; }
@@ -200,8 +201,6 @@
   .graphite-brief { gap: 10px; margin-top: 12px; }
   .graphite-brief section { padding-top: 8px; }
   .graphite-brief p, .graphite-brief li { font-size: 14px; line-height: 1.35; }
-  .graphite-brief ul { padding-left: 0; }
-  .graphite-brief li { list-style-position: inside; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (min-width: 1100px) {
   .graphite-questions:has(> :nth-child(8)) {
