@@ -36,6 +36,7 @@ EXPORT_QUESTION = re.compile(
     r'(?:(?:would|do|can) you meet the (?:eligibility )?requirements for|are you eligible for) '
     r'a deemed export licen[cs]e(?: (?:in order )?to access ear\s*-?\s*controlled technology)?')
 SHORT_OTHER_FOLLOW_UP = re.compile(r'if other,? please specify(?: below)?[.:]?')
+EXPORT_CONTROL_LABEL = re.compile(r'^(us export control laws \d{4}): (.+)')
 
 
 class Location(StrictModel):
@@ -260,10 +261,26 @@ def eligibility_key(field, company, country):
     return None
 
 
+def export_control_follow_up(field):
+    if field.type != 'single_select' or not field.required or field.survey or human_only(field):
+        return None
+    if not (label := EXPORT_CONTROL_LABEL.fullmatch(normalize(field.label))):
+        return None
+    description = question_context(field)
+    if (label[2].startswith('do you hold an additional citizenship, nationality, or permanent residency')
+            and description == 'if you answered no to above question(s), choose n/a here.'):
+        return label[1], 'are you a citizen, national or permanent resident', {'no'}
+    if (label[2] == 'in which country did you obtain citizenship, nationality, or permanent residency first?'
+            and description == 'if you answered n/a or no to above question(s), choose n/a here.'):
+        return label[1], 'do you hold an additional citizenship, nationality, or permanent residency', {'n/a', 'no'}
+    return None
+
+
 def adjacent_follow_up(field):
     q = normalize(field.label)
-    return field.type in ('text', 'textarea') and (
+    return (field.type in ('text', 'textarea') and (
         q == PROJECT_OUTCOME_QUESTION or SHORT_OTHER_FOLLOW_UP.fullmatch(q) is not None)
+        or export_control_follow_up(field) is not None)
 
 
 def follow_up_in_same_section(parent, field):
@@ -1106,6 +1123,21 @@ def resolve_follow_ups(form, answers):
         if (answer.get('source') == 'derived follow-up'
                 or answer.get('source') == 'answer memory' and adjacent_follow_up(field)):
             answer = answers[field.id] = Answer().model_dump()
+        if index and not answer.get('value') and answer.get('source') != 'job_answer' and (
+                rule := export_control_follow_up(field)):
+            prefix, parent_prompt, allowed = rule
+            parent = form.fields[index - 1]
+            previous = answers.get(parent.id, {})
+            selected = [normalize(o.label) for o in parent.options if o.value and o.value == previous.get('value')]
+            if (parent.type == 'single_select' and follow_up_in_same_section(parent, field) and not human_only(parent)
+                    and normalize(parent.label).startswith(f'{prefix}: {parent_prompt}')
+                    and previous.get('source') in ('job_answer', 'derived follow-up')
+                    and not previous.get('needs_review', True)
+                    and len(selected) == 1 and selected[0] in allowed):
+                choices = [o.value for o in field.options if o.value and normalize(o.label) == 'n/a']
+                if len(choices) == 1 and sum(o.value == choices[0] for o in field.options) == 1:
+                    answers[field.id] = standard(choices[0], 'The employer instructs you to choose N/A for the previous answer.',
+                                                 'derived follow-up').model_dump()
         q = normalize(field.label)
         if q == PROJECT_OUTCOME_QUESTION and field.type in ('text', 'textarea') and not human_only(field):
             if answer.get('source') == 'experience draft':

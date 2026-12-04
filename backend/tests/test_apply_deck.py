@@ -339,6 +339,59 @@ def test_other_follow_up_uses_only_a_confirmed_answer():
         assert answers[follow_up.id]['value'] is None
 
 
+def test_export_control_follow_ups_use_employer_instructions_and_confirmed_choices():
+    prefix = 'US Export Control laws 2026: '
+    country = 'Iran, Cuba, North Korea or Syria'
+    primary = field(prefix + f'Are you a citizen, national or permanent resident of {country}?', 'single_select',
+                    options=[Option(value='1', label='Yes'), Option(value='2', label='No')])
+    additional = field(prefix + 'Do you hold an ADDITIONAL citizenship, nationality, or permanent residency '
+                       'of any other country that is NOT Iran, Cuba, Syria or North Korea?', 'single_select',
+                       description='<p>If you answered <strong>No</strong> to above question(s), choose N/A here.</p>',
+                       options=[Option(value='3', label='N/A'), Option(value='4', label='Yes'),
+                                Option(value='5', label='No')])
+    first = field(prefix + 'In which country did you obtain citizenship, nationality, or permanent residency first?',
+                  'single_select',
+                  description='<p>If you answered <strong>N/A</strong> or <strong>No</strong> to above question(s), '
+                              'choose N/A here.</p>',
+                  options=[Option(value='6', label='N/A'), Option(value='7', label=country)])
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [primary, additional, first]})
+    answers = {f.id: Answer().model_dump() for f in form.fields}
+
+    def values():
+        resolve_follow_ups(form, answers)
+        return [answers[f.id]['value'] for f in form.fields]
+
+    assert values() == [None, None, None]
+    answers[primary.id] = Answer(value='2', needs_review=True).model_dump()
+    assert values() == ['2', None, None]
+    answers[primary.id] = Answer(value='2', source='saved_answer', needs_review=False).model_dump()
+    assert values() == ['2', None, None]
+    answers[primary.id] = Answer(value='2', source='job_answer', needs_review=False).model_dump()
+    assert values() == ['2', '3', '6']
+    assert all(not answers[f.id]['needs_review'] for f in form.fields)
+    assert memory_key(additional, 'Example Studio', 'studio/1') is None
+
+    answers[primary.id]['value'] = '1'
+    assert values() == ['1', None, None]
+    answers[additional.id] = Answer(value='5', source='job_answer', needs_review=False).model_dump()
+    assert values() == ['1', '5', '6']
+    changed = first.model_copy(update={'description': 'Choose the country that applies.'})
+    resolve_follow_ups(form.model_copy(update={'fields': [primary, additional, changed]}), answers)
+    assert answers[first.id]['value'] is None
+
+    answers[primary.id] = Answer(value='2', source='job_answer', needs_review=False).model_dump()
+    answers[additional.id] = Answer().model_dump()
+    consent = additional.model_copy(update={'label': additional.label + ' I agree to arbitration.'})
+    ambiguous_parent = primary.model_copy(update={'options': [*primary.options, Option(value='2', label='Yes')]})
+    ambiguous_child = additional.model_copy(update={'options': [*additional.options, Option(value='3', label='Yes')]})
+    for fields in ([primary, consent, first],
+                   [primary.model_copy(update={'name': 'Arbitration acknowledgement'}), additional, first],
+                   [ambiguous_parent, additional, first], [primary, ambiguous_child, first]):
+        resolve_follow_ups(form.model_copy(update={'fields': fields}), answers)
+        assert answers[additional.id]['value'] is None
+        assert answers[first.id]['value'] is None
+
+
 def test_outcome_follow_up_uses_only_the_documented_result_of_the_previous_draft(store):
     project = field("What's the most impactful thing you've built? What was your specific contribution?", 'textarea')
     outcome = field('How did you know it worked? What did success actually look like?', 'textarea', required=False)

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
@@ -48,6 +48,35 @@ function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
       {!item.quote && (item.finder_id || item.id) && <p>{item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id}</p>}
     </div>)}
     {reason && <p className="graphite-detail">{reason}</p>}
+  </details>;
+}
+
+function instructionNode(node: Node, index: number): ReactNode {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+  if (!(node instanceof HTMLElement) || node.matches('script,style,template,[hidden]')) return null;
+  const children = Array.from(node.childNodes, instructionNode);
+  if (node instanceof HTMLAnchorElement) {
+    const href = node.getAttribute('href')?.trim();
+    if (href && /^https:\/\//i.test(href) && URL.canParse(href)) {
+      const url = new URL(href);
+      if (!url.username && !url.password) {
+        return <a key={index} href={url.href} target="_blank" rel="noopener noreferrer">{children}</a>;
+      }
+    }
+  }
+  return <Fragment key={index}>{children}{node.matches('p,div,li,br') && <br/>}</Fragment>;
+}
+
+function QuestionInstructions({description}: {description: string}) {
+  const [content, setContent] = useState<ReactNode>(null);
+  useEffect(() => {
+    const template = document.createElement('template');
+    template.innerHTML = description;
+    setContent(Array.from(template.content.childNodes, instructionNode));
+  }, [description]);
+  return <details className="graphite-instructions">
+    <summary>Question instructions</summary>
+    <p className="graphite-detail">{content}</p>
   </details>;
 }
 
@@ -145,10 +174,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
             <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
               {field.required && <small>Required</small>}
             </h2>
-            {field.description && <details className="graphite-instructions">
-              <summary>Question instructions</summary>
-              <p className="graphite-detail">{field.description.replace(/<[^>]+>/g,' ')}</p>
-            </details>}
+            {field.description && <QuestionInstructions description={field.description}/>}
             <fieldset className="graphite-answer" disabled={busy}>
               <AnswerInput field={field} value={values[field.id]}
               filename={names[field.id] || card.attachments?.[String(values[field.id])]} change={value => change(field.id, value)}

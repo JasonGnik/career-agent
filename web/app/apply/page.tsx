@@ -56,7 +56,7 @@ export default function ApplyPage() {
     generation.current++; // An earlier poll must not replace the card during feedback.
     try {
       await api('/apply-deck/' + card.finder_id + '/decision', {method: 'POST', body: JSON.stringify(body)});
-      setSelectedId(undefined);
+      if (card.status === 'awaiting_answer' || !('action' in body) || body.action !== 'save') setSelectedId(undefined);
       await refresh();
     } finally {
       deciding.current = false;
