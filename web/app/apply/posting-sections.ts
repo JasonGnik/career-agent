@@ -8,11 +8,13 @@ const bullet = /^(?:[-*+•●◦·✔✓]|\d+[.)])(?:\s+(.*)|$)/;
 const companyHeading = /^(?:about (?:us|the (?:company|business|opportunity))|company(?: (?:overview|background|description))?|opportunity (?:overview|background)|(?:the )?opportunity|who we are|what(?:['’]s| is) the opportunity)$/i;
 const teamHeading = /^(?:(?:the|our) team|meet the team|about the team)$/i;
 const roleOverview = /^(?:(?:about )?(?:(?:the|this|your) )?(?:role|job)|(?:job|role) (?:description|overview|brief|summary)|what(?:['’]s| is) the (?:role|job)|what this role is)$/i;
-const dutyHeading = /^(?:(?:(?:key|primary|core|essential|job|role|your) )?(?:responsibilities|duties)(?: (?:and|&) (?:responsibilities|duties))?|what (?:you(?:['’]ll| will| would) (?:do|achieve|own|be doing)|will (?:i|you) (?:do|be doing))|your (?:impact|focus)|areas of ownership|what success looks like)$/i;
-const requirementHeading = /^(?:(?:(?:minimum|basic|required|role|job) )?(?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience))?|what you(?:(?:['’]ll| will| would) (?:bring|need)| (?:bring|have))(?: to the table)?|(?:what )?skills (?:you(?:['’]ll| will) need(?: to bring)?|do (?:i|you) need)|(?:what|who) we(?:['’]re| are) looking for|we(?:['’]re| are) looking for someone who brings|about you|who you are|ideal candidate|must[ -]haves?)$/i;
-const excludedHeading = /^(?:nice to haves?|(?:preferred|desired|bonus) (?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience|attributes))?|bonus(?: points)?|perks|benefits(?: info| available .+| of working .+| (?:and|&) perks)?|(?:base )?compensation(?: philosophy| range| (?:and|&) benefits)?|(?:base )?salary(?: range)?|(?:base )?pay range|additional information|how to apply|policies|privacy notice|equal opportunity(?: (?:and|&) accommodations)?|what we offer)$/i;
+const rolePitchHeading = /^why you(?:['’]ll| will) love this role$/i;
+const dutyHeading = /^(?:(?:(?:key|primary|core|essential|job|role|your) )?(?:responsibilities|duties)(?: (?:and|&) (?:responsibilities|duties))?|what (?:you(?:['’]ll| will| would) (?:do|achieve|own|be doing)|will (?:i|you) (?:do|be doing))|as (?:an active )?member of (?:our|the) team,? you will|your (?:impact|focus)|areas of ownership|what success looks like)$/i;
+const requirementHeading = /^(?:(?:(?:minimum|basic|required|role|job) )?(?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience))?|what you(?:(?:['’]ll| will| would) (?:bring|need)| (?:bring|have))(?: to the table)?|(?:what )?skills (?:you(?:['’]ll| will) need(?: to bring)?|do (?:i|you) need)|(?:what|who) we(?:['’]re| are) looking for|we(?:['’]re| are) looking for (?:someone who brings|people who)|if you(?:['’]ve| have) got it [-–—] we want it|you should apply if|about you|who you are|ideal candidate|must[ -]haves?)$/i;
+const excludedHeading = /^(?:nice to haves?|(?:preferred|desired|bonus) (?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience|attributes))?|bonus(?: points)?|perks|benefits(?: info| available .+| of working .+| (?:and|&) perks)?|(?:base )?compensation(?: philosophy| range| (?:and|&) benefits)?|(?:base )?salary(?: range)?|(?:base )?pay range|additional information|how to apply|why you shouldn['’]t apply|policies|privacy notice|equal opportunity(?: (?:and|&) accommodations)?|what we offer)$/i;
 const plainHeadings = [
   roleOverview,
+  rolePitchHeading,
   companyHeading,
   teamHeading,
   dutyHeading,
@@ -22,11 +24,13 @@ const plainHeadings = [
 ];
 const titleWord = /^(?:[\p{Lu}\d][\p{L}\d’'-]*,?|of|and|the|in|for|to|on|or|a|&)$/u;
 const payIntro = /^(?:(?:the )?(?:(?:annual|hourly|actual|expected|starting) )?(?:base )?(?:salary|pay range|compensation|ote|on[ -]target earnings)\b|(?:comp|pay)\s*:)/i;
+const payDisclosure = /\b(?:pay parity\b.*\bcompensation|expected (?:annual |hourly )?(?:base )?salary range)\b/i;
 const payRange = /\b(?:salary|pay range|compensation|on[ -]target earnings)\b.+\$\s*\d|\$\s*\d.+\b(?:salary|pay range|compensation|ote)\b/i;
+const bonusIntro = /^bonus(?:\s*[*_]*:| points\b)/i;
 const policy = /^(?:.+?\b(?:equal (?:employment )?opportunity (?:employer|workplace)|market-based approach to pay)\b|(?:please note that )?as per .+? policy\b|(?:please note|we collect).+personal data\b)|\b(?:candidate |california )?privacy notice\b/i;
 
 function headingLabel(text: string) {
-  return text.replace(/[:?]$/, '').trim();
+  return text.replace(/[:?…]$|\.{3}$/, '').trim();
 }
 
 function titleCase(text: string) {
@@ -109,8 +113,8 @@ function excerpt(text: string) {
   const lines = text.split('\n');
   const cutoff = lines.findIndex(line => {
     const content = line.replace(/^[*_]+/, '').trim();
-    return payIntro.test(content) || payRange.test(content) || policy.test(content) ||
-      /^(?:benefits(?:\s+include|\s*:|$)|equal opportunity\b)/i.test(content);
+    return payIntro.test(content) || payDisclosure.test(content) || payRange.test(content) || policy.test(content) ||
+      bonusIntro.test(content) || /^(?:benefits(?:\s+include|\s*:|$)|equal opportunity\b)/i.test(content);
   });
   return cutoff < 0 ? text : lines.slice(0, cutoff).join('\n').trim();
 }
@@ -170,7 +174,11 @@ export function postingBrief(job: Card['job']): PostingSection[] {
   const companyName = job.company.trim().toLowerCase();
   const introduction = intro.blocks.find(block => block.kind === 'paragraph' && companyName &&
     block.text.replace(/[*_]/g, '').replace(/^at\s+/i, '').toLowerCase().startsWith(companyName + ' '));
-  const namedCompany = sections.find(section => companyName && headingLabel(section.heading).toLowerCase() === 'about ' + companyName);
+  const namedCompany = sections.find(section => headingLabel(section.heading).toLowerCase() === 'about ' + companyName)
+    ?? sections.find(section => {
+      const heading = headingLabel(section.heading).toLowerCase();
+      return heading.startsWith('about ') && companyName.startsWith(heading.slice('about '.length) + ' ');
+    });
   const company = matching(companyHeading);
   const introText = introduction?.kind === 'paragraph' ? introduction.text.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ') : '';
   const background = company.length ? company : briefBlocks(namedCompany?.blocks.length ? namedCompany.blocks :
@@ -178,14 +186,16 @@ export function postingBrief(job: Card['job']): PostingSection[] {
 
   const overview = matching(roleOverview);
   const duties = matching(dutyHeading);
-  const work = [...overview, ...duties];
+  const roleIntro = overview.length ? overview : matching(rolePitchHeading).filter(block => block.kind === 'paragraph');
+  const work = [...roleIntro, ...duties];
   const experience = snapshot?.experience;
+  const desiredExperience = requirements.length ? [] : matching(/^desired experience$/i);
 
   return [
     {heading: 'What the company does', blocks: background},
     {heading: 'What the job expects', blocks: work.length ? work :
       briefBlocks([...paragraph(snapshot?.role_overview), ...list(snapshot?.duties)])},
-    {heading: 'Requirements', blocks: requirements.length ? requirements :
+    {heading: 'Requirements', blocks: requirements.length ? requirements : desiredExperience.length ? desiredExperience :
       briefBlocks(list(snapshot?.required.length ? snapshot.required :
         experience && experience !== 'Experience not listed' ? [experience] : []))},
   ].filter(section => section.blocks.length);
