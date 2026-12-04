@@ -1,18 +1,29 @@
+import type { Card } from './state';
+
 type PostingBlock = {kind: 'paragraph'; text: string} | {kind: 'list'; items: string[]};
 type PostingSection = {heading: string; blocks: PostingBlock[]};
 
 const divider = /^[-–—*_]{3,}$/;
 const bullet = /^(?:[-*+•●◦·✔✓]|\d+[.)])(?:\s+(.*)|$)/;
-const roleOverview = /^(?:(?:about )?(?:(?:the|this|your) )?(?:role|job|opportunity)|(?:job|role) (?:description|overview|brief|summary)|what(?:['’]s| is) the (?:role|job|opportunity))$/i;
+const companyHeading = /^(?:about (?:us|the (?:company|business|opportunity))|company(?: (?:overview|background|description))?|opportunity (?:overview|background)|(?:the )?opportunity|who we are|what(?:['’]s| is) the opportunity)$/i;
+const teamHeading = /^(?:(?:the|our) team|meet the team|about the team)$/i;
+const roleOverview = /^(?:(?:about )?(?:(?:the|this|your) )?(?:role|job)|(?:job|role) (?:description|overview|brief|summary)|what(?:['’]s| is) the (?:role|job)|what this role is)$/i;
+const dutyHeading = /^(?:(?:(?:key|primary|core|essential|job|role|your) )?(?:responsibilities|duties)(?: (?:and|&) (?:responsibilities|duties))?|what (?:you(?:['’]ll| will| would) (?:do|achieve|own|be doing)|will (?:i|you) (?:do|be doing))|your (?:impact|focus)|areas of ownership|what success looks like)$/i;
+const requirementHeading = /^(?:(?:(?:minimum|basic|required|role|job) )?(?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience))?|what you(?:(?:['’]ll| will| would) (?:bring|need)| (?:bring|have))(?: to the table)?|(?:what )?skills (?:you(?:['’]ll| will) need(?: to bring)?|do (?:i|you) need)|(?:what|who) we(?:['’]re| are) looking for|we(?:['’]re| are) looking for someone who brings|about you|who you are|ideal candidate|must[ -]haves?)$/i;
+const excludedHeading = /^(?:nice to haves?|(?:preferred|desired|bonus) (?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience|attributes))?|bonus(?: points)?|perks|benefits(?: info| available .+| of working .+| (?:and|&) perks)?|(?:base )?compensation(?: philosophy| range| (?:and|&) benefits)?|(?:base )?salary(?: range)?|(?:base )?pay range|additional information|how to apply|policies|privacy notice|equal opportunity(?: (?:and|&) accommodations)?|what we offer)$/i;
 const plainHeadings = [
   roleOverview,
-  /^(?:about (?:us|the (?:company|team)|[\p{L}\d&.’'-]+(?: [\p{L}\d&.’'-]+){0,4})|(?:the|our) team|who we are)$/iu,
-  /^(?:(?:key|primary|core|essential) )?(?:responsibilities|duties)(?: (?:and|&) (?:responsibilities|duties))?$/i,
-  /^(?:(?:minimum|basic|required|preferred|desired|bonus) )?(?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience))?$/i,
-  /^(?:what (?:you(?:['’]ll| will| would) (?:do|bring|need|achieve|be doing)|we (?:offer|are looking for)|will (?:i|you) (?:do|be doing))|(?:what )?skills (?:you(?:['’]ll| will) need(?: to bring)?|do (?:i|you) need))$/i,
-  /^(?:nice to haves?|bonus (?:points|skills(?: (?:and|&) attributes)?)|benefits(?: info| available .+)?|(?:base )?compensation(?: philosophy| range)?|additional information|how to apply|equal opportunity(?: (?:and|&) accommodations)?|education)$/i,
+  companyHeading,
+  teamHeading,
+  dutyHeading,
+  requirementHeading,
+  excludedHeading,
+  /^(?:about [\p{L}\d&.’'-]+(?: [\p{L}\d&.’'-]+){0,4}|education)$/iu,
 ];
 const titleWord = /^(?:[\p{Lu}\d][\p{L}\d’'-]*,?|of|and|the|in|for|to|on|or|a|&)$/u;
+const payIntro = /^(?:(?:the )?(?:(?:annual|hourly|actual|expected|starting) )?(?:base )?(?:salary|pay range|compensation|ote|on[ -]target earnings)\b|(?:comp|pay)\s*:)/i;
+const payRange = /\b(?:salary|pay range|compensation|on[ -]target earnings)\b.+\$\s*\d|\$\s*\d.+\b(?:salary|pay range|compensation|ote)\b/i;
+const policy = /^(?:.+?\b(?:equal (?:employment )?opportunity (?:employer|workplace)|market-based approach to pay)\b|(?:please note that )?as per .+? policy\b|(?:please note|we collect).+personal data\b)|\b(?:candidate |california )?privacy notice\b/i;
 
 function headingLabel(text: string) {
   return text.replace(/[:?]$/, '').trim();
@@ -30,6 +41,7 @@ function postingHeading(line: string, next: string, startsBlock: boolean, follow
   const emphasis = /^(\*\*?|__?)([^*_\s](?:.*[^*_\s])?)\1:?$/.exec(line);
   const label = emphasis ? emphasis[2] + (line.endsWith(':') ? ':' : '') : line;
   if (plainHeadings.some(pattern => pattern.test(headingLabel(label)))) return label;
+  if (payIntro.test(label)) return label;
   if (label.length > 90 || /[.!]$/.test(label)) return '';
   if (emphasis || divider.test(next)) return label;
   if (!startsBlock) return '';
@@ -40,13 +52,12 @@ function postingHeading(line: string, next: string, startsBlock: boolean, follow
   return bullet.test(body) && introducesList.test(label) ? label : '';
 }
 
-export function postingSections(description: string): PostingSection[] {
+function postingSections(description: string): PostingSection[] {
   const lines = description.split(/\r?\n/).map(line => line.trim());
   let section: PostingSection = {heading: '', blocks: []};
   const sections = [section];
   let continuation = false;
   let pendingBullet = false;
-  let hasOpeningDivider = false;
 
   for (const [index, line] of lines.entries()) {
     if (!line || divider.test(line)) {
@@ -65,7 +76,6 @@ export function postingSections(description: string): PostingSection[] {
     const heading = pendingBullet ? '' : postingHeading(line, nextLine, startsBlock,
       () => lines.slice(index + 2).find(Boolean) ?? '');
     if (heading) {
-      if (sections.length === 1) hasOpeningDivider = divider.test(previousLine) && divider.test(nextLine);
       section = {heading, blocks: []};
       sections.push(section);
       continuation = false;
@@ -92,12 +102,91 @@ export function postingSections(description: string): PostingSection[] {
     continuation = true;
   }
 
-  // A role heading framed by rules marks the end of the unheaded introduction.
-  // Preserve preceding lists and any named sections.
-  const preamble = sections[0];
-  if (hasOpeningDivider && roleOverview.test(headingLabel(sections[1].heading)) &&
-      preamble.blocks.every(block => block.kind === 'paragraph')) {
-    sections.shift();
+  return sections;
+}
+
+function excerpt(text: string) {
+  const lines = text.split('\n');
+  const cutoff = lines.findIndex(line => {
+    const content = line.replace(/^[*_]+/, '').trim();
+    return payIntro.test(content) || payRange.test(content) || policy.test(content) ||
+      /^(?:benefits(?:\s+include|\s*:|$)|equal opportunity\b)/i.test(content);
+  });
+  return cutoff < 0 ? text : lines.slice(0, cutoff).join('\n').trim();
+}
+
+function briefBlocks(blocks: PostingBlock[]) {
+  const result: PostingBlock[] = [];
+  for (const block of blocks) {
+    if (block.kind === 'list') {
+      const items: string[] = [];
+      let truncated = false;
+      for (const item of block.items) {
+        const text = excerpt(item);
+        if (text) items.push(text);
+        if (text !== item) {
+          truncated = true;
+          break;
+        }
+      }
+      if (items.length) result.push({kind: 'list', items});
+      if (truncated) break;
+    } else {
+      const text = excerpt(block.text);
+      if (text) result.push({kind: 'paragraph', text});
+      if (text !== block.text) break;
+    }
   }
-  return sections.filter(({heading, blocks}) => heading || blocks.length);
+  return result;
+}
+
+function paragraph(text?: string | null): PostingBlock[] {
+  return text ? [{kind: 'paragraph', text}] : [];
+}
+
+function list(items: string[] = []): PostingBlock[] {
+  return items.length ? [{kind: 'list', items}] : [];
+}
+
+export function postingBrief(job: Card['job']): PostingSection[] {
+  const [intro, ...sections] = postingSections(job.description ?? '');
+  const snapshot = job.snapshot;
+  const matching = (pattern: RegExp) => {
+    const section = sections.find(section => section.blocks.length && pattern.test(headingLabel(section.heading)));
+    return briefBlocks(section?.blocks ?? []);
+  };
+  const requirements: PostingBlock[] = [];
+  const includedRequirements = new Set<string>();
+  for (const section of sections) {
+    const heading = headingLabel(section.heading).toLowerCase().replace(/’/g, "'");
+    if (includedRequirements.size && (includedRequirements.has(heading) || excludedHeading.test(heading) ||
+      companyHeading.test(heading) || roleOverview.test(heading))) break;
+    if (requirementHeading.test(heading)) {
+      requirements.push(...briefBlocks(section.blocks));
+      includedRequirements.add(heading);
+    }
+  }
+
+  const companyName = job.company.trim().toLowerCase();
+  const introduction = intro.blocks.find(block => block.kind === 'paragraph' && companyName &&
+    block.text.replace(/[*_]/g, '').replace(/^at\s+/i, '').toLowerCase().startsWith(companyName + ' '));
+  const namedCompany = sections.find(section => companyName && headingLabel(section.heading).toLowerCase() === 'about ' + companyName);
+  const company = matching(companyHeading);
+  const introText = introduction?.kind === 'paragraph' ? introduction.text.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ') : '';
+  const background = company.length ? company : briefBlocks(namedCompany?.blocks.length ? namedCompany.blocks :
+    snapshot?.company_about || introText ? paragraph(snapshot?.company_about || introText) : matching(teamHeading));
+
+  const overview = matching(roleOverview);
+  const duties = matching(dutyHeading);
+  const work = [...overview, ...duties];
+  const experience = snapshot?.experience;
+
+  return [
+    {heading: 'What the company does', blocks: background},
+    {heading: 'What the job expects', blocks: work.length ? work :
+      briefBlocks([...paragraph(snapshot?.role_overview), ...list(snapshot?.duties)])},
+    {heading: 'Requirements', blocks: requirements.length ? requirements :
+      briefBlocks(list(snapshot?.required.length ? snapshot.required :
+        experience && experience !== 'Experience not listed' ? [experience] : []))},
+  ].filter(section => section.blocks.length);
 }
