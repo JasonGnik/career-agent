@@ -216,12 +216,15 @@ def test_default_letter_and_motivation_without_model(store, monkeypatch, require
         pytest.fail('Apply preparation called a model')
 
     monkeypatch.setattr(Step, 'run', unexpected_call)
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting, '$.description', 'Develop reporting software.') WHERE id=1")
     enqueue_prep(store, SCOPE, 1)
     question = 'Why this company?'
     def schema(posting):
         form = fixture_with_letter(posting)
         form.fields.extend([field(question, 'textarea', required=required),
-                            field('Anything else?', 'textarea', required=False)])
+                            field('Anything else?', 'textarea', required=False),
+                            field('Why did you leave your previous role?', 'textarea', required=False)])
         return form
     card = execute_deck(store, store.claim(), reader=schema)
     template = Path(__file__).parents[1] / 'letter-template.example.md'
@@ -231,9 +234,116 @@ def test_default_letter_and_motivation_without_model(store, monkeypatch, require
     assert expected.startswith('Hello,\n\nMy name is Jason and I am very interested in the Engineer role at Example Studio.')
     assert expected.endswith('Jason King')
     assert card['answers']['cover_letter']['value'] == 'cover_letter'
-    for label in (question, 'Anything else?'):
-        answer = card['answers'][label]
-        assert answer['value'] == expected and answer['source'] == 'letter template' and answer['needs_review']
+    answer = card['answers'][question]
+    assert answer['value'] == 'I’m interested in the Engineer role at Example Studio. I built a sample reporting tool.'
+    assert answer['source'] == 'experience draft' and answer['needs_review']
+    assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']
+    assert card['answers']['Anything else?']['value'] is None
+    assert card['answers']['Why did you leave your previous role?']['value'] is None
+
+
+@pytest.mark.parametrize('decision', ['accept', 'reject'])
+def test_sponsorship_replays_after_approval_across_companies(store, decision):
+    original = field('Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?',
+                     'single_select', options=[dict(value='yes', label='Yes'), dict(value='no', label='No')])
+    job, form = store_axon_card(store, [original])
+    (store.app_path.parent / 'apply-profile.json').write_text('{"needs_sponsorship":null}')
+    decide(store, SCOPE, 1, action=decision, version=1, edits={original.id: 'no'}, reviewed_answers={original.id: None})
+    later = [
+        field('Will you now or in the future require sponsorship for any employment visa status (including but not limited to OPT/CPT, H-1B, H-1B transfer, etc.)?',
+              'single_select', options=[dict(value='1', label='Yes'), dict(value='0', label='No')]),
+        field('Will you now or in the future require sponsorship for employment visa status (e.g. H-1B visa status)? If yes, please explain.'),
+        field('Will you now require immigration sponsorship?', 'boolean'),
+        field('Will you in the future require immigration sponsorship?', 'boolean'),
+        field('Will you now or in the future require visa sponsorship to work in Canada?', 'boolean'),
+        field('Will you now or in the future require visa sponsorship?', 'boolean', description='I agree to a background check.'),
+        field('Will you now or in the future require sponsorship (e.g. H-1B or a Canadian work permit)?'),
+        field('Will you now or in the future require sponsorship to work in the country where this role is located?', 'boolean'),
+    ]
+    later_form = form.model_copy(update={'fields': later, 'locations': ['United States']})
+    later_job = {**job, 'company': 'Other Studio', 'url': URL + '2'}
+    answers, _ = draft_answers(store, SCOPE, later_form, later_job, {}, {}, ApplyProfile())
+    assert [a.value for a in answers.values()] == (
+        ['0', 'No', None, None, None, None, None, 'No'] if decision == 'accept' else [None] * len(later))
+    assert len(store.all(SCOPE, 'apply_answer')) == int(decision == 'accept')
+
+
+def test_legacy_sponsorship_keeps_now_and_future_answers_separate(store):
+    current = field('Will you now require immigration sponsorship by our company to attain or maintain your employment eligibility (e.g., H-1B)?', 'boolean')
+    future = field('Will you in the future require immigration sponsorship by our company to attain or maintain your employment eligibility (e.g., H-1B)?', 'boolean')
+    job, form = store_axon_card(store, [current, future])
+    for f, value in [(current, 'No'), (future, 'Yes')]:
+        key = memory_key(f, job['company'], job['url'], reuse_eligibility=False)
+        store.put(SCOPE, 'apply_answer', key, dict(question=f.label, answer=value, finder_id=1, approved_at=now()))
+    qualified = field('Will you now require visa sponsorship?', 'single_select', options=[
+        dict(value='yes', label='Yes'),
+        dict(value='no', label='No, I do not require visa sponsorship now or in the future'),
+    ]).model_copy(update={'id': 'qualified'})
+    later = [field('Will you now require visa sponsorship?', 'boolean'),
+             field('Will you in the future require visa sponsorship?', 'boolean'),
+             field('Will you now or in the future require visa sponsorship?', 'boolean'), qualified,
+             field('Will you now require visa sponsorship now or in the future?', 'boolean')]
+    form = form.model_copy(update={'fields': later, 'locations': ['United States']})
+    answers, _ = draft_answers(store, SCOPE, form, {**job, 'company': 'Other Studio', 'url': URL + '2'},
+                               {}, {}, ApplyProfile())
+    assert [a.value for a in answers.values()] == ['No', 'Yes', None, None, None]
+
+
+def test_existing_eligibility_and_consent_answers_reopen_when_memory_cannot_fill(store):
+    original = field('Will you now or in the future require visa sponsorship?', 'boolean')
+    job, form = store_axon_card(store, [original])
+    explain = field('Will you now or in the future require sponsorship for employment visa status (e.g. H-1B visa status)? If yes, please explain.')
+    consent = field('Please email me about future job openings', 'boolean', required=False)
+    form = form.model_copy(update={'fields': [explain, consent], 'locations': ['United States']})
+    stored = {
+        explain.id: Answer(value='No', source='answer memory', needs_review=False).model_dump(),
+        consent.id: Answer(value='Yes', source='answer memory', needs_review=False).model_dump(),
+    }
+    legacy = memory_key(explain, job['company'], job['url'], reuse_eligibility=False)
+    store.put(SCOPE, 'apply_answer', legacy,
+              dict(question=explain.label, answer='No', finder_id=1, approved_at='2025-01-01T00:00:00Z'))
+    with store.db() as db:
+        remember_answer(db, SCOPE, original, job, 'Yes', finder_id=1, stamp=now(), country='United States')
+    profile = {'visa_sponsorship': {'United States': False}}
+    refresh_profile_answers(form, job, stored, lambda: (profile, ApplyProfile(), {}),
+                            memories=answer_memory(store, SCOPE))
+    assert all(answer['value'] is None and answer['needs_review'] for answer in stored.values())
+    assert 'explain' in stored[explain.id]['reason']
+    assert 'consent' in stored[consent.id]['reason']
+
+
+def test_existing_current_location_and_names_fill_from_profile(store):
+    location = field('Current Location', 'single_select', options=[
+        dict(value='city', label='US - Illinois (Chicago Metro)'),
+        dict(value='outside', label='US - Illinois (Chicago Non-Metro)'),
+        dict(value='other', label='US - New York')])
+    fields = [location, field('Legal First Name'), field('Legal Last Name'), field('Preferred First Name'),
+              field('Current or most recent company?'), field('Website', required=False)]
+    job, _ = store_axon_card(store, fields)
+    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(
+        location=dict(city='Chicago', state='IL', country='United States'),
+        first_name='Alex', last_name='Sample', current_company='Current Studio',
+        recent_company='Prior Studio', website='')))
+    card, = deck(store, SCOPE)['cards']
+    assert [card['answers'][f.id]['value'] for f in fields] == ['city', 'Alex', 'Sample', 'Alex', 'Current Studio', None]
+    assert not card['review_question_ids']
+    location.options.append(Option(value='duplicate', label='US - Illinois (Chicago)'))
+    profile, files, cfg = load_profile(store, SCOPE)
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [location]})
+    answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    assert answers[location.id].value is None and answers[location.id].needs_review
+
+
+def test_approval_keeps_preferred_and_legal_names_distinct(store):
+    preferred = field('Preferred First Name')
+    legal = field('Legal First Name')
+    job, form = store_axon_card(store, [preferred])
+    with store.db() as db:
+        remember_answer(db, SCOPE, preferred, job, 'Alex', finder_id=1, stamp=now())
+    form = form.model_copy(update={'fields': [legal, preferred]})
+    answers, _ = draft_answers(store, SCOPE, form, {**job, 'company': 'Other Studio', 'url': URL + '2'},
+                               {'first_name': 'Alexander'}, {}, ApplyProfile())
+    assert [a.value for a in answers.values()] == ['Alexander', 'Alex']
 
 
 @pytest.mark.parametrize('site,question', [
@@ -800,7 +910,7 @@ def test_review_queues_approved_edits_then_exposes_missing_labels(store, monkeyp
     snapshot = client.get('/apply-deck').json()
     assert not snapshot['submit_enabled']
     assert snapshot['cards'][0]['job']['description'] == 'Develop analytical software.'
-    assert snapshot['cards'][0]['missing_labels'] == [['Postal code']]
+    assert snapshot['cards'][0]['missing_labels'] == [['Why this company?'], ['Postal code']]
     payload = dict(action='accept', version=card['version'], live=False, remember=False,
                    edits={'Why this company?': 'My reviewed answer.'}, letter='My reviewed letter.')
     assert client.post('/apply-deck/1/decision', json=payload).status_code == 409
@@ -1212,9 +1322,10 @@ def test_answer_memory_preserves_current_rules_and_eligibility_context(store):
 def test_approval_remembers_visible_proposals_and_skip_does_not(store, decision):
     requirement = field('Can you meet all requirements for this role?', 'boolean')
     city = field('City', required=False)
-    job, _ = store_axon_card(store, [axon_fields()[0], requirement, city])
+    alerts = field('Please email me about future job openings', 'boolean', required=False)
+    job, _ = store_axon_card(store, [axon_fields()[0], requirement, city, alerts])
     card, = deck(store, SCOPE)['cards']
-    assert card['review_question_ids'] == [requirement.id, city.id]
+    assert card['review_question_ids'] == [requirement.id, city.id, alerts.id]
     assert card['answers'][requirement.id]['value'] == 'Yes'
     assert card['answers'][requirement.id]['needs_review']
     assert not store.all(SCOPE, 'apply_answer')
@@ -1224,7 +1335,7 @@ def test_approval_remembers_visible_proposals_and_skip_does_not(store, decision)
             decide(store, SCOPE, 1, action=decision, version=card['version'], reviewed_answers={})
         assert not store.claim()
     decide(store, SCOPE, 1, action=decision, version=card['version'],
-           edits={city.id: 'Sample City'}, reviewed_answers=seen, remember=False)
+           edits={city.id: 'Sample City', alerts.id: 'Yes'}, reviewed_answers=seen, remember=False)
     entries = store.all(SCOPE, 'apply_answer')
     assert {e['question']: e['answer'] for e in entries} == (
         {axon_fields()[0].label: 'Yes', requirement.label: 'Yes', city.label: 'Sample City'}

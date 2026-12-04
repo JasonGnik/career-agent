@@ -92,6 +92,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
   await expect(page.getByText('Dry run uses placeholder attachments')).toBeVisible();
+  await expect(page.getByText('1 of 2 to review')).toBeInViewport();
   const posting = page.getByRole('region',{name:'Job posting'});
   const proposal = page.getByRole('region',{name:'Proposed application'});
   await expect(posting.getByText('We make reporting tools.')).toBeVisible();
@@ -100,8 +101,8 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   expect((await posting.boundingBox())!.x).toBeLessThan((await proposal.boundingBox())!.x);
   await expect(page.getByRole('heading',{name:'Needs attention / manual (1)',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Yes',exact:true})).toBeDisabled();
-  await page.keyboard.press('ArrowRight');
   await expect(proposal.getByRole('heading',{name:'Travel availability'})).toBeVisible();
+  await proposal.getByText('Review notes', {exact:true}).last().click();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
   await expect(proposal.getByRole('textbox', {name:'Travel availability', exact:true})).toBeEmpty();
   await page.keyboard.press('e');
@@ -109,12 +110,12 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveValue('Original letter');
   await proposal.getByRole('textbox', {name:'Cover letter', exact:true}).fill('Reviewed letter');
   await proposal.getByRole('button',{name:'Back to questions'}).click();
-  await page.getByRole('button',{name:'Previous question'}).click();
   await proposal.getByRole('textbox', {name:'City', exact:true}).fill('Sample City');
   await expect(page.getByRole('meter')).toHaveCount(0);
   await page.getByRole('button',{name:'Yes',exact:true}).click();
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
+  await expect(page.getByText('1 of 1 to review')).toBeInViewport();
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'No',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
@@ -124,7 +125,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(page.getByText('Postal code')).toBeVisible();
 });
 
-test('a prepared Greenhouse card starts with the first question that needs an answer', async ({page}) => {
+test('a prepared Greenhouse card shows every review question and the decision in one viewport', async ({page}) => {
   const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'',
     job:{company:'Example Studio', title:'Engineer', location:'Remote',
       url:'https://job-boards.greenhouse.io/example/jobs/1'},
@@ -139,6 +140,7 @@ test('a prepared Greenhouse card starts with the first question that needs an an
       first_name:{value:'Alex', source:'profile.first_name', reason:'Matched profile.', needs_review:false},
       resume:{value:'resume', source:'document', reason:'Sample resume.', needs_review:false},
       resume_text:{value:null, source:'', reason:'Duplicate resume control.', needs_review:true},
+      why:{value:'I built a reporting tool.', source:'experience draft', reason:'Based on the resume.', needs_review:true},
       requirements:{value:'Yes', source:'requirement proposal', reason:'Your preference is to propose Yes.', needs_review:true},
     },
     review_question_ids:['why','requirements'],
@@ -148,21 +150,20 @@ test('a prepared Greenhouse card starts with the first question that needs an an
   }}));
   await page.goto('/apply');
   const proposal = page.getByRole('region', {name:'Proposed application'});
-  await expect(proposal.getByRole('heading', {level:2})).toHaveText('Why this company?');
-  await expect(page.getByText('Question 01 / 02')).toBeVisible();
+  await expect(page.getByText('1 of 1 to review')).toBeInViewport();
+  const responses = proposal.getByRole('textbox', {name:'Why this company?'});
+  await expect(responses).toHaveValue('I built a reporting tool.');
+  await expect(responses).toBeInViewport();
   await expect(proposal.getByLabel('First Name')).toHaveCount(0);
   await expect(proposal.getByLabel('Resume/CV')).toHaveCount(0);
-  await page.keyboard.press('ArrowRight');
-  await expect(proposal.getByRole('combobox', {name:'Can you meet all role requirements?'})).toHaveValue('Yes');
-  await expect(proposal.getByRole('textbox', {name:'Why this company?'})).toHaveCount(0);
-  await expect(page.getByText('Question 02 / 02')).toBeVisible();
-  await page.keyboard.press('ArrowLeft');
-  await expect(proposal.getByRole('heading', {level:2})).toHaveText('Why this company?');
+  const requirements = proposal.getByRole('combobox', {name:'Can you meet all role requirements?'});
+  await expect(requirements).toHaveValue('Yes');
+  await expect(requirements).toBeInViewport();
+  await expect(page.getByRole('button', {name:'Next question'})).toHaveCount(0);
   const cardBox = await page.locator('.graphite-card').boundingBox();
   const footer = await page.locator('.graphite-decision').boundingBox();
   expect(footer!.y + footer!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   expect(cardBox!.width).toBe(page.viewportSize()!.width);
-
 });
 
 test('tracker distinguishes a dry run from a confirmed submission', async ({page}) => {

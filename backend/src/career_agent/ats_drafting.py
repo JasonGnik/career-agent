@@ -9,6 +9,7 @@ from .application_judgment import confirmed_equivalent, normalize, question_cate
 from .ats_consent import hispanic_or_latino_question, human_only, restrictive_agreement_answer
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
+from .profile_import import STATE_ABBREVIATIONS
 from .profile_projection import application_evidence, country_name
 from .writing import check_numbers
 
@@ -30,7 +31,8 @@ class Draft(BaseModel):
 
 LABELS = {
     'name': 'full_name', 'full name': 'full_name', 'legal name': 'full_name', 'legal first and last name': 'full_name',
-    'first name': 'first_name', 'last name': 'last_name', 'email': 'email', 'email address': 'email',
+    'first name': 'first_name', 'legal first name': 'first_name',
+    'last name': 'last_name', 'legal last name': 'last_name', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'phone number': 'phone', 'location': 'location', 'current location': 'location',
     'current city': 'city', 'what is your current city': 'city', 'what city do you currently live in': 'city',
     'current city/location': 'location', 'current city / location': 'location', 'current city and state': 'city_state',
@@ -52,6 +54,7 @@ LABELS = {
     'are you open to relocation': 'willing_to_relocate', 'willing to relocate': 'willing_to_relocate',
     'when can you start': 'start_date', 'are you willing to relocate': 'willing_to_relocate',
     'please provide the name of your current (or most recent) company': 'recent_company',
+    'current or most recent company': 'recent_company',
     'who is your current or previous employer': 'recent_company',
     'what is your current or previous job title': 'current_title', 'current job title': 'current_title',
     'notice period': 'notice_period', 'what is your notice period': 'notice_period',
@@ -93,6 +96,49 @@ JOB_LOCATIONS = {
     'country where this job is located', 'country where the role is located', 'country where this role is located',
 }
 
+SPONSORSHIP = re.compile(
+    r'(?P<when>will you now or in the future|do you now or will you (?:at any time )?in the future|'
+    r'do you currently or will you in the future|will you now|will you in the future|do you|will you) '
+    r'(?:require|need) (?:visa |immigration |employment )?sponsorship'
+    r'(?: for (?:any )?employment(?: visa status)?)?'
+    r'(?: (?:by|from) (?P<employer>[^?()]{1,60}?) to (?:attain or maintain|obtain or maintain) '
+    r'your employment eligibility)?'
+    r'(?: (?:to work )?in (?P<country>[^?()]+?))?'
+    r'(?P<combined> now or in the future)?'
+    r'(?: \((?P<examples>(?:e\.?g\.?|including but not limited to)[^()]*)\))?')
+US_VISA_EXAMPLES = re.compile(
+    r'(?:e\.?g\.?|including but not limited to) '
+    r'(?:(?:h-?1b(?: visa status| transfer)?|opt/cpt|e-3|tn|o-1|stem opt) ?)+'
+    r'(?:etc\.?|or any immigration work authorization requiring a written submission from the company to a government agency)?')
+
+
+def sponsorship_scope(question, employer, country):
+    explain = question.endswith('? if yes, please explain')
+    if explain:
+        question = question.removesuffix('? if yes, please explain')
+    match = SPONSORSHIP.fullmatch(question.rstrip('?. ').replace(',', ''))
+    if not match:
+        return None
+    sponsor = match['employer']
+    if sponsor and sponsor not in ('our company', employer.replace(',', '')):
+        return None
+    timing = match['when']
+    if timing in ('do you', 'will you'):
+        if not match['combined']:
+            return None
+    elif match['combined']:
+        return None  # The question specifies the timeframe twice.
+    when = {'will you now': 'now', 'will you in the future': 'future'}.get(timing, 'both')
+    named = (match['country'] or '').removeprefix('the ')
+    if named and named not in JOB_LOCATIONS:
+        country = country_name(named)
+    examples = match['examples']
+    if examples:
+        if not US_VISA_EXAMPLES.fullmatch(examples) or country and country.casefold() != 'united states':
+            return None
+        country = 'United States'
+    return when, country, explain
+
 
 def _eligibility_scope(question: str, employer: str, *, ats: str = '') -> tuple[str, str | None] | None:
     """Identify the legal fact and its jurisdiction. A relative question needs posting evidence."""
@@ -123,12 +169,6 @@ def _eligibility_scope(question: str, employer: str, *, ats: str = '') -> tuple[
             return 'visa_sponsorship', None
         if re.fullmatch(when + rf' require {name} to sponsor an immigration case in order to employ you', question):
             return 'visa_sponsorship', None
-    # e.g. "will you now or in the future require immigration sponsorship by <employer> to attain or
-    # maintain your employment eligibility (i.e. h-1b ...)?" -- the job's own jurisdiction.
-    if re.match(when + r' require (?:visa |immigration |employment )?sponsorship (?:by|from) [^?()]{1,60}? to '
-                r'(?:attain|obtain|maintain|retain)(?: or (?:attain|obtain|maintain|retain))? your employment '
-                r'(?:eligibility|authori[sz]ation)\b', question):
-        return 'visa_sponsorship', None
     # Common US-only variants (the jurisdiction is named in the question).
     if re.fullmatch(r'are you legally authori[sz]ed to work in ' + us + r' for any (?:u\.?s\.? )?employer'
                     r'(?: now and in the future)?', question):
@@ -204,7 +244,13 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     q = normalize(field.label).rstrip('?.: ')
     if reference:
         return _country_answer(profile, reference, prior_country) if prior_country else None
-    scope = _eligibility_scope(q, employer, ats=ats)
+    if ats != 'workday' and (sponsorship := sponsorship_scope(q, employer, job.get('country') or '')):
+        when, country, explain_yes = sponsorship
+        # A general profile flag does not specify when a positive need applies.
+        answer = _country_answer(profile, 'visa_sponsorship', country)
+        return answer if answer and when == 'both' and (not explain_yes or answer[1] == 'No') else None
+    scope = _eligibility_scope(q.replace('country in which this role is located', 'country where the job is located'),
+                               employer, ats=ats)
     if scope:
         field_key, explicit_country = scope
         if explicit_country is None:
@@ -219,13 +265,15 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         if value.strip() and (label == field.id or field.label and normalize(label) == normalize(field.label)):
             return 'saved_answer', value.strip()
     # Generic HTML names such as 'email' are also used for references and managers.
-    key = LABELS.get(q)
+    key = 'first_name' if q == 'preferred first name' else LABELS.get(q)
     if key == 'full_name':
         if all(profile.get(k) for k in ('first_name', 'last_name')):
             return 'profile.full_name', profile['first_name'] + ' ' + profile['last_name']
     elif key == 'city_state' and profile.get('city') and profile.get('state'):
         return 'profile.city_state', f"{profile['city']}, {profile['state']}"
     elif key:
+        if key == 'recent_company' and profile.get('current_company'):
+            key = 'current_company'
         value = profile.get(key)
         if isinstance(value, bool):
             return 'profile.' + key, 'Yes' if value else 'No'
@@ -270,7 +318,29 @@ def _choice(field: FormField, value: str, *, country_options=False) -> str | lis
     return selected[0] if len(selected) == 1 else None
 
 
-def _profile_choice(field: FormField, text: str, source: str, evidence: dict) -> str | list[str] | None:
+def residence_choice(field, profile):
+    if field.type != 'single_select' or country_name(profile.get('country', '')) != 'United States':
+        return None
+    state = normalize(profile.get('state') or '')
+    state_names = {normalize(name) for name, code in STATE_ABBREVIATIONS.items() if state in (normalize(name), code.lower())}
+    city = normalize(profile.get('city') or '')
+    city_matches, state_matches = [], []
+    for option in field.options:
+        region = re.fullmatch(r'(?:us(?:a)?|united states)\s*[-–]\s*([^()]+?)(?: \(([^()]+)\))?',
+                              normalize(option.label))
+        if not option.value or not region or region[1] not in state_names:
+            continue
+        if not region[2]:
+            state_matches.append(option.value)
+        elif city and region[2] in (city, city + ' metro'):
+            city_matches.append(option.value)
+    matches = city_matches or state_matches
+    return matches[0] if len(matches) == 1 else None
+
+
+def _profile_choice(field: FormField, text: str, source: str, evidence: dict, profile: dict) -> str | list[str] | None:
+    if source == 'profile.location':
+        return _choice(field, text) or residence_choice(field, profile)
     if source in ('profile.country', 'profile.work_countries'):
         # Legacy residence strings match exact options. A cited residence fact also
         # supports translating the name to a displayed country alias.
@@ -384,7 +454,7 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
             answer = Answer(reason='No unique question label. A field-specific answer is needed.')
         elif fact := _fact(f, profile, job, prior_country, reference, employer, ats=form.ats):
             source, text = fact
-            value = _profile_choice(f, text, source, fact_evidence or {})
+            value = _profile_choice(f, text, source, fact_evidence or {}, profile)
             if value is not None:
                 answer = Answer(value=value, source=source, needs_review=False, reason='Matched supplied answer.')
             else:

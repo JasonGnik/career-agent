@@ -33,6 +33,7 @@ _PERSONAL_DECISION = re.compile(
     r'by (?:submitting|signing|checking|selecting)|(?:i|you) (?:hereby )?'
     r'(?:accept|affirm|confirm|understand|declare|authorize|authorise)|'
     r'(?:may|can) we (?:contact|email|text|send)|'
+    r'(?:email|text|contact) me (?:about|with) (?:future )?(?:job|career) (?:openings|opportunities|alerts)|'
     r'(?:like|wish|want|willing) to receive|(?:grant|give) (?:us |your )?permission|'
     r'permission to (?:contact|email|text)|sign (?:this|the|our|an?) (?:form|agreement|waiver)|'
     r'(?:true|complete|accurate) and (?:accurate|complete|correct)|'

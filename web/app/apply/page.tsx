@@ -37,6 +37,8 @@ export default function ApplyPage() {
   },[refresh]);
   const cards = reviewStack(data?.cards ?? []);
   const card = cards.find(item => item.finder_id === selectedId) ?? cards[0];
+  const pending = cards.filter(item => item.status !== 'awaiting_answer');
+  const position = card ? pending.indexOf(card) + 1 : 0;
   // Keep the open draft selected when another preparation finishes ahead of it.
   useEffect(() => {setSelectedId(card?.finder_id);}, [card?.finder_id]);
   function openReview(id:number) {
@@ -62,7 +64,7 @@ export default function ApplyPage() {
   }
   return <main className="graphite">
     <div className={card ? 'graphite-reviewing' : undefined}>
-      <ReviewBar loaded={!!data} live={live}/>
+      <ReviewBar loaded={!!data} live={live} position={position} pending={pending.length}/>
       {error && <p role="alert">{error}</p>}
       <div ref={deckStart} className="graphite-deck">
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} saveDecision={saveDecision}

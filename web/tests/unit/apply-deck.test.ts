@@ -32,14 +32,22 @@ test('application card renders posting evidence alongside editable proposed answ
         snapshot:{pay:'$90,000', experience:'At least 1 year', company_about:'We make reporting tools.',
           duties:['Build reports with customers.'], required:['SQL'], preferred:[], education:null}},
       letter:'Hello from Jason', letter_field_ids:[],
-      form:{fields:[{id:'travel', label:'Travel', required:true, options:[], type:'text'}]},
-      answers:{travel:{value:null, reason:'Travel is undecided.', source:'standard answer', needs_review:true}},
-      review_question_ids:['travel']}
+      form:{fields:[
+        {id:'travel', label:'Travel', required:true, options:[], type:'text'},
+        {id:'why', label:'Why this role?', required:false, options:[], type:'textarea'},
+        {id:'name', label:'First name', required:true, options:[], type:'text'},
+      ]},
+      answers:{travel:{value:'Up to 25%', reason:'Check travel.', source:'standard answer', needs_review:true},
+        why:{value:'I built reporting tools.', reason:'Based on the resume.', source:'experience draft', needs_review:true},
+        name:{value:'Alex', reason:'Matched profile.', source:'profile.first_name', needs_review:false}},
+      review_question_ids:['travel','why']}
   }));
   assert.match(html, /aria-label="Job posting".*Build reports with customers\..*aria-label="Proposed application"/);
   assert.match(html, /Edit cover letter/);
   assert.doesNotMatch(html, /role="tab"[^>]*title="Cover letter"/);
-  assert.match(html, /<input[^>]*id="question-travel"/);
+  assert.match(html, /<input[^>]*id="question-travel"[^>]*value="Up to 25%"/);
+  assert.match(html, /<textarea[^>]*id="question-why"[^>]*>I built reporting tools\./);
+  assert.doesNotMatch(html, /question-name|Previous question|Next question/);
   assert.match(html, /<kbd aria-hidden="true">Y<\/kbd> Yes<\/button>/);
   assert.match(html, /<kbd aria-hidden="true">N<\/kbd> No<\/button>/);
 });
