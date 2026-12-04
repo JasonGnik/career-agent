@@ -71,6 +71,25 @@ def test_closed_posting_never_starts_wizard(store):
     assert card['status'] == 'needs_manual' and 'closed' in card['reason']
 
 
+@pytest.mark.parametrize('code,status', [(429, 'ready'), (404, 'needs_manual')])
+def test_public_workday_error_is_diagnosed_before_approval(store, code, status):
+    calls = []
+
+    def handle(req):
+        calls.append((req.method, req.url.path))
+        return httpx.Response(code)
+
+    card = prepare(store, offline=False, transport=httpx.MockTransport(handle))
+    assert calls == [('GET', API)]
+    assert card['status'] == status
+    if code == 429:
+        assert not card['form']['fields'] and not card['answers']
+        assert 'HTTP 429' in card['flags'][0]
+    else:
+        assert 'HTTP 404' in card['reason']
+    assert store.claim() is None
+
+
 def test_live_workday_hands_off_account_required_before_registration(store, monkeypatch):
     from career_agent.deck_workday import fill_workday
 

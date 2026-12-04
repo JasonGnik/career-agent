@@ -34,6 +34,9 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'answer memory' || a.source === 'saved_answer') return 'Answer memory';
   if (a.source === 'eligibility proposal') return 'Saved answer needs confirmation';
   if (a.source === 'requirement proposal') return 'Your requirements preference';
+  if (a.source === 'workplace proposal') return 'Draft from your preferences';
+  if (a.source === 'source proposal') return 'Confirm the job board';
+  if (a.source === 'acknowledgement proposal') return 'Review employer acknowledgement';
   if (a.source === 'model draft') return 'Model draft';
   if (a.source === 'experience draft') return 'Draft from your background';
   if (a.source === 'letter template') return 'Letter template';

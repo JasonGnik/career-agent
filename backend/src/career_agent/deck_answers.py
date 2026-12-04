@@ -15,9 +15,11 @@ from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
                            draft_evidence, draft_form, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
+from .ats_education import education_list
 from .ats_schema import ApplicationForm
 from .deck_greenhouse import hosted_answer
 from .deck_defaults import default_file
+from .deck_profile_answers import education_answer, experience_proposal, search_preference_answer, start_date_answer
 from .finder.salary import AMOUNT, amount
 from .models import StrictModel
 from .posting_guard import clean_posting
@@ -81,6 +83,7 @@ class ApplyProfile(ApplicationProfile):
     resume_pdf: str | None = None
     standard_answers: list[StandardAnswer] = Field(default_factory=list)
     _private_rule_count: int | None = PrivateAttr(default=None)
+    _private_salary_range: bool = PrivateAttr(default=True)
 
     # ApplicationProfile trims strings. Structured location is normalized after validation.
     @classmethod
@@ -107,6 +110,7 @@ def load_profile(store, scope, today=None):
     ]
     cfg = ApplyProfile.model_validate(supplied_defaults)
     cfg._private_rule_count = len(private.standard_answers)
+    cfg._private_salary_range = {'salary_estimate_low', 'salary_estimate_high'} <= private.model_fields_set
     profile = get_application_profile(store, scope)
     supplied = cfg.model_dump(exclude_unset=True, include=set(ApplicationProfile.model_fields))
     location = supplied.pop('location', ...)
@@ -266,6 +270,8 @@ def memory_key(field, company, requisition='', *, country='', reuse_eligibility=
             or question_category(q) in ('legal', 'motivation', 'salary') or motivation_question(field, company)
             or re.search(r'\b(why|here|us at|(?:this|our) (?:company|employer|organi[sz]ation)|this role|this position|'
                          r'above|previous answer|where the job is located|when|availability|start date|available|'
+                         r'(?:our|local|the posted) (?:office|location)|(?:in.office|on.site|relocat\w*)|'
+                         r'if (?:you selected|yes|so|applicable)|(?:how|where) did you (?:first )?(?:hear|learn|find)|'
                          r'requirements?|(?:former|prior|previous) (?:employee|worker|employment)|'
                          r'(?:ever|previously) (?:been |been previously )?(?:employed|worked))\b', q)
             or re.search(r'\b(?:worked|employed)\b.*\b(?:us|our|before)\b', q)):
@@ -288,10 +294,18 @@ def travel_limit(question):
                         r'(?P<limit>\d+)\s*(?:%|percent)', question.rstrip(' ?'))
 
 
-def configured_answer(field, question, rules, *, ats=''):
+def configured_answer(field, question, rules, *, ats='', source_url=''):
     if field.file_upload or cover_field(field):
         return None
     source_question = re.sub(r'^(?:where|how) did you (?:first )?hear about\b', 'how did you hear about', question)
+    if re.fullmatch(r'let us know which specific channel/event/medium/etc you heard about us', question):
+        source_question = 'how did you hear about us'
+    if question == 'do you have experience working at a fast-paced, early-stage startup':
+        source_question = 'startup experience'
+    if question == 'are you above the age of 18':
+        source_question = 'are you over the age of 18'
+    if question == 'years of experience':
+        source_question = 'how many years of professional experience do you have'
     rule = matching_rule(question, rules) or matching_rule(source_question, rules)
     if rule:
         value = (rule.answer or '').strip()
@@ -312,8 +326,15 @@ def configured_answer(field, question, rules, *, ats=''):
             if not choices and not limit_yes:
                 choices = [v for label, v in labels if label.startswith(answer)]
             if not choices and answer == 'job board' and source_question.startswith('how did you hear about '):
-                choices = [v for label, v in labels if re.match(
-                    r'^(?:other job boards?\b|job posting on .+\bother job boards?\b|career platform \()', label)]
+                for pattern in (
+                    r'(?:external |other |online )?job boards?(?: \(.+\))?|job posting on .+\bother job boards?',
+                    r'career platform \(.+\)',
+                ):
+                    choices = [v for label, v in labels if re.fullmatch(pattern, label)]
+                    if choices:
+                        break
+                if not choices:
+                    return job_board_proposal(labels, field.type, source_url)
             value = (choices if field.type == 'multi_select' else choices[0]) if len(choices) == 1 else None
         else:
             value = _choice(field, value)
@@ -322,6 +343,21 @@ def configured_answer(field, question, rules, *, ats=''):
         return Answer(value=value, source='standard answer', needs_review=rule.flag,
                       reason=rule.note or 'Matched a standard answer.')
     return None
+
+
+def job_board_proposal(options, kind, url):
+    boards = [(value, label) for label, value in options if re.fullmatch(
+        r'indeed(?:\.com)?|linkedin(?: job (?:posting|board))?|glassdoor|built ?in', label)]
+    if not boards:
+        return Answer(reason='No offered option clearly matches your saved Job Board answer.')
+    host = re.sub(r'^https?://(?:www\.)?', '', url or '').split('/', 1)[0].lower()
+    exact = [value for value, label in boards if host == label.split(' job ', 1)[0].replace(' ', '').removesuffix('.com') + '.com']
+    value = exact[0] if len(exact) == 1 else boards[0][0]
+    value = [value] if kind == 'multi_select' else value
+    if len(exact) == 1:
+        return standard(value, 'Matched the named job board in the original posting link.')
+    return Answer(value=value, needs_review=True, source='source proposal',
+                  reason='This is an offered job board. Confirm the specific site where you found this posting.')
 
 
 def survey_answer(field, profile, *, ats):
@@ -435,14 +471,16 @@ def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country='
     labels = {option.value: option.label for option in field.options}
     selected = value if isinstance(value, list) else [value]
     text = '\n'.join(labels.get(choice, choice) for choice in selected)
-    legal_key = eligibility_key(field, company, country)
+    legal_field = contextual_eligibility(field, profile or {})
+    legal_key = eligibility_key(legal_field, company, country)
     if legal_key and legal_key.endswith(':limited'):
         legal_key = None
     binary = None
     if legal_key:
         binary = next((choice for choice in ('Yes', 'No')
                        if normalize(text) == choice.lower() or eligibility_choice(field, legal_key, choice) == value), None)
-    key = memory_key(field, company, requisition_key(job), country=country, reuse_eligibility=bool(binary))
+    key = (answer_key(legal_key) if binary else
+           memory_key(field, company, requisition_key(job), country=country, reuse_eligibility=False))
     if not key:
         return
     memory = dict(question=field.label, answer=binary or text, finder_id=finder_id, approved_at=stamp)
@@ -472,26 +510,74 @@ def eligibility_choice(field, key, text):
     return _profile_choice(field, text, f'profile.{fact}.{region}', {}, {})
 
 
+def contextual_eligibility(field, profile):
+    """Use an employer instruction as the question only on its matching shorthand control."""
+    q = normalize(field.label).rstrip('?.: ')
+    description = question_context(field).rstrip('?.: ')
+    if q == 'visa support' and re.fullmatch(rf'do you require any visa support to work in (?:the )?{US}', description):
+        return field.model_copy(update={'label': 'Do you require visa sponsorship in the United States?', 'description': ''})
+    if q == 'work authorization & sponsorship' and re.fullmatch(
+            rf'will you now or in the future require employer sponsorship for {US} employment visa status', description):
+        return field.model_copy(update={'label': 'Will you now or in the future require visa sponsorship in the United States?',
+                                        'description': ''})
+    if (re.fullmatch(r'will you now,? or in the future,? require visa sponsorship to work in the country that you are residing in', q)
+            and label_country(profile.get('country') or '') == 'United States'):
+        return field.model_copy(update={'label': 'Will you now or in the future require visa sponsorship in the United States?'})
+    return field
+
+
+def travel_proposal(field, q, cfg):
+    if cfg and (travel := matching_rule('what percent of travel are you available for', cfg.standard_answers)):
+        if (cap := re.search(r'\b(\d+)\s*%', travel.answer or '')) and field.type == 'single_select':
+            cap = int(cap[1])
+            if band := re.fullmatch(r'are you comfortable with (\d+)[–-](\d+)% domestic travel per year', q):
+                if int(band[1]) <= cap < int(band[2]) and (value := _choice(field, 'No')) is not None:
+                    return Answer(value=value, source='workplace proposal', needs_review=True,
+                                  reason=f'Your saved travel limit is {cap}%. This option asks about a higher maximum.')
+            if q == 'what’s your ability to travel for this role and for most jobs':
+                for option in field.options:
+                    band = re.fullmatch(r'(\d+)[–-](\d+)%', option.label)
+                    if band and int(band[1]) <= cap <= int(band[2]):
+                        return Answer(value=option.value, source='workplace proposal', needs_review=True,
+                                      reason=f'This range includes your saved {cap}% travel limit. Confirm the employer’s interpretation.')
+    return None
+
+
 def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='', profile=None):
     """Resolve a saved screening answer or a proposal identically on old and new cards."""
     company = job['company']
+    field = contextual_eligibility(field, profile or {})
     key = screening_key(field, company)
     q = normalize(field.label).rstrip('?.: ')
     if not key and human_only(field):
         return None
     explicit_rules = cfg.standard_answers[:cfg._private_rule_count] if cfg else ()
-    explicit = configured_answer(field, q, explicit_rules, ats=ats)
-    if explicit and (explicit.value or explicit.reason != 'Needs your answer: no unique matching option.'):
+    explicit = configured_answer(field, q, explicit_rules, ats=ats, source_url=job.get('url'))
+    workplace = workplace_answer(field, q, job, profile or {}, cfg) if cfg and ats != 'workday' else None
+    if explicit and not workplace and (explicit.value or explicit.reason != 'Needs your answer: no unique matching option.'):
         return explicit
     legal_key = eligibility_key(field, company, country)
     memory = memories.get(answer_key(legal_key)) if legal_key else None
     sponsorship = legal_key and legal_key.startswith('visa_sponsorship:')
     if sponsorship:
+        if ats == 'workday' and legal_key.split(':')[1] != country:
+            return Answer(reason='The sponsorship question does not match the Workday posting country.')
         timing = legal_key.rsplit(':', 1)[1]
         prefix = legal_key.rsplit(':', 1)[0] + ':'
         periods = {when: row for when in ('now', 'future')
                    if (row := memories.get(answer_key(prefix + when)))}
         combined = memories.get(answer_key(prefix + 'both'))
+        if prefix == 'visa_sponsorship:United States:':
+            records = [row for row in [combined, *periods.values()] if row]
+            saved = {normalize(row['answer']) for row in records}
+            if saved == {'no'}:
+                memory = memory or max(records, key=lambda row: row['approved_at'])
+            elif saved == {'yes', 'no'}:
+                if timing not in periods:
+                    return Answer(source='answer memory',
+                                  reason='Your saved US sponsorship answers disagree. Confirm the answer for this timeframe.')
+                combined = None
+                periods = {timing: periods[timing]}
         newer = {when: row for when, row in periods.items()
                  if not combined or row['approved_at'] >= combined['approved_at']}
         # A combined No covers both periods. A combined Yes does not say which period.
@@ -537,7 +623,14 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
             memory = memories.get(label_key(q))
     if memory and (value := remembered_choice(field, memory['answer'])):
         return saved_screening_answer(memory, value)
-    configured = explicit or (configured_answer(field, q, cfg.standard_answers, ats=ats) if cfg else None)
+    if workplace:
+        return workplace
+    if (proposal := travel_proposal(field, q, cfg)) and not (explicit and explicit.value):
+        return proposal
+    if legal_key and (text := eligibility_profile_value(profile or {}, legal_key)):
+        if (value := eligibility_choice(field, legal_key, text)) is not None:
+            return standard(value, 'Matched your work eligibility profile.', 'profile.' + legal_key.replace(':', '.'))
+    configured = explicit or (configured_answer(field, q, cfg.standard_answers, ats=ats, source_url=job.get('url')) if cfg else None)
     requires_review = EXPORT_QUESTION.fullmatch(q) or (key and key.startswith(
         ('cjis-requirement:', 'verify-identity-')))
     if configured and configured.value and requires_review and configured.value == remembered_choice(field, 'Yes'):
@@ -561,6 +654,101 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
     return None
 
 
+def combined_eligibility_answer(field, q, job, profile, cfg, memories, ats, country):
+    if re.fullmatch(r'are you authori[sz]ed to work in (?:the )?us or canada', q):
+        if any((answer := _country_answer(profile, 'work_authorization', region)) and answer[1] == 'Yes'
+               for region in ('United States', 'Canada')):
+            if (value := _choice(field, 'Yes')) is not None:
+                return standard(value, 'Your profile confirms work authorization in an accepted country.', 'profile.work_authorization')
+    if (country == 'United States' and re.fullmatch(
+            r'are you legally eligible to work in the country where this role is advertised, and will you '
+            r'need visa sponsorship now or in the future to remain eligible', q)):
+        answers = []
+        for question in ('Are you authorized to work in the United States?', 'Do you require visa sponsorship in the United States?'):
+            control = field.model_copy(update={'label': question, 'type': 'boolean', 'options': []})
+            answers.append(resolve_screening_answer(control, job, memories, ats=ats, cfg=cfg,
+                                                    country=country, profile=profile))
+        authorized, sponsor = answers
+        if (authorized and sponsor and not authorized.needs_review and not sponsor.needs_review
+                and authorized.value == 'Yes' and sponsor.value == 'No'):
+            if (value := _choice(field, "Yes, I'm eligible and won't need sponsorship")) is not None:
+                return standard(value, 'Matched your US work authorization and sponsorship answers.', 'confirmed_equivalent')
+    return None
+
+
+NYC = r'\b(?:nyc|new york(?: city)?)\b'
+SF = r'\b(?:san francisco|sf)\b'
+OFFICE = r'\b(?:office|on[ -]?site|in person|hybrid|on location|in[ -]person|hq|anchor days)\b'
+
+
+def workplace_answer(field, q, job, profile, cfg):
+    if field.type not in ('text', 'textarea', 'single_select', 'multi_select', 'boolean', 'location') or field.survey:
+        return None
+    if re.search(r'\b(?:preferred office|office location of choice)\b', q):
+        return configured_answer(field, 'preferred office', cfg.standard_answers)
+    if re.fullmatch(r'where do you plan on working from \(for payroll tax purposes\)|'
+                    r'please indicate where you would be located for this role', q):
+        if (location := profile.get('location')) and (value := _choice(field, location)) is not None:
+            return standard(value, 'Current residence from your profile.', 'profile.location').model_copy(update={
+                'needs_review': True, 'reason': 'Proposed your current residence. Confirm where you would work for this role.',
+            })
+        return None
+    has_named_site = re.search(f'{NYC}|{SF}|\\b(?:palo alto|chicago)\\b', q)
+    generic_site = re.search(r'\b(?:from|in|at) (?:our|the) (?:local )?office\b|'
+                             r'\b(?:fully in.office|anchor days|one of our hubs|our us office|'
+                             r'at the location where this position is posted)\b', q)
+    where = q if has_named_site else normalize(job.get('location') or '') if generic_site else ''
+    nyc, sf = bool(re.search(NYC, where)), bool(re.search(SF, where))
+    offices = re.search(OFFICE, q) or re.search(r'\b(?:in-office|willing to relocate|willing to move)\b', q)
+    if not office_question(q, offices):
+        return None
+    if re.match(r'^(?:are you|do you) (?:currently )?(?:located|based|live|reside)\b', q) and not re.search(
+            r'\bor (?:would|will|can|are you willing|willing)\b', q):
+        # A compound question that also requires current local residence can be
+        # answered No when a confirmed residence rules out that requirement.
+        region = normalize(profile.get('state') or '')
+        local_states = {'ny', 'new york', 'nj', 'new jersey', 'ct', 'connecticut'} if nyc else {'ca', 'california'}
+        home_country = country_name(profile.get('country') or '')
+        if nyc != sf and home_country == 'United States' and region and region not in local_states:
+            if (value := _choice(field, 'No')) is not None:
+                return standard(value, 'Your current city is outside the requested area.', 'profile.city')
+        return None
+    private = cfg.standard_answers[:cfg._private_rule_count]
+    in_nyc = matching_rule('able to work in nyc', private)
+    willing = matching_rule('willing to relocate', private)
+    if not (in_nyc and normalize(in_nyc.answer or '') == 'yes'):
+        return None
+    relocates = willing and normalize(willing.answer or '') == 'yes'
+    if not (nyc or sf or re.search(r'\b(?:chicago|palo alto|us office)\b', where + ' ' + q)):
+        return None
+    if relocates and profile.get('city') and (nyc or sf):
+        here = re.search(NYC if nyc else SF, normalize(profile['city']))
+        if not here:
+            choices = [o for o in field.options if o.value and
+                       (re.search(r'\b(?:willing|open|require)\b.{0,24}\b(?:relocat\w*|move)\b', normalize(o.label))
+                        or re.search(r'\bwould require relocation\b', normalize(o.label))) and
+                       not re.search(r'\bnot willing|not open\b', normalize(o.label))]
+            if len(choices) == 1:
+                return standard(_choice(field, choices[0].label), 'Matched your saved willingness to relocate.')
+    if (value := _choice(field, 'Yes')) is None:
+        return None
+    if nyc and re.fullmatch(
+            rf'(?:are you (?:able|willing) to work|can you work) (?:from |in |at )?(?:our |the )?'
+            rf'{NYC} office(?: (?:up to |at least )?[1-4] days per week)?', q):
+        return standard(value, 'Matched your saved willingness to work in the New York office.')
+    if re.search(r'\b(?:overnight|weekends?|out of hours)\b|relocate to (?!new york|nyc|san francisco|chicago)', q):
+        return None
+    return Answer(value=value, source='workplace proposal',
+                  reason='Confirm this schedule. The proposed answer uses your saved office and relocation preferences.',
+                  needs_review=True)
+
+
+def office_question(question, office_word):
+    return (office_word and re.search(r'\b(?:willing|able|open to|commit|excited|align|would you|could you)\b', question)
+            or re.match(r'^are you (?:currently )?(?:based in|located in) .+\b(?:area|office)\b', question)
+            or re.search(r'\bprioritizing candidates based in one of our hubs\b', question))
+
+
 def saved_screening_answer(memory, value):
     answer = standard(value, 'Approved for ' + memory['question'], 'answer memory')
     answer.evidence = [dict(finder_id=memory['finder_id'], question=memory['question'],
@@ -572,7 +760,7 @@ def motivation_question(field, company):
     if (field.type not in ('text', 'textarea') or field.file_upload or field.survey or field.alternative_group
             or cover_field(field) or human_only(field)):
         return False
-    q = normalize(field.label).rstrip('?.: ')
+    q = re.sub(r'^\(in [^)]+\) ', '', normalize(field.label)).rstrip('?.: ')
     name = normalize(company)
     if name and re.match(rf'why {re.escape(name)}(?:$|[?,])', q):
         return True
@@ -582,14 +770,18 @@ def motivation_question(field, company):
         r'why (?:us|(?:this|our) (?:company|role|position|opportunity))(?:$|[?,])'
         r'|why (?:are you interested in|do you want to (?:join|work|apply)|does this role interest you)\b'
         r'|why (?:are you excited about|do you want to be (?:a )?part of)\b'
-        r'|what (?:excites|interests|attracts) you\b|what made you want to (?:apply|join|work)\b'
+        r'|what (?:excites|interests|attracts|draws) you\b|what made you (?:want to )?(?:apply|join|work)\b'
+        r'|what about .+\b(?:appealing|excited|excites|interests)\b|what .+ makes (?:you|it) (?:excited|an appealing)\b'
         r'|which .+ value resonates\b', q))
 
 
-def deck_evidence(rows, profile):
+def deck_evidence(rows, profile, store=None, scope=None):
     evidence = draft_evidence(rows, profile)
     evidence['experience'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
                               and '.bullet.' in row['key'] and isinstance(row['value'], str)]
+    evidence['education'] = [row for row in rows if usable(row) and row['key'].startswith('education.')]
+    if store and (settings := store.get(scope, 'settings', 'finder_criteria')):
+        evidence['criteria'] = settings.get('selections')
     return evidence
 
 
@@ -635,6 +827,174 @@ def motivation_proposal(field, job, evidence):
                   evidence=citations)
 
 
+def field_proposal(field, job, evidence):
+    if field.survey or field.alternative_group or human_only(field) or cover_field(field):
+        return None
+    if motivation_question(field, job['company']):
+        return motivation_proposal(field, job, evidence)
+    if job.get('posting_flag') or clean_posting(field.label)[1]:
+        return None
+    q = normalize(field.label).rstrip('?.: ')
+    return (search_preference_answer(field, q, evidence.get('criteria'), job)
+            or experience_proposal(field, job, q, evidence.get('experience', [])))
+
+
+def acknowledgement_proposal(field):
+    if (value := acknowledgement_yes(field)) is not None:
+        return Answer(value=value, source='acknowledgement proposal', needs_review=True,
+                      reason='Review the employer’s instructions before approving this acknowledgement.')
+    return None
+
+
+def salary_answer(f, q, job, cfg):
+    a = Answer(reason=(cfg.fallback_salary_text if cfg else '') or 'Confirm a salary expectation for this question.')
+    salary = posting_salary(job)
+    band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary, re.I)
+    expectation = re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
+    estimated = False
+    asks_for_number = f.type == 'number' or re.search(r'\b(?:number|numeric|amount|figure|range)\b', q)
+    asks_for_saved_us_range = (cfg and cfg._private_salary_range and f.type in ('text', 'textarea')
+                               and (q == 'desired salary or hourly rate' or
+                                    not re.search(r'\b(?:hour|hourly|eur|gbp|cad)\b', q)))
+    if not band and expectation and (f.required and asks_for_number or asks_for_saved_us_range):
+        if cfg and not re.search(r'history|previous|current salary|earned', q) and (estimate := estimated_salary(cfg)):
+            low, high = estimate
+            salary = f'${low:,}–${high:,}'
+            band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary)
+            estimated = True
+    if band and expectation and not re.search(r'history|previous|current salary|earned', q):
+        reason = ('Used your saved fallback salary range because the posting listed no pay range.'
+                  if estimated else 'Used the advertised pay range: ' + salary)
+        if f.type in ('text','textarea'):
+            value = salary
+            if re.fullmatch(rf'(?:USD\s*\$?|US\$)\s*{re.escape(band[0])}\s*(?:/|per\s+)?'
+                            r'(?:year|annum|annual(?:ly)?)?', salary.strip(), re.I):
+                value = '–'.join('$' + format(amount(v), ',.2f').rstrip('0').rstrip('.') for v in band.groups())
+            a = standard(value, reason)
+        elif f.type == 'number':
+            units = 'USD per year' if estimated else salary
+            if not any(re.search(term, q, re.I) and not re.search(term, units, re.I)
+                       for term in (r'annual|year', r'hour', r'\bUSD\b', r'\bCAD\b', r'\bEUR\b', r'\bGBP\b')):
+                midpoint = round((amount(band[1]) + amount(band[2])) / 2)
+                if cfg and cfg.salary_floor and midpoint < cfg.salary_floor and not re.search(r'hour|CAD|EUR|GBP', units, re.I):
+                    a = Answer(reason='The advertised midpoint is below your saved salary floor.')
+                else:
+                    origin = 'estimated' if estimated else 'advertised'
+                    a = standard(str(midpoint), f'Midpoint of the {origin} range {salary}.')
+        if estimated and a.value:
+            if f.type in ('text', 'textarea') and re.search(r'\b(?:variable|bonus|commission)\b', q):
+                a.value = f'My target base salary is {salary} USD. I would discuss variable compensation based on the package.'
+            a = a.model_copy(update={'needs_review': True})
+    return a
+
+
+def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country):
+    q = normalize(field.label).rstrip('?.: ')
+    us_citizenship = re.fullmatch(
+        rf'what is your current right to work status|'
+        rf'this position requires us citizenship\. do you meet this requirements?|'
+        rf'are you currently authorized to reside and work in the country where this role is based|'
+        rf'are you (?:currently |legally )?authorized to work (?:without restriction )?in (?:the )?{US}'
+        rf'(?: for any employer without any restrictions| on a full-time basis without restriction and without '
+        rf'visa sponsorship of any kind)?', q)
+    citizenship_adds_detail = any(word in q for word in ('citizenship', 'status', 'reside', 'restriction'))
+    if cfg and us_citizenship and citizenship_adds_detail:
+        citizen = matching_rule('are you a us citizen', cfg.standard_answers)
+        if citizen and normalize(citizen.answer or '') == 'yes' and (
+                'where this role is based' not in q or country == 'United States'):
+            if (value := _choice(field, 'US Citizen' if 'status' in q else 'Yes')) is not None:
+                return standard(value, 'Matched the saved answer confirming US citizenship.', 'profile.citizenship')
+    if q == 'which country do you intend to work from' and country_name(profile.get('country') or '') == 'United States':
+        if (value := _choice(field, 'United States', country_options=True)) is not None:
+            return Answer(value=value, source='workplace proposal', needs_review=True,
+                          reason='Proposed the country in your profile. Confirm where you would work for this role.')
+    if q == 'what is your mailing address' and all(profile.get(k) for k in ('street_address', 'city', 'state', 'postal_code')):
+        return standard(f"{profile['street_address']}, {profile['city']}, {profile['state']} {profile['postal_code']}",
+                        'Matched the address in your profile.', 'profile.street_address')
+    if q == 'do you reside on the west coast' and normalize(profile.get('state') or '') in ('il', 'illinois'):
+        if (value := _choice(field, 'No')) is not None:
+            return standard(value, 'Matched the state in your profile.', 'profile.state')
+    if q == 'are you able to work in the us and located in eastern or central timezone':
+        auth = _country_answer(profile, 'work_authorization', 'United States')
+        if auth and auth[1] == 'Yes' and normalize(profile.get('city') or '') == 'chicago':
+            if (value := _choice(field, 'Yes')) is not None:
+                return standard(value, 'Your profile confirms US work authorization and Chicago residence.', auth[0])
+    if q in ('preferred name', 'preffered name') and profile.get('first_name'):
+        if (value := _choice(field, profile['first_name'])) is not None:
+            return Answer(value=value, source='profile.first_name', needs_review=True,
+                          reason='Proposed the first name in your profile. Edit if you use a different preferred name.')
+    if cfg and q.startswith('while ') and 'nights and weekend' in q and 'type of environment' in q:
+        nights = matching_rule('available to work nights and weekends', cfg.standard_answers)
+        if nights and normalize(nights.answer or '') == 'yes' and field.type in ('text', 'textarea'):
+            return Answer(value='I’m available to work evenings and weekends when the role requires it.',
+                          source='workplace proposal', needs_review=True, reason='Based on your saved schedule preference.')
+    return (education_answer(field, q, evidence.get('education', []))
+            or start_date_answer(field, q, profile)
+            or combined_eligibility_answer(field, q, job, profile, cfg, memories, ats, country)
+            or (salary_answer(field, q, job, cfg) if question_category(q) == 'salary' else None))
+
+
+def posting_eligibility_proposal(field, form, job, memories, profile, cfg):
+    # A US Finder listing can resolve to a form shared by offices in more than
+    # one country. Show the US answer for review, scoped to that listing.
+    if (form.ats == 'workday' or not form.locations or form.country
+            or label_country(job.get('location') or '') != 'United States'
+            or label_country(form.locations[0]) != 'United States'
+            or not any(label_country(site) not in ('', 'United States') for site in form.locations[1:])):
+        return None
+    region = 'United States'
+    if not eligibility_key(field, job['company'], region):
+        return None
+    answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg, country=region, profile=profile)
+    if answer and answer.value and not answer.needs_review:
+        return answer.model_copy(update={'source': 'eligibility proposal', 'needs_review': True,
+            'reason': 'Proposed for the US listing. The employer form is also used for positions in another country.'})
+    return None
+
+
+def resolve_follow_ups(form, answers):
+    """Complete optional text follow-ups only when their confirmed trigger is false."""
+    parents = []
+    for index, field in enumerate(form.fields):
+        answer = answers.get(field.id, {})
+        if answer.get('source') == 'derived follow-up':
+            answer = answers[field.id] = Answer().model_dump()
+        q = normalize(field.label)
+        if field.type in ('boolean', 'single_select', 'multi_select'):
+            parents.append(field)
+        if (field.required or field.type not in ('text', 'textarea') or answer.get('value')
+                or answer.get('source') == 'job_answer' or not parents or human_only(field)):
+            continue
+        parent = parents[-1]
+        if re.match(r'^if (?:you (?:were|selected)|referred).*\breferr', q):
+            parent = next((f for f in reversed(parents) if re.match(
+                r'(?:where|how) did you .*hear|were you referred', normalize(f.label))), None)
+            if parent is None:
+                continue
+            excludes = r'^(?!no\b)' if re.match(r'were you referred', normalize(parent.label)) else r'referr'
+            applies = True
+        elif re.match(r'^if you selected [“"\x27]?other\b', q):
+            excludes = r'\bother\b'
+            applies = any(re.search(excludes, normalize(o.label)) for o in parent.options)
+        elif re.match(r'^(?:please provide visa status|if you do require immigration support|if so,? please describe your current visa status)', q):
+            parent = next((f for f in reversed(parents) if 'sponsor' in normalize(f.label)), parent)
+            excludes = r'^(?!no\b)'
+            applies = 'sponsor' in normalize(parent.label)
+        elif re.match(r'^if yes\b', q):
+            excludes = r'^(?!no\b)'
+            applies = index > 0 and parent == form.fields[index - 1]
+        else:
+            continue
+        previous = answers.get(parent.id, {})
+        if not applies or not previous.get('value') or previous.get('needs_review'):
+            continue
+        values = previous['value'] if isinstance(previous['value'], list) else [previous['value']]
+        options = {o.value: o.label for o in parent.options}
+        if all(not re.search(excludes, normalize(options.get(v, v))) for v in values):
+            answers[field.id] = standard('Not applicable', 'The previous answer makes this follow-up inapplicable.',
+                                         'derived follow-up').model_dump()
+
+
 def blank_website(field, cfg):
     return (cfg and 'website' in cfg.model_fields_set and not cfg.website and not field.required
             and LABELS.get(normalize(field.label).rstrip('?.: ')) == 'website')
@@ -646,9 +1006,9 @@ def review_question_ids(fields, answers, letter_field_ids=()):
     questions = []
     for field in fields:
         key = field['id']
-        if field['type'] == 'hidden' or field.get('alternative_group') in filled_groups:
-            continue
         answer = answers.get(key) or {}
+        if field['type'] == 'hidden' or (field.get('alternative_group') in filled_groups and not answer.get('value')):
+            continue
         if not answer.get('value') and (field['required'] or answer.get('needs_review')):
             questions.append(key)
         elif answer.get('needs_review') and key not in letter_field_ids:
@@ -673,15 +1033,20 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
             answers[field.id] = answer.model_dump()
         elif field.type not in ('hidden', 'unsupported', 'file') and not field.alternative_group:
             screen = screening_key(field, job['company'])
-            if stored.get('value') and not screen and human_only(field):
-                answers[field.id] = Answer(
-                    reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
+            if not screen and human_only(field):
+                if proposal := acknowledgement_proposal(field):
+                    answers[field.id] = proposal.model_dump()
+                elif stored.get('value'):
+                    answers[field.id] = Answer(
+                        reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
             refresh_fact = (source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.')) or
-                            source in ('confirmed_equivalent', 'profile.start_date') or
+                            source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
+                                       'profile.street_address', 'profile.citizenship') or
+                            source == 'profile.education' and field.section != 'Education' or
                             source == 'answer memory' and _eligibility_scope(normalize(field.label), job['company']))
-            is_eligibility = eligibility_key(field, job['company'], country)
+            is_eligibility = eligibility_key(contextual_eligibility(field, profile), job['company'], country)
             if (stored.get('value') and not stored.get('needs_review')
                     and stored.get('source') not in ('answer memory', 'standard answer')
                     and not (is_eligibility or refresh_fact or screen)):
@@ -690,33 +1055,45 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 answers[field.id] = survey_answer(field, profile, ats=form.ats).model_dump()
                 continue
             answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg, country=country, profile=profile)
-            if answer and (answer.source in ('answer memory', 'standard answer', 'eligibility proposal')
-                           or answer.value and not stored.get('value')):
+            if answer and (answer.source in ('answer memory', 'standard answer', 'eligibility proposal', 'workplace proposal',
+                                             'source proposal')
+                           or answer.value and (not stored.get('value') or is_eligibility)):
                 answers[field.id] = answer.model_dump()
+            elif candidate and not field.survey and (not stored.get('value') or refresh_fact) and (
+                    fact := from_candidate_facts(field, job, profile, cfg, evidence, memories, form.ats, country)):
+                answers[field.id] = fact.model_dump()
+            elif not country and candidate and (proposal := posting_eligibility_proposal(field, form, job, memories, profile, cfg)):
+                answers[field.id] = proposal.model_dump()
+            elif (candidate and not stored.get('value') and form.ats == 'greenhouse'
+                  and field.section == 'Education' and not education_list(field)):
+                answers[field.id] = hosted_answer(field, profile, evidence.get('education', [])).model_dump()
             elif (is_eligibility or refresh_fact) and (candidate or source == 'answer memory'):
                 answers[field.id] = Answer().model_dump()
                 pending.append(field)
             elif not stored.get('value') and blank_website(field, cfg):
                 answers[field.id] = standard(None, 'No website in your profile.', 'profile.website').model_dump()
-            elif (stored.get('source') in ('letter template', 'experience draft') and not cover_field(field)
-                  or not stored.get('value') and motivation_question(field, job['company'])):
-                proposal = motivation_proposal(field, job, evidence) if motivation_question(field, job['company']) else None
-                answers[field.id] = (proposal or Answer()).model_dump()
-            elif not stored.get('value'):
-                pending.append(field)
-    if not pending or not candidate:
-        return
-    # An older card's selected work country can differ from a newly drafted one.
-    drafted = profile_draft(form, job, profile, {}, evidence, use_drafted_country=False).answers
-    for field in pending:
-        answer = drafted[field.id]
-        if answer.value and (answer.source.startswith('profile.') or answer.source in ('saved_answer', 'confirmed_equivalent')):
-            answers[field.id] = answer.model_dump()
+            elif not stored.get('value') or source == 'experience draft' or (
+                    source == 'letter template' and not cover_field(field)):
+                if proposal := field_proposal(field, job, evidence):
+                    answers[field.id] = proposal.model_dump()
+                else:
+                    if stored.get('value'):
+                        answers[field.id] = Answer().model_dump()
+                    pending.append(field)
+    if pending and candidate:
+        # An older card's selected work country can differ from a newly drafted one.
+        drafted = profile_draft(form, job, profile, {}, evidence, use_drafted_country=False).answers
+        for field in pending:
+            answer = drafted[field.id]
+            if answer.value and (answer.source.startswith('profile.') or answer.source in ('saved_answer', 'confirmed_equivalent')):
+                answers[field.id] = answer.model_dump()
+    if form.ats != 'workday':
+        resolve_follow_ups(form, answers)
 
 
 def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=(), authorized=False):
     rows = profile_facts(store, scope)
-    facts = deck_evidence(rows, profile)
+    facts = deck_evidence(rows, profile, store, scope)
     selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
     education = [{k: row[k] for k in ('id','key','value','quote','source_kind','source_ref')}
                  for row in rows if row['id'] in selected_ids]
@@ -742,7 +1119,7 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
                 draft.answers[f.id] = a
             continue
         # "Are you at least 18?" is legal work eligibility, not an age self-identification survey.
-        eligibility_age = re.search(r'\b(?:at least|over|older than) (?:the age of )?1[68]\b|\b1[68] years of age or older|legal working age', q)
+        eligibility_age = re.search(r'\b(?:at least|over|above|older than) (?:the age of )?1[68]\b|\b1[68] years of age or older|legal working age', q)
         if (f.survey or (category == 'demographic' and not eligibility_age)
                 or (form.ats != 'workday' and hispanic_or_latino_question(f.label))):
             a = survey_answer(f, profile, ats=form.ats)
@@ -751,45 +1128,18 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             a = resolved
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
             a = hosted_answer(f, profile, education)
-        elif category == 'salary':
-            a = Answer(reason=cfg.fallback_salary_text or 'Confirm a salary expectation for this question.')
-            salary = posting_salary(job)
-            band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary, re.I)
-            expectation = re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
-            estimated = False
-            if (not band and expectation and f.required and
-                    (f.type == 'number' or re.search(r'\b(?:number|numeric|amount|figure|range)\b', q)) and
-                    not re.search(r'history|previous|current salary|earned', q)):
-                if estimate := estimated_salary(cfg):
-                    low, high = estimate
-                    salary = f'${low:,}–${high:,}'
-                    band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary)
-                    estimated = True
-            if band and expectation and not re.search(r'history|previous|current salary|earned', q):
-                reason = ('Used your saved fallback salary range because the posting listed no pay range.'
-                          if estimated else 'Used the advertised pay range: ' + salary)
-                if f.type in ('text','textarea'):
-                    value = salary
-                    if re.fullmatch(rf'(?:USD\s*\$?|US\$)\s*{re.escape(band[0])}\s*(?:/|per\s+)?'
-                                    r'(?:year|annum|annual(?:ly)?)?', salary.strip(), re.I):
-                        value = '–'.join('$' + format(amount(v), ',.2f').rstrip('0').rstrip('.') for v in band.groups())
-                    a = standard(value, reason)
-                elif f.type == 'number':
-                    units = 'USD per year' if estimated else salary
-                    if not any(re.search(term, q, re.I) and not re.search(term, units, re.I)
-                               for term in (r'annual|year', r'hour', r'\bUSD\b', r'\bCAD\b', r'\bEUR\b', r'\bGBP\b')):
-                        midpoint = round((amount(band[1]) + amount(band[2])) / 2)
-                        if cfg.salary_floor and midpoint < cfg.salary_floor and not re.search(r'hour|CAD|EUR|GBP', units, re.I):
-                            a = Answer(reason='The advertised midpoint is below your saved salary floor.')
-                        else:
-                            origin = 'estimated' if estimated else 'advertised'
-                            a = standard(str(midpoint), f'Midpoint of the {origin} range {salary}.')
-                if estimated and a.value:
-                    a = a.model_copy(update={'needs_review': True})
+        elif (answer := from_candidate_facts(f, job, profile, cfg, facts, memories, form.ats, country)) is not None:
+            a = answer
+        elif not country and (proposal := posting_eligibility_proposal(f, form, job, memories, profile, cfg)):
+            a = proposal
         elif a.value is None and blank_website(f, cfg):
             a = standard(None, 'No website in your profile.', 'profile.website')
-        elif a.value is None and motivation_question(f, job['company']):
+        elif a.value is None and (proposal := field_proposal(f, job, facts)):
             questions.append(f)
-            a = motivation_proposal(f, job, facts) or a
+            a = proposal
         draft.answers[f.id] = a
+    if form.ats != 'workday':
+        values = {key: answer.model_dump() for key, answer in draft.answers.items()}
+        resolve_follow_ups(form, values)
+        draft.answers = {key: Answer.model_validate(value) for key, value in values.items()}
     return draft.answers, questions

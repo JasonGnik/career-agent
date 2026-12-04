@@ -428,7 +428,11 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
     observed = _read(controls, kind, field)
     if not equivalent(field, observed, expected):
         raise ValueError('Filled value did not persist.')
-    if controls.evaluate_all("els=>els.some(e=>e.willValidate && !e.validity.valid)"):
+    # Greenhouse marks each input in a required checkbox group as required.
+    # Only valueMissing on an unselected option is represented by the group's choice.
+    greenhouse_group = kind == 'checkbox' and field.raw_type == 'multi_value_multi_select' and bool(expected)
+    if controls.evaluate_all("""(els,group)=>els.some(e=>e.willValidate && !e.validity.valid &&
+            !(group && e.validity.valueMissing && !e.validity.customError))""", greenhouse_group):
         raise ValueError('Employer control rejected the supplied value.')
     return observed
 
@@ -458,14 +462,15 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
             # Greenhouse pairs a letter upload with an optional, often unmounted
             # manual-paste control. The PDF already supplies this exact letter.
             redundant = field.id in (alternate_text or ()) and field.alternative_group in attached_groups
+            inactive_follow_up = not field.required and answer.source == 'derived follow-up'
             try:
                 controls = _controls(page, form, field)
             except SelectorMissing:
-                if redundant:
+                if redundant or inactive_follow_up:
                     unused_alternatives.append(field.id)
                     continue
                 raise
-            if redundant and not controls.first.is_visible():
+            if (redundant or inactive_follow_up) and not controls.first.is_visible():
                 unused_alternatives.append(field.id)
                 continue
             kind = _kind(controls)
@@ -516,3 +521,21 @@ def readback(page: Page, form: ApplicationForm) -> list[dict]:
         fields.append(dict(index=len(fields), id=f.id, name=f.name, label=f.label or f.id, type=f.type,
                            required=f.required, raw_value=raw, value=display, sha256=proof))
     return fields
+
+
+def has_invalid_controls(page, form, verified_values):
+    groups = {field.name: {'options': [option.value for option in field.options],
+                           'selected': verified_values[field.id]}
+              for field in form.fields
+              if form.ats == 'greenhouse' and field.raw_type == 'multi_value_multi_select'
+              and isinstance(verified_values.get(field.id), list) and verified_values[field.id]}
+    return page.evaluate("""groups => [...document.querySelectorAll('input,select,textarea')].some(e => {
+        if (!e.willValidate || e.validity.valid) return false;
+        if (e.type !== 'checkbox' || !e.form || !e.validity.valueMissing || e.validity.customError ||
+            !Object.hasOwn(groups, e.name)) return true;
+        const group = groups[e.name];
+        if (!group.options.includes(e.value)) return true;
+        const selected = [...e.form.elements].filter(c => c.type === 'checkbox' &&
+            c.name === e.name && c.checked).map(c => c.value).sort();
+        return JSON.stringify(selected) !== JSON.stringify([...group.selected].sort());
+    })""", groups)

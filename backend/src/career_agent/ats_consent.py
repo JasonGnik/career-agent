@@ -30,7 +30,7 @@ _PERSONAL_DECISION = re.compile(
     r'consent(?:s|ed|ing)?|agree(?:s|d|ing)?|opt ?(?:in|out)|subscrib(?:e|ing)|'
     r'certify|arbitration|signature|terms (?:and conditions|of (?:service|use))|'
     r'(?:applicant|application|candidate) (?:declaration|certification)|'
-    r'by (?:submitting|signing|checking|selecting)|(?:i|you) (?:hereby )?'
+    r'by (?:submitting|signing|checking|selecting (?:this (?:box|option)|i agree))|(?:i|you) (?:hereby )?'
     r'(?:accept|affirm|confirm|understand|declare|authorize|authorise)|'
     r'(?:may|can) we (?:contact|email|text|send)|'
     r'(?:email|text|contact) me (?:about|with) (?:future )?(?:job|career) (?:openings|opportunities|alerts)|'
@@ -99,7 +99,9 @@ def _field_text(field: FormField) -> str:
 
 _MARKETING_OR_LEGAL_EXTRA = re.compile(
     r'\b(?:arbitration|background check|drug (?:test|screen)|e-?sign|signature|'
-    r'opt[- ]?in|(?:job|recruiting) alerts?|marketing|(?:sms|text) messages?)\b'
+    r'opt[- ]?(?:in|out)|(?:job|recruiting) alerts?|marketing|(?:sms|text) messages?|'
+    r'(?:future|other) (?:job |employment |career )?opportunities|'
+    r'newsletters?|(?:call|contact|email|text) (?:you|me) about)\b'
 )
 
 # Attest that the application is true/complete, or "I have read and agree to the terms listed above."
@@ -135,10 +137,19 @@ def accept_authorized_acknowledgement(field: FormField) -> str | None:
     Returns 'certification', 'data_processing', or 'privacy'. Excludes marketing
     opt-ins, arbitration, background checks, and signatures.
     """
-    if not field.required or field.type not in ('boolean', 'single_select'):
+    if not field.required or field.type not in ('boolean', 'single_select', 'multi_select'):
+        return None
+    if field.type == 'multi_select' and len(field.options) != 1:
         return None
     text = _field_text(field)
-    if _MARKETING_OR_LEGAL_EXTRA.search(text):
+    if _MARKETING_OR_LEGAL_EXTRA.search(text) or re.search(r'\bpersonally completed\b', text):
+        return None
+    option = _plain(field.options[0].label) if len(field.options) == 1 else ''
+    if ((_plain(field.label) in ('point of data transfer', 'california consumer privacy act (ccpa)',
+                                 'job applicant data privacy notice') and option == 'acknowledge')
+            or option.startswith('i have read and acknowledge ') and 'privacy policy' in option):
+        return 'privacy'
+    if field.type == 'multi_select':
         return None
     if privacy_read_acknowledgement(field):
         return 'privacy'
@@ -150,14 +161,17 @@ def accept_authorized_acknowledgement(field: FormField) -> str | None:
     return None
 
 
-def acknowledgement_yes(field: FormField) -> str | None:
+def acknowledgement_yes(field: FormField) -> str | list[str] | None:
     """The control's Yes/checked value, if this is an Accept-authorized acknowledgement."""
     if not accept_authorized_acknowledgement(field):
         return None
     if field.type == 'boolean' or not field.options:
         return 'Yes'
     labels = {re.sub(r'[^a-z]+', ' ', (o.label or '').casefold()).strip(): o.value for o in field.options if o.value}
-    for key in ('yes', 'i agree', 'i accept', 'i consent', 'agree', 'accept'):
+    for key in ('yes', 'i agree', 'i accept', 'i consent', 'agree', 'accept', 'acknowledge'):
         if key in labels:
-            return labels[key]
+            return [labels[key]] if field.type == 'multi_select' else labels[key]
+    if len(labels) == 1 and any(label.startswith('i have read and acknowledge ') for label in labels):
+        choice = next(iter(labels.values()))
+        return [choice] if field.type == 'multi_select' else choice
     return None

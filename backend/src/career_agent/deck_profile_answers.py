@@ -1,0 +1,253 @@
+"""Map imported candidate facts and stated preferences onto application controls."""
+import re
+from collections import defaultdict
+from datetime import date, datetime
+
+from .application_judgment import normalize
+from .ats_drafting import Answer, _choice
+from .ats_education import main_label, words
+from .profile_projection import usable
+
+
+EDUCATION_PROMPTS = {
+    'degree_held': r'do you have (?:a college|a bachelor.s) degree|did you graduate from a 4.year university',
+    'school': (r'undergraduate institution|university or school attended|(?:school|college|university)(?: name)?'
+               r'|what institution\(s\) did you graduate from|where did you attend and graduate from your undergraduate studies'
+               r'|if you did graduate from a 4.year university, which one did you earn your degree'),
+    'degree': r'(?:highest )?(?:education level|degree(?: type)?)|what (?:college )?degree did you earn',
+    'major': r'(?:undergraduate )?major|field of study|discipline|what was your undergraduate major',
+    'minor': r'(?:academic )?minor',
+    'major_minor': r'what was your major/minor',
+    'graduation': r'date of graduation|graduation date|graduation month and year',
+    'year': r'graduation year|year of graduation',
+    'education': r'education|educational background',
+}
+
+
+def evidence_rows(rows):
+    return [{key: row[key] for key in ('id', 'quote', 'source_kind', 'source_ref') if key in row} for row in rows]
+
+
+def completed_date(value):
+    for fmt in ('%B %Y', '%b %Y', '%b. %Y'):
+        try:
+            month = datetime.strptime(value, fmt).date().replace(day=1)
+        except ValueError:
+            continue
+        return month < date.today().replace(day=1)
+    return False
+
+
+def education_answer(field, question, rows):
+    key = next((key for key, pattern in EDUCATION_PROMPTS.items() if re.fullmatch(pattern, question)), None)
+    if not key:
+        return None
+    requires_completion = key in ('degree_held', 'degree', 'graduation', 'year', 'education') or 'graduate' in question
+    bachelor_required = 'year university' in question or 'bachelor' in question
+    schools = defaultdict(dict)
+    for row in rows:
+        parts = row['key'].split('.')
+        if len(parts) == 3 and parts[0] == 'education' and usable(row):
+            schools[parts[1]].setdefault(parts[2], []).append(row)
+    records = []
+    for record in schools.values():
+        if any(len(items) != 1 or not isinstance(items[0]['value'], str) for items in record.values()):
+            return None
+        data = {key: items[0]['value'] for key, items in record.items()}
+        if requires_completion and not completed_date(data.get('dates', '')):
+            continue
+        level = 3 if re.search(r'\b(?:master|ph\.?d|doctorate|mba)\b', data.get('degree', ''), re.I) else (
+            2 if re.search(r'\b(?:bachelor|b\.?[as]\.?)\b', data.get('degree', ''), re.I) else 1)
+        if ('undergraduate' in question or bachelor_required) and level != 2:
+            continue
+        records.append((level, data, record))
+    if not records:
+        return None
+    highest = max(item[0] for item in records)
+    matches = [item for item in records if item[0] == highest]
+    if len(matches) != 1:
+        return None
+    level, data, record = matches[0]
+    degree = data.get('degree', '')
+    major = data.get('discipline') or (main_label(degree) if re.search(r'\bin\s', degree, re.I) else '')
+    minor_match = re.search(r'\bminor in ([^,;]+)', degree, re.I)
+    minor = data.get('minor') or (minor_match[1] if minor_match else '')
+    graduated = data.get('dates', '')
+    separate = completed_date(graduated)
+    school = data.get('school', '').removesuffix(', UP')
+    values = {
+        'degree_held': 'Yes' if degree and separate and (not bachelor_required or level == 2) else '',
+        'school': school, 'degree': degree, 'major': major, 'minor': minor,
+        'major_minor': ', '.join(filter(None, (major, f'minor in {minor}' if minor else ''))),
+        'graduation': graduated if separate else '',
+        'year': re.search(r'\b(?:19|20)\d{2}\b', graduated)[0] if separate else '',
+        'education': ', '.join(filter(None, (school, degree, graduated))),
+    }
+    value = values[key]
+    if not value or ('graduate' in question and not separate):
+        return None
+    picked = _choice(field, value)
+    if picked is None and field.options:
+        aliases = [value]
+        if key == 'degree' and level == 2:
+            if re.match(r'bachelor of science\b', normalize(degree)):
+                aliases += ['Bachelor of Science', 'BS', 'B.S.']
+            elif re.match(r'bachelor of arts\b', normalize(degree)):
+                aliases += ['Bachelor of Arts', 'BA', 'B.A.']
+            aliases += ["Bachelor's Degree", 'Bachelors']
+        matches = [o.value for o in field.options if o.value and words(o.label) in {words(alias) for alias in aliases}]
+        if len(matches) == 1:
+            picked = matches if field.type == 'multi_select' else matches[0]
+    if picked is not None:
+        return Answer(value=picked, source='profile.education', needs_review=False,
+                      reason='Matched the imported education record.',
+                      evidence=evidence_rows(row for items in record.values() for row in items))
+    return None
+
+
+def start_date_answer(field, question, profile):
+    if not re.fullmatch(r'how quickly are you looking to start a new role|'
+                        r'when (?:is the earliest you can start(?: full time)?|can you start(?: working)?|are you available to start)|'
+                        r'(?:earliest |available )?start date', question):
+        return None
+    if not (value := profile.get('start_date')):
+        return None
+    picked = _choice(field, value)
+    if picked is None and field.type == 'single_select':
+        day = date.fromisoformat(value)
+        season = ('Winter' if day.month in (12, 1, 2) else 'Spring' if day.month <= 5 else
+                  'Summer' if day.month <= 8 else 'Fall')
+        options = [o for o in field.options if o.value and normalize(o.label) in (
+            normalize(f'{season} {day.year}'), normalize(f'{season} {day.year - 1}') if day.month < 3 else '')]
+        if len(options) == 1:
+            return Answer(value=options[0].value, source='profile.start_date', needs_review=True,
+                          reason=f'Your calculated start date is {value}. Confirm the employer’s season label.')
+    if picked is not None:
+        return Answer(value=picked, source='profile.start_date', needs_review=False,
+                      reason='Calculated from your saved start-date preference.')
+    return None
+
+
+# Specific prompts need evidence about the requested action. Broad prompts can
+# use an example suited to the role. Neither implies tools or facts absent from the resume.
+EXPERIENCE_PROMPTS = (
+    (r'\b(?:career accomplishments|hardest problem|proud (?:to share|of)|most impactful thing|most impressive thing|'
+     r'exceptional ability|something cool you.ve built|piece of work|what did you build or try to build)\b',
+     r'\b(?:built|implemented|led|grew|co-founded)\b'),
+    (r'\b(?:case|problem|time)\b.*\b(?:client|business team|production)\b|most recent production software project',
+     r'\b(?:cutover|go-live|hospital implementation)\b'),
+    (r'\b(?:experience|working)\b.*\b(?:large data sets|sql, python|logs, metrics)\b',
+     r'\b(?:python|power bi|thousands of records|resolve issues)\b'),
+    (r'\b(?:fit for this role|aligns with your strengths|good fit|strengths would you bring)\b',
+     r'\b(?:built|implemented|led|grew|co-founded)\b'),
+    (r'\bwhat languages are you most comfortable coding in\b', r'\bbuilt a python\b'),
+    (r'\bexperience working with apis\b', r'\b(?:ticketmaster|api)\b'),
+    (r'\b(?:anything else (?:you want to share|worth sharing)|additional information|personal note)\b',
+     r'\b(?:built|implemented|led|grew|co-founded)\b'),
+    (r'\b(?:most complex product|experience working with healthcare|experience.*external customers)\b',
+     r'\b(?:hospital|clinical|cutover|grand central)\b'),
+    (r'\b(?:biggest challenge|real-world problem would you try to solve)\b',
+     r'\b(?:cutover|go-live|issues|testing)\b'),
+)
+
+EVIDENCED_YES = (
+    (r'^do you have hands-on experience with healthcare systems, apis, or hipaa-compliant patient data\??$',
+     r'\b(?:switch from legacy systems to epic|hospital implementation|grand central implementation)\b'),
+)
+
+EXPERIENCE_PROPOSALS = (
+    (r'^do you have previous experience working with external customers\??$',
+     r'\bgrand central implementation across three hospitals\b'),
+    (r'^when faced with a technical issue .*are you comfortable independently researching, troubleshooting',
+     r'\bresolve issues\b'),
+    (r'^are you comfortable explaining technical concepts .*working with cross-functional teams',
+     r'\bclinical staff, app teams, and leadership\b'),
+    (r'^do you have in-depth knowledge of one or more major ehr systems',
+     r'\b(?:grand central implementation|m-?apped record testing)\b'),
+)
+
+
+def experience_proposal(field, job, question, rows):
+    pattern = next((evidence for prompt, evidence in EVIDENCED_YES if re.search(prompt, question)), None)
+    proposal = next((evidence for prompt, evidence in EXPERIENCE_PROPOSALS if re.search(prompt, question)), None)
+    if (pattern or proposal) and field.type in ('boolean', 'single_select'):
+        matched = [row for row in rows if re.search(pattern or proposal, row['value'], re.I)]
+        if matched and (value := _choice(field, 'Yes')) is not None:
+            return Answer(value=value, source='experience draft' if proposal else 'profile.experience',
+                          needs_review=bool(proposal),
+                          reason='Supported by the documented implementation experience.',
+                          evidence=evidence_rows(matched[:1]))
+    if field.type not in ('text', 'textarea'):
+        return None
+    if re.search(r'\bfavorite activation function\b|^have you used\b', question):
+        return None
+    ai_example = re.search(r'\b(?:ai|llms?|agents?)\b', question) and re.search(
+        r'\b(?:built|describe|tell us|workflow|tools)\b', question)
+    pattern = next((evidence for prompt, evidence in EXPERIENCE_PROMPTS if re.search(prompt, question)), None)
+    if ai_example:
+        pattern = r'\b(?:built a python scheduling engine|agentic|llm|artificial intelligence)\b'
+    if not pattern:
+        return None
+    terms = set(re.findall(r'[a-z]{4,}', question + ' ' + normalize(job.get('title', ''))))
+    candidates = []
+    for row in rows:
+        text = row['value'].strip()
+        if not re.search(pattern, text, re.I) or not re.match(r'[A-Z].+', text):
+            continue
+        # A resume bullet usually omits the subject. Avoid joining unrelated bullets
+        # or answering a follow-up about outcome with a different project.
+        if not re.match(r'(?:Led|Built|Implemented|Managed|Developed|Co-founded|Designed|Grew|Coordinated|Brought)\b', text):
+            continue
+        relevance = len(terms & set(re.findall(r'[a-z]{4,}', normalize(text))))
+        candidates.append((relevance, text, row))
+    if not candidates:
+        return None
+    _, example, row = max(candidates, key=lambda item: item[0])
+    sentences = re.split(r'(?<=[.!?])\s+', example)
+    example = ' '.join(sentences[:2]).rstrip('.')
+    value = 'I ' + example[0].lower() + example[1:] + '.'
+    reason = 'Draft based on a documented example from your background.'
+    if ai_example and not re.search(r'\b(?:ai|llms?|agents?)\b', example, re.I):
+        value = 'A relevant workflow I built was a scheduling tool for software implementations. ' + value
+        reason = 'The resume supports this automation example. Add the AI tools or outcomes the employer asks for.'
+    if 'what languages are you most comfortable coding in' in question:
+        value = 'Python is the language I used for my scheduling project. ' + value
+    if 'biggest challenge' in question:
+        value = ('I expect a key challenge will be finding and resolving implementation risks early while keeping '
+                 'the teams responsible for the rollout aligned.')
+    if 'real-world problem would you try to solve' in question:
+        value = ('I would test whether it can surface the implementation issues that deserve attention first, '
+                 'so teams can agree on priorities and resolve them before go-live.')
+    return Answer(value=value, needs_review=True, source='experience draft', reason=reason,
+                  evidence=evidence_rows([row]))
+
+
+def search_preference_answer(field, question, criteria, job):
+    """Use saved search selections where the employer asks for a similar preference."""
+    if not criteria or not field.options:
+        return None
+    labels = []
+    if question == 'where would you ideally like to work':
+        for option in field.options:
+            label = re.sub(r' office$', '', normalize(option.label))
+            if any(normalize(city).startswith(label) for city in criteria['cities']):
+                labels.append(option.label)
+    elif question == 'what is your preferred work environment':
+        selected = {'on-site': 'in-office', 'hybrid': 'hybrid', 'remote': 'remote'}
+        workplaces = {selected.get(normalize(value)) for value in criteria['workplace']}
+        labels = [o.label for o in field.options if normalize(o.label) in workplaces]
+        arrangement = {'hybrid': 'hybrid', 'onsite': 'in-office', 'remote': 'remote'}.get(job.get('remote_status'))
+        if len(labels) > 1:
+            labels = [label for label in labels if normalize(label) == arrangement]
+    elif question == 'what company stages are you interested in' and criteria['prefer_startups']:
+        labels = [o.label for o in field.options if normalize(o.label) in ('seed', 'series a')]
+    elif (question == 'which industries are you interested in'
+          and 'AI Engineer' in criteria.get('role_categories', [])):
+        labels = [o.label for o in field.options if normalize(o.label) == 'vertical ai']
+    elif (question == 'what type(s) of opportunities are you interested in'
+          and normalize(job.get('employment_type') or '') in ('full-time', 'full time', 'full_time', 'fulltime')):
+        labels = [o.label for o in field.options if normalize(o.label).startswith('full-time operating role')]
+    if labels and (value := _choice(field, '\n'.join(labels))) is not None:
+        return Answer(value=value, source='workplace proposal', needs_review=True,
+                      reason='Proposed from your saved Finder criteria. Adjust it if your preference for this role differs.')
+    return None

@@ -17,6 +17,25 @@ def hidden(node):
             or re.search(r'(?:display:\s*none|visibility:\s*hidden)', node.get('style',''), re.I))
 
 
+def checkbox_parent(fields):
+    """Match a hosted checkbox to its public multi-select by both ID and option label."""
+    options = {f'{field.id}_{option.value}': option.label.strip()
+               for field in fields if field.type == 'multi_select' and field.id.endswith('[]')
+               for option in field.options}
+    return options
+
+
+def normalize_hosted_form(form):
+    """Repair cards saved before the hosted supplement recognized checkbox groups."""
+    if form.ats != 'greenhouse':
+        return form
+    options = checkbox_parent(form.fields)
+    fields = [f for f in form.fields if not (
+        f.type == 'unsupported' and f.raw_type == 'checkbox' and f.id == f.control_id
+        and options.get(f.id) == f.label.strip())]
+    return form.model_copy(update={'fields': fields}) if len(fields) != len(form.fields) else form
+
+
 def supplement(form, markup):
     dom = FormHTML()
     dom.feed(markup)
@@ -45,7 +64,7 @@ def supplement(form, markup):
                                 options=options, section='Education' if education else 'Employer form'))
     flags = ['The employer uses reCAPTCHA. Verification may be required at submission.'] if re.search(
         r'grecaptcha-badge|recaptcha(?:\.net|/enterprise\.js|/api\.js)', markup, re.I) else []
-    return form.model_copy(update={'fields':fields, 'risk_flags':flags})
+    return normalize_hosted_form(form.model_copy(update={'fields':fields, 'risk_flags':flags}))
 
 
 def read_deck_form(posting, *, transport=None):
@@ -113,7 +132,12 @@ def hosted_answer(field, profile, facts):
         value = match[1] if match else ''
     elif prop == 'dates':
         years = re.findall(r'\b(?:19|20)\d\d\b', value)
-        value = (years[0] if key == 'start-year' else years[1]) if len(years) == 2 else ''
+        if len(years) == 2:
+            value = years[0] if key == 'start-year' else years[1]
+        elif len(years) == 1 and key == 'end-year' and re.fullmatch(r'[A-Za-z]+\.? (?:19|20)\d{2}', value.strip()):
+            value = years[0]
+        else:
+            value = ''
     if key == 'discipline':
         value = main_label(value)
     return (Answer(value=value, source='profile.education', reason='Imported education record. Match the employer option.',

@@ -19,7 +19,7 @@ _PLACES = {
     'berlin': 'Germany', 'stockholm': 'Sweden', 'toronto': 'Canada',
     'bengaluru': 'India', 'sao paulo': 'Brazil', 'são paulo': 'Brazil', 'porto alegre': 'Brazil',
     **{place.casefold(): 'United States' for place in (
-        'Atlanta', 'Austin', 'Boston', 'Chicago', 'New York City', 'San Francisco', 'Seattle',
+        'Atlanta', 'Austin', 'Boston', 'Chicago', 'New York City', 'Palo Alto', 'San Francisco', 'Seattle',
         'NYC', 'Washington DC', 'District of Columbia', *US_STATES - {'Georgia'},
     )},
 }
@@ -29,6 +29,7 @@ _COUNTRY_CODES = {'CA': 'Canada', 'SG': 'Singapore', 'DE': 'Germany', 'ES': 'Spa
 # Recognize qualified city/state labels as a whole. An unqualified Georgia or
 # an isolated US state abbreviation can also identify a country.
 _QUALIFIED = {'atlanta, georgia': 'United States', 'new york, ny': 'United States',
+              'chicago, il': 'United States',
               'new york city, ny': 'United States',
               'san francisco, ca': 'United States', 'austin, tx': 'United States',
               'seattle, wa': 'United States', 'washington, dc': 'United States'}

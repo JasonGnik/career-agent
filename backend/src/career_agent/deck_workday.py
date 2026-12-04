@@ -156,8 +156,11 @@ def open_wizard(page, guard, account, event, *, allow_registration=False):
         [...document.querySelectorAll('button,a')].some(b=>/^(apply manually|sign in with email|continue application)$/i.test(b.innerText.trim()))""")
     if manual.count():
         manual.click()
-    with account.signing_in():
-        authenticate(page, guard, account, event, allow_registration=allow_registration)
+    if allow_registration:  # The local fixture exercises the account flow.
+        with account.signing_in():
+            authenticate(page, guard, account, event, allow_registration=True)
+    elif auth_state(page) != 'wizard':
+        raise ValueError('Workday requires an employer account. Continue on the employer site.')
     for _ in range(20):
         step = page.wait_for_function(STEP, timeout=18000).json_value()
         if step.casefold() == 'my information':
@@ -259,8 +262,10 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer, *, a
             guard = WorkdayGuard(context, page, form)
             try:
                 response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
-                if not response or response.status >= 400:
+                if not response:
                     raise ValueError('Workday posting is unavailable.')
+                if response.status >= 400:
+                    raise ValueError(f'Workday posting returned HTTP {response.status} after approval.')
                 open_wizard(page, guard, account, event, allow_registration=allow_registration)
                 for number in range(1, 21):
                     step = page.wait_for_function(STEP, timeout=18000).json_value()
@@ -330,9 +335,9 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer, *, a
                             raise ValueError('Workday requires an attachment and dry-run uploads are disabled.')
                         gap_ids = {step + '/' + f.id for f in gaps}
                         pending = [f.model_copy(update={'required':True}) for f in fields if f.id in gap_ids]
-                        for key in gap_ids:
-                            if answers[key]['source'] != 'requirement proposal':
-                                answers[key]['value'] = None
+                        proposals = {step + '/' + row['id'] for row in rows if row['status'] == 'proposed'}
+                        for key in gap_ids - proposals:
+                            answers[key]['value'] = None
                         card = await_answer(page, step, card, pending, {key:answers[key] for key in gap_ids})
                         candidate_answers.update(gap_ids)
                     for row in rows:

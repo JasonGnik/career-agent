@@ -5,13 +5,35 @@ from playwright.sync_api import sync_playwright
 
 from career_agent.ats_drafting import Answer
 from career_agent.ats_education import education_match, prepare_education
-from career_agent.ats_filler import _read, _set
-from career_agent.ats_schema import FormField, parse_posting
+from career_agent.ats_filler import _read, _set, has_invalid_controls
+from career_agent.ats_schema import ApplicationForm, FormField, Option, parse_posting
 
 
 def education_field(key):
     return FormField(id=key+'--0', name=key, type='text', label=key, raw_type='combobox',
                      required=True, section='Education')
+
+
+def test_greenhouse_checkbox_group_requires_an_approved_option():
+    field = FormField(id='question_2[]', name='question_2[]', label='Source', required=True,
+                      type='multi_select', raw_type='multi_value_multi_select',
+                      options=[Option(value='1', label='Job Board'), Option(value='2', label='Billboard')])
+    form = ApplicationForm(ats='greenhouse', board='demo', job_id='1', title='Engineer',
+                           apply_url='', source_url='', fields=[field])
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content("""<form><input type="checkbox" name="question_2[]" value="1" required>
+          <input type="checkbox" name="question_2[]" value="2" required><input id="other"></form>""")
+        controls = page.locator('input[type=checkbox]')
+        assert has_invalid_controls(page, form, {})
+        observed = _set(page, controls, 'checkbox', field, ['1'])
+        assert observed == ['1']
+        assert not has_invalid_controls(page, form, {field.id: observed})
+        assert has_invalid_controls(page, form, {field.id: ['2']})
+        page.locator('#other').evaluate('(e) => {e.required = true}')
+        assert has_invalid_controls(page, form, {field.id: observed})
+        browser.close()
 
 
 @pytest.mark.parametrize('options,expected', [

@@ -17,6 +17,12 @@ export function AnswerInput({field, value, change, upload, filename}: {
     value={typeof value === 'string' ? value : ''} onChange={e => change(e.target.value)}/>
     <datalist id={choicesId}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</datalist></>;
   if (field.type === 'unsupported') return <p>Complete this control on the employer form.</p>;
+  if (field.type === 'multi_select' && field.options.length === 1) {
+    const [option] = field.options;
+    return <label className="graphite-check"><input id={id} type="checkbox"
+      checked={Array.isArray(value) && value.includes(option.value)}
+      onChange={e => change(e.target.checked ? [option.value] : [])}/>{option.label}</label>;
+  }
   if (['boolean','single_select','multi_select'].includes(field.type)) {
     const multi = field.type === 'multi_select';
     const options = field.type === 'boolean' ? ['Yes','No'].map(v => ({value:v,label:v})) : field.options;
@@ -136,7 +142,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
           {!letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}
         </div> : questions.length ? <div className="graphite-questions">
           {questions.map(field => <div className="graphite-question-item" key={field.id}>
-            <h2><label htmlFor={'question-' + field.id}>{field.label || field.id}</label>
+            <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
               {field.required && <small>Required</small>}
             </h2>
             {field.description && <details className="graphite-instructions">
