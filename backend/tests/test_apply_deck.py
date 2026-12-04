@@ -1096,6 +1096,11 @@ def test_greenhouse_required_data_retention_consent_stays_in_review(store, monke
         page.set_content(misleading)
         assert fill_fields(page, form, draft, {})['missing_required'] == [[consent.id]]
         assert not page.locator('#gdpr_consent_given_1').is_checked()
+        conflicting = markup.replace('<input', '<label>Consent for 600 days <input').replace(
+            'required><label', 'required></label><label')
+        page.set_content(conflicting)
+        assert fill_fields(page, form, draft, {})['missing_required'] == [[consent.id]]
+        assert not page.locator('#gdpr_consent_given_1').is_checked()
         browser.close()
 
 
