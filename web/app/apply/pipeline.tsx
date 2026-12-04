@@ -69,18 +69,19 @@ function PipelineRow({item, status, manual, retry, review}: {
   const [open, setOpen] = useState(false);
   const url = postingLink(item.job);
   const id = item.finder_id;
+  const unconfirmed = item.status === 'submission_unconfirmed';
   const canReview = !manual && id != null && ['ready', 'needs_you'].includes(item.status);
   const materialsPath = id != null ? '/apply-deck/' + id + '/manual-materials'
     : item.id && '/apply-deck/manual-materials?application_id=' + encodeURIComponent(item.id);
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span>{item.job.company || 'Company unavailable'} · {item.job.title || 'Role unavailable'} · {boardName(item.job)} · {status}</span>
-      {manual && <small className="manual-step">{followUpStep(item)}</small>}</summary>
+      {(manual || unconfirmed) && <small className="manual-step">{followUpStep(item)}</small>}</summary>
     {canReview && <p>Review the questions and proposed answers.</p>}
     {canReview && review && <button className="finder-new" onClick={() => review(id)}>Open review card</button>}
     {item.reason && <p>{item.reason}</p>}
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
-    {url && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
+    {url && !unconfirmed && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
     {manual && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath}/>}
     {retry && id != null && item.can_prepare_workday &&
       <button className="finder-new" onClick={() => void retry(id)}>Return Workday job to review</button>}
@@ -105,7 +106,7 @@ export function ApplicationPipeline({items, retry, review, cost}: {
     {cost != null && <p>Total preparation spend ${cost.toFixed(4)}</p>}
     {pipelineGroups.map(group => {
       const entries = rows.filter(row => row.group === group);
-      if (group === 'Fill in progress' && !entries.length) return null;
+      if ((group === 'Fill in progress' || group === 'Submission unconfirmed') && !entries.length) return null;
       return <section key={group}>
         <h3>{group} ({entries.length})</h3>
         {entries.map(({item, status}) => <PipelineRow key={item.id ?? item.finder_id} item={item} status={status}

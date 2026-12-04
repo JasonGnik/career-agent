@@ -28,6 +28,9 @@ LETTER_REASONS = ('Generated cover letter.', 'Reviewed letter.', 'Candidate temp
 # reCAPTCHA's image-challenge frame (bframe); the checkbox anchor and invisible badge are excluded.
 CHALLENGE = 'iframe[src*="/recaptcha/"][src*="bframe"]:visible, iframe[title*="recaptcha challenge" i]:visible'
 CHALLENGE_WAIT_S = 10
+RECEIPT_WAIT_S = 25
+EMAIL_VERIFICATION_REASON = 'Greenhouse requested an email security code before showing a submission receipt.'
+UNCONFIRMED_REASON = 'The submission request was attempted. Check for an employer receipt before taking further action.'
 
 
 def browser_mode(*, live):
@@ -111,7 +114,8 @@ def blocker(page):
 
 def code_inputs(page):
     """The emailed security-code boxes: inputs grouped under the 'Security code' label."""
-    return page.locator('xpath=//*[normalize-space(text())="Security code"]/ancestor::*[count(.//input)>=6][1]//input[not(@type="hidden")]')
+    return page.locator('xpath=//*[normalize-space(text())="Security code"]'
+                        '/ancestor::*[count(.//input)>=6][1]//input[not(@type="hidden")]').filter(visible=True)
 
 
 def enter_code(page, code):
@@ -203,6 +207,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 req = route.request
                 if armed and not sent and submit_enabled() and submit_destination(req, form):
                     sent = True
+                    result['status'] = 'submission_unconfirmed'
                     guarded_transfer(route, receipt=True)
                     return
                 if req.is_navigation_request() and req.frame == page.main_frame:
@@ -305,7 +310,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     button.click(timeout=5000)
                     result['submit_clicked'] = True
                     clicked = monotonic()
-                    deadline = clicked + 25
+                    deadline = clicked + RECEIPT_WAIT_S
                     challenge_since = None
                     while monotonic() < deadline:
                         if not sent and page.locator(CHALLENGE).count():
@@ -313,39 +318,44 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                             challenge_since = challenge_since or monotonic()
                             result['captcha'] = 'image_challenge'
                             if monotonic() - challenge_since > CHALLENGE_WAIT_S:
-                                raise ValueError('reCAPTCHA image challenge appeared after Submit; not submitted.')
+                                raise ValueError('The employer showed an image CAPTCHA before any application request was sent.')
                         elif result.get('captcha') == 'image_challenge' and not sent:
                             result['captcha'] = 'image_challenge_cleared'
                         text = page.locator('body').inner_text(timeout=3000)
-                        if (sent and form.ats == 'greenhouse' and not result.get('security_code')
+                        if (sent and form.ats == 'greenhouse' and result['status'] == 'submission_unconfirmed'
+                                and not result.get('security_code')
                                 and verification_required(text) and code_inputs(page).count()):
+                            result.update(status='verification_pending', reason=EMAIL_VERIFICATION_REASON)
                             # Greenhouse emailed a one-time code. Wait for it once, enter it, resubmit once.
                             code_file = os.getenv('CAREER_SECURITY_CODE_FILE')
                             if not code_file:
-                                raise ValueError('Employer emailed a security code; not submitted.')
+                                break
                             result['security_code'] = 'requested'
                             code = request_code(Path(code_file), company)
                             if not code:
-                                raise ValueError('No security code arrived in time; not submitted.')
+                                raise ValueError('No email security code arrived before the verification window expired.')
                             enter_code(page, code)
                             result['security_code'] = 'entered'
                             sent = False
                             page.evaluate('window.__careerSubmitOnce=true')
                             page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible').last.click(timeout=5000)
-                            deadline = monotonic() + 25
+                            deadline = monotonic() + RECEIPT_WAIT_S
                             continue
                         # Local fixture uses the same URL and an explicit company receipt.
                         local = urlsplit(form.apply_url).hostname in ('127.0.0.1', 'localhost')
                         if sent and (confirmation(text, company, page.url, form.apply_url) or
                                 local and page.url == form.apply_url and confirmation(text, company)):
-                            result.update(status='submitted', evidence={'kind': 'browser_confirmation',
+                            result.update(status='submitted', reason='', evidence={'kind': 'browser_confirmation',
                                           'text': text[:2500], 'url': page.url},
                                           click_to_confirmation_s=round(monotonic() - clicked, 2))
                             result.setdefault('captcha', 'none_visible')
                             break
                         page.wait_for_timeout(150)
                     else:
-                        raise ValueError('Submission confirmation unavailable. Reconcile before any further action.')
+                        if result['status'] == 'needs_manual':
+                            result['reason'] = ('The employer showed an image CAPTCHA before any application request was sent.'
+                                                if result.get('captcha') == 'image_challenge'
+                                                else 'The employer form did not send a submission request.')
                 else:
                     result.update(status='dry_run_filled', reason='Filled, not submitted (dry run)')
             except ValueError as exc:
@@ -353,12 +363,17 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
             except PlaywrightError:
                 result['reason'] = 'Unexpected employer redirect.' if redirected else 'Employer form unavailable or browser control timed out.'
             finally:
-                if sent and result['status'] != 'submitted':
-                    result['status'] = 'verification_pending'
+                armed = False
+                if result['status'] == 'submission_unconfirmed':
+                    result['reason'] = UNCONFIRMED_REASON
                 try:
                     page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
                 except PlaywrightError:
                     pass
         finally:
-            (browser or context).close()
+            try:
+                (browser or context).close()
+            except PlaywrightError:
+                # The browser can disconnect after a dispatch, before returning the result.
+                pass
     return result

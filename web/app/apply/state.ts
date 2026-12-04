@@ -13,6 +13,7 @@ export type Card = {finder_id: number; version: number; deferred_at?:string; sta
   review_question_ids?: string[];
   review_snapshot?: string;
   letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
+  captcha?: 'image_challenge' | 'image_challenge_cleared' | 'none_visible' | null;
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};
 export type SearchRun = {id:string; status:string};
@@ -43,17 +44,18 @@ export function sourceLabel(a: Answer) {
   return 'Standard answer';
 }
 
-export type PipelineItem = Pick<Card, 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at'> & {
+export type PipelineItem = Pick<Card, 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at' | 'captcha'> & {
   id?: string; finder_id?: number; reason?: string; can_prepare_workday?: boolean;
   job: {title?: string; company?: string; url?: string; employer_url?: string; ats?: string; web_fill_supported?: boolean};
 };
 
 export const pipelineGroups = ['To review', 'Fill in progress', 'Approved, filled as a dry run (not submitted)',
-  'Needs attention / manual', 'Skipped', 'Submitted'] as const;
+  'Needs attention / manual', 'Skipped', 'Submission unconfirmed', 'Submitted'] as const;
 
 export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups[number]; status: string} | undefined {
   const {status, job} = item;
   if (status === 'submitted') return {group: 'Submitted', status: 'Submitted'};
+  if (status === 'submission_unconfirmed') return {group: 'Submission unconfirmed', status: 'Possibly submitted'};
   if (status === 'rejected_by_user' || status === 'skipped') return {group: 'Skipped', status: 'Skipped'};
   if (status === 'dry_run_filled') {
     if (item.missing_labels?.length) return {group: 'Needs attention / manual', status: 'Dry run filled with gaps (not submitted)'};
@@ -61,6 +63,12 @@ export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups
   }
   if (status === 'awaiting_answer') return {group:'To review', status:'Workday needs your answer'};
   if (status === 'filling') return {group: 'Fill in progress', status: 'Approved · fill in progress'};
+  if (status === 'needs_manual' && item.captcha === 'image_challenge') {
+    return {group: 'Needs attention / manual', status: 'CAPTCHA requires manual completion'};
+  }
+  if (status === 'verification_pending' && boardName(job) === 'Greenhouse') {
+    return {group: 'Needs attention / manual', status: 'Email verification required'};
+  }
   if (['needs_manual', 'unsupported', 'needs_input', 'blocked', 'verification_pending'].includes(status)
       || (['ready', 'needs_you', 'prepared', 'ready_for_review'].includes(status) && !supportsFill(job))) {
     return {group: 'Needs attention / manual', status: 'Needs attention / manual'};
@@ -116,7 +124,14 @@ export function reviewStack(cards: Card[]) {
 }
 
 export function followUpStep(item: PipelineItem) {
+  if (item.status === 'submission_unconfirmed') return 'Check for an employer receipt before applying again.';
+  if (item.status === 'verification_pending' && boardName(item.job) === 'Greenhouse') {
+    return 'Check your email for a submission receipt before continuing on Greenhouse.';
+  }
   if (item.status === 'verification_pending') return 'Check the employer’s confirmation before taking further action.';
+  if (item.status === 'needs_manual' && item.captcha === 'image_challenge') {
+    return 'Open the employer posting and complete the CAPTCHA yourself.';
+  }
   if (!postingLink(item.job)) return 'Find this role on the employer’s careers site to continue manually.';
   const board = boardName(item.job);
   if (board === 'Workday' && item.reason?.includes('email verification')) return 'Verify your email with Workday and continue on the employer site.';

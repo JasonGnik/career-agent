@@ -283,21 +283,30 @@ test('a prepared Greenhouse card shows every review question and the decision in
   expect(cardBox!.width).toBe(page.viewportSize()!.width);
 });
 
-test('tracker distinguishes a dry run from a confirmed submission', async ({page}) => {
+test('tracker separates dry runs, unconfirmed attempts and confirmed submissions', async ({page}) => {
   let submitted = false;
+  const uncertain = {id:'uncertain', status:'submission_unconfirmed',
+    job:{title:'Analyst', company:'Other Studio', url:'https://jobs.ashbyhq.com/example/1', ats:'ashby'}};
   await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[], pipeline:[
     {id:'demo',status:'dry_run_filled',job:{title:'Analyst',company:'Example Studio',ats:'lever'},
       screenshot:'/apply-deck/1/screenshot'},
     {id:'second',status:submitted ? 'submitted' : 'filling',job:{title:'Engineer',company:'Sample Studio',ats:'ashby'}},
+    uncertain,
   ]}}));
   await page.route('**/api/state', r => r.fulfill({json:{
     application_tracker:{daily:[{date:'2026-06-01',submitted:0,dry_run_filled:1},{date:'2026-06-03',submitted:1,dry_run_filled:0}],cost_usd:.024},
     applications:[{id:'demo',job_id:'demo',job:{title:'Analyst',company:'Example Studio'},status:'dry_run_filled',
       cost_usd:.012,events:[],screenshot:'/apply-deck/1/screenshot'},
-      {id:'second',job_id:'second',job:{title:'Engineer',company:'Sample Studio'},status:submitted ? 'submitted' : 'filling',cost_usd:.012,events:[]}]
+      {id:'second',job_id:'second',job:{title:'Engineer',company:'Sample Studio'},status:submitted ? 'submitted' : 'filling',cost_usd:.012,events:[]},
+      {...uncertain, job_id:uncertain.id, events:[]}]
   }}));
   await page.goto('/tracker');
   await expect(page.getByRole('heading', {name:'Fill in progress (1)'})).toBeVisible();
+  await expect(page.getByRole('heading', {name:'Submission unconfirmed (1)'})).toBeVisible();
+  const unconfirmed = page.locator('details').filter({hasText:'Other Studio · Analyst · Ashby · Possibly submitted'});
+  await unconfirmed.locator('summary').click();
+  await expect(unconfirmed).toContainText('Check for an employer receipt before applying again.');
+  await expect(unconfirmed.getByRole('link', {name:'Open job posting'})).toHaveCount(0);
   submitted = true;
   await expect(page.getByRole('heading',{name:'Applications over time'})).toBeVisible();
   await expect(page.getByRole('img',{name:/daily and cumulative/})).toBeVisible();

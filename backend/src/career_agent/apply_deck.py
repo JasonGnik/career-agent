@@ -26,7 +26,7 @@ from .deck_answers import (adjacent_follow_up, answer_memory, deck_evidence, dra
                            refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
                            standard, visa_details_follow_up, writable_letter)
-from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
+from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
@@ -135,7 +135,8 @@ def check_prior_attempt(db, scope, card):
     identity = submission_identity(card['job'].get('employer_url') or card['job'].get('url'))
     rows = db.execute("""SELECT id,payload FROM records WHERE scope=? AND kind='application'
         AND (json_extract(payload,'$.submitted_at') IS NOT NULL OR json_extract(payload,'$.status')
-        IN ('submitted','applied','interview','offer','accepted','filling','awaiting_answer','verification_pending','needs_manual'))""", (scope,))
+        IN ('submitted','applied','interview','offer','accepted','filling','awaiting_answer',
+            'verification_pending','submission_unconfirmed','needs_manual'))""", (scope,))
     for key, payload in rows:
         record = json.loads(payload)
         if not record.get('submitted_at') and record.get('status') in ('filling', 'awaiting_answer', 'needs_manual'):
@@ -648,8 +649,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             status, updates = current['status'], {}
         else:
             transition(db, scope, current, status, **updates)
+        run_status = {'needs_manual': 'failed', 'submission_unconfirmed': 'partial'}.get(status, 'completed')
         db.execute("UPDATE runs SET status=?,payload=json_set(payload,'$.summary',?) WHERE scope=? AND id=?",
-                   ('failed' if status == 'needs_manual' else 'completed', status, scope, run['id']))
+                   (run_status, status, scope, run['id']))
     return current
 
 
@@ -727,6 +729,9 @@ def deck(store, scope):
 
     for card in cards:
         job = card['job']
+        if (card['status'] == 'verification_pending' and job.get('ats') == 'greenhouse'
+                and card.get('reason') == 'Employer emailed a security code; not submitted.'):
+            card['reason'] = EMAIL_VERIFICATION_REASON
         prior = by_company.get(company_key(job['company']), [])
         card['already_applied'] = max((day for key, day in prior if key != card['id']), default=None)
         card['job'] = {k:job.get(k) for k in ('company','title','location','url','employer_url','ats',
@@ -764,7 +769,8 @@ def deck(store, scope):
     for card in [*cards, *skipped_cards]:
         record = applications.get(card['id'], {})
         item = {key: card.get(key) for key in ('id', 'finder_id', 'status', 'reason',
-                                               'missing_labels', 'screenshot', 'accepted_at', 'readback', 'can_prepare_workday')}
+                                               'missing_labels', 'screenshot', 'accepted_at', 'readback',
+                                               'can_prepare_workday', 'captcha')}
         item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats', 'web_fill_supported')}
         if record.get('submitted_at'):
             item['status'] = 'submitted'
