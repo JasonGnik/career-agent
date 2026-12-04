@@ -7,7 +7,7 @@ import httpx
 
 from .ats_locations import posting_locations
 from .ats_lever import lever_field, parse_lever_html
-from .ats_schema import ApplicationForm, FieldType, FormField, Option, Posting, parse_posting
+from .ats_schema import GREENHOUSE_DATA_CONSENT, ApplicationForm, FieldType, FormField, Option, Posting, parse_posting
 
 ASHBY_QUERY = Path(__file__).with_name('ApiJobPosting.graphql').read_text()
 GREENHOUSE_TYPES: dict[str, FieldType] = {'input_text': 'text', 'textarea': 'textarea', 'input_file': 'file',
@@ -15,6 +15,28 @@ GREENHOUSE_TYPES: dict[str, FieldType] = {'input_text': 'text', 'textarea': 'tex
 ASHBY_TYPES: dict[str, FieldType] = {'String': 'text', 'Email': 'email', 'File': 'file', 'Phone': 'phone',
     'Location': 'location', 'Date': 'date', 'Boolean': 'boolean', 'LongText': 'textarea',
     'ValueSelect': 'single_select', 'MultiValueSelect': 'multi_select', 'Number': 'number', 'Url': 'url'}
+
+
+def greenhouse_retention_consent(payload: dict) -> FormField | None:
+    company = payload.get('company_name')
+    entries = payload.get('data_compliance') or []
+    if (payload.get('language') != 'en' or not isinstance(company, str) or not company.strip()
+            or not isinstance(entries, list) or len(entries) != 1):
+        return None
+    policy = entries[0]
+    if not isinstance(policy, dict):
+        return None
+    days = policy.get('retention_period')
+    if (policy.get('type') != 'gdpr' or type(days) is not int or days <= 0
+            or policy.get('demographic_data_consent_applies') is not False
+            or not all(policy.get(key) is True for key in ('requires_consent', 'requires_processing_consent',
+                                                           'requires_retention_consent'))):
+        return None
+    key = GREENHOUSE_DATA_CONSENT
+    return FormField(id=key, name=key, control_id=key + '_1', type='multi_select', raw_type='checkbox',
+                     label=f'{company.strip()} has my consent to collect, store, and process my data for the purpose '
+                           f'of considering me for employment, and for up to {days} days thereafter.',
+                     options=[Option(value='1', label='I consent')], section='Data privacy', required=True)
 
 
 def greenhouse_fields(payload: dict) -> list[FormField]:
@@ -38,6 +60,8 @@ def greenhouse_fields(payload: dict) -> list[FormField]:
         fields.append(FormField(id=key, name=key, label=q['label'], raw_type=q['type'],
             type=GREENHOUSE_TYPES.get(q['type'], 'unsupported'), required=q['required'], survey=True,
             section='demographic_questions', options=[Option(value=str(o['id']), label=o['label']) for o in q['answer_options']]))
+    if not any(f.name == GREENHOUSE_DATA_CONSENT for f in fields) and (consent := greenhouse_retention_consent(payload)):
+        fields.append(consent)
     return fields
 
 

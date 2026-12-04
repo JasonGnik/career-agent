@@ -24,7 +24,7 @@ from .deck_answers import (adjacent_follow_up, answer_memory, deck_evidence, dra
                            load_profile, posting_salary,
                            refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
-                           standard, writable_letter)
+                           standard, visa_details_follow_up, writable_letter)
 from .deck_browser import dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
 from .deck_template import template_letter
@@ -501,10 +501,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     raise ValueError('Choose an offered option.')
             answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
         if edits and form.ats != 'workday':
-            profile, _, evidence = candidate or ({}, None, {})
+            profile, cfg, evidence = candidate or ({}, None, {})
             resolve_selected_sponsorship(form, card['job'], answers, profile, memories, edits=edits)
             reconcile_ashby_education(form, answers, evidence.get('education', []), edits=edits, previous_school=school_before)
-            resolve_follow_ups(form, answers)
+            resolve_follow_ups(form, answers, job=card['job'], cfg=cfg)
         if action == 'accept':
             # Accepting the card is the candidate's approval to check these boxes on this job.
             for f in form.fields:
@@ -598,7 +598,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                 updates = run_workday(store, scope, card, form)
             else:
                 draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
-                keep_preceding = {f.id for f in form.fields if draft.answers[f.id].value and adjacent_follow_up(f)}
+                keep_preceding = {f.id for f in form.fields if draft.answers[f.id].value and
+                                  (adjacent_follow_up(f) or visa_details_follow_up(f) and
+                                   draft.answers[f.id].source == 'derived follow-up')}
                 updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
                                  verify_schema=lambda: reviewed_form(form, normalize_deck_form(reader(posting)),

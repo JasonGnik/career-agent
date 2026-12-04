@@ -38,6 +38,8 @@ EXPORT_QUESTION = re.compile(
     r'a deemed export licen[cs]e(?: (?:in order )?to access ear\s*-?\s*controlled technology)?')
 SHORT_OTHER_FOLLOW_UP = re.compile(r'if other,? please specify(?: below)?[.:]?')
 EXPORT_CONTROL_LABEL = re.compile(r'^(us export control laws \d{4}): (.+)')
+US_CITIZEN_LABEL = re.compile(r'\b(?:u\.?s\.?|united states) citizen\b')
+VISA_DETAILS_FOLLOW_UP = 'please provide visa status and expiration if applicable'
 
 
 class Location(StrictModel):
@@ -294,6 +296,11 @@ def adjacent_follow_up(field):
         or export_control_follow_up(field) is not None)
 
 
+def visa_details_follow_up(field):
+    return (field.type in ('text', 'textarea')
+            and normalize(field.label).rstrip('?.: ') == VISA_DETAILS_FOLLOW_UP)
+
+
 def follow_up_in_same_section(parent, field):
     return not parent.survey and not field.survey and parent.section == field.section
 
@@ -332,6 +339,12 @@ def standard(value, reason, source='standard answer'):
 
 def matching_rule(question, rules):
     return next((rule for rule in rules if any(re.search(pattern, question, re.I) for pattern in rule.match)), None)
+
+
+def confirmed_us_citizen(cfg):
+    if cfg and (rule := matching_rule('are you a us citizen', cfg.standard_answers[:cfg._private_rule_count])):
+        return not rule.flag and normalize(rule.answer or '') == 'yes'
+    return False
 
 
 def travel_limit(question):
@@ -1051,12 +1064,10 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         rf'(?: for any employer without any restrictions| on a full-time basis without restriction and without '
         rf'visa sponsorship of any kind)?', q)
     citizenship_adds_detail = any(word in q for word in ('citizenship', 'status', 'reside', 'restriction'))
-    if cfg and us_citizenship and citizenship_adds_detail:
-        citizen = matching_rule('are you a us citizen', cfg.standard_answers)
-        if citizen and normalize(citizen.answer or '') == 'yes' and (
-                'where this role is based' not in q or country == 'United States'):
-            if (value := _choice(field, 'US Citizen' if 'status' in q else 'Yes')) is not None:
-                return standard(value, 'Matched the saved answer confirming US citizenship.', 'profile.citizenship')
+    if (us_citizenship and citizenship_adds_detail and confirmed_us_citizen(cfg)
+            and ('where this role is based' not in q or country == 'United States')
+            and (value := _choice(field, 'US Citizen' if 'status' in q else 'Yes')) is not None):
+        return standard(value, 'Matched the saved answer confirming US citizenship.', 'profile.citizenship')
     if q == 'which country do you intend to work from' and country_name(profile.get('country') or '') == 'United States':
         if (value := _choice(field, 'United States', country_options=True)) is not None:
             return Answer(value=value, source='workplace proposal', needs_review=True,
@@ -1143,7 +1154,23 @@ def resolve_selected_sponsorship(form, job, answers, profile, memories, *, edits
         answers[field.id] = (answer or Answer(reason='Confirm sponsorship for your selected work country.')).model_dump()
 
 
-def resolve_follow_ups(form, answers):
+def visa_details_inapplicable(form, previous, answers, job, cfg):
+    if not job or not confirmed_us_citizen(cfg) or eligibility_country(form, job) != 'United States':
+        return False
+    key = eligibility_key(previous, job['company'], 'United States')
+    sponsorship = answers[previous.id]
+    if (not key or key != 'visa_sponsorship:United States:both' or sponsorship['needs_review']
+            or not sponsorship['value'] or sponsorship['value'] != eligibility_choice(previous, key, 'No')):
+        return False
+    for field in form.fields:
+        answer = answers[field.id]
+        if (answer['value'] and US_CITIZEN_LABEL.search(normalize(field.label))
+                and answer['value'] != remembered_choice(field, 'Yes')):
+            return False
+    return True
+
+
+def resolve_follow_ups(form, answers, *, job=None, cfg=None):
     """Resolve text follow-ups from the answers they refer to."""
     parents = []
     for index, field in enumerate(form.fields):
@@ -1167,6 +1194,15 @@ def resolve_follow_ups(form, answers):
                     answers[field.id] = standard(choices[0], 'The employer instructs you to choose N/A for the previous answer.',
                                                  'derived follow-up').model_dump()
         q = normalize(field.label)
+        if visa_details_follow_up(field):
+            if (index and not answer.get('value') and answer.get('source') != 'job_answer'
+                    and not question_context(field) and not human_only(field)
+                    and follow_up_in_same_section(form.fields[index - 1], field)
+                    and visa_details_inapplicable(form, form.fields[index - 1], answers, job, cfg)):
+                answers[field.id] = standard('Not applicable', 'Your saved US citizenship and this form’s '
+                                             'sponsorship answer make US visa details inapplicable.',
+                                             'derived follow-up').model_dump()
+            continue
         if q == PROJECT_OUTCOME_QUESTION and field.type in ('text', 'textarea') and not human_only(field):
             if answer.get('source') == 'experience draft':
                 answer = answers[field.id] = Answer().model_dump()
@@ -1265,6 +1301,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            citizen_source = (source == 'profile.citizenship' or
+                              source == 'standard answer' and US_CITIZEN_LABEL.search(normalize(field.label)))
             if source == 'survey decline' or not stored.get('value'):
                 if decline := text_survey_decline(field, cfg):
                     answers[field.id] = decline.model_dump()
@@ -1278,7 +1316,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                     reason='Your profile does not confirm your work history with this employer.').model_dump()
             refresh_fact = (source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.')) or
                             source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
-                                       'profile.street_address', 'profile.citizenship', 'profile.experience_years') or
+                                       'profile.street_address', 'profile.experience_years') or citizen_source or
                             source == 'profile.education' and (field.section != 'Education' or ashby_education_part(field)) or
                             source == 'answer memory' and _eligibility_scope(normalize(field.label), job['company']))
             is_eligibility = eligibility_key(contextual_eligibility(field, profile), job['company'], country)
@@ -1302,7 +1340,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
             elif (candidate and not stored.get('value') and form.ats == 'greenhouse'
                   and field.section == 'Education' and not education_list(field)):
                 answers[field.id] = hosted_answer(field, profile, evidence.get('education', [])).model_dump()
-            elif (is_eligibility or refresh_fact) and (candidate or source == 'answer memory'):
+            elif (is_eligibility or refresh_fact) and (candidate or source == 'answer memory' or citizen_source):
                 answers[field.id] = Answer().model_dump()
                 pending.append(field)
             elif not stored.get('value') and blank_website(field, cfg):
@@ -1326,7 +1364,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         resolve_selected_sponsorship(form, job, answers, profile, memories, prior_countries=prior_countries)
         if candidate:
             reconcile_ashby_education(form, answers, evidence.get('education', []), previous_school=school_before)
-        resolve_follow_ups(form, answers)
+        resolve_follow_ups(form, answers, job=job, cfg=cfg)
 
 
 def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=(), authorized=False):
@@ -1382,6 +1420,6 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         values = {key: answer.model_dump() for key, answer in draft.answers.items()}
         resolve_selected_sponsorship(form, job, values, profile, memories)
         reconcile_ashby_education(form, values, facts.get('education', []))
-        resolve_follow_ups(form, values)
+        resolve_follow_ups(form, values, job=job, cfg=cfg)
         draft.answers = {key: Answer.model_validate(value) for key, value in values.items()}
     return draft.answers, questions
