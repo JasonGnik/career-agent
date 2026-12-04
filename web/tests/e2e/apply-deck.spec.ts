@@ -125,6 +125,36 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(page.getByText('Postal code')).toBeVisible();
 });
 
+test('saving answers keeps the current card open with its updated questions', async ({page}) => {
+  const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'',
+    job:{company:'First employer', title:'First role', location:'Remote', url:'https://example.org/1', ats:'greenhouse'},
+    form:{fields:[
+      {id:'location', type:'text', label:'Where do you live?', required:true, options:[]},
+      {id:'extra', type:'text', label:'What else should we know?', required:true, options:[]},
+    ]},
+    review_question_ids:['location','extra'], answers:{}};
+  const second = {...card, finder_id:2, job:{...card.job, company:'Second employer', title:'Second role'}};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards:[card,second], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true,
+  }}));
+  await page.route('**/api/apply-deck/2/decision', r => {
+    expect(r.request().postDataJSON()).toMatchObject({action:'save', edits:{location:'Chicago'}});
+    second.version++;
+    second.review_question_ids = ['extra'];
+    second.answers = {location:{value:'Chicago', source:'job_answer', reason:'Applicant answer', needs_review:false}};
+    return r.fulfill({json:{}});
+  });
+  await page.goto('/apply');
+  await page.getByRole('button',{name:'Next card', exact:true}).click();
+  const article = page.locator('article.graphite-card');
+  await expect(article.getByRole('heading',{name:'Second role'})).toBeVisible();
+  await article.getByRole('textbox',{name:'Where do you live?'}).fill('Chicago');
+  await article.getByRole('button',{name:'Save edits'}).click();
+  await expect(article.getByRole('textbox',{name:'Where do you live?'})).toHaveCount(0);
+  await expect(article.getByRole('heading',{name:'Second role'})).toBeVisible();
+  await expect(article.getByRole('button',{name:'Yes',exact:true})).toBeDisabled();
+});
+
 test('a prepared Greenhouse card shows every review question and the decision in one viewport', async ({page}) => {
   const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'',
     job:{company:'Example Studio', title:'Engineer', location:'Remote',
@@ -134,7 +164,9 @@ test('a prepared Greenhouse card shows every review question and the decision in
       {id:'resume', type:'file', label:'Resume/CV', required:true, alternative_group:'resume', options:[]},
       {id:'resume_text', type:'textarea', label:'Resume/CV', required:true, alternative_group:'resume', options:[]},
       {id:'why', type:'textarea', label:'Why this company?', required:true, options:[]},
-      {id:'requirements', type:'boolean', label:'Can you meet all role requirements?', required:true, options:[]},
+      {id:'requirements', type:'boolean', label:'Can you meet all role requirements?', required:true, options:[],
+        description:'<p>Read the <a title="Instructions > terms" href="https://example.org/agreement.pdf">applicant agreement</a>.</p>' +
+          '<p>Check the terms &amp; conditions.</p><a href="javascript:alert(1)">Invalid link</a>'},
     ]},
     answers:{
       first_name:{value:'Alex', source:'profile.first_name', reason:'Matched profile.', needs_review:false},
@@ -159,6 +191,14 @@ test('a prepared Greenhouse card shows every review question and the decision in
   const requirements = proposal.getByRole('combobox', {name:'Can you meet all role requirements?'});
   await expect(requirements).toHaveValue('Yes');
   await expect(requirements).toBeInViewport();
+  await proposal.getByText('Question instructions', {exact:true}).click();
+  const agreement = proposal.getByRole('link', {name:'applicant agreement'});
+  await expect(agreement).toHaveAttribute('href', 'https://example.org/agreement.pdf');
+  await expect(agreement).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(await proposal.locator('.graphite-instructions p').innerText()).toContain(
+    'Read the applicant agreement.\nCheck the terms & conditions.');
+  await expect(proposal.getByRole('link', {name:'Invalid link'})).toHaveCount(0);
+  await proposal.getByText('Question instructions', {exact:true}).click();
   await expect(page.getByRole('button', {name:'Next question'})).toHaveCount(0);
   const cardBox = await page.locator('.graphite-card').boundingBox();
   const footer = await page.locator('.graphite-decision').boundingBox();
