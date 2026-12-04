@@ -49,10 +49,11 @@ test('review sidebar preserves role context and plain export headings and bullet
   const card: Card = {finder_id: 1, version: 1, status: 'ready', reason: '',
     job: {company: 'Example', title: 'Implementation Engineer', location: 'Remote', url: 'https://jobs.lever.co/example/1',
       description: [context, '', 'About the Role:', 'Work with new customers on their deployments.', '',
-        'Duties and Responsibilities:', 'Implementation & Project Leadership', '· Lead new customer deployments.',
-        '· Coordinate technical handoffs.', '', 'Required Skills & Experience', '✔ SQL', '',
+        'Duties and Responsibilities:', 'Implementation & Project Leadership', '', '· Lead new customer deployments.',
+        '· Coordinate technical handoffs.', '', 'We are looking for someone who brings', '', '✔ SQL', '',
         "Skills You'll Need to Bring:", '• Experience running workshops.', '',
-        "What You'll Achieve:", 'Help customers use the product independently.', '', expectation,
+        "What You'll Achieve:", 'Help customers use the product independently.', '', expectation, '',
+        '*', 'What This Role Is*', '', 'Help customers build integrations.',
       ].join('\n')},
     form: {fields: [{id: 'name', label: 'Name', type: 'text', required: true, options: []}]}, answers: {}};
   await page.route('**/api/apply-deck', route => route.fulfill({json: {
@@ -63,8 +64,8 @@ test('review sidebar preserves role context and plain export headings and bullet
   const posting = page.getByRole('region', {name: 'Job posting'});
   await expect(posting.getByText(context, {exact: true})).toBeVisible();
   await expect(posting.getByRole('heading', {level: 2})).toHaveText([
-    'Job details', 'About the Role:', 'Duties and Responsibilities:', 'Required Skills & Experience',
-    "Skills You'll Need to Bring:", "What You'll Achieve:",
+    'Job details', 'About the Role:', 'Duties and Responsibilities:', 'Implementation & Project Leadership',
+    'We are looking for someone who brings', "Skills You'll Need to Bring:", "What You'll Achieve:", 'What This Role Is',
   ]);
   await expect(posting.getByRole('listitem')).toHaveText([
     'Lead new customer deployments.', 'Coordinate technical handoffs.', 'SQL', 'Experience running workshops.',

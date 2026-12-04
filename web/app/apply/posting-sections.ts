@@ -18,7 +18,12 @@ function headingLabel(text: string) {
   return text.replace(/[:?]$/, '').trim();
 }
 
-function postingHeading(line: string, previous: string, next: string) {
+function titleCase(text: string) {
+  const words = headingLabel(text).split(/\s+/);
+  return words.length >= 2 && words.every(word => titleWord.test(word));
+}
+
+function postingHeading(line: string, next: string, startsBlock: boolean, followingText: () => string) {
   if (bullet.test(line)) return '';
   const markdown = /^#{1,6}\s+(.+?)(?:\s+#+)?$/.exec(line);
   if (markdown) return markdown[1];
@@ -27,10 +32,12 @@ function postingHeading(line: string, previous: string, next: string) {
   if (plainHeadings.some(pattern => pattern.test(headingLabel(label)))) return label;
   if (label.length > 90 || /[.!]$/.test(label)) return '';
   if (emphasis || divider.test(next)) return label;
-  // Plain-text exports can give a subsection title its own line above its body.
-  const words = headingLabel(label).split(/\s+/);
-  return !previous && next.length > line.length && words.length >= 2 && words.every(word => titleWord.test(word))
-    ? label : '';
+  if (!startsBlock) return '';
+  const body = next || followingText();
+  // Some exports pad the boundary between a heading and its paragraphs or list.
+  if (titleCase(label) && (bullet.test(body) || body.length > label.length)) return label;
+  const introducesList = /^(?:what|who|how|we|you|your)\b.+|.+[:?]$/i;
+  return bullet.test(body) && introducesList.test(label) ? label : '';
 }
 
 export function postingSections(description: string): PostingSection[] {
@@ -49,7 +56,14 @@ export function postingSections(description: string): PostingSection[] {
     // Some stored postings put the list marker on a line of its own.
     const previousLine = lines[index - 1] ?? '';
     const nextLine = lines[index + 1] ?? '';
-    const heading = pendingBullet ? '' : postingHeading(line, previousLine, nextLine);
+    // An emphasis opener can also be split off, immediately above its closing marker.
+    if (line === '*' && nextLine.endsWith('*') && titleCase(nextLine.slice(0, -1))) {
+      lines[index + 1] = line + nextLine;
+      continue;
+    }
+    const startsBlock = !previousLine || !!section.heading && !section.blocks.length;
+    const heading = pendingBullet ? '' : postingHeading(line, nextLine, startsBlock,
+      () => lines.slice(index + 2).find(Boolean) ?? '');
     if (heading) {
       if (sections.length === 1) hasOpeningDivider = divider.test(previousLine) && divider.test(nextLine);
       section = {heading, blocks: []};
