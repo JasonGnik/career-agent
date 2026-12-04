@@ -21,6 +21,7 @@ test('timeline orders days and tracks real submissions separately', () => {
 test('template and deferred profile answers show their source and review state', () => {
   assert.equal(sourceLabel({value:'cover_letter',source:'letter template',reason:'',needs_review:false}), 'Letter template');
   assert.equal(sourceLabel({value:'0',source:'standard answer',reason:'',needs_review:false}), 'Standard answer');
+  assert.equal(sourceLabel({value:'early',source:'profile.experience_years',reason:'',needs_review:true}), 'Draft from your background');
   assert.equal(sourceLabel({value:null,source:'standard answer',reason:'Needs your answer',needs_review:true}), 'Needs you');
 });
 

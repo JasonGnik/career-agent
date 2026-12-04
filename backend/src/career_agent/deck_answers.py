@@ -20,7 +20,7 @@ from .ats_schema import ApplicationForm
 from .deck_greenhouse import hosted_answer
 from .deck_defaults import default_file
 from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, experience_proposal,
-                                   project_outcome_proposal,
+                                   experience_range_proposal, project_outcome_proposal,
                                    reconcile_ashby_education, resume_screening_proposal, search_preference_answer,
                                    start_date_answer)
 from .finder.salary import AMOUNT, amount
@@ -31,6 +31,7 @@ from .profile_projection import country_name, usable
 
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
+FULL_TIME_DEGREE_ENROLLMENT = 'current-full-time-degree-enrollment'
 EXPORT_QUESTION = re.compile(
     r'(?:based on the (?:below|following) information,? )?'
     r'(?:(?:would|do|can) you meet the (?:eligibility )?requirements for|are you eligible for) '
@@ -194,6 +195,11 @@ def screening_key(field, company):
             key = CONTRACTUAL_OBLIGATIONS + ':' + employer
         else:
             return None
+    elif (field.type in ('boolean', 'single_select')
+            and re.fullmatch(r'are you currently enrolled in (?:a )?full[- ]time education(?: program)?', q)
+            and description.rstrip('.') == "like a bachelor's, master's, or phd program"):
+        key = FULL_TIME_DEGREE_ENROLLMENT
+        description = description.rstrip('.')
     elif employer and previous_employment_question(field, q, employer):
         key = 'previous-employment:' + employer
     elif employer and re.fullmatch(
@@ -237,6 +243,11 @@ def label_key(q):
     q = re.sub(r'^please\s+', '', q)
     q = re.sub(r'^tell us about (?:a|an) ', 'describe a ', q)
     return answer_key(LABELS.get(q) or re.sub(r'[^\w]+', ' ', q).strip())
+
+
+def requisition_answer_key(field, company, requisition):
+    q = normalize(field.label).rstrip('?.: ')
+    return label_key(f'{normalize(company)}\n{requisition}\n{q}\n{question_context(field)}')
 
 
 def eligibility_key(field, company, country):
@@ -311,7 +322,7 @@ def memory_key(field, company, requisition='', *, country='', reuse_eligibility=
             or re.search(r'\b(?:worked|employed)\b.*\b(?:us|our|before)\b', q)):
         if not requisition:
             return None
-        q = f'{normalize(company)}\n{requisition}\n{q}\n{question_context(field)}'
+        return requisition_answer_key(field, company, requisition)
     return label_key(q)
 
 
@@ -489,8 +500,16 @@ def answer_memory(store, scope):
         # Old records have no country or description. Use the original form
         # and old key to prove the saved answer actually belongs to this control.
         for field in form.fields:
-            if field.label != row['question'] or row['id'] != memory_key(
-                    field, job['company'], requisition_key(job), reuse_eligibility=False):
+            if field.label != row['question']:
+                continue
+            company = job['company']
+            requisition = requisition_key(job)
+            if (requisition and (screen := screening_key(field, company))
+                    and screen.startswith(FULL_TIME_DEGREE_ENROLLMENT + '\n')
+                    and row['id'] == requisition_answer_key(field, company, requisition)):
+                legacy.setdefault(answer_key(screen), []).append(row)
+                continue
+            if row['id'] != memory_key(field, company, requisition, reuse_eligibility=False):
                 continue
             old_answer = (card.get('answers') or {}).get(field.id, {})
             if (normalize(row['answer']) == 'no' and old_answer.get('source') == 'profile.previous_employers'
@@ -665,7 +684,9 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
         return None
     memory = memories.get(memory_key(field, company, requisition_key(job), reuse_eligibility=False))
     if not memory and key:
-        if key == CONTRACTUAL_OBLIGATIONS + ':' + normalize(company):
+        if key.startswith(FULL_TIME_DEGREE_ENROLLMENT + '\n') and (requisition := requisition_key(job)):
+            memory = memories.get(requisition_answer_key(field, company, requisition))
+        elif key == CONTRACTUAL_OBLIGATIONS + ':' + normalize(company):
             general = memories.get(answer_key(CONTRACTUAL_OBLIGATIONS))
             if general and normalize(general['answer']) == 'no':
                 memory = general
@@ -997,9 +1018,16 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         r'or similar customer-facing roles, focusing on implementing business saas solutions and utilizing apis within the financial sector',
         q) or re.fullmatch(
         r'have you spent at least (\d+) years in a customer-facing technical role \(in cybersecurity and/or dev tools\)', q)
-    if cfg and (minimum := general_minimum or specialist_minimum):
+    post_graduation_range = (
+        field.type == 'single_select' and q == 'how many years of industry experience do you have'
+        and question_context(field) == "exclude internships or personal projects. include jobs you've held after graduating university."
+    )
+    minimum = general_minimum or specialist_minimum
+    if cfg and (minimum or post_graduation_range):
         saved = matching_rule('how many years of experience do you have', cfg.standard_answers[:cfg._private_rule_count])
         if saved and (years := re.fullmatch(r'\d+', saved.answer or '')):
+            if post_graduation_range:
+                return experience_range_proposal(field, int(years[0]))
             has_years = int(years[0]) >= int(minimum[1])
             if (general_minimum or not has_years) and (value := _choice(field, 'Yes' if has_years else 'No')) is not None:
                 return standard(value, 'Matched the total years of experience in your saved profile.', 'profile.experience_years')

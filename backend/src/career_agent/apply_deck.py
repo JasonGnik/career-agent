@@ -521,8 +521,12 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         blanks = missing(form, answers)
         if action == 'accept' and blanks and (live or not anyway):
             raise ValueError('Complete required fields or explicitly accept anyway.')
-        company = card['job']['company']
         approving = action == 'accept' or waiting
+        if (approving and (reviewed_snapshot is None or reviewed_answers is None)
+                and any(answer['source'] == 'profile.experience_years' and answer['needs_review']
+                        for answer in answers.values())):
+            raise ValueError('Review the proposed experience range or enter your own answer before approving.')
+        company = card['job']['company']
         country = eligibility_country(form, card['job'])
         country_fields = selected_sponsorship_fields(form)
         for f in form.fields:

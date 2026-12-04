@@ -317,6 +317,27 @@ def project_outcome_proposal(previous_field, previous_answer):
     return None
 
 
+def experience_range_proposal(field, years):
+    matching = []
+    for option in field.options:
+        if not option.value:
+            continue
+        bounds = re.fullmatch(r'(\d+)(?:\s*[-–—]\s*(\d+))?(\+)?\s+years?', normalize(option.label))
+        if not bounds:
+            return None
+        low = int(bounds[1])
+        high = int(bounds[2] or bounds[1])
+        if high < low:
+            return None
+        if low <= years and (bounds[3] or years <= high):
+            matching.append(option.value)
+    if len(matching) == 1:
+        return Answer(value=matching[0], source='profile.experience_years', needs_review=True,
+                      reason=f'Your profile records {years} years of overall experience. Confirm this range '
+                             'for the jobs you held after graduating, excluding internships and personal projects.')
+    return None
+
+
 def resume_screening_proposal(field, question, rows):
     """Keep evidence-backed interpretations of employer screening questions reviewable."""
     if question == 'please select what type of industry experience you have' and field.type == 'multi_select':

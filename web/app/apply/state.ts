@@ -38,7 +38,7 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'source proposal') return 'Confirm the job board';
   if (a.source === 'acknowledgement proposal') return 'Review employer acknowledgement';
   if (a.source === 'model draft') return 'Model draft';
-  if (a.source === 'experience draft') return 'Draft from your background';
+  if (a.source === 'experience draft' || a.source === 'profile.experience_years' && a.needs_review) return 'Draft from your background';
   if (a.source === 'letter template') return 'Letter template';
   return 'Standard answer';
 }
