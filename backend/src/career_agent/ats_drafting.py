@@ -249,8 +249,11 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     q = normalize(field.label).rstrip('?.: ')
     if reference:
         return _country_answer(profile, reference, prior_country) if prior_country else None
-    if ats != 'workday' and (sponsorship := sponsorship_scope(q, employer, job.get('country') or '')):
+    posting_region = job.get('country') or ''
+    if sponsorship := sponsorship_scope(q, employer, posting_region):
         when, country, explain_yes = sponsorship
+        if ats == 'workday' and (not posting_region or country != posting_region):
+            return None
         # A general profile flag does not specify when a positive need applies.
         answer = _country_answer(profile, 'visa_sponsorship', country)
         return answer if answer and (answer[1] == 'No' or when == 'both' and not explain_yes) else None

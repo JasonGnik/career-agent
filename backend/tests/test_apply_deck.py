@@ -268,12 +268,13 @@ def test_sponsorship_replays_after_approval_across_companies(store, decision):
     assert len(store.all(SCOPE, 'apply_answer')) == int(decision == 'accept')
 
 
+@pytest.mark.parametrize('ats', ['greenhouse', 'workday'])
 @pytest.mark.parametrize('source', ['profile', 'now', 'future'])
-def test_consistent_us_sponsorship_no_covers_each_period(store, source):
+def test_consistent_us_sponsorship_no_covers_each_period(store, source, ats):
     fields = [field(f'Will you {when} require visa sponsorship?', 'boolean')
               for when in ('now', 'in the future', 'now or in the future')]
     job, form = store_axon_card(store, fields)
-    form = form.model_copy(update={'locations': ['United States']})
+    form = form.model_copy(update={'ats': ats, 'locations': ['United States']})
     profile = {}
     if source == 'profile':
         profile = {'visa_sponsorship': {'United States': False}}
