@@ -43,6 +43,7 @@ def education_answer(field, question, rows):
     if not key:
         return None
     requires_completion = key in ('degree_held', 'degree', 'graduation', 'year', 'education') or 'graduate' in question
+    bachelor_required = 'year university' in question or 'bachelor' in question
     schools = defaultdict(dict)
     for row in rows:
         parts = row['key'].split('.')
@@ -57,7 +58,7 @@ def education_answer(field, question, rows):
             continue
         level = 3 if re.search(r'\b(?:master|ph\.?d|doctorate|mba)\b', data.get('degree', ''), re.I) else (
             2 if re.search(r'\b(?:bachelor|b\.?[as]\.?)\b', data.get('degree', ''), re.I) else 1)
-        if ('undergraduate' in question or 'year university' in question) and level != 2:
+        if ('undergraduate' in question or bachelor_required) and level != 2:
             continue
         records.append((level, data, record))
     if not records:
@@ -74,7 +75,6 @@ def education_answer(field, question, rows):
     graduated = data.get('dates', '')
     separate = completed_date(graduated)
     school = data.get('school', '').removesuffix(', UP')
-    bachelor_required = 'year university' in question or 'bachelor' in question
     values = {
         'degree_held': 'Yes' if degree and separate and (not bachelor_required or level == 2) else '',
         'school': school, 'degree': degree, 'major': major, 'minor': minor,

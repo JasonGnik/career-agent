@@ -530,8 +530,15 @@ def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
     client = TestClient(create_app(store.app_path.parent))
     with store.db() as db:
         db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (url,))
+
     def schema(posting):
-        return fixture_schema(posting).model_copy(update={'ats':posting.ats})
+        form = fixture_schema(posting).model_copy(update={'ats':posting.ats})
+        if posting.ats == 'greenhouse':
+            form.fields.append(FormField(id='question_2[]', name='question_2[]', label='How did you hear about us?',
+                required=True, type='multi_select', raw_type='multi_value_multi_select',
+                options=[Option(value='1', label='Job Board'), Option(value='2', label='Billboard')]))
+        return form
+
     assert client.post('/apply-deck/prepare').json()['queued'] == 1
     card = execute_deck(store, store.claim(), reader=schema)
     assert card['answers']['first']['value'] == 'Example'
@@ -543,7 +550,7 @@ def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
     assert client.post('/apply-deck/1/decision', json=body).status_code == 200
     assert client.post('/apply-deck/1/decision', json=body).status_code == 409
     def employer(form, *args, **kwargs):
-        with local_form(form.ats) as (local, activity):
+        with local_form(form.ats, grouped_source=form.ats == 'greenhouse') as (local, activity):
             fresh = kwargs['verify_schema']().model_copy(update={'apply_url':local})
             result = fill_approved(fresh, *args, **{**kwargs,'verify_schema':lambda: fresh})
             assert sorted(activity) == ['POST', 'click']

@@ -10,7 +10,7 @@ from .store import now
 
 
 @contextmanager
-def local_form(ats='greenhouse'):
+def local_form(ats='greenhouse', *, grouped_source=False):
     activity = []
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -22,14 +22,27 @@ def local_form(ats='greenhouse'):
             self.end_headers()
             self.wfile.write("""<form method="post" id="application-form"><label>First name<input id="first" required></label>
                 <label>Resume<input type=file id="resume"></label>
-                <label>Cover letter<input type=file id="cover_letter"></label><button type=submit class=ashby-application-form-submit-button>Submit</button></form>
+                <label>Cover letter<input type=file id="cover_letter"></label>CHECKBOX_GROUP
+                <button type=submit class=ashby-application-form-submit-button>Submit</button></form>
                 <script>document.querySelector('#first').oninput=()=>fetch('/application',{method:'POST'}).catch(()=>{});
-                document.querySelector('form').onsubmit=async e=>{e.preventDefault();
+                const send=async()=>{
                 const ashby=ATS==='ashby';
                 const r=await fetch(ashby?'/api/non-user-graphql':location.pathname,{method:'POST',
-                  headers:{'Content-Type':'application/json'},body:JSON.stringify({operationName:'ApiSubmitSingleApplicationFormAction'})});
+                  headers:{'Content-Type':'application/json'},body:JSON.stringify({
+                    operationName:'ApiSubmitSingleApplicationFormAction',
+                    selected:[...document.querySelectorAll('input[type=checkbox]:checked')].map(e=>e.value)})});
                 if(r.ok) document.body.innerText='Example Studio: Application submitted';};
-                document.querySelector('button').onclick=()=>fetch('/click');</script>""".replace('ATS',json.dumps(ats)).encode())
+                document.querySelector('form').onsubmit=e=>{e.preventDefault(); void send();};
+                document.querySelector('button').onclick=e=>{
+                  fetch('/click');
+                  if (!GROUPED_SOURCE) return;
+                  e.preventDefault();
+                  const selected=document.querySelectorAll('input[type=checkbox]:checked');
+                  if (selected.length===1 && selected[0].value==='1' && document.querySelector('#first').validity.valid) void send();
+                };</script>"""
+                .replace('ATS', json.dumps(ats)).replace('GROUPED_SOURCE', json.dumps(grouped_source))
+                .replace('CHECKBOX_GROUP', '<input required type=checkbox name="question_2[]" value="1">'
+                         '<input required type=checkbox name="question_2[]" value="2">' if grouped_source else '').encode())
             if self.path == '/click':
                 activity.append('click')
 
