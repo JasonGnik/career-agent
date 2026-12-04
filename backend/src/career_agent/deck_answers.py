@@ -19,7 +19,8 @@ from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
 from .deck_greenhouse import hosted_answer
 from .deck_defaults import default_file
-from .deck_profile_answers import (ashby_education_answer, education_answer, experience_proposal,
+from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, experience_proposal,
+                                   project_outcome_proposal,
                                    reconcile_ashby_education, resume_screening_proposal, search_preference_answer,
                                    start_date_answer)
 from .finder.salary import AMOUNT, amount
@@ -272,11 +273,12 @@ def memory_key(field, company, requisition='', *, country='', reuse_eligibility=
         return None
     if (company and re.search(rf'\b{re.escape(normalize(company))}\b', q)
             or question_context(field)
+            or normalize(field.label) == PROJECT_OUTCOME_QUESTION
             or question_category(q) in ('legal', 'motivation', 'salary') or motivation_question(field, company)
             or re.search(r'\b(why|here|us at|(?:this|our) (?:company|employer|organi[sz]ation)|this role|this position|'
                          r'above|previous answer|where the job is located|work in this location|when|availability|start date|available|'
                          r'(?:our|local|the posted) (?:office|location)|(?:in.office|on.site|relocat\w*)|'
-                         r'if (?:you selected|yes|so|applicable)|(?:how|where) did you (?:first )?(?:hear|learn|find)|'
+                         r'if (?:you selected|yes|so|other|applicable)|(?:how|where) did you (?:first )?(?:hear|learn|find)|'
                          r'requirements?|(?:former|prior|previous) (?:employee|worker|employment)|'
                          r'(?:ever|previously) (?:been |been previously )?(?:employed|worked))\b', q)
             or re.search(r'\b(?:worked|employed)\b.*\b(?:us|our|before)\b', q)):
@@ -365,9 +367,21 @@ def job_board_proposal(options, kind, url):
                   reason='This is an offered job board. Confirm the specific site where you found this posting.')
 
 
-def survey_answer(field, profile, *, ats):
+def text_survey_decline(field, cfg):
+    if (cfg and cfg.eeo_policy == 'decline' and field.required and field.type in ('text', 'textarea')
+            and not field.options and normalize(field.label).rstrip('?.: ') in ('pronouns', 'preferred pronouns')
+            and re.search(r'\bif you prefer not to answer(?: or wish to self-identify privately)?[,]? '
+                          r'(?:please )?(?:enter|put|type) [“"\x27]?n/a(?=[”"\x27).:;, ]|$)',
+                          question_context(field))):
+        return standard('n/a', 'The employer offers this response to decline sharing pronouns.', 'survey decline')
+    return None
+
+
+def survey_answer(field, profile, *, ats, cfg=None):
     if not field.required:
         return Answer(reason='Optional self-identification is left blank.', needs_review=False)
+    if answer := text_survey_decline(field, cfg):
+        return answer
     declines = DECLINE_OPTIONS if ats == 'workday' else DECLINE_OPTIONS | {'undeclared', 'decline to state', 'not declared'}
     choices = [o.value for o in field.options if normalize(o.label).strip(' .') in declines]
     if len(choices) == 1:
@@ -1079,13 +1093,21 @@ def resolve_selected_sponsorship(form, job, answers, profile, memories, *, edits
 
 
 def resolve_follow_ups(form, answers):
-    """Complete optional text follow-ups only when their confirmed trigger is false."""
+    """Resolve text follow-ups from the answers they refer to."""
     parents = []
     for index, field in enumerate(form.fields):
         answer = answers.get(field.id, {})
         if answer.get('source') == 'derived follow-up':
             answer = answers[field.id] = Answer().model_dump()
         q = normalize(field.label)
+        if q == PROJECT_OUTCOME_QUESTION and field.type in ('text', 'textarea') and not human_only(field):
+            if answer.get('source') == 'experience draft':
+                answer = answers[field.id] = Answer().model_dump()
+            if index and not answer.get('value') and answer.get('source') != 'job_answer':
+                previous = form.fields[index - 1]
+                if proposal := project_outcome_proposal(previous, answers.get(previous.id, {})):
+                    answers[field.id] = proposal.model_dump()
+            continue
         if field.type in ('boolean', 'single_select', 'multi_select'):
             parents.append(field)
         if (field.required or field.type not in ('text', 'textarea') or answer.get('value')
@@ -1099,7 +1121,9 @@ def resolve_follow_ups(form, answers):
                 continue
             excludes = r'^(?!no\b)' if re.match(r'were you referred', normalize(parent.label)) else r'referr'
             applies = True
-        elif re.match(r'^if you selected [“"\x27]?other\b', q):
+        elif re.match(r'^if you selected [“"\x27]?other\b', q) or (
+                re.fullmatch(r'if other,? please specify(?: below)?[.:]?', q)
+                and parent == form.fields[index - 1]):
             excludes = r'\bother\b'
             applies = any(re.search(excludes, normalize(o.label)) for o in parent.options)
         elif re.match(r'^(?:please provide visa status|if you do require immigration support|if so,? please describe your current visa status)', q):
@@ -1171,6 +1195,12 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            if source == 'survey decline' or not stored.get('value'):
+                if decline := text_survey_decline(field, cfg):
+                    answers[field.id] = decline.model_dump()
+                    continue
+                if source == 'survey decline':
+                    answers[field.id] = stored = Answer(reason='No unique decline option.').model_dump()
             if source == 'profile.previous_employers' or (source == 'answer memory' and
                     (screen or '').startswith('previous-employment:')):
                 # Older cards treated absence from the profile list as a confirmed No.
@@ -1262,7 +1292,7 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         eligibility_age = re.search(r'\b(?:at least|over|above|older than) (?:the age of )?1[68]\b|\b1[68] years of age or older|legal working age', q)
         if (f.survey or (category == 'demographic' and not eligibility_age)
                 or (form.ats != 'workday' and hispanic_or_latino_question(f.label))):
-            a = survey_answer(f, profile, ats=form.ats)
+            a = survey_answer(f, profile, ats=form.ats, cfg=cfg)
         elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg, country=country,
                                                    profile=profile)) is not None:
             a = resolved

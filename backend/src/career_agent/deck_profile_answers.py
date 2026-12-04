@@ -23,6 +23,8 @@ EDUCATION_PROMPTS = {
     'education': r'education|educational background',
 }
 
+PROJECT_OUTCOME_QUESTION = 'how did you know it worked? what did success actually look like?'
+
 
 def evidence_rows(rows):
     return [{key: row[key] for key in ('id', 'quote', 'source_kind', 'source_ref') if key in row} for row in rows]
@@ -297,6 +299,22 @@ def experience_proposal(field, job, question, rows):
                  'so teams can agree on priorities and resolve them before go-live.')
     return Answer(value=value, needs_review=True, source='experience draft', reason=reason,
                   evidence=evidence_rows([row]))
+
+
+def project_outcome_proposal(previous_field, previous_answer):
+    if (previous_field.type not in ('text', 'textarea')
+            or 'most impactful thing' not in normalize(previous_field.label)
+            or previous_answer.get('source') != 'experience draft'):
+        return None
+    evidence = previous_answer.get('evidence', [])
+    if len(evidence) != 1 or evidence[0].get('source_kind') != 'resume':
+        return None
+    quote = ' '.join(evidence[0].get('quote', '').split())
+    result = re.fullmatch(r'Built (.+?) that (gave .+? visibility into .+)\.', quote)
+    if result and previous_answer.get('value') == 'I ' + quote[0].lower() + quote[1:]:
+        return Answer(value=f'The {result[1]} {result[2]}.', source='experience draft',
+                      reason='Draft based on the documented result of the example above.', evidence=evidence)
+    return None
 
 
 def resume_screening_proposal(field, question, rows):

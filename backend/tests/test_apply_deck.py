@@ -12,7 +12,7 @@ from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Answer, Draft
 from career_agent.ats_schema import ApplicationForm, FormField, Option, parse_posting
 from career_agent.deck_answers import (ApplyProfile, answer_memory, draft_answers, label_key, load_profile, memory_key,
-                                       refresh_profile_answers, remember_answer)
+                                       refresh_profile_answers, remember_answer, resolve_follow_ups)
 from career_agent.deck_browser import fill_approved
 from career_agent.deck_offline import fixture_schema, fixture_with_letter, local_form, offline_services, seed
 from career_agent.deck_writing import letter_pdf, write_materials
@@ -266,6 +266,88 @@ def test_document_capacity_draft_uses_resume_evidence_and_stays_in_review(store)
     assert 'I coordinated thousands of records in a vendor testing project.' in answer['value']
     assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']
     assert answer['evidence'][0]['quote'] == resume_line
+
+
+def test_required_pronouns_use_only_an_employer_offered_decline(store):
+    decline = field('Pronouns', description='<p>If you prefer not to answer or wish to self-identify privately, '
+                    'please put "n/a".</p>')
+    no_decline = field('Preferred Pronouns', 'single_select', options=[Option(value='they', label='They/Them')])
+    optional = field('Optional pronouns', required=False, description=decline.description)
+    required = field('Please enter your pronouns', description='<p>Provide your pronouns.</p>')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [decline, no_decline, optional, required]})
+    job = {'company': 'Example Studio', 'title': 'Engineer'}
+    profile, files, cfg = load_profile(store, SCOPE)
+
+    prepared, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    saved = {f.id: Answer().model_dump() for f in form.fields}
+    refresh_profile_answers(form, job, saved, lambda: (profile, cfg, {}))
+
+    assert prepared[decline.id].value == saved[decline.id]['value'] == 'n/a'
+    assert not prepared[decline.id].needs_review and not saved[decline.id]['needs_review']
+    for field_needing_input in (no_decline, optional, required):
+        assert prepared[field_needing_input.id].value is None
+        assert saved[field_needing_input.id]['value'] is None
+
+
+def test_other_web_profile_uses_github_only_when_the_employer_accepts_it(store):
+    github = 'https://github.com/example'
+    accepted = field('Other web profile', 'url', required=False,
+                     description='<p>Github, portfolio or other social profile you’d like to share?</p>')
+    unrelated = field('Website or portfolio', 'url', required=False, description='<p>Provide your portfolio.</p>')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [accepted, unrelated]})
+    job = {'company': 'Example Studio', 'title': 'Engineer'}
+    profile, files, cfg = load_profile(store, SCOPE)
+    profile['github_url'] = github
+
+    prepared, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    saved = {f.id: Answer().model_dump() for f in form.fields}
+    refresh_profile_answers(form, job, saved, lambda: (profile, cfg, {}))
+
+    assert prepared[accepted.id].value == saved[accepted.id]['value'] == github
+    assert prepared[accepted.id].source == saved[accepted.id]['source'] == 'profile.github_url'
+    assert prepared[unrelated.id].value is None and saved[unrelated.id]['value'] is None
+
+
+def test_other_follow_up_uses_only_a_confirmed_answer():
+    source = field('How did you hear about this job?', 'single_select', options=[
+        Option(value='board', label='Job board'), Option(value='other', label='Other (please specify)')])
+    follow_up = field('If other, please specify below', required=False)
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [source, follow_up]})
+
+    answers = {source.id: Answer(value='board', needs_review=True).model_dump(),
+               follow_up.id: Answer().model_dump()}
+    resolve_follow_ups(form, answers)
+    assert answers[follow_up.id]['value'] is None
+    answers[source.id]['needs_review'] = False
+    resolve_follow_ups(form, answers)
+    assert answers[follow_up.id]['value'] == 'Not applicable'
+    assert not answers[follow_up.id]['needs_review']
+    answers[source.id]['value'] = 'other'
+    resolve_follow_ups(form, answers)
+    assert answers[follow_up.id]['value'] is None
+
+
+def test_outcome_follow_up_uses_only_the_documented_result_of_the_previous_draft(store):
+    project = field("What's the most impactful thing you've built? What was your specific contribution?", 'textarea')
+    outcome = field('How did you know it worked? What did success actually look like?', 'textarea', required=False)
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [project, outcome]})
+    job = {'company': 'Example Studio', 'title': 'Reporting Engineer'}
+    resume_line = 'Built reporting dashboards that gave 80 employees visibility into 180 open tickets.'
+    with store.db() as db:
+        db.execute("UPDATE profile_facts SET value=?, quote=? WHERE id='sample-tool'",
+                   (json.dumps(resume_line), resume_line.replace(' ', '\n\n')))
+    profile, files, cfg = load_profile(store, SCOPE)
+
+    prepared, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
+    assert prepared[project.id].value == 'I built reporting dashboards that gave 80 employees visibility into 180 open tickets.'
+    answer = prepared[outcome.id]
+    assert answer.value == 'The reporting dashboards gave 80 employees visibility into 180 open tickets.'
+    assert answer.needs_review and answer.evidence == prepared[project.id].evidence
+
+    saved = {key: value.model_dump() for key, value in prepared.items()}
+    saved[project.id] = Answer(value='I released a pilot application.', source='job_answer').model_dump()
+    resolve_follow_ups(form, saved)
+    assert saved[outcome.id]['value'] is None
 
 
 def test_saved_previous_employment_answers_require_current_evidence(store):
