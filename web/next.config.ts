@@ -4,7 +4,8 @@ const config: NextConfig = {
   // Document feedback can require several consecutive claim checks on the local API.
   experimental: { useTypeScriptCli: false, proxyTimeout: 600_000 },
   async rewrites() {
-    return [{ source: "/api/:path*", destination: "http://127.0.0.1:8000/:path*" }];
+    const apiOrigin = process.env.CAREER_API_ORIGIN || "http://127.0.0.1:8000";
+    return [{ source: "/api/:path*", destination: `${apiOrigin}/:path*` }];
   },
 };
 export default config;

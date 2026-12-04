@@ -12,6 +12,8 @@ from .store import now
 @contextmanager
 def local_form(ats='greenhouse', *, grouped_source=False):
     activity = []
+    submit = ('<button id="btn-submit" type="button" data-qa="btn-submit">Submit application</button>'
+              if ats == 'lever' else '<button type=submit class=ashby-application-form-submit-button>Submit</button>')
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -23,7 +25,7 @@ def local_form(ats='greenhouse', *, grouped_source=False):
             self.wfile.write("""<form method="post" id="application-form"><label>First name<input id="first" required></label>
                 <label>Resume<input type=file id="resume"></label>
                 <label>Cover letter<input type=file id="cover_letter"></label>CHECKBOX_GROUP
-                <button type=submit class=ashby-application-form-submit-button>Submit</button></form>
+                SUBMIT_BUTTON</form>
                 <script>document.querySelector('#first').oninput=()=>fetch('/application',{method:'POST'}).catch(()=>{});
                 const send=async()=>{
                 const ashby=ATS==='ashby';
@@ -31,16 +33,20 @@ def local_form(ats='greenhouse', *, grouped_source=False):
                   headers:{'Content-Type':'application/json'},body:JSON.stringify({
                     operationName:'ApiSubmitSingleApplicationFormAction',
                     selected:[...document.querySelectorAll('input[type=checkbox]:checked')].map(e=>e.value)})});
-                if(r.ok) document.body.innerText='Example Studio: Application submitted';};
+                if(r.ok) document.body.innerText=RECEIPT;};
                 document.querySelector('form').onsubmit=e=>{e.preventDefault(); void send();};
                 document.querySelector('button').onclick=e=>{
                   fetch('/click');
+                  if (ATS==='lever') { void send(); return; }
                   if (!GROUPED_SOURCE) return;
                   e.preventDefault();
                   const selected=document.querySelectorAll('input[type=checkbox]:checked');
                   if (selected.length===1 && selected[0].value==='1' && document.querySelector('#first').validity.valid) void send();
                 };</script>"""
                 .replace('ATS', json.dumps(ats)).replace('GROUPED_SOURCE', json.dumps(grouped_source))
+                .replace('RECEIPT', json.dumps("Example Studio\nWe've received your application." if ats == 'greenhouse'
+                                               else 'Example Studio: Application submitted'))
+                .replace('SUBMIT_BUTTON', submit)
                 .replace('CHECKBOX_GROUP', '<input required type=checkbox name="question_2[]" value="1">'
                          '<input required type=checkbox name="question_2[]" value="2">' if grouped_source else '').encode())
             if self.path == '/click':

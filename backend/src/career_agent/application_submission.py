@@ -83,7 +83,11 @@ def verification_required(text):
 def confirmation(text,company,url=None,application_url=None):
     if verification_required(text):
         return False
-    positive=bool(re.search(r'(?:your )?application (?:for [^\n]{1,200}? (?:was |has been )|(?:was |has been )?)(?:successfully )?(?:sent|submitted|received)|(?:thank you|thanks) for (?:applying|your application|taking the time to apply)',text,re.I))
+    positive=bool(re.search(
+        r'(?:your )?application (?:for [^\n]{1,200}? (?:was |has been )|(?:was |has been )?)'
+        r'(?:successfully )?(?:sent|submitted|received)|(?:thank you|thanks) for (?:applying|your application|taking the time to apply)'
+        r"|(?:^|[\n.!?])\s*we(?:['’]ve| have) received your application"
+        r'(?: and (?:will review it|appreciate you taking the time to apply))?[ \t]*(?:[.!?]|\n|$)', text, re.I))
     scoped=False
     if url and application_url:
         actual,expected=urlsplit(url),urlsplit(application_url)

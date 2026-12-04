@@ -242,6 +242,72 @@ def test_default_letter_and_motivation_without_model(store, monkeypatch, require
     assert card['answers']['Why did you leave your previous role?']['value'] is None
 
 
+def test_document_capacity_draft_uses_resume_evidence_and_stays_in_review(store):
+    question = 'How many documents fit in a Tuesday?'
+    unknown = 'Are you currently enrolled in a full-time education program?'
+    resume_line = 'Coordinated thousands of records in a vendor testing project.'
+
+    def schema(posting):
+        form = fixture_schema(posting)
+        form.fields.extend([field(question), field(unknown, 'boolean')])
+        return form
+
+    with store.db() as db:
+        db.execute("UPDATE profile_facts SET value=?, quote=? WHERE id='sample-tool'", (json.dumps(resume_line), resume_line))
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=schema)
+    reviewed, = deck(store, SCOPE)['cards']
+    answer = reviewed['answers'][question]
+    assert card['answers'][question] == answer
+    assert question in reviewed['review_question_ids']
+    assert unknown in reviewed['review_question_ids'] and [unknown] in reviewed['missing_labels']
+    assert reviewed['answers'][unknown]['value'] is None
+    assert 'For example, six hours at 100 validated documents an hour' in answer['value']
+    assert 'I coordinated thousands of records in a vendor testing project.' in answer['value']
+    assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']
+    assert answer['evidence'][0]['quote'] == resume_line
+
+
+def test_saved_previous_employment_answers_require_current_evidence(store):
+    employment = field('Have you previously worked at Epic?', 'boolean')
+    application = field('Have you ever applied or worked at our company before?', 'boolean')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [employment, application]})
+    source = 'profile.previous_employers'
+    answers = {f.id: Answer(value='No', source=source, needs_review=False).model_dump() for f in form.fields}
+    profile, _, cfg = load_profile(store, SCOPE)
+    cfg.previous_employers = ['Epic']
+
+    refresh_profile_answers(form, {'company': 'Epic'}, answers, lambda: (profile, cfg, {}))
+
+    assert answers[employment.id]['value'] == 'Yes'
+    assert answers[employment.id]['source'] == source
+    assert answers[application.id]['value'] is None
+    assert answers[application.id]['needs_review']
+
+
+@pytest.mark.parametrize('source', ['profile.previous_employers', 'job_answer'])
+def test_only_explicit_prior_employment_negatives_replay(store, source):
+    employment = field('Have you previously worked at Example Studio?', 'boolean')
+    branch = employment.model_copy(update={'id': 'branch-employment', 'description': 'Include branch offices.'})
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [branch, employment]})
+    job = {'company': 'Example Studio', 'employer_url': URL}
+    stored = Answer(value='No', source=source, needs_review=False).model_dump()
+    inferred = Answer(value='No', source='profile.previous_employers', needs_review=False).model_dump()
+    store.put(SCOPE, 'apply_card', 'finder-1', dict(job=job, form=form.model_dump(),
+              answers={branch.id: inferred, employment.id: stored}))
+    with store.db() as db:
+        remember_answer(db, SCOPE, employment, job, 'No', finder_id=1, stamp=now())
+    key = memory_key(employment, job['company'])
+
+    memories = answer_memory(store, SCOPE)
+    prior = {employment.id: Answer(value='No', source='answer memory', needs_review=False).model_dump()}
+    profile, _, cfg = load_profile(store, SCOPE)
+    refresh_profile_answers(form, job, prior, lambda: (profile, cfg, {}), memories=memories)
+
+    assert (key in memories) == (source == 'job_answer')
+    assert prior[employment.id]['value'] == ('No' if source == 'job_answer' else None)
+
+
 @pytest.mark.parametrize('decision', ['accept', 'reject'])
 def test_sponsorship_replays_after_approval_across_companies(store, decision):
     original = field('Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?',
@@ -521,6 +587,31 @@ def test_browser_against_local_employer(store, monkeypatch, enabled, status):
     assert upload['value'] == (['base.pdf'] if enabled else ['dry-run-resume.pdf'])
     assert len(upload['sha256']) == 64 and (upload['sha256'] == hashlib.sha256(pdf.read_bytes()).hexdigest()) == enabled
     assert (root/'shot.png').read_bytes().startswith(b'\x89PNG')
+
+
+def test_manual_receipt_reconciles_verification_pending_in_tracker(store):
+    client = TestClient(create_app(store.app_path.parent))
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=fixture_schema)
+    key = 'finder-1'
+    record = store.get(SCOPE, 'application', key)
+    store.put(SCOPE, 'apply_card', key, {**card, 'status': 'verification_pending', 'reason': 'Missing receipt.'})
+    store.put(SCOPE, 'application', key, {**record, 'status': 'verification_pending'})
+    url = f'/applications/{key}/events'
+    event = {'status': 'submitted', 'idempotency_key': 'receipt'}
+    assert client.post(url, json=event).status_code == 409
+
+    event['evidence'] = {'text': 'The employer emailed a receipt.'}
+    result = client.post(url, json=event)
+    assert result.status_code == 200
+    assert result.json()['events'][-1]['origin'] == 'user_report'
+    assert client.post(url, json=event).json() == result.json()
+    snapshot = client.get('/apply-deck').json()
+    item, = snapshot['pipeline']
+    assert item['status'] == 'submitted' and not item['reason']
+    assert snapshot['cards'][0]['status'] == 'submitted' and snapshot['counts'] == {'submitted': 1}
+    assert store.get(SCOPE, 'apply_card', key)['version'] == card['version'] + 1
+    assert client.get('/apply-deck/activity').json()['totals']['submitted'] == 1
 
 
 @pytest.mark.parametrize('url', [URL, 'https://jobs.lever.co/studio/id',

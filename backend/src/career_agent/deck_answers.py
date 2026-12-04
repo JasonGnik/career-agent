@@ -438,7 +438,7 @@ def requisition_key(job):
 def answer_memory(store, scope):
     memories = {row['id']: row for row in store.all(scope, 'apply_answer')}
     legacy = {}
-    for row in memories.values():
+    for row in list(memories.values()):
         if normalize(row['answer']) not in ('yes', 'no') or not row.get('finder_id'):
             continue
         card = store.get(scope, 'apply_card', f"finder-{row['finder_id']}")
@@ -455,6 +455,11 @@ def answer_memory(store, scope):
             if field.label != row['question'] or row['id'] != memory_key(
                     field, job['company'], requisition_key(job), reuse_eligibility=False):
                 continue
+            old_answer = (card.get('answers') or {}).get(field.id, {})
+            if (normalize(row['answer']) == 'no' and old_answer.get('source') == 'profile.previous_employers'
+                    and old_answer.get('value') and old_answer['value'] == remembered_choice(field, row['answer'])):
+                memories.pop(row['id'], None)
+                break
             # Legacy records have no country at approval. The associated card's
             # current country selection may have changed since the answer was saved.
             if field.id in selected_sponsorship_fields(form):
@@ -1166,6 +1171,11 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            if source == 'profile.previous_employers' or (source == 'answer memory' and
+                    (screen or '').startswith('previous-employment:')):
+                # Older cards treated absence from the profile list as a confirmed No.
+                stored = answers[field.id] = Answer(
+                    reason='Your profile does not confirm your work history with this employer.').model_dump()
             refresh_fact = (source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.')) or
                             source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
                                        'profile.street_address', 'profile.citizenship', 'profile.experience_years') or

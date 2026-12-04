@@ -287,6 +287,10 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         button = page.locator('button.ashby-application-form-submit-button:visible')
                     else:
                         button = page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible')
+                        if form.ats == 'lever':
+                            # Lever also binds a script to its named application button.
+                            lever = page.locator('form#application-form button[data-qa="btn-submit"][type=button]:visible')
+                            button = button.or_(lever.and_(page.get_by_role('button', name=re.compile(r'^Submit application$', re.I))))
                     if button.count() != 1 or confirmation(before, company, page.url, form.apply_url):
                         raise ValueError('Cannot identify a unique submission action and fresh confirmation.')
                     # Let autosaves and file attachments finish; Ashby ignores a click while a

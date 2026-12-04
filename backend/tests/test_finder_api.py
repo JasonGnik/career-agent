@@ -41,6 +41,20 @@ def test_criteria_validate_and_survive_api_restart(workspace, tmp_path):
     assert TestClient(create_app(tmp_path)).get('/finder/criteria').json() == changed
 
 
+def test_apply_decision_uses_configured_loopback_origins(tmp_path, monkeypatch):
+    monkeypatch.setenv('CAREER_WEB_PORT', '43981')
+    monkeypatch.setenv('CAREER_API_PORT', '43980')
+    client = TestClient(create_app(tmp_path))
+    url = '/apply-deck/149/decision'
+    body = {'action': 'accept', 'version': 1, 'live': True}
+    for origin in ('http://127.0.0.1:43981', 'http://localhost:43981', 'http://127.0.0.1:43980'):
+        response = client.post(url, headers={'Origin': origin}, json=body)
+        assert response.status_code == 409
+        assert response.json()['detail'] == 'Apply card not found.'
+    for origin in ('http://127.0.0.1:3000', 'http://127.0.0.1:43982', 'https://example.test'):
+        assert client.post(url, headers={'Origin': origin}, json=body).status_code == 403
+
+
 @pytest.fixture
 def configured(monkeypatch):
     monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')

@@ -251,9 +251,13 @@ def experience_proposal(field, job, question, rows):
         return None
     ai_example = re.search(r'\b(?:ai|llms?|agents?)\b', question) and re.search(
         r'\b(?:built|describe|tell us|workflow|tools)\b', question)
+    document_capacity = re.fullmatch(
+        r'how many documents (?:fit in|can you process in) a (?:day|monday|tuesday|wednesday|thursday|friday)', question)
     pattern = next((evidence for prompt, evidence in EXPERIENCE_PROMPTS if re.search(prompt, question)), None)
     if ai_example:
         pattern = r'\b(?:built a python scheduling engine|agentic|llm|artificial intelligence)\b'
+    elif document_capacity:
+        pattern = r'\bthousands of records\b'
     if not pattern:
         return None
     terms = set(re.findall(r'[a-z]{4,}', question + ' ' + normalize(job.get('title', ''))))
@@ -275,6 +279,11 @@ def experience_proposal(field, job, question, rows):
     example = ' '.join(sentences[:2]).rstrip('.')
     value = 'I ' + example[0].lower() + example[1:] + '.'
     reason = 'Draft based on a documented example from your background.'
+    if document_capacity:
+        value = ('I would time a representative batch through extraction, validation, and exception review. '
+                 'For example, six hours at 100 validated documents an hour would give us 600 documents. '
+                 'I would track that throughput alongside the backlog and the share that needs manual review. '
+                 + value)
     if ai_example and not re.search(r'\b(?:ai|llms?|agents?)\b', example, re.I):
         value = 'A relevant workflow I built was a scheduling tool for software implementations. ' + value
         reason = 'The resume supports this automation example. Add the AI tools or outcomes the employer asks for.'

@@ -235,8 +235,18 @@ def normalize_prepared_card(card):
     form = ApplicationForm.model_validate(card['form'])
     normalized = normalize_deck_form(form)
     if normalized is not form:
+        prior = card['answers']
         card['form'] = normalized.model_dump()
-        card['answers'] = {f.id: card['answers'].get(f.id) or Answer().model_dump() for f in normalized.fields}
+        card['answers'] = {f.id: prior.get(f.id) or Answer().model_dump() for f in normalized.fields}
+        if form.ats == 'greenhouse' and any(f.id == 'location' and f.control_id == 'candidate-location'
+                                            for f in normalized.fields):
+            if (city := prior.get('candidate-location', {})).get('source') == 'job_answer':
+                location = card['answers']['location']
+                if location.get('source') != 'job_answer':
+                    card['answers']['location'] = city
+                elif location.get('value') != city.get('value'):
+                    card['answers']['location'] = Answer(source='job_answer',
+                        reason='Two saved answers for this employer’s location control differ. Confirm your location.').model_dump()
     return normalized
 
 

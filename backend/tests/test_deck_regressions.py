@@ -52,6 +52,52 @@ def test_formatted_phone_and_option_labels_still_verify_exact_answers():
     assert not equivalent(field, '0', 'Yes')
 
 
+def test_greenhouse_board_location_binds_to_the_hosted_city_picker():
+    from playwright.sync_api import sync_playwright
+    from career_agent.apply_deck import normalize_prepared_card
+    from career_agent.ats_drafting import Draft
+    from career_agent.ats_filler import fill_fields, readback
+    from career_agent.deck_greenhouse import normalize_hosted_form
+
+    form = fixture_schema(parse_posting('https://job-boards.greenhouse.io/example/jobs/1'))
+    location = FormField(id='location', name='location', label='Location', type='location',
+                         raw_type='input_text', section='location_questions', required=True)
+    form.fields = [location]
+    markup = """<input name="location" id="outside-location"><form id="application-form">
+        <div class="select__control"><span class="select__single-value"></span>
+        <label for="candidate-location">Location (City)*</label>
+        <input id="candidate-location" role="combobox" aria-required="true" aria-controls="cities">
+        <div role="listbox" id="cities" hidden><div role="option">Chicago, Illinois, United States</div>
+          <div role="option">Chicago Heights, Illinois, United States</div></div></div></form>
+        <script>
+        const input=document.querySelector('#candidate-location'), list=document.querySelector('[role=listbox]');
+        input.oninput=()=>{list.hidden=!input.value};
+        list.onclick=e=>{document.querySelector('span').textContent=e.target.textContent; list.hidden=true};
+        </script>"""
+    hosted = supplement(form, markup)
+    alias = FormField(id='candidate-location', name='candidate-location', control_id='candidate-location',
+                      label='Location (City)', type='text', raw_type='combobox', section='Employer form', required=True)
+    legacy = form.model_copy(update={'fields': [location, alias]})
+    stale = normalize_hosted_form(legacy)
+    assert hosted.fields == stale.fields == [location.model_copy(update={'control_id': 'candidate-location'})]
+    card = {'form': legacy.model_dump(), 'answers': {'location': {'value': 'Springfield', 'source': 'profile.location'},
+            alias.id: {'value': 'Chicago', 'source': 'job_answer'}}}
+    normalize_prepared_card(card)
+    assert card['answers'] == {'location': {'value': 'Chicago', 'source': 'job_answer'}}
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route(hosted.apply_url, lambda route: route.fulfill(content_type='text/html', body=markup))
+        page.goto(hosted.apply_url)
+        draft = Draft(answers={'location': {'value': 'Chicago, IL, USA'}}, required_fields=1,
+                      answered_required=1, field_coverage=1)
+        assert fill_fields(page, hosted, draft, {})['missing_required'] == []
+        assert [r['raw_value'] for r in readback(page, hosted)] == ['Chicago, Illinois, United States']
+        assert page.locator('#outside-location').input_value() == ''
+        browser.close()
+
+
 def test_greenhouse_upload_error_overrides_browser_filelist(tmp_path):
     from playwright.sync_api import sync_playwright
     from career_agent.ats_filler import fill_fields, readback

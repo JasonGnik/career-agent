@@ -50,6 +50,14 @@ def test_greenhouse_job_confirmation_receipt():
     assert confirmation(text,'OLIPOP PBC',base+'/confirmation?gh_src=example',base)
     assert not confirmation(text,'OLIPOP PBC',base.replace('8013184003','123')+'/confirmation',base)
     assert not confirmation('Track your application','OLIPOP PBC',base+'/confirmation',base)
+    received = "Thank you for your interest in joining OLIPOP!\n\nWe've received your application and will review it."
+    assert confirmation(received, 'OLIPOP PBC', base+'/confirmation', base)
+    assert not confirmation(received, 'OLIPOP PBC', base.replace('8013184003','123')+'/confirmation', base)
+    assert not confirmation('We have not received your application.', 'OLIPOP PBC', base+'/confirmation', base)
+    assert not confirmation('We’ve received your application draft. Click Confirm to send it.', 'OLIPOP PBC', base, base)
+    assert not confirmation('We have received your application documents.', 'OLIPOP PBC', base, base)
+    assert not confirmation('We have received your application and will review it once you confirm submission.',
+                            'OLIPOP PBC', base, base)
 
 
 def test_ashby_submission_checks_exact_job_and_contact():

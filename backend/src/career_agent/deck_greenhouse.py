@@ -26,14 +26,22 @@ def checkbox_parent(fields):
 
 
 def normalize_hosted_form(form):
-    """Repair cards saved before the hosted supplement recognized checkbox groups."""
+    """Bind hosted selectors while retaining public field identities."""
     if form.ats != 'greenhouse':
         return form
     options = checkbox_parent(form.fields)
     fields = [f for f in form.fields if not (
         f.type == 'unsupported' and f.raw_type == 'checkbox' and f.id == f.control_id
         and options.get(f.id) == f.label.strip())]
-    return form.model_copy(update={'fields': fields}) if len(fields) != len(form.fields) else form
+    city_picker = next((f for f in fields if f.id == f.control_id == 'candidate-location'
+                        and f.section == 'Employer form' and f.raw_type == 'combobox'), None)
+    location = next((f for f in fields if f.id == f.name == 'location' and f.type == 'location'
+                     and f.section == 'location_questions' and not f.control_id), None)
+    if city_picker and location:
+        bound = location.model_copy(update={'control_id': city_picker.control_id,
+                                            'required': location.required or city_picker.required})
+        fields = [bound if f is location else f for f in fields if f is not city_picker]
+    return form.model_copy(update={'fields': fields}) if fields != form.fields else form
 
 
 def supplement(form, markup):
