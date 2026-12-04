@@ -402,9 +402,9 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         form = ApplicationForm.model_validate(card['form'])
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
+        candidate = review_profile(store, scope)
         if form.ats != 'workday':
-            refresh_profile_answers(form, card['job'], answers, lambda: review_profile(store, scope),
-                                    memories=answer_memory(store, scope))
+            refresh_profile_answers(form, card['job'], answers, lambda: candidate, memories=answer_memory(store, scope))
         if reviewed_snapshot is not None and reviewed_snapshot != answer_snapshot(answers):
             raise ValueError('The prepared answers changed. Review the latest application before approving.')
         letter_fields = [f for f in form.fields if writable_letter(f)]
@@ -476,7 +476,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     continue
             elif not remember or f.id not in (edits or {}):
                 continue
-            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now(), country=country)
+            remember_answer(db, scope, f, card['job'], value, finder_id=job_id, stamp=now(), country=country,
+                            profile=candidate[0] if candidate else None)
         if action == 'save':
             if waiting:
                 if blanks:

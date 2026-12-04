@@ -12,7 +12,7 @@ from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only)
-from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _eligibility_scope, _profile_choice,
+from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
                            draft_evidence, draft_form, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country
 from .ats_schema import ApplicationForm
@@ -422,7 +422,15 @@ def answer_memory(store, scope):
     return memories
 
 
-def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country=''):
+def eligibility_profile_value(profile, key):
+    fact, region, *timing = key.split(':')
+    if answer := _country_answer(profile or {}, fact, region):
+        if not timing or timing[0] == 'both' or answer[1] == 'No':
+            return answer[1]
+    return None
+
+
+def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country='', profile=None):
     company = job['company']
     labels = {option.value: option.label for option in field.options}
     selected = value if isinstance(value, list) else [value]
@@ -438,6 +446,8 @@ def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country='
     if not key:
         return
     memory = dict(question=field.label, answer=binary or text, finder_id=finder_id, approved_at=stamp)
+    if binary and (profile_value := eligibility_profile_value(profile, legal_key)):
+        memory['profile_answer_at_approval'] = profile_value
     _write(db, scope, 'apply_answer', key, memory, stamp)
 
 
@@ -462,7 +472,7 @@ def eligibility_choice(field, key, text):
     return _profile_choice(field, text, f'profile.{fact}.{region}', {}, {})
 
 
-def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country=''):
+def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='', profile=None):
     """Resolve a saved screening answer or a proposal identically on old and new cards."""
     company = job['company']
     key = screening_key(field, company)
@@ -502,7 +512,14 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='')
         if scope and scope[2] and yes_no == 'Yes':
             return Answer(source='answer memory', reason='Your saved answer is Yes. This question also asks you to explain.')
         if (value := eligibility_choice(field, legal_key, yes_no)) is not None:
-            return saved_screening_answer(memory, value)
+            answer = saved_screening_answer(memory, value)
+            profile_value = eligibility_profile_value(profile, legal_key)
+            if profile_value and profile_value != yes_no and profile_value != memory.get('profile_answer_at_approval'):
+                return answer.model_copy(update={
+                    'source': 'eligibility proposal', 'needs_review': True,
+                    'reason': 'Your saved answer differs from your current profile. Confirm which answer applies.',
+                })
+            return answer
         return Answer(source='answer memory', reason='Saved answer does not uniquely match an offered option.')
     memory = memories.get(memory_key(field, company, requisition_key(job), reuse_eligibility=False))
     if not memory and key:
@@ -672,8 +689,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
             if hispanic_or_latino_question(field.label) and not human_only(field) and candidate:
                 answers[field.id] = survey_answer(field, profile, ats=form.ats).model_dump()
                 continue
-            answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg, country=country)
-            if answer and (answer.source in ('answer memory', 'standard answer')
+            answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg, country=country, profile=profile)
+            if answer and (answer.source in ('answer memory', 'standard answer', 'eligibility proposal')
                            or answer.value and not stored.get('value')):
                 answers[field.id] = answer.model_dump()
             elif (is_eligibility or refresh_fact) and (candidate or source == 'answer memory'):
@@ -729,7 +746,8 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         if (f.survey or (category == 'demographic' and not eligibility_age)
                 or (form.ats != 'workday' and hispanic_or_latino_question(f.label))):
             a = survey_answer(f, profile, ats=form.ats)
-        elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg, country=country)) is not None:
+        elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg, country=country,
+                                                   profile=profile)) is not None:
             a = resolved
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
             a = hosted_answer(f, profile, education)

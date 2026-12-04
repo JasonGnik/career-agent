@@ -32,6 +32,7 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'document') return 'Base resume';
   if (a.evidence?.some(e => e.source_kind === 'resume') && a.source.startsWith('profile.')) return 'Resume fact';
   if (a.source === 'answer memory' || a.source === 'saved_answer') return 'Answer memory';
+  if (a.source === 'eligibility proposal') return 'Saved answer needs confirmation';
   if (a.source === 'requirement proposal') return 'Your requirements preference';
   if (a.source === 'model draft') return 'Model draft';
   if (a.source === 'experience draft') return 'Draft from your background';

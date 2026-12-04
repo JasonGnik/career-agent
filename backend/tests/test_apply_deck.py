@@ -366,6 +366,30 @@ def test_saving_web_draft_before_yes_does_not_write_answer_memory(store):
     assert [entry['answer'] for entry in store.all(SCOPE, 'apply_answer')] == ['Sample City']
 
 
+def test_confirming_a_saved_eligibility_answer_resolves_a_profile_conflict(store):
+    sponsor = field('Will you now or in the future require visa sponsorship?', 'boolean')
+    job, form = store_axon_card(store, [sponsor])
+    form.locations = ['United States']
+    card = store.get(SCOPE, 'apply_card', 'finder-1')
+    card['form'] = form.model_dump()
+    store.put(SCOPE, 'apply_card', 'finder-1', card)
+    store.app_path.parent.joinpath('apply-profile.json').write_text('{"needs_sponsorship":true}')
+    with store.db() as db:
+        remember_answer(db, SCOPE, sponsor, job, 'No', finder_id=1, stamp=now(), country='United States')
+
+    client = TestClient(create_app(store.app_path.parent))
+    outstanding, = client.get('/apply-deck').json()['cards']
+    assert outstanding['review_question_ids'] == [sponsor.id]
+    assert outstanding['answers'][sponsor.id]['value'] == 'No'
+    accepted = client.post('/apply-deck/1/decision', json=dict(
+        action='accept', version=card['version'], reviewed_snapshot=outstanding['review_snapshot'],
+        reviewed_answers={sponsor.id: 'No'}))
+    assert accepted.json() == {'status': 'filling'}
+    profile, files, cfg = load_profile(store, SCOPE)
+    drafted, _ = draft_answers(store, SCOPE, form, {**job, 'company': 'Different Company'}, profile, files, cfg)
+    assert drafted[sponsor.id].value == 'No' and not drafted[sponsor.id].needs_review
+
+
 def test_legacy_sponsorship_keeps_now_and_future_answers_separate(store):
     current = field('Will you now require immigration sponsorship by our company to attain or maintain your employment eligibility (e.g., H-1B)?', 'boolean')
     future = field('Will you in the future require immigration sponsorship by our company to attain or maintain your employment eligibility (e.g., H-1B)?', 'boolean')
