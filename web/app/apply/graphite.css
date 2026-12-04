@@ -118,6 +118,8 @@
 .graphite-question-item .graphite-answer { padding: 6px 10px; }
 .graphite-question-item .graphite-answer :is(input, textarea, select) { font-size: 14px; line-height: 1.45; }
 .graphite-question-item .graphite-answer textarea { max-height: 5lh; }
+.graphite-check { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
+.graphite-check input[type=checkbox] { flex: none; width: auto; }
 .graphite-source, .graphite-instructions { color: var(--color-muted); font-size: 12px; }
 .graphite-instructions { margin-bottom: 5px; }
 .graphite-source { margin-top: 4px; }
@@ -209,4 +211,12 @@
   .graphite-questions:has(> :nth-child(9)) .graphite-question-item { padding-top: 5px; }
   .graphite-questions:has(> :nth-child(9)) .graphite-answer { padding-block: 4px; }
   .graphite-questions:has(> :nth-child(9)) textarea { max-height: 3lh; }
+}
+
+@media (min-width: 1400px) {
+  .graphite-questions:has(> :nth-child(17)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 14px;
+    padding-inline: var(--side-pad);
+  }
 }

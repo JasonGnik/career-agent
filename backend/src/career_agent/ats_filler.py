@@ -458,14 +458,15 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
             # Greenhouse pairs a letter upload with an optional, often unmounted
             # manual-paste control. The PDF already supplies this exact letter.
             redundant = field.id in (alternate_text or ()) and field.alternative_group in attached_groups
+            inactive_follow_up = not field.required and answer.source == 'derived follow-up'
             try:
                 controls = _controls(page, form, field)
             except SelectorMissing:
-                if redundant:
+                if redundant or inactive_follow_up:
                     unused_alternatives.append(field.id)
                     continue
                 raise
-            if redundant and not controls.first.is_visible():
+            if (redundant or inactive_follow_up) and not controls.first.is_visible():
                 unused_alternatives.append(field.id)
                 continue
             kind = _kind(controls)

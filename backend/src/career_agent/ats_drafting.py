@@ -33,17 +33,22 @@ class Draft(BaseModel):
 LABELS = {
     'name': 'full_name', 'full name': 'full_name', 'legal name': 'full_name', 'legal first and last name': 'full_name',
     'first and last name': 'full_name', 'first & last name': 'full_name', 'legal full name': 'full_name',
+    'full legal name': 'full_name',
     'first name': 'first_name', 'legal first name': 'first_name',
     'last name': 'last_name', 'legal last name': 'last_name', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'phone number': 'phone', 'location': 'location', 'current location': 'location',
     'current city': 'city', 'what is your current city': 'city', 'what city do you currently live in': 'city',
     'current city/location': 'location', 'current city / location': 'location', 'current city and state': 'city_state',
+    'please confirm your city and state': 'city_state', 'mobile number': 'phone',
     'what is your current location': 'location', 'where are you currently based': 'location',
     'where are you currently located': 'location', 'where do you currently reside': 'location',
     'where are you based': 'location', 'where are you based from today': 'location', 'where are you located': 'location',
     'what city do you currently reside in': 'city', 'location (city)': 'city',
     "linkedin profile (write n/a if you don't have one)": 'linkedin_url', 'city': 'city', 'state': 'state', 'country': 'country',
     'please select the country where you currently reside': 'country', 'current company': 'current_company',
+    'what is your current company': 'current_company', 'current or most recent employer': 'recent_company',
+    'who is your current or most recent employer': 'recent_company', 'what is your current position': 'current_title',
+    'what is your current or more recent job title': 'current_title',
     'street address': 'street_address', 'address': 'street_address', 'zip code': 'postal_code', 'postal code': 'postal_code',
     'linkedin profile': 'linkedin_url', 'linkedin url': 'linkedin_url', 'linkedin': 'linkedin_url', 'linked in': 'linkedin_url',
     'github url': 'github_url', 'github': 'github_url', 'github profile': 'github_url', 'github link': 'github_url',
@@ -54,6 +59,7 @@ LABELS = {
     'earliest start date': 'start_date', 'when can you start a new role': 'start_date',
     'when are you available to start': 'start_date', 'available start date': 'start_date',
     'availability to start': 'start_date', 'available from': 'start_date',
+    'when is the earliest you can start full time': 'start_date',
     'when would you be available to start': 'start_date', 'what is your earliest start date': 'start_date',
     'when is the earliest you would want to start working with us': 'start_date',
     'what date can you start by': 'start_date',
@@ -119,7 +125,7 @@ JOB_LOCATIONS = {
     'country where this job is located', 'country where the role is located', 'country where this role is located',
     'country in which this role is located', 'location where this job is posted', 'country where this position is located',
     'country where you are applying for this role', 'country that you are applying to', 'country where this role is advertised',
-    'that country', 'that location', 'country where this job is based',
+    'that country', 'that location', 'country where this job is based', 'the location of this role',
 }
 
 SPONSORSHIP_WHEN = (
@@ -138,12 +144,18 @@ ABBREVIATED_US_VISA_EXAMPLES = re.compile(r' \((?P<examples>h-?1b(?: (?:visa|opt
 
 
 def eligibility_wording(question):
-    return question.translate(str.maketrans({'“': '"', '”': '"'})).replace(',', '').rstrip('?. ')
+    text = question.translate(str.maketrans({'“': '"', '”': '"'})).replace(',', '').rstrip('?. ')
+    text = re.sub(r'\s*\([\w ]+ sponsors immigration for some roles so we encourage you '
+                  r'to still apply if you require sponsorship\.\)$', '', text)
+    return text.rstrip('?. ')
 
 
 def sponsorship_scope(question, employer, country):
     """Return the timeframe, work country and whether a positive answer needs detail."""
     question = eligibility_wording(question)
+    if re.match(r'^will you now or in the future require any type of immigration/visa sponsorship or support\? '
+                r'sponsorship or support for an immigration-related employment benefit includes\b', question):
+        question = question.partition('?')[0]
     question = re.sub(rf'^if you reside in (?:the )?{US} ', '', question)
     parts = re.split(r'\? if yes,? please (?:explain|specify the type)', question, maxsplit=1)
     question, explain = parts[0], len(parts) > 1
@@ -162,11 +174,12 @@ def sponsorship_scope(question, employer, country):
         sponsor = re.escape(eligibility_wording(normalize(employer))) + '|' + sponsor
     sponsor = f'(?:{sponsor})'
     action = (
-        r'(?:require|need) (?:(?:employer|company|employment visa|immigration|employment|visa) )?sponsorship'
+        r'(?:require|need) (?:(?:employer|company|employment visa|immigration|employment|visa|any type of immigration/visa) )?sponsorship'
+        r'(?: or support)?'
         rf'(?: (?:by|from) {sponsor}(?: to (?:attain or maintain|obtain or maintain) your employment eligibility)?)?'
         r'(?: for (?:any )?(?:(?P<us>u\.?s\.?) )?(?:employment(?: visa status| authorization)?'
         r'|work authorization|an employment visa))?'
-        rf'(?: for employment by {sponsor})?'
+        r'(?: for employment by [\w .&-]+?)?'
         rf'(?: to work (?:at|for) {sponsor}| to work legally'
         r'| to obtain or maintain authorization to work| to retain or extend your work authorization)?'
         rf'|require (?:(?:{sponsor}) to |to )(?:commence (?:\("?sponsor"?\)|or sponsor)|sponsor)'
@@ -410,6 +423,8 @@ def _profile_choice(field: FormField, text: str, source: str, evidence: dict, pr
             verb = 'am' if text == 'Yes' else 'am not'
             labels.add(f'{text.lower()}, i {verb} currently legally authorized to work in the country where the job is located')
             labels.add(f'{text.lower()}, i {verb} currently legally authorized to work in the country where the jobs is located')
+            if text == 'Yes':
+                labels.add('i am authorised to work in the country which this role is located (citizen, permanent resident etc)')
         if source.startswith('profile.visa_sponsorship.') and text in ('Yes', 'No'):
             # “No, I do not require sponsorship now or in the future” restates a plain No.
             if text == 'No':

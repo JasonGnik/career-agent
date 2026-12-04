@@ -555,7 +555,27 @@ def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
     assert record['status'] == 'submitted' and record['submitted_at']
     assert record['events'][-1]['origin'] == 'browser_confirmation'
     assert client.get('/apply-deck').json()['pipeline'][0]['status'] == 'submitted'
+    assert client.get('/apply-deck/activity').json()['totals']['submitted'] == 1
     assert store.claim() is None
+
+
+def test_saved_greenhouse_checkbox_options_use_the_parent_control(store):
+    parent = field('How did you hear about us?', 'multi_select', options=[
+        Option(value='1', label='Job Board'), Option(value='2', label='Billboard'),
+    ]).model_copy(update={'id': 'question_2[]', 'name': 'question_2[]'})
+    option = field('Billboard', 'unsupported').model_copy(update={
+        'id': 'question_2[]_2', 'control_id': 'question_2[]_2', 'raw_type': 'checkbox',
+    })
+    unknown = field('Unrecognized required option', 'unsupported').model_copy(update={
+        'id': 'question_2[]_3', 'control_id': 'question_2[]_3', 'raw_type': 'checkbox',
+    })
+    job, form = store_axon_card(store, [parent, option, unknown])
+    card, = deck(store, SCOPE)['cards']
+    assert [f['id'] for f in card['form']['fields']] == [parent.id, unknown.id]
+    assert card['answers'][parent.id]['value'] == ['1']
+    assert card['form']['fields'][0]['options'] == [o.model_dump() for o in parent.options]
+    assert card['review_question_ids'] == [unknown.id]
+    assert card['missing'] == [[unknown.id]]
 
 
 def test_placeholder_files_and_disabled_uploads(store,monkeypatch,tmp_path):

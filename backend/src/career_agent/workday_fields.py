@@ -609,7 +609,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
                                         normalize(f.label)))
                 answer = choose_prompt(page, control, f, resolve, cfg.source_fallbacks if source else ())
-            elif control.count():
+            elif control.count() and not (answer.value and answer.needs_review):
                 close_popups(page)
                 if f.file_upload and answer.value and answer.value not in paths:
                     raise ValueError('Approved Workday attachment is unavailable.')
@@ -631,7 +631,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
-        if not human_only(f) and not f.file_upload and not expected and isinstance(value, str) and value.strip() and value.strip() != 'Select One':
+        if (not human_only(f) and not f.file_upload and not expected
+                and isinstance(value, str) and value.strip() and value.strip() != 'Select One'):
             expected, matches = value, True
             answer = standard(value, 'Workday prefilled this control.', 'prefilled')
         if f.type == 'boolean' and expected == 'No' and matches:
