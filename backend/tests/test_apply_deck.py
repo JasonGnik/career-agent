@@ -264,8 +264,25 @@ def test_sponsorship_replays_after_approval_across_companies(store, decision):
     later_job = {**job, 'company': 'Other Studio', 'url': URL + '2'}
     answers, _ = draft_answers(store, SCOPE, later_form, later_job, {}, {}, ApplyProfile())
     assert [a.value for a in answers.values()] == (
-        ['0', 'No', None, None, None, None, None, 'No'] if decision == 'accept' else [None] * len(later))
+        ['0', 'No', 'No', 'No', None, None, None, 'No'] if decision == 'accept' else [None] * len(later))
     assert len(store.all(SCOPE, 'apply_answer')) == int(decision == 'accept')
+
+
+@pytest.mark.parametrize('source', ['profile', 'now', 'future'])
+def test_consistent_us_sponsorship_no_covers_each_period(store, source):
+    fields = [field(f'Will you {when} require visa sponsorship?', 'boolean')
+              for when in ('now', 'in the future', 'now or in the future')]
+    job, form = store_axon_card(store, fields)
+    form = form.model_copy(update={'locations': ['United States']})
+    profile = {}
+    if source == 'profile':
+        profile = {'visa_sponsorship': {'United States': False}}
+    else:
+        with store.db() as db:
+            remember_answer(db, SCOPE, fields[0] if source == 'now' else fields[1], job, 'No',
+                            finder_id=1, stamp=now(), country='United States')
+    answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, ApplyProfile())
+    assert [(a.value, a.needs_review) for a in answers.values()] == [('No', False)] * 3
 
 
 def test_legacy_sponsorship_keeps_now_and_future_answers_separate(store):

@@ -105,11 +105,11 @@ SPONSORSHIP = re.compile(
     r'your employment eligibility)?'
     r'(?: (?:to work )?in (?P<country>[^?()]+?))?'
     r'(?P<combined> now or in the future)?'
-    r'(?: \((?P<examples>(?:e\.?g\.?|including but not limited to)[^()]*)\))?')
+    r'(?: \((?P<examples>(?:e\.?g\.?|i\.?e\.?|including but not limited to)[^()]*)\))?')
 US_VISA_EXAMPLES = re.compile(
-    r'(?:e\.?g\.?|including but not limited to) '
+    r'(?:e\.?g\.?|i\.?e\.?|including but not limited to) '
     r'(?:(?:h-?1b(?: visa status| transfer)?|opt/cpt|e-3|tn|o-1|stem opt) ?)+'
-    r'(?:etc\.?|or any immigration work authorization requiring a written submission from the company to a government agency)?')
+    r'(?:etc\.?|or any immigration work authorization(?: requiring a written submission from the company to a government agency)?)?')
 
 
 def sponsorship_scope(question, employer, country):
@@ -120,7 +120,7 @@ def sponsorship_scope(question, employer, country):
     if not match:
         return None
     sponsor = match['employer']
-    if sponsor and sponsor not in ('our company', employer.replace(',', '')):
+    if sponsor and sponsor not in ('our company', normalize(employer).replace(',', '')):
         return None
     timing = match['when']
     if timing in ('do you', 'will you'):
@@ -168,6 +168,11 @@ def _eligibility_scope(question: str, employer: str, *, ats: str = '') -> tuple[
         if re.fullmatch(when + rf' require (?:visa |immigration )?sponsorship to work (?:at|for) {name}', question):
             return 'visa_sponsorship', None
         if re.fullmatch(when + rf' require {name} to sponsor an immigration case in order to employ you', question):
+            return 'visa_sponsorship', None
+    # This employer-qualified Workday wording uses the posting's jurisdiction.
+    if ('sponsorship by ' in question or 'sponsorship from ' in question):
+        scope = sponsorship_scope(question, employer, '')
+        if scope and scope[0] == 'both' and not scope[2]:
             return 'visa_sponsorship', None
     # Common US-only variants (the jurisdiction is named in the question).
     if re.fullmatch(r'are you legally authori[sz]ed to work in ' + us + r' for any (?:u\.?s\.? )?employer'
@@ -248,7 +253,7 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         when, country, explain_yes = sponsorship
         # A general profile flag does not specify when a positive need applies.
         answer = _country_answer(profile, 'visa_sponsorship', country)
-        return answer if answer and when == 'both' and (not explain_yes or answer[1] == 'No') else None
+        return answer if answer and (answer[1] == 'No' or when == 'both' and not explain_yes) else None
     scope = _eligibility_scope(q.replace('country in which this role is located', 'country where the job is located'),
                                employer, ats=ats)
     if scope:
@@ -338,9 +343,9 @@ def residence_choice(field, profile):
     return matches[0] if len(matches) == 1 else None
 
 
-def _profile_choice(field: FormField, text: str, source: str, evidence: dict, profile: dict) -> str | list[str] | None:
+def _profile_choice(field: FormField, text: str, source: str, evidence: dict, profile: dict | None = None) -> str | list[str] | None:
     if source == 'profile.location':
-        return _choice(field, text) or residence_choice(field, profile)
+        return _choice(field, text) or residence_choice(field, profile or {})
     if source in ('profile.country', 'profile.work_countries'):
         # Legacy residence strings match exact options. A cited residence fact also
         # supports translating the name to a displayed country alias.

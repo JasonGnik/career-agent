@@ -461,14 +461,26 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='')
     legal_key = eligibility_key(field, company, country)
     memory = memories.get(answer_key(legal_key)) if legal_key else None
     sponsorship = sponsorship_scope(q, normalize(company), country) if legal_key else None
-    if sponsorship and sponsorship[0] == 'both':
-        prefix = legal_key.removesuffix('both')
-        recent = [normalize(row['answer']) for when in ('now', 'future')
-                  if (row := memories.get(answer_key(prefix + when)))
-                  and (not memory or row['approved_at'] > memory['approved_at'])]
-        if ('yes' in recent and (not memory or normalize(memory['answer']) == 'no')
-                or recent == ['no', 'no'] and memory and normalize(memory['answer']) == 'yes'):
-            return Answer(source='answer memory', reason='Confirm the combined answer. Your saved answers cover separate time periods.')
+    if sponsorship:
+        timing = sponsorship[0]
+        prefix = legal_key.rsplit(':', 1)[0] + ':'
+        periods = {when: row for when in ('now', 'future')
+                   if (row := memories.get(answer_key(prefix + when)))}
+        combined = memories.get(answer_key(prefix + 'both'))
+        newer = {when: row for when, row in periods.items()
+                 if not combined or row['approved_at'] >= combined['approved_at']}
+        # A combined No covers both periods. A combined Yes does not say which period.
+        if timing != 'both' and combined and normalize(combined['answer']) == 'no':
+            memory = newer.get(timing, combined)
+        elif timing == 'both' and any(normalize(row['answer']) == 'yes' for row in newer.values()):
+            if not combined or normalize(combined['answer']) != 'yes':
+                return Answer(source='answer memory', reason='Confirm the combined answer. Your saved answers cover separate time periods.')
+        if newer and all(normalize(row['answer']) == 'no' for row in newer.values()):
+            # The candidate reuses a consistent US No across employers and timeframes.
+            if (sponsorship[1] == 'United States' and not combined) or len(newer) == 2:
+                memory = newer.get(timing) or max(newer.values(), key=lambda row: row['approved_at'])
+        if not memory and (combined or newer):
+            return Answer(source='answer memory', reason='Confirm which time period your sponsorship answer covers.')
     if memory and normalize(memory['answer']) in ('yes', 'no'):
         yes_no = 'Yes' if normalize(memory['answer']) == 'yes' else 'No'
         if sponsorship and sponsorship[2] and yes_no == 'Yes':

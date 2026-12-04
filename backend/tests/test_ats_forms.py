@@ -15,7 +15,7 @@ ROOT = Path(__file__).parent / 'fixtures' / 'ats'
 CASES = sorted(f for ats in ('greenhouse','lever','ashby') for f in (ROOT / ats).glob('*.json'))
 # A partial candidate profile deliberately leaves consent, surveys and missing facts blank.
 REQUIRED_ANSWERS = {'Ashby':(3,7), 'notion':(6,8), 'openai':(6,11), 'airbnb':(6,17),
-                    'reddit':(6,12), 'stripe':(5,15), 'leverdemo':(4,4), 'palantir':(4,13), 'spotify':(6,9)}
+                    'reddit':(7,12), 'stripe':(6,15), 'leverdemo':(4,4), 'palantir':(4,13), 'spotify':(6,9)}
 PROFILE = ApplicationProfile(first_name='Robin', last_name='River', email='robin@example.test',
     phone='5550100', location='Chicago', country='United States', github_url='https://github.com/example',
     portfolio_url='https://example.test/work', linkedin_url='https://www.linkedin.com/in/example',
