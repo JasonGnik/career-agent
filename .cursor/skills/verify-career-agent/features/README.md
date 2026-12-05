@@ -2,7 +2,7 @@
 
 The map covers the browser workspace. Run the linked Playwright journeys from `web/` after `npm ci` and `npx playwright install chromium`. The functional project starts its own Next.js server on an available port and supplies fixture responses at the API boundary.
 
-For verification with real stored jobs, open the workspace in a separate browser session. The standard local stack starts with `python3 scripts/dev.py` from the repository root after `uv sync` in `backend/`. Check `/api/health` on the frontend origin and confirm the intended workspace loads before proceeding. Use a disposable workspace for searches, saves, and decisions. Keep real-card evidence in the ignored `artifacts/` directory.
+Use the [verification skill](../SKILL.md) to launch a disposable stack and drive these journeys against its real API and worker. Save evidence in the ignored `artifacts/verify-skill/` directory.
 
 ## Features
 
