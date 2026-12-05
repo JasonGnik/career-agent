@@ -89,3 +89,32 @@ def test_review_card_uses_saved_job_and_current_criteria(tmp_path, approval_work
     assert card['criteria_match']['met'] == 0 and card['criteria_match']['total'] == 1
     assert card['criteria_match']['items'][0]['detail'] == 'Travel up to 30% vs your limit 25%.'
     assert not store.all(LOCAL_SCOPE, 'application_approval')
+
+
+def test_interview_reuses_only_current_scoped_saved_posting_clauses(tmp_path):
+    from career_agent.packet_materials import digest
+
+    app = create_app(tmp_path)
+    store = app.state.store
+    description = 'NetSuite and CPA required. Figma preferred.'
+    job = dict(title='Analyst', company='Example Mill', description=description)
+    store.put(LOCAL_SCOPE, 'job', 'current', job)
+    store.put(LOCAL_SCOPE, 'job', 'new', dict(description='Requirements:\n- SQL\nPreferred:\n- Python'))
+    store.put('other', 'job', 'unrelated', dict(requirements=['Terraform']))
+    rows = [dict(quote='NetSuite', priority='required'), dict(quote='CPA', priority='required'),
+            dict(quote='Figma', priority='preferred')]
+    packet = dict(job_id='current', job=job, resume=dict(requirement_map=dict(requirements=rows)))
+    version = digest(packet)
+    store.put(LOCAL_SCOPE, 'review_packet', version, dict(content=packet))
+    store.put(LOCAL_SCOPE, 'review_packet_head', 'current', dict(draft_version=version))
+    with TestClient(app) as client:
+        path = '/profile/interview/next?limit=100'
+        questions = {q['id']: q for q in client.get(path).json()}
+        assert {qid for qid in questions if qid.startswith('fact_gap.')} == {'fact_gap.netsuite', 'fact_gap.sql'}
+        assert 'application.required_licenses.cpa' in questions
+        response = client.post('/profile/interview/answers', json=dict(question_id='fact_gap.netsuite',
+                                                                       answer='Yes, I reconciled invoices at the mill.'))
+        assert response.status_code == 200 and response.json()['value']['experienced']
+        store.put(LOCAL_SCOPE, 'job', 'current', {**job, 'description': 'New description.'})
+        assert 'application.required_licenses.cpa' not in {q['id'] for q in client.get(path).json()}
+        assert not store.runs(LOCAL_SCOPE)

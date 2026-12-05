@@ -223,7 +223,7 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert 0 < discovery_cost < before
     assert sum(costs['arms_usd'].values()) == pytest.approx(discovery_cost)
     assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
-    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 13*60
+    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 15*60
     assert costs['stages']['resume_gate']['input_tokens'] == 2*60
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')

@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from .claim_checker import HAIKU, Step, check_document, response_issue
+from .claim_checker import HAIKU, Step, check_document, check_line, response_issue, sentence_texts
+from .interview_gaps import affirmed_term
 from .models import StrictModel
 from .postings import requirement_excerpt
 from .packet_revision import Index, revise_wording
@@ -78,6 +79,8 @@ WRITE = Step('propose_resume_edits', ResumeProposal,
     'inspectors or writing a playbook. (4) The skill “Postgres” can take the posted name “PostgreSQL”. “Analytics” '
     'cannot become “Analytics (sales forecasting)”. Rename a whole skill only to an equivalent name. '
     'Keep existing exact matches, including Power BI. Put must-have evidence first within each role. '
+    'For an editable Summary, propose one or two short sentences highlighting a supported posting term. '
+    'Cite the facts for each qualification. Retain the existing title and never attribute a general skill to a role. '
     'Return complete within-role permutations for any order changes. Preserve ties. '
     'On revision, address only rejected indices, once each, when a supported substitution is possible.',
     None, 4000, 'structured_writing')
@@ -89,7 +92,7 @@ def fact_role(fact):
     if key.startswith(('experience.', 'stories.')):
         return 'experience.' + key.split('.', 2)[1]
     value = fact['value']
-    if key.startswith('skill_evidence.') and isinstance(value, dict) and len(value.get('roles', [])) == 1:
+    if key.startswith(('skill_evidence.', 'fact_gap.')) and isinstance(value, dict) and len(value.get('roles', [])) == 1:
         return value['roles'][0]
     return None
 
@@ -184,6 +187,57 @@ def edit_issue(edit, original, requirement, allowed, evidence):
     return ''
 
 
+def summary_issue(edit, original, keywords, facts):
+    """Keep new qualification vocabulary traceable even when a tool is absent from the posting."""
+    if len(edit.after) > 300 or len(list(sentence_texts(edit.after))) > 2:
+        return 'Keep the summary to one or two short sentences.'
+    sources = [facts[fid]['value'] for fid in edit.fact_ids if fid in facts]
+    texts = [v if isinstance(v, str) else v.get('description', '') for v in sources if isinstance(v, (str, dict))]
+    texts.extend(affirmed_term(v) for v in sources if isinstance(v, dict))
+    vocabulary = set(keywords) | extract_keywords({'requirements': [edit.after]}).keys()
+    for term in keyword_hits(edit.after, sorted(vocabulary - {'use', 'uses', 'used'})):
+        if not mentions(original, term) and not any(mentions(text, term) for text in texts):
+            return f'The cited facts do not support the summary term “{term}”.'
+    return ''
+
+
+def _summary_slot(base):
+    # The body follows the headline when both exist in the displayed resume.
+    return next((i for i in reversed(range(len(base))) if base[i]['section'] == 'Summary' and base[i]['grounded']), None)
+
+
+def fallback_summary(call, job, base, mapped, facts, changes, attempts):
+    """Append only whole displayed skills to a grounded, short summary, then check the new line."""
+    i = _summary_slot(base)
+    if not call or i is None or i in changes or (mapped['status'] == 'incomplete' and not mapped['requirements']):
+        return
+    original = base[i]['text']
+    if len(list(sentence_texts(original))) != 1:
+        return
+    skills = {line['text']: line for line in base if line['grounded'] and line['section'] == 'Skills'}
+    weights = extract_keywords(job, named_terms=skills)
+    # Mapped states take precedence over literal overlap in a mixed or negative clause.
+    ranked = {name: 1 for name, weight in weights.items() if weight == 4}
+    for name in skills:
+        rows = [r for r in mapped['requirements'] if mentions(r['quote'], name)]
+        if rows:
+            ranked[name] = max((2 if r['priority'] == 'required' else 1 for r in rows
+                                if r['state'] in ('evidenced', 'undersold')), default=0)
+    names = [name for name in sorted(ranked, key=ranked.get, reverse=True)
+             if ranked[name] and not mentions(original, name)][:2]
+    if not names:
+        return
+    after = original.rstrip('.!?') + '. Skills include ' + ' and '.join(names) + '.'
+    if len(after) > 300 or any(a['after'] == after for a in attempts[i]):
+        return
+    ids = sorted({fid for line in [base[i], *(skills[name] for name in names)] for fid in line['fact_ids']})
+    checked = check_line(call, after, ids, facts, ids)
+    attempts[i].append(dict(old_index=i, source_fact_id=base[i]['fact_ids'][0], source='displayed_skills',
+                            after=after, fact_ids=ids, attempt=len(attempts[i]) + 1, **checked))
+    if checked['verdict'] == 'supported':
+        changes[i] = {**base[i], 'text': after, 'fact_ids': ids, 'claims': checked['claims'], 'verdict': 'supported'}
+
+
 def run_agent(call, job, base, specs, facts):
     lines = []
     roles = defaultdict(list)
@@ -191,10 +245,11 @@ def run_agent(call, job, base, specs, facts):
     for key in ('title', 'description', 'requirements'):
         value = job.get(key) or []
         posting.extend([value] if isinstance(value, str) else value)
+    summary_slot = _summary_slot(base)
     for i, (spec, line) in enumerate(zip(specs, base)):
         if not line['grounded'] or spec.section == 'Contact':
             continue
-        editable = spec.bullet or (spec.section in ('Summary', 'Skills') and spec.parts[0]['key'] != 'profile.headline')
+        editable = spec.bullet or spec.section == 'Skills' or i == summary_slot
         lines.append(dict(old_index=i, text=line['text'], section=spec.section, role=spec.group,
                           fact_ids=line['fact_ids'], editable=editable))
         if spec.bullet:
@@ -221,6 +276,9 @@ def run_agent(call, job, base, specs, facts):
                  if (not r['base_indices'] or line['old_index'] in r['base_indices'] or not line['role'])
                  and (not line['role'] or (fact_role(facts[fid]) == line['role'] and fid not in sibling_ids))}
         allowed[line['old_index']] = set(line['fact_ids']) | extra | attribution[line['role']]
+        if line['section'] == 'Summary':
+            allowed[line['old_index']].update(fid for r in mapped['requirements'] if r['state'] in ('undersold', 'evidenced')
+                                              for fid in r['fact_ids'])
         line['allowed_fact_ids'] = sorted(allowed[line['old_index']])
     if not allowed:
         return mapped, changes, attempts, positions, flags
@@ -270,6 +328,8 @@ def run_agent(call, job, base, specs, facts):
             elif edit.after == base[i]['text']:
                 continue
             elif reason := edit_issue(edit, base[i], supported.get(edit.requirement_id), allowed[i], evidence[i]):
+                checked = dict(verdict='unsupported', claims=[], reason=reason)
+            elif base[i]['section'] == 'Summary' and (reason := summary_issue(edit, base[i]['text'], keywords, facts)):
                 checked = dict(verdict='unsupported', claims=[], reason=reason)
             else:
                 target = supported[edit.requirement_id]

@@ -109,7 +109,7 @@ def test_wrong_sibling_index_after_reorder_and_lost_scope_are_rejected(tmp_path)
                  requirement_id='req.1', posting_term='preparation', fact_ids=a['fact_ids']),
             dict(old_index=a['old_index'], source_fact_id=a['source_fact_id'], requirement_id='req.1',
                  posting_term='preparation', after='Completed project preparation.', fact_ids=a['fact_ids'])])
-    resume = tailor_resume(store, 'a', dict(description='Project preparation preferred.'), resume_id=doc['id'], call=fake)
+    resume = tailor_resume(store, 'a', dict(description='Project preparation preferred.', requirements=['Testing']), resume_id=doc['id'], call=fake)
     first, second = resume['diff'][-2:]
     assert 'ownership or scope' in first['attempts'][0]['reason']
     assert 'Source fact' in second['attempts'][0]['reason']

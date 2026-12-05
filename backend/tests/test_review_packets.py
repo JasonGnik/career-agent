@@ -307,6 +307,9 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
                 context = json.loads(messages[0]['content'])
                 data = dict(items=[dict(id=item['id'], points=0, verdict='Missing.', evidence='none', fact_ids=[])
                                    for item in context['items']])
+            elif tool['name'] == 'check_atomic_claims' and not (ctx := json.loads(messages[0]['content'])).get('cover_letter'):
+                data = dict(claims=[dict(text=ctx['line'], fact_ids=[f['id'] for f in ctx['cited_facts']],
+                                         types=['plain'], verdict='supported', reason='Displayed facts.')])
             elif tool['name'] not in ('map_requirements', 'propose_resume_edits') and not truncated:
                 data = cover_response(tool['name'], json.loads(messages[0]['content']))
             if truncated:
@@ -334,7 +337,7 @@ def test_live_adapter_uses_writing_provider_and_a_single_budget_run(workspace, m
         assert [e['kind'] for e in events] == ['invalid_structured_response'] * 2
         assert all('max_tokens' in e['payload']['reason'] for e in events)
     else:
-        assert [e['kind'] for e in events] == ['tool_started'] * 6
+        assert [e['kind'] for e in events] == ['tool_started'] * 7
     state = w.client.get('/state').json()
     assert not state['runs'][0]['stale'] and not state['writing_runs']
 

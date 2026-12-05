@@ -64,6 +64,8 @@ class ApplicationProfile(StrictModel):
     work_countries: list[str] | None = Field(default=None, max_length=50)
     work_authorization: dict[str, bool] = Field(default_factory=dict, max_length=50)
     visa_sponsorship: dict[str, bool] = Field(default_factory=dict, max_length=50)
+    licenses: list[str] | None = Field(default=None, max_length=30)
+    required_licenses: dict[str, bool] = Field(default_factory=dict)
     eeo: dict[str, str] = Field(default_factory=dict, max_length=25)
     answers: dict[str, str] = Field(default_factory=dict, max_length=40)
 

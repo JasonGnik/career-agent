@@ -15,7 +15,7 @@ ContactField = Literal[
 ]
 CONTACT_FIELDS = set(get_args(ContactField))
 COUNTRY_MAPS = {'work_authorization', 'visa_sponsorship'}
-MAPPED_FIELDS = COUNTRY_MAPS | {'eeo', 'answers'}
+MAPPED_FIELDS = COUNTRY_MAPS | {'eeo', 'answers', 'required_licenses'}
 
 
 COUNTRY_NAMES = {'us': 'United States', 'usa': 'United States', 'united states': 'United States', 'united states of america': 'United States',

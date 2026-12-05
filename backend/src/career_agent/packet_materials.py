@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .applications import _original, _write
+from .interview_gaps import explicit_must_clauses
 from .profile_facts import profile_facts
 from .store import now
 from .writing_store import list_materials
@@ -38,6 +39,42 @@ def read_packet(store, scope, job_id, version=None):
     if not row or row['content'].get('job_id') != job_id or digest(row['content']) != version:
         raise ValueError('Review packet failed its content check')
     return {**row['content'], 'content_hash': version, 'draft_version': version}
+
+
+def interview_postings(store, scope):
+    """Reuse required clauses from the current saved posting or its matching review packet."""
+    postings = []
+    heads = {head['id']: head['draft_version'] for head in store.all(scope, 'review_packet_head')}
+    for job in store.all(scope, 'job'):
+        if job.get('review_status') == 'blocked':
+            continue
+        description = job.get('posting_text') or job.get('description') or ''
+        raw = job.get('requirements') or []
+        must = []
+        for row in raw.splitlines() if isinstance(raw, str) else raw:
+            if isinstance(row, str):
+                must.append(dict(name=row, quote=row))
+            elif isinstance(row, dict) and row.get('quote') and row.get('priority', 'required') == 'required':
+                must.append(dict(row))
+        if job['id'] in heads:
+            packet = read_packet(store, scope, job['id'], heads[job['id']])
+            if (packet['job'].get('description') == description and
+                    (packet['job'].get('requirements') or []) == (job.get('requirements') or [])):
+                resume = packet['resume']
+                frozen = (resume.get('gate') or {}).get('criteria') or {}
+                mapped = (resume.get('requirement_map') or {}).get('requirements', [])
+                required = {r['quote']: r for r in mapped if r['priority'] == 'required'}
+                must = frozen.get('must') or [dict(name=q, quote=q) for q in required] or must
+                for clause in must:
+                    row = required.get(clause['quote'], {})
+                    if row.get('state') in ('evidenced', 'undersold'):
+                        clause['supporting_fact_ids'] = row['fact_ids']
+        if not must:
+            must = explicit_must_clauses(description)
+        if must:
+            postings.append(dict(identity=job.get('identity') or job['id'], title=job.get('title', ''),
+                                 company=job.get('company', ''), must=must))
+    return postings
 
 
 def _artifact_path(store, scope, version, filename):

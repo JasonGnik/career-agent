@@ -3,10 +3,11 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .interview_gaps import experience_texts
 from .profile_facts import comparable_value, resume_fact_snapshot, truthfulness_lookup
 from .profile_projection import usable
 from .rubrics.deterministic import measurements
-from .tailoring_agent import fact_role, run_agent
+from .tailoring_agent import fact_role, fallback_summary, run_agent
 from .tailoring_keywords import extract_keywords, keyword_hits, mentions, same_skill
 from .tailoring_render import resume_text
 
@@ -92,14 +93,16 @@ def _read_entry(entry, evidence):
 
 def qualification_facts(rows, invalid_groups=()):
     return {f['id']: {k: f[k] for k in ('id', 'key', 'value', 'quote')} for f in rows
-             if usable(f) and f['key'].startswith(('experience.', 'skills.', 'profile.', 'education.',
+             if usable(f) and (f['key'].startswith(('experience.', 'skills.', 'profile.', 'education.',
                                                    'certifications.', 'languages.', 'stories.', 'skill_evidence.',
                                                    'application.work_authorization.', 'application.visa_sponsorship.'))
+                or (f['key'].startswith('fact_gap.') and isinstance(f['value'], dict)
+                    and f['value'].get('experienced') is True and f['value'].get('description')))
              and fact_role(f) not in invalid_groups}
 
 
-def resume_order(job, specs, base, changes, proposed, requirements, keywords):
-    """Rank retained evidence. Among must-haves the earliest quoted by the employer leads."""
+def resume_order(job, specs, base, changes, proposed, requirements, keywords, *, sort_skills=True):
+    """Move the strongest grounded bullet to the front of each role. Preserve the other slots."""
     order = dict(proposed)
     roles, skills = defaultdict(list), []
     for i, (spec, line) in enumerate(zip(specs, base)):
@@ -107,26 +110,47 @@ def resume_order(job, specs, base, changes, proposed, requirements, keywords):
             roles[spec.group].append(i)
         elif line['grounded'] and spec.section == 'Skills':
             skills.append(i)
-    supported = [r for r in requirements if r['state'] in ('evidenced', 'undersold')]
-    highlighted = set(job.get('stretch_evidence') or [])
+    supported = []
+    mapped_terms = set()
+    for r in requirements:
+        terms = extract_keywords({'requirements': [r['quote']]})
+        mapped_terms.update(terms)
+        if r['state'] in ('evidenced', 'undersold'):
+            supported.append((r, terms))
+    # Every retained bullet is itself a grounded fact. Only literal, affirmative hits in
+    # explicitly required text can supply additional evidence when the map omits a clause.
+    unmapped = [term for term, weight in keywords.items() if weight == 4 and term not in mapped_terms]
 
-    def bullet_rank(i):
-        retained = changes.get(i, base[i])
-        source_ids = set(base[i]['fact_ids'])
-        matches = [(n, r) for n, r in enumerate(supported) if retained.get('requirement_id') == r['id']
-                   or (i in r['base_indices'] and source_ids.intersection(r['fact_ids']))]
-        first = min((n for n, r in matches if r['priority'] == 'required'), default=len(supported))
-        explicit = first < len(supported) and (
-            retained.get('requirement_id') == supported[first]['id'] or any(
-                e['old_index'] == i and mentions(retained['text'], ' '.join(e['posting_term'].split()))
-                for e in supported[first]['base_evidence']))
-        undersold = [r for _, r in matches if r['state'] == 'undersold' and job.get('fit_tier') == 'stretch']
-        ids = set(retained['fact_ids'])
-        return first, not explicit, -len(undersold), -sum(bool(ids.intersection(r['fact_ids'], highlighted)) for r in undersold)
+    def bullet_score(i):
+        line = changes.get(i, base[i])
+        # A regular past-tense action can support the posted activity (e.g. tested / testing).
+        n = sum(mentions(line['text'], term) or (term.endswith('ing') and len(term) >= 7
+                and mentions(line['text'], term[:-3] + 'ed')) for term in unmapped)
+        required, preferred, hits = n, 0, n
+        first = len(supported)
+        for n, (row, terms) in enumerate(supported):
+            matched = keyword_hits(line['text'], terms)
+            anchored = i in row['base_indices'] and set(base[i]['fact_ids']).intersection(row['fact_ids'])
+            if matched or anchored or line.get('requirement_id') == row['id']:
+                hits += len(matched)
+                if row['priority'] == 'required':
+                    required += 1
+                    first = min(n, first)
+                else:
+                    preferred += 1
+        return required, preferred, hits, -first
 
     for slots in roles.values():
+        scores = {i: bullet_score(i) for i in slots}
+        lead = max(slots, key=scores.get)
         ordered = [proposed.get(i, i) for i in slots]
-        order.update(zip(slots, sorted(ordered, key=bullet_rank)))
+        if not any(scores[lead][:2]):
+            ordered = slots
+        elif scores[ordered[0]] < scores[lead]:
+            ordered = [lead, *(i for i in slots if i != lead)]
+        order.update(zip(slots, ordered))
+    if not sort_skills:
+        return order
     names = {i: changes.get(i, base[i])['text'] for i in skills}
     named = extract_keywords(job, named_terms=names.values())
 
@@ -207,15 +231,16 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None, run_id=None):
 
     facts = qualification_facts(rows, invalid_groups)
     requirement_map, changes, attempts, proposed, flags = run_agent(call, job, base, specs, facts)
-    order, rejected = {}, {}
-    if call:
-        while True:
-            order = resume_order(job, specs, base, changes, proposed, requirement_map['requirements'], keywords)
-            removed = guard_edits(base, changes, order)
-            rejected.update(removed)
-            if not removed or 'order' in removed:
-                break
-            # The guard removed at least one rewrite. Rank the surviving evidence again.
+    fallback_summary(call, job, base, requirement_map, facts, changes, attempts)
+    rejected = {}
+    while True:
+        order = resume_order(job, specs, base, changes, proposed, requirement_map['requirements'], keywords,
+                             sort_skills=bool(call))
+        removed = guard_edits(base, changes, order)
+        rejected.update(removed)
+        if not removed or 'order' in removed:
+            break
+        # The guard removed at least one rewrite. Rank the surviving evidence again.
     if 'order' in rejected:
         flags.append('Kept base ordering to preserve ' + ', '.join(rejected['order']) + '.')
     gate = None
@@ -274,9 +299,7 @@ def tailor_resume(store, scope, job, *, resume_id=None, call=None, run_id=None):
         hits = {term for line in lines for term in keyword_hits(line['text'], keywords)}
         return sum(keywords[k] for k in hits) / max(1, sum(keywords.values()))
 
-    values = [f['value'] for f in rows if usable(f) and isinstance(f['value'], str)
-              and f['key'].startswith(('experience.', 'education.', 'profile.',
-                                       'skills.', 'certifications.', 'languages.'))]
+    values = list(experience_texts(rows))
     return {**({'gate': gate} if gate is not None else {}), 'base_lines': base, 'lines': output, 'diff': diff, 'keywords': keywords,
             'summary': counts, 'requirement_map': requirement_map, 'withheld_roles': sorted(invalid_groups),
             'missing_keywords': [k for k in keywords if not any(keyword_hits(v, [k]) for v in values)],
