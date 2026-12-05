@@ -310,7 +310,8 @@ class Store:
                     AND json_extract(payload,'$.agent')='apply_deck'"""):
                 task = json.loads(row['payload'])
                 card = _card(db, row['scope'], task['finder_id'])
-                if row['id'] in (card.get('prep_run_id'), card.get('apply_run_id')) and card['status'] in ('preparing','filling','awaiting_answer'):
+                if row['id'] in (card.get('prep_run_id'), card.get('apply_run_id')) and card['status'] in (
+                        'preparing', 'filling', 'awaiting_answer', 'awaiting_verification'):
                     if (task['stage'] == 'fill' and card.get('authorized_submit')
                             and (card.get('form') or {}).get('ats') in ('ashby', 'greenhouse', 'lever')):
                         transition(db, row['scope'], card, 'submission_unconfirmed',

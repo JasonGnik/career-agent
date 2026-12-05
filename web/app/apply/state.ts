@@ -19,7 +19,7 @@ export type Card = {finder_id: number; version: number; deferred_at?:string; sta
 export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};
 export type SearchRun = {id:string; status:string};
 export type Deck = {cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
-  found_jobs?:FoundJob[]; finder_run?:SearchRun|null; submit_enabled:boolean; placeholder_files?:boolean};
+  found_jobs?:FoundJob[]; finder_run?:SearchRun|null; submit_enabled:boolean; placeholder_files?:boolean; workday_draft_only?:boolean};
 export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const visible = fields.filter(f => f.type !== 'hidden');
   const present = (f: Field) => Array.isArray(values[f.id]) ? values[f.id]!.length > 0 : Boolean(String(values[f.id] ?? '').trim());
@@ -65,6 +65,7 @@ export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups
   }
   if (status === 'awaiting_answer') return {group:'To review', status:'Workday needs your answer'};
   if (status === 'filling') return {group: 'Fill in progress', status: 'Approved · fill in progress'};
+  if (status === 'awaiting_verification') return {group: 'Needs attention / manual', status: 'Workday verification required'};
   if (status === 'needs_manual' && item.captcha === 'image_challenge') {
     return {group: 'Needs attention / manual', status: 'CAPTCHA requires manual completion'};
   }
@@ -127,6 +128,7 @@ export function reviewStack(cards: Card[]) {
 
 export function followUpStep(item: PipelineItem) {
   if (item.status === 'submission_unconfirmed') return 'Check for an employer receipt before applying again.';
+  if (item.status === 'awaiting_verification') return item.reason || 'Complete verification to continue this application.';
   if (item.status === 'verification_pending' && boardName(item.job) === 'Greenhouse') {
     return 'Check your email for a submission receipt before continuing on Greenhouse.';
   }

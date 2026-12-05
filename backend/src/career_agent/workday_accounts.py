@@ -59,14 +59,14 @@ class WorkdayAccount:
             finally:
                 Path(temp.name).unlink(missing_ok=True)
 
-    def exists(self):
+    def status(self):
         with self._locked() as accounts:
-            return self.host in accounts
+            return accounts.get(self.host, {}).get('status')
 
     def fill_password(self, controls, *, creating):
         """Reserve before registration so a lost browser response cannot create a second identity."""
         with self._locked() as accounts:
-            if creating:
+            if creating and accounts.get(self.host, {}).get('status') != 'reserved':
                 if self.host in accounts:
                     raise ValueError('Workday tenant account already exists. Retry sign-in.')
                 alphabet = [string.ascii_lowercase, string.ascii_uppercase, string.digits, '!@#$%*-_']
@@ -74,8 +74,8 @@ class WorkdayAccount:
                 password.extend(secrets.choice(''.join(alphabet)) for _ in range(20))
                 secrets.SystemRandom().shuffle(password)
                 stamp = now()
-                accounts[self.host] = dict(email=self.email, password=''.join(password), status='failed',
-                                           reason='Registration unconfirmed', created_at=stamp, updated_at=stamp)
+                accounts[self.host] = dict(email=self.email, password=''.join(password), status='reserved',
+                                           created_at=stamp, updated_at=stamp)
                 self._save(accounts)
             secret = accounts[self.host]['password']
         try:
@@ -88,7 +88,7 @@ class WorkdayAccount:
             raise ValueError('Workday password control unavailable.') from None
 
     def mark(self, status):
-        if status not in ('created', 'signed_in', 'needs_email_verification', 'failed'):
+        if status not in ('registration_pending', 'created', 'signed_in', 'needs_email_verification', 'failed'):
             raise ValueError('Unknown Workday account status.')
         with self._locked() as accounts:
             record = accounts[self.host]

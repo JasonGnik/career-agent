@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Workday authentication fixture</title>
+<main id="app">
+  <button data-automation-id="adventureButton">Apply</button>
+</main>
+<template id="methods"><button data-automation-id="applyManually">Apply Manually</button></template>
+<template id="email"><button>Sign In with Email</button></template>
+<template id="login">
+  <h1>Sign In</h1>
+  <form>
+    <label>Email Address <input type="text" autocomplete="username" required></label>
+    <label>Password <input type="password" required></label>
+    <button data-automation-id="signInSubmitButton">Sign In</button>
+  </form>
+  <button data-automation-id="createAccountLink">Create Account</button>
+</template>
+<template id="create">
+  <h1>Create Account</h1>
+  <form>
+    <label>Email Address <input type="email" required></label>
+    <label>Password <input type="password" required></label>
+    <label>Verify Password <input type="password" required></label>
+    <label><input type="checkbox" data-automation-id="createAccountCheckbox" required> Account terms</label>
+    <button data-automation-id="createAccountSubmitButton">Create Account</button>
+  </form>
+  <button data-automation-id="signInLink">Sign In</button>
+</template>
+<template id="verify">
+  <h1>Verify your email</h1>
+  <p>Check your inbox.</p>
+  <button data-automation-id="signInLink">Sign In</button>
+</template>
+<template id="captcha">
+  <h1>Security Check</h1>
+  <button>Complete test challenge</button>
+</template>
+<template id="resume"><button>Continue Application</button></template>
+<template id="wizard"><h1>My Information</h1></template>
+<script>
+  const mode = MODE;
+  const app = document.querySelector('main');
+  let verified = false;
+  window.fixtureVerifyEmail = () => { verified = true; };
+  const render = id => app.replaceChildren(document.getElementById(id).content.cloneNode(true));
+  const show = (id, next) => {
+    render(id);
+    app.querySelector('button').onclick = next;
+  };
+  const resume = () => show('resume', () => render('wizard'));
+  function form(creating) {
+    render(creating ? 'create' : 'login');
+    app.querySelector('form').onsubmit = async event => {
+      event.preventDefault();
+      const [email, password, confirmation] = app.querySelectorAll('input');
+      if (creating && confirmation.value !== password.value) return;
+      const response = await fetch('/en-US/Careers/' + (creating ? 'register' : 'login'), {
+        method: 'POST', body: new URLSearchParams({ username: email.value, password: password.value })
+      });
+      if (!response.ok) return;
+      if (mode === 'email' && !verified) show('verify', () => form(false));
+      else if (mode === 'captcha') show('captcha', resume);
+      else resume();
+    };
+    app.querySelector(':scope > button').onclick = () => form(!creating);
+  }
+  app.querySelector('button').onclick = () => show('methods', () => show('email', () => form(false)));
+</script>
+</html>

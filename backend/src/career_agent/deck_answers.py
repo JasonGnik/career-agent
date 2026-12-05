@@ -92,8 +92,8 @@ class ApplyProfile(ApplicationProfile):
     county: str = Field(default='', max_length=100)
     # Second-level choices (in order) when a category such as "Job Board" opens a list of specific sources.
     source_fallbacks: list[str] = Field(default_factory=list, max_length=20)
-    # Used only when salary_policy is posting_range and the posting lists no pay.
     salary_floor: int | None = Field(default=None, ge=0)
+    # Used when the posting lists no pay.
     salary_estimate_low: int | None = Field(default=None, ge=0)
     salary_estimate_high: int | None = Field(default=None, ge=0)
     resume_pdf: str | None = None
@@ -999,28 +999,40 @@ def salary_alignment_proposal(field, cfg):
     return None
 
 
-def salary_answer(f, q, job, cfg):
+def salary_answer(f, q, job, cfg, *, approved=False):
     a = Answer(reason=(cfg.fallback_salary_text if cfg else '') or 'Confirm a salary expectation for this question.')
     salary = posting_salary(job)
     band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary, re.I)
-    expectation = re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
+    expectation = (re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
+                   or re.search(r'\b(?:salary|pay|compensation) range\b', q))
     estimated = False
     asks_for_number = f.type == 'number' or re.search(r'\b(?:number|numeric|amount|figure|range)\b', q)
     asks_for_saved_us_range = (cfg and cfg._private_salary_range and f.type in ('text', 'textarea')
                                and (q == 'desired salary or hourly rate' or
                                     not re.search(r'\b(?:hour|hourly|eur|gbp|cad)\b', q)))
-    if not band and expectation and (f.required and asks_for_number or asks_for_saved_us_range):
-        if cfg and not re.search(r'history|previous|current salary|earned', q) and (estimate := estimated_salary(cfg)):
+    if not expectation or re.search(r'history|previous|current salary|earned', q):
+        return a
+    if not band and (f.required and asks_for_number or asks_for_saved_us_range):
+        if cfg and cfg.salary_policy == 'posting_range' and (estimate := estimated_salary(cfg)):
             low, high = estimate
             salary = f'${low:,}–${high:,}'
             band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary)
             estimated = True
-    if band and expectation and not re.search(r'history|previous|current salary|earned', q):
+    if band:
         reason = ('Used your saved fallback salary range because the posting listed no pay range.'
                   if estimated else 'Used the advertised pay range: ' + salary)
+        low, high = (amount(v) for v in band.groups())
+        value = salary
+        floor = cfg.salary_floor if cfg else None
+        annual_usd = not re.search(r'hour|/hr\b|CAD|EUR|GBP|[€£]', salary, re.I)
+        if floor and annual_usd and high < floor:
+            return Answer(reason='The advertised pay range is below your saved salary floor.')
+        if floor and annual_usd and low < floor:
+            low = floor
+            value = f'${low:,}–${high:,.2f}'.rstrip('0').rstrip('.')
+            reason = 'Used the advertised pay range starting at your saved salary floor.'
         if f.type in ('text','textarea'):
-            value = salary
-            if re.fullmatch(rf'(?:USD\s*\$?|US\$)\s*{re.escape(band[0])}\s*(?:/|per\s+)?'
+            if value == salary and re.fullmatch(rf'(?:USD\s*\$?|US\$)\s*{re.escape(band[0])}\s*(?:/|per\s+)?'
                             r'(?:year|annum|annual(?:ly)?)?', salary.strip(), re.I):
                 value = '–'.join('$' + format(amount(v), ',.2f').rstrip('0').rstrip('.') for v in band.groups())
             a = standard(value, reason)
@@ -1028,20 +1040,15 @@ def salary_answer(f, q, job, cfg):
             units = 'USD per year' if estimated else salary
             if not any(re.search(term, q, re.I) and not re.search(term, units, re.I)
                        for term in (r'annual|year', r'hour', r'\bUSD\b', r'\bCAD\b', r'\bEUR\b', r'\bGBP\b')):
-                midpoint = round((amount(band[1]) + amount(band[2])) / 2)
-                if cfg and cfg.salary_floor and midpoint < cfg.salary_floor and not re.search(r'hour|CAD|EUR|GBP', units, re.I):
-                    a = Answer(reason='The advertised midpoint is below your saved salary floor.')
-                else:
-                    origin = 'estimated' if estimated else 'advertised'
-                    a = standard(str(midpoint), f'Midpoint of the {origin} range {salary}.')
+                a = standard(str(round((low + high) / 2)), reason)
         if estimated and a.value:
             if f.type in ('text', 'textarea') and re.search(r'\b(?:variable|bonus|commission)\b', q):
                 a.value = f'My target base salary is {salary} USD. I would discuss variable compensation based on the package.'
-            a = a.model_copy(update={'needs_review': True})
+            a.needs_review = not approved
     return a
 
 
-def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country):
+def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country, *, authorized=False):
     q = normalize(field.label).rstrip('?.: ')
     if (country == 'United States' and country_name(profile.get('country') or '') == 'United States'
             and (state := normalize(profile.get('state') or '')) and state not in ('mt', 'montana')
@@ -1108,7 +1115,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             or education_answer(field, q, evidence.get('education', []))
             or start_date_answer(field, q, profile)
             or combined_eligibility_answer(field, q, job, profile, cfg, memories, ats, country)
-            or (salary_answer(field, q, job, cfg) if question_category(q) == 'salary' else None))
+            or (salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')
+                if question_category(q) == 'salary' else None))
 
 
 def posting_eligibility_proposal(field, form, job, memories, profile, cfg):
@@ -1439,7 +1447,8 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             a = resolved
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
             a = hosted_answer(f, profile, education)
-        elif (answer := from_candidate_facts(f, job, profile, cfg, facts, memories, form.ats, country)) is not None:
+        elif (answer := from_candidate_facts(f, job, profile, cfg, facts, memories, form.ats,
+                                            country, authorized=authorized)) is not None:
             a = answer
         elif not country and (proposal := posting_eligibility_proposal(f, form, job, memories, profile, cfg)):
             a = proposal

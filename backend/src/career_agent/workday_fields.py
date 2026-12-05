@@ -16,6 +16,7 @@ from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
 from .deck_answers import draft_answers, standard, writable_letter
 from .deck_browser import dry_run_attachments
+from .finder.job_key import company_slug
 from .workday_dom import SCAN
 
 
@@ -30,7 +31,9 @@ PROFILE_IDS = {
 }
 COUNTY_IDS = {'regionSubdivision1', 'addressSection_regionSubdivision1', 'county'}
 US_STATES = dict(item.split(' ', 1) for item in 'AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|DE Delaware|DC District of Columbia|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming'.split('|'))
-OPTIONS = '[role=option]:visible,[data-automation-id=promptOption]:visible,[data-automation-id=promptLeafNode]:visible'
+OPTIONS = ('[role=option]:visible,[data-automation-id=promptOption]:visible,'
+           '[data-automation-id=promptLeafNode]:visible,[data-automation-id=menuItem]:visible')
+FIELD_BOX = '[data-automation-id^="formField-"]'
 
 
 EXTRA_DECLINE = {'undeclared', 'decline to state', 'not declared', 'decline to answer', 'i decline to answer'}
@@ -79,11 +82,81 @@ def self_identify_metadata(field, profile, today=None):
     return None
 
 
+EMPLOYMENT_CLAUSE = re.compile(
+    r'(?:'
+    r'have you (?:(?:ever|previously|formerly|currently) )*(?:worked|been (?:(?:previously|formerly) )?employed|'
+    r'been an? (?:employee|contractor))|'
+    r'(?:are|were) you (?:(?:currently|previously|formerly) )*(?:employed|'
+    r'an? (?:(?:current|former|previous) )?(?:employee|worker|(?:independent )?contractor))|'
+    r'previously employed)'
+    r'(?: as an? (?:employee|worker|(?:independent )?contractor))?'
+    r'(?: (?:by|at|for|of|with) (?P<target>.+?)| (?P<here>here))?'
+    r'(?: as an? (?:employee|worker|(?:independent )?contractor))?'
+)
+RELATED_EMPLOYERS = (
+    r'(?:subsidiar(?:y|ies)|affiliates?|parent (?:compan(?:y|ies)|organi[sz]ations?))'
+)
+THIS_EMPLOYER = {
+    'us', 'here', 'our company', 'our organization', 'our organisation', 'this company', 'this employer',
+    'this organization', 'this organisation',
+}
+
+
+def previous_employer_answer(field, profile, cfg, facts):
+    if field.type not in ('boolean', 'single_select') or field.survey:
+        return None
+    question, _, follow_up = normalize(field.label).partition('?')
+    if follow_up.strip() and not re.match(r'\s*if yes\b', follow_up):
+        return None
+    question = question.rstrip('. ').removesuffix(' before')
+    question = re.sub(r'^are you (?:currently|now) or have you ', 'have you ', question)
+    question = re.sub(r'^are you (?:currently|now) or (?:were you )?', 'are you ', question)
+    targets = []
+    for clause in re.split(r' or (?=(?:are|were|have) you )', question):
+        if not (match := EMPLOYMENT_CLAUSE.fullmatch(clause)):
+            return None
+        if target := match['target'] or match['here']:
+            targets.append(target)
+    company = profile.get('_employer', '')
+    names = []
+    for target in targets or ['here']:
+        # The question can refer to the posting employer or name the parent on its own.
+        target = re.split(rf'(?:,?\s+(?:or|and)\s+|,\s*)(?:(?:any|one) of\s+)?'
+                          rf'(?:its|our|their|the)\s+{RELATED_EMPLOYERS}\b', target, maxsplit=1)[0]
+        if target in THIS_EMPLOYER or re.fullmatch(
+                rf'(?:(?:any|one) of )?(?:our|its|the) {RELATED_EMPLOYERS}(?: or {RELATED_EMPLOYERS})?', target):
+            target = company
+        for name in re.split(r'\s+(?:or|and/or)\s+', target):
+            if related := re.fullmatch(rf'(?:(?:an?|any) )?{RELATED_EMPLOYERS} (?:of|to) (.+)', name):
+                name = related[1]
+            names.append(name)
+    employers = [*cfg.previous_employers, *(row['value'] for row in facts
+                 if row['key'].startswith('experience.') and row['key'].endswith('.company')
+                 and isinstance(row['value'], str))]
+    slugs = {slug for name in employers for part in re.split(r'[()]', name)
+             if (slug := company_slug(part))}
+    source = 'profile.work_history'
+    target_slugs = {company_slug(name) for name in names}
+    if '' in target_slugs or any(re.match(r'(?:a|an|any|other)\s', name) for name in names):
+        return Answer(source=source, reason='Confirm which employment this Workday question covers.')
+    matches = bool(target_slugs & slugs)
+    reply = 'Yes' if matches else 'No'
+    if (value := _choice(field, reply)) is not None:
+        reason = ('Employer appears in your saved work history.' if matches
+                  else 'Employer is absent from your saved work history.')
+        return standard(value, reason, source)
+    return Answer(source=source, reason=f'No unique matching {reply} option.')
+
+
 def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     key = f.name.removeprefix('formField-')
     disclosure = normalize(step) == 'voluntary disclosures'
     # An answer the candidate just gave on this card may fill an acknowledgement.
-    if answer.source in ('job_answer', 'answer memory', 'requirement proposal') and answer.value:
+    if answer.source == 'job_answer' and answer.value:
+        return answer
+    if prior := previous_employer_answer(f, profile, cfg, facts):
+        return prior
+    if answer.source in ('answer memory', 'requirement proposal') and answer.value:
         return answer
     if f.type == 'boolean' and f.required and (
             (disclosure and any(normalize(f.label) == normalize(label)
@@ -139,17 +212,17 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
             return standard(_choice(f, name) or name, 'State from profile location.', 'profile.location.state')
         if (key in COUNTY_IDS or normalize(f.label) == 'county') and cfg.county:
             return standard(_choice(f, cfg.county) or cfg.county, 'County from profile.', 'profile.county')
+    if normalize(step) == 'my experience' and not answer.value:
+        value, evidence = experience_value(key, f, facts)
+        if value and ((picked := _choice(f, value)) or f.raw_type == 'prompt'):
+            return Answer(value=picked or value, source='profile fact', evidence=evidence,
+                          reason='Matched the imported work or education record.', needs_review=False)
     if answer.value is not None or answer.source == 'standard answer':
         return answer
     if normalize(step) == 'my information' and key in PROFILE_IDS:
         value = profile.get(PROFILE_IDS[key])
         if value:
             return standard(_choice(f, value), 'Workday profile field.', 'profile.' + PROFILE_IDS[key])
-    if normalize(step) == 'my experience':
-        value, evidence = experience_value(key, f, facts)
-        if value:
-            return Answer(value=_choice(f, value) or value, source='profile fact', evidence=evidence,
-                          reason='Primary imported record (longest-held role / first school).', needs_review=False)
     return answer
 
 
@@ -290,14 +363,20 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
     hint = answer_for(field.model_copy(update={'type':'text'})).value
     # Keep a prefilled choice (e.g. Country, phone code) unless policy asks for a different value.
     current = observed(control.first, field)
-    if acceptable_prompt_prefill(hint, current):
+    if acceptable_prompt_prefill(hint, current) or current and any(
+            normalize(current) == normalize(fallback) for fallback in fallbacks):
         return Answer(value=current, source='prefilled', reason='Workday prefilled this choice.', needs_review=False)
     open_prompt(page, target)
-    searchable = bool(hint) and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
+    searchable = bool(hint) and not fallbacks and target.evaluate("e=>e.tagName === 'INPUT' && !e.readOnly")
     if searchable:
         target.fill(hint)
         target.press('Enter')  # Workday prompt searches run on Enter
-    options = page.locator(OPTIONS)
+    # Options can live under this field or in a page-level popover. Other
+    # fields also use option roles for their already-selected values.
+    field_marker = _attr('data-career-field', field.id)
+    owner = f'{FIELD_BOX}:is({field_marker}, :has({field_marker}))'
+    option = f':is({OPTIONS}):not([data-automation-id=selectedItem] *)'
+    options = page.locator(f'{option}:not({FIELD_BOX} *), {owner} {option}')
 
     def offered_now(timeout=5000):
         try:
@@ -547,7 +626,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         if attempt and all(seen.get(f.id) == f for f in batch):
             break
         dynamic = form.model_copy(update={'fields':batch})
-        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts)
+        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True)
         for field in batch:
             key = step + '/' + field.id
             prior = reviewed.get(key)
@@ -598,9 +677,19 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             answer = resolved[f.id]
             if f.file_upload and control.count() == 1 and control.get_attribute('data-automation-id') == 'file-upload-item-name':
                 previous = written.get(f.id)
-                if previous and previous[3] and observed(control, f) == previous[2]:
+                filename = observed(control, f)
+                if previous and previous[3] and filename == previous[2]:
                     continue
-                raise ValueError('Workday shows a previously attached document that could not be replaced.')
+                role = answer.value or ('resume' if step == 'My Experience' else None)
+                if originals and role in paths and (digest := hashes.get(role)):
+                    path = paths[role]
+                    if filename == upload_filename(path, digest) and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+                        if not answer.value:
+                            answer = standard(role, 'Approved résumé already attached.', 'document')
+                            f = f.model_copy(update={'label': 'Resume/CV'})
+                        written[f.id] = (f, answer, filename, digest)
+                        continue
+                raise ValueError(f'Workday could not verify the attachment in {f.label}.')
             if f.id in date_ids:
                 written[f.id] = (f, answer, answer.value, None)
                 continue
@@ -609,7 +698,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     if draft.answers[field.id].source == 'job_answer':
                         return draft.answers[field.id]
                     current = dynamic.model_copy(update={'fields':[field]})
-                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts)
+                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts, authorized=True)
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts, authorized=True)
                 source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
                                         normalize(f.label)))
@@ -636,7 +725,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
-        if (not human_only(f) and not f.file_upload and not expected
+        if (not human_only(f) and not f.file_upload and not expected and answer.source != 'profile.work_history'
                 and isinstance(value, str) and value.strip() and value.strip() != 'Select One'):
             expected, matches = value, True
             answer = standard(value, 'Workday prefilled this control.', 'prefilled')

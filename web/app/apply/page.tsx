@@ -50,6 +50,7 @@ export default function ApplyPage() {
     });
   }
   const live = !!data?.submit_enabled && !card?.offline;
+  const workdayDraft = !!data?.workday_draft_only && card?.job.ats === 'workday' && !card.offline;
   async function saveDecision(body: object) {
     if (!card || deciding.current) return;
     deciding.current = true;
@@ -64,10 +65,10 @@ export default function ApplyPage() {
   }
   return <main className="graphite">
     <div className={card ? 'graphite-reviewing' : undefined}>
-      <ReviewBar loaded={!!data} live={live} position={position} pending={pending.length}/>
+      <ReviewBar loaded={!!data} live={live} workdayDraft={workdayDraft} position={position} pending={pending.length}/>
       {error && <p role="alert">{error}</p>}
       <div ref={deckStart} className="graphite-deck">
-        {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} saveDecision={saveDecision} refresh={refresh}
+        {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           next={cards.length > 1 ? () => setSelectedId(cards[(cards.indexOf(card) + 1) % cards.length].finder_id) : undefined}/> :
           <section className="graphite-empty"><h1>{data ? 'No cards to review.' : 'Loading apply deck…'}</h1>
             {data && <p>{data.counts.preparing ? 'Preparing Finder jobs.' : data.counts.filling ? 'Approved applications are being filled.'
@@ -77,7 +78,7 @@ export default function ApplyPage() {
     <div className="graphite-support"><header className="apply-overview"><h2>Application review</h2>
       <nav aria-label="Finder tools"><Link href="/finder">Finder</Link><Link href="/finder/label">Label jobs</Link></nav>
       {data && <>
-        {!live && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}
+        {!live && !workdayDraft && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}
         <p>{data.counts.ready || 0} prepared · {data.counts.preparing || 0} preparing · {data.counts.needs_you || 0} need you · {data.counts.unsupported || 0} unsupported · ${data.cost_usd.toFixed(4)} total</p>
       </>}
     </header>
