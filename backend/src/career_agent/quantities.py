@@ -19,13 +19,10 @@ SPELLED = re.compile(rf"\b(?:{GROUP}|a)(?: (?:billion|million|thousand)(?: (?:an
 
 
 def _digits(match):
+    if match[0].casefold() == 'one' and _singular_reference(match):
+        return match[0]
     words = match[0].lower().replace('-', ' ').split()
-    tail = match.string[match.end():]
-    if words == ['a'] or (words == ['one'] and (
-            re.match(r"\s+I(?:\s|['’])", tail) or
-            re.search(r'\beach\s+$', match.string[:match.start()], re.I) and
-            re.match(r'\s+(?:an?)\b|\s*[,.;!?]|\s*$', tail, re.I))):
-        # In "one I would welcome" and "gave each one an owner", one is a pronoun.
+    if words == ['a']:
         return match[0]
     # Preserve a shared magnitude in "two to three thousand" just as in "2–3K".
     suffix = ''
@@ -66,6 +63,23 @@ BOUNDS = {
     'nearly': 'near', 'almost': 'near', 'about': 'approx', 'around': 'approx', 'approximately': 'approx',
 }
 PREFIX = re.compile(r"\b(" + '|'.join(sorted(BOUNDS, key=len, reverse=True)) + r")\s*$", re.I)
+EXACT_ONE = re.compile(r'\b(?:between|exactly|just|only)\s+$', re.I)
+REFERENCE = re.compile(r"\s+(?:of|that|which|i|we|you|they|he|she)\b", re.I)
+TOPIC = re.compile(r'\s+(?:area|aspect|example|reason|way)\b', re.I)
+
+
+def _singular_reference(match):
+    """Recognize singular references before converting number words into amounts."""
+    prefix = match.string[:match.start()]
+    tail = match.string[match.end():]
+    if (PREFIX.search(prefix) or EXACT_ONE.search(prefix)
+            or re.match(r'\s*(?:[+%]|(?:or (?:more|less)|per)\b)', tail, re.I)):
+        return False
+    if tail.startswith(('-', '‑')) or UNIT.match(tail):
+        return False
+    return bool(REFERENCE.match(tail) or TOPIC.match(tail) or re.search(r'\beach\s+$', prefix, re.I))
+
+
 # Keep modifiers and "of" complements together. A number of packages counts
 # something different from the same number of items inside those packages.
 END_NOUN = set('and or to of in at for on per a an by with using from across as during through than over into '

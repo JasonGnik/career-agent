@@ -82,6 +82,33 @@ def test_quantity_nouns_years_and_pronouns(source, proposal, accepted):
     check(source, proposal, accepted)
 
 
+@pytest.mark.parametrize(('source', 'proposal'), [
+    ('I use SQL.', 'One of my skills is SQL.'),
+    ('I use SQL.', 'SQL is one area where I can contribute.'),
+    ('Assigned an owner to each issue.', 'I gave each one a named owner.'),
+    ('I use SQL.', 'ONE OF my skills is SQL.'),
+])
+def test_singular_references_reach_semantic_review(source, proposal):
+    assert not quantities(proposal)
+    check(source, proposal, True)
+
+
+@pytest.mark.parametrize(('proposal', 'evidence'), [
+    ('I have 3 years of SQL experience.', 'I have three years of SQL experience.'),
+    ('I resolved 30+ issues.', 'I resolved 35 issues.'),
+    ('I worked with two hospitals.', 'I worked with 2 hospitals.'),
+    ('I worked with one hospital.', 'I worked with 1 hospital.'),
+    ('I handled only one area of the rollout.', 'I handled only 1 area of the rollout.'),
+    ('I handled at least one of the cases.', 'I handled at least 1 of the cases.'),
+    ('I covered each one-hour shift.', 'I covered each 1-hour shift.'),
+    ('I completed between one and three tests.', 'I completed between 1 and 3 tests.'),
+    ('One of my strengths is resolving 30+ issues per week.', 'I resolve 35 issues per week.'),
+])
+def test_measured_claims_still_require_evidence(proposal, evidence):
+    check('I have relevant experience.', proposal, False)
+    check(evidence, proposal, True)
+
+
 @pytest.mark.parametrize(('source', 'proposal', 'accepted'), [
     ('Packed nine pairs of gloves.', 'Packed 9 gloves.', False),
     ('Packed nine pairs of gloves.', 'Packed 9 pairs.', True),

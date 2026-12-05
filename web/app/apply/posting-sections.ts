@@ -1,7 +1,9 @@
 import type { Card } from './state';
 
-type PostingBlock = {kind: 'paragraph'; text: string} | {kind: 'list'; items: string[]};
+export type PostingBlock = {kind: 'paragraph'; text: string} | {kind: 'list'; items: string[]};
 type PostingSection = {heading: string; blocks: PostingBlock[]};
+type QualificationGroup = {heading: 'Required' | 'Nice to have'; blocks: PostingBlock[]};
+type BriefSection = PostingSection | {heading: 'Requirements'; groups: QualificationGroup[]};
 
 const divider = /^[-–—*_]{3,}$/;
 const bullet = /^(?:[-*+•●◦·✔✓]|\d+[.)])(?:\s+(.*)|$)/;
@@ -10,8 +12,9 @@ const teamHeading = /^(?:(?:the|our) team|meet the team|about the team)$/i;
 const roleOverview = /^(?:(?:about )?(?:(?:the|this|your) )?(?:role|job)|(?:job|role) (?:description|overview|brief|summary)|what(?:['’]s| is) the (?:role|job)|what this role is)$/i;
 const rolePitchHeading = /^why you(?:['’]ll| will) love this role$/i;
 const dutyHeading = /^(?:(?:(?:key|primary|core|essential|job|role|your) )?(?:responsibilities|duties)(?: (?:and|&) (?:responsibilities|duties))?|what (?:you(?:['’]ll| will| would) (?:do|achieve|own|be doing)|will (?:i|you) (?:do|be doing))|as (?:an active )?member of (?:our|the) team,? you will|your (?:impact|focus)|areas of ownership|what success looks like)$/i;
-const requirementHeading = /^(?:(?:(?:minimum|basic|required|role|job) )?(?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience))?|what you(?:(?:['’]ll| will| would) (?:bring|need)| (?:bring|have))(?: to the table)?|(?:what )?skills (?:you(?:['’]ll| will) need(?: to bring)?|do (?:i|you) need)|(?:what|who) we(?:['’]re| are) looking for|we(?:['’]re| are) looking for (?:someone who brings|people who)|if you(?:['’]ve| have) got it [-–—] we want it|you should apply if|about you|who you are|ideal candidate|must[ -]haves?)$/i;
-const excludedHeading = /^(?:nice to haves?|(?:preferred|desired|bonus) (?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience|attributes))?|bonus(?: points)?|perks|benefits(?: info| available .+| of working .+| (?:and|&) perks)?|(?:base )?compensation(?: philosophy| range| (?:and|&) benefits)?|(?:base )?salary(?: range)?|(?:base )?pay range|additional information|how to apply|why you shouldn['’]t apply|policies|privacy notice|equal opportunity(?: (?:and|&) accommodations)?|what we offer)$/i;
+const requirementHeading = /^(?:required|(?:(?:minimum|basic|required|role|job) )?(?:qualifications|requirements|skills|experience)(?: (?:and|&) (?:qualifications|skills|experience))?|what you(?:(?:['’]ll| will| would) (?:bring|need)| (?:bring|have))(?: to the table)?|(?:what )?skills (?:you(?:['’]ll| will) need(?: to bring)?|do (?:i|you) need)|(?:what|who) we(?:['’]re| are) looking for|we(?:['’]re| are) looking for (?:someone who brings|people who)|if you(?:['’]ve| have) got it [-–—] we want it|you should apply if|about you|who you are|ideal candidate|must[ -]haves?)$/i;
+const preferredHeading = /^(?:nice[ -]to[ -]haves?|(?:preferred|desired|bonus)(?: (?:qualifications|requirements|skills|experience|background|attributes)(?: (?:and|&) (?:qualifications|skills|experience|attributes))?)?|(?:it will be an added )?bonus(?: points)?(?: if you(?: have)?| for)?|skills that are nice to have)$/i;
+const excludedHeading = /^(?:perks|benefits(?: info| available .+| of working .+| (?:and|&) perks)?|(?:base )?compensation(?: philosophy| range| (?:and|&) benefits)?|(?:base )?salary(?: range)?|(?:base )?pay range|additional information|how to apply|(?:our )?(?:recruiting|hiring|interview) process|why you shouldn['’]t apply|policies|privacy notice|equal opportunity(?: (?:and|&) accommodations)?|what we offer|what you(?:['’]ll| will) receive|we take care of you|what(?:['’]s| is) in it for you)$/i;
 const plainHeadings = [
   roleOverview,
   rolePitchHeading,
@@ -19,6 +22,7 @@ const plainHeadings = [
   teamHeading,
   dutyHeading,
   requirementHeading,
+  preferredHeading,
   excludedHeading,
   /^(?:about [\p{L}\d&.’'-]+(?: [\p{L}\d&.’'-]+){0,4}|education)$/iu,
 ];
@@ -26,11 +30,14 @@ const titleWord = /^(?:[\p{Lu}\d][\p{L}\d’'-]*,?|of|and|the|in|for|to|on|or|a|
 const payIntro = /^(?:(?:the )?(?:(?:annual|hourly|actual|expected|starting) )?(?:base )?(?:salary|pay range|compensation|ote|on[ -]target earnings)\b|(?:comp|pay)\s*:)/i;
 const payDisclosure = /\b(?:pay parity\b.*\bcompensation|expected (?:annual |hourly )?(?:base )?salary range)\b/i;
 const payRange = /\b(?:salary|pay range|compensation|on[ -]target earnings)\b.+\$\s*\d|\$\s*\d.+\b(?:salary|pay range|compensation|ote)\b/i;
-const bonusIntro = /^bonus(?:\s*[*_]*:| points\b)/i;
 const policy = /^(?:.+?\b(?:equal (?:employment )?opportunity (?:employer|workplace)|market-based approach to pay)\b|(?:please note that )?as per .+? policy\b|(?:please note|we collect).+personal data\b)|\b(?:candidate |california )?privacy notice\b/i;
+const qualificationFooter = /^(?:(?:job )?location|working environment|physical demands)\s*:|\b(?:offer|offers|provide|provides)\b.*\b(?:benefits and compensation|compensation and benefits)\b/i;
+const preferredIntro = /^(?:ideally\b|(?:nice[ -]to[ -]have|preferred|desired|bonus)\s*[:–—-]|bonus (?:points\b|if\b)|(?:preferred|optional) (?:experience|skills|qualifications)\b)/i;
+const preferredEnding = /(?:\b(?:preferred|desired|(?:a )?(?:(?:major|strong|big|added) )?(?:plus|bonus|advantage|nice[ -]to[ -]have)|(?:not|never) required|(?:is|are) (?:optional|desirable))(?:,? but not required)?[.!]*$|\byears? (?:strongly )?preferred\b)/i;
+const requiredWording = /\b(?:must (?:have|hold|be|possess)|(?:is|are) a must\b|required\s*:|(?:is|are) (?:strictly )?required|required[.!]*$|mandatory\b)/i;
 
 function headingLabel(text: string) {
-  return text.replace(/[:?…]$|\.{3}$/, '').trim();
+  return text.replace(/[:?!…]$|\.{3}$/, '').trim();
 }
 
 function titleCase(text: string) {
@@ -109,24 +116,25 @@ function postingSections(description: string): PostingSection[] {
   return sections;
 }
 
-function excerpt(text: string) {
+function excerpt(text: string, qualifications: boolean) {
   const lines = text.split('\n');
   const cutoff = lines.findIndex(line => {
-    const content = line.replace(/^[*_]+/, '').trim();
+    const content = line.replace(/[*_]/g, '').trim();
     return payIntro.test(content) || payDisclosure.test(content) || payRange.test(content) || policy.test(content) ||
-      bonusIntro.test(content) || /^(?:benefits(?:\s+include|\s*:|$)|equal opportunity\b)/i.test(content);
+      (qualifications && (qualificationFooter.test(content) || excludedHeading.test(headingLabel(content)))) ||
+      /^(?:benefits(?:\s+include|\s*:|$)|equal opportunity\b)/i.test(content);
   });
   return cutoff < 0 ? text : lines.slice(0, cutoff).join('\n').trim();
 }
 
-function briefBlocks(blocks: PostingBlock[]) {
+function briefBlocks(blocks: PostingBlock[], options: {qualifications?: boolean} = {}) {
   const result: PostingBlock[] = [];
   for (const block of blocks) {
     if (block.kind === 'list') {
       const items: string[] = [];
       let truncated = false;
       for (const item of block.items) {
-        const text = excerpt(item);
+        const text = excerpt(item, options.qualifications ?? false);
         if (text) items.push(text);
         if (text !== item) {
           truncated = true;
@@ -136,7 +144,7 @@ function briefBlocks(blocks: PostingBlock[]) {
       if (items.length) result.push({kind: 'list', items});
       if (truncated) break;
     } else {
-      const text = excerpt(block.text);
+      const text = excerpt(block.text, options.qualifications ?? false);
       if (text) result.push({kind: 'paragraph', text});
       if (text !== block.text) break;
     }
@@ -152,25 +160,80 @@ function list(items: string[] = []): PostingBlock[] {
   return items.length ? [{kind: 'list', items}] : [];
 }
 
-export function postingBrief(job: Card['job']): PostingSection[] {
+function qualificationGroups(sections: PostingSection[], snapshot: Card['job']['snapshot']): QualificationGroup[] {
+  const required: QualificationGroup = {heading: 'Required', blocks: []};
+  const preferred: QualificationGroup = {heading: 'Nice to have', blocks: []};
+  const included = new Set<string>();
+
+  function addQualification(text: string, kind: PostingBlock['kind'], preferredSection: boolean) {
+    // A bullet can contain an independent preference after a required qualification.
+    const parts = text.split(/(?<=[.;]|\b(?:a must|required),) +/i);
+    const runs: {group: QualificationGroup; text: string}[] = [];
+    const preferredItem = preferredSection || preferredIntro.test(text.replace(/[*_]/g, '').trim());
+    for (const part of parts) {
+      const wording = part.replace(/[*_]/g, '').trim().replace(/[;,]$/, '');
+      const explicitlyRequired = requiredWording.test(wording.replace(/\b(?:not|never) required\b/gi, ''));
+      const optional = !explicitlyRequired &&
+        (preferredItem || preferredIntro.test(wording) ||
+          preferredEnding.test(wording.replace(/\([^()]*\)/g, '').replace(/\s+([.!])/g, '$1').trimEnd()));
+      const previous = runs.at(-1);
+      const group = optional ? preferred : required;
+      if (previous?.group === group) previous.text += ' ' + part;
+      else runs.push({group, text: part});
+    }
+    for (const run of runs) {
+      const text = run.text.replace(/[;,]$/, '');
+      const blocks = run.group.blocks;
+      const last = blocks.at(-1);
+      if (kind === 'paragraph') blocks.push({kind, text});
+      else if (last?.kind === 'list') last.items.push(text);
+      else blocks.push({kind, items: [text]});
+    }
+  }
+
+  for (const section of sections) {
+    const heading = headingLabel(section.heading).toLowerCase().replace(/’/g, "'");
+    if (included.size && (included.has(heading) || excludedHeading.test(heading) || payIntro.test(heading) ||
+      companyHeading.test(heading) || roleOverview.test(heading))) break;
+    const preferredSection = preferredHeading.test(heading);
+    if (!preferredSection && !requirementHeading.test(heading)) continue;
+    included.add(heading);
+    const blocks = briefBlocks(section.blocks, {qualifications: true});
+    // Standalone prose after a list often belongs to the next topic, even when it has no heading.
+    const lastList = blocks.findLastIndex(block => block.kind === 'list');
+    const qualifications = preferredSection && lastList >= 0 ? blocks.slice(0, lastList + 1) : blocks;
+    for (const block of qualifications) {
+      for (const item of block.kind === 'list' ? block.items : [block.text]) {
+        addQualification(item, block.kind, preferredSection);
+      }
+    }
+  }
+
+  if (!included.size) {
+    const experience = snapshot?.experience;
+    const fallback = snapshot?.required.length ? snapshot.required :
+      !snapshot?.preferred.length && experience && experience !== 'Experience not listed' ? [experience] : [];
+    for (const block of briefBlocks(list(fallback), {qualifications: true})) {
+      if (block.kind === 'list') {
+        for (const item of block.items) addQualification(item, block.kind, false);
+      }
+    }
+    for (const block of briefBlocks(list(snapshot?.preferred), {qualifications: true})) {
+      if (block.kind === 'list') {
+        for (const item of block.items) addQualification(item, block.kind, true);
+      }
+    }
+  }
+  return [required, preferred].filter(group => group.blocks.length);
+}
+
+export function postingBrief(job: Card['job']): BriefSection[] {
   const [intro, ...sections] = postingSections(job.description ?? '');
   const snapshot = job.snapshot;
   const matching = (pattern: RegExp) => {
     const section = sections.find(section => section.blocks.length && pattern.test(headingLabel(section.heading)));
     return briefBlocks(section?.blocks ?? []);
   };
-  const requirements: PostingBlock[] = [];
-  const includedRequirements = new Set<string>();
-  for (const section of sections) {
-    const heading = headingLabel(section.heading).toLowerCase().replace(/’/g, "'");
-    if (includedRequirements.size && (includedRequirements.has(heading) || excludedHeading.test(heading) ||
-      companyHeading.test(heading) || roleOverview.test(heading))) break;
-    if (requirementHeading.test(heading)) {
-      requirements.push(...briefBlocks(section.blocks));
-      includedRequirements.add(heading);
-    }
-  }
-
   const companyName = job.company.trim().toLowerCase();
   const introduction = intro.blocks.find(block => block.kind === 'paragraph' && companyName &&
     block.text.replace(/[*_]/g, '').replace(/^at\s+/i, '').toLowerCase().startsWith(companyName + ' '));
@@ -188,15 +251,11 @@ export function postingBrief(job: Card['job']): PostingSection[] {
   const duties = matching(dutyHeading);
   const roleIntro = overview.length ? overview : matching(rolePitchHeading).filter(block => block.kind === 'paragraph');
   const work = [...roleIntro, ...duties];
-  const experience = snapshot?.experience;
-  const desiredExperience = requirements.length ? [] : matching(/^desired experience$/i);
-
-  return [
+  const sectionsWithContent: BriefSection[] = [
     {heading: 'What the company does', blocks: background},
     {heading: 'What the job expects', blocks: work.length ? work :
       briefBlocks([...paragraph(snapshot?.role_overview), ...list(snapshot?.duties)])},
-    {heading: 'Requirements', blocks: requirements.length ? requirements : desiredExperience.length ? desiredExperience :
-      briefBlocks(list(snapshot?.required.length ? snapshot.required :
-        experience && experience !== 'Experience not listed' ? [experience] : []))},
-  ].filter(section => section.blocks.length);
+    {heading: 'Requirements', groups: qualificationGroups(sections, snapshot)},
+  ];
+  return sectionsWithContent.filter(section => 'groups' in section ? section.groups.length : section.blocks.length);
 }

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { postingBrief } from '../../app/apply/posting-sections';
+import { postingBrief, type PostingBlock } from '../../app/apply/posting-sections';
+
+function text(blocks: PostingBlock[]) {
+  return blocks.flatMap(block => block.kind === 'paragraph' ? [block.text] : block.items);
+}
 
 function brief(company: string, description: string) {
   return postingBrief({company, description, title: 'Solutions Engineer', location: 'Remote', url: ''})
-    .map(({heading, blocks}) => [heading, ...blocks.flatMap(block => block.kind === 'paragraph' ? [block.text] : block.items)]);
+    .map(section => 'groups' in section
+      ? [section.heading, ...section.groups.map(group => [group.heading, ...text(group.blocks)])]
+      : [section.heading, ...text(section.blocks)]);
 }
 
 test('reads role and qualification headings split by the posting export', () => {
@@ -29,7 +35,7 @@ Experience designing integrations.
 
 * Cloud certifications.`), [
     ['What the job expects', 'Help partners solve data challenges.', 'Lead technical discovery.'],
-    ['Requirements', 'Experience designing integrations.'],
+    ['Requirements', ['Required', 'Experience designing integrations.'], ['Nice to have', 'Cloud certifications.']],
   ]);
 });
 
@@ -54,7 +60,7 @@ We provide
 * Health insurance.`), [
     ['What the company does', 'We build tools for data analysis.'],
     ['What the job expects', 'Help customers use them.'],
-    ['Requirements', 'Have experience building data tools.'],
+    ['Requirements', ['Required', 'Have experience building data tools.']],
   ]);
 });
 
@@ -75,7 +81,7 @@ Compensation at Example varies by location.
 
 Example offers a suite of benefits.`), [
     ['What the job expects', 'Build tools for customers.', 'Configure demonstrations.'],
-    ['Requirements', 'Experience configuring production systems.'],
+    ['Requirements', ['Nice to have', 'Experience configuring production systems.']],
   ]);
 });
 
@@ -86,7 +92,7 @@ Proficiency in Python and data analysis
 
 Example strives to ensure pay parity across the organization and discuss compensation transparently. The expected annual base salary range is below.
 Annual base salary range
-$190,000–$230,000 USD`), [['Requirements', 'Proficiency in Python and data analysis']]);
+$190,000–$230,000 USD`), [['Requirements', ['Required', 'Proficiency in Python and data analysis']]]);
 });
 
 test('keeps candidate criteria and ends the brief before application advice and benefits', () => {
@@ -101,13 +107,62 @@ Why you shouldn’t apply:
 You prefer managing a larger book of business.
 
 We offer a generous holiday allowance.`), [
-    ['Requirements', 'Experience in customer success.', 'You can explain complex workflows clearly.'],
+    ['Requirements', ['Required', 'Experience in customer success.', 'You can explain complex workflows clearly.']],
   ]);
 });
 
-test('ends a requirements list before explicit bonus skills', () => {
+test('separates inline preferences and keeps minimums and mixed qualifications', () => {
   assert.deepEqual(brief('Example', `Requirements
 
-* Experience with Python.
-* *Bonus:* Familiarity with frontend frameworks.`), [['Requirements', 'Experience with Python.']]);
+* At least 3 years of engineering experience, ideally in SaaS.
+* Knowledge of containerization (Docker preferred).
+* Working knowledge of REST APIs; SQL is a plus.
+* Debugging is a must, experience with observability is a plus.
+* Familiarity with IDEs is a major plus.
+* *Bonus:* Familiarity with frontend frameworks.
+* Ideally some exposure to cloud deployments.
+* Ability to troubleshoot integrations.`), [['Requirements',
+    ['Required', 'At least 3 years of engineering experience, ideally in SaaS.',
+      'Knowledge of containerization (Docker preferred).', 'Working knowledge of REST APIs', 'Debugging is a must',
+      'Ability to troubleshoot integrations.'],
+    ['Nice to have', 'SQL is a plus.', 'experience with observability is a plus.', 'Familiarity with IDEs is a major plus.',
+      '*Bonus:* Familiarity with frontend frameworks.', 'Ideally some exposure to cloud deployments.'],
+  ]]);
+});
+
+test('keeps optional skills under the first role and excludes later posting sections', () => {
+  assert.deepEqual(brief('Example', `What you’ll bring
+* Product management experience.
+
+## Bonus points if you have:
+* Experience with SQL.
+
+The position comes with an employee wellness program.
+
+## About the role
+Another role at the same employer.
+
+## Nice to have
+* Experience building production LLM applications.`), [['What the job expects', 'Another role at the same employer.'],
+    ['Requirements', ['Required', 'Product management experience.'], ['Nice to have', 'Experience with SQL.']],
+  ]);
+});
+
+test('excludes logistics and benefits from preferred skills in plain-text exports', () => {
+  assert.deepEqual(brief('Example', `Minimum Qualifications
+3 years of project management experience.
+Experience with REST APIs.
+
+Preferred Skills
+Experience in Java.
+Knowledge of SQL.
+
+Job location: New York
+Working Environment: Hybrid
+
+We Take Care of You!
+* Competitive health benefits.`), [['Requirements',
+    ['Required', '3 years of project management experience.\nExperience with REST APIs.'],
+    ['Nice to have', 'Experience in Java.\nKnowledge of SQL.'],
+  ]]);
 });
