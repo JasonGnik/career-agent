@@ -1,13 +1,15 @@
 # Review flashcard
 
-The flashcard gives the candidate enough posting context to decide on a prepared application and answer questions that still need their input.
+The flashcard shows the posting and the proposed application so the candidate can check the draft before deciding.
 
 ## Sub-features
 
-- `posting-brief` shows three sections from the job description: company or opportunity background, what the candidate will do, and required skills and experience.
+- `posting-brief` shows the company or opportunity, duties, and required skills and experience when the posting provides them.
 - `posting-header` groups company, role, location, and pay above the brief.
-- `unknown-questions` shows unanswered questions and proposals that still need confirmation. Saved facts and prior answers fill known questions, which stay hidden.
-- `decision` saves answers, approves the draft, or skips the role. **Next card** advances without a decision.
+- `answer-drafts` uses the configured model, saved letter template, posting, and résumé to draft open-ended answers when the card opens. Claim checks run before the draft appears. The candidate can review and edit the draft. If the evidence cannot support a draft, the card leaves the question open.
+- `choice-proposals` preselects every ordinary choice and shows why the app selected it. Personal decisions such as background-check consent stay blank and show why the candidate must choose.
+- `eligibility` uses confirmed work authorization and citizenship facts from the profile. Read conditional export-control follow-ups with the employer's instructions and the preceding answers. Some populated export answers remain visible for confirmation.
+- `decision` saves edits, approves the draft, or skips the role. **Next card** advances without a decision.
 
 ## How to get to it (user POV)
 
@@ -18,19 +20,17 @@ The flashcard gives the candidate enough posting context to decide on a prepared
 
 ## Driving it with Playwright
 
-Preconditions
+Use the disposable stack from the [verification skill](../SKILL.md). The seed contains an archived Intercom posting with a sample form, confirmed U.S. profile facts, and a separate offline card for dry-run approval. Enable the configured model for the open-ended draft check.
 
-- Use a workspace with a prepared Intercom card and at least one other prepared posting. Pick a card with both known form answers and questions that still need input.
-- Use a disposable card with submission disabled for decisions. Read-only proof on a shared deck needs only navigation and scrolling.
-
-- **Open the deck.** Use `page.getByRole('link', {name: 'Application review', exact: true}).click()` from home. Wait for a role heading within the **Job posting** region. Repeat from the Finder results and through **Open review card**. Exercise **Next card** and check that the role changes without advancing the pipeline status.
-- **Capture the sidebar.** Use `page.getByRole('region', {name: 'Job posting'})`. Record the company and role, then save the region's `innerText()` or screenshots with the region scrolled through its end. Capture the same cards before and after a change. Confirm that the brief contains exactly the three source sections when the posting provides all three. On Intercom, compare the opening opportunity section, the duties, and the required skills against the employer text.
-- **Check exclusions.** Pay appears once alongside company, role, and location. Assert that benefits, policies, bonus skills, and unrelated posting text are absent. If a posting lacks a category, verify that the card leaves it out instead of filling it with unrelated text.
-- **Check the questions.** Inspect the **Proposed application** region. Verify that each question still needing input appears, and that fields filled from candidate facts and prior answers are absent. Check a fully answered card for **No questions need your answer**. On a disposable card, fill an unknown question, choose **Save edits**, and reopen the card to confirm the saved answer no longer needs input.
-- **Check decisions.** Run `npm run test:e2e -- tests/e2e/apply-deck.spec.ts`. In the dry-run journey, **Yes** advances the deck and the pipeline shows **Filled, not submitted** with **Submitted (0)**. **No** with a reason moves the job to **Skipped**.
+- **Open the deck.** Click the exact **Application review** link from home. Wait for the role heading in the **Job posting** region. Repeat from Finder and through **Open review card**. Use **Next card** and verify the role changes while the first card's pipeline status stays the same.
+- **Check the brief.** On Intercom, compare the entire **Job posting** region with the `intercom_chicago_pay` capture in `backend/tests/fixtures/finder/label_snapshots.json`. Verify that the brief separates the opportunity, duties, and requirements wherever the source provides those sections. Check that pay appears once in the header and that benefits, optional skills, and policy text stay out of the brief. Verify omissions on a posting without a source section.
+- **Check drafted text.** Wait for **Drafting answers from your profile and résumé…** to clear in **Proposed application**. Verify the Intercom motivation question shows an editable draft. Inspect its source details and compare its claims with the fixture résumé and posting. Read the associated scratch run events to confirm a draft call and a claim check. An unsupported draft must stay blank and explain why.
+- **Check choices and eligibility.** Verify the Intercom familiarity choice is preselected with a reason. Check all other ordinary choices present on the card the same way. Verify background-check consent has an empty selection and an explicit review note. Inspect the saved draft exposed by `/api/apply-deck` to confirm unrestricted U.S. work authorization is **Yes** and hidden, the export status is **No**, and the conditional follow-up is **N/A**. The export choices may remain visible for confirmation.
+- **Save and decide.** Change one reviewed answer, then click **Save edits**. Reopen the card and verify the explicit answer persists. On a fully answered card, confirm **No questions need your answer**. Use **Yes** on the offline Example Studio card and verify **Filled, not submitted**. Use **Skip with reason** on a separate card and verify **Skipped** and the reason. The submitted count must stay at baseline. Run `npm run test:e2e -- tests/e2e/apply-deck.spec.ts` for the simulated variants.
 
 ## Gotchas
 
-- The sidebar scrolls independently on desktop. A viewport screenshot can miss extra text below the fold.
-- A value proposed for personal confirmation can still require an answer. Use a confirmed saved fact and a confirmed prior answer to test the hidden fields.
-- The packet queue at `/review` has a different card and approval flow. The flashcard in this check is at `/apply`.
+- The sidebar scrolls independently on desktop. Capture its full text to check content below the fold.
+- The archived text lacks some headings from the employer page. Record the input and rendered boundaries when the parser cannot recover a section.
+- If the model fails or rejects the draft for lack of evidence, record the visible reason and the draft and check stages that ran.
+- The Workday fixture and packet queue have separate approval flows. The flashcard in this check is at `/apply`.
