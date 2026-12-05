@@ -70,6 +70,7 @@ function PipelineRow({item, status, manual, retry, review}: {
   const url = postingLink(item.job);
   const id = item.finder_id;
   const unconfirmed = item.status === 'submission_unconfirmed';
+  const verifying = item.status === 'awaiting_verification';
   const canReview = !manual && id != null && ['ready', 'needs_you'].includes(item.status);
   const materialsPath = id != null ? '/apply-deck/' + id + '/manual-materials'
     : item.id && '/apply-deck/manual-materials?application_id=' + encodeURIComponent(item.id);
@@ -78,11 +79,11 @@ function PipelineRow({item, status, manual, retry, review}: {
       {(manual || unconfirmed) && <small className="manual-step">{followUpStep(item)}</small>}</summary>
     {canReview && <p>Review the questions and proposed answers.</p>}
     {canReview && review && <button className="finder-new" onClick={() => review(id)}>Open review card</button>}
-    {item.reason && <p>{item.reason}</p>}
+    {item.reason && !verifying && <p>{item.reason}</p>}
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
     {url && !unconfirmed && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
-    {manual && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath}/>}
+    {manual && !verifying && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath}/>}
     {retry && id != null && item.can_prepare_workday &&
       <button className="finder-new" onClick={() => void retry(id)}>Return Workday job to review</button>}
     {retry && id != null && item.status === 'needs_manual' && !item.accepted_at

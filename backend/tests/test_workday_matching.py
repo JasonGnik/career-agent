@@ -20,6 +20,17 @@ def test_employer_named_sponsorship_question_is_visa_sponsorship():
     assert _eligibility_scope(q, 'Acme') == ('visa_sponsorship', None)
 
 
+def test_employer_named_sponsorship_with_us_student_visa_examples():
+    from career_agent.ats_drafting import sponsorship_scope
+
+    question = ('will you now or in the future require immigration sponsorship by acme to attain or '
+                'maintain your employment eligibility (i.e. h-1b, e-3, tn, o-1, f-1 cpt/opt, '
+                'f-1 stem opt or any immigration work authorization requiring a written submission '
+                'from acme to a government agency or educational institution)?')
+    assert sponsorship_scope(question, 'Acme', 'United States') == ('both', 'United States', False)
+    assert sponsorship_scope(question, 'Acme', 'Canada') is None
+
+
 def test_branch_campus_is_not_an_acceptable_prefill():
     hint = 'Example State University'
     assert not acceptable_prompt_prefill(hint, 'Example State University-Brandywine')

@@ -80,6 +80,7 @@ SCAN = r"""() => {
       date:'date',number:'number',file:'file'};
     const fileBox = raw === 'file' ? uploadBox(e) : null;
     const upload = raw === 'file' ? uploadIdentity(fileBox,label) : null;
+    if (upload && fileBox && [...fileBox.querySelectorAll('[data-automation-id=file-upload-item-name]')].some(visible)) continue;
     if (upload) key = upload.key;
     let f = group && groups.get(group);
     if (!f) {

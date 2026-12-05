@@ -8,6 +8,7 @@ from .deck_browser import submit_enabled
 
 
 GUARD = r"""(() => {
+  if (location.hostname === 'challenges.cloudflare.com') return;
   const visible = e => !!e.getClientRects().length;
   const text = e => (e.innerText || e.value || e.getAttribute('aria-label') || '').trim();
   window.__workdayReview = () => {
@@ -40,19 +41,29 @@ _DRAFT_SECTION = (
     r'webaddresses|socials|skills|languages|certifications|resume|resumeattachments|additionalattachments|'
     r'questionnaireresponse|uspersonalinfo|nonuspersonalinfo|selfidentify|termsandconditions|termslockmoment'
 )
+TRANSIENT_HTTP = {500, 502, 503, 504}
+RETRY_DELAYS = (3, 7)
+TRANSIENT_NETWORK = {'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT', 'net::ERR_CONNECTION_RESET',
+                     'net::ERR_CONNECTION_CLOSED', 'net::ERR_EMPTY_RESPONSE'}
 
 
 class WorkdayGuard:
-    def __init__(self, context, page, form, draft_id=None):
+    def __init__(self, context, page, form, draft_id=None, *, allow_finalize=True):
         self.page = page
         self.origin = urlsplit(form.apply_url)
         self.site = re.escape(form.board)
         self.job = re.escape(form.job_id)
         self.req = re.escape(form.job_id.rsplit('/', 1)[-1])
         self.tenant = re.escape(urlsplit(form.source_url).hostname.split('.')[0])
+        self.application_path = re.compile(
+            rf'/wday/(?:cxs|calypso/cxs/jobapplication)/{self.tenant}/jobapplication/([\w-]+)/([^/]+)(?:/[0-9a-f]{{32}})?')
+        self.allow_finalize = allow_finalize
         self.locked = False
         self.draft_id = draft_id
         self.observed_draft = False
+        self.creation_sent = False
+        self.resuming = bool(draft_id)
+        self.transient_failure = None
         self.saved_sections = set()
         self.failed_sections = set()
         self.armed = self.sent = False
@@ -60,10 +71,69 @@ class WorkdayGuard:
         self.finalize_answered = False
         self.replacing_attachment = False
         self.auth_action = None
-        self.auth_posts = 0
+        self.auth_sent = False
+        self.reserve_registration = None
         context.add_init_script(GUARD)
         context.route('**/*', self.route)
         context.route_web_socket('**/*', lambda socket: socket.close())
+        page.on('response', self.observe_response)
+        page.on('requestfailed', self.observe_failure)
+        # Playwright routes the first request in a redirect chain. Check the response
+        # before Chromium follows a navigation redirect or can replay a write.
+        self.session = context.new_cdp_session(page)
+        self.session.on('Fetch.requestPaused', self.check_redirect)
+        self.session.send('Fetch.enable', {'patterns': [
+            {'urlPattern': f'{self.origin.scheme}://{self.origin.netloc}/*', 'requestStage': 'Response'},
+        ]})
+
+    def same_origin(self, target):
+        return (target.scheme, target.netloc) == (self.origin.scheme, self.origin.netloc)
+
+    def check_redirect(self, event):
+        params = {'requestId': event['requestId']}
+        if 'responseErrorReason' in event:
+            self.session.send('Fetch.continueRequest', params)
+            return
+        request = event['request']
+        method = request['method']
+        status = event['responseStatusCode']
+        document = event.get('resourceType') == 'Document'
+        destinations = [header['value'] for header in event.get('responseHeaders', [])
+                        if header['name'].lower() == 'location']
+        if status in (301, 302, 303, 307, 308) and destinations and (document or method not in ('GET', 'HEAD', 'OPTIONS')):
+            target = urlsplit(request['url'])
+            dest = urlsplit(urljoin(request['url'], destinations[0]))
+            auth_path = rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}'
+            auth_redirect = method == 'POST' and status in (302, 303) and re.fullmatch(
+                auth_path + r'/(?:login|register)', target.path)
+            if len(destinations) != 1 or self.locked or not self.same_origin(dest) or not (
+                    (method == 'GET' or auth_redirect) and self.navigation(dest.path)
+                    or auth_redirect and not document and re.fullmatch(auth_path + r'/userHome/?', dest.path)
+                    or target.path.startswith('/cdn-cgi/challenge-platform/')
+                    and dest.path.startswith('/cdn-cgi/challenge-platform/')):
+                self.session.send('Fetch.failRequest', {**params, 'errorReason': 'BlockedByClient'})
+                return
+        self.session.send('Fetch.continueResponse', params)
+
+    def application_request(self, request, target):
+        return self.same_origin(target) and (
+            request.is_navigation_request() and self.navigation(target.path)
+            or target.path.startswith(('/wday/cxs/', '/wday/calypso/cxs/'))
+            or self.auth_post(target))
+
+    def observe_failure(self, request):
+        target = urlsplit(request.url)
+        if request.failure in TRANSIENT_NETWORK and self.application_request(request, target):
+            self.transient_failure = 'a connection timeout or interruption'
+
+    def observe_response(self, response):
+        target = urlsplit(response.url)
+        if response.status in TRANSIENT_HTTP and self.application_request(response.request, target):
+            self.transient_failure = f'HTTP {response.status}'
+        if self.same_origin(target) and response.ok and target.path in self.failed_sections:
+            if response.request.method in ('POST', 'PUT', 'PATCH'):
+                self.saved_sections.add(target.path)
+                self.failed_sections.discard(target.path)
 
     def navigation(self, path):
         base = rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}'
@@ -71,22 +141,26 @@ class WorkdayGuard:
         return re.fullmatch(base + rf'/(?:job/(?:[^/]+/)?{self.req}(?:/apply(?:/applyManually)?)?|login)/?', path)
 
     def auth_post(self, target):
-        return bool(self.auth_action and (target.scheme, target.netloc) == (self.origin.scheme, self.origin.netloc)
+        return bool(self.auth_action and self.same_origin(target)
                     and re.fullmatch(rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}/{self.auth_action}', target.path))
 
     def permitted(self, request, target):
-        same_origin = (target.scheme, target.netloc) == (self.origin.scheme, self.origin.netloc)
+        same_origin = self.same_origin(target)
         path, method = target.path, request.method
+        if target.scheme == 'https' and (
+                same_origin and path.startswith('/cdn-cgi/challenge-platform/') or
+                target.netloc == 'challenges.cloudflare.com' and
+                path.startswith(('/cdn-cgi/challenge-platform/', '/turnstile/'))):
+            return method in ('GET', 'HEAD', 'POST', 'OPTIONS')
         if not same_origin:
             return (method in ('GET', 'HEAD') and not request.is_navigation_request() and target.scheme == 'https'
                     and target.hostname and re.fullmatch(r'(?:wd\d+|www)\.myworkday(?:cdn)?\.com', target.netloc)
                     and path.startswith('/wday/asset/'))
+        if method == 'POST' and not self.auth_sent and self.auth_post(target):
+            return request.frame == self.page.main_frame
         if request.is_navigation_request():
             return method == 'GET' and self.navigation(path)
         if method in ('GET', 'HEAD', 'OPTIONS'):
-            return True
-        if method == 'POST' and self.auth_post(target):
-            self.auth_posts += 1
             return True
         if method == 'POST' and re.fullmatch(rf'/wday/(?:cxs|calypso/cxs/common)/{self.tenant}/attachments', path):
             return True
@@ -94,7 +168,10 @@ class WorkdayGuard:
         if method == 'DELETE' and self.replacing_attachment and self.draft_id:
             return re.fullmatch(base + rf'/jobapplication/{re.escape(self.draft_id)}/(?:resume|resumeattachments|additionalattachments)/[0-9a-f]{{32}}', path)
         if method == 'POST' and re.fullmatch(base + r'/jobpostings/[\w-]+/jobapplications', path):
-            return request.post_data == '{}'
+            if request.post_data != '{}' or self.resuming and (self.draft_id or self.creation_sent):
+                return False
+            self.creation_sent = True
+            return True
         # Questionnaire definitions are read with a POST (no candidate data written).
         if method == 'POST' and re.fullmatch(
                 rf'/wday/calypso/cxs/common/{self.tenant}/questionnaire/[0-9a-f]{{32}}/definition', path):
@@ -109,12 +186,9 @@ class WorkdayGuard:
         req = route.request
         try:
             target = urlsplit(req.url)
-            same_origin = (target.scheme, target.netloc) == (self.origin.scheme, self.origin.netloc)
-            application = re.fullmatch(
-                rf'/wday/(?:cxs|calypso/cxs/jobapplication)/{self.tenant}/jobapplication/([\w-]+)/([^/]+)(?:/[0-9a-f]{{32}})?',
-                target.path) if same_origin else None
+            application = self.application_path.fullmatch(target.path) if self.same_origin(target) else None
             if application and application[2] == 'finalize':
-                if not (self.locked and self.armed and not self.sent and submit_enabled()
+                if not (self.allow_finalize and self.locked and self.armed and not self.sent and submit_enabled()
                         and req.method == 'POST' and not target.query and application[1] == self.draft_id
                         and req.frame == self.page.main_frame):
                     route.abort()
@@ -143,67 +217,21 @@ class WorkdayGuard:
             if self.locked and (req.method not in ('GET', 'HEAD', 'OPTIONS') or req.is_navigation_request()):
                 route.abort()
                 return
+            if not self.permitted(req, target):
+                route.abort()
+                return
             if application and re.fullmatch(_DRAFT_SECTION, application[2]):
                 if self.draft_id and self.draft_id != application[1]:
                     route.abort()
                     return
                 self.draft_id = application[1]
                 self.observed_draft = True
-            if not self.permitted(req, target):
-                route.abort()
-                return
-            if req.method in ('GET', 'HEAD') and not req.is_navigation_request():
-                # Allowlisted reads load natively; proxying them through the (serial) handler stalls the page.
-                route.continue_()
-                return
-            if req.method == 'POST' and (re.fullmatch(
-                    rf'/wday/(?:cxs|calypso/cxs/common)/{self.tenant}/attachments', target.path) or
-                    application and application[2] == 'resume' and
-                    req.headers.get('content-type', '').startswith('multipart/form-data;')):
-                # Chromium does not expose multipart file bodies to route.fetch (it would send them empty).
-                # Pass the allowlisted upload through unchanged instead of replaying it.
-                route.continue_()
-                return
-            # Route interception ends at a server redirect. Never replay a write or follow it outside this guard.
-            section_save = application and req.method in ('POST', 'PUT', 'PATCH') and re.fullmatch(_DRAFT_SECTION, application[2])
-            if section_save:
+            if req.method == 'POST' and self.auth_post(target):
+                if self.reserve_registration:
+                    self.reserve_registration()
+                self.auth_sent = True
+            if application and req.method in ('POST', 'PUT', 'PATCH') and re.fullmatch(_DRAFT_SECTION, application[2]):
                 self.failed_sections.add(target.path)
-            response = route.fetch(max_redirects=0, timeout=20000)
-            if section_save and 200 <= response.status < 300:
-                self.saved_sections.add(target.path)
-                self.failed_sections.discard(target.path)
-            # Static assets (e.g. www.myworkday.com/wday/asset/...) redirect to versioned paths.
-            # Follow read-only subresource redirects only while each hop stays allowlisted.
-            # Workday auth answers its POST with 303 See Other; that hop is a same-origin GET (cookies kept).
-            hops = 0
-            auth_post = req.method == 'POST' and self.auth_post(target)
-            while 300 <= response.status < 400 and hops < 5:
-                dest = urlsplit(urljoin(response.url or req.url, response.headers.get('location', '')))
-                if not dest.netloc:
-                    break
-                if req.method in ('GET', 'HEAD') and not req.is_navigation_request() and self.permitted(req, dest):
-                    response.dispose()
-                    response = route.fetch(url=dest.geturl(), max_redirects=0, timeout=20000)
-                elif (auth_post and response.status in (302, 303) and dest.scheme == 'https'
-                      and dest.netloc == self.origin.netloc):
-                    response.dispose()
-                    response = self.page.context.request.get(dest.geturl(), max_redirects=0, timeout=20000)
-                else:
-                    break
-                hops += 1
-            try:
-                if 300 <= response.status < 400:
-                    dest = urlsplit(urljoin(req.url, response.headers.get('location', '')))
-                    if (req.is_navigation_request() and req.method == 'GET' and self.permitted(req, dest)
-                            and dest != target):
-                        from html import escape
-                        url = escape(dest.geturl(), quote=True)
-                        route.fulfill(content_type='text/html', body=f'<meta http-equiv="refresh" content="0; url={url}">')
-                    else:
-                        route.abort()
-                else:
-                    route.fulfill(response=response)
-            finally:
-                response.dispose()
+            route.continue_()
         except PlaywrightError:
             route.abort()

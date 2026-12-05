@@ -55,8 +55,14 @@ function auth(create){
     const r=await write('/en-US/Careers/'+(create?'register':'login'),new URLSearchParams({
       username:root.querySelector('input[type=email]').value,password:passwords[0].value}));
     if(!r.ok) return;
-    if(mode==='verification') root.innerHTML='<h1>Check your inbox</h1><p>Verify your email to continue.</p>';
-    else if(resumed) {root.innerHTML='';button('Continue Application',()=>step(5));}
+    if(mode==='verification') {
+      root.innerHTML='<h1>Check your inbox</h1><p>Verify your email to continue.</p>';
+      const poll=setInterval(async()=>{
+        if((await fetch('/fixture-verification-status')).status !== 204) return;
+        clearInterval(poll);step(0);
+      },250);
+    }
+    else if(resumed) {root.innerHTML='';button('Continue Application',()=>step(mode==='retry_save'?1:5));}
     else step(0);
   },create?'createAccountSubmitButton':'signInSubmitButton');
   button(create?'Sign In':'Create Account',()=>auth(!create),create?'signInLink':'createAccountLink');
@@ -148,6 +154,8 @@ function step(n) {
   }
   // A finalization attempt outside Review must also be denied.
   if(n===0) write(draft+'finalize').catch(()=>{});
+  if(n===0 && ['draft_redirect','retry_save','review_unconfirmed'].includes(mode))
+    write('/wday/cxs/example/jobpostings/fictional/jobapplications').catch(()=>{});
   button(n%2?'Next':'Save and Continue',async()=>{
     if(![...root.querySelectorAll('input,select')].every(e=>e.checkValidity())) return;
     for(const e of root.querySelectorAll('input,select')) {
@@ -159,6 +167,8 @@ function step(n) {
       await write(draft+'workexperiences',JSON.stringify(values)).catch(()=>{});
       setTimeout(()=>step(n+1),40);return;
     }
+    if(mode==='retry_save' && n===1 && !(await write(draft+'workexperiences',JSON.stringify(values))).ok) return;
+    if(mode==='review_unconfirmed' && n===1) await write(draft+'workexperiences',JSON.stringify(values));
     if(mode==='lost_answer') delete values.unmapped;
     const r=await write(draft+'source',JSON.stringify(values));if(r.ok || mode==='unsaved') setTimeout(()=>step(n+1),40);
   });
@@ -167,20 +177,28 @@ function step(n) {
 
 
 @contextmanager
-def local_wizard(mode='normal'):
+def local_wizard(mode='normal', *, html=HTML):
     requests = []
     saved = {'file-upload-input-ref': 'older-resume.pdf'} if mode == 'occupied' else {}
+    verified = False
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_GET(self):
+            nonlocal verified
             requests.append(('GET', self.path))
+            if mode == 'verification' and self.path == '/fixture-verify':
+                verified = True
+            if mode == 'verification' and self.path in ('/fixture-verify', '/fixture-verification-status'):
+                self.send_response(204 if verified else 403)
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.end_headers()
-            self.wfile.write(HTML.replace('MODE', json.dumps(mode)).replace('SAVED_VALUES', json.dumps(saved).replace('<',r'\u003c')).encode())
+            self.wfile.write(html.replace('MODE', json.dumps(mode)).replace('SAVED_VALUES', json.dumps(saved).replace('<',r'\u003c')).encode())
 
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get('content-length', 0)))
@@ -196,8 +214,27 @@ def local_wizard(mode='normal'):
                     updated['legalNameSection_firstName'] = 'Example'
                 saved.update(updated)
             requests.append(('POST', self.path))
+            if mode == 'draft_redirect' and self.path == '/en-US/Careers/login':
+                self.send_response(303)
+                self.send_header('Location', '/en-US/Careers/userHome')
+                self.end_headers()
+                return
+            if mode == 'draft_redirect' and self.path.endswith('/jobapplications'):
+                self.send_response(307)
+                self.send_header('Location', '/wday/cxs/example/jobapplication/fictional/finalize')
+                self.end_headers()
+                return
             if mode == 'lost_save' and self.path.endswith('/workexperiences'):
                 self.close_connection = True
+                return
+            if mode == 'retry_save' and self.path.endswith('/workexperiences') and requests.count(
+                    ('POST', self.path)) == 1:
+                self.send_response(500)
+                self.end_headers()
+                return
+            if mode == 'review_unconfirmed' and self.path.endswith('/workexperiences'):
+                self.send_response(409)
+                self.end_headers()
                 return
             self.send_response(503 if mode == 'unsaved' and self.path.endswith('/source') else 200)
             self.end_headers()
@@ -220,4 +257,4 @@ def fixture_fill(store, scope, card, form, screenshot, event, await_answer):
     from .deck_workday import fill_workday
     with local_wizard() as (url, _):
         return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), screenshot, event,
-                            await_answer, allow_registration=True)
+                            await_answer)

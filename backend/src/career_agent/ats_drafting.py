@@ -137,9 +137,10 @@ SPONSORSHIP_WHEN = (
 US = r'(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
 US_VISA_EXAMPLES = re.compile(
     r'(?:e\.?g\.?|i\.?e\.?|including but not limited to|for example) '
-    r'(?:(?:h-?1b(?: visa status| transfer)?|h1-b|opt/cpt|opt|e-3|tn|o-1|stem[- ]opt|visa) ?)+'
+    r'(?:(?:h-?1b(?: visa status| transfer)?|h1-b|f-?1 (?:cpt/opt|opt/cpt|cpt|opt|stem[- ]opt)'
+    r'|opt/cpt|opt|e-3|tn|o-1|stem[- ]opt|visa) ?)+'
     r'(?:etc\.?|or other employment[- ]based immigration(?: case)?|or any immigration work authorization'
-    r'(?: requiring a written submission from the company to a government agency)?)?')
+    r'(?: requiring a written submission from the company to a government agency(?: or educational institution)?)?)?')
 ABBREVIATED_US_VISA_EXAMPLES = re.compile(r' \((?P<examples>h-?1b(?: (?:visa|opt|etc\.?))*)\)')
 
 
@@ -163,6 +164,10 @@ def sponsorship_scope(question, employer, country):
     question = question.replace('currently require or will you in the future require', 'currently or will you in the future require')
     country_mentions = re.findall(rf'\b(?:in|within|for) (?:the )?({US})(?= |\(|$)', question)
     examples = re.findall(r' \(((?:e\.?g\.?|i\.?e\.?|for example|including but not limited to) [^()]*)\)', question)
+    employer = eligibility_wording(normalize(employer))
+    if employer:
+        examples = [example.replace(f'written submission from {employer} to ',
+                                    'written submission from the company to ') for example in examples]
     abbreviated = ABBREVIATED_US_VISA_EXAMPLES.search(question)
     if examples:
         if any(not US_VISA_EXAMPLES.fullmatch(example) and example != 'e.g. visa sponsorship' for example in examples):
@@ -171,7 +176,7 @@ def sponsorship_scope(question, employer, country):
     question = ABBREVIATED_US_VISA_EXAMPLES.sub('', question)
     sponsor = r'our company|the company|this employer'
     if employer:
-        sponsor = re.escape(eligibility_wording(normalize(employer))) + '|' + sponsor
+        sponsor = re.escape(employer) + '|' + sponsor
     sponsor = f'(?:{sponsor})'
     action = (
         r'(?:require|need) (?:(?:employer|company|employment visa|immigration|employment|visa|any type of immigration/visa) )?sponsorship'

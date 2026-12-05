@@ -2,6 +2,8 @@ import hashlib
 import json
 import re
 import time
+from pathlib import Path
+from urllib.parse import urljoin
 
 from fastapi.testclient import TestClient
 from career_agent.api import create_app
@@ -39,6 +41,71 @@ def prepare(store, *, offline=True, refresh=False, transport=None):
 def configure(store, **changes):
     path = store.app_path.parent / 'apply-profile.json'
     path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+
+
+@pytest.mark.parametrize('company, label, expected', [
+    ('Example', 'Have you previously worked for this organization? If Yes, please answer the questions below.', 'no'),
+    ('Example', 'Have you ever been employed by Example?', 'no'),
+    ('Example', 'Have you previously been employed by Northwind Inc.?', 'yes'),
+    ('Northwind', 'Have you previously worked for us?', 'yes'),
+    ('Example', 'Have you previously been employed by Example or any of its subsidiaries or affiliates?', 'no'),
+    ('Example', 'Are you a current contractor or were you previously employed at Parent Labs?', 'no'),
+    ('Example', 'Are you currently or have you previously been employed by Northwind or its subsidiaries?', 'yes'),
+    ('Example', 'Have you ever worked as a contractor for this company?', 'no'),
+    ('Example', 'Have you worked for any of our affiliates?', 'no'),
+    ('Example', 'Are you currently or previously employed by this organization?', 'no'),
+    ('Example', 'If yes, what was your former employee ID?', None),
+])
+def test_workday_prior_employment_from_saved_history(company, label, expected):
+    from career_agent.ats_drafting import Answer
+    from career_agent.ats_schema import FormField, Option
+    from career_agent.deck_answers import ApplyProfile
+    from career_agent.workday_fields import field_answer
+
+    field = FormField(id='employment-question', name='employment-question', label=label,
+                      raw_type='text' if ' ID' in label else 'select',
+                      type='single_select' if ' ID' not in label else 'text', required=True,
+                      options=[Option(label='Yes', value='yes'), Option(label='No', value='no')])
+    facts = [dict(key='experience.northwind.company', value='Northwind', quote='Northwind')]
+    answer = field_answer(field, Answer(), 'Application Questions 1', {'_employer': company},
+                          ApplyProfile(), facts)
+    assert answer.value == expected
+
+
+@pytest.mark.parametrize('posting,expected', [
+    ({}, '$80,000–$120,000'),
+    ({'salary': '$100,000 - $125,000'}, '$100,000 - $125,000'),
+    ({'salary': '$65,000 - $85,000'}, '$70,000–$85,000'),
+    ({'salary': '$55,000 - $65,000'}, None),
+])
+def test_workday_salary_uses_shared_policy_after_approval(store, posting, expected):
+    from career_agent.ats_schema import ApplicationForm, FormField
+    from career_agent.deck_answers import ApplyProfile, draft_answers
+
+    field = FormField(id='salary', name='salary', label='What is your desired salary for this role?',
+                      raw_type='text', type='text', required=True)
+    form = ApplicationForm(ats='workday', board='test', job_id='1', title='Role', apply_url='', source_url='',
+                           fields=[field])
+    cfg = ApplyProfile(salary_floor=70000, salary_estimate_low=80000, salary_estimate_high=120000)
+    answers, _ = draft_answers(store, SCOPE, form, {'company': 'Example', **posting}, {}, {}, cfg, authorized=True)
+    assert answers['salary'].value == expected
+    assert answers['salary'].needs_review == (expected is None)
+
+
+def test_workday_matches_resume_degree_when_standard_answer_has_no_option():
+    from career_agent.ats_drafting import Answer
+    from career_agent.ats_schema import FormField, Option
+    from career_agent.deck_answers import ApplyProfile
+    from career_agent.workday_fields import field_answer
+
+    field = FormField(id='degree', name='formField-degree', label='Degree', raw_type='prompt',
+                      type='single_select', required=True,
+                      options=[Option(label="Bachelor's", value='bachelors'), Option(label='MA', value='masters')])
+    facts = [dict(key='education.example.degree', value='Bachelor of Science in Example Studies')]
+    blank = Answer(source='standard answer', reason='Needs your answer: no unique matching option.')
+    answer = field_answer(field, blank, 'My Experience', {}, ApplyProfile(), facts)
+    assert answer.value == 'bachelors'
+    assert not answer.needs_review
 
 
 @pytest.mark.parametrize('url', [URL, URL.replace('/en-US',''), URL.replace('.wd42',''), URL+'?source=fixture'])
@@ -90,20 +157,74 @@ def test_public_workday_error_is_diagnosed_before_approval(store, code, status):
     assert store.claim() is None
 
 
-def test_live_workday_hands_off_account_required_before_registration(store, monkeypatch):
-    from career_agent.deck_workday import fill_workday
+@pytest.mark.parametrize('recover', [True, False])
+def test_workday_public_posting_retries_timeout_and_http_500(store, monkeypatch, recover):
+    delays = []
+    calls = []
+    monkeypatch.setattr(apply_deck, 'sleep', delays.append)
 
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
-    with local_wizard('normal') as (url, requests):
-        def employer(store, scope, card, form, shot, event, await_answer):
-            return fill_workday(store, scope, card, form.model_copy(update={'apply_url': url}),
-                                shot, event, await_answer)
-        monkeypatch.setattr(apply_deck, 'fill_workday', employer)
-        card = prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))
-        apply_deck.decide(store, SCOPE, 2, action='accept', version=card['version'], live=True)
-        result = apply_deck.execute_deck(store, store.claim())
-        assert result['status'] == 'needs_manual' and 'requires an employer account' in result['reason']
-        assert all(method != 'POST' for method, _ in requests)
+    def handle(req):
+        calls.append(req.url.path)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout('fixture timeout')
+        return workday_offline.posting_response(req) if recover and len(calls) == 3 else httpx.Response(500)
+
+    card = prepare(store, offline=False, transport=httpx.MockTransport(handle))
+    assert calls == [API] * 3
+    assert len(delays) == 2 and 0 < delays[0] < delays[1]
+    assert card['status'] == ('ready' if recover else 'needs_manual')
+    if not recover:
+        assert 'HTTP 500' in card['reason'] and '2 retries' in card['reason']
+
+
+@pytest.mark.parametrize('mode, saved_status, auth_posts, events', [
+    ('saved', 'signed_in', ['login'], []),
+    ('saved', 'registration_pending', ['login'], ['account_created']),
+    ('new', None, ['register'], ['account_created']),
+    ('email', None, ['register', 'login'], ['account_created', 'needs_email_verification', 'email_verified']),
+    ('captcha', 'signed_in', ['login'], ['needs_captcha', 'captcha_cleared']),
+])
+def test_workday_authentication_from_saved_pages(store, monkeypatch, mode, saved_status, auth_posts, events):
+    from playwright.sync_api import sync_playwright
+
+    from career_agent import deck_workday
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.workday_guard import WorkdayGuard
+
+    monkeypatch.setattr(deck_workday, 'EMAIL_RETRY_MS', 500)
+    account = WorkdayAccount(store.app_path.parent, HOST, 'fixture@example.invalid')
+    if saved_status:
+        account.fill_password([], creating=True)
+        account.mark(saved_status)
+    form = ApplicationForm.model_validate(
+        prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))['form'])
+    fixture = Path(__file__).parent / 'fixtures/workday/auth.html'
+    observed = []
+    with local_wizard(mode, html=fixture.read_text()) as (url, requests), sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        context = browser.new_context()
+        page = context.new_page()
+        guard = WorkdayGuard(context, page, form.model_copy(update={'apply_url': url}))
+
+        def event(note):
+            observed.append(note)
+            if note == 'needs_email_verification':
+                assert account.status() == 'needs_email_verification'
+                assert page.get_by_role('heading', name='Verify your email').is_visible()
+                page.evaluate('window.fixtureVerifyEmail()')
+            if note == 'needs_captcha':
+                assert page.get_by_role('heading', name='Security Check').is_visible()
+                page.get_by_role('button', name='Complete test challenge').click()
+
+        page.goto(url)
+        deck_workday.open_wizard(page, guard, account, event)
+        assert page.get_by_role('heading', name='My Information').is_visible()
+        assert context.pages == [page]
+        assert observed == events
+        assert [path.rsplit('/', 1)[-1] for method, path in requests if method == 'POST'] == auth_posts
+        assert sum(path == workday_offline.JOB_PATH for _, path in requests) == 1
+        assert account.status() == 'signed_in'
+        browser.close()
 
 
 def wait_for_card(store, statuses):
@@ -116,9 +237,60 @@ def wait_for_card(store, statuses):
     pytest.fail(f"Timed out waiting for {statuses}, last status {card['status']}")
 
 
+@pytest.mark.parametrize('mode', ['draft_redirect', 'retry_save', 'review_unconfirmed'])
+@pytest.mark.timeout(90)
+def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
+    monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
+    monkeypatch.setenv('CAREER_WORKDAY_DRAFT_ONLY', '1')
+    pdf = store.app_path.parent / 'candidate.pdf'
+    pdf.write_bytes(letter_pdf('Fixture resume'))
+    configure(store, resume_pdf=str(pdf))
+    account = WorkdayAccount(store.app_path.parent, HOST, 'candidate@example.invalid')
+    account.fill_password([], creating=True)
+    account.mark('signed_in')
+
+    from career_agent import deck_workday
+
+    monkeypatch.setattr(deck_workday, 'RETRY_DELAYS', (0, 0))
+    monkeypatch.setattr(deck_workday, 'DRAFT_AUTH_PACING_MS', 0)
+    monkeypatch.setattr(deck_workday, 'DRAFT_STEP_PACING_MS', 0)
+    monkeypatch.setattr(deck_workday, 'STEP_ADVANCE_TIMEOUT_MS', 4000)
+    with local_wizard(mode) as (url, requests):
+        def employer(store, scope, card, form, shot, event, await_answer):
+            return deck_workday.fill_workday(store, scope, card, form.model_copy(update={'apply_url': url}),
+                                             shot, event, await_answer)
+
+        monkeypatch.setattr(apply_deck, 'fill_workday', employer)
+        ready = prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))
+        client = TestClient(create_app(store.app_path.parent))
+        deck = client.get('/apply-deck').json()
+        assert deck['workday_draft_only'] and not deck['submit_enabled']
+        assert client.post('/apply-deck/2/decision', json=dict(action='accept', version=ready['version'])).status_code == 200
+        assert tick(store, keep_tabs=True)[0]
+        result = wait_for_card(store, ['dry_run_filled'])
+        assert result['status'] == 'dry_run_filled', result['reason']
+        assert result['reason'] == 'Reached Workday Review with submission disabled.'
+        assert result['readback'][-1]['id'] == 'workday-review'
+        assert result['screenshot']
+        assert not result['submit_clicked']
+        assert ('POST', '/en-US/Careers/login') in requests
+        if mode == 'draft_redirect':
+            assert ('GET', '/en-US/Careers/userHome') in requests
+        elif mode == 'retry_save':
+            assert requests.count(('GET', workday_offline.JOB_PATH)) == 2
+            assert requests.count(('POST', '/wday/cxs/example/jobapplication/fictional/workexperiences')) == 2
+            assert result['workday_draft_id'] == 'fictional'
+        else:
+            assert ('POST', '/wday/cxs/example/jobapplication/fictional/workexperiences') in requests
+        assert requests.count(('POST', '/wday/cxs/example/jobpostings/fictional/jobapplications')) == 1
+        assert not any(path.endswith(('/register', '/finalize')) for _, path in requests)
+        assert not store.get(SCOPE, 'application', 'finder-2').get('submitted_at')
+
+
 @pytest.mark.parametrize('mode, expected', [('normal','submitted'), ('unknown','submitted'),
-    ('unconfirmed','verification_pending'), ('verification','needs_manual'), ('occupied','submitted'),
+    ('unconfirmed','verification_pending'), ('verification','submitted'), ('occupied','submitted'),
     ('conditional','submitted'), ('early_question','submitted'), ('upload_question','submitted'), ('lost_answer','needs_manual')])
+@pytest.mark.timeout(90)
 def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
     monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
     pdf = store.app_path.parent / 'candidate.pdf'
@@ -129,7 +301,7 @@ def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
         def employer(store, scope, card, form, shot, event, await_answer):
             from career_agent.deck_workday import fill_workday
             return fill_workday(store, scope, card, form.model_copy(update={'apply_url':url}), shot, event,
-                                await_answer, allow_registration=True)
+                                await_answer)
         monkeypatch.setattr(apply_deck, 'fill_workday', employer)
         ready = prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))
         assert ready['status'] == 'ready' and ready['form']['fields'] == [] and ready['answers'] == {}
@@ -139,6 +311,13 @@ def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
         assert client.post('/apply-deck/2/decision', json=body).status_code == 200
         assert client.post('/apply-deck/2/decision', json=body).status_code == 409
         assert tick(store, keep_tabs=True)[0]
+        if mode == 'verification':
+            waiting = wait_for_card(store, ['awaiting_verification'])
+            assert waiting['status'] == 'awaiting_verification', waiting['reason']
+            assert 'Workday verification email' in waiting['reason']
+            assert not any(path.endswith('/finalize') for _, path in requests)
+            assert store.claim() is None
+            assert httpx.get(urljoin(url, '/fixture-verify')).status_code == 204
         if mode in ('unknown','early_question','upload_question','lost_answer','conditional'):
             waiting = wait_for_card(store, ['awaiting_answer'])
             assert waiting['status'] == 'awaiting_answer', waiting['reason']
@@ -167,10 +346,10 @@ def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
         assert sum(path == workday_offline.JOB_PATH for _,path in requests) == 1
         assert sum(path.endswith('/register') for _,path in requests) == 1
         assert not any(path.endswith('/wrong-method') for _,path in requests)
-        sent = mode not in ('verification','lost_answer')
+        sent = mode != 'lost_answer'
         assert result['submit_clicked'] == sent
         assert sum(path.endswith('/finalize') for _,path in requests) == int(sent)
-        if mode not in ('verification','occupied'):
+        if mode != 'occupied':
             assert [value for kind,value in requests if kind == 'file_sha256'] == [hashlib.sha256(pdf.read_bytes()).hexdigest()]
         if sent:
             assert result['attachment_mode'] == 'original'
@@ -183,8 +362,6 @@ def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
                     'Which instrument certification do you hold?', 'Who issued it?'}
         elif mode == 'lost_answer':
             assert 'did not show your answer' in result['reason']
-        else:
-            assert 'email verification' in result['reason']
         tracked = store.get(SCOPE, 'application', 'finder-2')
         assert bool(tracked.get('submitted_at')) == (expected == 'submitted')
         if expected == 'submitted':

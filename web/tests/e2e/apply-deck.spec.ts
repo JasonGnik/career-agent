@@ -84,8 +84,9 @@ test('review sidebar uses opportunity headings and leaves out pay and policies w
   await expect(posting.getByText('$90,000', {exact: true})).toHaveCount(1);
 });
 
-test('Workday email verification stays in follow-up without queuing a fill', async ({page}) => {
-  const card:Card = {finder_id:2, version:1, status:'needs_manual', reason:'Workday account needs email verification',
+test('Workday email verification displays the pause and resumes without a second Yes', async ({page}) => {
+  const reason = 'Open the Workday verification email. This application will continue after you verify.';
+  const card:Card = {finder_id:2, version:1, status:'awaiting_verification', reason,
     job:{company:'Example Instruments', title:'Fixture Engineer', location:'Sample City', ats:'workday',
       url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'},
     form:{fields:[]}, letter:'', answers:{}};
@@ -96,8 +97,11 @@ test('Workday email verification stays in follow-up without queuing a fill', asy
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
   await expect(page.getByRole('button',{name:'Yes',exact:true})).toHaveCount(0);
-  const row = page.locator('details').filter({has: page.getByText('Example Instruments · Fixture Engineer · Workday · Needs attention / manual')});
-  await expect(row.locator('summary')).toContainText('Verify your email with Workday and continue on the employer site.');
+  const row = page.locator('details').filter({has: page.getByText('Example Instruments · Fixture Engineer · Workday · Workday verification required')});
+  await expect(row.locator('summary')).toContainText(reason);
+  card.status = 'filling';
+  card.reason = '';
+  await expect(page.getByText('Example Instruments · Fixture Engineer · Workday · Approved · fill in progress')).toBeVisible();
   await expect(page.getByRole('heading', {name:'Submitted (0)', exact:true})).toBeVisible();
 });
 

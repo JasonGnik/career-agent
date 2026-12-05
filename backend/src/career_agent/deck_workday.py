@@ -6,20 +6,37 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Error as PlaywrightError, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
 from .deck_answers import load_profile
 from .deck_browser import dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
 from .workday_accounts import WorkdayAccount
 from .workday_dom import REVIEW_ANSWER, SCAN, STEP
-from .workday_fields import fill_step, verify_attachment_names
-from .workday_guard import WorkdayGuard
+from .workday_fields import fill_step, upload_filename, verify_attachment_names
+from .workday_guard import RETRY_DELAYS, TRANSIENT_NETWORK, WorkdayGuard
 
 
 VERIFY = r"""() => /(?:verify|confirm|activate) (?:your |the )?(?:email(?: address)?|account)\b|check (?:your )?(?:email|inbox|spam folder)|(?:verification|activation) (?:link|email)|(?:email|link) (?:has been |was )?sent to you|account (?:may )?need[s]? verification/i.test(document.body?.innerText || '')"""
+class WorkdayTransientError(Exception):
+    pass
+
+
 PASSWORD = 'input[type=password]:visible'
-EMAIL = 'input[type=email]:visible,input[data-automation-id=email]:visible,[data-automation-id=email] input:visible'
+EMAIL = ('input[type=email]:visible,input[data-automation-id=email]:visible,'
+         '[data-automation-id=email] input:visible,input[autocomplete=username]:visible')
+CAPTCHA = r"""() => {
+  const visible = e => !!e.getClientRects().length;
+  return [...document.querySelectorAll('iframe[src*="/recaptcha/"][src*="bframe"],'
+    + 'iframe[title*="captcha challenge" i],iframe[src*="challenges.cloudflare.com"]')].some(visible)
+    || /^(?:security check|captcha required|verify (?:that )?you are human)$/im.test(document.body?.innerText || '');
+}"""
+CLOSED = r"""() => /the page you are looking for doesn.t exist|this job is no longer available|no longer accepting applications/i
+    .test(document.querySelector('main')?.innerText || document.body?.innerText || '')"""
+EMAIL_RETRY_MS = 30000
+DRAFT_AUTH_PACING_MS = 2200
+DRAFT_STEP_PACING_MS = 1800
+STEP_ADVANCE_TIMEOUT_MS = 16000
 
 
 def action(page, label, automation=''):
@@ -36,94 +53,149 @@ def action(page, label, automation=''):
     return named
 
 
+AUTH_STATE = f"""() => {{
+    if (({CAPTCHA})()) return 'captcha';
+    if (({STEP})()) return 'wizard';
+    if (({VERIFY})()) return 'verify';
+    if (({CLOSED})()) return 'closed';
+    const visible=e=>!!e.getClientRects().length;
+    const buttons=[...document.querySelectorAll('button,a,[role=button]')].filter(visible);
+    const has=pattern=>buttons.some(b=>pattern.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+    if (has(/^continue application$/i)) return 'resume';
+    const passwords=[...document.querySelectorAll('input[type=password]')].filter(visible).length;
+    if (passwords) return passwords > 1 ? 'create' : 'login';
+    if (has(/^sign in with email$/i)) return 'email';
+    if (has(/^apply manually$/i)) return 'manual';
+    if (has(/^apply$/i)) return 'posting';
+    return '';
+}}"""
+
+
 def auth_state(page, *, after='', timeout=18000):
-    state = f"""() => {{
-        if (({VERIFY})()) return 'verify';
-        if (({STEP})()) return 'wizard';
-        const visible=e=>!!e.getClientRects().length;
-        const passwords=[...document.querySelectorAll('input[type=password]')].filter(visible).length;
-        if (passwords) return passwords > 1 ? 'create' : 'login';
-        const buttons=[...document.querySelectorAll('button,a,[role=button]')].filter(visible);
-        if (buttons.some(b=>/^sign in with email$/i.test(b.innerText.trim()))) return 'email';
-        if (buttons.some(b=>/^continue application$/i.test(b.innerText.trim()))) return 'resume';
-        return '';
-    }}"""
-    handle = page.wait_for_function(f"""prev => {{const state=({state})();return state !== prev && state}}""",
-                                    arg=after, timeout=timeout)
-    return handle.json_value()
+    return page.wait_for_function(
+        f"""prev => {{const state=({AUTH_STATE})();return state !== prev && state}}""",
+        arg=after, timeout=timeout).json_value()
 
 
-def authenticate(page, guard, account, event, *, allow_registration=False):
+def wait_for_captcha(page, event):
+    if page.evaluate(CAPTCHA):
+        event('needs_captcha')
+        page.wait_for_function(f'() => !({CAPTCHA})()', timeout=0)
+        event('captcha_cleared')
+
+
+def send_credentials(page, guard, account, creating):
+    email = page.locator(EMAIL)
+    email.fill(account.email)
+    email.press('Tab')
+    account.fill_password(page.locator(PASSWORD).all(), creating=creating)
+    if creating:
+        terms = page.locator('input[data-automation-id=createAccountCheckbox], '
+                             '[data-automation-id=createAccountCheckbox] input[type=checkbox]').or_(
+            page.get_by_role('checkbox', name=re.compile(r'terms|privacy (?:policy|notice)', re.I))
+            .and_(page.locator('[required],[aria-required=true]')))
+        for checkbox in terms.filter(visible=True).all():
+            checkbox.check()
+    label, automation = ('Create Account','createAccountSubmitButton') if creating else ('Sign In','signInSubmitButton')
+    guard.auth_sent = False
+    guard.auth_action = 'register' if creating else 'login'
+    guard.reserve_registration = (lambda: account.mark('registration_pending')) if creating else None
+    try:
+        button = action(page, label, automation)
+        # Retry only until the first request leaves the browser or a challenge appears.
+        for _ in range(3):
+            button.click()
+            for _ in range(16):
+                if guard.auth_sent or page.evaluate(CAPTCHA):
+                    return
+                page.wait_for_timeout(500)
+    finally:
+        if not guard.auth_sent:
+            guard.auth_action = guard.reserve_registration = None
+
+
+def authenticate(page, guard, account, event, *, draft_only=False):
+    verifying = False
+    login_url = None
     state = auth_state(page)
-    if state == 'wizard':
-        return
-    exists = account.exists()
-    for _ in range(6):
-        if state in ('verify', 'wizard', 'resume'):
-            break
-        if state == 'email':
-            action(page, 'Sign In with Email').click()
+    while state not in ('wizard', 'resume'):
+        if draft_only:
+            page.wait_for_timeout(DRAFT_AUTH_PACING_MS)
+        if state == 'closed':
+            raise ValueError('Workday posting is closed or unavailable.')
+        if state == 'captcha':
+            wait_for_captcha(page, event)
+            state = auth_state(page, after='captcha')
+            continue
+        status = account.status()
+        if state == 'verify':
+            if not verifying:
+                if status:
+                    account.mark('needs_email_verification')
+                event('needs_email_verification')
+                verifying = True
+            try:
+                state = auth_state(page, after='verify', timeout=EMAIL_RETRY_MS)
+                continue
+            except PlaywrightTimeout:
+                # The verification email opens separately. Use this application's sign-in
+                # controls to check the existing account while keeping the wizard tab.
+                if page.locator(PASSWORD).count() == 1:
+                    state = 'login'
+                else:
+                    sign_in = action(page, 'Sign In', 'signInLink').or_(
+                        page.get_by_role('link', name=re.compile(r'^(?:back|return|continue) to sign in$', re.I))
+                        .filter(visible=True))
+                    if sign_in.count() == 1:
+                        sign_in.click()
+                        state = auth_state(page, after='verify')
+                    elif login_url and page.url != login_url:
+                        page.goto(login_url, wait_until='domcontentloaded')
+                        state = auth_state(page)
+                    continue
+        if state in ('email', 'manual', 'posting'):
+            label, automation = {
+                'email': ('Sign In with Email', ''),
+                'manual': ('Apply Manually', 'applyManually'),
+                'posting': ('Apply', 'adventureButton'),
+            }[state]
+            action(page, label, automation).click()
             state = auth_state(page, after=state)
             continue
-        if not exists and not allow_registration:
-            raise ValueError('Workday requires an employer account. Continue on the employer site.')
-        creating = not exists
+        if draft_only and status in (None, 'reserved'):
+            raise ValueError('Workday sign-in is required. There is no existing account for this tenant in the vault.')
+        creating = status in (None, 'reserved')
         desired = 'create' if creating else 'login'
+        if state == 'login' and page.url != guard.origin.geturl():
+            login_url = page.url
         if state != desired:
             label, automation = ('Create Account', 'createAccountLink') if creating else ('Sign In', 'signInLink')
             action(page, label, automation).click()
             state = auth_state(page, after=state)
             continue
-        email = page.locator(EMAIL)
-        email.fill(account.email)
-        email.press('Tab')
-        controls = page.locator(PASSWORD).all()
-        account.fill_password(controls, creating=creating)
-        if creating:
-            terms = page.locator('input[data-automation-id=createAccountCheckbox], '
-                                 '[data-automation-id=createAccountCheckbox] input[type=checkbox]').or_(
-                page.get_by_role('checkbox', name=re.compile(r'terms|privacy (?:policy|notice)', re.I))
-                .and_(page.locator('[required],[aria-required=true]')))
-            for checkbox in terms.all():
-                if checkbox.is_visible():
-                    checkbox.check()
-        guard.auth_action = 'register' if creating else 'login'
         try:
-            label, automation = ('Create Account','createAccountSubmitButton') if creating else ('Sign In','signInSubmitButton')
-            # Workday sometimes swallows the first click on its overlay. Re-click only while no auth request
-            # has left the browser, so an account is never registered twice.
-            sent = guard.auth_posts
-            for _attempt in range(3):
-                action(page, label, automation).click()
-                for _ in range(16):
-                    if guard.auth_posts != sent:
-                        break
-                    page.wait_for_timeout(500)
-                if guard.auth_posts != sent:
-                    break
-            state = auth_state(page, after=state)
-        except PlaywrightError:
-            account.mark('failed')
+            send_credentials(page, guard, account, creating)
+            state = auth_state(page, after='verify' if verifying and page.evaluate(VERIFY) else state)
+        except PlaywrightTimeout:
+            if page.evaluate(CAPTCHA):
+                state = 'captcha'
+                continue
+            if verifying:
+                state = 'verify'
+                continue
             raise ValueError('Workday account authentication was not confirmed.') from None
         finally:
-            guard.auth_action = None
-        if creating and state in ('verify', 'wizard', 'login', 'resume'):
+            guard.auth_action = guard.reserve_registration = None
+        if creating and guard.auth_sent and state in ('verify', 'wizard', 'login', 'resume'):
             account.mark('created')
             event('account_created')
-            exists = True
-        elif not creating and state not in ('verify', 'wizard', 'resume'):
-            break
-    if state == 'verify':
-        if exists:
-            account.mark('needs_email_verification')
-        event('needs_email_verification')
-        raise ValueError(f'Workday account needs email verification ({account.host})')
-    if state not in ('resume','wizard'):
-        if exists:
-            account.mark('failed')
-        raise ValueError('Workday account sign-in needs manual attention.')
-    if exists:
+    status = account.status()
+    if status == 'registration_pending':
+        event('account_created')
+    if status:
         account.mark('signed_in')
+    if verifying:
+        event('email_verified')
     if state == 'resume':
         action(page, 'Continue Application').click()
 
@@ -147,21 +219,16 @@ def settle(page):
     page.wait_for_timeout(400)
 
 
-def open_wizard(page, guard, account, event, *, allow_registration=False):
-    entry = action(page, 'Continue Application').or_(action(page, 'Apply', 'adventureButton'))
-    entry.first.click(timeout=30000)
-    manual = action(page, 'Apply Manually', 'applyManually')
-    page.wait_for_function(f"""() => ({STEP})() || ({VERIFY})() ||
-        document.querySelector('input[type=password]') ||
-        [...document.querySelectorAll('button,a')].some(b=>/^(apply manually|sign in with email|continue application)$/i.test(b.innerText.trim()))""")
-    if manual.count():
-        manual.click()
-    if allow_registration:  # The local fixture exercises the account flow.
-        with account.signing_in():
-            authenticate(page, guard, account, event, allow_registration=True)
-    elif auth_state(page) != 'wizard':
-        raise ValueError('Workday requires an employer account. Continue on the employer site.')
+def open_wizard(page, guard, account, event, *, draft_only=False):
+    target = urlsplit(page.url)
+    if (target.scheme, target.netloc) != (guard.origin.scheme, guard.origin.netloc) or not guard.navigation(target.path):
+        raise ValueError('Workday opening page did not match the approved posting.')
+    with account.signing_in():
+        authenticate(page, guard, account, event, draft_only=draft_only)
+    if guard.resuming:
+        return
     for _ in range(20):
+        wait_for_captcha(page, event)
         step = page.wait_for_function(STEP, timeout=18000).json_value()
         if step.casefold() == 'my information':
             return
@@ -171,10 +238,13 @@ def open_wizard(page, guard, account, event, *, allow_registration=False):
     raise ValueError('Workday did not expose the first application step.')
 
 
-def replace_existing_resume(page, guard):
+def replace_existing_resume(page, guard, approved_name):
     page.evaluate(SCAN)
     items = page.locator('[data-career-upload-slot="resumeUpload"] [data-automation-id=file-upload-item]:visible')
     if items.count() == 1:
+        names = items.locator('[data-automation-id=file-upload-item-name]').all_text_contents()
+        if [name.strip() for name in names] == [approved_name]:
+            return
         guard.replacing_attachment = True
         try:
             items.locator('[data-automation-id=delete-file]').click()
@@ -183,16 +253,21 @@ def replace_existing_resume(page, guard):
             guard.replacing_attachment = False
 
 
-def advance_step(page, button, step):
-    advanced = f'prev => {{const next=({STEP})();return next && next !== prev}}'
-    button.click()
-    try:
-        page.wait_for_function(advanced, arg=step, timeout=16000)
-    except PlaywrightError:
-        settle(page)
-        if page.evaluate(STEP) == step:
+def advance_step(page, button, step, event, guard, *, retry_transient):
+    advanced = f'prev => {{const next=({STEP})();return ({CAPTCHA})() || next && next !== prev}}'
+    for attempt in range(2):
+        try:
             button.click()
-        page.wait_for_function(advanced, arg=step, timeout=16000)
+            page.wait_for_function(advanced, arg=step, timeout=STEP_ADVANCE_TIMEOUT_MS)
+        except PlaywrightTimeout:
+            if retry_transient and guard.transient_failure or attempt and not page.evaluate(CAPTCHA):
+                raise
+        wait_for_captcha(page, event)
+        if (current := page.evaluate(STEP)) and current != step:
+            return
+        settle(page)
+    page.wait_for_function(f'prev => {{const next=({STEP})(); return next && next !== prev}}',
+                           arg=step, timeout=STEP_ADVANCE_TIMEOUT_MS)
 
 
 def submit_review(page, guard, rows, text, result):
@@ -219,7 +294,11 @@ def submit_review(page, guard, rows, text, result):
         page.wait_for_timeout(250)
 
 
-def fill_workday(store, scope, card, form, screenshot, event, await_answer, *, allow_registration=False):
+def workday_draft_only_enabled():
+    return os.getenv('CAREER_WORKDAY_DRAFT_ONLY') == '1' and not submit_enabled()
+
+
+def fill_workday(store, scope, card, form, screenshot, event, await_answer):
     root = store.app_path.parent
     profile, files, cfg = load_profile(store, scope)
     facts = profile_summary(store, scope)['facts']
@@ -227,12 +306,17 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer, *, a
     screenshot.parent.mkdir(parents=True, exist_ok=True)
     if card['status'] != 'filling' or not card.get('accepted_at'):
         raise ValueError('Workday requires approval before opening an application.')
-    live = bool(card.get('authorized_submit'))
-    if live and not submit_enabled():
+    submit = bool(card.get('authorized_submit'))
+    draft_only = bool(card.get('workday_draft_only'))
+    if submit and (draft_only or not submit_enabled()):
         raise ValueError('Live submission was disabled after approval.')
+    if draft_only and not workday_draft_only_enabled():
+        raise ValueError('Workday draft-only mode changed after approval.')
+    live = submit or draft_only
     if not card.get('offline') and not live:
         raise ValueError('Enable live submission before starting a Workday application.')
     card = {**card, 'files':files, 'hashes':{k:hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()}}
+    approved_resume = upload_filename(Path(files['resume']), card['hashes']['resume']) if 'resume' in files else None
     placeholders = not live and dry_run_placeholder_files()
     result = dict(status='needs_manual', reason='', readback=[], submit_clicked=False,
                   attachment_mode='original' if live else 'placeholder' if placeholders else 'skipped')
@@ -241,7 +325,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer, *, a
         headed = bool(live and desktop)
         # A background application tab still needs compositor frames for Workday's controls.
         flags = ['--disable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] if headed else []
-        browser = pw.chromium.launch(headless=not headed, args=flags)
+        browser = pw.chromium.launch(channel='chromium' if live else None, headless=not headed, args=flags)
         try:
             context = browser.new_context(service_workers='block', accept_downloads=False)
             page = context.new_page()
@@ -252,111 +336,174 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer, *, a
                 nonlocal screenshots_available
                 if screenshots_available:
                     try:
-                        page.screenshot(path=str(path), full_page=True, timeout=2000)
+                        page.screenshot(path=str(path), full_page=True, timeout=7000 if draft_only else 2000)
                         return True
                     except PlaywrightError:
                         # Some virtual displays render the form but cannot capture the surface.
                         screenshots_available = False
                 return False
 
-            guard = WorkdayGuard(context, page, form)
-            try:
-                response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
-                if not response:
-                    raise ValueError('Workday posting is unavailable.')
-                if response.status >= 400:
-                    raise ValueError(f'Workday posting returned HTTP {response.status} after approval.')
-                open_wizard(page, guard, account, event, allow_registration=allow_registration)
-                for number in range(1, 21):
-                    step = page.wait_for_function(STEP, timeout=18000).json_value()
-                    shot = screenshot.with_stem(f'{screenshot.stem}-step{number}')
-                    if step == 'Review':
-                        page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
-                        # The Review step label can appear before the summary body is painted.
-                        # Wait until section placeholders finish; locking earlier aborts those reads
-                        # and the page flips to "Something went wrong".
-                        try:
-                            page.wait_for_function(r"""() => {
-                                const loading = document.querySelector('[data-automation-id=applyFlowLoadingPage]');
-                                if (loading && loading.offsetParent !== null) return false;
-                                const main = document.querySelector('main') || document.body;
-                                const text = main.innerText || '';
-                                if (/something went wrong|please refresh the page/i.test(text)) return 'error';
-                                if (!document.querySelector('[data-automation-id=applyFlowReviewPage]')
-                                    && text.length < 400) return false;
-                                return !/\bLoading\b/i.test(text);
-                            }""", timeout=30000)
-                        except PlaywrightError:
-                            raise ValueError('Workday Review did not finish loading.') from None
-                        body = page.locator('main:visible').first
-                        if not body.count():
-                            body = page.locator('body')
-                        text = body.inner_text()
-                        if re.search(r'something went wrong|please refresh the page', text, re.I):
-                            raise ValueError('Workday Review failed to load.')
-                        controls = body.locator('input:visible:not([type=password]),select:visible,textarea:visible')
-                        values = controls.evaluate_all("""els=>els.filter(e=>!['button','submit','reset'].includes(e.type)
-                            && (!['checkbox','radio'].includes(e.type)||e.checked)).map(e=>
-                            [e.labels?.[0]?.innerText || e.getAttribute('aria-label'), e.selectedOptions ?
-                            Array.from(e.selectedOptions,o=>o.text).join(', ') : e.value].filter(Boolean).join(' · '))""")
-                        result['readback'].append(dict(id='workday-review', label='Workday Review', status='observed',
-                                                       value='\n'.join([text, *values]), step=step))
-                        capture(shot)
-                        if not guard.saved_sections or guard.failed_sections:
-                            raise ValueError('Workday did not accept an application step.')
-                        for row in result['readback']:
-                            if row.get('candidate_answer'):
-                                values = row['value'] if isinstance(row['value'], list) else [row['value']]
-                                if not body.evaluate(REVIEW_ANSWER, {'label':row['label'], 'values':values}):
-                                    raise ValueError('Workday Review did not show your answer to ' + row['label'])
-                        verify_attachment_names(page, [r['value'] for r in result['readback'] if r.get('sha256')])
-                        guard.locked = True
-                        if live:
-                            submit_review(page, guard, result['readback'], text, result)
-                        else:
-                            result.update(status='dry_run_filled', reason='Reached Workday Review in the offline fixture.')
-                        break
-                    settle(page)
-                    next_button = action(page, 'Save and Continue').or_(action(page, 'Next'))
-                    next_button.wait_for()
-                    folder = Path(tmp) / str(number)
-                    folder.mkdir()
-                    if live:
-                        replace_existing_resume(page, guard)
-                    written = {}
-                    candidate_answers = set()
-                    while True:
-                        with TemporaryDirectory(dir=folder) as attempt:
-                            rows, gaps, fields, answers = fill_step(page, form, step, store, scope, card,
-                                profile, cfg, facts, Path(attempt), placeholders, originals=live, written=written)
-                        if not gaps:
+            def report(note):
+                if draft_only and note in ('needs_captcha', 'needs_email_verification'):
+                    capture(screenshot)
+                event(note)
+
+            guard = WorkdayGuard(context, page, form, card.get('workday_draft_id'), allow_finalize=not draft_only)
+            step_numbers = {}
+            confirmed = {}
+
+            def check_transient():
+                if live and guard.transient_failure:
+                    raise WorkdayTransientError(guard.transient_failure)
+
+            for delay in (*RETRY_DELAYS, None):
+                step = 'Posting'
+                try:
+                    response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
+                    check_transient()
+                    if not response:
+                        raise ValueError('Workday posting is unavailable.')
+                    if response.status >= 400 and not (response.headers.get('cf-mitigated') == 'challenge'
+                                                       or page.evaluate(CAPTCHA)):
+                        raise ValueError(f'Workday posting returned HTTP {response.status} after approval.')
+                    step = 'Application entry'
+                    check_transient()
+                    open_wizard(page, guard, account, report, draft_only=draft_only)
+                    for _ in range(20):
+                        wait_for_captcha(page, report)
+                        step = page.wait_for_function(STEP, timeout=18000).json_value()
+                        check_transient()
+                        number = step_numbers.setdefault(step, len(step_numbers) + 1)
+                        shot = screenshot.with_stem(f'{screenshot.stem}-step{number}')
+                        if step == 'Review':
+                            page.locator('[aria-busy=true]:visible,[data-automation-id=applyFlowLoadingPage]:visible').first.wait_for(state='hidden')
+                            # The Review step label can appear before the summary body is painted.
+                            # Wait until section placeholders finish; locking earlier aborts those reads
+                            # and the page flips to "Something went wrong".
+                            try:
+                                page.wait_for_function(r"""() => {
+                                    const loading = document.querySelector('[data-automation-id=applyFlowLoadingPage]');
+                                    if (loading && loading.offsetParent !== null) return false;
+                                    const main = document.querySelector('main') || document.body;
+                                    const text = main.innerText || '';
+                                    if (/something went wrong|please refresh the page/i.test(text)) return 'error';
+                                    if (!document.querySelector('[data-automation-id=applyFlowReviewPage]')
+                                        && text.length < 400) return false;
+                                    return !/\bLoading\b/i.test(text);
+                                }""", timeout=30000)
+                            except PlaywrightTimeout:
+                                if live:
+                                    raise
+                                raise ValueError('Workday Review did not finish loading.') from None
+                            check_transient()
+                            body = page.locator('main:visible').first
+                            if not body.count():
+                                body = page.locator('body')
+                            text = body.inner_text()
+                            if re.search(r'something went wrong|please refresh the page', text, re.I):
+                                raise ValueError('Workday Review failed to load.')
+                            controls = body.locator('input:visible:not([type=password]),select:visible,textarea:visible')
+                            values = controls.evaluate_all("""els=>els.filter(e=>!['button','submit','reset'].includes(e.type)
+                                && (!['checkbox','radio'].includes(e.type)||e.checked)).map(e=>
+                                [e.labels?.[0]?.innerText || e.getAttribute('aria-label'), e.selectedOptions ?
+                                Array.from(e.selectedOptions,o=>o.text).join(', ') : e.value].filter(Boolean).join(' · '))""")
+                            result['readback'].append(dict(id='workday-review', label='Workday Review', status='observed',
+                                                           value='\n'.join([text, *values]), step=step))
+                            capture(shot)
+                            if not draft_only and (not guard.saved_sections or guard.failed_sections):
+                                raise ValueError('Workday did not accept an application step.')
+                            for row in result['readback']:
+                                if row.get('candidate_answer'):
+                                    values = row['value'] if isinstance(row['value'], list) else [row['value']]
+                                    if not body.evaluate(REVIEW_ANSWER, {'label':row['label'], 'values':values}):
+                                        raise ValueError('Workday Review did not show your answer to ' + row['label'])
+                            verify_attachment_names(page, [r['value'] for r in result['readback'] if r.get('sha256')])
+                            guard.locked = True
+                            if submit:
+                                submit_review(page, guard, result['readback'], text, result)
+                            elif draft_only:
+                                result.update(status='dry_run_filled', reason='Reached Workday Review with submission disabled.')
+                            else:
+                                result.update(status='dry_run_filled', reason='Reached Workday Review in the offline fixture.')
                             break
-                        if not live and not placeholders and any(f.file_upload for f in gaps):
-                            raise ValueError('Workday requires an attachment and dry-run uploads are disabled.')
-                        gap_ids = {step + '/' + f.id for f in gaps}
-                        pending = [f.model_copy(update={'required':True}) for f in fields if f.id in gap_ids]
-                        proposals = {step + '/' + row['id'] for row in rows if row['status'] == 'proposed'}
-                        for key in gap_ids - proposals:
-                            answers[key]['value'] = None
-                        card = await_answer(page, step, card, pending, {key:answers[key] for key in gap_ids})
-                        candidate_answers.update(gap_ids)
-                    for row in rows:
-                        row['candidate_answer'] = step + '/' + row['id'] in candidate_answers
-                        row['id'] = f"{number}/{row['id']}"
-                    result['readback'].extend(rows)
-                    capture(shot)
-                    advance_step(page, next_button, step)
+                        settle(page)
+                        next_button = action(page, 'Save and Continue').or_(action(page, 'Next'))
+                        next_button.wait_for()
+                        folder = Path(tmp) / str(number)
+                        folder.mkdir(exist_ok=True)
+                        if submit:
+                            replace_existing_resume(page, guard, approved_resume)
+                        written = {}
+                        candidate_answers = confirmed.setdefault(step, set())
+                        while True:
+                            try:
+                                with TemporaryDirectory(dir=folder) as attempt:
+                                    rows, gaps, fields, answers = fill_step(page, form, step, store, scope, card,
+                                        profile, cfg, facts, Path(attempt), placeholders, originals=live, written=written)
+                            except (PlaywrightError, ValueError):
+                                if not page.evaluate(CAPTCHA):
+                                    raise
+                                wait_for_captcha(page, report)
+                                continue
+                            check_transient()
+                            if not gaps:
+                                break
+                            if not live and not placeholders and any(f.file_upload for f in gaps):
+                                raise ValueError('Workday requires an attachment and dry-run uploads are disabled.')
+                            gap_ids = {step + '/' + f.id for f in gaps}
+                            pending = [f.model_copy(update={'required':True}) for f in fields if f.id in gap_ids]
+                            proposals = {step + '/' + row['id'] for row in rows if row['status'] == 'proposed'}
+                            for key in gap_ids - proposals:
+                                answers[key]['value'] = None
+                            if draft_only:
+                                capture(shot)
+                            card = await_answer(page, step, card, pending, {key:answers[key] for key in gap_ids})
+                            candidate_answers.update(gap_ids)
+                        for row in rows:
+                            row['candidate_answer'] = step + '/' + row['id'] in candidate_answers
+                            row['id'] = f"{number}/{row['id']}"
+                        result['readback'] = [r for r in result['readback'] if r['step'] != step] + rows
+                        capture(shot)
+                        if draft_only:
+                            page.wait_for_timeout(DRAFT_STEP_PACING_MS)
+                        advance_step(page, next_button, step, report, guard, retry_transient=live)
+                    else:
+                        raise ValueError('Workday wizard exceeded its step limit.')
+                except (ValueError, PlaywrightError, WorkdayTransientError) as exc:
+                    if guard.sent:
+                        result['submit_clicked'] = True
+                    if result['status'] == 'verification_pending':
+                        break
+                    failure = guard.transient_failure
+                    if not failure and isinstance(exc, PlaywrightTimeout):
+                        failure = 'a timeout'
+                    if not failure and isinstance(exc, PlaywrightError) and any(
+                            code in str(exc) for code in TRANSIENT_NETWORK):
+                        failure = 'a connection timeout or interruption'
+                    if live and failure:
+                        if delay is None:
+                            result['reason'] = (f'Workday paused at {step} after repeated {failure} '
+                                                f'({len(RETRY_DELAYS)} retries).')
+                            break
+                        page.wait_for_timeout(delay * 1000)
+                        guard.resuming = True
+                        guard.transient_failure = None
+                        result['readback'] = [row for row in result['readback'] if row['step'] != 'Review']
+                        continue
+                    if type(exc) is ValueError:
+                        result['reason'] = str(exc)
+                    elif isinstance(exc, ValueError):
+                        result['reason'] = 'Workday form could not be read.'
+                    else:
+                        result['reason'] = f'Workday could not verify the next control at {step}.'
+                    break
                 else:
-                    raise ValueError('Workday wizard exceeded its step limit.')
-            except ValueError as exc:
-                result['reason'] = str(exc) if type(exc) is ValueError else 'Workday form could not be read.'
-            except PlaywrightError:
-                if guard.sent:
-                    result['submit_clicked'] = True
-                if result['status'] != 'verification_pending':
-                    result['reason'] = 'Workday could not verify the next control or step.'
-            finally:
-                result['screenshot_captured'] = capture(screenshot)
+                    break
+            if draft_only:
+                result['workday_step'] = step
+                if guard.draft_id:
+                    result['workday_draft_id'] = guard.draft_id
+            result['screenshot_captured'] = capture(screenshot)
         finally:
             browser.close()
     return result

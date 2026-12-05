@@ -83,8 +83,8 @@ function QuestionInstructions({description}: {description: string}) {
   </details>;
 }
 
-export function ApplyCard({card, live, saveDecision, refresh, next}: {
-  card: Card; live: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>; next?: () => void
+export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, next}: {
+  card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>; next?: () => void
 }) {
   const [isLetter, setIsLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
@@ -110,7 +110,7 @@ export function ApplyCard({card, live, saveDecision, refresh, next}: {
   const fields = card.form?.fields.filter(f => f.type !== 'hidden') ?? [];
   const waiting = card.status === 'awaiting_answer';
   const publicWorkday = card.job.ats === 'workday' && !fields.length;
-  const requiresLive = publicWorkday && !live && !card.offline;
+  const requiresLive = publicWorkday && !live && !workdayDraft && !card.offline;
   const letterFields = card.letter_field_ids ?? fields.filter(f => ['file','text','textarea'].includes(f.type)
     && /cover[\s_-]*letter/i.test(f.label + ' ' + f.name)
     && !card.answers?.[f.id]?.reason.includes('personal acknowledgement')).map(f => f.id);
@@ -221,7 +221,7 @@ export function ApplyCard({card, live, saveDecision, refresh, next}: {
       {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
         <div className="graphite-decision-row">
           <strong>{waiting ? 'Workday is waiting for your answer' : 'Approve this application?'}</strong>
-          <p className="graphite-scope">{waiting ? 'Your application tab is open. Answer here to continue.' : <>Yes {live ? 'approves live submission' : 'approves a dry run'}. No skips this application.</>}</p>
+          <p className="graphite-scope">{waiting ? 'Your application tab is open. Answer here to continue.' : <>Yes {live ? 'approves live submission' : workdayDraft ? 'saves a draft on Workday with your résumé' : 'approves a dry run'}. No skips this application.</>}</p>
           <div className="graphite-buttons">
             <button className="graphite-yes" disabled={busy || requiresLive || !!summary.missing.length} onClick={() => decide(waiting ? 'save' : 'accept')}>
               <kbd aria-hidden="true">Y</kbd> {waiting ? 'Continue application' : 'Yes'}</button>

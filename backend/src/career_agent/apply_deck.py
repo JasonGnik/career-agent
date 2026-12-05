@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+from time import sleep
 from collections import Counter
 from datetime import datetime, timezone
 from functools import cache
@@ -36,7 +37,8 @@ from .deck_intake import private_apply_path, template_path
 from .finder.snapshot import apply_posting_details
 from .deck_writing import letter_pdf, write_materials
 from .ats_locations import label_country
-from .deck_workday import fill_workday
+from .deck_workday import fill_workday, workday_draft_only_enabled
+from .workday_guard import RETRY_DELAYS, TRANSIENT_HTTP
 from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
@@ -140,10 +142,11 @@ def check_prior_attempt(db, scope, card):
     rows = db.execute("""SELECT id,payload FROM records WHERE scope=? AND kind='application'
         AND (json_extract(payload,'$.submitted_at') IS NOT NULL OR json_extract(payload,'$.status')
         IN ('submitted','applied','interview','offer','accepted','filling','awaiting_answer',
-            'verification_pending','submission_unconfirmed','needs_manual'))""", (scope,))
+            'awaiting_verification','verification_pending','submission_unconfirmed','needs_manual'))""", (scope,))
     for key, payload in rows:
         record = json.loads(payload)
-        if not record.get('submitted_at') and record.get('status') in ('filling', 'awaiting_answer', 'needs_manual'):
+        if not record.get('submitted_at') and record.get('status') in (
+                'filling', 'awaiting_answer', 'awaiting_verification', 'needs_manual'):
             authorized = record.get('authorized_submit')
             if authorized is None:
                 old = db.execute("SELECT json_extract(payload,'$.authorized_submit') FROM records WHERE scope=? AND kind=? AND id=?",
@@ -310,11 +313,29 @@ def run_workday(store, scope, card, form):
     if card.get('offline'):
         from .workday_offline import fixture_fill
         browser = fixture_fill
+    blockers = {}
+
     def account_event(note):
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             current = _card(db, scope, card['finder_id'])
-            transition(db, scope, current, current['status'], reason=f"{note} ({parse_deck_posting(form.apply_url).host})")
+            if current.get('apply_run_id') != card['apply_run_id'] or current['status'] not in (
+                    'filling', 'awaiting_verification'):
+                raise ValueError('The application is no longer active.')
+            if note == 'account_created':
+                transition(db, scope, current, current['status'],
+                           reason=f"Workday account created ({parse_deck_posting(form.apply_url).host}).")
+                return
+            if note == 'needs_email_verification':
+                blockers['email'] = 'Open the Workday verification email. This application will continue after you verify.'
+            elif note == 'needs_captcha':
+                blockers['captcha'] = 'Complete the CAPTCHA in the open Workday browser. This application will continue there.'
+            elif note == 'email_verified':
+                blockers.pop('email', None)
+            elif note == 'captcha_cleared':
+                blockers.pop('captcha', None)
+            reason = blockers.get('captcha') or blockers.get('email') or ''
+            transition(db, scope, current, 'awaiting_verification' if reason else 'filling', reason=reason)
     def await_answer(page, step, active, fields, answers):
         # The owning thread pumps this same Playwright page while the API edits the card.
         job_id = card['finder_id']
@@ -326,7 +347,8 @@ def run_workday(store, scope, card, form):
             pending = form.model_copy(update={'fields':fields})
             transition(db, scope, current, 'awaiting_answer', form=pending.model_dump(), answers=answers,
                        files=active['files'], hashes=active['hashes'], deferred_at=now(),
-                       missing=missing(pending, answers), reason='Workday is waiting for your answer.')
+                       workday_step=step,
+                       missing=missing(pending, answers), reason=f'Workday is waiting for your answer at {step}.')
             record_questions(db, scope, job_id, current)
         from .workday_dom import STEP
         while True:
@@ -360,16 +382,26 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
             from .workday_offline import posting_response
             transport = httpx.MockTransport(posting_response)
         flags = []
-        try:
-            info = public_feed(posting.source_url, transport=transport).get('jobPostingInfo') or {}
-        except httpx.HTTPStatusError as exc:
-            code = exc.response.status_code
-            if code != 429:
-                raise ValueError(f'Workday public posting request returned HTTP {code}.') from None
-            # The public JSON route can rate-limit separately from the hosted posting.
-            # The approved browser session still verifies the destination before opening a wizard.
-            info = None
-            flags.append('Workday rate-limited the posting check (HTTP 429). Availability will be checked after Yes.')
+        for delay in (*RETRY_DELAYS, None):
+            try:
+                info = public_feed(posting.source_url, transport=transport).get('jobPostingInfo') or {}
+                break
+            except httpx.HTTPStatusError as exc:
+                code = exc.response.status_code
+                if code == 429:
+                    # The hosted posting can still be checked by the approved browser session.
+                    info = None
+                    flags.append('Workday rate-limited the posting check (HTTP 429). Availability will be checked after Yes.')
+                    break
+                if code not in TRANSIENT_HTTP:
+                    raise ValueError(f'Workday public posting request returned HTTP {code}.') from None
+                failure = f'HTTP {code}'
+            except httpx.TimeoutException:
+                failure = 'a timeout'
+            if delay is None:
+                raise ValueError(f'Workday public posting check paused after repeated {failure} '
+                                 f'({len(RETRY_DELAYS)} retries).')
+            sleep(delay)
         if info is not None:
             if info.get('canApply') is False or info.get('isExpired') or not (info.get('title') and info.get('jobDescription')):
                 raise ValueError('Workday posting is closed or unavailable.')
@@ -525,8 +557,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 "SELECT 1 FROM finder_jobs WHERE scope=? AND id=? AND status IN ('new','saved')",
                 (scope, job_id)).fetchone():
             raise ValueError('This Finder job is no longer active.')
+        draft_only = (action == 'accept' and (card.get('form') or {}).get('ats') == 'workday' and
+                      not card.get('offline') and workday_draft_only_enabled())
         if action == 'accept':
-            if live:
+            if live or draft_only:
                 check_prior_attempt(db, scope, card)
             require_review_label(db, scope, job_id)
         if action == 'accept' and not web_fill_supported(card['job'], card.get('form') or {}, card.get('answers')):
@@ -534,7 +568,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if action == 'accept' and card['form']['ats'] == 'workday':
             if not card.get('workday_on_approval'):
                 raise ValueError('Refresh this Workday card before approval.')
-            if not live and not card.get('offline'):
+            if not live and not draft_only and not card.get('offline'):
                 raise ValueError('Enable live submission before approving this Workday application.')
         if action == 'accept' and live != (submit_enabled() and not card.get('offline')):
             raise ValueError('Submit mode changed. Reload the deck before accepting.')
@@ -609,7 +643,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     }[kind]
                     answers[f.id] = standard(value, reason, 'accept authorization').model_dump()
         blanks = missing(form, answers)
-        if action == 'accept' and blanks and (live or not anyway):
+        if action == 'accept' and blanks and (live or draft_only or not anyway):
             raise ValueError('Complete required fields or explicitly accept anyway.')
         approving = action == 'accept' or waiting
         if approving and (reviewed_snapshot is None or reviewed_answers is None):
@@ -658,8 +692,10 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         db.execute("UPDATE finder_jobs SET status='saved',feedback='yes' WHERE scope=? AND id=? AND status='new'",
                    (scope, job_id))
         rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
+        if draft_only:
+            card.update(workday_step=None, screenshot=None, readback=[], submit_clicked=False)
         transition(db, scope, card, 'filling', accepted_at=now(), apply_run_id=rid, missing=blanks,
-                   authorized_submit=live and not blanks)
+                   authorized_submit=live and not blanks, workday_draft_only=draft_only)
         return card
 
 
@@ -735,7 +771,7 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             cost = store.run_cost(scope, run['id'])
             updates.update(cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'], held_usd=cost['reserved_usd'])
         if stage == 'fill' and (current.get('apply_run_id') != run['id'] or
-                                current['status'] not in ('awaiting_answer', 'filling')):
+                                current['status'] not in ('awaiting_answer', 'awaiting_verification', 'filling')):
             status, updates = current['status'], {}
         else:
             transition(db, scope, current, status, **updates)
@@ -892,6 +928,7 @@ def deck(store, scope):
     counts = Counter(c['status'] for c in cards)
     return dict(cards=cards, pipeline=pipeline, found_jobs=found_jobs, finder_run=dict(run) if run else None,
                 counts=counts, unprepared=unprepared, submit_enabled=submit_enabled(),
+                workday_draft_only=workday_draft_only_enabled(),
                 placeholder_files=dry_run_placeholder_files(), cost_usd=sum(c.get('cost_usd',0) for c in cards))
 
 
