@@ -18,9 +18,10 @@ from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
 from .deck_greenhouse import hosted_answer
+from .deck_choices import CHOICE_PROPOSAL
 from .deck_defaults import default_file
 from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, experience_proposal,
-                                   experience_range_proposal, project_outcome_proposal,
+                                   experience_range_proposal,
                                    reconcile_ashby_education, resume_screening_proposal, search_preference_answer,
                                    start_date_answer)
 from .finder.salary import AMOUNT, amount
@@ -38,6 +39,13 @@ EXPORT_QUESTION = re.compile(
     r'a deemed export licen[cs]e(?: (?:in order )?to access ear\s*-?\s*controlled technology)?')
 SHORT_OTHER_FOLLOW_UP = re.compile(r'if other,? please specify(?: below)?[.:]?')
 EXPORT_CONTROL_LABEL = re.compile(r'^(us export control laws \d{4}): (.+)')
+EXPORT_RESTRICTED_STATUS = re.compile(
+    r'are you a citizen, national or permanent resident of iran, cuba,? (?:north korea or syria|syria or north korea)\??')
+EXPORT_ADDITIONAL_STATUS = 'do you hold an additional citizenship, nationality, or permanent residency'
+UNRESTRICTED_US = re.compile(
+    rf'are you (?:currently |legally )*authori[sz]ed to work (?:without restriction )?in (?:the )?{US}'
+    r'(?: for any employer without any restrictions| on a full[- ]time basis(?: without restriction)?'
+    r'(?: and without visa sponsorship of any kind)?)?')
 US_CITIZEN_LABEL = re.compile(r'\b(?:u\.?s\.?|united states) citizen\b')
 VISA_DETAILS_FOLLOW_UP = 'please provide visa status and expiration if applicable'
 
@@ -280,12 +288,12 @@ def export_control_follow_up(field):
     if not (label := EXPORT_CONTROL_LABEL.fullmatch(normalize(field.label))):
         return None
     description = question_context(field)
-    if (label[2].startswith('do you hold an additional citizenship, nationality, or permanent residency')
+    if (label[2].startswith(EXPORT_ADDITIONAL_STATUS)
             and description == 'if you answered no to above question(s), choose n/a here.'):
         return label[1], 'are you a citizen, national or permanent resident', {'no'}
     if (label[2] == 'in which country did you obtain citizenship, nationality, or permanent residency first?'
             and description == 'if you answered n/a or no to above question(s), choose n/a here.'):
-        return label[1], 'do you hold an additional citizenship, nationality, or permanent residency', {'n/a', 'no'}
+        return label[1], EXPORT_ADDITIONAL_STATUS, {'n/a', 'no'}
     return None
 
 
@@ -342,9 +350,48 @@ def matching_rule(question, rules):
 
 
 def confirmed_us_citizen(cfg):
-    if cfg and (rule := matching_rule('are you a us citizen', cfg.standard_answers[:cfg._private_rule_count])):
+    if cfg and (rule := matching_rule('are you a us citizen', cfg.standard_answers[:cfg._private_rule_count or 0])):
         return not rule.flag and normalize(rule.answer or '') == 'yes'
     return False
+
+
+def export_status_proposal(field, cfg, profile):
+    if (field.type != 'single_select' or field.survey or human_only(field)
+            or not (label := EXPORT_CONTROL_LABEL.fullmatch(normalize(field.label)))):
+        return None
+    if EXPORT_RESTRICTED_STATUS.fullmatch(label[2]) and (value := _choice(field, 'No')) is not None:
+        if confirmed_us_citizen(cfg) or us_work_without_sponsorship(profile):
+            return Answer(value=value, source='export status proposal',
+                          reason='Proposed No. Confirm whether you hold citizenship, nationality, or residency in any listed country.')
+    return None
+
+
+def us_work_without_sponsorship(profile):
+    authorization = _country_answer(profile, 'work_authorization', 'United States')
+    sponsorship = _country_answer(profile, 'visa_sponsorship', 'United States')
+    return bool(authorization and authorization[1] == 'Yes' and sponsorship and sponsorship[1] == 'No')
+
+
+def us_work_status(field, q, profile, cfg, country):
+    citizen = confirmed_us_citizen(cfg)
+    if q == 'what is your current right to work status' and country == 'United States':
+        if (value := _choice(field, 'US Citizen')) is not None:
+            if citizen:
+                return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
+            if us_work_without_sponsorship(profile):
+                return Answer(value=value, source='choice proposal', reason=(
+                    'Your profile confirms US work authorization without sponsorship. Confirm the specific status.'))
+    if (UNRESTRICTED_US.fullmatch(q) and (citizen or us_work_without_sponsorship(profile))
+            and (value := _choice(field, 'Yes')) is not None):
+        reason = ('Matched your saved US citizenship.' if citizen else
+                  'Matched your saved US work authorization and no sponsorship requirement.')
+        return standard(value, reason, 'profile.citizenship' if citizen else 'profile.work_authorization')
+    if citizen and (q in ('this position requires us citizenship. do you meet this requirement',
+                          'this position requires us citizenship. do you meet this requirements')
+                    or country == 'United States' and q == 'are you currently authorized to reside and work in the country where this role is based'):
+        if (value := _choice(field, 'Yes')) is not None:
+            return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
+    return None
 
 
 def travel_limit(question):
@@ -864,7 +911,7 @@ def motivation_question(field, company):
         return False
     q = re.sub(r'^\(in [^)]+\) ', '', normalize(field.label)).rstrip('?.: ')
     name = normalize(company)
-    if name and re.match(rf'why {re.escape(name)}(?:$|[?,])', q):
+    if name and re.match(rf'why {re.escape(name)}(?:$|[?,.!])', q):
         return True
     if name and q == f'why {name.split()[0]}':
         return True
@@ -890,60 +937,40 @@ def deck_evidence(rows, profile, store=None, scope=None):
     return evidence
 
 
-def motivation_proposal(field, job, evidence):
-    description, flagged = clean_posting(job.get('description') or '')
-    question, prompt_flagged = clean_posting(field.label)
-    if flagged or prompt_flagged or job.get('posting_flag') or not job.get('title'):
-        return None
-    posting = normalize(job['title'] + ' ' + description)
-    focus = ''
-    if 'customer success' in posting or 'customer experiences' in posting:
-        focus = 'help customers get more out of the tools they use'
-    elif re.search(r'\bdeploy\w* ai agents\b', posting):
-        focus = 'deploy AI agents in real customer environments'
-    values_prompt = bool(re.match(r'which .+ value resonates\b', normalize(question)))
-    fin_value = (normalize(job['company']) in ('intercom', 'fin') and
-                 normalize(question).startswith('which fin value resonates'))
-    if values_prompt and not fin_value:
-        return None
-    terms = set(re.findall(r'[a-z]{5,}', normalize(job['title'] + ' ' + description[:3500])))
-    examples = []
-    for fact in evidence.get('experience', []):
-        sentence = re.split(r'(?<=[.!?])\s+', fact['value'].strip(), maxsplit=1)[0]
-        if len(sentence) > 240 or not re.match(r'(?:Led|Built|Implemented|Managed|Developed|Coordinated|Designed)\b', sentence):
-            continue
-        relevance = len(terms.intersection(re.findall(r'[a-z]{5,}', normalize(sentence))))
-        if relevance:
-            examples.append((relevance, sentence, fact))
-    if not examples:
-        return None
-    _, sentence, fact = max(examples, key=lambda example: example[0])
-    citations = [{k: fact[k] for k in ('id', 'quote', 'source_kind', 'source_ref')}]
-    if fin_value:
-        opening = 'Customer Obsessed resonates with me because I enjoy helping people get from rollout to using a new tool in their day-to-day work.'
-        citations.append(dict(source_kind='employer', source_ref='Fin Careers', source_url='https://fin.ai/careers',
-                              quote='Customer Obsessed'))
-    else:
-        opening = f'I’m interested in the {job["title"]} role at {job["company"]}'
-        opening += f' because I’d like to {focus}.' if focus else '.'
-    example = 'I ' + sentence[0].lower() + sentence[1:].rstrip('.') + '.'
-    return Answer(value=f'{opening} {example}', source='experience draft',
-                  reason='Draft based on the posting and a documented example from your background.',
-                  evidence=citations)
+def model_question(field, job, answer):
+    if (field.type not in ('text', 'textarea') or field.survey or field.file_upload or field.alternative_group
+            or human_only(field) or cover_field(field) or job.get('posting_flag') or not job.get('description')
+            or answer.get('value') or answer.get('source') or not answer.get('needs_review')
+            or clean_posting(field.label + ' ' + field.description)[1]):
+        return False
+    if motivation_question(field, job['company']) or field.type == 'textarea' and re.search(
+            r'\b(?:tell us about|describe|share an example|give an example|explain)\b', normalize(field.label)):
+        return True
+    q = normalize(field.label).rstrip('?.: ')
+    return normalize(field.label) == PROJECT_OUTCOME_QUESTION or bool(re.search(
+        r'^(?:in your own words\b|how (?:would|did) you\b|what (?:would|did) you\b'
+        r'|how many documents (?:fit in|can you process in)\b|while .+nights and weekend.+type of environment)'
+        r'|\b(?:career accomplishments|hardest problem|proud (?:to share|of)|most impactful thing|most impressive thing'
+        r'|exceptional ability|something cool you.ve built|piece of work|biggest challenge|real-world problem'
+        r'|most recent production software project|most complex product|fit for this role|good fit'
+        r'|aligns with your strengths|strengths would you bring|additional information|personal note'
+        r'|anything else (?:you want to share|worth sharing)|what languages are you most comfortable coding in'
+        r'|experience working with apis|experience working with healthcare|experience.*external customers'
+        r'|years of experience do you have with ai/ml tools|which ai development tools have you used)\b'
+        r'|\b(?:case|problem|time)\b.*\b(?:client|business team|production)\b'
+        r'|\b(?:experience|working)\b.*\b(?:large data sets|sql, python|logs, metrics)\b', q))
 
 
 def field_proposal(field, job, evidence):
     if field.survey or field.alternative_group or human_only(field) or cover_field(field):
         return None
-    if motivation_question(field, job['company']):
-        return motivation_proposal(field, job, evidence)
     if job.get('posting_flag') or clean_posting(field.label)[1]:
         return None
     q = normalize(field.label).rstrip('?.: ')
     rows = evidence.get('experience', [])
     return (search_preference_answer(field, q, evidence.get('criteria'), job)
             or resume_screening_proposal(field, q, [*rows, *evidence.get('work_history', [])])
-            or experience_proposal(field, job, q, rows))
+            or experience_proposal(field, q, rows))
 
 
 def acknowledgement_proposal(field):
@@ -1056,18 +1083,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
                           source='work history proposal', needs_review=True,
                           reason='Confirm your current title if it differs from this resume entry.',
                           evidence=[{key: title[key] for key in ('id', 'quote', 'source_kind', 'source_ref') if key in title}])
-    us_citizenship = re.fullmatch(
-        rf'what is your current right to work status|'
-        rf'this position requires us citizenship\. do you meet this requirements?|'
-        rf'are you currently authorized to reside and work in the country where this role is based|'
-        rf'are you (?:currently |legally )?authorized to work (?:without restriction )?in (?:the )?{US}'
-        rf'(?: for any employer without any restrictions| on a full-time basis without restriction and without '
-        rf'visa sponsorship of any kind)?', q)
-    citizenship_adds_detail = any(word in q for word in ('citizenship', 'status', 'reside', 'restriction'))
-    if (us_citizenship and citizenship_adds_detail and confirmed_us_citizen(cfg)
-            and ('where this role is based' not in q or country == 'United States')
-            and (value := _choice(field, 'US Citizen' if 'status' in q else 'Yes')) is not None):
-        return standard(value, 'Matched the saved answer confirming US citizenship.', 'profile.citizenship')
+    if status := us_work_status(field, q, profile, cfg, country) or export_status_proposal(field, cfg, profile):
+        return status
     if q == 'which country do you intend to work from' and country_name(profile.get('country') or '') == 'United States':
         if (value := _choice(field, 'United States', country_options=True)) is not None:
             return Answer(value=value, source='workplace proposal', needs_review=True,
@@ -1087,11 +1104,6 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         if (value := _choice(field, profile['first_name'])) is not None:
             return Answer(value=value, source='profile.first_name', needs_review=True,
                           reason='Proposed the first name in your profile. Edit if you use a different preferred name.')
-    if cfg and q.startswith('while ') and 'nights and weekend' in q and 'type of environment' in q:
-        nights = matching_rule('available to work nights and weekends', cfg.standard_answers)
-        if nights and normalize(nights.answer or '') == 'yes' and field.type in ('text', 'textarea'):
-            return Answer(value='I’m available to work evenings and weekends when the role requires it.',
-                          source='workplace proposal', needs_review=True, reason='Based on your saved schedule preference.')
     return (ashby_education_answer(field, evidence.get('education', []))
             or education_answer(field, q, evidence.get('education', []))
             or start_date_answer(field, q, profile)
@@ -1170,29 +1182,54 @@ def visa_details_inapplicable(form, previous, answers, job, cfg):
     return True
 
 
+def project_outcome_parent(form, index):
+    field = form.fields[index]
+    if not index or normalize(field.label).rstrip('?.: ') != PROJECT_OUTCOME_QUESTION.rstrip('?.: '):
+        return None
+    previous = form.fields[index - 1]
+    if ('most impactful thing' in normalize(previous.label) and previous.type in ('text', 'textarea')
+            and follow_up_in_same_section(previous, field) and not human_only(previous)):
+        return previous
+    return None
+
+
 def resolve_follow_ups(form, answers, *, job=None, cfg=None):
     """Resolve text follow-ups from the answers they refer to."""
     parents = []
     for index, field in enumerate(form.fields):
         answer = answers.get(field.id, {})
-        if (answer.get('source') == 'derived follow-up'
+        export_rule = export_control_follow_up(field)
+        if (answer.get('source') in ('derived follow-up', 'export follow-up proposal')
+                or answer.get('source') == CHOICE_PROPOSAL and export_rule
                 or answer.get('source') == 'answer memory' and adjacent_follow_up(field)):
             answer = answers[field.id] = Answer().model_dump()
-        if index and not answer.get('value') and answer.get('source') != 'job_answer' and (
-                rule := export_control_follow_up(field)):
-            prefix, parent_prompt, allowed = rule
+        if answer.get('source') == 'model draft' and normalize(field.label) == PROJECT_OUTCOME_QUESTION:
+            parent = project_outcome_parent(form, index)
+            if not parent or answers[parent.id].get('source') != 'model draft':
+                answers[field.id] = Answer(reason='Review the result for the project described above.').model_dump()
+            continue
+        if index and not answer.get('value') and answer.get('source') != 'job_answer' and export_rule:
+            prefix, parent_prompt, allowed = export_rule
             parent = form.fields[index - 1]
             previous = answers.get(parent.id, {})
             selected = [normalize(o.label) for o in parent.options if o.value and o.value == previous.get('value')]
             if (parent.type == 'single_select' and follow_up_in_same_section(parent, field) and not human_only(parent)
                     and normalize(parent.label).startswith(f'{prefix}: {parent_prompt}')
-                    and previous.get('source') in ('job_answer', 'derived follow-up')
-                    and not previous.get('needs_review', True)
+                    and previous.get('source') in ('job_answer', 'standard answer', 'derived follow-up',
+                                                   'export status proposal', 'export follow-up proposal')
                     and len(selected) == 1 and selected[0] in allowed):
                 choices = [o.value for o in field.options if o.value and normalize(o.label) == 'n/a']
                 if len(choices) == 1 and sum(o.value == choices[0] for o in field.options) == 1:
-                    answers[field.id] = standard(choices[0], 'The employer instructs you to choose N/A for the previous answer.',
-                                                 'derived follow-up').model_dump()
+                    if (previous.get('source') == 'export status proposal'
+                            and EXPORT_ADDITIONAL_STATUS in normalize(field.label)):
+                        answers[field.id] = Answer(
+                            value=choices[0], source='export follow-up proposal',
+                            reason='Your profile has no additional citizenship entry. The form asks for N/A if the previous answer is No. Review both.'
+                        ).model_dump()
+                    else:
+                        answers[field.id] = standard(
+                            choices[0], 'The employer instructs you to choose N/A for the previous answer.',
+                            'derived follow-up').model_dump()
         q = normalize(field.label)
         if visa_details_follow_up(field):
             if (index and not answer.get('value') and answer.get('source') != 'job_answer'
@@ -1202,15 +1239,6 @@ def resolve_follow_ups(form, answers, *, job=None, cfg=None):
                 answers[field.id] = standard('Not applicable', 'Your saved US citizenship and this form’s '
                                              'sponsorship answer make US visa details inapplicable.',
                                              'derived follow-up').model_dump()
-            continue
-        if q == PROJECT_OUTCOME_QUESTION and field.type in ('text', 'textarea') and not human_only(field):
-            if answer.get('source') == 'experience draft':
-                answer = answers[field.id] = Answer().model_dump()
-            if index and not answer.get('value') and answer.get('source') != 'job_answer':
-                previous = form.fields[index - 1]
-                if follow_up_in_same_section(previous, field) and (
-                        proposal := project_outcome_proposal(previous, answers.get(previous.id, {}))):
-                    answers[field.id] = proposal.model_dump()
             continue
         if field.type in ('boolean', 'single_select', 'multi_select'):
             parents.append(field)
@@ -1296,11 +1324,16 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
             if not screen and human_only(field):
                 if proposal := salary_alignment_proposal(field, cfg) or acknowledgement_proposal(field):
                     answers[field.id] = proposal.model_dump()
-                elif stored.get('value'):
+                elif stored.get('value') and stored.get('source') != CHOICE_PROPOSAL:
                     answers[field.id] = Answer(
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            if (field.type in ('text', 'textarea') and source == 'experience draft'
+                    or field.type in ('text', 'textarea') and source == 'workplace proposal'
+                    and normalize(field.label).startswith('while ') and 'nights and weekend' in normalize(field.label)):
+                stored = answers[field.id] = Answer().model_dump()
+                source = ''
             citizen_source = (source == 'profile.citizenship' or
                               source == 'standard answer' and US_CITIZEN_LABEL.search(normalize(field.label)))
             if source == 'survey decline' or not stored.get('value'):
@@ -1332,7 +1365,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                                              'source proposal')
                            or answer.value and (not stored.get('value') or is_eligibility)):
                 answers[field.id] = answer.model_dump()
-            elif candidate and not field.survey and (not stored.get('value') or refresh_fact) and (
+            elif candidate and not field.survey and (not stored.get('value') or refresh_fact or source == CHOICE_PROPOSAL) and (
                     fact := from_candidate_facts(field, job, profile, cfg, evidence, memories, form.ats, country)):
                 answers[field.id] = fact.model_dump()
             elif not country and candidate and (proposal := posting_eligibility_proposal(field, form, job, memories, profile, cfg)):

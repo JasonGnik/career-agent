@@ -12,6 +12,7 @@ export type Card = {finder_id: number; version: number; deferred_at?:string; sta
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
   review_snapshot?: string;
+  draft_pending?: boolean;
   letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
   captcha?: 'image_challenge' | 'image_challenge_cleared' | 'none_visible' | null;
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
@@ -38,6 +39,7 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'workplace proposal') return 'Draft from your preferences';
   if (a.source === 'source proposal') return 'Confirm the job board';
   if (a.source === 'acknowledgement proposal') return 'Review employer acknowledgement';
+  if (['choice proposal','export status proposal','export follow-up proposal'].includes(a.source)) return 'Proposed choice';
   if (a.source === 'model draft') return 'Model draft';
   if (a.source === 'experience draft' || a.source === 'profile.experience_years' && a.needs_review) return 'Draft from your background';
   if (a.source === 'letter template') return 'Letter template';

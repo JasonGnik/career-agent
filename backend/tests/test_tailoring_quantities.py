@@ -71,6 +71,8 @@ def test_numeric_support(source, proposal, accepted):
     ('Supported 26 editing projects.', 'Contributed to 26 editor-led projects.', True),
     ('Documented test results for 14 cases.', 'Documented 14 test-case results.', False),
     ('Interested in the opportunity.', 'The opportunity is one I would welcome.', True),
+    ('Assigned an owner and deadline to each issue.', 'Gave each one an owner and a deadline.', True),
+    ('Assigned an owner and deadline to each issue.', 'Assigned an owner and deadline to each one.', True),
     ('Documented test results for 14 cases.', 'Documented 15 test cases.', False),
     ('Documented test results for 14 cases.', 'Documented over 14 test cases.', False),
     ('Documented test results for 14 cases.', 'Achieved a 14% gain.', False),

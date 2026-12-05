@@ -20,8 +20,12 @@ SPELLED = re.compile(rf"\b(?:{GROUP}|a)(?: (?:billion|million|thousand)(?: (?:an
 
 def _digits(match):
     words = match[0].lower().replace('-', ' ').split()
-    if words == ['a'] or (words == ['one'] and re.match(r"\s+I(?:\s|['’])", match.string[match.end():])):
-        # In "this is one I would welcome", one is a pronoun.
+    tail = match.string[match.end():]
+    if words == ['a'] or (words == ['one'] and (
+            re.match(r"\s+I(?:\s|['’])", tail) or
+            re.search(r'\beach\s+$', match.string[:match.start()], re.I) and
+            re.match(r'\s+(?:an?)\b|\s*[,.;!?]|\s*$', tail, re.I))):
+        # In "one I would welcome" and "gave each one an owner", one is a pronoun.
         return match[0]
     # Preserve a shared magnitude in "two to three thousand" just as in "2–3K".
     suffix = ''

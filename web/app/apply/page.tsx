@@ -67,7 +67,7 @@ export default function ApplyPage() {
       <ReviewBar loaded={!!data} live={live} position={position} pending={pending.length}/>
       {error && <p role="alert">{error}</p>}
       <div ref={deckStart} className="graphite-deck">
-        {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} saveDecision={saveDecision}
+        {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} saveDecision={saveDecision} refresh={refresh}
           next={cards.length > 1 ? () => setSelectedId(cards[(cards.indexOf(card) + 1) % cards.length].finder_id) : undefined}/> :
           <section className="graphite-empty"><h1>{data ? 'No cards to review.' : 'Loading apply deck…'}</h1>
             {data && <p>{data.counts.preparing ? 'Preparing Finder jobs.' : data.counts.filling ? 'Approved applications are being filled.'

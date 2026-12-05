@@ -382,7 +382,7 @@ def test_existing_private_disclosure_is_reconciled_even_when_profile_is_unavaila
 
 
 @pytest.mark.parametrize('required', [False, True])
-def test_default_letter_and_motivation_without_model(store, monkeypatch, required):
+def test_preparation_keeps_default_letter_and_defers_motivation_draft(store, monkeypatch, required):
     from career_agent.claim_checker import Step
 
     def unexpected_call(*_args, **_kwargs):
@@ -402,43 +402,98 @@ def test_default_letter_and_motivation_without_model(store, monkeypatch, require
     card = execute_deck(store, store.claim(), reader=schema)
     template = Path(__file__).parents[1] / 'letter-template.example.md'
     expected = template.read_text().strip().replace('{role}', 'Engineer').replace('{company}', 'Example Studio')
-    assert card['status'] == 'ready' and card['cost_usd'] == 0
+    assert card['status'] == ('needs_you' if required else 'ready') and card['cost_usd'] == 0
     assert card['letter'] == expected
     assert expected.startswith('Hello,\n\nMy name is Jason and I am very interested in the Engineer role at Example Studio.')
     assert expected.endswith('Jason King')
     assert card['answers']['cover_letter']['value'] == 'cover_letter'
     answer = card['answers'][question]
-    assert answer['value'] == 'I’m interested in the Engineer role at Example Studio. I built a sample reporting tool.'
-    assert answer['source'] == 'experience draft' and answer['needs_review']
-    assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']
+    assert answer['value'] is None and answer['needs_review']
     assert card['answers']['Anything else?']['value'] is None
     assert card['answers']['Why did you leave your previous role?']['value'] is None
 
 
-def test_document_capacity_draft_uses_resume_evidence_and_stays_in_review(store):
+def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
+    from contextlib import contextmanager
+    from career_agent.apply_deck import draft_card_answers
+
     question = 'How many documents fit in a Tuesday?'
     unknown = 'Are you currently enrolled in a full-time education program?'
+    unsupported = 'Describe a project with spacecraft.'
     resume_line = 'Coordinated thousands of records in a vendor testing project.'
+    text = 'I would time one batch and use it to estimate the day’s capacity. I coordinated thousands of records in a vendor testing project.'
 
     def schema(posting):
         form = fixture_schema(posting)
-        form.fields.extend([field(question), field(unknown, 'boolean')])
+        form.fields.extend([field(question), field(unknown, 'boolean'), field(unsupported, 'textarea')])
         return form
 
     with store.db() as db:
         db.execute("UPDATE profile_facts SET value=?, quote=? WHERE id='sample-tool'", (json.dumps(resume_line), resume_line))
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting, '$.description', 'Process vendor records.') WHERE id=1")
     enqueue_prep(store, SCOPE, 1)
-    card = execute_deck(store, store.claim(), reader=schema)
+    execute_deck(store, store.claim(), reader=schema)
+    card = store.get(SCOPE, 'apply_card', 'finder-1')
+    card['offline'] = False
+    store.put(SCOPE, 'apply_card', card['id'], card)
+    root = store.app_path.parent
+    (root / 'letter-template.md').write_text('I like to work on concrete problems.')
+    calls = []
+
+    def call(step, context):
+        calls.append(step.name)
+        if step.name == 'draft_apply_answers':
+            assert context['voice_sample'] == 'I like to work on concrete problems.'
+            assert 'Process vendor records.' in context['posting']['description']
+            assert set(context['questions']) == {question, unsupported}
+            assert 'sample-tool' in {f['id'] for f in context['facts']}
+            return {'responses': [
+                {'field_id': question, 'answer': {'text': text, 'fact_ids': ['sample-tool']}},
+                {'field_id': unsupported, 'answer': {'text': 'I designed a rocket. It reached orbit.', 'fact_ids': ['sample-tool']}},
+            ]}
+        if step.name == 'check_apply_card':
+            return {'supported_indices': [0, 1]}
+        if step.name == 'check_atomic_claims_batch':
+            return {'units': [
+                {'unit': 0, 'claims': [{'text': text.split('. ')[0] + '.', 'basis': 'opinion-transition'}]},
+                {'unit': 1, 'claims': [
+                    {'text': 'I coordinated thousands of records in a vendor testing project.', 'types': ['plain'],
+                     'basis': 'candidate', 'fact_ids': ['sample-tool'], 'reason': 'The cited fact records this.', 'verdict': 'supported'},
+                ]},
+                {'unit': 2, 'claims': [
+                    {'text': 'I designed a rocket.', 'types': ['plain'], 'basis': 'candidate',
+                     'fact_ids': [], 'reason': 'The cited fact is about vendor testing.', 'verdict': 'unsupported'},
+                ]},
+                {'unit': 3, 'claims': [
+                    {'text': 'It reached orbit.', 'types': ['plain'], 'basis': 'candidate',
+                     'fact_ids': [], 'reason': 'The cited fact is about vendor testing.', 'verdict': 'unsupported'},
+                ]},
+            ]}
+        return {'units': []}
+
+    @contextmanager
+    def packet(*args, **kwargs):
+        yield call
+
+    monkeypatch.setattr('career_agent.apply_deck.readiness', lambda **_: {'ready': True})
+    monkeypatch.setattr('career_agent.apply_deck.packet_run', packet)
+    client = TestClient(create_app(root))
+    assert client.post('/apply-deck/1/draft-answers').status_code == 200
+    assert client.post('/apply-deck/1/draft-answers').status_code == 200
     reviewed, = deck(store, SCOPE)['cards']
     answer = reviewed['answers'][question]
-    assert card['answers'][question] == answer
+    assert calls[:3] == ['draft_apply_answers', 'check_atomic_claims_batch', 'check_apply_card']
+    assert calls.count('draft_apply_answers') == 1
     assert question in reviewed['review_question_ids']
-    assert unknown in reviewed['review_question_ids'] and [unknown] in reviewed['missing_labels']
-    assert reviewed['answers'][unknown]['value'] is None
-    assert 'For example, six hours at 100 validated documents an hour' in answer['value']
-    assert 'I coordinated thousands of records in a vendor testing project.' in answer['value']
+    assert unknown in reviewed['review_question_ids'] and [unknown] not in reviewed['missing_labels']
+    assert reviewed['answers'][unknown]['value'] == 'No'
+    assert answer['source'] == 'model draft' and answer['value'] == text
+    assert reviewed['answers'][unsupported]['value'] is None
     assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']
     assert answer['evidence'][0]['quote'] == resume_line
+    with pytest.raises(ValueError, match='Review the proposed answers'):
+        decide(store, SCOPE, 1, action='accept', version=reviewed['version'], anyway=True)
+    assert not store.claim()
 
 
 def test_required_pronouns_use_only_an_employer_offered_decline(store):
@@ -565,22 +620,48 @@ def test_export_control_follow_ups_use_employer_instructions_and_confirmed_choic
         assert answers[first.id]['value'] is None
 
 
-def test_outcome_follow_up_uses_only_the_documented_result_of_the_previous_draft(store):
+def test_export_and_unrestricted_work_questions_use_confirmed_profile_facts(store):
+    yes_no = [Option(value='y', label='Yes'), Option(value='n', label='No')]
+    prefix = 'US Export Control laws 2026: '
+    primary = field(prefix + 'Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria?',
+                    'single_select', options=yes_no)
+    additional = field(prefix + 'Do you hold an ADDITIONAL citizenship, nationality, or permanent residency '
+                       'of any other country that is NOT Iran, Cuba, Syria or North Korea?', 'single_select',
+                       options=[*yes_no, Option(value='na', label='N/A')],
+                       description='If you answered No to above question(s), choose N/A here.')
+    first = field(prefix + 'In which country did you obtain citizenship, nationality, or permanent residency first?',
+                  'single_select', options=[Option(value='na', label='N/A'), Option(value='other', label='Other')],
+                  description='If you answered N/A or No to above question(s), choose N/A here.')
+    full_time = field('Are you currently authorized to work in the U.S on a full-time basis without '
+                      'restriction and without visa sponsorship of any kind?', 'single_select', options=yes_no)
+    unrestricted = field('Are you authorized to work without restriction in the United States?', 'boolean')
+    status = field('What is your current Right to Work status?', 'single_select',
+                   options=[Option(value='us', label='US Citizen'), Option(value='none', label='No Current Work Authorization')])
+    attest = field('I certify that these answers are accurate', 'boolean')
+    store_axon_card(store, [primary, additional, first, full_time, unrestricted, status, attest])
+    path = store.app_path.parent / 'apply-profile.json'
+    profile = dict(work_authorized_us=True, needs_sponsorship=False)
+    path.write_text(json.dumps(profile))
+
+    card, = deck(store, SCOPE)['cards']
+    assert card['answers'][status.id]['value'] == 'us' and status.id in card['review_question_ids']
+    path.write_text(json.dumps(dict(profile, standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
+    card, = deck(store, SCOPE)['cards']
+    assert [card['answers'][f.id]['value'] for f in (primary, additional, first, full_time, unrestricted, status, attest)] == [
+        'n', 'na', 'na', 'y', 'Yes', 'us', 'Yes']
+    for f in (first, full_time, unrestricted, status):
+        assert f.id not in card['review_question_ids']
+    for f in (primary, additional, attest):
+        assert f.id in card['review_question_ids'] and card['answers'][f.id]['needs_review']
+
+
+def test_outcome_follow_up_is_cleared_when_the_project_changes():
     project = field("What's the most impactful thing you've built? What was your specific contribution?", 'textarea')
     outcome = field('How did you know it worked? What did success actually look like?', 'textarea', required=False)
     form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [project, outcome]})
     job = {'company': 'Example Studio', 'title': 'Reporting Engineer'}
-    resume_line = 'Built reporting dashboards that gave 80 employees visibility into 180 open tickets.'
-    with store.db() as db:
-        db.execute("UPDATE profile_facts SET value=?, quote=? WHERE id='sample-tool'",
-                   (json.dumps(resume_line), resume_line.replace(' ', '\n\n')))
-    profile, files, cfg = load_profile(store, SCOPE)
-
-    prepared, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
-    assert prepared[project.id].value == 'I built reporting dashboards that gave 80 employees visibility into 180 open tickets.'
-    answer = prepared[outcome.id]
-    assert answer.value == 'The reporting dashboards gave 80 employees visibility into 180 open tickets.'
-    assert answer.needs_review and answer.evidence == prepared[project.id].evidence
+    answer = Answer(value='The dashboards helped track open tickets.', source='model draft')
+    prepared = {project.id: Answer(value='I built reporting dashboards.', source='model draft'), outcome.id: answer}
 
     for previous, dependent in [
         (project.model_copy(update={'survey': True}), outcome),
@@ -686,7 +767,9 @@ def test_sponsorship_replays_after_approval_across_companies(store, decision):
                      'single_select', options=[dict(value='yes', label='Yes'), dict(value='no', label='No')])
     job, form = store_axon_card(store, [original])
     (store.app_path.parent / 'apply-profile.json').write_text('{"needs_sponsorship":null}')
-    decide(store, SCOPE, 1, action=decision, version=1, edits={original.id: 'no'}, reviewed_answers={original.id: None})
+    card, = deck(store, SCOPE)['cards']
+    decide(store, SCOPE, 1, action=decision, version=1, edits={original.id: 'no'},
+           reviewed_answers={original.id: card['answers'][original.id]['value']}, reviewed_snapshot=card['review_snapshot'])
     later = [
         field('Will you now or in the future require sponsorship for any employment visa status (including but not limited to OPT/CPT, H-1B, H-1B transfer, etc.)?',
               'single_select', options=[dict(value='1', label='Yes'), dict(value='0', label='No')]),
@@ -1227,7 +1310,7 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
           <input id="{ASHBY_EDUCATION}-degree">
           <input id="{ASHBY_EDUCATION}-major">
           <div id="{ASHBY_EDUCATION}-startDate">
-            <select><option value=""></option></select><select><option value=""></option></select>
+            <select><option value=""></option><option value="9">September</option></select><select><option value=""></option></select>
           </div>
           <div id="{ASHBY_EDUCATION}-endDate">
             <select><option value=""></option><option value="6">June</option></select>

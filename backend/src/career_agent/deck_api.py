@@ -4,7 +4,8 @@ from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field
 
-from .apply_deck import KIND, app_id, attachment, deck, decide, enqueue_prep, legacy_workday_draft, queue_found_jobs
+from .apply_deck import (KIND, app_id, attachment, deck, decide, draft_card_answers, enqueue_prep,
+                         legacy_workday_draft, queue_found_jobs)
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .applications import tracker_summary
@@ -72,6 +73,11 @@ def deck_router(store, scope):
     @router.post('/prepare', status_code=202)
     def batch():
         return {'queued': queue_found_jobs(store, scope)}
+
+    @router.post('/{job_id}/draft-answers')
+    def draft_answers(job_id: int):
+        draft_card_answers(store, scope, job_id)
+        return {'status': 'complete'}
 
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
