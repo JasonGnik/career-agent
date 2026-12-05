@@ -32,12 +32,13 @@ test('review sidebar shows only the three posting sections on a compact screen',
 
   const posting = page.getByRole('region', {name: 'Job posting'});
   await expect(posting.getByText('Example makes software.')).toBeVisible();
-  await expect(posting).not.toContainText(/Familiarity with accessibility testing|Unlimited vacation|recruitment policy/);
+  await expect(posting).not.toContainText(/Unlimited vacation|recruitment policy/);
   await expect(posting.getByText('$90,000', {exact: true})).toHaveCount(1);
   await expect(posting.getByRole('heading', {level: 2})).toHaveText([
     'Job details', 'What the company does', 'What the job expects', 'Requirements',
   ]);
-  await expect(posting.getByRole('listitem')).toHaveText([...duties, 'SQL', lastSkill]);
+  await expect(posting.getByRole('heading', {level: 3})).toHaveText(['Required', 'Nice to have']);
+  await expect(posting.getByRole('listitem')).toHaveText([...duties, 'SQL', lastSkill, 'Familiarity with accessibility testing.']);
   await expect(posting.getByRole('listitem').first()).toHaveCSS('white-space', 'pre-line');
   await expect(posting.locator('dd')).toHaveText(['Example', 'Implementation Engineer', 'Remote', '$90,000']);
   const last = posting.getByRole('listitem').last();

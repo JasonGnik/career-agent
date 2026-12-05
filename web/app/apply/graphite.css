@@ -88,6 +88,8 @@
 .graphite-brief { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 18px; }
 .graphite-brief section { border-top: 1px solid var(--color-border); padding-top: 12px; }
 .graphite-brief h2 { margin-bottom: 6px; }
+.graphite-qualification h3 { color: var(--color-ink); font-size: 14px; font-weight: 700; margin: 0 0 4px; }
+.graphite-qualification + .graphite-qualification { margin-top: 12px; }
 .graphite-brief p, .graphite-brief li { color: #cecece; font-size: 15px; line-height: 1.45; white-space: pre-line; }
 .graphite-brief ul { margin: 0; padding-left: 18px; }
 .graphite-brief li + li { margin-top: 3px; }

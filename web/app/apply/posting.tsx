@@ -1,5 +1,5 @@
 import { postingLink, type Card } from './state';
-import { postingBrief } from './posting-sections';
+import { postingBrief, type PostingBlock } from './posting-sections';
 
 export function Posting({card}: {card: Card}) {
   const {job} = card;
@@ -17,12 +17,19 @@ export function Posting({card}: {card: Card}) {
       <div><dt>Pay</dt><dd>{snapshot?.pay || job.salary || 'Unlisted'}</dd></div>
     </dl>
     <div className="graphite-brief">
-      {postingBrief(job).map(({heading, blocks}) => <section key={heading}>
-        <h2 className="g-label">{heading}</h2>
-        {blocks.map((block, blockIndex) => block.kind === 'paragraph'
-          ? <p key={blockIndex}>{block.text}</p>
-          : <ul key={blockIndex}>{block.items.map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}</ul>)}
+      {postingBrief(job).map(section => <section key={section.heading}>
+        <h2 className="g-label">{section.heading}</h2>
+        {'groups' in section ? section.groups.map(group => <div key={group.heading} className="graphite-qualification">
+          <h3>{group.heading}</h3>
+          <PostingBlocks blocks={group.blocks} />
+        </div>) : <PostingBlocks blocks={section.blocks} />}
       </section>)}
     </div>
   </section>;
+}
+
+function PostingBlocks({blocks}: {blocks: PostingBlock[]}) {
+  return blocks.map((block, blockIndex) => block.kind === 'paragraph'
+    ? <p key={blockIndex}>{block.text}</p>
+    : <ul key={blockIndex}>{block.items.map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}</ul>);
 }
