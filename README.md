@@ -1,11 +1,11 @@
 # Career Agent
 
 Career Agent helps job seekers discover roles and prepare employer applications in
-the background. In **Applications**, review the employer, completed form answers,
-resume and cover letter. **Approve and submit this application** records your
-approval for that specific draft. The executor checks the saved approval and
-current employer form, reserves one attempt, then looks for an employer receipt.
-Starting a journey prepares a batch for review. Each submission requires its own approval.
+the background. In **Application review**, check the employer and form answers
+before deciding on each application. The deck uses your saved résumé and fills in
+your cover letter template with the employer and role. It can draft open-ended
+answers from your profile and the posting, then check their claims before showing
+them for editing.
 
 Discovery uses public web search (Tavily by default) and configured Greenhouse
 boards. LinkedIn browser search and Easy Apply are disabled. The applying agent
@@ -40,15 +40,9 @@ and an independent queue worker, bound locally. Ctrl-C stops the owned processes
   export. Review quoted facts, resolve conflicts and answer missing interview questions
   locally. The resulting profile supplies ATS answers and review-card criteria.
   [Implementation details and offline scores](docs/pr3-notes.md)
-- **Per-job review packets** combine a grounded resume diff, a short cover letter,
-  ATS answers and criteria, with one suggested section to review first. The local
-  API exports PDF and DOCX and can pin a reviewed packet to form preparation.
-  [Packet API, grounding example and offline scores](docs/pr4-notes.md)
-- **Materials:** upload a text-based PDF or UTF-8 TXT (5 MB / 15 PDF pages maximum),
-  edit reusable resume variants and a cover-letter base, and save immutable versions.
-- **Preparation:** discover a batch and prepare per-job drafts. Company and recruiter
-  research are optional and off by default; cover letters default on. Review base
-  versus tailored text, reasons, source quotes and unknowns; edit locally or download TXT.
+- **Application review:** check prepared forms, edit or skip individual answers, and
+  follow the application pipeline. Update the cover letter template in Application
+  review and replace the saved résumé in Finder. [Application deck guide](docs/apply-deck.md)
 - **LLM Ops:** per-agent/run tracing, tokens, latency, cost, deterministic checks,
   and human quality reviews. Quality is not inferred from a successful execution.
 - **Search settings:** titles, keywords/exclusions, location/radius, workplace,
@@ -192,9 +186,9 @@ answer for the same EEO topic. The form must offer the chosen option.
 An unfamiliar type remains inspectable as `unsupported` and needs review.
 
 The worker fills by name, ID or a scoped selector and checks the value.
-It uploads the selected job's tailored resume PDF when the writer made edits,
-or the supplied original when the writer kept it. It also attaches the selected
-cover letter when the form offers a matching upload. A required control with
+The application deck uses the saved original résumé and the rendered cover letter
+template. Standalone application runs can consume artifacts from a separate writing
+run. The worker attaches a cover letter when the form offers a matching upload. A required control with
 a known answer and no unique selector appears in the report's
 `selector_handoffs`. This is the handoff hook for screen-based assistance.
 The default worker takes no screenshots.

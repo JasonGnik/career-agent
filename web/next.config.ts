@@ -3,7 +3,7 @@ const config: NextConfig = {
   devIndicators: false,
   // next dev otherwise recreates AGENTS.md when it detects a coding agent.
   agentRules: false,
-  // Document feedback can require several consecutive claim checks on the local API.
+  // Drafted answers can require several consecutive claim checks.
   experimental: { useTypeScriptCli: false, proxyTimeout: 600_000 },
   async rewrites() {
     const apiOrigin = process.env.CAREER_API_ORIGIN || "http://127.0.0.1:8000";

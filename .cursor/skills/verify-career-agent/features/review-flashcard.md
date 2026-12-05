@@ -33,4 +33,3 @@ Use the disposable stack from the [verification skill](../SKILL.md). The seed co
 - The sidebar scrolls independently on desktop. Capture its full text to check content below the fold.
 - The archived text lacks some headings from the employer page. Record the input and rendered boundaries when the parser cannot recover a section.
 - If the model fails or rejects the draft for lack of evidence, record the visible reason and the draft and check stages that ran.
-- The Workday fixture and packet queue have separate approval flows. The flashcard in this check is at `/apply`.

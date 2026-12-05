@@ -170,16 +170,6 @@ def test_provider_slot_stops_before_client_or_charge(tmp_path, monkeypatch):
     assert store.usage(SCOPE) == {'actual': 0, 'held': 0}
 
 
-def test_feedback_preflight_refuses_small_run_or_total_before_cases(capsys):
-    script = run_path(str(SCRIPTS / 'eval_feedback.py'))
-    config = dict(CAREER_TAILOR_MODEL=HAIKU, CAREER_COVER_MODEL=HAIKU, CAREER_RECHECK_MODEL=HAIKU,
-                  CAREER_INPUT_USD_PER_MTOK='.1', CAREER_OUTPUT_USD_PER_MTOK='.5')
-    for total, run in [(1, .001), (.02, .015)]:
-        with pytest.raises(ValueError, match='No case started'):
-            script['preflight'](config, total, run)
-    assert 'allowance forecast' in capsys.readouterr().out
-
-
 @pytest.mark.parametrize('uncertain_grade', [False, True])
 def test_matrix_reuses_scoped_fact_ids_and_accounts_all_three_configs(tmp_path, monkeypatch, uncertain_grade):
     import os

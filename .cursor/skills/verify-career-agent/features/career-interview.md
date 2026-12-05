@@ -20,7 +20,7 @@ Preconditions
 
 - **Answer a prompt.** Run `npm run test:e2e -- tests/e2e/interview.spec.ts`. Fill **Your answer** and click **Send answer**. Confirm the answer appears in **Interview conversation** and a new prompt follows. If loading the next question fails, retry and confirm the saved answer remains visible.
 - **Import a document.** Open **Import a document** and select **Resume file** or **LinkedIn PDF file**. Confirm the visible import status names the chosen file and the conversation shows the updated prompt.
-- **Finish.** Submit the final answer and open review. Confirm the browser reaches `/review`.
+- **Finish.** Submit the final answer and confirm the browser opens **Application review** at `/apply`.
 
 ## Gotchas
 

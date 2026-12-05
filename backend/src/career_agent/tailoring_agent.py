@@ -1,16 +1,17 @@
 """Map requirements, propose anchored edits, then check and (once) repair rejected lines."""
 from collections import Counter, defaultdict
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError
 
 from .claim_checker import HAIKU, Step, check_document, response_issue
 from .models import StrictModel
 from .postings import requirement_excerpt
-from .packet_revision import Index, revise_wording
 from .rubrics.deterministic import literal, must_phrases
 from .tailoring_keywords import extract_keywords, keyword_hits, mentions, same_skill
 from .writing_structured import IncompleteStructuredResponse
+
+Index = Annotated[int, Field(strict=True, ge=0)]
 
 STATES = ('evidenced', 'undersold', 'lacks', 'unknown')
 
@@ -310,36 +311,3 @@ def run_agent(call, job, base, specs, facts):
                    'rejected_edits': [{k: attempts[i][-1][k] for k in ('old_index', 'after', 'reason')}
                                       for i in sorted(retry)]}
     return mapped, changes, attempts, positions, flags
-
-
-def _feedback_policy(resume, line, change, facts):
-    """Bind a displayed line to its original role even after a wording change or reorder."""
-    original = resume['base_lines'][change['old_index']] if change['old_index'] is not None else line
-    ids = set(original['fact_ids']) | set(line['fact_ids'])
-    anchors = [facts[fid] for fid in original['fact_ids'] if fid in facts]
-    role = next((fact_role(f) for f in anchors if fact_role(f)), None)
-    qualification = (any('.bullet.' in f['key'] for f in anchors) or
-                     any(f['key'] == 'profile.summary' or f['key'].startswith('skills.') for f in anchors))
-    additions = []
-    if qualification:
-        sibling_ids = {fid for other in resume['base_lines'] if other is not original for fid in other['fact_ids']}
-        for row in (resume.get('requirement_map') or {}).get('requirements', []):
-            eligible = [fid for fid in row['fact_ids'] if fid in facts and
-                        (role is None or (fact_role(facts[fid]) == role and fid not in sibling_ids
-                         and (not row.get('base_indices') or change['old_index'] in row['base_indices'])))]
-            if row['state'] == 'undersold' and eligible:
-                additions.append(dict(quote=row['quote'], fact_ids=eligible))
-                ids.update(eligible)
-        if role:
-            ids.update(fid for fid, f in facts.items() if f['key'] in (role + '.title', role + '.company'))
-    return ids & facts.keys(), dict(original=line['text'], role=role, authorized_additions=additions)
-
-
-def revise_resume(call, packet, request, facts, cost):
-    resume = packet['resume']
-    changes = {d['new_index']: d for d in resume['diff']}
-    indices = range(len(resume['lines'])) if request.scope == 'document' else [request.target.index]
-    allowed, policies = {}, {}
-    for i in indices:
-        allowed[i], policies[i] = _feedback_policy(resume, resume['lines'][i], changes[i], facts)
-    return revise_wording(call, packet, request, facts, cost, allowed, policies=policies)

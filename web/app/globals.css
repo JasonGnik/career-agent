@@ -21,17 +21,16 @@ button:disabled { cursor: default; }
 .landing { display: grid; grid-template-columns: minmax(0, 700px) minmax(0, 520px); align-items: center; justify-content: space-between; gap: 24px; padding: 48px var(--gutter) 64px; }
 .hero-copy { display: grid; justify-items: start; gap: 28px; }
 .hero-copy h1, .done h1 { font-size: clamp(48px, 5.556vw, 80px); line-height: 1.1; letter-spacing: var(--tracking-tight); }
-.hero-copy p, .done-copy p { max-width: 540px; color: var(--color-muted); font-size: 22px; line-height: 32px; }
+.hero-copy p { max-width: 540px; color: var(--color-muted); font-size: 22px; line-height: 32px; }
 .hero-actions { display: flex; align-items: baseline; gap: 12px 24px; flex-wrap: wrap; }
 .queue-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-muted); font-weight: 600; font-size: var(--text-sm); text-decoration: none; text-underline-offset: 4px; }
 .queue-link:is(:hover, :focus-visible) { color: var(--color-ink); text-decoration: underline; }
-.hero-art, .done-art { position: relative; width: 100%; }
+.hero-art { position: relative; width: 100%; }
 .hero-art { aspect-ratio: 1; background: radial-gradient(circle closest-side, var(--color-chip-blue) 99%, transparent 100%) 16.67% 33.33% / 53.85% 53.85% no-repeat, radial-gradient(circle closest-side, var(--color-chip-coral) 99%, transparent 100%) 73.68% 73.68% / 26.92% 26.92% no-repeat, radial-gradient(circle closest-side, var(--color-chip-yellow) 99%, transparent 100%) 4.46% 71.43% / 13.85% 13.85% no-repeat; }
 .hero-mint { position: absolute; inset: 7.69% auto auto 50%; width: 30.77%; aspect-ratio: 1; background: var(--color-chip-mint); border-radius: 56% 75% 50% 88%; }
 .sticker { position: absolute; display: grid; place-items: center; padding: .625em 1em; border-radius: var(--radius-full); box-shadow: 4px 4px 0 var(--color-ink); font: 700 clamp(12px,1.2vw,16px)/1.5 var(--font-display), sans-serif; transform-origin: 0 0; }
 .time-sticker { left: 3%; top: 9.2%; font-size: clamp(13px,1.4vw,18px); transform: rotate(-12deg); background: var(--color-secondary); }
 .approval-sticker { left: 65.4%; top: 4.6%; background: var(--color-chip-mint); transform: rotate(8deg); }
-.ready-sticker { left: 9.2%; top: 76.9%; background: var(--color-chip-coral); transform: rotate(7deg); }
 .star-sticker { left: 76.9%; top: 38.5%; width: 10.8%; aspect-ratio: 1; padding: 0; font-size: clamp(16px, 1.8vw, 23px); transform: rotate(14deg); background: var(--color-accent); color: white; }
 
 /* The illustration scales as a unit and is independent of the surrounding page layout. */
@@ -52,23 +51,6 @@ button:disabled { cursor: default; }
 .pip-small { display: inline-flex; align-items: flex-start; justify-content: center; flex: none; gap: 6px; width: 48px; height: 38px; padding-top: 10px; border-radius: var(--radius-full); background: var(--color-secondary); }
 .pip-small i { width: 6px; height: 9px; border-radius: var(--radius-full); background: var(--color-ink); }
 
-.done { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 24px var(--gutter) 88px; text-align: center; }
-.done-art { max-width: 480px; aspect-ratio: 480 / 280; background: radial-gradient(circle closest-side, var(--color-chip-yellow) 99%, transparent 100%) 57.14% 50% / 41.67% 71.43% no-repeat, radial-gradient(circle closest-side, var(--color-chip-mint) 99%, transparent 100%) 10% 40% / 16.67% 28.57% no-repeat, radial-gradient(circle closest-side, var(--color-chip-coral) 99%, transparent 100%) 87.8% 57.14% / 14.58% 25% no-repeat; }
-.done-art .pip { width: 47%; top: 12%; left: 30%; transform: rotate(8deg); transform-origin: 0 0; }
-.done-art .pip-eyes { height: 8.4%; }
-.ink-stamp { position: absolute; display: grid; place-items: center; top: 14.29%; left: 4.16%; min-width: 20%; height: 21.43%; padding-inline: 5px; color: var(--color-danger); background: white; border: 3px solid; border-radius: 8px; transform: rotate(-16deg); transform-origin: 0 0; font: 700 clamp(14px, 3vw, 22px)/1 var(--font-display), sans-serif; letter-spacing: .06em; }
-.confetti i { position: absolute; background: var(--color-accent); width: 1.67%; aspect-ratio: 1; border-radius: 50%; animation: flutter .85s cubic-bezier(.2,.8,.3,1.1) both; }
-.confetti i:nth-child(1) { left: 25%; top: 5.7%; width: 2.5%; background: var(--color-secondary); }
-.confetti i:nth-child(2) { left: 75%; top: 8.6%; width: 2%; border-radius: 2px; rotate: 20deg; }
-.confetti i:nth-child(3) { left: 16.7%; top: 71.4%; width: 2%; background: var(--color-chip-coral); }
-.confetti i:nth-child(4) { left: 83.3%; top: 28.6%; background: var(--color-success); }
-.confetti i:nth-child(5) { left: 62.5%; top: 5.7%; height: 5%; border-radius: 4px; }
-.confetti i:nth-child(6) { left: 89.6%; top: 71.4%; width: 2.5%; border-radius: 2px; rotate: -18deg; background: var(--color-secondary); }
-.confetti i:nth-child(7) { left: 5%; top: 50%; }
-.done-copy { display: grid; justify-items: center; gap: 16px; }
-.done-copy p { max-width: 560px; }
-.page-message { margin: 16vh auto; max-width: 720px; padding: 24px; text-align: center; }
-@keyframes flutter { from { opacity: 0; transform: translateY(-24px) rotate(-55deg); } to { opacity: 1; transform: none; } }
 @media (max-width: 760px) {
   :root { --header-height: 64px; }
   .top-bar { padding-top: 24px; }
@@ -76,12 +58,10 @@ button:disabled { cursor: default; }
   .landing { grid-template-columns: 1fr; align-content: center; gap: 20px; padding-block: 40px; }
   .hero-copy { gap: 20px; }
   .hero-art { width: min(76%, 330px); justify-self: center; }
-  .hero-copy p, .done-copy p { font-size: 18px; line-height: 28px; }
-  .done { padding-block: 40px; }
+  .hero-copy p { font-size: 18px; line-height: 28px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
-  .confetti { display: none; }
   .sticker-button:hover, .sticker-button:active { transform: none; }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

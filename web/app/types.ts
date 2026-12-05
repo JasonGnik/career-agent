@@ -1,46 +1,3 @@
-export type JobFit = {
-  score?: number | null;
-  label: 'strong_match' | 'stretch' | 'poor_fit' | 'needs_review' | string;
-  reasons: string[];
-  version?: string;
-  evidence?: unknown;
-};
-export type Job = {
-  employment_type?: string | null;
-  salary_min?: number | null;
-  salary_max?: number | null;
-  salary_period?: string | null;
-  salary_currency?: string | null;
-  fit?: JobFit;
-  fit_tier?: 'fit' | 'stretch' | 'out';
-  judgment?: { score: number; reason: string };
-  stretch_evidence?: string[];
-  stretch_gaps?: string[];
-  match_label?: string;
-  preference_tradeoffs?: string[];
-  review_status?: string;
-  review_reason?: string;
-  review_notes?: string[];
-  observed_at?: string;
-  last_checked_at?: string | null;
-  assessed_at?: string;
-  source_observed_at?: string;
-  reason?: string;
-  evidence_quote?: string;
-  unknowns?: string[];
-  id: string;
-  title: string;
-  company: string;
-  location: string;
-  description: string;
-  url: string | null;
-  source: string;
-  availability: string;
-  first_seen_at: string;
-  source_posted_at: string | null;
-  filter_checks?: { filter: string; status: string; detail: string; importance?: string }[]
-};
-
 export type ApplicationEvent = {
   id: string; status: string; occurred_at: string; note?: string; origin?: string;
   evidence?: { kind: string; text: string; url?: string | null } | null;
@@ -57,24 +14,7 @@ export type Application = {
   updated_at?: string;
   created_at?: string;
 };
-export type AppState = { application_tracker?: {daily?: {date:string; dry_run_filled:number; submitted:number}[];cost_usd?:number}; applications: Application[]; jobs: Job[]; application_reviews: ApplicationReview[] };
-
-export type ApplicationReview = {
-  criteria_match?: CriteriaMatch;
-  packet_version?: string;
-  application_id: string;
-  job_id: string;
-  job: { title: string; company: string };
-  draft_version: string;
-  page_url: string;
-  fields: { index: number; label: string; type: string; value: string; checked?: boolean; option_label?: string; needs_review?: boolean; review_reason?: string }[];
-  model_assessments: { question: string; answer: string; explanation: string; evidence: { source_id: string; quote: string }[] }[];
-  resume_name: string;
-  resume_text: string;
-  attachments: string[];
-  cover_letter_text?: string | null;
-  approval_pending: boolean;
-};
+export type AppState = { application_tracker?: {daily?: {date:string; dry_run_filled:number; submitted:number}[];cost_usd?:number}; applications: Application[] };
 
 export type ProfileValue = string | number | boolean | null | ProfileValue[] | { [key: string]: ProfileValue };
 export type ProfileFact = {
@@ -86,58 +26,6 @@ export type ProfileFact = {
 };
 export type CandidateProfile = { facts: ProfileFact[]; conflicts: Record<string, string[]> };
 export type InterviewQuestion = { id: string; category: string; prompt: string; needs_clarification: boolean };
-export type CriteriaMatch = {
-  met: number; total: number;
-  items: { criterion: string; status: 'met' | 'miss' | 'unknown'; detail: string; job_evidence: string | null }[];
-};
-
-export type TailoringClaim = { kind: string; text: string; fact_ids: string[]; grounded: boolean;
-  basis?: 'candidate' | 'employer' | 'motivation'; verdict?: 'supported' | 'unsupported'; types?: string[]; reason?: string };
-type LineGrounding = { fact_ids: string[]; claims: TailoringClaim[]; grounded: boolean; flags: string[] };
-export type ResumeLine = LineGrounding & { text: string; section: string };
-type DiffStatus = 'unchanged' | 'reworded' | 'reordered' | 'dropped' | 'added';
-export type ResumeChange = LineGrounding & {
-  status: DiffStatus; section: string; before: string | null; after: string | null;
-  verdict?: string;
-  attempts?: { attempt: number; after: string; fact_ids: string[]; verdict: string; reason: string; claims: TailoringClaim[] }[];
-  old_index: number | null; new_index: number | null; keywords_hit: string[];
-};
-export type TailoredResume = {
-  requirement_map?: { status: string; counts: Record<'evidenced' | 'undersold' | 'lacks' | 'unknown', number>;
-    requirements: { quote: string; state: string; priority: string; reason: string; fact_ids: string[]; base_indices: number[] }[] };
-  base_lines: ResumeLine[]; lines: ResumeLine[]; diff: ResumeChange[];
-  keywords: Record<string, number>; missing_keywords: string[]; coverage: { before: number; after: number };
-  summary: Record<DiffStatus, number>; flags: string[];
-};
-export type GroundedLetter = {
-  text: string; paragraphs: string[]; flags: string[];
-  instructions?: { state?: string; quotes?: string[] };
-  attempts?: { paragraph_index: number; sentence_index: number; attempt: number; text: string;
-    fact_ids: string[]; verdict: string; reason: string; omitted_reason?: string; claims: TailoringClaim[] }[];
-  sentences: (LineGrounding & { text: string; paragraph_index: number; verdict?: string;
-    kind: 'interest' | 'qualification' | 'employer' | 'motivation' })[];
-};
-export type PacketAnswer = {
-  label: string; required: boolean; alternative_group: string; value: string | string[] | null;
-  source: string; evidence: ProfileFact[]; needs_review: boolean; reason: string; confidence: number;
-};
-export type ReviewPacket = {
-  feedback_base?: string;
-  fit_score?: number | null;
-  job_id: string; job: Pick<Job, 'title' | 'company' | 'description' | 'url'> & { requirements: string | string[] | null };
-  source_resume_id: string; source_resume_sha256: string; input_hash: string; content_hash: string; draft_version: string;
-  resume: TailoredResume; cover_letter: GroundedLetter; criteria: CriteriaMatch;
-  evidence: Record<string, Pick<ProfileFact, 'key' | 'value' | 'source_ref' | 'quote' | 'confidence'> & { source_kind: ProfileFact['source_kind'] | 'posting' }>;
-  form: { ats: 'ashby' | 'greenhouse' | 'lever'; board: string; job_id: string; title: string; apply_url: string;
-    source_url: string; country: string; locations: string[]; fields: { id: string; name: string; label: string;
-      type: string; required: boolean; options: { label: string; value: string }[] }[] } | null;
-  answers: Record<string, PacketAnswer>; answer_coverage: { answered_required: number; required_fields: number; field_coverage: number } | null;
-  review_focus: 'resume' | 'cover_letter' | 'answers' | 'job' | null; review_focus_reason: string;
-  resume_format: 'pdf' | 'docx'; file_hashes: Record<'resume.pdf' | 'resume.docx', string> & Partial<Record<'cover-letter.pdf' | 'cover-letter.docx', string>>;
-};
-
-export type PacketHead = { job_id: string; packet_version: string; attempt_status: string | null };
-
 export type FinderCriteria = {
   role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
   remote_regions: string[]; experience_levels: string[];

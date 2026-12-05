@@ -45,7 +45,7 @@ export default function InterviewPage() {
       .then(pending => {
         if (controller.signal.aborted) return;
         setQuestions(pending);
-        if (pending.length === 0) router.replace('/review');
+        if (pending.length === 0) router.replace('/apply');
       })
       .catch((reason: Error) => {
         if (!controller.signal.aborted) setLoadError(reason.message);

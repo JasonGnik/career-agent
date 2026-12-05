@@ -20,9 +20,9 @@ findings remain in [the harness review](harness-review-2026-11-09.md).
 ## What exists
 
 Opportunity, Company Research, Recruiter Research and writing-draft harnesses;
-material review UI; batch campaigns; local traces/evals; a sequential browser
+application review UI; batch campaigns; local traces/evals; a sequential browser
 worker; public search; scoped memory; SQLite state; and a shared budget ledger.
-Base-resume packets, a manual outcome tracker and an experimental Greenhouse inspect/fill adapter are now implemented. Supported employer forms can be submitted after individual human approval. Submission attempts and employer receipts are recorded.
+The application deck uses the saved résumé and cover letter template. The tracker records application outcomes. A standalone Greenhouse adapter can inspect and fill forms. Supported employer forms can be submitted after individual human approval. Submission attempts and employer receipts are recorded.
 A five-result discovery test does not validate 20 jobs/day or 100 applications/week.
 
 ## Application milestone
@@ -32,7 +32,7 @@ A five-result discovery test does not validate 20 jobs/day or 100 applications/w
 - Record the exact base resume version. Collect contact details and required
   answers such as work authorization, sponsorship, start date and salary only as
   needed. Ask for missing answers rather than inventing them.
-- The browser worker prepares a form for the review queue. Sign-in and verification
+- The browser worker prepares a form for application review. Sign-in and verification
   require a user handoff. Submission requires the saved human approval for the exact draft.
 - The executor reserves one attempt before clicking and records employer confirmation.
   An ambiguous timeout goes to receipt reconciliation.

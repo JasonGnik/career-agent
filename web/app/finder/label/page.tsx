@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { TopBar } from '../../shell';
 import type { FinderJob } from '../../types';
 import { JobCard, type Decision } from '../job-card';
-import '../../review/review.css';
+import '../../job-card.css';
 import '../finder.css';
 
 type Batch = { total: number; labeled: number; remaining: number; jobs: FinderJob[]; done: boolean };

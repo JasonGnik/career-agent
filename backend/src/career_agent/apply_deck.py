@@ -38,7 +38,7 @@ from .deck_writing import letter_pdf, write_materials
 from .ats_locations import label_country
 from .deck_workday import fill_workday
 from .posting_guard import clean_posting
-from .packet_writing import packet_run
+from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
 from .finder.backlog import Backlog, company_key, visible_job_ids
@@ -471,8 +471,8 @@ def draft_card_answers(store, scope, job_id):
             with template.open(encoding='utf-8') as stream:
                 voice = stream.read(6000)
             facts = profile_summary(store, scope)['facts']
-            with packet_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
-                            'Drafted application answers for review') as call:
+            with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
+                              result_type='answer_draft', summary='Drafted application answers for review') as call:
                 _, proposals, citations, _ = write_materials(
                     call, job, facts, questions, voice_sample=voice, include_letter=False,
                     motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])

@@ -73,7 +73,8 @@ class Store:
 
     @contextmanager
     def db(self, episodes=False):
-        conn = sqlite3.connect(self.episode_path if episodes else self.app_path, timeout=15)
+        path = self.episode_path if episodes else self.app_path
+        conn = sqlite3.connect(path.absolute(), timeout=15, uri=True)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         try:

@@ -57,8 +57,8 @@ WRITE = Step('write_cover_letter', LetterDraft,
     'limits. Otherwise aim for about 250 words in 8–10 sentences. Focus the opening and two evidence '
     'paragraphs on the posting’s core domain and its top one or two requirements. Explain how a specific '
     'piece of cited work would apply to the employer’s problem. Use the strongest matches (prefer undersold evidence), '
-    'and close naturally. When a selected_base is supplied, adapt its phrasing and structure to this posting. '
-    'Only cited evidence can support its facts. For any domain gap, including on a fit posting, name the '
+    'and close naturally. '
+    'Support factual claims with cited evidence. For any domain gap, including on a fit posting, name the '
     'transferable work, then describe its prospective application. Never imply missing years or qualifications, '
     'prior work in the target domain, or a gap itself without evidence. Keep each sentence focused on one '
     'example or connection and put it in a separate row. ' + STYLE,
@@ -108,12 +108,6 @@ def posting_fact(posting):
             parts.append(str(value))
     text = '\n'.join(parts)
     return dict(id='posting', key='employer.posting', value=posting.get('title', ''), quote=text)
-
-
-def posting_evidence(job):
-    source = posting_fact(posting_context(job))
-    return dict(key=source['key'], value=job['title'], quote=source['quote'], confidence=1.,
-                source_kind='posting', source_ref=job.get('url') or job['id'])
 
 
 def _finish(paragraphs, attempts, instructions, flags):
@@ -185,14 +179,10 @@ def _fit_limits(groups, attempts, max_words, max_characters):
         by_position[key]['omitted_reason'] = 'Posting or default length limit.'
 
 
-def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, include=True, base_id=None):
+def build_cover_letter(store, scope, job, resume, *, call, samples=None):
     posting = posting_context(job)
     source = posting_fact(posting)
     required = any(f['required'] for f in job.get('letter_fields', []))
-    if not call:
-        flags = ['Provide the required cover letter at review.'] if required else []
-        return _finish([], [], {'state': 'omitted' if not include else 'disabled'}, flags)
-
     try:
         brief = INSTRUCTIONS.run(call, posting)
         bounds = (brief.min_words, brief.min_characters, brief.max_words, brief.max_characters)
@@ -211,10 +201,6 @@ def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, in
     if required:
         instructions['state'] = 'required'
 
-    if not include:
-        flags = ['Provide the required cover letter at review.'] if instructions['state'] == 'required' else []
-        return _finish([], [], {**instructions, 'state': 'omitted'}, flags)
-
     facts = qualification_facts(profile_facts(store, scope), resume.get('withheld_roles', []))
     for field, key in [('max_words', 'letter_word_limit'), ('max_characters', 'letter_character_limit')]:
         limit = posting.get(key)
@@ -230,12 +216,6 @@ def build_cover_letter(store, scope, job, resume, *, call=None, samples=None, in
                    stretch_evidence=[i for i in (job.get('stretch_evidence') or []) if i in facts],
                    stretch_gaps=job.get('stretch_gaps') or [],
                    voice_samples=voice_context(voice_samples(store, scope) if samples is None else samples))
-    if base_id:
-        base = store.get(scope, 'writing_material', base_id)
-        if not base or base['kind'] != 'cover_letter_base' or base.get('origin') != 'user':
-            raise ValueError('Select a candidate-authored cover letter from this profile.')
-        context['selected_base'] = base['text']
-        instructions['base_revision_id'] = base['revision_id']
     evidence = {**facts, 'posting': posting_fact(posting)}
     checked_cache, repairs = {}, {}
     fallback = None

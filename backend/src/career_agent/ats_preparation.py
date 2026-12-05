@@ -9,14 +9,13 @@ from .application_submission import review_submit_target, same_job
 from .application_tools import application_job_context, inspect_application
 from .applications import _original
 from .ats_consent import human_only
-from .ats_drafting import Draft, draft_evidence, draft_form
+from .ats_drafting import draft_evidence, draft_form
 from .ats_filler import SUBMIT_GUARD, fill_fields, prepare_route, readback
 from .ats_forms import read_form
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, Posting
 from .profile_facts import profile_facts
 from .profile_projection import CONTACT_FIELDS
-from .packet_materials import packet_attachments, read_packet
 
 CONTACT_SOURCES = {'profile.' + key for key in CONTACT_FIELDS | {'full_name'}}
 
@@ -76,8 +75,7 @@ def inspect_ats_review(page: Page, packet: dict, job: dict, profile: dict, steps
 
 
 def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, posting: Posting,
-                     page: Page, pid, steps, writer_files, writing_run_id, provider, *, reader=read_form,
-                     packet_version=None):
+                     page: Page, pid, steps, writer_files, writing_run_id, provider, *, reader=read_form):
     from .applying import OBSERVE, required_handoff
     form = reader(posting)
     if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
@@ -95,18 +93,12 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
         judgments.update({j['question']: j for j in rows})
         return rows
 
-    if packet_version:
-        materials = read_packet(store, scope, job['id'], packet_version)
-        if materials['form'] != form.model_dump():
-            raise ValueError('Employer form changed since packet review. Rebuild with the current form.')
-        draft = Draft.model_validate({'answers': materials['answers'], **materials['answer_coverage']})
-    else:
-        evidence = draft_evidence(profile_facts(store, scope), profile,
-                                  resume_id=doc['id'] if 'resume' not in writer_files else None)
-        posting_job = {**job, 'country': posting_country(form)}
-        draft = draft_form(form, profile, {k: f['filename'] for k,f in files.items()}, job=posting_job, fact_evidence=evidence,
-                           job_answers=(store.get(scope, 'job_answers', job['id']) or {}).get('answers', {}),
-                           assess=assess if provider else None)
+    evidence = draft_evidence(profile_facts(store, scope), profile,
+                              resume_id=doc['id'] if 'resume' not in writer_files else None)
+    posting_job = {**job, 'country': posting_country(form)}
+    draft = draft_form(form, profile, {k: f['filename'] for k,f in files.items()}, job=posting_job, fact_evidence=evidence,
+                       job_answers=(store.get(scope, 'job_answers', job['id']) or {}).get('answers', {}),
+                       assess=assess if provider else None)
     store.event(scope, rid, 'ats_form_read', form.model_dump())
     store.event(scope, rid, 'ats_answers_drafted', draft.model_dump())
 
@@ -130,8 +122,6 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
             raise ValueError('Unexpected employer form redirect')
         if not same_job(job['url'], page.url) and not any(s.get('url') == page.url for s in steps):
             steps.append({'action': 'employer_handoff', 'job_id': job['id'], 'url': page.url, 'source': form.source_url})
-        if packet_version:
-            files = packet_attachments(store, scope, materials, doc)
         result = fill_fields(page, form, draft, {k: Path(f['path']) for k,f in files.items()},
                              file_hashes={k:f['sha256'] for k,f in files.items()})
         if result['selector_handoffs']:
@@ -182,8 +172,6 @@ def prepare_ats_page(store, scope, rid, app, job, doc, profile, source_answers, 
         except ValueError as exc:
             return {**report, 'reason': str(exc)}
         packet['observed_fields'] = observed
-        if packet_version:
-            packet['packet_version'] = packet_version
         save_review(store, scope, app, page_url=page.url, fields=fields, answers=source_answers,
                     source_answers=source_answers, judgments=judgments, cover=files.get('cover_letter'), steps=steps,
                     run_id=rid, browser_pid=pid, ats_packet=packet, writing_run_id=writing_run_id)

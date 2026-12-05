@@ -472,11 +472,11 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
         return {'units': []}
 
     @contextmanager
-    def packet(*args, **kwargs):
+    def grounded_run(*args, **kwargs):
         yield call
 
     monkeypatch.setattr('career_agent.apply_deck.readiness', lambda **_: {'ready': True})
-    monkeypatch.setattr('career_agent.apply_deck.packet_run', packet)
+    monkeypatch.setattr('career_agent.apply_deck.grounded_run', grounded_run)
     client = TestClient(create_app(root))
     assert client.post('/apply-deck/1/draft-answers').status_code == 200
     assert client.post('/apply-deck/1/draft-answers').status_code == 200

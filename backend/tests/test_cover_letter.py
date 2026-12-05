@@ -238,22 +238,6 @@ def test_default_length_after_independent_sentence_checks(candidate, extras, cap
     assert any(a.get('omitted_reason') for a in letter['attempts']) == capped
 
 
-def test_selected_base_and_optional_omission(candidate):
-    from career_agent.writing_store import save_material
-    store, resume = candidate
-    base = save_material(store, 'candidate', 'cover_letter_base', 'Sample', 'I would welcome a conversation.')
-    def call(step, ctx):
-        if step == WRITE:
-            assert ctx['selected_base'] == base['text']
-        if step.name == 'check_atomic_claims':
-            assert 'selected_base' not in ctx
-        return cover_call(step, ctx)
-    letter = build_cover_letter(store, 'candidate', JOB, resume, call=call, base_id=base['id'])
-    assert letter['instructions']['base_revision_id'] == base['revision_id']
-    omitted = build_cover_letter(store, 'candidate', JOB, resume, call=call, include=False)
-    assert not omitted['text'] and not omitted['flags'] and omitted['instructions']['state'] == 'omitted'
-
-
 @pytest.mark.parametrize('factual', [False, True])
 def test_numeric_intention_and_numeric_candidate_premise(factual):
     text = "I'd welcome fifteen minutes to discuss the role."
