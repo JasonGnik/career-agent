@@ -200,26 +200,6 @@ def start_date_answer(field, question, profile):
 
 # Specific prompts need evidence about the requested action. Broad prompts can
 # use an example suited to the role. Neither implies tools or facts absent from the resume.
-EXPERIENCE_PROMPTS = (
-    (r'\b(?:career accomplishments|hardest problem|proud (?:to share|of)|most impactful thing|most impressive thing|'
-     r'exceptional ability|something cool you.ve built|piece of work|what did you build or try to build)\b',
-     r'\b(?:built|implemented|led|grew|co-founded)\b'),
-    (r'\b(?:case|problem|time)\b.*\b(?:client|business team|production)\b|most recent production software project',
-     r'\b(?:cutover|go-live|hospital implementation)\b'),
-    (r'\b(?:experience|working)\b.*\b(?:large data sets|sql, python|logs, metrics)\b',
-     r'\b(?:python|power bi|thousands of records|resolve issues)\b'),
-    (r'\b(?:fit for this role|aligns with your strengths|good fit|strengths would you bring)\b',
-     r'\b(?:built|implemented|led|grew|co-founded)\b'),
-    (r'\bwhat languages are you most comfortable coding in\b', r'\bbuilt a python\b'),
-    (r'\bexperience working with apis\b', r'\b(?:ticketmaster|api)\b'),
-    (r'\b(?:anything else (?:you want to share|worth sharing)|additional information|personal note)\b',
-     r'\b(?:built|implemented|led|grew|co-founded)\b'),
-    (r'\b(?:most complex product|experience working with healthcare|experience.*external customers)\b',
-     r'\b(?:hospital|clinical|cutover|grand central)\b'),
-    (r'\b(?:biggest challenge|real-world problem would you try to solve)\b',
-     r'\b(?:cutover|go-live|issues|testing)\b'),
-)
-
 EVIDENCED_YES = (
     (r'^do you have hands-on experience with healthcare systems, apis, or hipaa-compliant patient data\??$',
      r'\b(?:switch from legacy systems to epic|hospital implementation|grand central implementation)\b'),
@@ -237,7 +217,7 @@ EXPERIENCE_PROPOSALS = (
 )
 
 
-def experience_proposal(field, job, question, rows):
+def experience_proposal(field, question, rows):
     pattern = next((evidence for prompt, evidence in EVIDENCED_YES if re.search(prompt, question)), None)
     proposal = next((evidence for prompt, evidence in EXPERIENCE_PROPOSALS if re.search(prompt, question)), None)
     if (pattern or proposal) and field.type in ('boolean', 'single_select'):
@@ -247,73 +227,6 @@ def experience_proposal(field, job, question, rows):
                           needs_review=bool(proposal),
                           reason='Supported by the documented implementation experience.',
                           evidence=evidence_rows(matched[:1]))
-    if field.type not in ('text', 'textarea'):
-        return None
-    if re.search(r'\bfavorite activation function\b|^have you used\b', question):
-        return None
-    ai_example = re.search(r'\b(?:ai|llms?|agents?)\b', question) and re.search(
-        r'\b(?:built|describe|tell us|workflow|tools)\b', question)
-    document_capacity = re.fullmatch(
-        r'how many documents (?:fit in|can you process in) a (?:day|monday|tuesday|wednesday|thursday|friday)', question)
-    pattern = next((evidence for prompt, evidence in EXPERIENCE_PROMPTS if re.search(prompt, question)), None)
-    if ai_example:
-        pattern = r'\b(?:built a python scheduling engine|agentic|llm|artificial intelligence)\b'
-    elif document_capacity:
-        pattern = r'\bthousands of records\b'
-    if not pattern:
-        return None
-    terms = set(re.findall(r'[a-z]{4,}', question + ' ' + normalize(job.get('title', ''))))
-    candidates = []
-    for row in rows:
-        text = row['value'].strip()
-        if not re.search(pattern, text, re.I) or not re.match(r'[A-Z].+', text):
-            continue
-        # A resume bullet usually omits the subject. Avoid joining unrelated bullets
-        # or answering a follow-up about outcome with a different project.
-        if not re.match(r'(?:Led|Built|Implemented|Managed|Developed|Co-founded|Designed|Grew|Coordinated|Brought)\b', text):
-            continue
-        relevance = len(terms & set(re.findall(r'[a-z]{4,}', normalize(text))))
-        candidates.append((relevance, text, row))
-    if not candidates:
-        return None
-    _, example, row = max(candidates, key=lambda item: item[0])
-    sentences = re.split(r'(?<=[.!?])\s+', example)
-    example = ' '.join(sentences[:2]).rstrip('.')
-    value = 'I ' + example[0].lower() + example[1:] + '.'
-    reason = 'Draft based on a documented example from your background.'
-    if document_capacity:
-        value = ('I would time a representative batch through extraction, validation, and exception review. '
-                 'For example, six hours at 100 validated documents an hour would give us 600 documents. '
-                 'I would track that throughput alongside the backlog and the share that needs manual review. '
-                 + value)
-    if ai_example and not re.search(r'\b(?:ai|llms?|agents?)\b', example, re.I):
-        value = 'A relevant workflow I built was a scheduling tool for software implementations. ' + value
-        reason = 'The resume supports this automation example. Add the AI tools or outcomes the employer asks for.'
-    if 'what languages are you most comfortable coding in' in question:
-        value = 'Python is the language I used for my scheduling project. ' + value
-    if 'biggest challenge' in question:
-        value = ('I expect a key challenge will be finding and resolving implementation risks early while keeping '
-                 'the teams responsible for the rollout aligned.')
-    if 'real-world problem would you try to solve' in question:
-        value = ('I would test whether it can surface the implementation issues that deserve attention first, '
-                 'so teams can agree on priorities and resolve them before go-live.')
-    return Answer(value=value, needs_review=True, source='experience draft', reason=reason,
-                  evidence=evidence_rows([row]))
-
-
-def project_outcome_proposal(previous_field, previous_answer):
-    if (previous_field.type not in ('text', 'textarea')
-            or 'most impactful thing' not in normalize(previous_field.label)
-            or previous_answer.get('source') != 'experience draft'):
-        return None
-    evidence = previous_answer.get('evidence', [])
-    if len(evidence) != 1 or evidence[0].get('source_kind') != 'resume':
-        return None
-    quote = ' '.join(evidence[0].get('quote', '').split())
-    result = re.fullmatch(r'Built (.+?) that (gave .+? visibility into .+)\.', quote)
-    if result and previous_answer.get('value') == 'I ' + quote[0].lower() + quote[1:]:
-        return Answer(value=f'The {result[1]} {result[2]}.', source='experience draft',
-                      reason='Draft based on the documented result of the example above.', evidence=evidence)
     return None
 
 
@@ -374,16 +287,6 @@ def resume_screening_proposal(field, question, rows):
             return Answer(value=value, source='experience draft', evidence=evidence_rows(presentations[:1]),
                           reason='Proposed from the English-language resume and documented presentations. Confirm your proficiency.')
 
-    if question == 'do you have experience working with apis? if so, elaborate' and field.type in ('text', 'textarea'):
-        for row in rows:
-            if (re.search(r'\b(?:ticketmaster|apis?|endpoints?)\b', row['value'], re.I)
-                    and not re.search(r'\b(?:csv|spreadsheet|manually|no apis?|without (?:an? )?apis?)\b', row['value'], re.I)
-                    and (match := re.search(r'\b(pulls events [^.]+ from [^.]+)\.', row['value'], re.I))):
-                value = ('One project on my resume ' + match[1] +
-                         '. I can confirm those data sources and would need to verify the API details.')
-                return Answer(value=value, source='experience draft',
-                              evidence=evidence_rows([row]),
-                              reason='Draft describes the data integration on your resume. Confirm the API or import method used.')
     return None
 
 

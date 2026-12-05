@@ -38,6 +38,9 @@ export function AnswerInput({field, value, change, upload, filename}: {
 
 function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
   const reason = answer?.reason === 'No matching candidate fact or saved answer.' ? '' : answer?.reason;
+  const reviewReason = ['choice proposal', 'export status proposal', 'export follow-up proposal',
+    'personal decision', 'acknowledgement proposal'].includes(answer?.source ?? '');
+  if (reviewReason && !changed && !answer?.evidence?.length) return <p className="graphite-detail">{reason}</p>;
   if (!reason && !answer?.evidence?.length && !changed) return null;
   return <details className="graphite-source">
     <summary>{changed ? 'Your edit' : answer?.value ? sourceLabel(answer) : 'Review notes'}</summary>
@@ -80,8 +83,8 @@ function QuestionInstructions({description}: {description: string}) {
   </details>;
 }
 
-export function ApplyCard({card, live, saveDecision, next}: {
-  card: Card; live: boolean; saveDecision: (body: object) => Promise<void>; next?: () => void
+export function ApplyCard({card, live, saveDecision, refresh, next}: {
+  card: Card; live: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>; next?: () => void
 }) {
   const [isLetter, setIsLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
@@ -89,10 +92,21 @@ export function ApplyCard({card, live, saveDecision, next}: {
   const [names, setNames] = useState<Record<string,string>>({});
   const [letter, setLetter] = useState(card.letter ?? '');
   const [skipping, setSkipping] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [drafting, setDrafting] = useState(!!card.draft_pending);
+  const busy = saving || drafting;
   const lock = useRef(false);
   const [error, setError] = useState('');
   const editRef = useRef<HTMLTextAreaElement>(null);
+  const draftRequested = useRef(false);
+  useEffect(() => {
+    if (!card.draft_pending || draftRequested.current) return;
+    draftRequested.current = true;
+    setDrafting(true);
+    void api(`/apply-deck/${card.finder_id}/draft-answers`, {method:'POST'}).then(refresh).catch(() => {
+      setError('Could not draft answers. You can enter your own.');
+    }).finally(() => setDrafting(false));
+  }, [card.draft_pending, card.finder_id, refresh]);
   const fields = card.form?.fields.filter(f => f.type !== 'hidden') ?? [];
   const waiting = card.status === 'awaiting_answer';
   const publicWorkday = card.job.ats === 'workday' && !fields.length;
@@ -113,10 +127,10 @@ export function ApplyCard({card, live, saveDecision, next}: {
   const reviewIds = new Set(card.review_question_ids);
   const questions = fields.filter(f => reviewIds.has(f.id));
   async function perform(fn:()=>Promise<void>) {
-    if (lock.current) return;
-    lock.current = true; setBusy(true); setError('');
+    if (lock.current || drafting) return;
+    lock.current = true; setSaving(true); setError('');
     try { await fn(); } catch (e) {setError(e instanceof Error ? e.message : 'Could not save this card.');}
-    finally {lock.current = false; setBusy(false);}
+    finally {lock.current = false; setSaving(false);}
   }
   function decide(action: 'accept'|'reject'|'save'|'later', anyway=false, note='') {
     return perform(async () => {
@@ -158,6 +172,7 @@ export function ApplyCard({card, live, saveDecision, next}: {
     <Posting card={card}/>
     <section className="graphite-proposal" aria-label="Proposed application">
       <div className="graphite-scroll">
+        {drafting && <p role="status">Drafting answers from your profile and résumé…</p>}
         {publicWorkday ? <div className="graphite-question">
           <h2>Workday questions open after Yes</h2>
           {requiresLive && <p>Enable live submission to start this Workday application.</p>}

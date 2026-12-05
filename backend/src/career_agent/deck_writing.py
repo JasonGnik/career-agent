@@ -10,17 +10,18 @@ from reportlab.platypus import Paragraph as PdfParagraph
 
 from .application_judgment import question_category
 from .ats_drafting import Answer
-from .claim_checker import Step, sentence_texts
-from .cover_letter import Paragraph, STYLE, posting_context
+from .claim_checker import Step, check_document, sentence_texts
+from .cover_letter import Paragraph, STYLE, posting_context, posting_fact
 from .deck_letter import grounded_letter_text, polish_paragraphs
 from .deck_template import grams
+from .finder.snapshot import apply_posting_details
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .writing import check_numbers
 
 
 class ProseAnswer(StrictModel):
-    text: str = Field(min_length=1, max_length=2400, description='Complete response. Use 2–3 sentences for motivation questions.')
+    text: str = Field(min_length=1, max_length=2400, description='Complete response. Follow the requested length.')
     fact_ids: list[str] = Field(description='Cite profile evidence supporting this response.')
 
 
@@ -67,55 +68,123 @@ WRITE = Step('draft_apply_card', Materials,
     'Cite each factual claim about the applicant, including claims in the opening and close. ' + STYLE,
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
 WRITE_ANSWERS = Step('draft_apply_answers', Responses,
-    'Answer only the listed application questions. Cite the supplied fact IDs. Omit unsupported answers. '
-    'For motivation questions, connect a specific part of the posted work to one cited example in '
-    'two or three sentences. Paraphrase the posting and never invent personal history.',
+    'Answer only the listed application questions in plain first person, using the saved letter as a voice sample. '
+    'The sample is for style only. Write two to four sentences unless a field asks for another length. '
+    'For why questions, write two sentences totaling 25 to 45 words. Use "I would like" or "I want" to name '
+    'one specific part of the posted work. Use "I" once in the first sentence. In the next sentence, say one specific thing you did from one cited '
+    'fact. Stop after that action. Skip clauses starting with "which," "until," or "so" that add outcomes. '
+    'For ordinary why questions, omit counts and dates, '
+    'even if they appear in the résumé. Prefer a practical action to a list of achievements. '
+    'Let the parallel speak for itself without saying you have already done the same work. '
+    'Paraphrase the posting in everyday language and avoid copying five words in a row. '
+    'Skip introductions, buzzwords, and clichés such as "I am excited to leverage," "I am drawn to," or '
+    '"my background aligns." Do not add the past employer, date, frequency, or result unless the same cited '
+    'fact supports that detail about that specific piece of work. '
+    'Cite the supplied fact IDs for every claim about the applicant. Use the posting for employer and role details. '
+    'For past work, keep the scope and result in the source. For example, if the source says the applicant resolved '
+    'issues before a demonstration, do not say they resolved the issues so the demonstration could happen. '
+    'Never guess an employer value, applicant preference, dates, tools, results or experience. '
+    'For hypothetical questions, clearly distinguish what the applicant would do from what they have done. '
+    'When a follow-up asks how a project worked, use the same project as the preceding answer, or omit the follow-up. '
+    'Leave the field out of the responses array when the evidence cannot answer it. Do not supply an empty string. '
+    'Do not write about missing '
+    'materials or speak as an assistant. If asked to choose a named company value, omit the answer unless the '
+    'posting identifies a value by name. If it does, name the value and explain the connection through one '
+    'specific example. Prefer a less complicated example if it makes the point.',
     None, 1600, 'structured_writing', 'CAREER_COVER_MODEL')
 GROUNDING = (
     'List the indices of fully supported original units. Each candidate claim must follow from its cited facts. '
-    'Check actors, scope, causality, tools and numbers. For tracing counts treat N+, over N, more than N, '
-    'N or more and N as equivalent, including thousands separators. Employer claims must follow from the posting. '
+    'Check every clause separately, including actors, scope, causality, tools and numbers. Keep the bound and unit '
+    'when paraphrasing a number. Employer claims must follow from the posting. '
     'Allow simple prospective interest. Reject invented personal motivations, employer marketing language, '
     'contradictions and answers that do not address the question. For the opening, check that the reason for '
     'interest is specific to the posted work. Evidence paragraphs should connect evidence to that work. '
+    'An answer can say the applicant would like to do a specific part of the posted work without evidence '
+    'of a past preference. Approve clear forward-looking interest and do not demand biographical evidence for it. '
+    'Accept a named company value when employer evidence verifies the name and the example shows why it fits. '
+    'Reject implicit claims of having done the same work when the example is only comparable. Check each detail '
+    'including words like recent and a past employer name. Those need explicit support from a cited fact. '
     'Do not require a citation for greetings, offers to discuss the work, or simple expressions of thanks.')
 AUDIT = Step('check_apply_card', Review, GROUNDING +
     ' For each rejected unit, including each supplied local issue, give its reason and repair only that unit. '
     'Use the supplied facts to correct missing citations or rewrite the claim. Drop it if unsupported. '
-    'Keep motivation responses at two or three sentences. Do not rewrite passing units. Candidate wording '
+    'Return an empty replacement if the evidence cannot answer the question as asked. An adjacent example does '
+    'not satisfy a requested tool, experience, or timeframe that has no evidence. '
+    'Only report copied posting text when it is flagged in local_issue. '
+    'Keep application answers in plain first person and at two to four sentences unless the question asks for '
+    'another length. For a why answer with a weak citation, keep just one clearly supported example. '
+    'Use a short sentence about the relevant work, then describe the applicant example directly, preferably '
+    'without dates, counts, recentness, results, employer names or adjectives. '
+    'Remove bridges like "I have done that kind of work" and avoid generic openings like "I am drawn to". '
+    'Do not rewrite passing units. Candidate wording '
     'can match the cited resume. Five-word overlap applies to employer posting language.', None, 1800,
     'writing_review', 'CAREER_COVER_MODEL')
 RECHECK = Step('recheck_apply_card', Audit, GROUNDING, None, 400, 'writing_review', 'CAREER_COVER_MODEL')
 
 
-def write_materials(call, job, facts, questions, applicant_name='', *, include_letter=True):
+def answer_claim_issues(call, rows, posting, evidence, selected, motivations):
+    facts = {f['id']: dict(evidence[f['id']], key=f.get('key', ''), value=evidence[f['id']]['quote']) for f in selected}
+    facts['posting'] = posting_fact({**posting, 'description': posting['description'][:4000]})
+    sentences = []
+    for row in rows:
+        for index, sentence in enumerate(sentence_texts(' '.join(row['text'].split()))):
+            # The posting audit checks a prospective opening against the role. The
+            # claim checker checks the candidate's factual example and mixed claims.
+            opening = re.match(r"i (?:want|would like) to |i['’]d like to ", sentence, re.I)
+            if (index == 0 and row['target'] in motivations and opening
+                    and not re.search(r'\b(?:i|my|me)\b', sentence[opening.end():], re.I)):
+                continue
+            if sentence.strip():
+                sentences.append((row, sentence.strip()))
+    units = {i: dict(line=sentence, cited_ids=row['fact_ids'], allowed_ids=[*row['fact_ids'], 'posting'])
+             for i, (row, sentence) in enumerate(sentences)}
+    issues = {}
+    for i, checked in check_document(call, units, facts, cover_letter=True).items():
+        if checked['verdict'] != 'supported':
+            index = sentences[i][0]['index']
+            issues[index] = (checked['reason'] or 'A claim could not be verified against the cited evidence.')[:500]
+    return issues
+
+
+def write_materials(call, job, facts, questions, applicant_name='', *, include_letter=True, voice_sample='',
+                    motivation_ids=()):
     posting = posting_context(job)
     description, flagged = clean_posting(posting['description'])
+    if not include_letter:
+        _, brief = apply_posting_details({**job, 'description': description})
+        posting['brief'] = {key: brief[key] for key in ('company_about', 'role_overview', 'duties', 'required', 'preferred')
+                            if brief.get(key)}
     posting['description'] = description[:7500]
     safe_questions = {}
     for field in questions:
         label, suspicious = clean_posting(' '.join((field.label, field.description)).strip())
         if not suspicious:
-            safe_questions[field.id] = label[:600]
+            safe_questions[field.id] = label[:1200]
     if not include_letter and not safe_questions:
         return '', {}, [], []
-    if flagged or job.get('posting_flag') or not facts:
+    if flagged or job.get('posting_flag') or not facts or not include_letter and re.search(
+            r"\b(?:do not|don.t|must not) use (?:generative )?ai\b.{0,100}\b(?:application|answer|response)s?\b"
+            r"|\b(?:application|answer|response)s?\b.{0,100}\b(?:must be your own work|without (?:generative )?ai)\b",
+            ' '.join([description, *safe_questions.values()]), re.I):
         return '', {}, [], ['Writing needs review because posting or profile evidence is unavailable or flagged.']
     # Keep the most relevant source quotes within the cheap model's input budget.
     terms = set(re.findall(r'[a-z]{4,}', (description + ' ' + ' '.join(safe_questions.values())).lower()))
     def relevance(fact):
         return len(terms.intersection(re.findall(r'[a-z]{4,}', str(fact['quote']).lower())))
-    selected = sorted(facts, key=relevance, reverse=True)[:24]
-    evidence = {f['id']: {'id': f['id'], 'quote': f['quote'][:340]} for f in selected}
-    motivations = {f.id for f in questions if f.id in safe_questions and question_category(f.label) == 'motivation'}
+    selected = sorted(facts, key=relevance, reverse=True)[:24 if include_letter else 16]
+    evidence = {f['id']: {**{key: f[key] for key in ('id', 'source_kind', 'source_ref') if key in f},
+                         'quote': ' '.join(f['quote'].split())[:600]} for f in selected}
+    motivations = {f.id for f in questions if f.id in safe_questions and (
+        f.id in motivation_ids or question_category(f.label) == 'motivation')}
     context = dict(posting=posting, questions=safe_questions, motivation_ids=sorted(motivations),
                    facts=list(evidence.values()))
     if include_letter:
         draft = WRITE.run(call, context)
     else:
-        draft = Materials(paragraphs=[], responses=WRITE_ANSWERS.run(call, context).responses)
+        draft = Materials(paragraphs=[], responses=WRITE_ANSWERS.run(
+            call, {**context, 'voice_sample': voice_sample}, retry_invalid=True).responses)
     units = [(i, s) for i, p in enumerate(draft.paragraphs) for s in p.sentences]
-    units += [(r.field_id, r.answer) for r in draft.responses if r.field_id in safe_questions]
+    units += list({r.field_id: r.answer for r in draft.responses if r.field_id in safe_questions}.items())
     company, title = posting.get('company',''), posting.get('title','')
     def without_names(text):
         for name in (title, company):
@@ -128,11 +197,22 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
             return 'No answer was drafted.'
         if (isinstance(target, str) and not ids) or set(ids) - evidence.keys():
             return 'Missing or unknown profile citation.'
-        if target in motivations and not 2 <= len(list(sentence_texts(text))) <= 3:
-            return 'Use two or three sentences.'
+        if (target in motivations or not include_letter) and not re.search(
+                r'\b\d+\s*(?:[-–]\s*\d+\s*)?(?:sentences?|paragraphs?|words?|characters?)\b'
+                r'|\b(?:one|two|three|four|five|six|several) (?:sentences?|paragraphs?)\b',
+                safe_questions.get(target, ''), re.I):
+            upper = 3 if include_letter else 4
+            if not 2 <= len(list(sentence_texts(text))) <= upper:
+                return f'Use two to {upper} sentences.'
         if grams(without_names(text)) & overlap:
             return 'Five-word phrase copied from the posting.'
-        if re.search(r'\b(passionate|thrilled|i am writing to express)\b', text, re.I):
+        if not include_letter:
+            if re.search(r"\b(?:supplied (?:facts|materials)|materials i have|i can.t speak to)\b", text, re.I):
+                return 'Answer the question directly using the posting and facts, or omit the answer.'
+            if target in motivations and re.search(
+                    r"\bi(?:['’]ve| have) (?:already )?done (?:that|this|the same)\b", text, re.I):
+                return 'State the documented example directly without implying that you have done the same work.'
+        if re.search(r'\b(?:passionate|thrilled|i am writing to express|excited to leverage|leverage|synergy)\b', text, re.I):
             return 'Replace the stock wording.'
         try:
             check_numbers(text, [*(evidence[k] for k in ids), {'quote': ' '.join((description, company, title))}],
@@ -158,6 +238,8 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         rows.append(dict(index=len(rows), target=target, text='', fact_ids=[], question=safe_questions[target],
                          purpose='answer'))
     issues = {r['index']: local_issue(r['target'], r['text'], r['fact_ids']) for r in rows}
+    if not include_letter:
+        issues.update(answer_claim_issues(call, [r for r in rows if not issues[r['index']]], posting, evidence, selected, motivations))
     drop = set()
     context = dict(posting=posting, facts=list(evidence.values()))
     # Combine the first audit and targeted rewrite. The third call independently checks only changed units.
@@ -186,7 +268,16 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
             if not issue:
                 changed.append(dict(row, text=replacement, fact_ids=fix.fact_ids))
             issues[fix.index] = issue or fix.reason or issues[fix.index]
-        if changed:
+        if changed and not include_letter:
+            repaired_issues = answer_claim_issues(call, changed, posting, evidence, selected, motivations)
+            followups = [r for r in changed if r['index'] not in repaired_issues]
+            approved = RECHECK.run(call, {**context, 'units': followups}).supported_indices if followups else []
+            for row in changed:
+                i = row['index']
+                rows[i] = row
+                if i in repaired_issues or i in approved:
+                    issues[i] = repaired_issues.get(i, '')
+        elif changed:
             try:
                 approved = RECHECK.run(call, {**context, 'units':changed}).supported_indices
             except Exception as exc:
@@ -216,7 +307,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
             if issue:
                 action = 'omitted' if omitted else 'needs review'
                 flags.append(f'Cover letter sentence {i+1} {action}. {issue} “{text}”')
-        elif not issue or target in motivations:
+        elif not issue or (include_letter and target in motivations):
             reason = issue or 'Checked against the cited profile facts and posting.'
             answers[target] = Answer(value=text or None, evidence=refs, source='model draft', needs_review=True,
                                      reason='Review this draft. ' + reason)

@@ -21,20 +21,24 @@ from .ats_education import ashby_education_fields, ashby_education_part, prepare
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_schema import (GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, parse_deck_posting,
                          required_groups, reviewed_form)
-from .deck_answers import (adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
-                           load_profile, posting_salary,
-                           refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
+from .config import readiness
+from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
+                           load_profile, model_question, motivation_question, posting_salary,
+                           project_outcome_parent, refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
                            standard, visa_details_follow_up, writable_letter)
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
+from .deck_choices import CHOICE_PROPOSAL, choice_proposal
+from .deck_defaults import default_file
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
 from .finder.snapshot import apply_posting_details
-from .deck_writing import letter_pdf
+from .deck_writing import letter_pdf, write_materials
 from .ats_locations import label_country
 from .deck_workday import fill_workday
 from .posting_guard import clean_posting
+from .packet_writing import packet_run
 from .profile_facts import profile_facts
 from .sources import public_feed
 from .finder.backlog import Backlog, company_key, visible_job_ids
@@ -261,6 +265,19 @@ def review_profile(store, scope):
     return profile, cfg, deck_evidence(profile_facts(store, scope), profile, store, scope)
 
 
+def propose_review_choices(form, answers, candidate):
+    evidence = candidate[2] if candidate else {}
+    filled = {field.alternative_group for field in form.fields
+              if field.alternative_group and answers[field.id].get('value')}
+    for field in form.fields:
+        if field.alternative_group in filled and not answers[field.id].get('value'):
+            continue
+        if (proposal := choice_proposal(field, answers[field.id], evidence)) is not None:
+            answers[field.id] = proposal.model_dump()
+            if proposal.value and field.alternative_group:
+                filled.add(field.alternative_group)
+
+
 def record_questions(db, scope, finder_id, prepared):
     fields = prepared['form']['fields']
     answers = prepared['answers']
@@ -415,6 +432,75 @@ def attachment(store, job_id, field_id, content):
     return digest
 
 
+def draft_questions(form, card):
+    answers, job = card['answers'], card['job']
+    questions = []
+    for index, field in enumerate(form.fields):
+        if not model_question(field, job, answers[field.id]):
+            continue
+        if normalize(field.label) == PROJECT_OUTCOME_QUESTION:
+            if project_outcome_parent(form, index) not in questions:
+                continue
+        questions.append(field)
+    return questions
+
+
+def draft_card_answers(store, scope, job_id):
+    if not readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']:
+        return
+    lock_path = private_apply_path(store, 'apply-documents', app_id(job_id), 'answer-draft.lock')
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        card = store.get(scope, KIND, app_id(job_id))
+        if not card or card.get('offline') or card['status'] not in ('ready', 'needs_you', 'awaiting_answer'):
+            return
+        form = normalize_prepared_card(card)
+        answers, job = card['answers'], card['job']
+        if form.ats != 'workday':
+            refresh_profile_answers(form, job, answers, lambda: review_profile(store, scope),
+                                    memories=answer_memory(store, scope))
+        questions = draft_questions(form, card)
+        if not questions:
+            return
+        run_id = ident()
+        reason = 'The saved facts and posting did not support a draft. Enter your own answer.'
+        try:
+            template = template_path(store)
+            template = template if template.is_file() else default_file('letter-template.md')
+            with template.open(encoding='utf-8') as stream:
+                voice = stream.read(6000)
+            facts = profile_summary(store, scope)['facts']
+            with packet_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
+                            'Drafted application answers for review') as call:
+                _, proposals, citations, _ = write_materials(
+                    call, job, facts, questions, voice_sample=voice, include_letter=False,
+                    motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])
+        except Exception as exc:
+            store.event(scope, run_id, 'answer_draft_error', {'error_type': type(exc).__name__})
+            proposals, citations = {}, []
+            reason = 'The model could not draft this answer. Enter your own answer.'
+        for index, field in enumerate(form.fields):
+            if field.id in proposals and (parent := project_outcome_parent(form, index)):
+                outcome_facts = {fact['id'] for fact in proposals[field.id].evidence}
+                project = proposals.get(parent.id)
+                if not project or not outcome_facts.intersection(fact['id'] for fact in project.evidence):
+                    proposals.pop(field.id)
+        for field in questions:
+            answers[field.id] = proposals.get(field.id, Answer(source='draft unavailable', reason=reason)).model_dump()
+        cost = store.run_cost(scope, run_id)
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            current = _card(db, scope, job_id)
+            if current['version'] != card['version']:
+                return
+            blanks = missing(form, answers)
+            status = card['status'] if card['status'] == 'awaiting_answer' else 'needs_you' if blanks else 'ready'
+            transition(db, scope, current, status, form=card['form'], answers=answers, missing=blanks,
+                       citations=citations, answer_draft_run_id=run_id,
+                       cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'])
+
+
 def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
            remember=False, reviewed_answers=None, reviewed_snapshot=None):
     with store.db() as db:
@@ -460,6 +546,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if form.ats != 'workday':
             memories = answer_memory(store, scope)
             refresh_profile_answers(form, card['job'], answers, lambda: candidate, memories=memories)
+        if reviewed_snapshot is not None or reviewed_answers is not None:
+            propose_review_choices(form, answers, candidate)
         if reviewed_snapshot is not None and reviewed_snapshot != answer_snapshot(answers):
             raise ValueError('The prepared answers changed. Review the latest application before approving.')
         letter_fields = [f for f in form.fields if writable_letter(f)]
@@ -524,10 +612,12 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if action == 'accept' and blanks and (live or not anyway):
             raise ValueError('Complete required fields or explicitly accept anyway.')
         approving = action == 'accept' or waiting
-        if (approving and (reviewed_snapshot is None or reviewed_answers is None)
-                and any(answer['source'] == 'profile.experience_years' and answer['needs_review']
-                        for answer in answers.values())):
-            raise ValueError('Review the proposed experience range or enter your own answer before approving.')
+        if approving and (reviewed_snapshot is None or reviewed_answers is None):
+            sources = {answer['source'] for answer in answers.values() if answer['value'] and answer['needs_review']}
+            if 'profile.experience_years' in sources:
+                raise ValueError('Review the proposed experience range or enter your own answer before approving.')
+            if sources.intersection({'model draft', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
+                raise ValueError('Review the proposed answers or enter your own answers before approving.')
         company = card['job']['company']
         country = eligibility_country(form, card['job'])
         country_fields = selected_sponsorship_fields(form)
@@ -727,6 +817,10 @@ def deck(store, scope):
     def memories():
         return answer_memory(store, scope)
 
+    @cache
+    def can_draft():
+        return readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']
+
     for card in cards:
         job = card['job']
         if (card['status'] == 'verification_pending' and job.get('ats') == 'greenhouse'
@@ -751,8 +845,14 @@ def deck(store, scope):
                 form_to_review = card['form']
                 answers = card['answers']
                 refresh_profile_answers(form, job, answers, candidate, memories=memories())
-                card['missing'] = missing(form, answers)
+            else:
+                form = ApplicationForm.model_validate(form_to_review)
+            propose_review_choices(form, answers, candidate())
+            card['missing'] = missing(form, answers)
+            if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
+            if not card.get('offline') and draft_questions(form, {**card, 'job': job}) and can_draft():
+                card['draft_pending'] = True
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
             card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
             card['review_snapshot'] = answer_snapshot(answers)

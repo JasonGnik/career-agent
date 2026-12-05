@@ -27,7 +27,7 @@ test('template and deferred profile answers show their source and review state',
 
 test('application card renders posting evidence alongside editable proposed answers', () => {
   const html = renderToStaticMarkup(createElement(ApplyCard, {
-    live:false, saveDecision:async () => {},
+    live:false, saveDecision:async () => {}, refresh:async () => {},
     card:{finder_id:1, version:1, status:'ready', reason:'',
       job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
         snapshot:{pay:'$90,000', experience:'At least 1 year', company_about:'We make reporting tools.',
@@ -36,18 +36,26 @@ test('application card renders posting evidence alongside editable proposed answ
       form:{fields:[
         {id:'travel', label:'Travel', required:true, options:[], type:'text'},
         {id:'why', label:'Why this role?', required:false, options:[], type:'textarea'},
+        {id:'schedule', label:'Can you work weekends?', required:true, options:[], type:'boolean'},
+        {id:'arbitration', label:'Arbitration agreement', required:false, type:'multi_select', options:[{value:'agree',label:'I agree'}]},
         {id:'name', label:'First name', required:true, options:[], type:'text'},
       ]},
       answers:{travel:{value:'Up to 25%', reason:'Check travel.', source:'standard answer', needs_review:true},
-        why:{value:'I built reporting tools.', reason:'Based on the resume.', source:'experience draft', needs_review:true},
+        why:{value:'I built reporting tools.', reason:'Based on the resume.', source:'model draft', needs_review:true},
+        schedule:{value:'No', reason:'Confirm your availability.', source:'choice proposal', needs_review:true},
+        arbitration:{value:null, reason:'Review this request and make your own selection.', source:'personal decision', needs_review:true},
         name:{value:'Alex', reason:'Matched profile.', source:'profile.first_name', needs_review:false}},
-      review_question_ids:['travel','why']}
+      review_question_ids:['travel','why','schedule','arbitration']}
   }));
   assert.match(html, /aria-label="Job posting".*Build reports with customers\..*aria-label="Proposed application"/);
   assert.match(html, /Edit cover letter/);
   assert.doesNotMatch(html, /role="tab"[^>]*title="Cover letter"/);
   assert.match(html, /<input[^>]*id="question-travel"[^>]*value="Up to 25%"/);
   assert.match(html, /<textarea[^>]*id="question-why"[^>]*>I built reporting tools\./);
+  assert.match(html, /<select[^>]*id="question-schedule".*?<option value="No" selected="">No<\/option>/);
+  assert.match(html, /Confirm your availability\./);
+  assert.doesNotMatch(html, /<input[^>]*id="question-arbitration"[^>]*checked/);
+  assert.match(html, /Review this request and make your own selection\./);
   assert.doesNotMatch(html, /question-name|Previous question|Next question/);
   assert.match(html, /<kbd aria-hidden="true">Y<\/kbd> Yes<\/button>/);
   assert.match(html, /<kbd aria-hidden="true">N<\/kbd> No<\/button>/);
