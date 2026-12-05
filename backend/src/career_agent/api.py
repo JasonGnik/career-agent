@@ -22,10 +22,6 @@ from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_do
 from .career_interview import next_questions
 from .criteria import criteria_from_facts, match_criteria
 from .learning import save_feedback, replay_saved_jobs
-from .packet_materials import packet_inputs, read_packet, verified_file
-from .packet_feedback import PacketNotFound, apply_feedback, feedback_history, revert_feedback
-from .packet_revision import FeedbackRequest, RevertRequest
-from .review_packets import BuildPacketRequest, build_packet
 from .application_approvals import ApproveApplicationRequest, approve_application, review_queue
 from .applying import submit_approved_application
 from .application_browser import inspect_application_form, fill_application_form
@@ -122,13 +118,11 @@ def create_app(data_dir=None):
     @app.get("/state")
     def state(developer: bool = False):
         snapshot = store.snapshot(LOCAL_SCOPE)
-        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") == "anthropic" and r.get("source") != "fixtures"]
+        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") == "anthropic" and r.get("source") != "fixtures"
+                and r.get("result_type") != "review_packet"]
         for run in runs:
             run["cost"] = store.run_cost(LOCAL_SCOPE, run["id"])
-            if run.get('result_type') == 'review_packet':
-                run['stale'] = run['snapshot']['input_hash'] != packet_inputs(store, LOCAL_SCOPE, run['job']['id'])
-            else:
-                run["stale"] = writing_inputs_changed(store, LOCAL_SCOPE, run) if run.get('result_type') == 'writing' else (run.get("job") != store.get(LOCAL_SCOPE, "job", run.get("job", {}).get("id", ""))) if run.get("result_type") == "research" else run["snapshot"] != (store.discovery_snapshot(LOCAL_SCOPE) if run.get("result_type") == "discovery" else snapshot)
+            run["stale"] = writing_inputs_changed(store, LOCAL_SCOPE, run) if run.get('result_type') == 'writing' else (run.get("job") != store.get(LOCAL_SCOPE, "job", run.get("job", {}).get("id", ""))) if run.get("result_type") == "research" else run["snapshot"] != (store.discovery_snapshot(LOCAL_SCOPE) if run.get("result_type") == "discovery" else snapshot)
             if not developer:
                 run.pop("snapshot", None)
         result = {"preferences": snapshot["preferences"],
@@ -146,7 +140,7 @@ def create_app(data_dir=None):
                       learning_reviews=store.all(LOCAL_SCOPE, "learning_review")[:100],
                       fit_replays=store.all(LOCAL_SCOPE, "fit_replay")[:10],
                       materials=[material_view(m) for m in list_materials(store, LOCAL_SCOPE)],
-                      writing_runs=[r for r in runs if r.get('agent') == 'writing' and r.get('result_type') != 'review_packet'],
+                      writing_runs=[r for r in runs if r.get('result_type') == 'writing'],
                       campaigns=[campaign_view(store, LOCAL_SCOPE, c) for c in store.all(LOCAL_SCOPE, 'campaign')])
         if result['application_reviews']:
             criteria = criteria_from_facts(profile_facts(store, LOCAL_SCOPE))
@@ -325,81 +319,6 @@ def create_app(data_dir=None):
             return prepare_application(store, LOCAL_SCOPE, **body.model_dump())
         except ValueError as exc:
             raise HTTPException(409, str(exc))
-
-    @app.post('/jobs/{job_id:path}/review-packet')
-    def build_review_packet(job_id: str, body: BuildPacketRequest):
-        if len(job_id) > 200:
-            raise HTTPException(422, 'Job ID exceeds 200 characters')
-        try:
-            return build_packet(store, LOCAL_SCOPE, job_id, body)
-        except KeyError as exc:
-            if not store.get(LOCAL_SCOPE, 'job', job_id):
-                raise HTTPException(404, 'Job not found') from exc
-            raise
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-
-    @app.get('/review-packets')
-    def list_open_packets():
-        """Index saved materials, including packets built before an employer form is prepared."""
-        from .relevance import QUEUE_TIERS, queue_rank
-        applications = {a['job_id']: a for a in list_applications(store, LOCAL_SCOPE)}
-        rows = []
-        for head in store.all(LOCAL_SCOPE, 'review_packet_head'):
-            job_id = head['id']
-            application = applications.get(job_id)
-            if application and application['status'] not in ('prepared', 'needs_input'):
-                continue
-            attempt = store.get(LOCAL_SCOPE, 'submission_attempt', application['id']) if application else None
-            job = store.get(LOCAL_SCOPE, 'job', job_id) or {}
-            if job.get('fit_tier') not in QUEUE_TIERS:
-                continue
-            rows.append((queue_rank(job), {'job_id': job_id, 'packet_version': head['draft_version'],
-                                          'attempt_status': attempt['status'] if attempt else None}))
-        return [packet for _, packet in sorted(rows, key=lambda item: item[0])]
-
-    def packet_action(action, job_id, *args):
-        try:
-            return action(store, LOCAL_SCOPE, job_id, *args)
-        except PacketNotFound as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(503, 'The model request failed. Inspect the writing trace before retrying.') from exc
-
-    @app.post('/review-packets/{job_id:path}/feedback')
-    def revise_packet(job_id: str, body: FeedbackRequest):
-        return packet_action(apply_feedback, job_id, body)
-
-    @app.get('/review-packets/{job_id:path}/history')
-    def packet_history(job_id: str):
-        return packet_action(feedback_history, job_id)
-
-    @app.post('/review-packets/{job_id:path}/revert')
-    def revert_packet(job_id: str, body: RevertRequest):
-        return packet_action(revert_feedback, job_id, body)
-
-    @app.get('/jobs/{job_id:path}/review-packet')
-    def get_review_packet(job_id: str):
-        try:
-            packet = read_packet(store, LOCAL_SCOPE, job_id)
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        if packet is None:
-            raise HTTPException(404, 'Review packet not found')
-        return packet
-
-    @app.get('/jobs/{job_id:path}/review-packet/{version}/{filename}')
-    def download_packet_file(job_id: str, version: str, filename: Literal['resume.pdf', 'resume.docx', 'cover-letter.pdf', 'cover-letter.docx']):
-        try:
-            packet = read_packet(store, LOCAL_SCOPE, job_id, version)
-            if packet is None or filename not in packet['file_hashes']:
-                raise HTTPException(404, 'This packet has no such attachment')
-            item = verified_file(store, LOCAL_SCOPE, packet, filename)
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        return FileResponse(item['path'], filename=filename)
 
     @app.post('/applications/{id}/refresh')
     def refresh_base_application(id: str, body: RefreshApplicationRequest):

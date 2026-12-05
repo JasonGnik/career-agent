@@ -8,7 +8,7 @@ import { ApplyCard } from './card';
 import { ApplicationIntake } from './intake';
 import { ApplicationPipeline } from './pipeline';
 import { reviewStack, type Deck } from './state';
-import '../review/review.css';
+import '../job-card.css';
 import '../finder/finder.css';
 import './style.css';
 import '@fontsource/ibm-plex-sans/latin-400.css';

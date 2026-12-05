@@ -8,7 +8,6 @@ import pytest
 
 from career_agent.claim_checker import ANALYZE, HAIKU, RECHECK, check_line, metered_calls
 from career_agent.profile_facts import import_document
-from career_agent.review_packets import BuildPacketRequest, build_packet, read_packet
 from career_agent.store import Store
 from career_agent.tailoring import tailor_resume
 from career_agent.tailoring_agent import MAP, WRITE
@@ -138,12 +137,8 @@ def test_packet_persists_map_role_order_and_bounded_revision(tmp_path, repair, m
         assert step == RECHECK
         return dict(decisions=[dict(index=0, **decision([], 'unsupported', 'The facts do not establish ownership.'))])
 
-    packet = build_packet(store, 'a', 'job', BuildPacketRequest(document_id=base['id']), resume_call=fake)
-    assert packet == read_packet(store, 'a', 'job')
-    resume = packet['resume']
+    resume = tailor_resume(store, 'a', store.get('a', 'job', 'job'), resume_id=base['id'], call=fake)
     assert resume['requirement_map']['counts'] == dict(evidenced=1, undersold=1, lacks=1, unknown=1)
-    for r in resume['requirement_map']['requirements']:
-        assert set(r['fact_ids']) <= packet['evidence'].keys()
     row = next(d for d in resume['diff'] if d['before'] == SOURCE)
     assert len(row['attempts']) == 2
     assert row['attempts'][0]['claims'][0]['first_pass']['verdict'] == 'supported'
@@ -561,10 +556,8 @@ def test_writer_checks_the_substitution_and_preserves_other_evidence(tmp_path, a
 
 
 def test_first_must_have_leads_each_rendered_role_without_a_writer_reorder(tmp_path):
-    from io import BytesIO
-    from pypdf import PdfReader
     from career_agent.rubrics.deterministic import measurements
-    from career_agent.tailoring_render import render_resume, resume_text
+    from career_agent.tailoring_render import resume_text
     from career_agent.profile_facts import profile_facts
 
     store = Store(tmp_path)
@@ -591,8 +584,6 @@ def test_first_must_have_leads_each_rendered_role_without_a_writer_reorder(tmp_p
     for document, points in [(before, 0), (after, 2)]:
         lead = measurements('resume', document, before, items, profile_facts(store, 'a'))['lead']
         assert lead['points'] == points and len(lead['role_matches']) == 2
-    pdf = PdfReader(BytesIO(render_resume(result))).pages[0].extract_text()
     for role in roles:
         header = role.replace(' - ', ' – ')
         assert header + '\nUsed SQL.' in after
-        assert header + '\nUsed SQL.' in pdf

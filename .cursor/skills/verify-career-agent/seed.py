@@ -4,12 +4,8 @@ import argparse
 import json
 import os
 from pathlib import Path
-from runpy import run_path
 from shutil import copytree
 
-from career_agent.application_approvals import current_draft, save_review
-from career_agent.application_judgment import answers_for_job
-from career_agent.applications import prepare_application
 from career_agent.apply_deck import enqueue_prep, execute_deck
 from career_agent.ats_schema import FormField, Option, parse_posting
 from career_agent.career_interview import next_questions
@@ -19,9 +15,7 @@ from career_agent.finder.backlog import Backlog
 from career_agent.finder.labels import load_batch
 from career_agent.finder.options import Selections
 from career_agent.finder.queue import stored_settings
-from career_agent.packet_materials import packet_attachments
 from career_agent.profile_facts import import_document, profile_facts, record_answer
-from career_agent.review_packets import BuildPacketRequest, build_packet
 from career_agent.store import Store, now
 from career_agent.workday_offline import seed_workday
 
@@ -40,7 +34,7 @@ Austin, Texas
 Skills
 Python, SQL
 """
-PACKET_ROOT = 'https://job-boards.greenhouse.io/example/jobs/'
+GREENHOUSE_ROOT = 'https://job-boards.greenhouse.io/example/jobs/'
 YES_NO = [Option(value='yes', label='Yes'), Option(value='no', label='No')]
 
 
@@ -85,32 +79,6 @@ def prepare_card(store, job_id, *, offline, reader=None):
     return execute_deck(store, run)
 
 
-def seed_packets(store):
-    cover_call = run_path(str(FIXTURES.parent / 'cover_fake.py'))['cover_call']
-    for job_id, title, prepared in [('packet-ready', 'Fixture QA Engineer', True),
-                                    ('packet-preview', 'Fixture Tool Tester', False)]:
-        url = PACKET_ROOT + ('203' if prepared else '204')
-        store.put(SCOPE, 'job', job_id, dict(title=title, company='Paper Lantern', url=url, fit_tier='fit',
-                                            description='Build test tools in Python and SQL.',
-                                            requirements=['Python', 'SQL']))
-        form = fixture_with_letter(parse_posting(url))
-        packet = build_packet(store, SCOPE, job_id, BuildPacketRequest(form=form), cover_call=cover_call)
-        if prepared:
-            version = packet['draft_version']
-            app = prepare_application(store, SCOPE, job_id, packet_version=version)
-            document = store.get(SCOPE, 'document', packet['source_resume_id'])
-            files = packet_attachments(store, SCOPE, packet, document)
-            run_id = store.enqueue(SCOPE, {})
-            store.finish(SCOPE, run_id, 'completed', dict(
-                snapshot={'application_id': app['id']}, report={'status': 'ready_for_review'}))
-            save_review(store, SCOPE, app, page_url=url, fields={}, answers={},
-                        source_answers=answers_for_job(store, SCOPE, job_id), judgments={},
-                        cover=files.get('cover_letter'), steps=[], run_id=run_id, browser_pid=0,
-                        ats_packet={'packet_version': version, 'resume_sha256': files['resume']['sha256']})
-            if not current_draft(store, SCOPE, job_id, app['id']):
-                raise RuntimeError('The prepared verification packet has no matching review draft.')
-
-
 def seed_workspace(work):
     root = work / 'seed/deck-offline'
     store = Store(root)
@@ -134,7 +102,7 @@ def seed_workspace(work):
 
     captures = json.loads((FIXTURES / 'finder/label_snapshots.json').read_text())
     intercom = next(row for row in captures if row['name'] == 'intercom_chicago_pay')
-    finder_job(store, 3, 'Intercom', intercom['title'], PACKET_ROOT + '103',
+    finder_job(store, 3, 'Intercom', intercom['title'], GREENHOUSE_ROOT + '103',
                description=intercom['description'], salary=intercom['salary'])
     finder_job(store, 4, 'Manual Studio', 'Fixture iCIMS Engineer', 'https://example.icims.com/jobs/104')
     for job_id in (5, 6):
@@ -148,7 +116,6 @@ def seed_workspace(work):
     csv.write_text('id\n5\n6\n')
     load_batch(store, SCOPE, csv)
 
-    seed_packets(store)
     for status in ('submitted', 'interview', 'offer', 'rejected'):
         store.put(SCOPE, 'application', f'history-{status}', dict(
             job_id=f'history-{status}',

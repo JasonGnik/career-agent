@@ -76,11 +76,20 @@ With live execution disabled, explicit uploads use the offline parser. Offline s
 preserves existing model extractions. The live benchmark instructions include a standalone
 evaluation for checking bullet coverage. [Live evaluation](live-test.md#evaluate-profile-import-alone)
 
-## Review-packet resume tailoring (CA-12)
+## Application review
+
+Finder can queue supported postings for the application deck at `/apply`. The
+deck uses the saved résumé and fills the cover letter template. When a card opens,
+the answer writer proposes responses to eligible open-ended questions. The claim
+checker verifies the proposed claims against eligible profile facts and the posting.
+The candidate can edit the drafts, accept the card, or skip it. The tracker reads
+the application history and deck activity.
+
+## Benchmark résumé tailoring
 
 Explicit skill lists supply one quoted observation per entry. Imports, startup recovery and the private replay reconcile these observations with user edits and removals. The writer can substitute an equivalent whole skill name recognized by the host, such as PostgreSQL for Postgres. The skill's own observation must pass claim review. The host sorts the final skill names by posting match and retains the original skill inventory. Source education and role headers are immutable.
 
-Before export the host compares the proposed resume with its grounded, rendered base on history, duplicates, parser safety, brevity and skills coverage. If the full proposal regresses, it checks the ordering and replays edits individually, recording each reversal in the diff. These checks run locally. For model-written packets, Haiku then grades both rendered texts with the same additive rubric. The packet exports the tailored version when it clears the configured margin. A smaller gain or incomplete grading selects the grounded base. The review card shows the fallback reason. [Operator replay](rubric-evals.md#five-posting-haiku-tailoring-replay)
+Before export the host compares the proposed resume with its grounded, rendered base on history, duplicates, parser safety, brevity and skills coverage. If the full proposal regresses, it checks the ordering and replays edits individually, recording each reversal in the diff. These checks run locally. Haiku then grades both texts with the same additive rubric. The benchmark selects the tailored version when it clears the configured margin. A smaller gain or incomplete grading selects the grounded base. [Operator replay](rubric-evals.md#five-posting-haiku-tailoring-replay)
 
 Packet generation reads a selected structured resume and active, sufficiently confident profile observations in the same candidate scope. Haiku quotes posting requirements and classifies them as evidenced, undersold, lacks or unknown. In the same call it pairs verbatim base evidence phrases with the corresponding terms in each requirement. The host checks both spans and assigns a requirement ID. The writer can propose one change per line per attempt for an evidenced or undersold requirement. Each attempt in `resume.json` includes the requirement ID, exact posting term and cited profile facts. Only the targeted undersold requirement can authorize strengthening. Linked interview stories and skill evidence can supply role-specific support.
 
@@ -90,44 +99,19 @@ A re-ingest can withdraw observations from the selected document. The base uses 
 
 A shared checker batches changed lines, decomposes them into claims and tags each claim type. Both Haiku review passes use a strict tool with a verdict enum, a short reason and cited fact IDs. A rejection sends the line to revision. Before release, a second reviewer independently checks claims about causation, scope, time, ownership, metrics and people assignments against their own citations. Resume proposals must also match the original source fact and preserve ownership, scope and quantities. The host checks numbers, bounds, units of measure, collective counts, explicit rate denominators and swaps between separately numbered head nouns. It prefers the source quote. A different modifier or an ambiguous counted object goes to the reviewers with a quantity hint. Dates can change position in a sentence. Cover quantities are checked after classification so a proposed meeting duration can be distinguished from past experience.
 
-Missing proposal IDs get one citation-selection turn within the caller’s admissible facts. The independent reviewer verifies factual claims grounded by that repair. A malformed analysis unit gets one isolated retry with its eligible IDs. In the independent pass, a valid veto blocks the line. Valid decisions survive a malformed sibling. Unresolved claims get one repair batch with one unit and citation list per claim. A claim still missing or duplicated gets one final isolated coverage check. A persistent protocol failure withholds the line. Provider errors and budget stops propagate immediately. A rejected line gets one revision opportunity. The final packet stores a reversible diff, the model assessments, the requirement counts and source references. With model writing disabled, the packet uses the structured base in order. Both export formats use the packet’s final order and the existing approval flow pins their hashes.
+Missing proposal IDs get one citation-selection turn within the caller’s admissible facts. The independent reviewer verifies factual claims grounded by that repair. A malformed analysis unit gets one isolated retry with its eligible IDs. In the independent pass, a valid veto blocks the line. Valid decisions survive a malformed sibling. Unresolved claims get one repair batch with one unit and citation list per claim. A claim still missing or duplicated gets one final isolated coverage check. A persistent protocol failure withholds the line. Provider errors and budget stops propagate immediately. A rejected line gets one revision opportunity. The benchmark saves the diff, model assessments, requirement counts and source references.
 
-## Review-packet cover letters (CA-12)
+## Benchmark cover letters
 
-Haiku reads the posting and available letter-field instructions before drafting. The packet records the quoted prompt, letter state and length limits. Prohibited and personally written letters produce no generated attachment. Packet requests can omit an optional letter with `include_cover_letter: false` or select a candidate-authored starting point with `cover_letter_base_id`. With model writing disabled, the packet can still use the grounded base resume and leaves the letter empty.
+Haiku reads the posting and available letter-field instructions before drafting. The benchmark records the quoted prompt, letter state and length limits. Prohibited and personally written letters produce no generated draft.
 
 The cover writer (Haiku by default) writes the letter as paragraphs of individual sentences. It receives the selected resume, requirement map, fit tier, stretch evidence and active qualification facts. Uploaded letters supply tone and rhythm. A preferred sample becomes a target voice, and multiple preferred samples share that role. Without a preference all examples carry equal weight. The upload endpoint accepts `POST /documents?kind=cover_letter&preferred=true`. The versioned `PUT /materials` request also accepts `preferred` and preserves the previous choice when the field is omitted on an edit.
 
 Packet writers and checkers use strict tool schemas and validate the returned values locally. An invalid first resume proposal gets one format retry. A malformed, empty or sub-200-word letter gets at most one fresh draft, subject to employer length limits, under the same provider cap. Letter writers address the posting’s core domain and leading requirements, using cited transferable work when the profile lacks a direct match. Writers, checkers and rubric graders receive the current date.
 
-The host recognizes exact courtesy phrases and batches the remaining sentences for span classification and factual checks. Candidate premises need profile citations, employer premises use automatically attached posting evidence, and a pure expression of interest can cite `none`. The checker separates any factual premise embedded in motivation. An unsupported sentence gets one targeted revision. The packet keeps both attempts and removes wording that still fails. Exports use the surviving sentences in paragraph order, with whole sentences removed if necessary to meet the length ceiling. A missing evidence paragraph or a letter under 180 words requests candidate input. Review shows verdicts, claims and source quotes alongside the text. Present letters have immutable PDF and DOCX artifacts. The approved ATS letter attachment is the reviewed PDF.
+The host recognizes exact courtesy phrases and batches the remaining sentences for span classification and factual checks. Candidate premises need profile citations, employer premises use automatically attached posting evidence, and a pure expression of interest can cite `none`. The checker separates any factual premise embedded in motivation. An unsupported sentence gets one targeted revision. The benchmark records both attempts and removes wording that still fails. The result uses the surviving sentences in paragraph order, with whole sentences removed if necessary to meet the length ceiling. A missing evidence paragraph or a letter under 180 words requests candidate input.
 
-These writers run on the packet and live benchmark paths. Standalone structured writing and employer-side parsing have separate paths. The live benchmark uses Haiku writer defaults and measures writing quality with versioned additive rubrics. Live accuracy and model agreement require an operator run. [Rubric evaluation](rubric-evals.md) [Benchmark instructions](live-test.md#claim-checker-benchmark)
-
-## Review-packet feedback (CA-12)
-
-The review card sends owner feedback to `POST /review-packets/{job_id}/feedback`.
-The zero-based target indexes the current resume export order or cover sentence list.
-The client includes its displayed packet version. The configured writer receives the requested scope,
-current wording, requirement map and eligible profile observations. The resume path
-preserves each line’s role and allowed additions. The cover adapter keeps the current
-sentence and paragraph positions. It uses the stored posting, letter instructions and
-preferred voice samples when proposing edits. Each changed sentence receives the same
-candidate, employer and motivation checks as the original letter. An over-limit
-revision leaves the entire letter at its previous version. A final Haiku check compares explicitly requested factual
-claims with the checked rewrites and their evidence, including when the writer silently
-softened the request.
-
-A document edit publishes all affected lines together. A refusal keeps the current
-version and records the reason and any independently checked alternative. History at
-`GET /review-packets/{job_id}/history` includes source and resulting versions,
-per-line wording, claims, fact IDs and costs. Shared writer and request-check costs are
-split equally among affected lines. `POST /review-packets/{job_id}/revert` takes a
-saved version and an optional target to restore just one line in the same base packet.
-Restores use the current job and profile input hash. Changed packets get fresh versions,
-rendered attachments and a new human approval requirement. Publication and history
-share a SQLite transaction that rechecks the head, inputs and submission state.
-[Operator evaluation](live-test.md#evaluate-review-packet-feedback)
+These document writers run in the live benchmark. Standalone structured writing and employer-side parsing have separate paths. The live benchmark uses Haiku writer defaults and measures writing quality with versioned additive rubrics. Live accuracy and model agreement require an operator run. [Rubric evaluation](rubric-evals.md) [Benchmark instructions](live-test.md#claim-checker-benchmark)
 
 ## Proposed next workflow — 2026-11-09, not implemented
 

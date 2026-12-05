@@ -41,7 +41,7 @@ test('a saved answer survives a failed question refresh and completion opens rev
   await expect(page.getByRole('main').getByRole('alert')).toContainText('Could not load your next question');
   await expect(page.getByRole('log')).toContainText('25%');
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page).toHaveURL(/\/review$/);
+  await expect(page).toHaveURL(/\/apply$/);
   expect(answers).toEqual([{ question_id: travel.id, answer: '25%' }]);
 });
 

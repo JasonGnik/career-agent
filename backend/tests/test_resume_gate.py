@@ -1,16 +1,16 @@
-"""The packet and both attachments use the grounded export chosen by the additive gate."""
+"""The writing benchmark uses the grounded text selected by the additive gate."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
 
 from career_agent.profile_facts import import_document
-from career_agent.review_packets import BuildPacketRequest, build_packet
 from career_agent.rubrics import resume_gate
 from career_agent.rubrics.catalog import items_for
 from career_agent.rubrics.posting import posting_rubric
 from career_agent.store import Store
-from career_agent.tailoring_render import render_resume, resume_text
+from career_agent.tailoring import tailor_resume
+from career_agent.tailoring_render import resume_text
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ def setup_gate(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('result, selected', [(9, 'base'), (11, 'base'), (12, 'tailored'),
                                               ('incomplete', 'base'), ('bad_evidence', 'base'), ('error', 'base')])
-def test_packet_selection(setup_gate, monkeypatch, result, selected):
+def test_tailored_resume_selection(setup_gate, monkeypatch, result, selected):
     store, scope, job, possible = setup_gate
     source = b'Experience\nAnalyst at Example\n2020 - Present\n- Prepared samples.\n- Tested records.'
     doc = import_document(store, scope, source, 'fixture.txt', 'resume')
@@ -58,8 +58,7 @@ def test_packet_selection(setup_gate, monkeypatch, result, selected):
         return dict(status='complete', possible=possible, earned=10 if text == original else result,
                     items=[dict(flags=['invalid_document_quote'] if flagged else [])])
     monkeypatch.setattr(resume_gate, 'grade', grade)
-    packet = build_packet(store, scope, job['id'], BuildPacketRequest(document_id=doc['id']), resume_call=writer)
-    resume = packet['resume']
+    resume = tailor_resume(store, scope, job, resume_id=doc['id'], call=writer, run_id='test-writing')
     gate = resume['gate']
     assert gate['selected'] == selected and gate['margin'] == 2 and gate['possible'] == possible
     assert gate['base_points'] == 10
@@ -73,7 +72,6 @@ def test_packet_selection(setup_gate, monkeypatch, result, selected):
         assert gate['reason'] == 'rubric_gate'
         assert resume['summary']['reordered'] == 0 and all(r['before'] == r['after'] for r in resume['diff'])
         assert resume['lines'] == resume['base_lines']
-        assert packet['review_focus'] == 'resume' and packet['review_focus_reason'] == resume['flags'][0]
         if isinstance(result, int):
             assert f'tailored version scored {result}/{possible} vs base 10/{possible}' in resume['flags'][0]
         else:
@@ -82,11 +80,6 @@ def test_packet_selection(setup_gate, monkeypatch, result, selected):
     else:
         assert gate['status'] == 'complete' and gate['tailored_points'] == gate['base_points'] + gate['margin']
         assert resume['summary']['reordered'] == 2
-    files = store.app_path.parent / 'packets'
-    for fmt in ('docx', 'pdf'):
-        saved, = files.rglob('resume.' + fmt)
-        expected = resume['base_lines'] if selected == 'base' else resume['lines']
-        assert saved.read_bytes() == render_resume({'lines': expected}, fmt)
 
 
 def test_cached_base_only_after_complete_grade_and_for_same_inputs(setup_gate, monkeypatch):

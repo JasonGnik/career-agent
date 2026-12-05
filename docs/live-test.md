@@ -30,7 +30,7 @@ uv run python scripts/live_test.py \
 
 Open `run-001/report.md`. `--out` must be new or empty for a fresh benchmark. The script forces `CAREER_DATA_DIR` to `--out/data` and never opens the dev database. Inputs and output must be separate directories outside Git. Keep the entire output private, including prompts, source documents and traces. On disk the personal data stays in the input and output directories. Live Anthropic calls send qualification evidence and writing context, including voice samples when supplied. Tavily receives search terms and domain restrictions.
 
-Finder extraction, relevance, packet writers, factual checks, independent risky-claim reviews and rubric grading default to `claude-haiku-5-5`. Model selection, cache accounting and the saved-posting replay commands are documented in [cost.md](cost.md).
+Finder extraction, relevance, benchmark writers, factual checks, independent risky-claim reviews and rubric grading default to `claude-haiku-5-5`. Model selection, cache accounting and the saved-posting replay commands are documented in [cost.md](cost.md).
 
 New search preferences and the benchmark include implementation consultant, implementation manager, solutions consultant, technical account manager, customer success engineer, AI deployment strategist, associate product manager, forward deployed engineer (early career / new grad), solutions engineer and AI solutions engineer. The benchmark also retains AI implementation manager and AI technical project and program manager. The forward deployed search includes early-career terms. Board listings can match the role title when seniority appears only in the description. Locations default to Chicago and US remote. The board list includes AI companies and Chicago employers. To use a smaller search, supply your own `targets.json`. Omitted top-level fields inherit defaults. A supplied board map replaces the whole map.
 
@@ -62,7 +62,7 @@ Below eight required years, tenure alone cannot rule a job out. The judge distin
 
 Opportunity search uses the saved search preferences. At the handoff to the product’s preparation queue, a separate capped Haiku call evaluates each candidate against scoped qualifications. The worker saves the judgment and passes eligible job snapshots to tailoring. `fit_tier`, `stretch_evidence` (fact IDs), and `stretch_gaps` remain available on the job. The review card shows the tier and reason. On stretch cards, open **Overlap and gaps** to inspect the fact IDs, supporting source quotes when available, and the model’s assessment of the gaps.
 
-Campaigns and application workflows admit fit and stretch jobs to preparation. A historical untiered review packet remains available at its job-specific URL. Rebuilding it with `use_model: true` and an active allowance judges the job on the packet’s writing ledger. Fit and stretch packets then appear in the review queue.
+Campaigns and application workflows admit fit and stretch jobs to preparation.
 
 ## Repeat a finder run with discovered boards
 
@@ -91,7 +91,7 @@ Stages run in the order below. A fresh run defaults to all eight. A bare `--cont
 | `finder` | `finder.json` preserves the targets, queries, board results and failures, observations, verification method, identities and relevance judgments. |
 | `forms` | Inspect the public schema for **every verified relevant identity**, independently of selection. `forms.json` contains platform shares, normalized schemas, per-control decisions, evidence IDs and unanswerable required labels. |
 | `select` | Choose up to N verified fit and stretch postings. Take fits first, then stretches with the most distinct overlapping qualification fact IDs. Within a tier and overlap count, favor employer diversity and higher scores. Canonical identity breaks ties. `select.json` and each `posting-NNN/posting.json` freeze those choices. |
-| `tailor` | Write the resume with the tailoring agent and a whole letter with the packet writer. The letter uses the posting instructions, the resume’s requirement map, the fit tier and voice samples. For stretch postings, the agent moves bullets with checked undersold evidence first within their role and uses the finder’s cited overlap to break ties. Each posting has `resume.json`, `cover.json`, text exports and `diff.md`. The resume records the base requirement map and line order. The letter records the sentences, claim verdicts, cited IDs, revisions and omissions. |
+| `tailor` | Write the resume with the tailoring agent and a whole letter with the benchmark cover letter writer. The letter uses the posting instructions, the resume’s requirement map, the fit tier and voice samples. For stretch postings, the agent moves bullets with checked undersold evidence first within their role and uses the finder’s cited overlap to break ties. Each posting has `resume.json`, `cover.json`, text exports and `diff.md`. The resume records the base requirement map and line order. The letter records the sentences, claim verdicts, cited IDs, revisions and omissions. |
 | `compare` | Freeze quoted posting criteria, grade the rendered untouched base (the original source for older runs without a base) and each present resume or letter, and save `posting-NNN/rubric.json` plus `rubric-report.md`. |
 | `gap` | Independently assess the final resume against the posting. Each posting has `requirements.json` and `gap.json`. The top-level gap file totals the counts. |
 | `costs` | `costs.json`, `trace.json`, `run.json` and `report.md` are written even on a budget stop. Use `--continue --stages costs` to rebuild the report without a provider call. |
@@ -226,16 +226,3 @@ CAREER_LIVE_TESTS=1 CAREER_LIVE_INPUTS="$HOME/career-eval/inputs" \
 The smoke test clamps the cap to $1 and selects at most one posting. Pytest stores its report under its private temporary directory. Keep that directory outside Git. The default suite excludes the live marker and uses synthetic materials and fake transports.
 
 The harness performs public search, GET-only ATS inspection, local field drafting and document generation. Candidate answers stay local. It never launches a browser, fills an employer form, submits an application, sends a message or creates an account.
-
-## Evaluate review-packet feedback
-
-From `backend`, provide the Anthropic key through the environment and set
-`CAREER_ALLOW_LIVE=1`, `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD` to the
-authorized limits. Set `CAP` to the approved dollar amount and `OUT` to a fresh
-private directory outside Git.
-
-```sh
-uv run python scripts/eval_feedback.py --out "$OUT" --cap-usd "$CAP"
-```
-
-The script imports a synthetic resume locally and loads an authored courtesy-only letter fixture into the baseline packet. It forecasts the three paid feedback cases before contacting Anthropic. It requests a shorter resume bullet, an unsupported Python tenure claim and more technical wording for the existing letter. Restoring the baseline file hashes is the fourth case. The script saves decisions, reasons, costs and partial results in `results.json` and exits zero when all four outcomes match. To verify a decision, compare one changed line and its cited observation in the private trace.

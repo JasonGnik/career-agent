@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from career_agent.profile_facts import import_document, profile_facts
-from career_agent.review_packets import select_review_focus
 from career_agent.store import Store
 from career_agent.tailoring import tailor_resume
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -121,57 +120,3 @@ def test_base_diff_replays(materials):
         assert_diff_replays(resume)
         assert resume['base_lines'] == resume['lines']
         assert all(r['status'] == 'unchanged' for r in resume['diff'])
-
-
-def test_review_focus_accuracy():
-    # Each tuple labels an independent reviewer scenario, including ties and threshold edges.
-    scenarios = [
-        ('clean', None),
-        ('unknown', None),
-        ('minor', None),
-        ('major', 'resume'),
-        ('miss major', 'job'),
-        ('missing miss', 'answers'),
-        ('weak major', 'answers'),
-        ('resume cover weak miss major', 'resume'),
-        ('cover missing', 'cover_letter'),
-        ('flagged_optional miss', 'answers'),
-        ('blank_optional', None),
-        ('cutoff', None),
-        ('flagged_required', 'answers'),
-        ('cover major', 'cover_letter'),
-        ('group_answered', None),
-        ('group_blank', 'answers'),
-        ('no_form miss', 'answers'),
-        ('cover_row no_form', 'cover_letter'),
-        ('resume_row cover missing', 'resume'),
-    ]
-    for description, expected in scenarios:
-        tags = description.split()
-        changes = 3 if 'major' in tags else 2 if 'minor' in tags else 0
-        resume = {'flags': ['Unsupported title'] if 'resume' in tags else [],
-                  'diff': [{'status': 'reordered', 'flags': [], 'grounded': True}] * changes,
-                  'summary': {'reordered': changes}}
-        cover = {'flags': ['Unsupported skill'] if 'cover' in tags else [], 'sentences': []}
-        if 'resume_row' in tags:
-            resume['diff'].append({'status': 'unchanged', 'flags': ['Kept original metric.'], 'grounded': True})
-        if 'cover_row' in tags:
-            cover['sentences'].append({'grounded': False, 'flags': []})
-        answers = {}
-        for tag in tags:
-            if tag in ('missing', 'weak', 'cutoff', 'flagged_optional', 'blank_optional', 'flagged_required'):
-                answers[tag] = {'label': 'Notice period', 'required': not tag.endswith('optional'),
-                                'confidence': .79 if tag == 'weak' else .8 if tag == 'cutoff' else 1,
-                                'needs_review': tag.startswith('flagged') or tag == 'blank_optional',
-                                'value': None if tag in ('missing', 'blank_optional') else 'Two weeks'}
-        if 'group_answered' in tags or 'group_blank' in tags:
-            for key, value in [('from_file', None), ('from_text', 'Two weeks' if 'group_answered' in tags else None)]:
-                answers[key] = {'required': True, 'alternative_group': 'notice', 'label': 'Notice period',
-                                'confidence': 1 if value else 0, 'needs_review': not value, 'value': value}
-        item = 'miss' if 'miss' in tags else 'unknown' if 'unknown' in tags else 'met'
-        criteria = {'items': [{'criterion': 'travel_limit', 'status': item, 'detail': 'Travel requirement.'}]}
-        focus, reason = select_review_focus(resume, cover, answers, criteria, form_available='no_form' not in tags)
-        assert focus == expected, (description, focus, reason)
-        if expected:
-            assert isinstance(reason, str) and reason.strip()
-    print(f'Review focus: {len(scenarios)}/{len(scenarios)} (100%)')

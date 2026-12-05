@@ -1,4 +1,4 @@
-"""Import PR3 evidence, run packet writers, and judge coverage against cited observations."""
+"""Import PR3 evidence, benchmark document writers, and judge coverage against cited observations."""
 import json
 from collections import Counter, defaultdict
 from html import escape
@@ -6,9 +6,10 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
+from ..config import readiness
 from ..cover_letter import build_cover_letter
+from ..grounded_writing import grounded_run
 from ..models import StrictModel
-from ..packet_writing import packet_writers
 from ..profile_facts import import_document, profile_facts
 from ..profile_import import MAX_FILE_BYTES, _read_document
 from ..relevance import qualifications
@@ -111,9 +112,10 @@ def revert_reasons(resume):
 def write_materials(store, job, folder, profile, *, run_id=None):
     rid = run_id or f'writing-{folder.name}-{ident()}'
     identity = job['identity']
-    with packet_writers(store, SCOPE, job, profile['document']['id'], True, run_id=rid) as call:
-        if call is None:
-            raise ValueError('Live packet writers unavailable')
+    if not readiness(require_search=False, model_key='CAREER_TAILOR_MODEL')['ready']:
+        raise ValueError('Live benchmark writers unavailable')
+    with grounded_run(store, SCOPE, job, profile['document']['id'], rid, result_type='writing_benchmark',
+                      summary='Generated proposals for grounding checks') as call:
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'tailor', 'posting': identity})
         resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'], call=call, run_id=rid)
         save(folder / 'gate.json', resume['gate'])

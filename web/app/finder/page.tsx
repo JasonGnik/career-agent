@@ -12,7 +12,7 @@ import { RunOutcome } from './run-outcome';
 import { JobCard, type Decision } from './job-card';
 import { active, applyEvents, emptyProgress } from './progress';
 import { RunProgress } from './run-progress';
-import '../review/review.css';
+import '../job-card.css';
 import './finder.css';
 
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'Could not reach Finder.';

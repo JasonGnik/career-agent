@@ -56,7 +56,7 @@ A `supported` verdict keeps the deterministic decision. A `needs_review` verdict
 
 ## Offline results
 
-The base column uses the selected resume. PR4 applies the existing ordering and skill surfacing. PR4b adds the pure deterministic proposer through the same `propose=` entry point as the model. Keeping that proposer in the eval measures the checker's behavior reproducibly while preserving the default packet-writing workflow.
+The base column uses the selected resume. PR4 applies the existing ordering and skill surfacing. PR4b adds the pure deterministic proposer through the same `propose=` entry point as the model. Keeping that proposer in the eval measures the checker's behavior reproducibly while preserving the benchmark writer's default behavior.
 
 Requirement cells count the fixture author's explicit requirements. Weighted cells give the percentage of the posting's keyword weight in the displayed lines. All means give each candidate–job pair equal weight.
 
@@ -144,7 +144,7 @@ From `backend/`, run the offline report and targeted regression tests.
 
 ```sh
 uv run pytest -q -p no:cacheprovider tests/test_tailoring_evals.py -s
-uv run pytest -q -p no:cacheprovider tests/test_tailoring_claims.py tests/test_tailoring_adjuncts.py tests/test_tailoring_predicates.py tests/test_tailoring_phrases.py tests/test_tailoring_relatives.py tests/test_tailoring_verifier.py tests/test_tailoring.py tests/test_cover_letter.py tests/test_tailoring_render.py tests/test_review_packets.py
+uv run pytest -q -p no:cacheprovider tests/test_tailoring_claims.py tests/test_tailoring_adjuncts.py tests/test_tailoring_predicates.py tests/test_tailoring_phrases.py tests/test_tailoring_relatives.py tests/test_tailoring_verifier.py tests/test_tailoring.py tests/test_cover_letter.py
 ```
 
 The round 2 sandbox run passed **1,169 non-Chromium backend tests**, including all 12 reporting evals. The runner used a process-local pipe for asyncio thread wakeups because the sandbox denies the socket operation used by Starlette's TestClient. It excluded 31 Chromium-dependent cases. The lead engineer's external run passed all 942 tests, including Chromium, before these round 2 changes. Browser coverage for this revision is pending.
@@ -159,6 +159,4 @@ When a suggested rewrite fails the claim check, the resume line keeps its base w
 first flag reads `Kept the original wording. The suggested rewrite was not used: <reason>`, where
 the reason names the specific unsupported claim (for example `'Led' changes the cited action
 'Designed'.` or `'Epic' is not in the cited fact.`). Matcher-internal terms such as "to phrase"
-were removed from messages, and reasons that quote only punctuation are dropped. The web Playwright
-fixture (`web/tests/fixtures/workspace.ts`) now uses this copy, and its sample rewrite cites only
-its own bullet, because a rewrite merging two bullets is rejected by this check.
+were removed from messages, and reasons that quote only punctuation are dropped.
