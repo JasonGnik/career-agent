@@ -5,6 +5,7 @@ from urllib.parse import urljoin, urlsplit
 from playwright.sync_api import Error as PlaywrightError
 
 from .deck_browser import submit_enabled
+from .verification_inbox import approved_workday_link
 
 
 GUARD = r"""(() => {
@@ -72,7 +73,11 @@ class WorkdayGuard:
         self.replacing_attachment = False
         self.auth_action = None
         self.auth_sent = False
+        self.registration_conflict = False
         self.reserve_registration = None
+        self.verification_url = None
+        self.verifying_link = False
+        self.finalize_blocked = 0
         context.add_init_script(GUARD)
         context.route('**/*', self.route)
         context.route_web_socket('**/*', lambda socket: socket.close())
@@ -102,7 +107,11 @@ class WorkdayGuard:
                         if header['name'].lower() == 'location']
         if status in (301, 302, 303, 307, 308) and destinations and (document or method not in ('GET', 'HEAD', 'OPTIONS')):
             target = urlsplit(request['url'])
-            dest = urlsplit(urljoin(request['url'], destinations[0]))
+            try:
+                dest = urlsplit(urljoin(request['url'], destinations[0]))
+            except ValueError:
+                self.session.send('Fetch.failRequest', {**params, 'errorReason': 'BlockedByClient'})
+                return
             auth_path = rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}'
             auth_redirect = method == 'POST' and status in (302, 303) and re.fullmatch(
                 auth_path + r'/(?:login|register)', target.path)
@@ -128,6 +137,9 @@ class WorkdayGuard:
 
     def observe_response(self, response):
         target = urlsplit(response.url)
+        if (response.status == 409 and response.request.method == 'POST'
+                and self.auth_action == 'register' and self.auth_post(target)):
+            self.registration_conflict = True
         if response.status in TRANSIENT_HTTP and self.application_request(response.request, target):
             self.transient_failure = f'HTTP {response.status}'
         if self.same_origin(target) and response.ok and target.path in self.failed_sections:
@@ -143,6 +155,20 @@ class WorkdayGuard:
     def auth_post(self, target):
         return bool(self.auth_action and self.same_origin(target)
                     and re.fullmatch(rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}/{self.auth_action}', target.path))
+
+    def open_verification(self, link):
+        if not approved_workday_link(link, self.origin):
+            return False
+        self.verification_url = link
+        self.verifying_link = True
+        try:
+            response = self.page.goto(link, wait_until='domcontentloaded', timeout=20000)
+            return bool(response and response.ok)
+        except PlaywrightError:
+            return False  # Never propagate a Playwright call log containing the verification URL.
+        finally:
+            self.verification_url = None
+            self.verifying_link = False
 
     def permitted(self, request, target):
         same_origin = self.same_origin(target)
@@ -191,6 +217,7 @@ class WorkdayGuard:
                 if not (self.allow_finalize and self.locked and self.armed and not self.sent and submit_enabled()
                         and req.method == 'POST' and not target.query and application[1] == self.draft_id
                         and req.frame == self.page.main_frame):
+                    self.finalize_blocked += 1
                     route.abort()
                     return
                 self.sent = True
@@ -216,6 +243,14 @@ class WorkdayGuard:
                 return
             if self.locked and (req.method not in ('GET', 'HEAD', 'OPTIONS') or req.is_navigation_request()):
                 route.abort()
+                return
+            if self.verifying_link and req.method not in ('GET', 'HEAD', 'OPTIONS'):
+                route.abort()
+                return
+            if (self.verification_url and req.url == self.verification_url and req.method == 'GET'
+                    and req.is_navigation_request() and req.frame == self.page.main_frame):
+                self.verification_url = None
+                route.continue_(headers={k: v for k, v in req.headers.items() if k != 'referer'})
                 return
             if not self.permitted(req, target):
                 route.abort()

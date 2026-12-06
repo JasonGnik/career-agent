@@ -315,7 +315,7 @@ def run_workday(store, scope, card, form):
         browser = fixture_fill
     blockers = {}
 
-    def account_event(note):
+    def account_event(note, *, reason=''):
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             current = _card(db, scope, card['finder_id'])
@@ -327,7 +327,8 @@ def run_workday(store, scope, card, form):
                            reason=f"Workday account created ({parse_deck_posting(form.apply_url).host}).")
                 return
             if note == 'needs_email_verification':
-                blockers['email'] = 'Open the Workday verification email. This application will continue after you verify.'
+                blockers['email'] = (f'{reason} ' if reason else '') + (
+                    'Open the Workday verification email. This application will continue after you verify.')
             elif note == 'needs_captcha':
                 blockers['captcha'] = 'Complete the CAPTCHA in the open Workday browser. This application will continue there.'
             elif note == 'email_verified':
@@ -744,7 +745,8 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
 
                 updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
-                                 verify_schema=verify_schema)
+                                 verify_schema=verify_schema,
+                                 **({'data_dir': store.app_path.parent} if filler is fill_approved else {}))
                 if (fresh_consent_form is not None and updates['status'] == 'needs_manual'
                         and updates.get('submit_clicked') is False):
                     answers = {**card['answers'], GREENHOUSE_DATA_CONSENT: Answer().model_dump()}

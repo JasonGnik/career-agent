@@ -1,24 +1,25 @@
 """Greenhouse emailed security codes: extract only the code from a trusted sender, hand it to a live run.
 
 Email content is untrusted. Only an 8-character alphanumeric code is taken, and only from Greenhouse's
-no-reply sender with the exact per-employer subject. The live browser run waits for the code in a
-private file (CAREER_SECURITY_CODE_FILE); the mailbox lookup happens outside this process.
+no-reply sender with the exact per-employer subject.
 """
 import argparse
-import json
 import os
 import re
 import sys
 from datetime import datetime, timezone
+from email.utils import parseaddr
 from pathlib import Path
 from time import monotonic, sleep
 
-SENDERS = re.compile(r'(?:^|<)no-reply@(?:[a-z]{2}\.)?greenhouse-mail\.io>?$', re.I)
-CODE = re.compile(r'security code field on your application:\s*([A-Za-z0-9]{8})(?![A-Za-z0-9])')
+from .private_handoff import waiting_file
+
+SENDERS = re.compile(r'no-reply@(?:[a-z0-9-]+\.)*greenhouse-mail\.io', re.I)
+CODE = re.compile(r'security code field on your application:\s*([A-Za-z0-9]{8})(?![A-Za-z0-9])', re.I | re.ASCII)
 
 
 def extract_greenhouse_code(sender: str, subject: str, text: str, employer: str) -> str | None:
-    if not SENDERS.search((sender or '').strip()):
+    if not SENDERS.fullmatch(parseaddr(sender or '')[1]):
         return None
     if (subject or '').strip().casefold() != f'security code for your application to {employer}'.strip().casefold():
         return None
@@ -32,21 +33,16 @@ def waiting_path(code_file: Path) -> Path:
 
 def request_code(code_file: Path, employer: str, timeout: float = 300) -> str | None:
     """Announce that a code is needed (with the request time) and wait for a fresh one."""
-    code_file.unlink(missing_ok=True)
-    marker = waiting_path(code_file)
-    marker.write_text(json.dumps({'employer': employer, 'requested_at': datetime.now(timezone.utc).isoformat()}))
-    os.chmod(marker, 0o600)
-    try:
+    with waiting_file(code_file, waiting_path(code_file), {
+            'employer': employer, 'requested_at': datetime.now(timezone.utc).isoformat()}) as read:
+        if read is None:
+            return None
         deadline = monotonic() + timeout
         while monotonic() < deadline:
-            if code_file.is_file():
-                code = code_file.read_text().strip()
-                code_file.unlink(missing_ok=True)
-                return code if re.fullmatch(r'[A-Za-z0-9]{8}', code) else None
+            if code := read(lambda v: v if re.fullmatch(r'[A-Za-z0-9]{8}', v) else None):
+                return code
             sleep(0.5)
         return None
-    finally:
-        marker.unlink(missing_ok=True)
 
 
 def main(argv=None):

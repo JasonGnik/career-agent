@@ -54,7 +54,15 @@ function auth(create){
     if(create && passwords[0].value!==passwords[1].value) return;
     const r=await write('/en-US/Careers/'+(create?'register':'login'),new URLSearchParams({
       username:root.querySelector('input[type=email]').value,password:passwords[0].value}));
+    if(r.status===409 && create) {
+      root.insertAdjacentHTML('afterbegin','<p role="alert">An account already exists for this email.</p>');
+      return;
+    }
     if(!r.ok) return;
+    if(r.headers.has('X-Fixture-Verify')) {
+      root.innerHTML='<h1>Check your inbox</h1><p>Verify your email to continue.</p>';
+      return;
+    }
     if(mode==='verification') {
       root.innerHTML='<h1>Check your inbox</h1><p>Verify your email to continue.</p>';
       const poll=setInterval(async()=>{
@@ -181,6 +189,7 @@ def local_wizard(mode='normal', *, html=HTML):
     requests = []
     saved = {'file-upload-input-ref': 'older-resume.pdf'} if mode == 'occupied' else {}
     verified = False
+    credential = None
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -195,12 +204,19 @@ def local_wizard(mode='normal', *, html=HTML):
                 self.send_response(204 if verified else 403)
                 self.end_headers()
                 return
+            if mode == 'gmail_verification' and self.path == '/en-US/Careers/verifyEmail?ticket=fixture':
+                verified = True
+                self.send_response(303)
+                self.send_header('Location', JOB_PATH)
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.end_headers()
             self.wfile.write(html.replace('MODE', json.dumps(mode)).replace('SAVED_VALUES', json.dumps(saved).replace('<',r'\u003c')).encode())
 
         def do_POST(self):
+            nonlocal credential
             body = self.rfile.read(int(self.headers.get('content-length', 0)))
             if self.path.endswith('/attachments'):
                 envelope = b'Content-Type: ' + self.headers['Content-Type'].encode() + b'\r\n\r\n' + body
@@ -214,6 +230,19 @@ def local_wizard(mode='normal', *, html=HTML):
                     updated['legalNameSection_firstName'] = 'Example'
                 saved.update(updated)
             requests.append(('POST', self.path))
+            if mode in ('gmail_verification', 'account_exists'):
+                if self.path.endswith('/register'):
+                    credential = hashlib.sha256(body).digest()
+                    self.send_response(409 if mode == 'account_exists' else 200)
+                    if mode == 'gmail_verification':
+                        self.send_header('X-Fixture-Verify', '1')
+                    self.end_headers()
+                    return
+                if self.path.endswith('/login') and (credential is not None and hashlib.sha256(body).digest() != credential
+                        or mode == 'gmail_verification' and not verified):
+                    self.send_response(403)
+                    self.end_headers()
+                    return
             if mode == 'draft_redirect' and self.path == '/en-US/Careers/login':
                 self.send_response(303)
                 self.send_header('Location', '/en-US/Careers/userHome')
