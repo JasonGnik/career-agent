@@ -4,7 +4,8 @@ Implemented: `backend/src/career_agent/google_tools.py` and `scripts/google_conn
 Direct Gmail, Drive and Docs APIs use a Desktop OAuth client. No Codex plugin tokens
 or Waku credentials are reused. OAuth opens a browser only on explicit `connect`;
 normal tool calls refresh tokens without opening a window. Tokens are atomically
-written owner-only to ignored `.data/google/token.json`.
+written owner-only to `$CAREER_DATA_DIR/google/token.json` (default `.data/google/token.json`).
+Put the Desktop OAuth client JSON at `$CAREER_DATA_DIR/google/client_secret.json`.
 
 From `backend`:
 
@@ -14,15 +15,37 @@ uv run python ../scripts/google_connect.py status
 uv run python ../scripts/google_connect.py check
 ```
 
-`check` reads Gmail profile and one accessible Drive file ID; it doesn't read messages
-or create documents. OAuth requests `gmail.readonly` and `drive.file`. Files created
-by this application can be edited/exported. No arbitrary existing documents, mailbox
-writes, attachment downloads, or sending tools are exposed. Mail reads require a
-sender/domain and timestamp. The tracking reader decodes plain text and classifies
-untrusted subjects, bodies and snippets locally. Its result contains the message
-ID, receipt time and one status label. Instructions, links and codes stay out of
-the result. Mail cannot trigger clicks, visits, submissions or account changes.
-Applying has no Gmail access. Verification is a user handoff.
+For a headless server, run this with a new response file in a private directory:
+
+```bash
+uv run python ../scripts/google_connect.py connect --manual --response-file /path/to/private/google-response
+```
+
+Open the printed consent URL in your browser. After consenting, the browser will try
+`127.0.0.1:8765` and may show a connection error. Copy the **entire address-bar URL**
+into the response file on the server (write to a private temporary file and rename it
+into place). Do not paste the redirect into logs or chat. The command checks the
+loopback URL and OAuth state, exchanges the code with PKCE, and consumes the file.
+The default wait is five minutes; use `--timeout` to change it.
+
+`status` reports local Gmail authorization; `check` confirms it by reading the Gmail
+profile. The workspace `/state` API includes `gmail_connected`. Connect requests only
+`gmail.readonly` by default. Add `--with-drive` to also grant `drive.file` for the
+letter tools. Files created by this application can be edited/exported. The tracking
+reader returns only a message ID, receipt time and status label. No mailbox writes,
+attachment downloads or sending tools are exposed.
+
+During an approved application, the verification inbox checks for a recent Greenhouse
+code from the expected sender and subject, or a Workday verification email with a
+link on the exact tenant origin. Messages and verification values are not stored in
+application history. If Gmail cannot supply a match, the browser keeps the normal
+manual verification behavior. `CAREER_SECURITY_CODE_FILE` enables the Greenhouse
+file handoff. Set `CAREER_WORKDAY_LINK_FILE` to enable a twenty-minute Workday handoff;
+for `workday-link.txt`, wait for `workday-link.waiting` before delivering the link.
+Only the waiting marker contains the request time and tenant host. The reply file is
+consumed after reading. In Workday draft-only mode, set `CAREER_WORKDAY_CREATE_HOSTS`
+to a comma-separated list of exact tenant hosts to allow new accounts. Existing vault
+accounts can still sign in with draft-only mode enabled.
 
 `GoogleTools` accepts store/scope/run_id to write redacted tool metadata into traces.
 `execute_google_tool` enforces writing and tracking tool ownership. PDF export

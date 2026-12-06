@@ -117,6 +117,8 @@ def create_app(data_dir=None):
 
     @app.get("/state")
     def state(developer: bool = False):
+        from .google_tools import GoogleTools
+
         snapshot = store.snapshot(LOCAL_SCOPE)
         runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") == "anthropic" and r.get("source") != "fixtures"
                 and r.get("result_type") != "review_packet"]
@@ -129,7 +131,8 @@ def create_app(data_dir=None):
                   "jobs": [j for j in store.all(LOCAL_SCOPE, "job") if not j.get("is_fixture")], "feedback": store.all(LOCAL_SCOPE, "feedback"),
                   "documents": [{"id": d["id"], "name": d["name"], "characters": len(d["text"]), "original_available": bool(d.get("original_file"))} for d in store.all(LOCAL_SCOPE, "document")],
                   "runs": runs, "agents": catalog(), "provider": {**readiness(), "model_ready": readiness(require_search=False)["ready"], "model_missing": readiness(require_search=False)["missing"]},
-                  "experiment_budget": store.experiment_budget(),
+                   "experiment_budget": store.experiment_budget(),
+                   "gmail_connected": GoogleTools(store.app_path.parent).status(refresh=False)['connected'],
                   "usage": store.usage(LOCAL_SCOPE), "live_enabled": readiness()["ready"],
                   "model": readiness()["model"], "harness_version": "opportunity-v0.12"}
         # Local diagnostic view, not a hosted authorization boundary.

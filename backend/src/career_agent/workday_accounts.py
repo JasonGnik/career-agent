@@ -63,6 +63,10 @@ class WorkdayAccount:
         with self._locked() as accounts:
             return accounts.get(self.host, {}).get('status')
 
+    def registration_requested_at(self):
+        with self._locked() as accounts:
+            return accounts.get(self.host, {}).get('registration_pending_at')
+
     def fill_password(self, controls, *, creating):
         """Reserve before registration so a lost browser response cannot create a second identity."""
         with self._locked() as accounts:
@@ -88,7 +92,7 @@ class WorkdayAccount:
             raise ValueError('Workday password control unavailable.') from None
 
     def mark(self, status):
-        if status not in ('registration_pending', 'created', 'signed_in', 'needs_email_verification', 'failed'):
+        if status not in ('registration_pending', 'created', 'signed_in', 'needs_email_verification', 'sign_in_required', 'failed'):
             raise ValueError('Unknown Workday account status.')
         with self._locked() as accounts:
             record = accounts[self.host]

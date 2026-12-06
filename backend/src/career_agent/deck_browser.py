@@ -2,6 +2,7 @@
 import hashlib
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -10,7 +11,7 @@ from urllib.parse import urljoin, urlsplit
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from .application_submission import confirmation, verification_required
-from .security_code import request_code
+from .verification_inbox import VerificationInbox
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, has_invalid_controls, prepare_route, readback
 from .ats_schema import required_groups
 from .deck_writing import letter_pdf
@@ -157,7 +158,8 @@ def submit_destination(request, form):
                                    expected.path.removesuffix('/apply')}
 
 
-def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None):
+def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None,
+                  data_dir=None):
     if form.ats == 'workday':
         raise ValueError('Workday requires the signed-in wizard.')
     screenshot = Path(screenshot)
@@ -182,6 +184,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
             page.on('requestfinished', lambda r: inflight.discard(r))
             page.on('requestfailed', lambda r: inflight.discard(r))
             armed = sent = redirected = False
+            dispatched_at = None
+            code = None
 
             def guarded_transfer(route, *, receipt=False):
                 nonlocal redirected
@@ -203,10 +207,11 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     route.abort()
 
             def guard(route):
-                nonlocal sent, redirected
+                nonlocal sent, redirected, dispatched_at
                 req = route.request
                 if armed and not sent and submit_enabled() and submit_destination(req, form):
                     sent = True
+                    dispatched_at = datetime.now(timezone.utc)
                     result['status'] = 'submission_unconfirmed'
                     guarded_transfer(route, receipt=True)
                     return
@@ -323,18 +328,20 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                             result['captcha'] = 'image_challenge_cleared'
                         text = page.locator('body').inner_text(timeout=3000)
                         if (sent and form.ats == 'greenhouse' and result['status'] == 'submission_unconfirmed'
-                                and not result.get('security_code')
-                                and verification_required(text) and code_inputs(page).count()):
+                                and not code and verification_required(text) and code_inputs(page).count()):
                             result.update(status='verification_pending', reason=EMAIL_VERIFICATION_REASON)
                             # Greenhouse emailed a one-time code. Wait for it once, enter it, resubmit once.
-                            code_file = os.getenv('CAREER_SECURITY_CODE_FILE')
-                            if not code_file:
-                                break
                             result['security_code'] = 'requested'
-                            code = request_code(Path(code_file), company)
+                            root = data_dir if data_dir is not None else screenshot.parent.parent
+                            code, reason = VerificationInbox(root).greenhouse(
+                                company, dispatched_at, code_file=os.getenv('CAREER_SECURITY_CODE_FILE'))
                             if not code:
-                                raise ValueError('No email security code arrived before the verification window expired.')
-                            enter_code(page, code)
+                                result['reason'] = f'{EMAIL_VERIFICATION_REASON} {reason}'
+                                break
+                            try:
+                                enter_code(page, code)
+                            except PlaywrightError:
+                                raise ValueError('Greenhouse security code could not be entered.') from None
                             result['security_code'] = 'entered'
                             sent = False
                             page.evaluate('window.__careerSubmitOnce=true')
@@ -345,14 +352,19 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         local = urlsplit(form.apply_url).hostname in ('127.0.0.1', 'localhost')
                         if sent and (confirmation(text, company, page.url, form.apply_url) or
                                 local and page.url == form.apply_url and confirmation(text, company)):
+                            if code:
+                                text = text.replace(code, '[redacted]')
+                            receipt_url = page.url.replace(code, '[redacted]') if code else page.url
                             result.update(status='submitted', reason='', evidence={'kind': 'browser_confirmation',
-                                          'text': text[:2500], 'url': page.url},
+                                           'text': text[:2500], 'url': receipt_url},
                                           click_to_confirmation_s=round(monotonic() - clicked, 2))
                             result.setdefault('captcha', 'none_visible')
                             break
                         page.wait_for_timeout(150)
                     else:
-                        if result['status'] == 'needs_manual':
+                        if code and result['status'] == 'submission_unconfirmed' and verification_required(text):
+                            result.update(status='verification_pending', reason='Greenhouse did not confirm the security code.')
+                        elif result['status'] == 'needs_manual':
                             result['reason'] = ('The employer showed an image CAPTCHA before any application request was sent.'
                                                 if result.get('captcha') == 'image_challenge'
                                                 else 'The employer form did not send a submission request.')
@@ -367,7 +379,10 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                 if result['status'] == 'submission_unconfirmed':
                     result['reason'] = UNCONFIRMED_REASON
                 try:
-                    page.screenshot(path=str(screenshot), full_page=True, timeout=12000)
+                    # Code entry can leave the value visible even if the employer refuses it.
+                    if not code or (result['status'] == 'submitted' and code not in page.locator('body').inner_text()):
+                        page.screenshot(path=str(screenshot), full_page=True, timeout=12000,
+                                        mask=[code_inputs(page)] if code else [])
                 except PlaywrightError:
                     pass
         finally:

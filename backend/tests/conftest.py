@@ -1,6 +1,10 @@
 """Offline suite boundary: local fixtures are allowed; public network is not."""
 import ipaddress
 import socket
+from base64 import urlsafe_b64encode
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
 import pytest
 
 
@@ -41,3 +45,35 @@ def offline_network(monkeypatch):
         return original_ex(sock, address)
     monkeypatch.setattr(socket.socket, 'connect', connect)
     monkeypatch.setattr(socket.socket, 'connect_ex', connect_ex)
+
+
+@pytest.fixture
+def fake_gmail(monkeypatch):
+    from career_agent.google_tools import GoogleTools
+
+    messages, queries = {}, []
+
+    def add(sender, subject, body, *, mime='text/plain', received=None):
+        received = datetime.now(timezone.utc) if received is None else received
+        messages[str(len(messages))] = dict(internalDate=str(int(received.timestamp() * 1000)), payload={
+            'mimeType': 'multipart/alternative', 'headers': [{'name': 'From', 'value': sender},
+                {'name': 'Subject', 'value': subject}], 'parts': [{'mimeType': mime,
+                    'body': {'data': urlsafe_b64encode(body.encode()).decode().rstrip('=')}}]})
+
+    def listing(**kwargs):
+        queries.append(kwargs['q'])
+        return SimpleNamespace(execute=lambda: {'messages': [{'id': key} for key in messages]})
+
+    def factory(name, version):
+        assert (name, version) == ('gmail', 'v1')
+        api = SimpleNamespace(list=listing,
+                              get=lambda id, **_: SimpleNamespace(execute=lambda: messages[id]))
+        return SimpleNamespace(users=lambda: SimpleNamespace(messages=lambda: api))
+
+    original = GoogleTools.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **{'service_factory': factory, **kwargs})
+
+    monkeypatch.setattr(GoogleTools, '__init__', init)
+    return SimpleNamespace(add=add, queries=queries)

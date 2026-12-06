@@ -9,10 +9,15 @@ import json
 import os
 import re
 import tempfile
+from hmac import compare_digest
 from pathlib import Path
+from time import monotonic, sleep
+from urllib.parse import parse_qs, urlsplit
 
-SCOPES = ['https://www.googleapis.com/auth/drive.file',
-          'https://www.googleapis.com/auth/gmail.readonly']
+from .private_handoff import consume
+
+DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
+GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
 
 
 def private_write(path, content):
@@ -27,17 +32,52 @@ def private_write(path, content):
         if os.path.exists(tmp): os.unlink(tmp)
 
 
-def connect(data_dir):
+def manual_consent(flow, response_file, *, timeout, announce):
+    redirect = 'http://127.0.0.1:8765/'
+    response_file = Path(response_file)
+    if response_file.exists() or response_file.is_symlink():
+        raise ValueError('Choose a new OAuth response file.')
+    flow.redirect_uri = redirect
+    url, state = flow.authorization_url(access_type='offline', prompt='consent')
+    announce(url)
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        try:
+            response = consume(response_file)
+        except FileNotFoundError:
+            sleep(0.5)
+            continue
+        target = urlsplit(response)
+        params = parse_qs(target.query, keep_blank_values=True)
+        states, codes = params.get('state', []), params.get('code', [])
+        if (target._replace(query='').geturl() != redirect or target.fragment or 'error' in params
+                or len(states) != 1 or not compare_digest(states[0].encode(), state.encode())
+                or len(codes) != 1 or not codes[0]):
+            raise ValueError('Invalid OAuth response.')
+        flow.fetch_token(code=codes[0], timeout=15)
+        return flow.credentials
+    raise TimeoutError('No OAuth response arrived.')
+
+
+def connect(data_dir, *, response_file=None, timeout=300, announce=None, with_drive=False):
     from google_auth_oauthlib.flow import InstalledAppFlow
     home = Path(data_dir) / 'google'
-    flow = InstalledAppFlow.from_client_secrets_file(str(home / 'client_secret.json'), scopes=SCOPES)
-    creds = flow.run_local_server(host='127.0.0.1', port=0, timeout_seconds=300,
-        access_type='offline', prompt='consent',
-        success_message='Career Agent connected. You can close this tab.')
-    if not set(SCOPES).issubset(set(creds.granted_scopes or creds.scopes or [])):
-        raise ValueError('Google did not grant the requested permissions; reconnect and select both.')
+    scopes = [GMAIL_SCOPE, DRIVE_SCOPE] if with_drive else [GMAIL_SCOPE]
+    flow = InstalledAppFlow.from_client_secrets_file(str(home / 'client_secret.json'), scopes=scopes,
+                                                    autogenerate_code_verifier=True)
+    if flow.client_type != 'installed':
+        raise ValueError('Use a Desktop OAuth client.')
+    if response_file is not None:
+        creds = manual_consent(flow, response_file, timeout=timeout, announce=announce)
+    else:
+        creds = flow.run_local_server(host='127.0.0.1', port=0, timeout_seconds=timeout,
+            access_type='offline', prompt='consent',
+            success_message='Career Agent connected. You can close this tab.')
+    if not set(scopes).issubset(creds.granted_scopes or creds.scopes or []):
+        raise ValueError('Google did not grant the requested permissions.')
+    email = GoogleTools.gmail_email(GoogleTools.build_service('gmail', 'v1', creds))
     private_write(home / 'token.json', creds.to_json())
-    return {'connected': True, 'scopes': SCOPES}
+    return {'connected': True, 'email': email}
 
 
 def document_text(doc):
@@ -74,41 +114,59 @@ class GoogleTools:
         self.store, self.scope, self.run_id = store, scope, run_id
         self.service_factory = service_factory
 
-    def credentials(self):
-        from google.auth.transport.requests import Request
+    def credentials(self, required_scope=GMAIL_SCOPE, *, refresh=True):
         from google.oauth2.credentials import Credentials
         path = self.home / 'token.json'
-        if not path.exists(): raise ValueError('Google sign-in required; run scripts/google_connect.py connect')
-        creds = Credentials.from_authorized_user_file(str(path), scopes=SCOPES)
-        if not creds.has_scopes(SCOPES): raise ValueError('Reconnect Google to grant required permissions')
-        if creds.expired and creds.refresh_token:
-            creds.refresh(Request())
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as token:
+            os.fchmod(token.fileno(), 0o600)
+            info = json.load(token)
+        creds = Credentials.from_authorized_user_info(info)
+        if not creds.has_scopes([required_scope]):
+            raise ValueError('Reconnect Google to grant the required permission.')
+        if refresh and not creds.valid and creds.refresh_token:
+            from google.auth.transport.requests import Request
+
+            transport = Request()
+
+            def request(*args, **kwargs):
+                return transport(*args, **{**kwargs, 'timeout': 10})
+
+            creds.refresh(request)
             private_write(path, creds.to_json())
-        if not creds.valid: raise ValueError('Google authorization expired; reconnect')
+        if not creds.valid and (refresh or not creds.refresh_token):
+            raise ValueError('Google authorization expired; reconnect')
         return creds
+
+    @staticmethod
+    def build_service(name, version, credentials):
+        from google_auth_httplib2 import AuthorizedHttp
+        from googleapiclient.discovery import build
+        from httplib2 import Http
+
+        return build(name, version, http=AuthorizedHttp(credentials, http=Http(timeout=10)), cache_discovery=False)
 
     def service(self, name, version):
         if self.service_factory: return self.service_factory(name, version)
-        from googleapiclient.discovery import build
-        return build(name, version, credentials=self.credentials(), cache_discovery=False)
+        return self.build_service(name, version, self.credentials(GMAIL_SCOPE if name == 'gmail' else DRIVE_SCOPE))
 
     def event(self, tool, payload):
         if self.store and self.scope and self.run_id:
             self.store.event(self.scope, self.run_id, 'google_tool', {'tool': tool, **payload})
 
-    def status(self):
+    def status(self, *, refresh=True):
         if not (self.home / 'token.json').exists(): return {'connected': False, 'reason': 'Sign-in required'}
         try:
-            self.credentials()
-            return {'connected': True, 'scopes': SCOPES}
+            creds = self.credentials(refresh=refresh)
+            return {'connected': True, 'scopes': creds.scopes}
         except Exception:
             return {'connected': False, 'reason': 'Authorization needs reconnection'}
 
+    @staticmethod
+    def gmail_email(service):
+        return service.users().getProfile(userId='me').execute()['emailAddress']
+
     def check_connection(self):
-        # Read-only smoke check. No mail bodies fetched and no Docs created.
-        profile = self.service('gmail', 'v1').users().getProfile(userId='me').execute()
-        self.service('drive', 'v3').files().list(pageSize=1, fields='files(id)').execute()
-        return {'gmail': 'ok', 'drive': 'ok', 'email': profile['emailAddress']}
+        return {'connected': True, 'email': self.gmail_email(self.service('gmail', 'v1'))}
 
     def owned_doc(self, doc_id):
         meta = self.service('drive', 'v3').files().get(fileId=doc_id,

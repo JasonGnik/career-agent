@@ -1,8 +1,11 @@
 import base64
 import json
+from time import time
 from types import SimpleNamespace as NS
+from urllib.parse import parse_qs, urlencode, urlsplit
+
 import pytest
-from career_agent.google_tools import GoogleTools, private_write, replacement_requests
+from career_agent.google_tools import DRIVE_SCOPE, GMAIL_SCOPE, GoogleTools, connect, private_write, replacement_requests
 
 
 def test_private_credentials_and_disconnected_status(tmp_path):
@@ -12,6 +15,53 @@ def test_private_credentials_and_disconnected_status(tmp_path):
     assert p.stat().st_mode & 0o777 == 0o600
     private_write(p, '{}')
     assert json.loads(p.read_text()) == {}
+
+
+@pytest.mark.parametrize('valid_state', [True, False])
+def test_desktop_manual_connect_with_gmail_only(tmp_path, monkeypatch, valid_state):
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    private_write(tmp_path / 'google/client_secret.json', json.dumps({'installed': {
+        'client_id': 'fixture.apps.googleusercontent.com', 'client_secret': 'fixture',
+        'auth_uri': 'https://accounts.google.com/o/oauth2/auth', 'token_uri': 'https://oauth2.googleapis.com/token',
+        'redirect_uris': ['http://localhost']}}))
+    response_file = tmp_path / 'response.txt'
+    calls = []
+
+    def write_response(url):
+        params = parse_qs(urlsplit(url).query)
+        assert params['scope'] == [GMAIL_SCOPE]
+        assert params['code_challenge_method'] == ['S256'] and params['code_challenge']
+        assert params['redirect_uri'] == ['http://127.0.0.1:8765/']
+        private_write(response_file, params['redirect_uri'][0] + '?' + urlencode({
+            'state': params['state'][0] if valid_state else 'wrong', 'code': 'fixture-code'}))
+
+    def exchange(flow, **kwargs):
+        assert flow.code_verifier and kwargs['code'] == 'fixture-code'
+        calls.append('exchange')
+        flow.oauth2session.token = dict(access_token='fixture-access', refresh_token='fixture-refresh',
+                                        expires_at=time() + 3600, scope=[GMAIL_SCOPE])
+
+    def build(name, version, creds):
+        assert (name, version) == ('gmail', 'v1')
+        assert creds.has_scopes([GMAIL_SCOPE]) and not creds.has_scopes([DRIVE_SCOPE])
+        return NS(users=lambda: NS(getProfile=lambda **kw: NS(execute=lambda: {'emailAddress': 'fixture@example.invalid'})))
+
+    monkeypatch.setattr(InstalledAppFlow, 'fetch_token', exchange)
+    monkeypatch.setattr(GoogleTools, 'build_service', staticmethod(build))
+    if not valid_state:
+        with pytest.raises(ValueError, match='Invalid OAuth response'):
+            connect(tmp_path, response_file=response_file, announce=write_response)
+        assert not calls and not (tmp_path / 'google/token.json').exists() and not response_file.exists()
+        return
+    result = connect(tmp_path, response_file=response_file, announce=write_response)
+    assert calls == ['exchange'] and not response_file.exists()
+    assert (tmp_path / 'google/token.json').stat().st_mode & 0o777 == 0o600
+    tools = GoogleTools(tmp_path)
+    assert tools.status() == {'connected': True, 'scopes': [GMAIL_SCOPE]}
+    assert tools.check_connection() == result == {'connected': True, 'email': 'fixture@example.invalid'}
+    with pytest.raises(ValueError, match='required permission'):
+        tools.service('drive', 'v3')
 
 
 def test_cannot_edit_unowned_doc(tmp_path):

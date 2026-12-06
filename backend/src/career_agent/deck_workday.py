@@ -2,6 +2,7 @@
 import hashlib
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -11,6 +12,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 from .deck_answers import load_profile
 from .deck_browser import dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
+from .verification_inbox import VerificationInbox, approved_workday_link
 from .workday_accounts import WorkdayAccount
 from .workday_dom import REVIEW_ANSWER, SCAN, STEP
 from .workday_fields import fill_step, upload_filename, verify_attachment_names
@@ -56,13 +58,15 @@ def action(page, label, automation=''):
 AUTH_STATE = f"""() => {{
     if (({CAPTCHA})()) return 'captcha';
     if (({STEP})()) return 'wizard';
+    const visible=e=>!!e.getClientRects().length;
+    const passwords=[...document.querySelectorAll('input[type=password]')].filter(visible).length;
+    if (passwords > 1 && /account.{{0,70}}(?:already exists|already registered)|email.{{0,70}}(?:already in use|already registered|already associated)|existing account.{{0,70}}email/i
+        .test(document.body?.innerText || '')) return 'exists';
     if (({VERIFY})()) return 'verify';
     if (({CLOSED})()) return 'closed';
-    const visible=e=>!!e.getClientRects().length;
     const buttons=[...document.querySelectorAll('button,a,[role=button]')].filter(visible);
     const has=pattern=>buttons.some(b=>pattern.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
     if (has(/^continue application$/i)) return 'resume';
-    const passwords=[...document.querySelectorAll('input[type=password]')].filter(visible).length;
     if (passwords) return passwords > 1 ? 'create' : 'login';
     if (has(/^sign in with email$/i)) return 'email';
     if (has(/^apply manually$/i)) return 'manual';
@@ -98,6 +102,7 @@ def send_credentials(page, guard, account, creating):
             checkbox.check()
     label, automation = ('Create Account','createAccountSubmitButton') if creating else ('Sign In','signInSubmitButton')
     guard.auth_sent = False
+    guard.registration_conflict = False
     guard.auth_action = 'register' if creating else 'login'
     guard.reserve_registration = (lambda: account.mark('registration_pending')) if creating else None
     try:
@@ -114,10 +119,11 @@ def send_credentials(page, guard, account, creating):
             guard.auth_action = guard.reserve_registration = None
 
 
-def authenticate(page, guard, account, event, *, draft_only=False):
+def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
     verifying = False
     login_url = None
     state = auth_state(page)
+    create_hosts = {host.strip().casefold() for host in os.getenv('CAREER_WORKDAY_CREATE_HOSTS', '').split(',')}
     while state not in ('wizard', 'resume'):
         if draft_only:
             page.wait_for_timeout(DRAFT_AUTH_PACING_MS)
@@ -134,6 +140,23 @@ def authenticate(page, guard, account, event, *, draft_only=False):
                     account.mark('needs_email_verification')
                 event('needs_email_verification')
                 verifying = True
+                if inbox is not None:
+                    stamp = account.registration_requested_at()
+                    requested_at = datetime.fromisoformat(stamp) if stamp else datetime.now(timezone.utc)
+                    link_file = os.getenv('CAREER_WORKDAY_LINK_FILE')
+                    link, reason = inbox.workday(guard.origin, requested_at, link_file=link_file)
+                    if link:
+                        # Visiting the link can replace this tab. Resume the same approved posting
+                        # in the same context, and confirm verification by signing in successfully.
+                        opened = guard.open_verification(link)
+                        page.goto(login_url or guard.origin.geturl(), wait_until='domcontentloaded')
+                        state = auth_state(page)
+                        if opened:
+                            continue
+                        reason = 'Workday did not accept the verification link.'
+                    if link_file:
+                        raise ValueError(f'Workday needs email verification. {reason} Verify your email before retrying.')
+                    event('needs_email_verification', reason=reason)
             try:
                 state = auth_state(page, after='verify', timeout=EMAIL_RETRY_MS)
                 continue
@@ -162,8 +185,13 @@ def authenticate(page, guard, account, event, *, draft_only=False):
             action(page, label, automation).click()
             state = auth_state(page, after=state)
             continue
-        if draft_only and status in (None, 'reserved'):
-            raise ValueError('Workday sign-in is required. There is no existing account for this tenant in the vault.')
+        if state == 'exists':
+            if status in (None, 'reserved'):
+                raise ValueError('Workday reported an existing account but there is no registered credential in the vault.')
+            account.mark('sign_in_required')
+            status = 'sign_in_required'
+        if draft_only and status in (None, 'reserved') and account.host not in create_hosts:
+            raise ValueError('Workday sign-in is required. No saved account, and creation is disabled for this tenant in draft-only mode.')
         creating = status in (None, 'reserved')
         desired = 'create' if creating else 'login'
         if state == 'login' and page.url != guard.origin.geturl():
@@ -179,6 +207,9 @@ def authenticate(page, guard, account, event, *, draft_only=False):
         except PlaywrightTimeout:
             if page.evaluate(CAPTCHA):
                 state = 'captcha'
+                continue
+            if creating and guard.registration_conflict:
+                state = 'exists'
                 continue
             if verifying:
                 state = 'verify'
@@ -219,12 +250,12 @@ def settle(page):
     page.wait_for_timeout(400)
 
 
-def open_wizard(page, guard, account, event, *, draft_only=False):
+def open_wizard(page, guard, account, event, *, draft_only=False, inbox=None):
     target = urlsplit(page.url)
     if (target.scheme, target.netloc) != (guard.origin.scheme, guard.origin.netloc) or not guard.navigation(target.path):
         raise ValueError('Workday opening page did not match the approved posting.')
     with account.signing_in():
-        authenticate(page, guard, account, event, draft_only=draft_only)
+        authenticate(page, guard, account, event, draft_only=draft_only, inbox=inbox)
     if guard.resuming:
         return
     for _ in range(20):
@@ -334,7 +365,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
 
             def capture(path):
                 nonlocal screenshots_available
-                if screenshots_available:
+                if screenshots_available and not approved_workday_link(page.url, guard.origin):
                     try:
                         page.screenshot(path=str(path), full_page=True, timeout=7000 if draft_only else 2000)
                         return True
@@ -343,12 +374,13 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                         screenshots_available = False
                 return False
 
-            def report(note):
+            def report(note, *, reason=''):
                 if draft_only and note in ('needs_captcha', 'needs_email_verification'):
                     capture(screenshot)
-                event(note)
+                event(note, reason=reason)
 
             guard = WorkdayGuard(context, page, form, card.get('workday_draft_id'), allow_finalize=not draft_only)
+            inbox = VerificationInbox(root) if not card.get('offline') else None
             step_numbers = {}
             confirmed = {}
 
@@ -368,7 +400,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                         raise ValueError(f'Workday posting returned HTTP {response.status} after approval.')
                     step = 'Application entry'
                     check_transient()
-                    open_wizard(page, guard, account, report, draft_only=draft_only)
+                    open_wizard(page, guard, account, report, draft_only=draft_only, inbox=inbox)
                     for _ in range(20):
                         wait_for_captcha(page, report)
                         step = page.wait_for_function(STEP, timeout=18000).json_value()
@@ -501,6 +533,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                     break
             if draft_only:
                 result['workday_step'] = step
+                result['workday_guard'] = dict(finalize_blocked=guard.finalize_blocked, finalize_sent=int(guard.sent))
                 if guard.draft_id:
                     result['workday_draft_id'] = guard.draft_id
             result['screenshot_captured'] = capture(screenshot)

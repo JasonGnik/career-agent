@@ -287,6 +287,60 @@ def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
         assert not store.get(SCOPE, 'application', 'finder-2').get('submitted_at')
 
 
+@pytest.mark.parametrize('mode', ['gmail_verification', 'account_exists', 'not_allowlisted'])
+@pytest.mark.timeout(75)
+def test_workday_draft_yes_with_no_saved_account(store, monkeypatch, mode, request):
+    from career_agent import deck_workday
+
+    monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
+    monkeypatch.setenv('CAREER_WORKDAY_DRAFT_ONLY', '1')
+    monkeypatch.setenv('CAREER_WORKDAY_CREATE_HOSTS', HOST if mode != 'not_allowlisted' else HOST + '.example.org')
+    monkeypatch.setattr(deck_workday, 'DRAFT_AUTH_PACING_MS', 0)
+    monkeypatch.setattr(deck_workday, 'DRAFT_STEP_PACING_MS', 0)
+    pdf = store.app_path.parent / 'candidate.pdf'
+    pdf.write_bytes(letter_pdf('Fixture resume'))
+    configure(store, resume_pdf=str(pdf))
+    with local_wizard(mode) as (url, requests):
+        if mode == 'gmail_verification':
+            inbox = request.getfixturevalue('fake_gmail')
+            original = deck_workday.VerificationInbox.workday
+
+            def workday(self, origin, requested_at, **kwargs):
+                inbox.add('Workday <no-reply@myworkday.com>', 'Verify your account',
+                          f'<a href="{urljoin(url, "/en-US/Careers/verifyEmail?ticket=fixture")}">Verify</a>',
+                          mime='text/html')
+                return original(self, origin, requested_at, **kwargs)
+
+            monkeypatch.setattr(deck_workday.VerificationInbox, 'workday', workday)
+
+        def employer(store, scope, card, form, shot, event, await_answer):
+            return deck_workday.fill_workday(store, scope, card, form.model_copy(update={'apply_url': url}),
+                                             shot, event, await_answer)
+
+        monkeypatch.setattr(apply_deck, 'fill_workday', employer)
+        ready = prepare(store, offline=False, transport=httpx.MockTransport(workday_offline.posting_response))
+        client = TestClient(create_app(store.app_path.parent))
+        assert client.post('/apply-deck/2/decision', json=dict(action='accept', version=ready['version'])).status_code == 200
+        result = apply_deck.execute_deck(store, store.claim())
+        account = WorkdayAccount(store.app_path.parent, HOST, 'candidate@example.invalid')
+        assert not result['submit_clicked']
+        assert result['workday_guard']['finalize_sent'] == 0
+        if mode == 'not_allowlisted':
+            assert result['status'] == 'needs_manual' and 'creation is disabled' in result['reason']
+            assert not [entry for entry in requests if entry[0] == 'POST']
+            assert account.status() is None
+            return
+        assert result['status'] == 'dry_run_filled', result['reason']
+        assert result['readback'][-1]['id'] == 'workday-review'
+        assert 'Submit clicks 0' in result['readback'][-1]['value']
+        assert account.status() == 'signed_in'
+        assert [path.rsplit('/', 1)[-1] for method, path in requests if method == 'POST'
+                and path.endswith(('/register', '/login', '/finalize'))] == ['register', 'login']
+        if mode == 'gmail_verification':
+            assert inbox.queries and ('GET', '/en-US/Careers/verifyEmail?ticket=fixture') in requests
+        assert not store.get(SCOPE, 'application', 'finder-2').get('submitted_at')
+
+
 @pytest.mark.parametrize('mode, expected', [('normal','submitted'), ('unknown','submitted'),
     ('unconfirmed','verification_pending'), ('verification','submitted'), ('occupied','submitted'),
     ('conditional','submitted'), ('early_question','submitted'), ('upload_question','submitted'), ('lost_answer','needs_manual')])
@@ -315,6 +369,8 @@ def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
             waiting = wait_for_card(store, ['awaiting_verification'])
             assert waiting['status'] == 'awaiting_verification', waiting['reason']
             assert 'Workday verification email' in waiting['reason']
+            account = WorkdayAccount(store.app_path.parent, HOST, 'candidate@example.invalid')
+            assert account.status() == 'needs_email_verification'
             assert not any(path.endswith('/finalize') for _, path in requests)
             assert store.claim() is None
             assert httpx.get(urljoin(url, '/fixture-verify')).status_code == 204
