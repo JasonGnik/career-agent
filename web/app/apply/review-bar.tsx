@@ -1,11 +1,16 @@
 import Link from 'next/link';
 
-export function ReviewBar({loaded, live, workdayDraft, position, pending}: {
-  loaded: boolean; live: boolean; workdayDraft: boolean; position: number; pending: number
+export function ReviewBar({loaded, live, workdayDraft, position, total, questions, questionsOnly, filter}: {
+  loaded: boolean; live: boolean; workdayDraft: boolean; position: number; total: number; questions: number;
+  questionsOnly: boolean; filter: (only: boolean) => void
 }) {
+  const pending = questionsOnly ? questions : total;
   return <header className="graphite-bar">
     <Link href="/" className="graphite-brand" aria-label="Career Agent home"><i aria-hidden="true"/>Career Agent</Link>
-    <span className="g-label graphite-context">Review</span>
+    {loaded && <div className="graphite-filter" role="group" aria-label="Filter review cards">
+      <button aria-pressed={!questionsOnly} onClick={() => filter(false)}>All ({total})</button>
+      <button aria-pressed={questionsOnly} onClick={() => filter(true)}>Open questions ({questions})</button>
+    </div>}
     {loaded && <span className="graphite-queue" aria-live="polite">
       {position ? `${position} of ${pending} to review` : `${pending} left to review`}
     </span>}

@@ -1,5 +1,5 @@
 'use client';
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { api } from '../api';
 import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
@@ -83,7 +83,8 @@ function QuestionInstructions({description}: {description: string}) {
   </details>;
 }
 
-export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, next}: {
+export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, next, canLeave}: {
+  canLeave?: Ref<() => boolean>;
   card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>; next?: () => void
 }) {
   const [isLetter, setIsLetter] = useState(false);
@@ -142,6 +143,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     });
   }
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
+  useImperativeHandle(canLeave, () => () => !busy && (!dirty || window.confirm('Discard unsaved edits to this card?')));
   function editLetter() {
     if (!showLetter) return;
     setIsLetter(true);

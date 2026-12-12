@@ -35,6 +35,7 @@
   padding: 10px var(--side-pad);
   border-bottom: 1px solid var(--color-border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
 }
@@ -46,7 +47,17 @@
     linear-gradient(currentColor,currentColor) center/100% 1px no-repeat;
   color: var(--color-muted);
 }
-.graphite-context { border-left: 1px solid var(--color-border); padding-left: 14px; }
+.graphite-filter { display: flex; border: 1px solid var(--color-border); font-size: 14px; }
+.graphite-filter button { border: 0; background: transparent; padding: 5px 12px; }
+.graphite-filter button:hover { background: var(--color-subtle); }
+.graphite-filter button[aria-pressed=true] { background: var(--color-ink); color: var(--color-bg); }
+.graphite-captchas {
+  background: #ffe4a8; color: #311e00;
+  padding: 10px var(--side-pad);
+  font-size: 15px; overflow-wrap: anywhere; max-height: 25svh; overflow: auto;
+}
+.graphite-captchas p { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.graphite-captchas p + p { margin-top: 8px; }
 .graphite-queue { font: 500 13px/1.5 var(--font-mono), monospace; }
 .graphite-mode { margin-left: auto; font: 400 12px/1.5 var(--font-mono), monospace; color: var(--color-muted); }
 .graphite-nav { display: flex; gap: 14px; font-size: 13px; }
@@ -165,7 +176,7 @@
 @media (max-width: 760px) {
   .graphite { --side-pad: 20px; --answer-pad: 20px; }
   .graphite-bar { min-height: 72px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
-  .graphite-context { display: none; }
+  .graphite-filter { grid-column: 1 / -1; grid-row: 4; justify-self: start; }
   .graphite-queue { justify-self: end; text-align: right; }
   .graphite-mode { grid-column: 1 / -1; grid-row: 2; margin-left: 0; font-size: 11px; }
   .graphite-nav { grid-column: 1 / -1; grid-row: 3; }
