@@ -20,7 +20,7 @@ export default defineConfig({
     { name: 'screenshots', testMatch: 'screens.spec.ts' },
   ],
   webServer: {
-    command: `next ${process.env.CI ? 'start' : 'dev'} --hostname 127.0.0.1 --port 0`,
+    command: `next ${process.env.CI ? 'start' : 'dev'} --hostname 127.0.0.1 --port ${process.env.CAREER_WEB_PORT || '0'}`,
     // Let the OS allocate the port. Playwright passes the captured address to its baseURL fixture.
     wait: { stdout: new RegExp('Local:\\s+(?<PLAYWRIGHT_TEST_BASE_URL>http://127\\.0\\.0\\.1:\\d+)\\s') },
     env: { NEXT_TELEMETRY_DISABLED: '1' },

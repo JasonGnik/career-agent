@@ -1,0 +1,196 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from career_agent.api import LOCAL_SCOPE, create_app
+from career_agent.ats_drafting import Answer
+from career_agent.ats_schema import FormField, parse_posting
+from career_agent.deck_offline import fixture_schema, seed
+from career_agent.finder.backlog import Backlog
+from career_agent.providers import ModelReply
+
+FACTS = '/apply-deck/missing-facts'
+QUESTION = 'Describe a reporting tool you built.'
+NOTES = 'um, I built a reporting tool for invoices'
+PARAGRAPH = 'I built a reporting tool for invoices.'
+BODY = {'finder_id': 1, 'version': 1, 'field_id': 'story'}
+
+
+def add_card(store, finder_id, label=QUESTION, kind='textarea', options=(), **changes):
+    url = f'https://job-boards.greenhouse.io/example/jobs/{finder_id}'
+    form = fixture_schema(parse_posting(url))
+    form.fields = [FormField(id='story', name='story', label=label, type=kind, raw_type=kind,
+                             required=True, options=options)]
+    card = dict(finder_id=finder_id, status='needs_you', version=1,
+                job=dict(company=f'Studio {finder_id}', url=url, title='Engineer', description='Work on reports.'),
+                answers={'story': Answer().model_dump()}, form=form.model_dump(), letter='')
+    store.put(LOCAL_SCOPE, 'apply_card', f'finder-{finder_id}', {**card, **changes})
+
+
+@pytest.fixture
+def client(tmp_path):
+    app = create_app(tmp_path / 'deck-offline')
+    store = app.state.store
+    Backlog(store, LOCAL_SCOPE)
+    seed(store, LOCAL_SCOPE)
+    add_card(store, 1)
+    return TestClient(app)
+
+
+def stub_provider(monkeypatch, provider='anthropic', *, paragraph=PARAGRAPH, verdict='supported', on_check=None):
+    calls = []
+
+    class Provider:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def generate(self, messages, tools, system, **kwargs):
+            name = tools[0]['name']
+            data = json.loads(messages[0]['content'])
+            calls.append((name, data))
+            if name == 'condense_answer':
+                result = {'answer': paragraph}
+            else:
+                if on_check:
+                    on_check()
+                result = {'claims': [{'text': data['line'], 'fact_ids': ['notes'], 'types': ['plain'],
+                                      'reason': 'Compared notes.', 'verdict': verdict}]}
+            return ModelReply([dict(type='tool_use', name=name, id='result', input=result)])
+
+    adapter = {'anthropic': 'career_agent.providers.AnthropicProvider',
+               'openai': 'career_agent.openai_provider.OpenAIProvider',
+               'codex': 'career_agent.codex_provider.CodexProvider',
+               'claude': 'career_agent.codex_provider.ClaudeProvider'}
+    monkeypatch.setenv('CAREER_MODEL_PROVIDER', provider)
+    monkeypatch.setattr(adapter[provider], Provider)
+    return calls
+
+
+@pytest.mark.parametrize('provider', ['openai', 'anthropic', 'codex', 'claude'])
+def test_dictation_is_checked_saved_and_reused_without_an_approval(client, monkeypatch, provider):
+    store = client.app.state.store
+    calls = stub_provider(monkeypatch, provider)
+    add_card(store, 2, 'Please describe a reporting tool you built?')
+    facts = client.get(FACTS).json()['facts']
+    assert len(facts) == 1 and facts[0]['count'] == 2 and facts[0]['can_dictate']
+    assert set(facts[0]['companies']) == {'Studio 1', 'Studio 2'}
+    scoped, = client.get(FACTS, params={'finder_id': 2}).json()['facts']
+    assert scoped['finder_id'] == 2 and scoped['companies'] == ['Studio 2']
+    assert calls == []
+    result = client.post(FACTS, json={**BODY, 'raw_thoughts': NOTES})
+    assert result.json() == {'answer': PARAGRAPH}
+    assert calls[0][1]['notes'] == NOTES
+    assert calls[1][0] == 'check_atomic_claims'
+    assert calls[1][1]['cited_facts'][0]['quote'] == NOTES
+    add_card(store, 3)
+    assert client.get(FACTS).json() == {'facts': []}
+    cards = client.get('/apply-deck').json()['cards']
+    assert len(cards) == 3
+    for card in cards:
+        assert card['status'] == 'ready' and not card['missing']
+        assert card['answers']['story']['value'] == PARAGRAPH
+        assert card['answers']['story']['needs_review']
+    assert len(calls) == 2
+    assert not store.all(LOCAL_SCOPE, 'apply_answer')
+    assert not store.all(LOCAL_SCOPE, 'question_bank')
+    assert not store.all(LOCAL_SCOPE, 'submission_attempt')
+    profile = client.get('/profile').json()
+    fact = next(f for f in profile['facts'] if f['quote'] == NOTES)
+    assert fact['value'] == PARAGRAPH
+    assert client.post(FACTS, json={**BODY, 'raw_thoughts': NOTES}).status_code == 409
+    assert len(calls) == 2
+
+
+def test_select_a_profile_example_without_a_provider(client):
+    fact, = client.get(FACTS).json()['facts']
+    assert fact['drafts'] == ['Built a sample reporting tool']
+    assert client.post(FACTS, json={**BODY, 'choice': 'Made up a result.'}).status_code == 409
+    result = client.post(FACTS, json={**BODY, 'choice': fact['drafts'][0]})
+    assert result.json() == {'answer': 'Built a sample reporting tool'}
+    assert client.get('/apply-deck').json()['cards'][0]['answers']['story']['value'] == result.json()['answer']
+
+
+def test_answers_map_to_each_employers_option_values(client):
+    store = client.app.state.store
+    label = 'Do you have experience with spreadsheets?'
+    for i in (1, 2):
+        add_card(store, i, label, 'single_select', options=[dict(label='Yes', value=f'y{i}'), dict(label='No', value=f'n{i}')])
+    fact, = client.get(FACTS).json()['facts']
+    assert not fact['can_dictate'] and fact['options'] == ['Yes', 'No']
+    assert client.post(FACTS, json={**BODY, 'choice': 'Yes'}).status_code == 200
+    assert client.get(FACTS).json()['facts'] == []
+    for card in client.get('/apply-deck').json()['cards']:
+        assert card['answers']['story']['value'] == f"y{card['finder_id']}"
+
+
+@pytest.mark.parametrize('label', ['I consent to communications', 'Gender', 'Are you legally authorized to work here?'])
+def test_personal_decisions_stay_with_the_employer_form(client, label):
+    add_card(client.app.state.store, 1, label, 'boolean')
+    assert client.get(FACTS).json()['facts'] == []
+    assert client.post(FACTS, json={**BODY, 'choice': 'Yes'}).status_code == 409
+
+
+def test_motivations_are_not_shared_across_employers(client, monkeypatch):
+    store = client.app.state.store
+    for i in (1, 2):
+        add_card(store, i, 'Why this role?')
+    assert len(client.get(FACTS).json()['facts']) == 2
+    stub_provider(monkeypatch)
+    assert client.post(FACTS, json={**BODY, 'raw_thoughts': NOTES}).status_code == 200
+    fact, = client.get(FACTS).json()['facts']
+    assert fact['finder_id'] == 2
+
+
+@pytest.mark.parametrize('failure', ['unsupported', 'invented-number', 'race', 'submitted'])
+def test_unverified_or_stale_answers_cannot_change_profile_or_card(client, monkeypatch, failure):
+    store = client.app.state.store
+    before = client.get('/profile').json()
+    if failure == 'submitted':
+        store.put(LOCAL_SCOPE, 'application', 'finder-1', {'status': 'submitted', 'submitted_at': '2025-09-01'})
+    calls = stub_provider(monkeypatch, verdict='unsupported' if failure == 'unsupported' else 'supported',
+                          paragraph='I managed 400 people.' if failure == 'invented-number' else PARAGRAPH,
+                          on_check=(lambda: add_card(store, 1, version=2)) if failure == 'race' else None)
+    result = client.post(FACTS, json={**BODY, 'raw_thoughts': NOTES})
+    assert result.status_code == 409
+    if failure == 'submitted':
+        assert calls == []
+    assert client.get('/profile').json() == before
+    assert not store.get(LOCAL_SCOPE, 'apply_card', 'finder-1')['answers']['story']['value']
+
+
+def test_examples_require_relevant_evidence_and_keep_distinct_skills_apart(client):
+    store = client.app.state.store
+    add_card(store, 1, 'Describe a C++ reporting tool you built.')
+    add_card(store, 2, 'Describe a C# reporting tool you built.')
+    facts = client.get(FACTS).json()['facts']
+    assert len(facts) == 2 and all(not fact['drafts'] for fact in facts)
+
+
+def test_corrections_refresh_every_draft_and_cannot_bypass_review(client):
+    store = client.app.state.store
+    add_card(store, 2)
+    draft = client.get(FACTS).json()['facts'][0]['drafts'][0]
+    assert client.post(FACTS, json={**BODY, 'choice': draft}).is_success
+    fact = next(f for f in client.get('/profile').json()['facts'] if f['quote'] == draft)
+    assert client.patch('/profile/facts/' + fact['id'], json={'answer': 'I tested the tool.'}).is_success
+    cards = client.get('/apply-deck').json()['cards']
+    assert all(card['answers']['story']['value'] == 'I tested the tool.' for card in cards)
+    assert client.post('/apply-deck/1/decision', json={'action': 'accept', 'version': 2}).status_code == 409
+    assert client.delete('/profile/facts/' + fact['id']).status_code == 409
+    current = next(f for f in client.get('/profile').json()['facts'] if f['value'] == 'I tested the tool.')
+    assert client.delete('/profile/facts/' + current['id']).is_success
+    assert client.get(FACTS).json()['facts'][0]['count'] == 2
+
+
+def test_no_ai_postings_do_not_reuse_dictation(client, monkeypatch):
+    store = client.app.state.store
+    stub_provider(monkeypatch)
+    assert client.post(FACTS, json={**BODY, 'raw_thoughts': NOTES}).is_success
+    add_card(store, 2)
+    card = store.get(LOCAL_SCOPE, 'apply_card', 'finder-2')
+    card['job']['description'] = 'Do not use AI in your application.'
+    store.put(LOCAL_SCOPE, 'apply_card', 'finder-2', card)
+    assert not client.get(FACTS).json()['facts']
+    second = next(c for c in client.get('/apply-deck').json()['cards'] if c['finder_id'] == 2)
+    assert second['answers']['story']['value'] is None

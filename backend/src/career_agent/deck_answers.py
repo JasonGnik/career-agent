@@ -13,7 +13,7 @@ from .applications import ApplicationProfile, get_application_profile, _original
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only, pronouns_decline_text)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
-                           draft_evidence, draft_form, required_hispanic_disclosure, sponsorship_scope)
+                           draft_evidence, draft_form, profile_label, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
@@ -24,6 +24,7 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
                                    experience_range_proposal,
                                    reconcile_ashby_education, resume_screening_proposal, search_preference_answer,
                                    start_date_answer)
+from .deck_writing import prohibits_writing
 from .finder.salary import AMOUNT, amount
 from .models import StrictModel
 from .posting_guard import clean_posting
@@ -933,8 +934,38 @@ def motivation_question(field, company):
         r'|which .+ value resonates\b', q))
 
 
+def response_key(field, job):
+    """Share a profile response only within the deck's existing reuse boundaries."""
+    if (field.type not in ('text', 'textarea', 'boolean', 'single_select') or field.alternative_group
+            or human_only(field) or question_category(field.label) in ('consent', 'legal', 'salary', 'demographic')):
+        return None
+    label = normalize(field.label).rstrip('?.: ')
+    if '+' in label or '#' in label:
+        label = label.replace('+', ' plus ').replace('#', ' sharp ')
+        field = field.model_copy(update={'label': label})
+    key = memory_key(field, job['company'], requisition_key(job), reuse_eligibility=False)
+    if not key or job.get('posting_flag') or clean_posting(field.label + ' ' + field.description)[1]:
+        return None
+    if field.type in ('boolean', 'single_select'):
+        options = ['yes', 'no'] if field.type == 'boolean' else [normalize(o.label) for o in field.options if o.value]
+        key = answer_key(key + '\n' + '\n'.join(sorted(options)))
+        return 'application.response.choice-' + key
+    if (profile_label(label) or re.match(r'^(?:if |link to|please provide visa)', label)
+            or re.search(r'\b(?:resume|résumé|email|phone|pronoun|url|referrer|post-government|portfolio|twitter)\b', label)
+            or prohibits_writing(job.get('description') or '', [field.label, field.description])):
+        return None
+    return 'application.response.text-' + key
+
+
+def response_draft(field, fact):
+    if value := remembered_choice(field, fact['value']):
+        return Answer(value=value, source='profile.response', reason='From your saved interview answer.',
+                      evidence=[{'id': fact['id'], 'source_kind': fact['source_kind']}])
+
+
 def deck_evidence(rows, profile, store=None, scope=None):
     evidence = draft_evidence(rows, profile)
+    evidence['responses'] = {r['key']: r for r in rows if r['key'].startswith('application.response.') and usable(r)}
     evidence['experience'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
                               and '.bullet.' in row['key'] and isinstance(row['value'], str)]
     evidence['work_history'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
@@ -1064,6 +1095,9 @@ def salary_answer(f, q, job, cfg, *, approved=False):
 
 def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country, *, authorized=False):
     q = normalize(field.label).rstrip('?.: ')
+    responses = evidence.get('responses')
+    if responses and (row := responses.get(response_key(field, job))) and (draft := response_draft(field, row)):
+        return draft
     if (country == 'United States' and country_name(profile.get('country') or '') == 'United States'
             and (state := normalize(profile.get('state') or '')) and state not in ('mt', 'montana')
             and 'work and reside from one of' in q and 'approved locations' in q
@@ -1351,7 +1385,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
-            if (field.type in ('text', 'textarea') and source == 'experience draft'
+            if (source == 'profile.response'
+                    or field.type in ('text', 'textarea') and source == 'experience draft'
                     or field.type in ('text', 'textarea') and source == 'workplace proposal'
                     and normalize(field.label).startswith('while ') and 'nights and weekend' in normalize(field.label)):
                 stored = answers[field.id] = Answer().model_dump()

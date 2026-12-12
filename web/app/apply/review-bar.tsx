@@ -1,24 +1,23 @@
-import Link from 'next/link';
-import { Brand } from '../shell';
+import { CommandBar } from '../shell';
 
-export function ReviewBar({loaded, live, workdayDraft, position, total, questions, questionsOnly, filter}: {
-  loaded: boolean; live: boolean; workdayDraft: boolean; position: number; total: number; questions: number;
-  questionsOnly: boolean; filter: (only: boolean) => void
+export type Filter = 'All' | 'Ready' | 'Missing facts';
+
+export function ReviewBar({position, total, counts, selected, filter, next, tools}: {
+  position: number; total: number; counts: Record<Filter, number>; selected: Filter;
+  filter: (name: Filter) => void; next?: () => void; tools: () => void;
 }) {
-  const pending = questionsOnly ? questions : total;
-  return <header className="graphite-bar">
-    <Brand />
-    {loaded && <div className="graphite-filter" role="group" aria-label="Filter review cards">
-      <button aria-pressed={!questionsOnly} onClick={() => filter(false)}>All ({total})</button>
-      <button aria-pressed={questionsOnly} onClick={() => filter(true)}>Open questions ({questions})</button>
-    </div>}
-    {loaded && <span className="graphite-queue" aria-live="polite">
-      {position ? `${position} of ${pending} to review` : `${pending} left to review`}
-    </span>}
-    {loaded && <span className="graphite-mode">{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>}
-    <nav className="graphite-nav" aria-label="Application workflow">
-      <Link href="/finder?view=applications">Search criteria</Link>
-      <Link href="/tracker">Tracker</Link>
-    </nav>
-  </header>;
+  return <CommandBar current="Apply">
+    <div className="graphite-queue" aria-live="polite">
+      Queue
+      <span aria-hidden="true">{Array.from({length: Math.min(total, 16)}, (_, i) =>
+        <i key={i} className={i === Math.floor((position - 1) * Math.min(total, 16) / total) ? 'now' : ''}/>)}</span>
+      <span>{position} of {total}</span>
+      {next && <button aria-label="Next card" title="Next card" onClick={next}>→</button>}
+    </div>
+    <div className="graphite-filter" role="group" aria-label="Filter review cards">
+      {(Object.keys(counts) as Filter[]).map(name => <button key={name} aria-pressed={selected === name}
+        onClick={() => filter(name)}>{name} ({counts[name]})</button>)}
+    </div>
+    <button className="review-tools" aria-label="Review tools" title="Review tools" onClick={tools}>•••</button>
+  </CommandBar>;
 }

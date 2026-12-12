@@ -14,7 +14,7 @@ from ..filters import contains_term
 from ..profile_import import US_CODES, US_STATES
 from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
-from .job_key import board_employer
+from .job_key import board_employer, company_slug
 from .employer_url import demo_board
 from .salary import annual_maximum, annual_minimum
 from .yaml_config import read_mapping
@@ -39,6 +39,8 @@ class Criteria(BaseModel):
     candidate_notes: str = Field(default='', max_length=NOTE_LIMIT)
     auto_apply_only: bool = True
     prefer_startups: bool = False
+    preferred_companies: list[Term] = Field(default_factory=list)
+    excluded_companies: list[Term] = Field(default_factory=list)
     salary_min: int | None = Field(default=None, ge=0)
     # Optional. Entry/Associate searches can veto a pay band that *starts* at or above this.
     # Off by default: a high floor is not treated as senior on its own.
@@ -71,6 +73,9 @@ class Criteria(BaseModel):
     @property
     def entry_or_associate_only(self):
         return bool(self.experience_levels) and set(self.experience_levels) <= {'Entry', 'Associate'}
+
+    def prefers(self, company):
+        return matches_company(company, self.preferred_companies)
 
     def validate_for_run(self):
         if not self.target_roles or not (self.locations or self.remote_ok):
@@ -270,13 +275,20 @@ def location_match(job, criteria):
 
 
 
+def matches_company(company, names):
+    if not names:
+        return False
+    key = company_slug(company) or company.casefold()
+    return any((company_slug(name) or name.casefold()) == key for name in names)
+
+
 def review_priority(job, criteria, today):
     location = words(job.get('location') or '')
     place = next((i for i, candidate in enumerate(criteria.locations) if words(candidate) <= location),
                  len(criteria.locations))
     days = criteria.preferred_posting_days
     age = age_days(job.get('posted_at'), today) if days else None
-    return place, days is not None and (age is None or not 0 <= age <= days)
+    return place, days is not None and (age is None or not 0 <= age <= days), not criteria.prefers(job.get('company', ''))
 
 
 def site_named(location):
@@ -398,6 +410,8 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
         return 'demo or test employer board'
     if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
         return 'title outside configured and rewritten titles'
+    if matches_company(job.company, criteria.excluded_companies):
+        return 'excluded company'
     if board_employer(job.company):
         return 'job board or aggregator employer'
     if TALENT_POOL.search(job.title.strip()):

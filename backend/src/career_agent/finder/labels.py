@@ -19,7 +19,7 @@ LABELS = frozenset({'yes', 'no'})
 HIDDEN = frozenset({
     'overall', 'scores', 'band', 'apply_ready', 'technical', 'experience', 'behavioral', 'career',
     'strengths', 'gaps', 'summary', 'criteria_checks', 'mismatch_flag', 'tier', 'score', 'reason',
-    'assessment', 'feedback',
+    'assessment', 'feedback', 'brief', 'required_skills', 'preferred_skills',
 })
 EXPORT_FIELDS = ('id', 'company', 'title', 'location', 'pay', 'url', 'label', 'reason',
                  'finder_score', 'labeled_at')

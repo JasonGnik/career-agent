@@ -1,121 +1,144 @@
-.career-setup {
-  width: min(960px, 100% - 2 * var(--gutter));
-  margin: clamp(32px, 6vh, 76px) auto;
-  display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
-  gap: clamp(36px, 7vw, 100px);
+.interview {
+  margin: clamp(28px, 8vh, 96px) auto 48px;
+  width: min(720px, 100% - 2 * var(--gutter));
 }
-.onboarding nav button, .onboarding footer, .onboarding .upload, .onboarding .mode, .onboarding .contact, .onboarding .custom {
+.interview > header, .conversation footer, .interview-upload, .interview-mode, .reply-send, .reply-pills {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
-.onboarding h1 { font-size: 22px; letter-spacing: -.02em; margin-bottom: 22px; }
-.onboarding nav { display: grid; gap: 4px; }
-.onboarding button:where(:not(.primary-button)) {
-  border: none;
-  background: transparent;
-  padding: 10px 14px;
+.interview > header { justify-content: space-between; flex-wrap: wrap; margin-bottom: 20px; }
+.interview h1 { font-size: 28px; line-height: 1.15; letter-spacing: -.025em; }
+.interview select { padding: 7px 10px; border-color: var(--color-border); font-size: 14px; }
+.conversation {
+  overflow-wrap: anywhere;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.interview-transcript { padding: 28px 32px; }
+.interview-transcript h2, .interview-transcript .fact-editor legend {
+  margin: 10px 0 18px;
+  font: 500 clamp(20px, 3vw, 24px)/1.28 var(--font-body);
+  letter-spacing: -.02em;
+}
+.interview-transcript p { color: var(--color-muted); font-size: 15px; margin-bottom: 16px; }
+.interview-transcript strong { color: var(--color-ink); font-weight: 500; }
+.interview-transcript [role=alert] { color: var(--color-danger); }
+.interview-transcript [role=status] { color: var(--color-success); }
+.interview-transcript details { margin-block: 16px; color: var(--color-muted); font-size: 14px; }
+.interview-transcript summary { margin-bottom: 10px; }
+.interview-transcript details button { display: block; margin-bottom: 8px; }
+.interview-speaker, .interview-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.interview-speaker {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
   color: var(--color-muted);
-  font-weight: 500;
-}
-.onboarding button:disabled { opacity: .65; }
-.onboarding nav button { text-align: left; white-space: nowrap; }
-.onboarding nav button span, .onboarding .step-count {
-  font: 500 13px/20px var(--font-mono);
+  font: 500 12px/16px var(--font-mono);
   text-transform: uppercase;
   letter-spacing: .075em;
 }
-.onboarding nav button:last-child { margin-top: 12px; border-top: 1px solid var(--color-border); }
-.onboarding button:not(.primary-button):hover, .onboarding nav button[aria-current] {
+.interview-speaker::before { content: ''; background: var(--color-success); width: 7px; height: 7px; }
+.interview-speaker span { margin-left: auto; }
+.interview-turn {
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 6px;
+}
+.interview-turn p { color: var(--color-copy); font-size: 16px; }
+p.interview-bubble {
+  width: fit-content;
+  max-width: 90%;
+  margin-left: auto;
+  padding: 10px 16px;
   color: var(--color-ink);
   background: var(--color-subtle);
+  border-left: 2px solid var(--color-control-border);
+  white-space: pre-wrap;
 }
-.onboarding nav button[aria-current] { box-shadow: inset 2px 0 var(--color-ink); }
-.onboarding h2 { margin: 8px 0 12px; font-size: clamp(26px, 3vw, 34px); line-height: 1.2; letter-spacing: -.025em; }
-.onboarding p, .onboarding small, .onboarding .contact label { color: var(--color-muted); }
-.onboarding form { display: grid; gap: 20px; }
-.onboarding legend, .onboarding .mode, .onboarding .upload { font-weight: 500; }
-.onboarding small { display: block; margin-top: 3px; font-size: 14px; font-weight: 400; }
-.onboarding input:not([type=radio], [type=file], [type=hidden]), .onboarding textarea {
-  width: 100%;
-  min-width: 0;
-  padding: 9px 12px;
-  border: 1px solid var(--color-control-border);
-  background: var(--color-surface);
-}
-.onboarding .contact { min-height: 46px; border-bottom: 1px solid var(--color-border); padding-bottom: 12px; }
-.onboarding .contact label { flex: 0 0 110px; }
-.onboarding .contact span { overflow-wrap: anywhere; }
-.onboarding .contact button { margin-left: auto; text-decoration: underline; text-underline-offset: 3px; }
-.onboarding .upload, .onboarding .mode {
-  position: relative;
-  cursor: pointer;
-  padding: 20px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-control-border);
-}
-.onboarding .upload:hover, .onboarding .mode:hover { border-color: var(--color-ink); }
-.onboarding .upload:focus-within { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-.onboarding .upload svg { flex: none; }
-.onboarding .upload strong { font-size: 14px; margin-left: auto; white-space: nowrap; }
-.onboarding .upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.onboarding fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.onboarding legend { padding: 0; }
-.onboarding .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.onboarding .pills button {
+p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
+.interview-confirm svg { flex: none; }
+.reply { padding: 0; margin: 0; border: none; min-width: 0; }
+.reply-pills { flex-wrap: wrap; gap: 8px; }
+.reply-pills button {
   display: inline-flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
   padding: 7px 14px;
-  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-full);
-  color: var(--color-ink);
-  font-size: 15px;
-  font-weight: 400;
-  overflow-wrap: anywhere;
+  font-size: 14px;
+  border-color: var(--color-control-border);
 }
-.onboarding .pills button[aria-pressed=true], .onboarding .pills button[aria-pressed=true]:hover {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: var(--color-on-primary);
+.reply-pills button:hover { background: var(--color-subtle); }
+.reply-pills button[aria-pressed=true] { border-color: var(--color-success); color: var(--color-success); }
+.reply-compose { margin-top: 24px; border: 1px solid var(--color-control-border); background: var(--color-bg); }
+.reply-compose:focus-within { border-color: var(--color-ink); }
+.reply-compose input, .reply-compose textarea {
+  display: block;
+  width: 100%;
+  padding: 14px 16px;
+  border: none;
+  background: none;
+  resize: vertical;
 }
-.onboarding .custom { margin-top: 10px; max-width: 300px; }
-.onboarding .custom button { border: 1px solid var(--color-control-border); color: var(--color-ink); }
-.onboarding .mode { padding: 12px 16px; margin-top: 8px; }
-.onboarding .mode:has(:checked) { border-color: var(--color-ink); background: var(--color-subtle); }
-.onboarding input[type=radio] { accent-color: var(--color-primary); width: 18px; height: 18px; margin: 0; flex: none; }
-.onboarding .policy-note, .onboarding [role] { padding: 14px; background: var(--color-surface); font-size: 15px; }
-.onboarding .policy-note b { color: var(--color-ink); }
-.onboarding [role] { margin-bottom: 14px; color: var(--color-success); overflow-wrap: anywhere; }
-.onboarding [role=alert] { color: var(--color-danger); }
-.onboarding footer { padding-top: 20px; border-top: 1px solid var(--color-border); flex-wrap: wrap; }
-.onboarding .primary-button { gap: 10px; }
-.onboarding details { padding-block: 16px; border-bottom: 1px solid var(--color-border); }
-.onboarding summary { font-weight: 500; }
-.onboarding details form { margin-top: 12px; }
-.onboarding details button { justify-self: start; border: 1px solid var(--color-control-border); }
-@media (max-width: 800px) {
-  .career-setup { grid-template-columns: minmax(0, 1fr); margin-top: 24px; gap: 24px; }
-  .onboarding h1 { margin-bottom: 12px; }
-  .onboarding nav { display: flex; overflow: auto; }
-  .onboarding nav button { padding: 8px 12px; gap: 6px; font-size: 14px; outline-offset: -2px; }
-  .onboarding nav button:last-child { margin: 0; border: 0; }
-  .onboarding .upload { padding: 16px; flex-wrap: wrap; }
-  .onboarding .upload span { flex: 1; }
-  .onboarding .contact { flex-wrap: wrap; gap: 4px; }
-  .onboarding .contact label { flex-basis: 100%; font-size: 14px; }
-}
-
-.onboarding .open-provider, .resume-setup {
-  display: inline-flex;
+.reply-compose :is(input, textarea):focus-visible { outline-offset: -2px; }
+.reply-send { padding: 0 12px 12px; flex-wrap: wrap; }
+.reply-send [type=submit] {
+  margin-left: auto;
+  height: 36px;
+  padding-inline: 12px;
+  display: flex;
   align-items: center;
   gap: 8px;
+  background: var(--color-ink);
+  color: var(--color-bg);
+  font-size: 14px;
+  font-weight: 500;
+  border: none;
+}
+.conversation button:disabled { opacity: .6; }
+.interview-upload, .interview-mode {
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  cursor: pointer;
+  margin-bottom: 10px;
+  position: relative;
+}
+.interview-upload:hover, .interview-mode:hover, .interview-mode:has(:checked) { border-color: var(--color-control-border); }
+.interview-upload:focus-within { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+.interview-upload svg, .interview-mode input { flex: none; }
+.interview-upload strong { font-size: 14px; margin-left: auto; white-space: nowrap; }
+.interview-upload small, .interview-mode small { display: block; font-size: 13px; color: var(--color-muted); }
+.interview-upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.interview-mode input { width: 18px; height: 18px; margin: 0; }
+.interview-upload + .primary-button { margin-top: 10px; }
+.conversation footer { border-top: 1px solid var(--color-border); padding: 12px 32px; flex-wrap: wrap; gap: 4px 20px; }
+.interview-link, .conversation footer button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  border: none;
+  background: none;
   padding: 0;
-  border: 0;
-  color: var(--color-ink);
+  color: var(--color-copy);
   text-decoration: underline;
   text-underline-offset: 3px;
-  background: none;
 }
-.resume-setup { margin-top: 20px; }
+.interview > .interview-link { margin-top: 18px; }
+.conversation footer button { min-height: 34px; font-size: 13px; text-decoration: none; color: var(--color-muted); }
+.conversation footer button:last-child { margin-left: auto; }
+.conversation footer button:hover, .interview-link:hover { color: var(--color-ink); }
+@media (max-width: 580px) {
+  .interview { width: calc(100% - 32px); }
+  .interview h1 { font-size: 24px; }
+  .interview select { max-width: 48%; }
+  .interview-transcript { padding: 20px 16px; }
+  .interview-upload { padding: 12px; flex-wrap: wrap; }
+  .interview-upload span { flex: 1 1 140px; }
+  .conversation footer { padding: 10px 16px; gap: 4px 14px; }
+  .conversation footer button:last-child { margin-left: 0; }
+  .reply-send { padding-inline: 8px; gap: 8px; }
+}

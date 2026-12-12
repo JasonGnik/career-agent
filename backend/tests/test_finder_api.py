@@ -243,6 +243,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     judgment = {'scores': dict(technical=68, experience=68, behavioral=68, career=68),
                 'strengths': ['Relevant reporting experience.'], 'gaps': ['Industry unclear.'],
                 'summary': 'Build reporting tools.', 'employment_type': 'Full-time', 'salary': '$99k',
+                'brief': 'Build reports.', 'required_skills': [], 'preferred_skills': [],
                 'criteria_checks': [{'criterion': 'Role match', 'met': False, 'note': 'Reporting is incidental'}]}
     def generate(self, messages, tools, system, *, stage, output_limit):
         reply = {} if stage == 'finder_rewrite' else judgment
@@ -363,6 +364,7 @@ def test_retry_and_invalid_judgments_in_final_run(workspace, monkeypatch, offlin
         checks = json.loads(messages[0]['content'])['requested_checks']
         verdict = {'scores': dict(technical=20, experience=20, behavioral=20, career=20),
                    'strengths': ['Some reporting.'], 'gaps': ['Limited overlap.'], 'summary': 'Reporting.',
+                   'brief': 'Build reports.', 'required_skills': [], 'preferred_skills': [],
                    'criteria_checks': [dict(criterion=k, met=False, note='Weak fit.') for k in checks],
                    'employment_type': None, 'salary': None}
         return ModelReply([{'type': 'tool_use', 'name': tools[0]['name'], 'input': verdict}], stop_reason='tool_use')
@@ -596,3 +598,17 @@ def test_retired_structured_fields_never_affect_ui_judgments_or_limits(workspace
     assert engine['preference_checks'] == engine['dealbreakers'] == engine['must_have_keywords'] == []
     assert engine['candidate_notes'] == '' and not any('preference' in s.lower() for s in engine['selection_guidance'])
     assert (engine['per_branch_search_budget'], engine['backlog_cap'], engine['recency_bonus'], engine['tavily_credit_usd']) == (3, 120, 5, .008)
+
+
+def test_company_and_title_chips_persist_and_reach_finder(workspace, configured):
+    client, store = workspace
+    path = '/finder/criteria?view=selections'
+    selected = {**client.get(path).json(), 'role_categories': ['Data Analyst'], 'excluded_title_terms': ['overnight'],
+                'preferred_companies': ['Paper Kite'], 'excluded_companies': ['Snowy Peaks']}
+    assert client.put('/finder/criteria', json=selected).status_code == 200
+    assert client.get(path).json() == selected
+    run = client.post('/finder/runs').json()
+    frozen = store.get_run(LOCAL_SCOPE, run['id'])['criteria']
+    assert frozen['preferred_companies'] == ['Paper Kite']
+    assert frozen['excluded_companies'] == ['Snowy Peaks']
+    assert 'overnight' in frozen['excluded_title_terms']

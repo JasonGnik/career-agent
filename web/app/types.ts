@@ -29,6 +29,7 @@ export type InterviewQuestion = { id: string; category: string; prompt: string; 
 export type FinderCriteria = {
   role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
   remote_regions: string[]; experience_levels: string[];
+  excluded_title_terms?: string[]; excluded_companies?: string[]; preferred_companies?: string[];
   auto_apply_only?: boolean; prefer_startups: boolean; salary_min: number; posted_within_days: number | null; preferred_posting_days?: number | null; target_count: number; routes: string[];
 };
 export type FinderOptions = {
@@ -56,7 +57,9 @@ export type Ranking = {
   rank_score?: number | null;
   rank_reason?: string | null;
 };
+export type Skill = { label: string; status: 'matched' | 'gap' | 'neutral' };
 export type FinderJob = Ranking & {
+  brief?: string; required_skills?: Skill[]; preferred_skills?: Skill[];
   ats?: string; employer_url?: string;
   company_token?: string | null;
   posting_flag?: boolean | null;

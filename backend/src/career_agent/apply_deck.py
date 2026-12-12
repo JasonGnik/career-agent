@@ -37,6 +37,7 @@ from .deck_defaults import default_file
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
 from .finder.snapshot import apply_posting_details
+from .finder.dossier import dossier
 from .deck_writing import letter_pdf, write_materials
 from .ats_locations import label_country
 from .deck_workday import fill_workday, workday_draft_only_enabled
@@ -501,14 +502,14 @@ def prepared_review_form(card, job, candidate, memories):
     return form
 
 
-def draftable_card(card, application=None):
+def draftable_card(card, application=None, *, include_offline=False):
     application = application or {}
-    return (card and not card.get('offline') and not card.get('submitted_at') and card.get('form')
+    return (card and (include_offline or not card.get('offline')) and not card.get('submitted_at') and card.get('form')
             and card['status'] in ('ready', 'needs_you', 'awaiting_answer', 'needs_manual')
             and not application.get('submitted_at') and application.get('status') in (None, card['status']))
 
 
-def can_write_drafts(db, scope, card):
+def can_write_drafts(db, scope, card, *, include_offline=False):
     if not card:
         return False
     job_id = card['finder_id']
@@ -519,7 +520,7 @@ def can_write_drafts(db, scope, card):
         return False
     row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='application' AND id=?",
                      (scope, app_id(job_id))).fetchone()
-    return draftable_card(card, json.loads(row[0]) if row else None)
+    return draftable_card(card, json.loads(row[0]) if row else None, include_offline=include_offline)
 
 
 DRAFT_ERROR = 'The model could not draft this answer. Enter your own answer.'
@@ -757,7 +758,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             sources = {answer['source'] for answer in answers.values() if answer['value'] and answer['needs_review']}
             if 'profile.experience_years' in sources:
                 raise ValueError('Review the proposed experience range or enter your own answer before approving.')
-            if sources.intersection({'model draft', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
+            if sources.intersection({'model draft', 'profile.response', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
                 raise ValueError('Review the proposed answers or enter your own answers before approving.')
         company = card['job']['company']
         country = eligibility_country(form, card['job'])
@@ -949,9 +950,11 @@ def deck(store, scope):
         history = signals(db, scope, today)
         run = latest_run(db, scope)
         visible = visible_job_ids(db, scope, include_history=True)
-        rows = db.execute("SELECT id,status,posting FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
+        rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
+        assessments = {}
         found_jobs, outside = [], set()
-        for job_id, status, posting in rows:
+        for job_id, status, posting, assessment, strengths, gaps in rows:
+            assessments[job_id] = (assessment, strengths, gaps)
             if job_id not in visible:
                 continue
             job = json.loads(posting)
@@ -998,7 +1001,7 @@ def deck(store, scope):
             card['reason'] = EMAIL_VERIFICATION_REASON
         prior = by_company.get(company_key(job['company']), [])
         card['already_applied'] = max((day for key, day in prior if key != card['id']), default=None)
-        card['job'] = {k:job.get(k) for k in ('company','title','location','url','employer_url','ats',
+        card['job'] = {k:job.get(k) for k in ('company','company_type','company_size','title','location','url','employer_url','ats',
                                                'overall','rank_score','rank_reason','band','employment_type','salary','remote_status','posted_at')}
         form_to_review = None
         eligible = draftable_card(card, applications.get(card['id']))
@@ -1010,6 +1013,9 @@ def deck(store, scope):
             form_to_review = card.get('form') or {}
             card['job']['description'] = job.get('description')
             card['job']['location'], card['job']['snapshot'] = apply_posting_details(job)
+            assessment, strengths, gaps = assessments.get(card['finder_id'], (None, None, None))
+            card['job'].update(dossier(json.loads(assessment or '{}'), json.loads(strengths or '[]'),
+                                       json.loads(gaps or '[]'), job.get('description'), card['job']['snapshot']))
         card['job']['web_fill_supported'] = web_fill_supported(job, form_to_review, card.get('answers'))
         if form_to_review is not None and job.get('ats') == 'workday' and not card.get('workday_on_approval'):
             card['job']['web_fill_supported'] = False

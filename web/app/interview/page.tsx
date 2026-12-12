@@ -3,27 +3,33 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ArrowRight, Check, FileUp, Linkedin, X } from 'lucide-react';
+import { ArrowRight, Check, FileUp, Linkedin } from 'lucide-react';
 import { api } from '../api';
-import { TopBar } from '../shell';
-import type { InterviewQuestion } from '../types';
+import { CommandBar } from '../shell';
 import { ProviderForm, useSettings } from '../settings/provider';
+import type { InterviewQuestion } from '../types';
+import { MissingFact, loadFacts, type Fact } from './missing-fact';
+import { items, Reply, workplaces, type Field } from './reply';
 import '../settings/settings.css';
 import './interview.css';
 
-const steps = [
-  { id: 'documents', title: 'Your résumé', heading: 'Start with your résumé', fields: [] },
-  { id: 'contact', title: 'Contact details', heading: 'How can employers reach you?', fields: ['legal_name', 'email', 'phone', 'city'] },
-  { id: 'search', title: 'Job preferences', heading: 'What should Finder look for?', fields: ['target_roles', 'locations', 'workplace_types', 'salary_floor'] },
-  { id: 'eligibility', title: 'Work eligibility', heading: 'When and where can you work?', fields: ['work_authorization', 'sponsorship', 'start_date'] },
-  { id: 'automation', title: 'Application controls', heading: 'How hands-off should I be?', fields: ['daily_apply_cap', 'autonomy_level'] },
-];
+const topics = {
+  documents: 'Your résumé', contact: 'Contact details', search: 'Job preferences', eligibility: 'Work eligibility',
+  automation: 'Application controls', missing: 'Missing facts', later: 'Optional stories', provider: 'Model and search',
+};
+type Topic = keyof typeof topics;
+const sections: Partial<Record<Topic, string[]>> = {
+  contact: ['legal_name', 'email', 'phone', 'city'],
+  search: ['target_roles', 'locations', 'workplace_types', 'salary_floor'],
+  eligibility: ['work_authorization', 'sponsorship', 'start_date'],
+  automation: ['daily_apply_cap', 'autonomy_level'],
+};
 const modes = [
   ['approve_every', 'Approve every job', 'Review each card and choose Yes or No.'],
   ['auto_ready', 'Auto-apply to ready cards', 'Only when there are no open questions.'],
-  ['auto_threshold', 'Auto-apply above a threshold', 'Only ready cards that also meet your score threshold.'],
+  ['auto_threshold', 'Auto-apply above a threshold', 'Only ready cards above your Finder threshold.'],
 ];
-type Field = { id: string; question: string; type: string; answer: string; fact_id: string | null };
+
 type Setup = {
   questions: Field[];
   documents: string[];
@@ -32,124 +38,64 @@ type Setup = {
   timezone: string;
   threshold: number;
 };
-type Optional = { pending: InterviewQuestion[]; saved: { id: string; label: string; answer: string }[] };
+type Story = { id: string; label: string; answer: string };
+type Optional = { pending: InterviewQuestion[]; saved: Story[] };
+type Turn = { prompt: string; reply: string; confirmation: string };
 
-const contacts: Record<string, string> = { legal_name: 'Legal name', email: 'Email', phone: 'Phone', city: 'City' };
-const roles = ['Software Engineer', 'Product Manager', 'Data Analyst', 'AI Engineer', 'Solutions Engineer', 'QA Engineer'];
-const cities = ['Chicago, IL', 'New York, NY', 'San Francisco Bay Area', 'Seattle, WA', 'Austin, TX'];
-const workplaces = ['Remote', 'Hybrid', 'Onsite'];
-
-function items(answer: string) {
-  return answer.split(';').map(item => item.trim()).filter(Boolean);
-}
-
-function Contact({ id, answer, type }: Field) {
-  const [editing, setEditing] = useState(!answer);
-  return <div className="contact">
-    <label htmlFor={editing ? id : undefined}>{contacts[id]}</label>
-    {editing ? <input id={id} name={id} defaultValue={answer} maxLength={4000} autoFocus={!!answer}
-      type={type === 'phone' ? 'tel' : type} /> : <>
-      <span>{answer}</span>
-      <button type="button" aria-label={'Edit ' + contacts[id]} onClick={() => setEditing(true)}>Edit</button>
-    </>}
-  </div>;
-}
-
-function MultiChoice({ field, options, custom }: { field: Field; options: string[]; custom?: string }) {
-  const [selected, setSelected] = useState(() => items(field.answer));
-  const [draft, setDraft] = useState<string>();
-  const available = options.filter(option => !selected.some(value => value.toLowerCase() === option.toLowerCase()));
-  const addition = draft?.trim();
-  const values = addition && !selected.some(value => value.toLowerCase() === addition.toLowerCase())
-    ? [...selected, addition] : selected;
-  function add() {
-    setSelected(values);
-    setDraft(undefined);
+async function profile(inferWorkplace = true) {
+  const data = await api<Setup>('/profile/onboarding');
+  const locations = data.questions.find(q => q.id === 'locations');
+  const workplace = data.questions.find(q => q.id === 'workplace_types');
+  if (locations?.answer && workplace) {
+    const places = items(locations.answer);
+    const cities = places.filter(city => city.toLowerCase() !== 'remote');
+    locations.answer = cities.join('; ');
+    if (!workplace.fact_id && inferWorkplace) {
+      const remote = cities.length !== places.length;
+      workplace.answer = workplaces.filter(mode => mode === 'Remote' ? remote : cities.length > 0).join('; ');
+    }
   }
-  return <fieldset>
-    <legend>{field.question}</legend>
-    <input type="hidden" name={field.id} value={values.join('; ') || (field.answer ? 'none' : '')} />
-    <div className="pills">
-      {[...selected, ...available].map(value => {
-        const active = selected.includes(value);
-        return <button type="button" key={value} aria-pressed={active}
-          onClick={() => setSelected(active ? selected.filter(item => item !== value) : [...selected, value])}>
-          {value}{active && <X size={14} aria-hidden />}
-        </button>;
-      })}
-      {custom && <button type="button" aria-expanded={draft !== undefined}
-        onClick={() => setDraft(draft === undefined ? '' : undefined)}>+ Other {custom}</button>}
-    </div>
-    {draft !== undefined && <div className="custom">
-      <input autoFocus aria-label={'Other ' + custom} maxLength={200} value={draft} onChange={e => setDraft(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter') { e.preventDefault(); add(); }
-        }} />
-      <button type="button" disabled={!addition} onClick={add}>Add</button>
-    </div>}
-  </fieldset>;
+  return data;
 }
 
-type Preset = [label: string, value: string];
-
-function startDates(): Preset[] {
-  const now = new Date();
-  const year = now.getFullYear(), month = now.getMonth(), day = now.getDate();
-  const date = (offset: number, d: number) => new Date(Date.UTC(year, month + offset, d)).toISOString().slice(0, 10);
-  const nextMonthDays = new Date(year, month + 2, 0).getDate();
-  return [['Immediately', date(0, day)], ['2 weeks', date(0, day + 14)], ['1 month', date(1, Math.min(day, nextMonthDays))]];
+async function saveField(field: Field, answer: string) {
+  const edit = field.fact_id;
+  await api(edit ? '/profile/facts/' + edit : '/profile/onboarding/answers', {
+    method: edit ? 'PATCH' : 'POST',
+    body: JSON.stringify(edit ? { answer } : { question_id: field.id, answer }),
+  });
 }
 
-function SingleChoice({ field, options }: { field: Field; options: Preset[] }) {
-  const { id, question, answer, type } = field;
-  const [value, setValue] = useState(answer);
-  const [custom, setCustom] = useState(!!answer && !options.some(([, v]) => v === answer));
-  return <fieldset>
-    <legend>{question}</legend>
-    <div className="pills">
-      {options.map(([label, v]) => <button type="button" key={v} aria-pressed={!custom && v === value}
-        onClick={() => { setCustom(false); setValue(!custom && value === v && !answer ? '' : v); }}>{label}</button>)}
-      {type !== 'yes_no' && <button type="button" aria-pressed={custom} onClick={() => setCustom(true)}>Custom</button>}
-    </div>
-    {custom ? <input className="custom" autoFocus aria-label={question} name={id} value={value} onChange={e => setValue(e.target.value)}
-      type={type === 'date' ? 'date' : 'number'} min={type === 'date' ? undefined : 0}
-      max={type === 'salary' ? 300000 : undefined} /> : <input type="hidden" name={id} value={value} />}
-    {type === 'salary' && <small>Annual USD, for search only.</small>}
-  </fieldset>;
-}
+const label = (field: Field) => field.id === 'workplace_types' ? 'Which ways of working suit you?' : field.question;
+const storyList = () => api<Optional>('/profile/onboarding/optional');
 
-function Answer({ field }: { field: Field }) {
-  const { id, question, type, answer } = field;
-  if (id === 'target_roles') return <MultiChoice field={field} options={roles} custom="role" />;
-  if (id === 'locations') return <MultiChoice field={field} options={cities} custom="city" />;
-  if (id === 'workplace_types') return <MultiChoice field={field} options={workplaces} />;
-  if (id === 'salary_floor') return <SingleChoice field={field} options={[60, 80, 100, 120, 150, 200].map(k => ['$' + k + 'k', String(k * 1000)])} />;
-  if (id === 'daily_apply_cap') return <SingleChoice field={field} options={['5', '10', '20'].map(n => [n, n])} />;
-  if (id === 'start_date') return <SingleChoice field={field} options={startDates()} />;
-  if (type === 'yes_no') return <SingleChoice field={field} options={[['Yes', 'yes'], ['No', 'no']]} />;
-  if (id === 'autonomy_level') return <fieldset>
-    <legend>{question}</legend>
-    {modes.map(([value, label, note]) => <label className="mode" key={value}>
-      <input type="radio" name={id} value={value} defaultChecked={value === answer} />
-      <span>{label}<small>{note}</small></span>
-    </label>)}
-  </fieldset>;
-  return <Contact {...field} />;
+function Exchange({ prompt, reply, confirmation, privateReply }: Turn & { privateReply?: boolean }) {
+  const [revealed, setRevealed] = useState(false);
+  return <div className="interview-turn">
+    <p>{prompt}</p>
+    <p className="interview-bubble">
+      {privateReply ? <button className="interview-link" onClick={() => setRevealed(!revealed)}>
+        {revealed ? reply : 'Show my saved answer'}</button> : reply}
+    </p>
+    <p className="interview-confirm"><Check size={15} aria-hidden /> {confirmation}</p>
+  </div>;
 }
 
 export default function InterviewPage() {
   const router = useRouter();
   const { settings, setSettings, error: settingsError } = useSettings();
-  const [step, setStep] = useState(0);
-  const provider = step === -1;
+  const [topic, setTopic] = useState<Topic>('documents');
+  const [index, setIndex] = useState(0);
   const [setup, setSetup] = useState<Setup>();
   const [optional, setOptional] = useState<Optional>();
+  const [editing, setEditing] = useState<Story>();
+  const [facts, setFacts] = useState<Fact[]>();
+  const [factsError, setFactsError] = useState('');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [cap, setCap] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const current = steps[step];
-  const last = step === steps.length - 1;
-  const later = step === steps.length;
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -160,51 +106,57 @@ export default function InterviewPage() {
     finally { setBusy(false); }
   }
 
-  async function load() {
-    const profile = await api<Setup>('/profile/onboarding');
-    const locations = profile.questions.find(q => q.id === 'locations');
-    const workplace = profile.questions.find(q => q.id === 'workplace_types');
-    if (locations?.answer && workplace) {
-      const places = items(locations.answer);
-      const cities = places.filter(city => city.toLowerCase() !== 'remote');
-      locations.answer = cities.join('; ');
-      if (!workplace.fact_id) {
-        const remote = cities.length !== places.length;
-        workplace.answer = workplaces.filter(mode => mode === 'Remote' ? remote : cities.length > 0).join('; ');
-      }
+  async function refreshFacts() {
+    setFactsError('');
+    try { setFacts(await loadFacts()); }
+    catch (reason) {
+      setFacts(undefined);
+      setFactsError(reason instanceof Error ? reason.message : 'Could not load missing facts.');
     }
-    setSetup(profile);
+  }
+
+  function navigate(next: Topic, position = 0, keepHistory = false) {
+    setTopic(next);
+    setIndex(position);
+    setError('');
+    setNotice('');
+    setEditing(undefined);
+    if (!keepHistory) {
+      setTurns([]);
+      setCap(undefined);
+    }
+    history.replaceState(null, '', '#' + next);
+    if (next === 'later') void run(async () => setOptional(await storyList()));
+  }
+
+  function resume(data: Setup, keepHistory = false) {
+    const first = data.questions.find(q => !q.answer) ?? data.questions.find(q => q.id === 'daily_apply_cap');
+    const next = (Object.keys(sections) as Topic[]).find(key => first && sections[key]?.includes(first.id));
+    if (next && first) navigate(next, sections[next]!.indexOf(first.id), keepHistory);
+    else navigate('contact');
   }
 
   useEffect(() => {
-    const index = steps.findIndex(item => '#' + item.id === location.hash);
-    if (location.hash === '#provider') setStep(-1);
-    else if (index >= 0) setStep(index);
+    void refreshFacts();
     void run(async () => {
-      await load();
-      if (location.hash === '#later') {
-        setStep(steps.length);
-        await loadOptional();
-      }
+      const data = await profile();
+      setSetup(data);
+      const hash = location.hash.slice(1);
+      if (Object.hasOwn(topics, hash)) navigate(hash as Topic);
+      else if (data.documents.length || data.questions.some(q => q.fact_id)) resume(data);
     });
   }, []);
 
-  useEffect(() => {
-    document.querySelector('.onboarding button[aria-current]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-  }, [step]);
-
-  function navigate(index: number) {
-    setStep(index);
-    setNotice('');
-    setError('');
-    history.replaceState(null, '', index === -1 ? '#provider' : '#' + (steps[index]?.id ?? 'later'));
-    window.scrollTo(0, 0);
-    if (index === steps.length) void run(loadOptional);
-  }
-
-  async function loadOptional() {
-    setOptional(await api<Optional>('/profile/onboarding/optional'));
-  }
+  const ids = sections[topic];
+  const field = setup?.questions.find(q => q.id === ids?.[index]);
+  const fact = facts?.[index];
+  const pending = optional?.pending[index];
+  const story = editing ?? (pending && { id: pending.id, label: pending.prompt, answer: '' });
+  const prior = field && setup?.questions.slice(0, setup.questions.indexOf(field)).filter(q => q.answer).at(-1);
+  const privateReply = !!prior && sections.contact?.includes(prior.id);
+  const historyItems = turns.length || !prior || !field ? turns : [
+    { prompt: label(prior), reply: prior.answer, privateReply, confirmation: 'Saved in your profile.' },
+  ];
 
   function upload(kind: string, file: File) {
     void run(async () => {
@@ -212,91 +164,98 @@ export default function InterviewPage() {
       const body = new FormData();
       body.append('file', file);
       await api('/profile/import/' + kind, { method: 'POST', body });
-      await load();
-      setNotice('Imported ' + file.name + '. Review the details in the next steps.');
+      setSetup(await profile());
+      void refreshFacts();
+      setNotice('Imported ' + file.name + '. I’ll use these details to skip questions you’ve answered.');
     });
   }
 
-  const fields = setup?.questions.filter(q => current?.fields.includes(q.id)) ?? [];
-
-  async function save(form: FormData) {
-    if (!setup) return;
-    if (last) {
-      await api('/profile/autonomy', { method: 'PUT', body: JSON.stringify({
-        daily_apply_cap: Number(form.get('daily_apply_cap') || setup.policy.daily_apply_cap),
-        autonomy_level: form.get('autonomy_level'),
-      }) });
-      router.push('/apply');
-      return;
-    }
-    try {
-      for (const field of fields) {
-        const answer = String(form.get(field.id) ?? '').trim();
-        const saveLegacyWorkplace = field.id === 'workplace_types' && !field.fact_id && !!field.answer &&
-          form.get('locations') !== fields.find(q => q.id === 'locations')?.answer;
-        if (!answer || (answer === field.answer && !saveLegacyWorkplace)) continue;
-        if (field.fact_id) {
-          await api('/profile/facts/' + field.fact_id, { method: 'PATCH', body: JSON.stringify({ answer }) });
-        } else {
-          await api('/profile/onboarding/answers', { method: 'POST', body: JSON.stringify({ question_id: field.id, answer }) });
-        }
-      }
-    } finally {
-      await load();
-    }
-    navigate(step + 1);
+  function advance() {
+    if (ids && index + 1 < ids.length) {
+      setIndex(index + 1);
+      setError('');
+      setNotice('');
+    } else if (topic === 'automation') router.push('/apply');
+    else if (topic === 'contact') navigate('search', 0, true);
+    else if (topic === 'search') navigate('eligibility', 0, true);
+    else navigate('automation', 0, true);
   }
 
-  function saveOptional(id: string, answer: string, edit: boolean) {
+  function answerField(answer: string) {
+    if (!field || !setup) return;
     void run(async () => {
-      const fact = await api<{ confidence: number }>(edit ? '/profile/facts/' + id : '/profile/interview/answers', {
-        method: edit ? 'PATCH' : 'POST', body: JSON.stringify(edit ? { answer } : { question_id: id, answer }),
+      const policy = field.id === 'daily_apply_cap';
+      if (policy) setCap(Number(answer));
+      else if (field.answer !== answer) {
+        const workplace = setup.questions.find(q => q.id === 'workplace_types');
+        if (field.id === 'locations' && workplace?.answer && !workplace.fact_id) {
+          await saveField(workplace, workplace.answer);
+        }
+        await saveField(field, answer);
+        setSetup(await profile(field.id !== 'locations'));
+      }
+      setTurns(current => [...current, {
+        prompt: label(field), reply: answer,
+        confirmation: policy ? 'I’ll save your limit with your application controls.' : 'Saved to your profile.',
+      }]);
+      advance();
+    });
+  }
+
+  function answerStory(answer: string) {
+    if (!story) return;
+    void run(async () => {
+      const result = await api<{ confidence: number }>(editing ? '/profile/facts/' + story.id : '/profile/interview/answers', {
+        method: editing ? 'PATCH' : 'POST',
+        body: JSON.stringify(editing ? { answer } : { question_id: story.id, answer }),
       });
-      await loadOptional();
-      setNotice(fact.confidence ? 'Answer saved.' : 'Please clarify your answer using the format in the question.');
+      setOptional(await storyList());
+      setIndex(0);
+      setEditing(undefined);
+      setTurns(current => [...current, {
+        prompt: story.label, reply: answer, confirmation: result.confidence >= .8
+          ? 'Saved to your profile.' : 'Please clarify using the format in the question.',
+      }]);
     });
   }
 
   return <>
-    <TopBar context={<Link href="/apply">Application review →</Link>} />
-    <main className="career-setup">
-      <aside className="onboarding">
-        <h1>Career setup</h1>
-        <nav aria-label="Setup steps">
-          <button disabled={busy} aria-current={provider ? 'step' : undefined}
-            onClick={() => navigate(-1)}>Model and search</button>
-          {steps.map((item, index) => <button key={item.id} disabled={busy}
-            aria-current={step === index ? 'step' : undefined} onClick={() => navigate(index)}>
-            <span>{index + 1}</span>{item.title}
-          </button>)}
-          <button disabled={busy} aria-current={later ? 'step' : undefined}
-            onClick={() => navigate(steps.length)}>Optional · Later</button>
-        </nav>
-      </aside>
-      {provider ? <section>
+    <CommandBar current="Interview" />
+    <main className="interview">
+      <header>
+        <h1>Career interview</h1>
+        <select aria-label="Interview topic" value={topic} disabled={busy}
+          onChange={e => navigate(e.target.value as Topic)}>
+          {Object.entries(topics).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+        </select>
+      </header>
+      {topic === 'provider' ? <>
         {settings ? <ProviderForm settings={settings} onSettings={setSettings} />
           : <p role={settingsError ? 'alert' : 'status'}>{settingsError || 'Loading settings…'}</p>}
-        <button className="resume-setup" onClick={() => navigate(0)}>Back to résumé <ArrowRight size={18} /></button>
-      </section> : <section className="onboarding" aria-busy={busy}>
-        <p className="step-count">{later ? 'Optional' : 'Step ' + (step + 1) + ' of ' + steps.length}</p>
-        <h2>{current?.heading ?? 'Stories and extra details'}</h2>
-        {error && <p role="alert">{error}</p>}
-        {notice && <p role="status">{notice}</p>}
-        {!setup && (error ? <button onClick={() => run(load)}>Try again</button> : 'Loading your profile…')}
-        {setup && !later && <form key={step} onSubmit={event => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          void run(() => save(form));
-        }}>
-          {step === 0 ? <>
-            {settings && !settings.live_enabled
-              ? <p className="policy-note">Résumé import works offline. To draft answers, <button type="button"
-                className="open-provider" disabled={busy} onClick={() => navigate(-1)}>connect a model and enable live mode</button>.</p>
-              : <p>We’ll fill in your contact details and work history. You can edit your details next.</p>}
+        <button className="interview-link" onClick={() => navigate('documents')}>Back to résumé <ArrowRight size={16} /></button>
+      </> : <section className="conversation" aria-label="Interview conversation" aria-busy={busy}>
+        <div className="interview-transcript" aria-live="polite">
+          {historyItems.length > 1 && <details>
+            <summary>Earlier replies ({historyItems.length - 1})</summary>
+            {historyItems.slice(0, -1).map((turn, i) => <Exchange key={i} {...turn} />)}
+          </details>}
+          {historyItems.length > 0 && <Exchange key={historyItems.at(-1)!.prompt} {...historyItems.at(-1)!} />}
+          <div className="interview-speaker">Career Agent
+            {ids && <span>{topics[topic]} · {index + 1} of {ids.length}</span>}
+            {topic === 'missing' && fact && <span>{facts!.length - index} left</span>}
+          </div>
+          {error && <p role="alert">{error}</p>}
+          {notice && <p role="status">{notice}</p>}
+          {!setup && (error ? <button onClick={() => run(async () => setSetup(await profile()))}>Try again</button> : 'Loading your profile…')}
+          {setup && topic === 'documents' && <>
+            <h2>Start with your résumé</h2>
+            <p>I can fill in your contact details and work history. You can edit anything I find.</p>
+            {settings && !settings.live_enabled && <p>Résumé import works offline. To draft answers, <button
+              className="interview-link" disabled={busy} onClick={() => navigate('provider')}>connect a model and enable live mode</button>.</p>}
             {['resume', 'linkedin'].map(kind => {
               const resume = kind === 'resume';
               const imported = setup.documents.includes(kind);
-              return <label className="upload" key={kind}>
+              return <label className="interview-upload" key={kind}>
                 {imported ? <Check /> : resume ? <FileUp /> : <Linkedin />}
                 <span>{resume ? 'Upload résumé' : 'LinkedIn PDF · Optional'}
                   <small>{resume ? 'PDF, DOCX, TXT or Markdown · 5 MB max' : 'Use LinkedIn’s Save to PDF export · 5 MB max'}</small>
@@ -310,45 +269,72 @@ export default function InterviewPage() {
                   }} />
               </label>;
             })}
-          </> : last ? <p>Your limit includes manual submissions and resets at midnight ({setup.timezone}). Set it to zero to pause. Your Finder threshold is {setup.threshold}/100.</p>
-            : <p>{step === 1 ? 'Review your details. You can leave missing fields blank.' : 'Choose what applies. You can skip any question.'}</p>}
-          {fields.map(field => <Answer key={field.id} field={field} />)}
-          {last && <p className="policy-note">
-            <b>{setup.submit_enabled ? 'Live submission is enabled.' : 'Draft only. Live submission is disabled.'}</b>{' '}
-            Automatic applications pause for questions, CAPTCHAs, email codes and missing accounts.
-          </p>}
-          <footer>
-            <button className="primary-button" disabled={busy}>
-              {busy ? 'Working…' : last ? 'Save and open review' : step ? 'Save and continue' : 'Continue'} <ArrowRight size={18} />
-            </button>
-            <button type="button" disabled={busy} onClick={() => last ? router.push('/apply') : navigate(step + 1)}>Skip this step</button>
-          </footer>
-        </form>}
-        {later && <>
-          <p>{optional && !optional.pending.length && !optional.saved.length
-            ? 'No extra questions right now. You can ' : 'These answers help with future drafts. Skip any prompt or '}
-            <Link href="/apply">open application review</Link>.</p>
-          {optional?.saved.map(item => <OptionalAnswer key={item.id} label={item.label} answer={item.answer}
-            busy={busy} onSave={value => saveOptional(item.id, value, true)} />)}
-          {optional?.pending.map(q => <OptionalAnswer key={q.id} label={q.prompt} busy={busy}
-            onSave={value => saveOptional(q.id, value, false)} />)}
-        </>}
+            <button className="primary-button" disabled={busy} onClick={() => resume(setup)}>Continue <ArrowRight size={16} aria-hidden /></button>
+          </>}
+          {field && setup && <>
+            <h2>{label(field)}</h2>
+            {topic === 'contact' && index > 0 && setup.questions.slice(0, index).some(q => q.answer) && <details>
+              <summary>Review contact details</summary>
+              {setup.questions.slice(0, index).map((q, i) => q.answer && <button key={q.id}
+                disabled={busy} className="interview-link" onClick={() => navigate('contact', i)}>Edit {q.answer}</button>)}
+            </details>}
+            {field.id === 'salary_floor' && <p>Annual USD, for search only.</p>}
+            {field.id === 'daily_apply_cap' && <p>Your limit includes manual submissions and resets at midnight ({setup.timezone}). Set it to zero to pause.</p>}
+            {field.id === 'autonomy_level' ? <form onSubmit={event => {
+              event.preventDefault();
+              const body = JSON.stringify({
+                daily_apply_cap: cap ?? setup.policy.daily_apply_cap, autonomy_level: new FormData(event.currentTarget).get('mode'),
+              });
+              void run(async () => {
+                await api('/profile/autonomy', { method: 'PUT', body });
+                router.push('/apply');
+              });
+            }}>
+              {modes.map(([value, title, note]) => <label className="interview-mode" key={value}>
+                <input type="radio" name="mode" value={value} defaultChecked={field.answer === value} disabled={busy} />
+                <span>{title}<small>{note}</small></span>
+              </label>)}
+              <p><strong>{setup.submit_enabled ? 'Live submission is enabled.' : 'Draft only. Live submission is disabled.'}</strong>{' '}
+                Up to {cap ?? setup.policy.daily_apply_cap} per day. Finder threshold {setup.threshold}/100.
+                Automatic applications pause for questions, CAPTCHAs, email codes and missing accounts.</p>
+              <button disabled={busy} className="primary-button">Save and open review <ArrowRight size={16} aria-hidden /></button>
+            </form> : <Reply key={field.id} field={field} send={answerField} busy={busy} />}
+          </>}
+          {topic === 'missing' && (factsError ? <>
+            <p role="alert">{factsError}</p><button onClick={refreshFacts}>Try again</button>
+          </> : !facts ? 'Checking your deck…' : fact ? <>
+            <p>{fact.companies.join(' · ')} · Saved answers carry over to matching questions.</p>
+            <MissingFact key={fact.finder_id + '/' + fact.field_id} fact={fact} disabled={busy} onBusy={setBusy}
+              onSaved={async answer => {
+                setTurns(current => [...current, { prompt: fact.label, reply: answer, confirmation: 'Saved to your profile and answers.' }]);
+                await refreshFacts();
+              }} />
+          </> : <p>{facts.length ? 'That’s the last question. You can revisit skipped answers later.' :
+            'No shared questions left. Check individual applications for uploads and acknowledgements.'} <Link href="/apply">Open review</Link></p>)}
+          {topic === 'later' && optional && <>
+            {story ? <>
+              <h2>{story.label}</h2>
+              <Reply key={story.id} field={{ id: story.id, answer: story.answer, question: story.label, type: 'story', fact_id: null }}
+                send={answerStory} busy={busy} />
+            </> : <p>No more stories for now. <Link href="/apply">Open review</Link></p>}
+            {optional.saved.length > 0 && <details>
+              <summary>Saved answers ({optional.saved.length})</summary>
+              {optional.saved.map(item => <button className="interview-link" key={item.id} disabled={busy}
+                onClick={() => setEditing(item)}>Edit {item.label}</button>)}
+            </details>}
+          </>}
+        </div>
+        <footer>
+          {field && index > 0 && <button disabled={busy} onClick={() => navigate(topic, index - 1)}>Previous</button>}
+          {field && <button disabled={busy} onClick={advance}>Skip question</button>}
+          {((topic === 'missing' && fact) || (topic === 'later' && story)) && <button disabled={busy}
+            onClick={() => editing ? setEditing(undefined) : setIndex(index + 1)}>{editing ? 'Cancel edit' : 'Skip question'}</button>}
+          {topic !== 'missing' && <button disabled={busy} onClick={() => navigate('missing')}>
+            Missing facts {facts && '· ' + facts.length}</button>}
+          {topic !== 'later' && <button disabled={busy} onClick={() => navigate('later')}>Optional stories</button>}
+          <button disabled={busy} onClick={() => navigate('provider')}>Model and search</button>
+        </footer>
       </section>}
     </main>
   </>;
-}
-
-function OptionalAnswer({ label, answer, busy, onSave }: {
-  label: string; answer?: string; busy: boolean; onSave: (value: string) => void;
-}) {
-  return <details>
-    <summary>{label}</summary>
-    <form onSubmit={event => {
-      event.preventDefault();
-      onSave(String(new FormData(event.currentTarget).get('answer')));
-    }}>
-      <textarea name="answer" required aria-label="Your answer" defaultValue={answer} maxLength={4000} />
-      <button disabled={busy}>{answer ? 'Save changes' : 'Save answer'}</button>
-    </form>
-  </details>;
 }

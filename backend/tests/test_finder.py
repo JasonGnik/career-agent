@@ -42,6 +42,9 @@ def job(n=1, **changes):
 
 def scoring(value=90, **extra):
     return {'scores': dict.fromkeys(('technical', 'experience', 'behavioral', 'career'), value),
+            'brief': 'Build reports and share results with the sales team.',
+            'required_skills': [{'label': 'SQL', 'status': 'matched'}],
+            'preferred_skills': [{'label': 'Tableau', 'status': 'neutral'}],
             'strengths': ['SQL reporting experience.'], 'gaps': ['Domain knowledge is unverified.'], **extra}
 
 
@@ -993,3 +996,31 @@ def test_explicit_eligibility_requirements(description, location, reason):
                                                           'can_meet_clearance': False},
                                                   'Canada': {'citizen': False, 'authorized': False}})
     assert eligibility(job(description=description, location=location), prefs)[0] == reason
+
+
+def test_single_judgment_produces_a_compact_dossier_for_review(tmp_path):
+    model = ScriptedModel()
+    runner = graph(tmp_path, [job()], model)
+    (saved,), _ = runner.run()
+    assert [stage for stage, _ in model.calls] == ['finder_rewrite', 'finder_judge/one']
+    assert saved['brief'] == 'Build reports and share results with the sales team.'
+    assert saved['required_skills'] == [{'label': 'SQL', 'status': 'matched'}]
+    assert saved['preferred_skills'] == [{'label': 'Tableau', 'status': 'neutral'}]
+
+
+@pytest.mark.parametrize('label', ['The candidate has extensive data analysis experience', 'Knows SQL.', '<b>SQL</b>'])
+def test_finder_rejects_prose_in_skill_chips(label):
+    reply = judge(ScriptedModel(decide=lambda _: scoring(required_skills=[dict(label=label, status='gap')])),
+                  job(), criteria(), [])
+    assert reply.value is None and 'required_skills' in reply.error
+
+
+def test_named_employers_break_ties_and_exclusions_skip_judgment(tmp_path):
+    rows = [job(1, company='Paper Kite LLC'), job(2, company='Winter Sun'), job(3, company='Snowy Peaks Inc.'),
+            job(4, company='Fall Leaves', title='Data Analyst, Overnight')]
+    choices = criteria(excluded_title_terms=['overnight'], excluded_companies=['Paper Kite'],
+                       preferred_companies=['snowy peaks'])
+    runner = graph(tmp_path, rows, config=choices)
+    ranked, summary = runner.run()
+    assert [r['company'] for r in ranked] == ['Snowy Peaks Inc.', 'Winter Sun']
+    assert summary['overall']['judged'] == 2

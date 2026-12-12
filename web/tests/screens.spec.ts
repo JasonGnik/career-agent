@@ -20,8 +20,8 @@ test('landing and optional interview prompts', async ({ page }) => {
   await page.getByText(/what was the action/).click();
   const answer = page.getByRole('textbox', { name: 'Your answer' });
   await answer.fill('I led the rollout of a scheduling tool with clinic teams. I worked on-site to help staff use the new workflow.');
-  await page.getByRole('button', { name: 'Save answer' }).click();
-  await expect(page.getByRole('status')).toHaveText('Answer saved.');
+  await page.getByRole('button', { name: 'Send answer' }).click();
+  await expect(page.getByText('Saved to your profile.')).toBeVisible();
   await expect(page.getByText(/what was the result/)).toBeVisible();
   await capture(page, '02-interview');
 });

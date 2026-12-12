@@ -79,6 +79,7 @@ def find(page, store):
             '"Built a sample reporting tool"','resume','fixture','Built a sample reporting tool.',1,'active',?,?)""",
             (SCOPE, now(), now()))
     page.goto(BASE + '/finder')
+    page.locator('summary').filter(has_text='Search settings').click()
     page.get_by_role('slider', name='Number of jobs').press('Home')
     page.get_by_role('button', name='Find jobs').click()
     expect(page.get_by_role('heading', name='Finding jobs')).to_be_visible()
@@ -98,10 +99,11 @@ def walkthrough(page, store, evidence):
 
     def draft(provider):
         number = prepare(store)
-        page.goto(BASE + '/apply')
+        page.goto(BASE + f'/apply?card={number}')
+        article = page.get_by_role('article')
+        expect(article).to_have_attribute('aria-busy', 'false', timeout=15000)
+        page.get_by_role('button', name='drafted').click()
         answer = page.get_by_role('region', name='Proposed application').get_by_label(QUESTION)
-        if provider == 'anthropic' and answer.input_value() == ANSWER:
-            click('Next card')
         expect(answer).to_have_value(ANSWER, timeout=10000)
         card = store.get(SCOPE, 'apply_card', f'finder-{number}')
         events = store.events(SCOPE, card['answer_draft_run_id'])
@@ -117,12 +119,11 @@ def walkthrough(page, store, evidence):
     expect(page.get_by_text('Start with your résumé')).to_be_visible()
     shot('01-onboarding')
     click('Continue')
-    click('Save and continue')
-    click('QA Engineer')
-    click('Chicago, IL')
-    click('Remote')
-    click('Save and continue')
-    click('Save and continue')
+    page.get_by_label('Interview topic').select_option('search')
+    for answer in ('QA Engineer', 'Chicago, IL', 'Remote'):
+        click(answer)
+        click('Send answer')
+    expect(page.get_by_role('button', name='$100k')).to_be_visible()
     page.get_by_role('button', name='Model and search').click()
     page.get_by_role('radio', name='Codex CLI').check()
     click('Test connection')
