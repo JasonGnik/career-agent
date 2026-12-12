@@ -49,18 +49,6 @@ export default function LabelPage() {
     finally { locked.current = false; setBusy(false); }
   }, [job]);
 
-  useEffect(() => {
-    if (!job) return;
-    function keydown(e: KeyboardEvent) {
-      if (e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing ||
-          (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('textarea,input,select')))) return;
-      const key = e.key.toLowerCase();
-      if (key === 'y' || key === 'n') { e.preventDefault(); void decide(key === 'y' ? 'yes' : 'no'); }
-    }
-    window.addEventListener('keydown', keydown);
-    return () => window.removeEventListener('keydown', keydown);
-  }, [job, decide]);
-
   const remaining = batch?.jobs.length ?? 0;
   const total = batch?.total ?? 0;
   const labeled = batch?.labeled ?? 0;

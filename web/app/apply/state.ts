@@ -1,4 +1,4 @@
-import type { JobSnapshot } from '../types';
+import type { JobSnapshot, Ranking } from '../types';
 
 export type Value = string | string[] | null;
 export type Field = {id: string; name?:string; label: string; type: string; raw_type?:string; required: boolean; alternative_group?: string;
@@ -6,7 +6,7 @@ export type Field = {id: string; name?:string; label: string; type: string; raw_
 export type Answer = {value: Value; source: string; reason: string; needs_review: boolean;
   evidence?: {quote?: string; source_kind?:string; source_ref?:string; source_url?:string; id?:string; finder_id?:number}[]};
 export type Card = {finder_id: number; version: number; deferred_at?:string; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
-  job: {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
+  job: Ranking & {title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
     salary?: string; overall?: number; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};
     description?: string | null; posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];

@@ -6,7 +6,6 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { TopBar } from '../shell';
 import type { FinderCriteria, FinderOptions, FinderEvents, FinderJob, FinderProfile, FinderRun, FinderStatus } from '../types';
-import { SkipReason } from '../skip-reason';
 import { CriteriaForm } from './criteria-form';
 import { RunOutcome } from './run-outcome';
 import { JobCard, type Decision } from './job-card';
@@ -32,10 +31,9 @@ function Finder() {
   const [run, setRun] = useState<FinderRun | null>(null);
   const [view, setView] = useState(emptyProgress);
   const [jobs, setJobs] = useState<FinderJob[]>([]);
-  const [index, setIndex] = useState(0);
+  const [reviewed, setReviewed] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [skipping, setSkipping] = useState(false);
   const locked = useRef(false);
   const [retry, setRetry] = useState(0);
 
@@ -48,7 +46,7 @@ function Finder() {
       .then(([c, s, latest, rows, loadedProfile, catalog]) => {
         if (ctrl.signal.aborted) return;
         const queue = unread(rows);
-        setOptions(catalog); setProfile(loadedProfile); setCriteria(c); setStatus(s); setRun(latest); setJobs(queue); setIndex(0); setError('');
+        setOptions(catalog); setProfile(loadedProfile); setCriteria(c); setStatus(s); setRun(latest); setJobs(queue); setReviewed(0); setError('');
         setScreen(latest && active(latest) ? 'running' : !applicationSearch && (queue.length || latest) ? 'results' : 'criteria');
       }).catch(err => { if (!ctrl.signal.aborted) setError(errorText(err)); });
     return () => ctrl.abort();
@@ -70,7 +68,7 @@ function Finder() {
         else if (applicationSearch) setScreen('results');
         else {
           const rows = await api<FinderJob[]>('/finder/backlog', { signal: ctrl.signal });
-          if (!ctrl.signal.aborted) { setJobs(unread(rows)); setIndex(0); setScreen('results'); }
+          if (!ctrl.signal.aborted) { setJobs(unread(rows)); setReviewed(0); setScreen('results'); }
         }
       } catch (err) {
         if (!ctrl.signal.aborted) { setError(errorText(err)); timer = setTimeout(poll, 3000); }
@@ -93,29 +91,23 @@ function Finder() {
     } catch (err) { setError(errorText(err)); }
     finally { locked.current = false; setBusy(false); }
   }
-  const job = applicationSearch ? undefined : jobs[index];
+  const job = applicationSearch ? undefined : jobs[0];
   const decide = useCallback(async (feedback: Decision, note?: string) => {
     if (locked.current || !job) return;
-    if (feedback === 'no' && note === undefined) { setSkipping(true); return; }
     locked.current = true; setBusy(true); setError('');
     try {
       await api('/finder/jobs/' + job.id + '/feedback', { method: 'POST', body: JSON.stringify({feedback, note}) });
-      setSkipping(false); setIndex(i => i + 1);
+      try {
+        setJobs(unread(await api<FinderJob[]>('/finder/backlog')));
+      } catch {
+        setJobs(current => current.slice(1));
+        setError('Decision saved. Could not refresh rankings.');
+      }
+      setReviewed(i => i + 1);
     } catch (err) { setError(errorText(err)); }
     finally { locked.current = false; setBusy(false); }
   }, [job]);
-  useEffect(() => {
-    if (screen !== 'results' || !job || skipping) return;
-    function keydown(e: KeyboardEvent) {
-      if (e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing ||
-          (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('textarea,input,select')))) return;
-      const key = e.key.toLowerCase();
-      if (key === 'y' || key === 's') { e.preventDefault(); void decide(key === 'y' ? 'yes' : 'no'); }
-    }
-    window.addEventListener('keydown', keydown);
-    return () => window.removeEventListener('keydown', keydown);
-  }, [screen, job, decide, skipping]);
-  const counter = (index + 1) + ' of ' + jobs.length;
+  const counter = (reviewed + 1) + ' of ' + (reviewed + jobs.length);
   return <><TopBar context={<><span>Finder{job && screen === 'results' ? ' · ' + counter : ''}</span>
     {screen === 'results' && <button className="finder-new" disabled={busy} onClick={() => { setScreen('criteria'); setError(''); }}>New search</button>}
     {applicationSearch && screen !== 'results' && <Link className="finder-new" href="/apply">Application review</Link>}</>} />
@@ -129,8 +121,9 @@ function Finder() {
         <RunOutcome run={run} />
         <Link className="rv-approve" href="/apply">Open application review</Link>
       </article>}
-      {screen === 'results' && !applicationSearch && (job ? <JobCard job={job} counter={counter} busy={busy} error={error} onDecide={decide}>{skipping && <SkipReason busy={busy} onCancel={() => setSkipping(false)} onSave={note => decide('no', note)}/>}<RunOutcome run={run} /></JobCard> :
-        <article className="rv-card"><p className="rv-kicker">Finder</p><h1>{jobs.length ? 'All caught up.' : 'No jobs to review.'}</h1>
+      {screen === 'results' && !applicationSearch && (job ? <JobCard key={job.id} job={job} counter={counter} busy={busy} error={error} onDecide={decide}><RunOutcome run={run} /></JobCard> :
+        <article className="rv-card"><p className="rv-kicker">Finder</p><h1>{reviewed ? 'All caught up.' : 'No jobs to review.'}</h1>
+          {error && <p className="rv-message" role="alert">{error}</p>}
           <RunOutcome run={run} /></article>)}
     </main></>;
 }

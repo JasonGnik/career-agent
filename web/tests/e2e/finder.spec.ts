@@ -4,9 +4,9 @@ import { zero } from '../../app/finder/progress';
 import type { FinderCriteria, FinderEvent, FinderJob, FinderRun } from '../../app/types';
 
 async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvailable = true) {
-  const state = { started: false, finish: false, showSkip: false, labels: [] as string[], criteria: null as FinderCriteria | null };
-  const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.routes };
   const rows: FinderJob[] = [opening, { ...opening, id: 2, title: 'Implementation Engineer' }];
+  const state = { rows, started: false, finish: false, showSkip: false, labels: [] as string[], criteria: null as FinderCriteria | null };
+  const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.routes };
   const counts = { ...zero(), good_saved: 1, jobs_found: 3, unique: 2, passed_filter: 2 };
   const events: FinderEvent[] = [
     { id: 1, kind: 'rewrite', titles: ['Engineer'] },
@@ -134,7 +134,9 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   await expect(card).toContainText('2 of 2');
   await page.keyboard.press('s');
   await page.getByRole('button', {name:'Too senior'}).click();
+  const skip = page.waitForRequest(request => request.url().endsWith('/finder/jobs/2/feedback'));
   await page.getByRole('button', {name:'Confirm skip'}).click();
+  expect((await skip).postDataJSON()).toEqual({feedback:'no', note:'Too senior'});
   await expect(page.getByRole('heading',{name:'All caught up.'})).toBeVisible();
   expect(state.labels).toEqual(['1:yes','2:no']);
   await page.reload();
@@ -142,6 +144,38 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   await expect(card).toContainText('Scanned 5 jobs · 3 title-matched · 2 judged · 2 saved · $0.03');
   await page.getByRole('button',{name:'New search'}).click();
   await expect(page.getByRole('button',{name:'Find jobs'})).toBeVisible();
+});
+
+test('No immediately advances to the newly ranked jobs and explains changes to fit', async ({page}) => {
+  const state = await mockFinder(page, true);
+  state.finish = true;
+  state.rows.push({...opening, id: 3, title: 'Data Analyst'});
+  await page.goto('/finder');
+  const card = page.getByRole('article');
+  await expect(card).toContainText('1 of 3');
+  state.rows[1] = {...state.rows[1], rank_score: 80, rank_reason: '−2 points for similar roles you skipped'};
+  state.rows.reverse();
+  await card.getByRole('button', {name: 'No', exact: true}).click();
+  await expect(card.getByRole('heading', {name: 'Data Analyst'})).toBeVisible();
+  await expect(card).toContainText('2 of 3');
+  await page.keyboard.press('n');
+  await expect(card.getByRole('heading', {name: 'Implementation Engineer'})).toBeVisible();
+  await expect(card).toContainText('Overall 82/100');
+  await expect(card).toContainText('Rank score 80/100 · −2 points for similar roles you skipped');
+  await expect(card).toContainText('3 of 3');
+  expect(state.labels).toEqual(['1:no','3:no']);
+});
+
+test('a failed ranking refresh does not prompt for the same decision twice', async ({page}) => {
+  const state = await mockFinder(page, true);
+  state.finish = true;
+  await page.goto('/finder');
+  await expect(page.getByRole('heading', {name: opening.title})).toBeVisible();
+  await page.route('**/api/finder/backlog', route => route.fulfill({status: 503}));
+  await page.keyboard.press('n');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Decision saved. Could not refresh rankings.');
+  await expect(page.getByRole('heading', {name: 'Implementation Engineer'})).toBeVisible();
+  expect(state.labels).toEqual(['1:no']);
 });
 
 test('live-off state explains how to enable the disabled search', async ({page}) => {

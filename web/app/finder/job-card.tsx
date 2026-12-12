@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Check } from 'lucide-react';
+import { SkipReason } from '../skip-reason';
 import type { FinderJob } from '../types';
 
 const dimensions = { technical: 'Technical skills', experience: 'Experience', behavioral: 'Behavioral / culture', career: 'Career alignment' } as const;
@@ -8,9 +9,23 @@ export type Decision = 'yes' | 'no';
 
 export function JobCard({ job, counter, busy, error, onDecide, children, mode = 'review' }: {
   children?: ReactNode; job: FinderJob; counter: string; busy: boolean; error: string;
-  onDecide: (label: Decision) => void; mode?: 'review' | 'label';
+  onDecide: (label: Decision, note?: string) => void; mode?: 'review' | 'label';
 }) {
   const labeling = mode === 'label';
+
+  const [skipping, setSkipping] = useState(false);
+  useEffect(() => {
+    if (busy || skipping) return;
+    function keydown(e: KeyboardEvent) {
+      if (e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing ||
+          (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('textarea,input,select')))) return;
+      const key = e.key.toLowerCase();
+      if (key === 'y' || key === 'n') { e.preventDefault(); onDecide(key === 'y' ? 'yes' : 'no'); }
+      if (key === 's' && !labeling) { e.preventDefault(); setSkipping(true); }
+    }
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, [busy, skipping, labeling, onDecide]);
 
   const posted = job.posted_at ? new Date(job.posted_at) : null;
   const location = [job.location, job.remote_status && job.remote_status !== 'unknown' &&
@@ -27,6 +42,9 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
     <header className="rv-intro"><div><p className="rv-kicker">{[job.company, location].filter(Boolean).join(' · ')}</p>
       <h1 id="finder-job-title">{job.title}</h1></div>
       {!labeling && job.overall !== null && <span className="rv-fit">Overall {job.overall}/100</span>}</header>
+    {!labeling && job.rank_score != null && <p className="finder-cap">
+      <strong>Rank score {job.rank_score}/100</strong>{job.rank_reason && <span className="finder-muted"> · {job.rank_reason}</span>}
+    </p>}
     {!labeling && job.summary && <p className="rv-why" title={job.summary} aria-label="Model summary">{job.summary}</p>}
     {labeling && snapshot && <Snapshot snapshot={snapshot} />}
     {!labeling && (scores ? <section aria-label="Model assessment">
@@ -58,13 +76,17 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
     {children}
     {labeling && <p className="label-apply-note">Yes records a label. It does not start an application.</p>}
     {error && <p className="rv-message" role="alert">{error}</p>}
-    <footer className="rv-footer"><div className="rv-actions">
-      <button type="button" className="rv-approve" aria-keyshortcuts="Y" disabled={busy} onClick={() => onDecide('yes')}>Yes <kbd aria-hidden>Y</kbd></button>
-      <button type="button" className="rv-skip" aria-keyshortcuts={labeling ? 'N' : 'S'} disabled={busy} onClick={() => onDecide('no')}>
-        {labeling ? 'No' : 'Skip'} <kbd aria-hidden>{labeling ? 'N' : 'S'}</kbd></button>
-    </div><strong className="rv-counter" role="status">{counter}</strong></footer></article>
-    <aside className="rv-shortcuts" aria-label="Keyboard shortcuts"><ul><li><kbd>Y</kbd> Yes</li>
-      <li><kbd>{labeling ? 'N' : 'S'}</kbd> {labeling ? 'No' : 'Skip'}</li></ul></aside></>;
+    <footer className="rv-footer">{skipping ?
+      <SkipReason busy={busy} onCancel={() => setSkipping(false)} onSave={note => onDecide('no', note)} /> :
+      <div className="rv-actions">
+        <button type="button" className="rv-approve" aria-keyshortcuts="Y" disabled={busy} onClick={() => onDecide('yes')}>Yes <kbd aria-hidden>Y</kbd></button>
+        <button type="button" className="rv-skip" aria-keyshortcuts="N" disabled={busy} onClick={() => onDecide('no')}>No <kbd aria-hidden>N</kbd></button>
+        {!labeling && <button type="button" className="rv-skip" aria-keyshortcuts="S" disabled={busy} onClick={() => setSkipping(true)}>
+          Skip with reason <kbd aria-hidden>S</kbd></button>}
+      </div>}
+      <strong className="rv-counter" role="status">{counter}</strong></footer></article>
+    {!skipping && <aside className="rv-shortcuts" aria-label="Keyboard shortcuts"><ul><li><kbd>Y</kbd> Yes</li>
+      <li><kbd>N</kbd> No</li>{!labeling && <li><kbd>S</kbd> Skip with reason</li>}</ul></aside>}</>;
 }
 
 
