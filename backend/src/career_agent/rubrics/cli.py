@@ -6,12 +6,12 @@ import sqlite3
 from pathlib import Path
 
 from ..claim_checker import HAIKU
-from ..config import readiness, settings
-from ..live_eval.finder import SCOPE
-from ..live_eval.materials import save
+from ..config import settings
+from ..live_eval import SCOPE
+from ..file_io import write_json
 from ..live_eval.rubric_stage import (baseline_key, context_hashes, frozen_criteria, grade_posting, load_profile, posting_job,
                                       read, resume_baseline, reuse_eval_baseline, variants, write_report)
-from ..live_eval.runner import ConfigurationError, configure_limits, configure_rates, in_worktree, locked_output
+from ..live_eval.runner import ConfigurationError, configure_limits, configure_rates, paid_readiness, in_worktree, locked_output
 from ..providers import BudgetStop, token_rates
 from ..store import Store
 from .calibration import agreement, cases_from
@@ -103,14 +103,14 @@ def run_grades(store, plan, output, cache, frozen, baselines=None, *, force_regr
     output.mkdir(parents=True, exist_ok=True)
     index = output / 'rubric-index.json'
     manifest = dict(version=RUBRIC, status='partial', folders=[folder.name for folder, _, _ in folders])
-    save(index, manifest)
+    write_json(index, manifest)
     results = []
     try:
         for folder, description, _ in folders:
             results.append(grade_posting(store, folder, output / folder.name, cache, profile,
                                          frozen.get(description_hash(description)), baselines, force_regrade=force_regrade))
         status = 'incomplete' if any(r['status'] == 'incomplete' for r in results) else 'complete'
-        save(index, {**manifest, 'status': status})
+        write_json(index, {**manifest, 'status': status})
     finally:
         # Include any documents checkpointed before a stop; never silently include stale folders.
         partial = list(results)
@@ -135,15 +135,15 @@ def calibrate(store, out, fixtures, cap):
     results = []
     checkpoint = {k: data[k] for k in ('labels_origin', 'labels_note') if k in data}
     checkpoint.update(version=RUBRIC, status='partial', results=results)
-    save(out / 'calibration.json', checkpoint)
+    write_json(out / 'calibration.json', checkpoint)
     for case, job, profile in cases:
         doc = grade(store, case['kind'], case['document'], profile['original'], job, job['criteria'],
                     profile['facts'], profile['voice_samples'])
         results.append(dict(id=case['id'], expected=case['expected'], grade=doc))
-        save(out / 'calibration.json', checkpoint)
+        write_json(out / 'calibration.json', checkpoint)
     metrics = agreement(results)
     status = 'incomplete' if metrics['incomplete_documents'] else 'complete'
-    save(out / 'calibration.json', {**checkpoint, 'status': status, 'metrics': metrics, 'cost': store.usage(SCOPE)})
+    write_json(out / 'calibration.json', {**checkpoint, 'status': status, 'metrics': metrics, 'cost': store.usage(SCOPE)})
     print(json.dumps(metrics, indent=2))
 
 
@@ -224,14 +224,12 @@ def execute(args):
         return
     if not args.out:
         raise ConfigurationError('Paid evaluations require --out for the private ledger and reports')
-    if settings()['CAREER_MODEL_PROVIDER'] == 'codex':
-        raise ConfigurationError('USD-capped evaluations require CAREER_MODEL_PROVIDER=anthropic')
     out = args.out.resolve()
     cache = args.cache or out / 'posting-cache'
     cap, _ = configure_limits(args.cap_usd, out / 'data')
     configure_rates({HAIKU})
     os.environ['CAREER_JUDGMENT_MODEL'] = HAIKU
-    ready = readiness(require_search=False, model_key='CAREER_JUDGMENT_MODEL')
+    ready = paid_readiness(require_search=False, model_key='CAREER_JUDGMENT_MODEL')
     if not ready['ready']:
         raise ConfigurationError('Live configuration incomplete: ' + ', '.join(ready['missing']))
     with locked_output(out):
@@ -248,7 +246,7 @@ def execute(args):
         elif any(out.iterdir()):
             raise ConfigurationError('Use a fresh --out or the same rubric ledger')
         store = Store(out / 'data')
-        save(marker, dict(identity=identity, cap_usd=cap, run_cap_usd=float(os.environ['CAREER_RUN_CAP_USD'])))
+        write_json(marker, dict(identity=identity, cap_usd=cap, run_cap_usd=float(os.environ['CAREER_RUN_CAP_USD'])))
         if calibrated:
             calibrate(store, out, args.fixtures, cap)
         elif args.command == 'grade' and (args.run / 'summary.json').is_file() and not posting_files(args.run, 'posting'):

@@ -132,9 +132,12 @@ AUDIT = Step('check_apply_card', Review, GROUNDING +
 RECHECK = Step('recheck_apply_card', Audit, GROUNDING, None, 400, 'writing_review', 'CAREER_COVER_MODEL')
 
 
+CLAIM_POSTING_LIMIT = 4000
+
+
 def answer_claim_issues(call, rows, posting, evidence, selected, motivations):
     facts = {f['id']: dict(evidence[f['id']], key=f.get('key', ''), value=evidence[f['id']]['quote']) for f in selected}
-    facts['posting'] = posting_fact({**posting, 'description': posting['description'][:4000]})
+    facts['posting'] = posting_fact({**posting, 'description': posting['description'][:CLAIM_POSTING_LIMIT]})
     sentences = []
     for row in rows:
         for index, sentence in enumerate(sentence_texts(' '.join(row['text'].split()))):
@@ -160,10 +163,6 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
                     motivation_ids=()):
     posting = posting_context(job)
     description, flagged = clean_posting(posting['description'])
-    if not include_letter:
-        _, brief = apply_posting_details({**job, 'description': description})
-        posting['brief'] = {key: brief[key] for key in ('company_about', 'role_overview', 'duties', 'required', 'preferred')
-                            if brief.get(key)}
     posting['description'] = description[:7500]
     safe_questions = {}
     for field in questions:
@@ -172,11 +171,17 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
             safe_questions[field.id] = label[:1200]
     if not include_letter and not safe_questions:
         return '', {}, [], []
-    if flagged or job.get('posting_flag') or not facts or not include_letter and re.search(
+    if flagged or job.get('posting_flag') or not facts or re.search(
             r"\b(?:do not|don.t|must not) use (?:generative )?ai\b.{0,100}\b(?:application|answer|response)s?\b"
+            r"|\b(?:no|do not (?:use|submit)) (?:generative )?ai[- ](?:generated|written|assisted) (?:application|answer|response)s?\b"
             r"|\b(?:application|answer|response)s?\b.{0,100}\b(?:must be your own work|without (?:generative )?ai)\b",
             ' '.join([description, *safe_questions.values()]), re.I):
         return '', {}, [], ['Writing needs review because posting or profile evidence is unavailable or flagged.']
+    # Only a truncated claim-check prompt needs extra excerpts from the full posting.
+    if not include_letter and len(description) > CLAIM_POSTING_LIMIT:
+        _, brief = apply_posting_details({**job, 'description': description})
+        posting['brief'] = {key: brief[key] for key in ('company_about', 'role_overview', 'duties', 'required', 'preferred')
+                            if brief.get(key)}
     # Keep the most relevant source quotes within the cheap model's input budget.
     terms = set(re.findall(r'[a-z]{4,}', (description + ' ' + ' '.join(safe_questions.values())).lower()))
     def relevance(fact):

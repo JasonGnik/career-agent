@@ -21,8 +21,10 @@ from .projection import PAID, preflight
 from ..discovery_targets import MAX_BOARD_LIMIT
 from ..employer_boards import SLUG
 from .boards import DEFAULT_TARGETS
-from .finder import SCOPE, benchmark, judge_missing, select, summarize
-from .materials import coverage, ingest, qualifications, save, write_materials
+from . import SCOPE
+from .finder import benchmark, judge_missing, select, summarize
+from ..file_io import write_json
+from .materials import coverage, ingest, qualifications, write_materials
 from .report import read, report
 
 STAGES = ('ingest', 'finder', 'forms', 'select', 'tailor', 'compare', 'gap', 'costs')
@@ -33,9 +35,16 @@ class ConfigurationError(ValueError):
     pass
 
 
+def paid_readiness(**options):
+    state = readiness(**options)
+    if state['model_provider'] != 'anthropic':
+        raise ConfigurationError('USD-capped evaluations require CAREER_MODEL_PROVIDER=anthropic')
+    return state
+
+
 def failure_message(exc, config):
     message = str(exc)
-    for key in ('ANTHROPIC_API_KEY', 'TAVILY_API_KEY'):
+    for key in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'TAVILY_API_KEY'):
         if secret := config.get(key):
             message = message.replace(secret, '[redacted]')
     message = redact(message)
@@ -217,8 +226,8 @@ def save_selection(out, selected):
             folder.mkdir(mode=0o700, exist_ok=True)
             next_slot += 1
         job['slot'] = int(folder.name.removeprefix('posting-'))
-        save(folder / 'posting.json', job)
-    save(out / 'select.json', selected)
+        write_json(folder / 'posting.json', job)
+    write_json(out / 'select.json', selected)
 
 
 def execute(inputs, out, state, requested, max_postings):
@@ -242,7 +251,7 @@ def execute(inputs, out, state, requested, max_postings):
         state['notes'].append(NO_RESUME_NOTE)
         for s in requested & {'select', 'tailor', 'compare', 'gap'}:
             stages[s] = 'skipped'
-            save(out / (s + '.json'), {'postings': {}, 'totals': {}} if s == 'gap' else [])
+            write_json(out / (s + '.json'), {'postings': {}, 'totals': {}} if s == 'gap' else [])
 
     runnable = requested if has_resume else requested - {'ingest', 'select', 'tailor', 'compare', 'gap'}
     requirements = {'select': 'finder', 'forms': 'finder', 'tailor': 'select', 'compare': 'tailor', 'gap': 'tailor'}
@@ -281,7 +290,7 @@ def execute(inputs, out, state, requested, max_postings):
         if stages['select'] == 'complete':
             for dependent in ('select', 'tailor', 'compare', 'gap'):
                 stages[dependent] = 'pending'
-            save(out / 'select.json', [])
+            write_json(out / 'select.json', [])
     stopped = {'budget stop', 'failed', 'running'}
     if work and not rejudge and stopped.intersection(stages.values()):
         raise ConfigurationError('This run stopped previously. Inspect costs and trace before a fresh benchmark.')
@@ -289,15 +298,13 @@ def execute(inputs, out, state, requested, max_postings):
     if rejudge and not missing_jobs:
         paid.clear()
     if paid:
-        if settings()['CAREER_MODEL_PROVIDER'] == 'codex':
-            raise ConfigurationError('USD-capped evaluations require CAREER_MODEL_PROVIDER=anthropic')
-        ready = readiness(require_search='finder' in work)
+        ready = paid_readiness(require_search='finder' in work)
         if not ready['ready']:
             raise ConfigurationError('Live configuration incomplete: ' + ', '.join(ready['missing']))
     store = Store(out / 'data')
     if not has_resume:
         if stages['ingest'] == 'pending' and 'ingest' in requested:
-            save(out / 'ingest.json', ingest(store, None, samples, preferred))
+            write_json(out / 'ingest.json', ingest(store, None, samples, preferred))
             stages['ingest'] = 'skipped'
         skip_writing()
     config = settings()
@@ -313,7 +320,7 @@ def execute(inputs, out, state, requested, max_postings):
             if stage in requirements and stages[requirements[stage]] != 'complete':
                 raise ConfigurationError(f'{stage} requires a completed {requirements[stage]} for the current selection')
             stages[stage] = 'running'
-            save(out / 'run.json', state)
+            write_json(out / 'run.json', state)
             store.event(SCOPE, 'benchmark', 'stage_started', {'stage': stage})
             if stage in paid:
                 selected = missing_jobs
@@ -323,7 +330,7 @@ def execute(inputs, out, state, requested, max_postings):
                           read(out / 'ingest.json') if (out / 'ingest.json').exists() else {}, max_postings, selected)
             if stage == 'ingest':
                 profile = ingest(store, resumes[0] if resumes else None, samples, preferred)
-                save(out / 'ingest.json', profile)
+                write_json(out / 'ingest.json', profile)
                 has_resume = bool(profile['document'] and qualifications(profile['facts']))
                 if has_resume:
                     state['notes'] = [note for note in state['notes'] if not note.startswith('No usable resume.')]
@@ -336,7 +343,7 @@ def execute(inputs, out, state, requested, max_postings):
                 try:
                     benchmark(store, state['targets'], qualifications(profile['facts']), finder)
                 finally:
-                    save(out / 'finder.json', finder)
+                    write_json(out / 'finder.json', finder)
             elif rejudge:
                 if stage == 'rejudge-all' or any('tier' not in j for j in finder['judgments'].values()):
                     finder.setdefault('judgments_v1', finder['judgments'].copy())
@@ -353,9 +360,9 @@ def execute(inputs, out, state, requested, max_postings):
                     judge_missing(store, finder, qualifications(read(out / 'ingest.json')['facts']))
                 finally:
                     summarize(finder)
-                    save(out / 'finder.json', finder)
+                    write_json(out / 'finder.json', finder)
             elif stage == 'forms':
-                save(out / 'forms.json', dry_run(read(out / 'finder.json'), read(out / 'ingest.json')))
+                write_json(out / 'forms.json', dry_run(read(out / 'finder.json'), read(out / 'ingest.json')))
             elif stage == 'select':
                 selected = select(read(out / 'finder.json'), max_postings)
                 previous = read(out / 'select.json') if (out / 'select.json').exists() else []
@@ -385,11 +392,11 @@ def execute(inputs, out, state, requested, max_postings):
                             written.append(grade_posting(store, folder, folder, cache, rubric_profile))
                         else:
                             gap = coverage(store, job, folder, qualifications(profile['facts']))
-                            save(folder / 'gap.json', gap)
+                            write_json(folder / 'gap.json', gap)
                             gaps[job['identity']] = gap['counts']
                             totals.update(gap['counts'])
                 finally:
-                    save(out / (stage + '.json'), written if stage in ('tailor', 'compare') else {'postings': gaps, 'totals': totals})
+                    write_json(out / (stage + '.json'), written if stage in ('tailor', 'compare') else {'postings': gaps, 'totals': totals})
             stages[stage] = 'complete'
             store.event(SCOPE, 'benchmark', 'stage_completed', {'stage': stage})
         if not stopped.intersection(stages.values()):

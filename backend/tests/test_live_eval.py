@@ -13,7 +13,8 @@ from pydantic import ValidationError
 from cover_fake import cover_response
 from career_agent import ats_forms, config, sources, tavily_search
 from career_agent.ats_schema import ApplicationForm, FormField
-from career_agent.live_eval import boards, finder, materials, runner
+from career_agent.live_eval import boards, finder, judgment, materials, runner
+from career_agent.file_io import write_json
 from career_agent.live_eval.materials import render_diff
 from career_agent.tailoring_agent import ResumeProposal
 from career_agent.live_eval.report import aggregate, read
@@ -351,15 +352,15 @@ def test_failed_stage_records_redacted_diagnostic(workspace, remote, monkeypatch
 def judge_reply(monkeypatch):
     events = []
     store = SimpleNamespace(event=lambda scope, rid, kind, payload: events.append((kind, payload)))
-    monkeypatch.setattr(finder, 'create_provider', lambda *args, **kwargs: object())
+    monkeypatch.setattr(judgment, 'create_provider', lambda *args, **kwargs: object())
 
     def evaluate(schema, raw):
         def reply(store, scope, rid, provider, tool, context, system, stage, limit):
             if schema is not ResumeProposal:
                 assert 'Keep the explanation under 60 words.' in system
             return deepcopy(raw)
-        monkeypatch.setattr(finder, 'structured_result', reply)
-        return finder.judge(store, 'test', schema, 'test_tool', 'Check evidence.', {}, 350).model_dump()
+        monkeypatch.setattr(judgment, 'structured_result', reply)
+        return judgment.judge(store, 'test', schema, 'test_tool', 'Check evidence.', {}, 350).model_dump()
 
     return evaluate, events
 
@@ -401,13 +402,13 @@ def test_rejudge_from_checkpoint_only(workspace, remote, monkeypatch):
             return [*rows, {**lever(), 'hostedUrl': URL + '2', 'descriptionPlain': 'French fluency required.'}]
         initial.setattr(sources, 'public_feed', two_postings)
 
-        reply = finder.structured_result
+        reply = judgment.structured_result
         def legacy_result(store, scope, rid, provider, tool, context, *args):
             data = reply(store, scope, rid, provider, tool, context, *args)
             if 'Python' in context['posting']['description']:
                 raise ValueError('Invalid relevance judgment')
             return {**data, 'tier': 'out', 'score': 0}
-        initial.setattr(finder, 'structured_result', legacy_result)
+        initial.setattr(judgment, 'structured_result', legacy_result)
         assert runner.run(inputs, out, runner.STAGES, 1, 1, False) == 0
 
     before = read(out / 'finder.json')
@@ -542,7 +543,7 @@ def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
         remote.clear()
         assert 'No usable resume' not in (out / 'report.md').read_text()
 
-        reply = finder.structured_result
+        reply = judgment.structured_result
         def rescore(store, scope, rid, provider, tool, context, system, *rest):
             data = reply(store, scope, rid, provider, tool, context, system, *rest)
             assert context['facts'] == facts and context['candidate_level'] == level
@@ -553,7 +554,7 @@ def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
             if '8 years' in context['posting']['description']:
                 return dict(tier='out', score=0, reason='Requires 8 years versus 1.5 years.', reason_group='Required experience')
             return data
-        monkeypatch.setattr(finder, 'structured_result', rescore)
+        monkeypatch.setattr(judgment, 'structured_result', rescore)
         before = read(out / 'costs.json')['committed_usd']
         assert runner.main([*args, '--rejudge-all']) == 0
         found = read(out / 'finder.json')
@@ -581,7 +582,7 @@ def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
         assert remote == ['rate_posting'] * 6
         def incomplete(*args, **kwargs):
             raise ValueError('Incomplete tool result')
-        monkeypatch.setattr(finder, 'structured_result', incomplete)
+        monkeypatch.setattr(judgment, 'structured_result', incomplete)
         assert runner.main([*args, '--rejudge-all']) == 0
         partial = read(out / 'finder.json')
         assert partial['judgments_v1'] == original['judgments'] and not partial['judgments']
@@ -626,7 +627,7 @@ def test_explicit_writing_reruns_and_pending_forms(workspace, remote, monkeypatc
     assert not called
     state = read(out / 'run.json')
     state['stages']['forms'] = 'pending'
-    materials.save(out / 'run.json', state)
+    write_json(out / 'run.json', state)
     assert runner.run(inputs, out, None, 1, 1, True) == 0
     assert called == ['abc'] and not remote
 
@@ -686,7 +687,7 @@ def test_rejudge_score_only_baseline_keeps_supported_stretches(workspace, remote
     for j in old['judgments'].values():
         for field in ('tier', 'stretch_evidence', 'gaps'):
             del j[field]
-    materials.save(out / 'finder.json', old)
+    write_json(out / 'finder.json', old)
     assert not finder.select(old, 3)
     fact = next(f for f in materials.qualifications(read(out / 'ingest.json')['facts']) if f['key'] == 'skills.sql')
     def assess(store, scope, rid, provider, tool, context, system, *args):
@@ -698,7 +699,7 @@ def test_rejudge_score_only_baseline_keeps_supported_stretches(workspace, remote
         if 'Principal' in context['posting']['title']:
             return dict(tier='out', score=3, reason='Principal-level opening.')
         return dict(tier='fit', score=1, reason='Realistic duties for this candidate.')
-    monkeypatch.setattr(finder, 'structured_result', assess)
+    monkeypatch.setattr(judgment, 'structured_result', assess)
     assert runner.run(inputs, out, [], 3, 1, True, rejudge_all=True) == 0
     assert runner.run(inputs, out, ['forms', 'select'], 3, 1, True) == 0
     after = read(out / 'finder.json')
@@ -774,7 +775,7 @@ def test_total_ceiling_and_lower_operator_caps(workspace, monkeypatch, cli, tota
 
 
 def test_judge_decodes_stringified_nested_objects():
-    from career_agent.live_eval.finder import decode_stringified
+    from career_agent.live_eval.judgment import decode_stringified
     schema = {'properties': {'A': {'$ref': '#/$defs/Ratings'}, 'note': {'type': 'string'}}}
     raw = {'A': '{"relevance": 4}', 'note': '{not json'}
     assert decode_stringified(raw, schema, {'Ratings': {}}) == {'A': {'relevance': 4}, 'note': '{not json'}

@@ -1,10 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 
+const providers = { anthropic: 'Anthropic', openai: 'OpenAI', codex: 'Codex CLI', claude: 'Claude Code CLI' };
+
 export type Settings = {
   model: string;
   codex_available: boolean;
-  model_provider: 'anthropic' | 'codex' | null;
+  model_provider: keyof typeof providers | null;
+  openai_model: string;
+  openai_key_set: boolean;
   anthropic_key_set: boolean;
   tavily_key_set: boolean;
   run_cap_usd: number | null;
@@ -60,7 +64,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     const changes: Record<string, string | number | boolean> = {};
     for (const [key, value] of new FormData(form)) {
       if (typeof value !== 'string' || !value.trim()) continue;
-      if (test && key !== 'model_provider' && key !== 'anthropic_api_key') continue;
+      if (test && key !== 'model_provider' && key !== 'anthropic_api_key' && key !== 'openai_api_key') continue;
       changes[key] = key.endsWith('_usd') || key.endsWith('_rate') ? Number(value) : value.trim();
     }
     if (!test && live !== settings.live_enabled) {
@@ -104,11 +108,11 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     <fieldset className="settings-fields" disabled={!!busy}>
       <fieldset className="provider" disabled={locked('model_provider')}>
         <legend>Model provider</legend>
-        {(['anthropic', 'codex'] as const).map(value => (
+        {(Object.keys(providers) as (keyof typeof providers)[]).map(value => (
           <label key={value}>
             <input type="radio" name="model_provider" required value={value}
               checked={provider === value} onChange={() => setProvider(value)} />
-            {value === 'anthropic' ? 'Anthropic' : 'Codex CLI'}
+            {providers[value]}
           </label>
         ))}
       </fieldset>
@@ -118,12 +122,18 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         {provider === 'codex' ? <>
           {!settings.codex_available && <>Install with <code>npm install -g @openai/codex</code>. </>}
           If needed, sign in with <code>codex login --device-auth</code>.
-        </> : <>Anthropic model · <code>{settings.model}</code></>}
+        </> : provider === 'claude' ? <>Sign in with <code>claude auth login</code> using a Claude subscription.</>
+          : provider === 'openai' ? <>OpenAI model · <code>{settings.openai_model}</code></>
+          : <>Anthropic model · <code>{settings.model}</code></>}
       </p>
       <div className="settings-pair">
         {provider === 'anthropic' && <label>Anthropic API key
           <input name="anthropic_api_key" type="password" autoComplete="new-password" disabled={locked('anthropic_api_key')}
             placeholder={settings.anthropic_key_set ? 'Set' : 'Not set'} />
+        </label>}
+        {provider === 'openai' && <label>OpenAI API key
+          <input name="openai_api_key" type="password" autoComplete="new-password" disabled={locked('openai_api_key')}
+            placeholder={settings.openai_key_set ? 'Set' : 'Not set'} />
         </label>}
         <label>Tavily API key · Optional
           <input name="tavily_api_key" type="password" autoComplete="new-password" disabled={locked('tavily_api_key')}
@@ -136,13 +146,14 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         {dollars('run_cap_usd', 'Per run')}
         {dollars('total_cap_usd', 'Total')}
       </div>
-      {provider === 'anthropic' ? <details>
-        <summary>Anthropic rates per million tokens</summary>
+      {provider === 'anthropic' || provider === 'openai' ? <details>
+        <summary>{providers[provider]} rates per million tokens</summary>
+        <p>Check the shared rates when changing API providers or models.</p>
         <div className="settings-pair">
           {dollars('input_rate', 'Input')}
           {dollars('output_rate', 'Output')}
         </div>
-      </details> : <p>These limits cover paid search. Codex uses your CLI account and its own limits.</p>}
+      </details> : <p>These limits cover paid search. The selected CLI uses your account and its own limits.</p>}
       <label className="live-mode">
         <input type="checkbox" role="switch" checked={live} disabled={locked('live_enabled')}
           onChange={event => setLive(event.target.checked)} />
@@ -152,7 +163,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         ? (live ? 'Save to enable live calls.' : 'Save to pause live calls.')
         : (live ? 'Live calls are enabled.' : 'Live calls are paused.')}
         {' '}Live mode lets the model process your résumé and draft answers. It does not enable submission.</p>
-      {confirm && <p role="alert">Enable live mode for {provider === 'codex' ? 'Codex CLI' : 'Anthropic'}? Your profile and application details may be sent to the provider. Paid calls can incur charges up to your limits.</p>}
+      {confirm && <p role="alert">Enable live mode for {provider && providers[provider]}? Your profile and application details may be sent to the provider. Paid calls can incur charges up to your limits.</p>}
       <div className="settings-actions">
         <button type="submit" disabled={settings.read_only}>
           {busy === 'save' ? 'Saving…' : confirm ? 'Confirm and save' : 'Save settings'}

@@ -21,7 +21,7 @@ from career_agent.config import ROOT, environment_settings
 SCOPE = 'local-candidate'
 QUESTION = 'Describe a project with reporting tools in one sentence.'
 ANSWER = 'I built a sample reporting tool.'
-BASE = 'http://127.0.0.1:3013'
+BASE = 'http://127.0.0.1:3012'
 
 
 def reply(tool):
@@ -181,15 +181,15 @@ def run():
         sys.exit('Requires an empty data directory, no provider overrides and submission disabled.')
     routes = json.loads((ROOT / 'web/.next/routes-manifest.json').read_text())['rewrites']
     destinations = [r['destination'] for rules in routes.values() for r in rules]
-    if destinations != ['http://127.0.0.1:8013/:path*']:
-        sys.exit('Build web with CAREER_API_ORIGIN=http://127.0.0.1:8013')
-    for port in (8013, 3013):
+    if destinations != ['http://127.0.0.1:8012/:path*']:
+        sys.exit('Build web with CAREER_API_ORIGIN=http://127.0.0.1:8012')
+    for port in (8012, 3012):
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(('127.0.0.1', port))
     evidence = Path(sys.argv[1]).resolve()
     evidence.mkdir(parents=True, exist_ok=True)
-    os.environ.update(CAREER_WEB_PORT='3013', CAREER_API_PORT='8013')
+    os.environ.update(CAREER_WEB_PORT='3012', CAREER_API_PORT='8012')
     from career_agent.api import app
 
     cli = data / 'codex'
@@ -209,10 +209,10 @@ else:
     os.environ['PATH'] = str(data) + os.pathsep + os.environ['PATH']
     if shutil.which('codex') != str(cli):
         sys.exit('The CLI fixture must be executable.')
-    api = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=8013, log_level='warning'))
+    api = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=8012, log_level='warning'))
     thread = Thread(target=api.run, daemon=True)
     thread.start()
-    web = subprocess.Popen(['node_modules/.bin/next', 'start', '-H', '127.0.0.1', '-p', '3013'], cwd=ROOT / 'web')
+    web = subprocess.Popen(['node_modules/.bin/next', 'start', '-H', '127.0.0.1', '-p', '3012'], cwd=ROOT / 'web')
     try:
         for _ in range(80):
             assert web.poll() is None and thread.is_alive()
@@ -223,7 +223,7 @@ else:
             except OSError:
                 time.sleep(.1)
         else:
-            raise RuntimeError('Build web with CAREER_API_ORIGIN=http://127.0.0.1:8013')
+            raise RuntimeError('Build web with CAREER_API_ORIGIN=http://127.0.0.1:8012')
         with (patch.object(httpx.HTTPTransport, 'handle_request', anthropic_request),
               patch.object(httpx2.HTTPTransport, 'handle_request', anthropic_request),
               patch.object(socket.socket, 'connect', side_effect=AssertionError('Unexpected socket')),

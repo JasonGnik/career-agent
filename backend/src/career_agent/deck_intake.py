@@ -1,9 +1,7 @@
 """Candidate edits to the existing private Apply profile and letter template."""
 import fcntl
-import os
 import re
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from .application_judgment import normalize, question_category
 from .ats_consent import human_only
@@ -11,6 +9,7 @@ from .ats_drafting import LABELS, _fact
 from .ats_schema import FormField
 from .deck_answers import (ApplyProfile, configured_answer, estimated_salary, load_profile, matching_rule,
                            private_profile, writable_letter)
+from .file_io import atomic_write
 from .deck_defaults import default_file
 from .deck_template import LEGACY_SLOTS, template_letter
 
@@ -124,17 +123,6 @@ def intake(store, scope):
     template = (path if path.is_file() else default_file('letter-template.md')).read_text(encoding='utf-8')
     return dict(answers=list(answer_rows(store, scope, profile, cfg, private)),
                 template=template)
-
-
-def atomic_write(path, content):
-    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as staged:
-        temp = Path(staged.name)
-        try:
-            staged.write(content)
-            staged.close()
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
 
 
 def save_intake(store, scope, key, value):

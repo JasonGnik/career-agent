@@ -94,3 +94,38 @@ test('onboarding checks CLI installation and sign-in again without saving or res
   await expect(page.getByRole('status')).toHaveText('Signed in.');
   await expect(page.getByRole('switch', { name: 'Live mode' })).not.toBeChecked();
 });
+
+test('new providers show CLI login instructions and save OpenAI settings without echoing the key', async ({ page }) => {
+  const settings = {
+    model_provider: 'claude', locked: [], read_only: false, live_enabled: false,
+    anthropic_key_set: false, openai_key_set: false, tavily_key_set: false,
+    run_cap_usd: null, total_cap_usd: null, input_rate: null, output_rate: null,
+    gmail_connected: false, gmail_configured: false,
+  };
+  await page.route('**/api/settings', route => {
+    if (route.request().method() === 'PATCH') {
+      expect(route.request().postDataJSON()).toEqual({
+        model_provider: 'openai', openai_api_key: 'fixture', run_cap_usd: 1, total_cap_usd: 5,
+        input_rate: 1, output_rate: 5,
+      });
+      Object.assign(settings, { model_provider: 'openai', openai_key_set: true });
+    }
+    return route.fulfill({ json: settings });
+  });
+  await page.goto('/settings');
+  await expect(page.getByRole('radio', { name: 'Claude Code CLI' })).toBeChecked();
+  await expect(page.getByText('claude auth login')).toBeVisible();
+  await page.getByRole('radio', { name: 'OpenAI' }).check();
+  await page.getByText('OpenAI rates per million tokens').click();
+  const key = page.getByLabel('OpenAI API key');
+  await key.fill('fixture');
+  for (const [label, value] of Object.entries({ 'Per run': '1', Total: '5', Input: '1', Output: '5' })) {
+    await page.getByLabel(label + ' (USD)').fill(value);
+  }
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Settings saved')).toBeVisible();
+  await expect(key).toHaveValue('');
+  await page.reload();
+  await expect(page.getByRole('radio', { name: 'OpenAI' })).toBeChecked();
+  await expect(key).toHaveAttribute('placeholder', 'Set');
+});

@@ -1,4 +1,4 @@
-"""Adapt one Codex CLI response to the existing model message boundary."""
+"""Adapt subscription CLI responses to the existing model message boundary."""
 import json
 import os
 import shutil
@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .config import CODEX_SETUP, readiness
+from .config import CLI_SETUP, readiness
 from .providers import BudgetStop, ModelReply, forces_tool
 from .store import ident
 
@@ -23,9 +23,15 @@ def signed_in(executable, **options):
     return login.returncode == 0 and 'Logged in using ChatGPT' in (login.stdout + login.stderr)
 
 
-class CodexProvider:
-    name = 'codex'
-    model = 'Codex CLI'
+def claude_signed_in(executable, **options):
+    login = subprocess.run([executable, 'auth', 'status'], capture_output=True, timeout=10, **options)
+    status = json.loads(login.stdout)
+    return login.returncode == 0 and status['authMethod'] == 'claude.ai' and status['loggedIn'] is True
+
+
+class SubscriptionProvider:
+    name: str
+    billing: str
 
     def __init__(self, store, scope, run_id, *, search_required=True, model_key='CAREER_OPPORTUNITY_MODEL', model=None):
         self.store, self.scope, self.run_id = store, scope, run_id
@@ -33,12 +39,13 @@ class CodexProvider:
         self.readiness_model = model_key
         state = readiness(require_search=search_required, model_key=model_key)
         if state['model_provider'] != self.name:
-            raise ValueError('Codex requires CAREER_MODEL_PROVIDER=codex')
+            raise ValueError(f'Expected CAREER_MODEL_PROVIDER={self.name}')
         if not state['ready']:
             raise ValueError('Live calls are disabled. ' + '; '.join(state['missing']))
-        executable = shutil.which('codex')
+        self.model, setup = CLI_SETUP[self.name]
+        executable = shutil.which(self.name)
         if not executable:
-            raise ValueError(CODEX_SETUP)
+            raise ValueError(setup)
         self.executable = str(Path(executable).absolute())
         self.env = codex_env()
 
@@ -67,7 +74,7 @@ class CodexProvider:
         # The envelope stays compatible with strict output schemas. Existing
         # harness validators check the selected tool's input after decoding.
         prompt = (
-            'Produce one response for the application described below. Do not use Codex tools. '
+            'Produce one response for the application described below. Do not execute any tools. '
             'Application tool calls are proposals for the application to handle. '
             'For a tool call, set tool to its name and content to a JSON-encoded object matching its input_schema. '
             'For a text reply, set tool to the empty string and content to the reply text.\n'
@@ -75,35 +82,22 @@ class CodexProvider:
         )
         call_id = ident()
         meta = dict(call_id=call_id, parent_tool_call_id=getattr(self, 'parent_tool_call_id', None),
-                    stage=stage or 'reasoning', model=self.model, provider=self.name, billing='chatgpt_subscription')
+                    stage=stage or 'reasoning', model=self.model, provider=self.name, billing=self.billing)
         if job_id := getattr(self, 'application_job_id', None):
             meta.update(application_job_id=job_id, application_stage=self.application_stage)
         started = time.monotonic()
-        with TemporaryDirectory(prefix='career-codex-') as workdir:
+        with TemporaryDirectory(prefix=f'career-{self.name}-') as workdir:
             options = dict(cwd=workdir, env=self.env, text=True)
             try:
-                authenticated = signed_in(self.executable, **options)
-            except (OSError, subprocess.TimeoutExpired):
-                raise ValueError(CODEX_SETUP) from None
+                authenticated = self.login(self.executable, **options)
+            except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+                authenticated = False
             if not authenticated:
-                raise ValueError(CODEX_SETUP)
+                raise ValueError(CLI_SETUP[self.name][1])
             self.check_configuration()
-            schema_path = Path(workdir) / 'schema.json'
-            output = Path(workdir) / 'reply.json'
-            schema_path.write_text(json.dumps(schema), encoding='utf-8')
             self.store.event(self.scope, self.run_id, 'model_request', {**meta, 'tools': names})
             try:
-                subprocess.run([
-                    self.executable, 'exec', '--ignore-user-config', '--ignore-rules',
-                    '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check',
-                    '-c', 'approval_policy="never"', '-c', 'forced_login_method="chatgpt"',
-                    '-c', 'cli_auth_credentials_store="auto"',
-                    '-c', 'web_search="disabled"', '--disable', 'shell_tool', '--disable', 'shell_snapshot',
-                    '--disable', 'hooks', '--disable', 'plugins', '--disable', 'multi_agent_v2',
-                    '--output-schema', str(schema_path), '-o', str(output), '-',
-                ], input=prompt, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    check=True, timeout=120, **options)
-                reply = json.loads(output.read_text(encoding='utf-8'))
+                reply = self.invoke(prompt, schema, options)
                 tool, content = reply['tool'], reply['content']
                 if tool not in choices or not isinstance(content, str):
                     raise ValueError()
@@ -116,7 +110,7 @@ class CodexProvider:
                     blocks = [dict(type='text', text=content)]
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
                 self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'error_type': type(exc).__name__})
-                raise RuntimeError('Codex could not return a valid response. Check Codex CLI setup and plan limits.') from None
+                raise RuntimeError(f'{self.model} could not return a valid response. Check CLI setup and plan limits.') from None
         stop_reason = 'tool_use' if tool else 'end_turn'
         if (stage or '').startswith('finder_judge/'):
             from .finder.model import judge_response_trace
@@ -125,6 +119,48 @@ class CodexProvider:
             response_trace = {'blocks': blocks}
         self.store.event(self.scope, self.run_id, 'model_response', {**meta, **response_trace, 'stop_reason': stop_reason})
         self.store.event(self.scope, self.run_id, 'usage', {**meta, 'estimated_usd': 0,
-                         'pricing_basis': 'ChatGPT subscription (token usage unavailable)',
+                         'pricing_basis': f'{self.model} subscription (token usage unavailable)',
                          'latency_ms': round((time.monotonic() - started) * 1000)})
         return ModelReply(blocks, stop_reason=stop_reason, call_id=call_id)
+
+
+class CodexProvider(SubscriptionProvider):
+    name = 'codex'
+    billing = 'chatgpt_subscription'
+
+    login = staticmethod(signed_in)
+
+    def invoke(self, prompt, schema, options):
+        workdir = options['cwd']
+        schema_path = Path(workdir) / 'schema.json'
+        output = Path(workdir) / 'reply.json'
+        schema_path.write_text(json.dumps(schema), encoding='utf-8')
+        subprocess.run([
+                self.executable, 'exec', '--ignore-user-config', '--ignore-rules',
+                '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check',
+                '-c', 'approval_policy="never"', '-c', 'forced_login_method="chatgpt"',
+                '-c', 'cli_auth_credentials_store="auto"',
+                '-c', 'web_search="disabled"', '--disable', 'shell_tool', '--disable', 'shell_snapshot',
+                '--disable', 'hooks', '--disable', 'plugins', '--disable', 'multi_agent_v2',
+                '--output-schema', str(schema_path), '-o', str(output), '-',
+            ], input=prompt, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                check=True, timeout=120, **options)
+        return json.loads(output.read_text(encoding='utf-8'))
+
+
+class ClaudeProvider(SubscriptionProvider):
+    name = 'claude'
+    billing = 'claude_subscription'
+
+    login = staticmethod(claude_signed_in)
+
+    def invoke(self, prompt, schema, options):
+        result = subprocess.run([
+            self.executable, '-p', '--tools', '', '--strict-mcp-config', '--disallowedTools', 'mcp__*',
+            '--setting-sources', '',
+            '--no-session-persistence', '--output-format', 'json', '--json-schema', json.dumps(schema),
+        ], input=prompt, capture_output=True, check=True, timeout=120, **options)
+        response = json.loads(result.stdout)
+        if response['is_error']:
+            raise ValueError()
+        return response['structured_output']

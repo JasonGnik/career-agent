@@ -57,7 +57,7 @@ def test_profile_policies(store):
     pdf = root / 'base.pdf'
     pdf.write_bytes(letter_pdf('Sample'))
     (root / 'apply-profile.json').write_text(json.dumps(dict(first_name='Example', location=None, linkedin_url=None,
-        work_authorized_us=True, needs_sponsorship=False, resume_pdf=str(pdf))))
+        work_authorized_us=True, needs_sponsorship=False, start_date_offset_days=14, resume_pdf=str(pdf))))
     profile, files, cfg = load_profile(store, SCOPE, date(2026, 12, 20))
     options = [dict(value='decline',label='Prefer not to say'),dict(value='other',label='Other')]
     fields = [field('Are you legally authorized to work in the US?'),
@@ -95,7 +95,7 @@ def test_conditional_visa_details_require_saved_citizenship_in_the_posting_count
     refresh_profile_answers(form, job, stored, lambda: None)
     assert stored[citizenship.id]['value'] is None
 
-    path.write_text(json.dumps(dict(standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
+    path.write_text(json.dumps(dict(needs_sponsorship=False, standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
     profile, files, cfg = load_profile(store, SCOPE)
     answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
     assert answers[citizenship.id].value == 'Yes'
@@ -401,11 +401,11 @@ def test_preparation_keeps_default_letter_and_defers_motivation_draft(store, mon
         return form
     card = execute_deck(store, store.claim(), reader=schema)
     template = Path(__file__).parents[1] / 'letter-template.example.md'
-    expected = template.read_text().strip().replace('{role}', 'Engineer').replace('{company}', 'Example Studio')
+    expected = template.read_text().strip().replace('{role}', 'Engineer').replace('{company}', 'Example Studio').replace('{name}', 'Example')
     assert card['status'] == ('needs_you' if required else 'ready') and card['cost_usd'] == 0
     assert card['letter'] == expected
-    assert expected.startswith('Hello,\n\nMy name is Jason and I am very interested in the Engineer role at Example Studio.')
-    assert expected.endswith('Jason King')
+    assert expected.startswith('Dear Example Studio hiring team,')
+    assert expected.endswith('Best regards,\nExample')
     assert card['answers']['cover_letter']['value'] == 'cover_letter'
     answer = card['answers'][question]
     assert answer['value'] is None and answer['needs_review']
@@ -957,14 +957,14 @@ def test_changed_hidden_profile_values_require_fresh_review(store):
                                         needs_review=False).model_dump()
     store.put(SCOPE, 'apply_card', 'finder-1', card)
     profile = store.app_path.parent / 'apply-profile.json'
-    profile.write_text('{"needs_sponsorship":false}')
+    profile.write_text('{"needs_sponsorship":false,"start_date_offset_days":14}')
     client = TestClient(create_app(store.app_path.parent))
     original, = client.get('/apply-deck').json()['cards']
     assert original['answers'][sponsor.id]['value'] == 'No'
     assert original['answers'][start.id]['value'] > '2000-01-01'
     assert not original['review_question_ids']
 
-    profile.write_text('{"needs_sponsorship":true}')
+    profile.write_text('{"needs_sponsorship":true,"start_date_offset_days":14}')
     body = dict(action='accept', version=card['version'], reviewed_answers={},
                 reviewed_snapshot=original['review_snapshot'])
     stale = client.post('/apply-deck/1/decision', json=body)
@@ -1797,7 +1797,7 @@ def test_legacy_template_falls_back_to_bundled_letter(store):
     (store.app_path.parent / 'letter-template.md').write_text('{reason}\n\n{proof}')
     enqueue_prep(store, SCOPE, 1)
     card = execute_deck(store, store.claim(), reader=fixture_with_letter)
-    assert card['letter'].startswith('Hello,\n\nMy name is Jason')
+    assert card['letter'].startswith('Dear Example Studio hiring team,')
     assert card['letter_needs_review']
     assert 'legacy reason and proof slots' in card['flags'][0]
 
@@ -2058,7 +2058,7 @@ def test_private_standard_answers_merge_with_bundled_clearance(store, private_an
     private = [{'match': ['^preferred first name$'], 'answer': 'Sam'}]
     if private_answer:
         private.append({'match': ['clearance requirement'], 'answer': private_answer})
-    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps({'standard_answers': private}))
+    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps({'use_example_answers': True, 'standard_answers': private}))
     profile, files, cfg = load_profile(store, SCOPE)
     fields = [field(label, 'boolean'), field('Do you currently hold a security clearance?', 'boolean'),
               field('Preferred first name')]
@@ -2073,7 +2073,7 @@ def test_intake_round_trip_and_manual_materials(store, monkeypatch):
     root = store.app_path.parent
     monkeypatch.setenv('CAREER_DATA_DIR', str(root))
     profile_path = root / 'apply-profile.json'
-    profile_path.write_text(json.dumps({'first_name': 'Example', 'postal_code': '00000',
+    profile_path.write_text(json.dumps({'use_example_answers': True, 'first_name': 'Example', 'postal_code': '00000',
                                         'location': {'city': 'Sample City', 'state': 'IL', 'country': 'US'}}))
     for label, count in [('Do you hold a security clearance?', 20), ('Favorite tool?', 4), ('Another question?', 1)]:
         store.put(SCOPE, 'question_bank', label.casefold(), dict(label=label, count=count, type='text'))
@@ -2307,7 +2307,7 @@ def store_axon_card(store, questions):
     answers = {f.id: Answer().model_dump() for f in questions}
     answers['q0'] = Answer(source='standard answer', reason="Needs your answer: Travel: the candidate has not decided.").model_dump()
     (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(dict(
-        standard_answers=[dict(match=['travel'], answer='Up to 25%', note='Travel: up to 25% (t131u)')])))
+        use_example_answers=True, standard_answers=[dict(match=['travel'], answer='Up to 25%', note='Travel: up to 25% (t131u)')])))
     store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='needs_you', version=1, job=job,
         form=form.model_dump(), answers=answers, files={}, hashes={}, letter='', offline=True))
     return job, form

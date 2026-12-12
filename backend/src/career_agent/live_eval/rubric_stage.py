@@ -13,8 +13,9 @@ from ..rubrics.catalog import RUBRIC, RubricInputError, digest
 from ..rubrics.posting import posting_rubric, description_hash
 from ..tailoring import qualification_facts
 from ..tailoring_render import resume_text
-from .finder import SCOPE
-from .materials import read_bytes, save, table
+from . import SCOPE
+from ..file_io import write_json
+from .materials import read_bytes, table
 
 
 def read(path):
@@ -164,10 +165,10 @@ def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=No
                 reverted=sum(row.get('verdict') == 'reverted' for row in resume['diff']))
     dest.mkdir(parents=True, exist_ok=True)
     path = dest / 'rubric.json'
-    save(path, result)
+    write_json(path, result)
     criteria, cost = posting_rubric(store, cache, job['description'], job['identity'], frozen)
     result.update(criteria=criteria, fit=fit_for(criteria, facts), extraction_cost_usd=cost)
-    save(path, result)
+    write_json(path, result)
     hashes = context_hashes((original, facts, samples), job)
     for name, (kind, text) in docs.items():
         if text.strip():
@@ -179,10 +180,10 @@ def grade_posting(store, folder, dest, cache, profile, frozen=None, baselines=No
         else:
             doc = {'kind': kind, 'status': 'omitted'}
         result['documents'][name] = {**doc, 'basis_hash': hashes[kind], 'document_hash': digest(text)}
-        save(path, result)
+        write_json(path, result)
     result['status'] = ('incomplete' if any(d.get('status') == 'incomplete' for d in result['documents'].values())
                         else 'complete')
-    save(path, result)
+    write_json(path, result)
     return result
 
 

@@ -1,5 +1,5 @@
 """Shared CLI and worker execution, including the isolated offline workspace."""
-from ..config import readiness, settings
+from ..config import CLI_SETUP, readiness, settings
 from ..providers import create_provider
 from ..store import Store
 from .graph import Finder
@@ -21,7 +21,7 @@ def live_status(enabled_routes):
     if enabled and DOMAINS.keys() & enabled_routes:
         if state['search_provider'] != 'tavily':
             missing.append('Greenhouse and Ashby discovery require CAREER_SEARCH_PROVIDER=tavily')
-        if config['CAREER_MODEL_PROVIDER'] == 'codex' and state['search_provider'] == 'tavily':
+        if config['CAREER_MODEL_PROVIDER'] in CLI_SETUP and state['search_provider'] == 'tavily':
             state = readiness(config, model_key='CAREER_FINDER_MODEL')
             missing = list(state['missing'])
         elif not state['search_key_present']:

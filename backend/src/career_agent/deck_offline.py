@@ -132,4 +132,5 @@ def seed(store, scope):
             (scope,now(),now()))
     profile = root / 'apply-profile.json'
     if not profile.exists():
-        profile.write_text(json.dumps({'first_name': 'Example', 'email':'candidate@example.invalid'}))
+        profile.write_text(json.dumps({'first_name': 'Example', 'email': 'candidate@example.invalid',
+                                       'use_example_answers': True}))

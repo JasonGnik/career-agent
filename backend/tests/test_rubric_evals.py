@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import anthropic
 import pytest
 
-from career_agent.live_eval.finder import SCOPE
+from career_agent.live_eval import SCOPE
 from career_agent.live_eval.rubric_stage import load_profile, read, score_text
 from career_agent.rubrics import cli, posting
 from career_agent.rubrics.calibration import cases_from, agreement

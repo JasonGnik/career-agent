@@ -6,9 +6,10 @@ import json
 from pydantic import Field
 
 from ..claim_checker import HAIKU
-from ..live_eval.finder import SCOPE, judge
+from ..live_eval import SCOPE
+from ..live_eval.judgment import judge
 from .catalog import VERSION, RubricInputError
-from ..live_eval.materials import save
+from ..file_io import write_json
 from ..models import StrictModel
 from ..store import ident
 
@@ -83,7 +84,7 @@ def posting_rubric(store, directory, description, identity, frozen=None, *, scop
         store.event(scope, rid, 'eval_unit', {'stage': 'resume_gate' if run_id else 'quality', 'posting': identity})
         if frozen is not None:
             criteria = validate(description, frozen)
-            save(path, dict(description_sha256=description_hash(description), criteria=criteria,
+            write_json(path, dict(description_sha256=description_hash(description), criteria=criteria,
                             model=HAIKU, run_id=rid, cost_usd=0., origin='prior rubric'))
             store.event(scope, rid, 'rubric_reused', {'description_sha256': description_hash(description)})
             return criteria, 0.
@@ -100,6 +101,6 @@ def posting_rubric(store, directory, description, identity, frozen=None, *, scop
         if dropped:
             store.event(scope, rid, 'rubric_clauses_dropped', {'count': dropped})
         cost = store.run_cost(scope, rid)['estimated_usd'] - before
-        save(path, dict(description_sha256=description_hash(description), criteria=criteria,
+        write_json(path, dict(description_sha256=description_hash(description), criteria=criteria,
                         model=HAIKU, run_id=rid, cost_usd=cost))
         return criteria, cost

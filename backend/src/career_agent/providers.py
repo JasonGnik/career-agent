@@ -1,9 +1,9 @@
-"""Provider-neutral message boundary and Anthropic USD accounting."""
+"""Provider-neutral message boundary and paid provider USD accounting."""
 import hashlib
 import json
 import math
 import time
-from .config import HAIKU, MODEL_RATES, model_provider, settings, readiness
+from .config import API_KEYS, HAIKU, MODEL_RATES, model_provider, settings, readiness
 from dataclasses import dataclass
 from .store import ident
 
@@ -33,9 +33,13 @@ def token_rates(model, input_rate, output_rate, tokens):
 
 def create_provider(store, scope, run_id, *, search_required=True, **options):
     provider = AnthropicProvider
-    if model_provider(settings()) == 'codex':
-        from .codex_provider import CodexProvider
-        provider = CodexProvider
+    selected = model_provider(settings())
+    if selected in ('codex', 'claude'):
+        from .codex_provider import ClaudeProvider, CodexProvider
+        provider = CodexProvider if selected == 'codex' else ClaudeProvider
+    elif selected == 'openai':
+        from .openai_provider import OpenAIProvider
+        provider = OpenAIProvider
     return provider(store, scope, run_id, search_required=search_required, **options)
 
 
@@ -46,89 +50,30 @@ def forces_tool(stage):
     )
 
 
-class AnthropicProvider:
-    name = "anthropic"
+class PaidProvider:
+    name: str
 
     def __init__(self, store, scope, run_id, *, search_required=True, model_key="CAREER_OPPORTUNITY_MODEL", model=None):
         self.search_required = search_required
         config = settings()
         if config.get('CAREER_MODEL_PROVIDER') == 'muse-ember':
             raise NotImplementedError('Muse Ember is a reserved provider slot. No client or pricing is implemented.')
-        if model_provider(config) != 'anthropic':
+        if model_provider(config) != self.name:
             raise ValueError('Unknown model provider')
         self.readiness_model = model_key if config.get(model_key) else 'CAREER_OPPORTUNITY_MODEL'
         state = readiness(config, require_search=search_required, model_key=self.readiness_model)
         if not state["ready"]:
             raise ValueError("Live calls are disabled: " + "; ".join(state["missing"]))
-        self.cache_enabled = config.get('CAREER_PROMPT_CACHE') != '0'
         self.total_cap = float(config["CAREER_TOTAL_CAP_USD"])
         self.run_cap = state["run_cap"]
-        self.model = model or config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
         self.input_rate = float(config["CAREER_INPUT_USD_PER_MTOK"])
         self.output_rate = float(config["CAREER_OUTPUT_USD_PER_MTOK"])
-        from anthropic import Anthropic
-        self.api_key = config["ANTHROPIC_API_KEY"]
-        self.client = Anthropic(api_key=self.api_key, max_retries=0, timeout=90)
+        self.api_key = config[API_KEYS[self.name][0]]
+        self.configure(config, model, model_key)
         self.store, self.scope, self.run_id = store, scope, run_id
 
     def respond(self, messages, tools, system, context):
         return self.generate(messages, tools, system, output_limit=4000 if any(t.get("name") == "submit_jobs" for t in tools) else None)
-
-    def prepare_cache(self, args, meta):
-        """Admit a 5-minute prefix only after observed reuse and an actual prefix token count."""
-        messages, system = args['messages'], args['system']
-        if (not self.cache_enabled or len(messages) != 1 or
-                not isinstance(messages[0].get('content'), str) or not isinstance(system, str)):
-            return False
-        try:
-            context = json.loads(messages[0]['content'])
-        except ValueError:
-            return False
-        if not isinstance(context, dict):
-            return False
-        stable = ('profile_facts', 'facts', 'cited_facts', 'voice_samples', 'posting')
-        blocks = [dict(type='text', text=json.dumps({k: context[k]}, ensure_ascii=False, separators=(',', ':')))
-                  for k in stable if k in context]
-        suffix = {k: v for k, v in context.items() if k not in stable}
-        encode = lambda v: json.dumps(v, sort_keys=True, ensure_ascii=False).encode()
-        prefix = hashlib.sha256(encode([self.scope, self.model, args['tools'], system]))
-        size = len(encode([args['tools'], system]))
-        # Scope the reuse history to this store instance. Retain only digests and times.
-        history = getattr(self.store, '_cache_prefixes', {})
-        now = time.monotonic()
-        history = {k: t for k, t in history.items() if now - t < 300}
-        self.store._cache_prefixes = history
-        repeated = None
-        for n in range(len(blocks) + 1):
-            if n:
-                data = encode(blocks[n - 1])
-                prefix.update(data)
-                size += len(data)
-            key = prefix.hexdigest()
-            if key in history and size >= 4096:
-                repeated = n
-            history[key] = now
-        meta['stable_prefix_bytes'] = size
-        if repeated is None:
-            return False
-        head = blocks[:repeated]
-        count_args = {**args, 'messages': [{'role': 'user', 'content': head or '.'}]}
-        try:
-            count = self.client.messages.count_tokens(**count_args).input_tokens
-        except Exception:
-            return False
-        eligible = type(count) is int and count >= 4096 + (0 if head else 8)
-        self.store.event(self.scope, self.run_id, 'cache_prefix', {**meta, 'prefix_tokens': count, 'eligible': eligible})
-        if not eligible:
-            return False
-        if head:
-            blocks[repeated - 1]['cache_control'] = {'type': 'ephemeral'}
-        else:
-            args['system'] = [dict(type='text', text=system, cache_control={'type': 'ephemeral'})]
-        if suffix:
-            blocks.append(dict(type='text', text=json.dumps(suffix, ensure_ascii=False, separators=(',', ':'))))
-        args['messages'] = [{'role': 'user', 'content': blocks or messages[0]['content']}]
-        return True
 
     def check_configuration(self):
         config = settings()
@@ -137,8 +82,8 @@ class AnthropicProvider:
             raise BudgetStop('Model provider changed during this run')
         if not current["ready"]:
             raise BudgetStop("Provider execution paused or configuration incomplete")
-        if self.api_key != config["ANTHROPIC_API_KEY"]:
-            raise BudgetStop("Anthropic key changed. Start a new run to use the new key.")
+        if self.api_key != config[API_KEYS[self.name][0]]:
+            raise BudgetStop(f"{API_KEYS[self.name][1]} key changed. Start a new run to use the new key.")
         self.run_cap = min(self.run_cap, current["run_cap"])
         self.total_cap = min(self.total_cap, current["total_cap"])
         self.input_rate = max(self.input_rate, float(config["CAREER_INPUT_USD_PER_MTOK"]))
@@ -152,48 +97,27 @@ class AnthropicProvider:
                 raise BudgetStop('Shared experiment allowance paused or exhausted')
             # These token rates were verified against Anthropic pricing on 2026-11-09.
             # Unknown models and server-side tools need a fresh pricing review.
-            if self.model not in ('claude-haiku-5-5','claude-sonnet-4-6'):
+            if self.name != 'anthropic' or self.model not in ('claude-haiku-5-5','claude-sonnet-4-6'):
                 raise BudgetStop('Experiment model pricing has not been verified')
             if search_uses or any(t.get('type', 'custom') != 'custom' for t in tools):
                 raise BudgetStop('Server-side tools are disabled under the shared experiment allowance')
-        args = {"model": self.model, "system": system, "messages": messages, "tools": tools}
-        if stage == "application_navigation":
-            args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
         finder_judge = (stage or '').startswith('finder_judge/')
-        if forces_tool(stage):
-            if self.model == 'claude-haiku-5-5':
-                args['thinking'] = {'type':'disabled'}
-            args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}
         call_id = ident()
-        meta = {"call_id": call_id, "parent_tool_call_id": getattr(self, 'parent_tool_call_id', None),
+        meta = {"call_id": call_id, "provider": self.name, "parent_tool_call_id": getattr(self, 'parent_tool_call_id', None),
                 "stage": stage or ("web_search" if search_uses else "reasoning"), "model": self.model,
                 "tool": tools[0].get("name") if len(tools) == 1 else None}
         if job_id := getattr(self, 'application_job_id', None):
             meta['application_job_id'] = job_id
             meta['application_stage'] = self.application_stage
-        cache_write = self.prepare_cache(args, meta)
-        # Also reserve existing explicit SDK breakpoints from callers.
-        blocks = list(tools)
-        if isinstance(args['system'], list):
-            blocks.extend(args['system'])
-        for message in args['messages']:
-            if isinstance(message.get('content'), list):
-                blocks.extend(message['content'])
-        for block in blocks:
-            if isinstance(block, dict) and (control := block.get('cache_control')):
-                if control.get('ttl', '5m') != '5m':
-                    raise ValueError('Only five-minute prompt cache writes have configured pricing.')
-                cache_write = True
-        # SDK 2.x rejects sampling parameters; rubric determinism comes from strict tool schemas and code-scored items.
-        generation_options = {}
+        args, cache_write = self.request(messages, tools, system, stage, search_uses, meta)
         # Finder's job records own the posting text. Keep it out of the event stream.
-        trace_args = {k: v for k, v in args.items() if k != 'messages' or not finder_judge}
-        self.store.event(self.scope, self.run_id, "model_request", {**meta, **trace_args, **generation_options})
+        trace_args = {k: v for k, v in args.items() if k not in ('messages', 'input') or not finder_judge}
+        self.store.event(self.scope, self.run_id, "model_request", {**meta, **trace_args})
         # Token counting estimates the complete request, including tool schemas.
         counting_started = time.monotonic()
         self.store.event(self.scope, self.run_id, "token_count_started", meta)
         try:
-            count = self.client.messages.count_tokens(**args).input_tokens
+            count = self.count_tokens(args)
         except Exception as exc:
             self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "token_count", "error_type": type(exc).__name__, "generation_sent": False})
             raise RuntimeError("Provider request failed; see trace phase and error type") from None
@@ -206,7 +130,6 @@ class AnthropicProvider:
             limit = 32000
         if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1 <= max_output <= limit:
             raise ValueError("Invalid output limit")
-        # Live mode, keys or caps may have changed during the remote token count.
         self.check_configuration()
         # Reserve complete bounded output plus an input margin. Select the price
         # tier from the reservation bound, so near-threshold requests do not
@@ -227,7 +150,7 @@ class AnthropicProvider:
         transient = ('APITimeoutError', 'APIConnectionError', 'InternalServerError', 'OverloadedError', 'RateLimitError')
         for attempt in (1, 2):
             try:
-                response = self.client.messages.create(**args, **generation_options, max_tokens=max_output)
+                blocks, stop_reason, usage, response_id, request_id = self.send(args, max_output)
                 break
             except Exception as exc:
                 retry = attempt == 1 and type(exc).__name__ in transient
@@ -251,16 +174,13 @@ class AnthropicProvider:
                 meta['charge_id'] = charge
                 self.store.event(self.scope, self.run_id, "request_started", {**meta, "reserved_usd": reserved, "max_output_tokens": max_output,
                     "input_usd_per_mtok": input_rate, "output_usd_per_mtok": output_rate, "reserved_input_tokens": input_bound, "attempt": 2})
-        blocks = [b.model_dump(exclude_none=True) for b in response.content]
-        stop_reason = getattr(response, 'stop_reason', None)
         if finder_judge:
             from .finder.model import judge_response_trace
             response_trace = judge_response_trace(blocks)
         else:
             response_trace = {'blocks': blocks}
-        self.store.event(self.scope, self.run_id, "model_response", {**meta, "response_id": getattr(response, 'id', None),
-            "provider_request_id": getattr(response, '_request_id', None), "stop_reason": stop_reason, **response_trace})
-        usage = response.usage
+        self.store.event(self.scope, self.run_id, "model_response", {**meta, "response_id": response_id,
+            "provider_request_id": request_id, "stop_reason": stop_reason, **response_trace})
         creation = getattr(usage, 'cache_creation_input_tokens', None)
         read = getattr(usage, 'cache_read_input_tokens', None)
         creation = 0 if creation is None else creation
@@ -287,4 +207,111 @@ class AnthropicProvider:
                          "pricing_basis": "Provider-reported usage × configured token rates; estimate, not invoice"})
         if cost > reserved:
             raise BudgetStop("Token estimate exceeded reservation; run stopped for budget review")
-        return ModelReply(blocks, usage.input_tokens, usage.output_tokens, cost, getattr(response, "stop_reason", "end_turn"), call_id, creation, read)
+        return ModelReply(blocks, usage.input_tokens, usage.output_tokens, cost, stop_reason, call_id, creation, read)
+
+
+class AnthropicProvider(PaidProvider):
+    name = "anthropic"
+
+    def configure(self, config, model, model_key):
+        from anthropic import Anthropic
+        self.cache_enabled = config.get('CAREER_PROMPT_CACHE') != '0'
+        self.model = model or config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
+        self.client = Anthropic(api_key=self.api_key, max_retries=0, timeout=90)
+
+    def count_tokens(self, args):
+        return self.client.messages.count_tokens(**args).input_tokens
+
+    def send(self, args, max_output):
+        response = self.client.messages.create(**args, max_tokens=max_output)
+        blocks = [b.model_dump(exclude_none=True) for b in response.content]
+        return (blocks, getattr(response, 'stop_reason', 'end_turn'), response.usage,
+                getattr(response, 'id', None), getattr(response, '_request_id', None))
+
+    def request(self, messages, tools, system, stage, search_uses, meta):
+        args = {"model": self.model, "system": system, "messages": messages, "tools": tools}
+        if stage == "application_navigation":
+            args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
+        if forces_tool(stage):
+            if self.model == 'claude-haiku-5-5':
+                args['thinking'] = {'type':'disabled'}
+            args['tool_choice'] = {'type':'tool','name':tools[0]['name'],'disable_parallel_tool_use':True}
+        cache_write = self.prepare_cache(args, meta)
+        # Also reserve existing explicit SDK breakpoints from callers.
+        blocks = list(tools)
+        if isinstance(args['system'], list):
+            blocks.extend(args['system'])
+        for message in args['messages']:
+            if isinstance(message.get('content'), list):
+                blocks.extend(message['content'])
+        for block in blocks:
+            if isinstance(block, dict) and (control := block.get('cache_control')):
+                if control.get('ttl', '5m') != '5m':
+                    raise ValueError('Only five-minute prompt cache writes have configured pricing.')
+                cache_write = True
+        return args, cache_write
+
+    def prepare_cache(self, args, meta):
+        """Admit a 5-minute prefix only after observed reuse and an actual prefix token count."""
+        messages, system = args['messages'], args['system']
+        if (not self.cache_enabled or len(messages) != 1 or
+                not isinstance(messages[0].get('content'), str) or not isinstance(system, str)):
+            return False
+        try:
+            context = json.loads(messages[0]['content'])
+        except ValueError:
+            return False
+        if not isinstance(context, dict):
+            return False
+        stable = ('profile_facts', 'facts', 'cited_facts', 'voice_samples', 'posting')
+        blocks = [dict(type='text', text=json.dumps({k: context[k]}, ensure_ascii=False, separators=(',', ':')))
+                  for k in stable if k in context]
+        suffix = {k: v for k, v in context.items() if k not in stable}
+        encode = lambda v: json.dumps(v, sort_keys=True, ensure_ascii=False).encode()
+        prefix = hashlib.sha256(encode([self.scope, {k: v for k, v in args.items() if k != 'messages'}]))
+        size = len(encode([args['tools'], system]))
+        # Scope the reuse history to this store instance. Keep only digests, timestamps and token counts.
+        history = getattr(self.store, '_cache_prefixes', {})
+        now = time.monotonic()
+        history = {k: entry for k, entry in history.items() if now - entry[0] < 300}
+        self.store._cache_prefixes = history
+        repeated = None
+        for n in range(len(blocks) + 1):
+            if n:
+                data = encode(blocks[n - 1])
+                prefix.update(data)
+                size += len(data)
+            key = prefix.hexdigest()
+            if key in history and size >= 4096:
+                repeated = n, key
+            else:
+                history[key] = (now, None)
+        meta['stable_prefix_bytes'] = size
+        if repeated is None:
+            return False
+        repeated, key = repeated
+        head = blocks[:repeated]
+        _, count = history[key]
+        reused = count is not None
+        if not reused:
+            count_args = {**args, 'messages': [{'role': 'user', 'content': head or '.'}]}
+            try:
+                count = self.client.messages.count_tokens(**count_args).input_tokens
+            except Exception:
+                return False
+            if type(count) is not int or count < 0:
+                return False
+            history[key] = (now, count)
+        eligible = count >= 4096 + (0 if head else 8)
+        self.store.event(self.scope, self.run_id, 'cache_prefix', {
+            **meta, 'prefix_tokens': count, 'eligible': eligible, 'count_reused': reused})
+        if not eligible:
+            return False
+        if head:
+            blocks[repeated - 1]['cache_control'] = {'type': 'ephemeral'}
+        else:
+            args['system'] = [dict(type='text', text=system, cache_control={'type': 'ephemeral'})]
+        if suffix:
+            blocks.append(dict(type='text', text=json.dumps(suffix, ensure_ascii=False, separators=(',', ':'))))
+        args['messages'] = [{'role': 'user', 'content': blocks or messages[0]['content']}]
+        return True

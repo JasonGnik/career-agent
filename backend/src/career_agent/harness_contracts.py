@@ -1,7 +1,7 @@
 """Inspectable configuration, with actual per-run overrides captured in traces."""
 import hashlib
 from pathlib import Path
-from .config import settings
+from .config import CLI_SETUP, settings
 
 ROOT = Path(__file__).resolve().parents[3]
 MODEL_KEYS = {'opportunity':'CAREER_OPPORTUNITY_MODEL', 'writing':'CAREER_WRITING_MODEL',
@@ -13,8 +13,11 @@ def contract(agent, *, max_results=5, base_edit=True, max_turns=None, model=None
     config = settings()
     model_key = MODEL_KEYS.get(agent, 'CAREER_OPPORTUNITY_MODEL')
     judgment_model = config.get('CAREER_JUDGMENT_MODEL') or config.get('CAREER_OPPORTUNITY_MODEL')
-    if config.get('CAREER_MODEL_PROVIDER') == 'codex':
-        model = judgment_model = 'Codex CLI'
+    provider = config.get('CAREER_MODEL_PROVIDER')
+    if provider in CLI_SETUP:
+        model = judgment_model = CLI_SETUP[provider][0]
+    elif provider == 'openai':
+        model = judgment_model = config['CAREER_OPENAI_MODEL']
     prompt = f'agents/{agent}/system.md'
     limits, tools = {}, []
     if agent == 'opportunity':

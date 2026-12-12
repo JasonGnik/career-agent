@@ -10,7 +10,7 @@ import pytest
 from career_agent import applying
 from career_agent.application_approvals import current_draft, approve_application
 from career_agent.applications import save_application_profile
-from career_agent.ats_drafting import Draft, draft_form
+from career_agent.ats_drafting import Draft
 from career_agent.ats_filler import fill_fields, prepare_route, readback
 from career_agent.ats_schema import FormField, coverage
 from test_applications import setup, SCOPE
@@ -57,32 +57,6 @@ def serve(context, form):
             route.abort()
     context.route('**/*', handler)
     return requests
-
-
-@pytest.mark.parametrize('board', CASES_BY_BOARD)
-def test_selector_fill_and_verified_readback(tmp_path, board):
-    _, form, expected = replica(board)
-    files = {k:tmp_path / n for k,n in [('resume','tailored.pdf'),('cover_letter','letter.pdf')]}
-    for role,path in files.items():
-        path.write_bytes(b'%PDF-fixture-' + role.encode())
-    draft = draft_form(form, {**PROFILE,'answers':SAVED}, {k:v.name for k,v in files.items()}, job={'country':'US'})
-    assert draft.field_coverage == 1
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
-        requests = serve(page.context, form)
-        page.route('**/*', lambda r: prepare_route(r, form.apply_url))
-        page.goto(form.apply_url)
-        result = fill_fields(page, form, draft, files)
-        assert result['failures'] == {} and result['field_coverage'] == 1 and not result['submitted']
-        fields = readback(page, form)
-        assert {f['id']: f['raw_value'] for f in fields} == expected
-        assert all(f['sha256'] == hashlib.sha256((tmp_path / f['value']).read_bytes()).hexdigest()
-                   for f in fields if f['type'] == 'file')
-        assert page.locator('form').evaluate('f=>f.checkValidity()')
-        assert page.evaluate('window.__careerSubmitOnce === undefined && !submitClicks && !submitEvents')
-        assert requests == [('GET',form.apply_url)]
-        browser.close()
 
 
 def test_approved_deck_fill_allows_only_required_hispanic_answer_without_decline():

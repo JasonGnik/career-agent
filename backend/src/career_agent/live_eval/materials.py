@@ -19,13 +19,9 @@ from ..tailoring import tailor_resume
 from ..tailoring_keywords import extract_keywords
 from ..tailoring_render import resume_text
 from ..writing_structured import IncompleteStructuredResponse
-from .finder import SCOPE, judge
-
-
-def save(path, data):
-    temp = path.with_suffix(path.suffix + '.tmp')
-    temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    temp.replace(path)
+from ..file_io import write_json
+from . import SCOPE
+from .judgment import judge
 
 
 def read_bytes(path):
@@ -118,8 +114,8 @@ def write_materials(store, job, folder, profile, *, run_id=None):
                       summary='Generated proposals for grounding checks') as call:
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'tailor', 'posting': identity})
         resume = tailor_resume(store, SCOPE, job, resume_id=profile['document']['id'], call=call, run_id=rid)
-        save(folder / 'gate.json', resume['gate'])
-        save(folder / 'resume.json', resume)
+        write_json(folder / 'gate.json', resume['gate'])
+        write_json(folder / 'resume.json', resume)
         base = [line for line in resume['base_lines'] if line['grounded']]
         (folder / 'base-resume.txt').write_text(resume_text(base) + '\n', encoding='utf-8')
         (folder / 'resume.txt').write_text(resume_text(resume['lines']) + '\n', encoding='utf-8')
@@ -127,7 +123,7 @@ def write_materials(store, job, folder, profile, *, run_id=None):
 
         store.event(SCOPE, rid, 'eval_unit', {'stage': 'cover', 'posting': identity})
         letter = build_cover_letter(store, SCOPE, job, resume, call=call, samples=profile['voice_samples'])
-        save(folder / 'cover.json', letter)
+        write_json(folder / 'cover.json', letter)
         (folder / 'cover.txt').write_text(letter['text'] + '\n', encoding='utf-8')
         with (folder / 'diff.md').open('a', encoding='utf-8') as stream:
             stream.write('\n## Cover letter checks\n\n' + table(
@@ -174,7 +170,7 @@ def coverage(store, job, folder, facts):
             rejected.append(q)
         else:
             quotes.append(q)
-    save(folder / 'requirements.json', {'quotes': quotes, 'invalid_or_duplicate_quotes': rejected})
+    write_json(folder / 'requirements.json', {'quotes': quotes, 'invalid_or_duplicate_quotes': rejected})
 
     # Freeze the denominator before the reviewer sees candidate evidence. A missing or
     # duplicate judgment remains visible even when the model supplies a plausible subset.

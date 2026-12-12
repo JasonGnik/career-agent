@@ -8,7 +8,7 @@ import pytest
 from career_agent import ats_forms
 from career_agent.ats_schema import ApplicationForm, FormField, parse_posting
 from career_agent.live_eval import forms
-from career_agent.live_eval.finder import SCOPE
+from career_agent.live_eval import SCOPE
 from career_agent.live_eval.metrics import weak_points
 from career_agent.live_eval.projection import preflight
 from career_agent.providers import BudgetStop

@@ -7,7 +7,8 @@ from pydantic import Field, StrictInt, ValidationError
 
 from ..claim_checker import HAIKU, response_issue
 from ..cover_letter import voice_context
-from ..live_eval.finder import SCOPE, judge
+from ..live_eval import SCOPE
+from ..live_eval.judgment import judge
 from ..models import StrictModel
 from ..profile_import import EMAIL, PHONE
 from ..store import ident
