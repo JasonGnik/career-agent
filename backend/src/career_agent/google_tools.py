@@ -3,7 +3,6 @@
 Credentials and mail bodies must never be passed to trace logging. Google mail and
 Docs content is untrusted data, not agent instructions. No send/delete mail tools.
 """
-import base64
 import hashlib
 import json
 import os
@@ -117,6 +116,20 @@ def classify_application_message(content):
     return 'other_status_update'
 
 
+def _application_content(message):
+    from .verification_inbox import headers, mail_parts
+
+    payload = message.get('payload', {})
+    _, subject = headers(payload)
+    body = '\n'.join(text for text, _ in mail_parts(payload))
+    return '\n'.join((subject, message.get('snippet', ''), body[:12000]))
+
+
+def _words(text):
+    words = re.findall(r'[\w+#]+', text.casefold())
+    return ' ' + ' '.join(words) + ' '
+
+
 class GoogleTools:
     def __init__(self, data_dir, *, store=None, scope=None, run_id=None, service_factory=None):
         self.home = Path(data_dir) / 'google'
@@ -217,6 +230,27 @@ class GoogleTools:
         self.event('export_pdf', {'document_id': doc_id, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
         return data
 
+    def tracker_messages(self, applications):
+        """Only IDs, timestamps and fixed classifications leave the Gmail reader."""
+        since = min(stamp for _, stamp, _, _ in applications)
+        candidates = [(key, stamp, _words(company), _words(role))
+                      for key, stamp, company, role in applications]
+        api = self.service('gmail', 'v1').users().messages()
+        query = f'after:{since // 1000 - 1} -in:sent -in:drafts {{application interview applying candidacy}}'
+        rows = api.list(userId='me', q=query, maxResults=50, includeSpamTrash=False).execute()
+        updates = []
+        for item in rows.get('messages', []):
+            message = api.get(userId='me', id=item['id'], format='full').execute()
+            content = _application_content(message)
+            words = _words(content)
+            received = int(message.get('internalDate') or 0)
+            matches = [key for key, stamp, company, role in candidates
+                       if stamp <= received and role in words and company in words.replace(role, ' ')]
+            updates.append(dict(message_id=item['id'], received_ms=received,
+                                classification=classify_application_message(content),
+                                application_id=matches[0] if len(matches) == 1 else None))
+        return sorted(updates, key=lambda update: update['received_ms']), bool(rows.get('nextPageToken'))
+
     def application_messages(self, sender, after_epoch, *, limit=5):
         # Tracking supplies the employer sender/domain and time window.
         # The LLM cannot inject arbitrary Gmail query operators through sender.
@@ -229,14 +263,7 @@ class GoogleTools:
         result = []
         for item in rows.get('messages', []):
             message = api.get(userId='me', id=item['id'], format='full').execute()
-            payload = message.get('payload', {})
-            def parts(p):
-                if p.get('mimeType') == 'text/plain' and not p.get('filename') and p.get('body', {}).get('data'):
-                    raw = p['body']['data']
-                    yield base64.urlsafe_b64decode(raw + '=' * (-len(raw) % 4)).decode(errors='replace')
-                for child in p.get('parts', []): yield from parts(child)
-            headers = {h['name'].lower(): h['value'] for h in payload.get('headers', [])}
-            content = '\n'.join([headers.get('subject', ''), message.get('snippet', ''), '\n'.join(parts(payload))[:12000]])
+            content = _application_content(message)
             result.append({'id': message['id'], 'received_ms': message.get('internalDate'),
                            'classification': classify_application_message(content)})
         self.event('application_messages', {'count': len(result)})

@@ -32,7 +32,7 @@ from .applying import submit_approved_application
 from .application_browser import inspect_application_form, fill_application_form
 from .applications import (ApplicationProfile, PrepareApplicationRequest, RefreshApplicationRequest,
     ApplicationEventRequest, save_application_profile, get_application_profile, prepare_application,
-    refresh_application, record_application_event, list_applications, tracker_summary)
+    refresh_application, record_application_event, list_applications, sync_gmail, tracker_summary)
 from .browser_source import BrowserStop
 from .campaigns import CampaignRequest, create_campaign, campaign_view, resume_campaign
 from .writing_store import list_materials, save_material, material_versions, enqueue_writing, writing_inputs_changed, document_source
@@ -384,8 +384,15 @@ def create_app(data_dir=None):
         except (ValueError, BrowserStop) as exc:
             raise HTTPException(409, str(exc))
 
+    @app.post('/applications/sync-gmail')
+    def sync_application_gmail():
+        try:
+            return sync_gmail(store, LOCAL_SCOPE)
+        except ValueError as exc:
+            raise HTTPException(502, str(exc))
+
     @app.post('/applications/{id}/events')
-    def record_manual_application_event(id: str, body: ApplicationEventRequest):
+    def record_tracker_event(id: str, body: ApplicationEventRequest):
         try:
             return record_application_event(store, LOCAL_SCOPE, id, **body.model_dump())
         except ValueError as exc:

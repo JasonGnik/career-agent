@@ -1,4 +1,4 @@
-"""Local application preparation and evidence-labelled manual outcome tracking.
+"""Local application preparation and evidence-labelled outcome tracking.
 
 No browser navigation, form filling, model call or external submission happens here.
 Original documents and every preparation revision remain immutable. Tracker events
@@ -97,7 +97,7 @@ class RefreshApplicationRequest(StrictModel):
     document_id: str | None = Field(default=None, max_length=200)
 
 
-class ApplicationEvidence(StrictModel):
+class UserReportEvidence(StrictModel):
     kind: Literal['user_report'] = 'user_report'
     text: str = Field(min_length=1, max_length=2000)
     url: str | None = Field(default=None, max_length=2000)
@@ -114,6 +114,17 @@ class ApplicationEvidence(StrictModel):
         if value is not None and not re.match(r'^https?://[^\s]+$', value):
             raise ValueError('Evidence URL must be an HTTP or HTTPS link')
         return value
+
+
+class GmailEvidence(StrictModel):
+    kind: Literal['gmail']
+    message_id: str = Field(pattern=r'^[a-zA-Z0-9_-]{1,94}$')
+    classification: Literal['rejection', 'interview_invite', 'confirmation', 'other_status_update']
+    received_ms: int = Field(gt=0)
+
+
+ApplicationEvidence = UserReportEvidence | GmailEvidence
+GMAIL_OUTCOME = {'interview_invite': 'interview', 'rejection': 'rejected'}
 
 
 class ApplicationEventRequest(StrictModel):
@@ -241,26 +252,57 @@ def refresh_application(store, scope, id, expected_version, document_id=None):
 
 
 def record_application_event(store, scope, id, status, note='', idempotency_key='', evidence=None):
-    args = ApplicationEventRequest(status=status, note=note, idempotency_key=idempotency_key, evidence=evidence).model_dump()
+    request = ApplicationEventRequest(status=status, note=note, idempotency_key=idempotency_key, evidence=evidence)
+    application, _ = _append_event(store, scope, id, request)
+    return application
+
+
+def _append_event(store, scope, id, request: ApplicationEventRequest | GmailEvidence):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute("SELECT * FROM records WHERE scope=? AND kind='application' AND id=?", (scope, id)).fetchone()
         if not row: raise ValueError('Application not found')
         current = _payload(row)
+        previous = 'submitted' if current['status'] == 'applied' else current['status']
+        if isinstance(request, GmailEvidence):
+            request = ApplicationEventRequest(status=GMAIL_OUTCOME.get(request.classification, previous),
+                                              idempotency_key='gmail:' + request.message_id, evidence=request)
+        args = request.model_dump()
+        status = request.status
+        mail = request.evidence if isinstance(request.evidence, GmailEvidence) else None
+        if mail:
+            args['evidence']['text'] = mail.classification.replace('_', ' ')
         for prior in current.get('events', []):
             if prior.get('idempotency_key') == args['idempotency_key']:
                 if any(prior.get(k) != args[k] for k in ('status', 'note', 'evidence')):
                     raise ValueError('Idempotency key was already used for a different update')
-                return current
-        if status not in TRANSITIONS.get(current['status'], set()):
+                return current, False
+        instant = datetime.now(timezone.utc)
+        stamp = occurred_at = instant.isoformat()
+        if mail:
+            seen = db.execute("SELECT payload FROM records WHERE scope=? AND kind='gmail_message' AND id=?",
+                              (scope, mail.message_id)).fetchone()
+            if seen:
+                if json.loads(seen['payload'])['application_id'] != id:
+                    raise ValueError('Gmail message was already recorded on another application')
+                return current, False
+            if not current.get('submitted_at') or previous not in ('submitted', 'interview'):
+                raise ValueError('Gmail can only update active, submitted applications')
+            if status != GMAIL_OUTCOME.get(mail.classification, previous):
+                raise ValueError('Gmail classification does not support this change')
+            last = datetime.fromisoformat(current.get('updated_at') or current['submitted_at'])
+            if not int(last.timestamp() * 1000) <= mail.received_ms <= int(instant.timestamp() * 1000):
+                raise ValueError('Gmail update is outside the active application window')
+            occurred_at = datetime.fromtimestamp(mail.received_ms / 1000, timezone.utc).isoformat()
+            _write(db, scope, 'gmail_message', mail.message_id, {'application_id': id}, stamp)
+        elif status not in TRANSITIONS.get(previous, set()):
             raise ValueError(f"Cannot change {current['status']} to {status}")
-        if status == 'submitted' and not args['evidence']:
+        elif status == 'submitted' and not args['evidence']:
             raise ValueError('Submission requires your report of a completed external application; preparing is not submitting')
-        stamp = now()
-        event = {'id': ident(), **args, 'occurred_at': stamp, 'origin': 'user_report'}
+        event = {'id': ident(), **args, 'occurred_at': occurred_at, 'origin': 'gmail' if mail else 'user_report'}
         payload = {k: v for k, v in current.items() if k not in ('id', 'created_at')}
-        payload.update(status=status, updated_at=stamp, events=[*current.get('events', []), event])
-        if status == 'submitted':
+        payload.update(status=status, updated_at=occurred_at, events=[*current.get('events', []), event])
+        if status == 'submitted' and not mail:
             payload['submitted_at'] = stamp
             if current['status'] in ('verification_pending', 'submission_unconfirmed'):
                 card_row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='apply_card' AND id=?",
@@ -270,7 +312,37 @@ def record_application_event(store, scope, id, status, note='', idempotency_key=
                     payload['version'] = card['version']
                     _write(db, scope, 'apply_card', id, card, stamp)
         _write(db, scope, 'application', id, payload, stamp)
-    return {'id': id, **payload, 'created_at': current['created_at']}
+    return {'id': id, **payload, 'created_at': current['created_at']}, True
+
+
+def sync_gmail(store, scope):
+    from .google_tools import GoogleTools
+
+    applications = []
+    for row in list_applications(store, scope):
+        job = row.get('job') or {}
+        if row.get('submitted_at') and job.get('company') and job.get('title'):
+            submitted = int(datetime.fromisoformat(row['submitted_at']).timestamp() * 1000)
+            applications.append((row['id'], submitted, job['company'], job['title']))
+    result = dict(updated=0, unmatched=[], skipped=0, truncated=False)
+    if not applications:
+        return result
+    try:
+        updates, result['truncated'] = GoogleTools(store.app_path.parent).tracker_messages(applications)
+    except Exception:
+        raise ValueError('Could not read Gmail. Check your Google connection and try again.') from None
+    for update in updates:
+        key = update.pop('application_id')
+        if not key:
+            result['unmatched'].append(update['message_id'])
+            continue
+        try:
+            _, changed = _append_event(store, scope, key, GmailEvidence(kind='gmail', **update))
+        except ValueError:
+            result['skipped'] += 1
+            continue
+        result['updated' if changed else 'skipped'] += 1
+    return result
 
 
 def application_view(store, scope, id):
@@ -297,6 +369,8 @@ def tracker_summary(store, scope, no_response_days=14):
         current[status] = current.get(status, 0) + 1
         seen = set()
         for event in row.get('events', []):
+            if event.get('origin') == 'gmail' and (event.get('evidence') or {}).get('classification') in ('confirmation', 'other_status_update'):
+                continue
             milestone = event.get('status')
             if milestone in ('submitted','dry_run_filled') and milestone not in seen:
                 day = datetime.fromisoformat(event['occurred_at']).astimezone(tz).date().isoformat()
@@ -312,7 +386,7 @@ def tracker_summary(store, scope, no_response_days=14):
         if submitted_at and 'submitted' not in seen:
             day = datetime.fromisoformat(submitted_at).astimezone(tz).date().isoformat()
             daily.setdefault(day, dict(submitted=0, dry_run_filled=0))['submitted'] += 1
-        if status == 'submitted' and submitted_at and datetime.fromisoformat(submitted_at) <= instant - timedelta(days=no_response_days):
+        if status in ('submitted', 'applied') and submitted_at and datetime.fromisoformat(submitted_at) <= instant - timedelta(days=no_response_days):
             no_response += 1
     running, series = {k: 0 for k in MILESTONES}, []
     for date in sorted(increments):
