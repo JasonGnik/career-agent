@@ -2,15 +2,18 @@
 import json
 import math
 import os
+import shutil
 from concurrent.futures import Future
 from threading import Lock, Thread
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import Field, SecretStr, ValidationError
+from pydantic import Field, SecretStr, StrictBool, ValidationError
+from starlette.concurrency import run_in_threadpool
 
-from .config import environment_settings, provider_settings, settings
+from .config import HAIKU, MODEL_RATES, environment_settings, provider_settings, readiness, resolve_settings, settings
+from .provider_health import Connection, check_connection
 from .google_tools import GoogleTools, connect, private_write
 from .models import StrictModel
 
@@ -18,6 +21,7 @@ Provider = Literal['anthropic', 'codex']
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 FIELDS = {
     'model_provider': 'CAREER_MODEL_PROVIDER',
+    'live_enabled': 'CAREER_ALLOW_LIVE',
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
     'tavily_api_key': 'TAVILY_API_KEY',
     'run_cap_usd': 'CAREER_RUN_CAP_USD',
@@ -29,6 +33,8 @@ FIELDS = {
 
 class Changes(StrictModel):
     model_provider: Provider | None = None
+    live_enabled: StrictBool | None = None
+    confirm_live: StrictBool = False
     anthropic_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
     run_cap_usd: Amount | None = None
@@ -39,6 +45,8 @@ class Changes(StrictModel):
 
 class PublicSettings(StrictModel):
     model_provider: Provider | None
+    codex_available: bool
+    model: str
     anthropic_key_set: bool
     tavily_key_set: bool
     run_cap_usd: float | None
@@ -67,6 +75,40 @@ def amount(value):
         return None
 
 
+def spending_defaults(values):
+    total = amount(values.get('CAREER_TOTAL_CAP_USD'))
+    defaults = {'CAREER_RUN_CAP_USD': str(min(1., total or 1.)), 'CAREER_TOTAL_CAP_USD': '10'}
+    model = values.get('CAREER_OPPORTUNITY_MODEL') or HAIKU
+    if model in MODEL_RATES:
+        price_in, price_out = MODEL_RATES[model]
+        defaults.update(CAREER_INPUT_USD_PER_MTOK=str(price_in), CAREER_OUTPUT_USD_PER_MTOK=str(price_out))
+    return defaults
+
+
+async def parse_changes(request):
+    # FastAPI's standard validation response can echo credentials.
+    try:
+        changes = Changes.model_validate_json(await request.body() or b'{}')
+    except ValidationError:
+        raise HTTPException(422, 'Check the provider, API keys and positive dollar amounts.') from None
+    if changes.live_enabled and not changes.confirm_live:
+        raise HTTPException(422, 'Confirm live calls before enabling them.')
+    locked = locked_fields()
+    updates = {}
+    for field in changes.model_fields_set & FIELDS.keys():
+        value = getattr(changes, field)
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value().strip()
+            if value and (not value.isascii() or not value.isprintable() or ' ' in value):
+                raise HTTPException(422, 'Use a single API key without spaces.')
+        if value in (None, ''):
+            continue
+        if field in locked:
+            raise HTTPException(409, 'An environment setting controls this field.')
+        updates[FIELDS[field]] = str(int(value)) if isinstance(value, bool) else str(value)
+    return updates
+
+
 def settings_router(store):
     router = APIRouter(prefix='/settings')
     root = store.app_path.parent
@@ -79,8 +121,14 @@ def settings_router(store):
         values = settings(root)
         locked = locked_fields()
         provider = values['CAREER_MODEL_PROVIDER']
+        controlled = {FIELDS[field] for field in locked}
+        for key, default in spending_defaults(values).items():
+            if not values[key] and key not in controlled:
+                values[key] = default
         return PublicSettings(
             model_provider=provider if provider in ('codex', 'anthropic') else None,
+            codex_available=bool(shutil.which('codex')),
+            model=values['CAREER_OPPORTUNITY_MODEL'],
             anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),
             tavily_key_set=bool(values['TAVILY_API_KEY'].strip()),
             run_cap_usd=amount(values['CAREER_RUN_CAP_USD']),
@@ -94,29 +142,28 @@ def settings_router(store):
             gmail_configured=(google.home / 'client_secret.json').is_file(),
         )
 
+    @router.post('/test')
+    async def test_connection(request: Request) -> Connection:
+        updates = await parse_changes(request)
+        return await run_in_threadpool(check_connection, {**settings(root), **updates})
+
     @router.patch('')
     async def save(request: Request) -> PublicSettings:
-        # FastAPI's standard validation response can include the entire input, including secrets.
-        try:
-            changes = Changes.model_validate_json(await request.body())
-        except ValidationError:
-            raise HTTPException(422, 'Check the provider, API keys and positive dollar amounts.') from None
         if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
             raise HTTPException(409, 'Provider files are disabled in environment-only mode.')
-        values = provider_settings(root)
-        locked = locked_fields()
-        for field in changes.model_fields_set:
-            value = getattr(changes, field)
-            if isinstance(value, SecretStr):
-                value = value.get_secret_value().strip()
-                if value and (not value.isascii() or not value.isprintable() or ' ' in value):
-                    raise HTTPException(422, 'Use a single API key without spaces.')
-            if value in (None, ''):
-                continue
-            if field in locked:
-                raise HTTPException(409, 'An environment setting controls this field.')
-            values[FIELDS[field]] = str(value)
+        updates = await parse_changes(request)
+        values = {**provider_settings(root), **updates}
         effective = {**values, **environment_settings()}
+        setup = updates.keys() & {'ANTHROPIC_API_KEY', 'TAVILY_API_KEY', 'CAREER_MODEL_PROVIDER'}
+        enable_live = updates.get('CAREER_ALLOW_LIVE') == '1'
+        if setup or enable_live:
+            for key, default in spending_defaults(effective).items():
+                if key not in effective:
+                    values[key] = effective[key] = default
+        if enable_live or (setup and effective.get('CAREER_ALLOW_LIVE') == '1'):
+            state = readiness(resolve_settings(effective), require_search=False)
+            if not state['ready']:
+                raise HTTPException(422, 'Check your provider settings. ' + ', '.join(state['missing']))
         run = amount(effective.get('CAREER_RUN_CAP_USD', ''))
         total = amount(effective.get('CAREER_TOTAL_CAP_USD', ''))
         if run and total and run > total:

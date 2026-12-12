@@ -172,8 +172,8 @@ def test_post_graduation_experience_range_stays_visible_for_review(store):
 
 @pytest.mark.parametrize('confirm_with_edit', [False, True])
 @pytest.mark.parametrize('live', [False, True])
-def test_approval_requires_confirmation_of_an_experience_range_proposal(store, monkeypatch, confirm_with_edit, live):
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1' if live else '0')
+def test_approval_requires_confirmation_of_an_experience_range_proposal(store, monkeypatch, simulate_submit, confirm_with_edit, live):
+    simulate_submit(live)
     question = field('How many years of industry experience do you have?', 'single_select',
                      options=[Option(value='early', label='1–3 years'), Option(value='mid', label='3–5 years')],
                      description="<p>Exclude internships or personal projects. Include jobs you've held after graduating university.</p>")
@@ -199,8 +199,8 @@ def test_approval_requires_confirmation_of_an_experience_range_proposal(store, m
     assert store.get(SCOPE, 'apply_card', 'finder-1')['authorized_submit'] == live
 
 
-def test_resuming_workday_requires_confirmation_of_an_experience_range_proposal(store, monkeypatch):
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+def test_resuming_workday_requires_confirmation_of_an_experience_range_proposal(store, monkeypatch, simulate_submit):
+    simulate_submit()
     question = field('How many years of industry experience do you have?', 'single_select',
                      options=[Option(value='early', label='1–3 years')])
     _, form = store_axon_card(store, [question])
@@ -789,8 +789,8 @@ def test_outcome_follow_up_is_cleared_when_the_project_changes():
 
 
 @pytest.mark.parametrize('follows_source', [True, False])
-def test_ashby_fill_rechecks_the_preceding_question_of_a_reviewed_follow_up(store, monkeypatch, follows_source):
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+def test_ashby_fill_rechecks_the_preceding_question_of_a_reviewed_follow_up(store, monkeypatch, simulate_submit, follows_source):
+    simulate_submit()
     url = 'https://jobs.ashbyhq.com/studio/00000000-0000-0000-0000-000000000001'
     with store.db() as db:
         db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?) WHERE id=1", (url,))
@@ -1147,8 +1147,8 @@ def test_browser_against_local_employer(store, monkeypatch, enabled, status):
     assert (root/'shot.png').read_bytes().startswith(b'\x89PNG')
 
 
-def test_browser_marks_dispatched_application_without_receipt_unconfirmed(store, monkeypatch):
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+def test_browser_marks_dispatched_application_without_receipt_unconfirmed(store, monkeypatch, simulate_submit):
+    simulate_submit()
     monkeypatch.setenv('CAREER_BROWSER_PROFILE', '0')
     monkeypatch.setattr('career_agent.deck_browser.RECEIPT_WAIT_S', 1, raising=False)
     form = fixture_schema(parse_posting(URL))
@@ -1187,10 +1187,10 @@ def test_manual_receipt_reconciles_pending_submission_in_tracker(store, status):
     assert client.get('/apply-deck/activity').json()['totals']['submitted'] == 1
 
 
-def test_interrupted_live_browser_attempt_blocks_another_approval(store, monkeypatch):
+def test_interrupted_live_browser_attempt_blocks_another_approval(store, monkeypatch, simulate_submit):
     from career_agent.apply_deck import check_prior_attempt
 
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    simulate_submit()
     enqueue_prep(store, SCOPE, 1)
     card = execute_deck(store, store.claim(), reader=fixture_schema)
     decide(store, SCOPE, 1, action='accept', version=card['version'], live=True)
@@ -1206,8 +1206,8 @@ def test_interrupted_live_browser_attempt_blocks_another_approval(store, monkeyp
 
 @pytest.mark.parametrize('url', [URL, 'https://jobs.lever.co/studio/id',
     'https://jobs.ashbyhq.com/studio/00000000-0000-0000-0000-000000000001'])
-def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, url):
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, simulate_submit, url):
+    simulate_submit()
     client = TestClient(create_app(store.app_path.parent))
     with store.db() as db:
         db.execute("UPDATE finder_jobs SET posting=json_set(posting,'$.url',?)", (url,))
@@ -1266,7 +1266,7 @@ def test_saved_greenhouse_checkbox_options_use_the_parent_control(store):
     assert card['missing'] == [[unknown.id]]
 
 
-def test_greenhouse_required_data_retention_consent_stays_in_review(store, monkeypatch):
+def test_greenhouse_required_data_retention_consent_stays_in_review(store, monkeypatch, simulate_submit):
     from playwright.sync_api import sync_playwright
 
     from career_agent.ats_filler import fill_fields, readback
@@ -1281,7 +1281,7 @@ def test_greenhouse_required_data_retention_consent_stays_in_review(store, monke
     store_axon_card(store, [consent])
     saved = store.get(SCOPE, 'apply_card', 'finder-1')
     store.put(SCOPE, 'apply_card', 'finder-1', {**saved, 'offline': False})
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    simulate_submit()
 
     card, = deck(store, SCOPE)['cards']
     assert card['review_question_ids'] == [consent.id]
@@ -1322,7 +1322,7 @@ def test_greenhouse_required_data_retention_consent_stays_in_review(store, monke
         browser.close()
 
 
-def test_existing_greenhouse_card_returns_to_review_for_new_consent(store, monkeypatch):
+def test_existing_greenhouse_card_returns_to_review_for_new_consent(store, monkeypatch, simulate_submit):
     from career_agent.ats_forms import normalize_form
 
     normal = field('First name', required=False)
@@ -1336,7 +1336,7 @@ def test_existing_greenhouse_card_returns_to_review_for_new_consent(store, monke
     saved = store.get(SCOPE, 'apply_card', 'finder-1')
     saved.update(offline=False, hashes={}, job={**saved['job'], 'employer_url': URL})
     store.put(SCOPE, 'apply_card', 'finder-1', saved)
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    simulate_submit()
     card, = deck(store, SCOPE)['cards']
     decide(store, SCOPE, 1, action='accept', version=card['version'], live=True)
     def stop_on_change(*args, verify_schema, **kwargs):
@@ -1353,7 +1353,7 @@ def test_existing_greenhouse_card_returns_to_review_for_new_consent(store, monke
                   edits={consent.id: ['1']})['authorized_submit']
 
 
-def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_school(store, monkeypatch):
+def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_school(store, monkeypatch, simulate_submit):
     from playwright.sync_api import sync_playwright
 
     from career_agent.apply_deck import normalize_deck_form
@@ -1362,7 +1362,7 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
     from career_agent.ats_schema import reviewed_form
     from career_agent.profile_facts import _insert, _manual_fact
 
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    simulate_submit()
     url = 'https://jobs.ashbyhq.com/studio/00000000-0000-0000-0000-000000000001/application'
     parent = field('Education History', 'unsupported').model_copy(update={
         'id': ASHBY_EDUCATION, 'name': ASHBY_EDUCATION, 'raw_type': 'EducationHistory',
@@ -1461,10 +1461,10 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
         browser.close()
 
 
-def test_sponsorship_proposal_requires_reconfirmation_when_the_selected_country_changes(store, monkeypatch):
+def test_sponsorship_proposal_requires_reconfirmation_when_the_selected_country_changes(store, monkeypatch, simulate_submit):
     from career_agent.deck_answers import answer_key
 
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+    simulate_submit()
     url = 'https://jobs.ashbyhq.com/studio/00000000-0000-0000-0000-000000000001/application'
     country = field('Which country do you intend to work from?', 'location')
     sponsorship = field('Will you now or in the future require sponsorship for employment visa status to work in this location?',

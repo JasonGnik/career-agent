@@ -12,6 +12,9 @@ MODEL_KEYS = {'opportunity':'CAREER_OPPORTUNITY_MODEL', 'writing':'CAREER_WRITIN
 def contract(agent, *, max_results=5, base_edit=True, max_turns=None, model=None):
     config = settings()
     model_key = MODEL_KEYS.get(agent, 'CAREER_OPPORTUNITY_MODEL')
+    judgment_model = config.get('CAREER_JUDGMENT_MODEL') or config.get('CAREER_OPPORTUNITY_MODEL')
+    if config.get('CAREER_MODEL_PROVIDER') == 'codex':
+        model = judgment_model = 'Codex CLI'
     prompt = f'agents/{agent}/system.md'
     limits, tools = {}, []
     if agent == 'opportunity':
@@ -40,7 +43,7 @@ def contract(agent, *, max_results=5, base_edit=True, max_turns=None, model=None
         'prompt_path':prompt,'prompt_sha256':hashlib.sha256(text.encode()).hexdigest(),
         'tools':tools,'limits':limits,'memory_scope':agent,'shared_memory':'candidate facts with provenance',
         'configuration_kind':'current_default', 'max_results':max_results if agent=='opportunity' else None,
-        'judgment_model':(config.get('CAREER_JUDGMENT_MODEL') or config.get('CAREER_OPPORTUNITY_MODEL')) if agent=='applying' else None}
+        'judgment_model':judgment_model if agent=='applying' else None}
 
 
 def record_contract(store, scope, run_id, agent, **overrides):

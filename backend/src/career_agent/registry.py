@@ -47,17 +47,25 @@ AGENTS = [
 
 
 def catalog():
-    state = readiness()
-    return [{**a, 'status': ('ready' if (readiness(require_search=False)['ready'] if a['id'] in ('writing', 'opportunity') else state['ready']) else 'needs_setup') if a['implemented'] else 'planned',
-             'model': contract(a['id'])['model'] if a['implemented'] else 'Not selected',
-             'version': contract(a['id'])['version'] if a['implemented'] else 'Design only'} for a in AGENTS]
+    search = readiness()
+    drafting = readiness(require_search=False)
+    result = []
+    for agent in AGENTS:
+        if not agent['implemented']:
+            result.append({**agent, 'status': 'planned', 'model': 'Not selected', 'version': 'Design only'})
+            continue
+        status = search if agent['id'] in ('company', 'recruiter') else drafting
+        current = contract(agent['id'])
+        result.append({**agent, 'status': 'ready' if status['ready'] else 'needs_setup',
+                       'model': current['model'], 'version': current['version']})
+    return result
 
 
 def inspect_agent(store, scope, id):
     agent = next((a for a in catalog() if a['id'] == id), None)
     if not agent:
         return None
-    live_ids = {r['id'] for r in store.runs(scope) if r.get('mode') == 'anthropic' and r.get('source') != 'fixtures'}
+    live_ids = {r['id'] for r in store.runs(scope) if r.get('mode') in ('anthropic', 'codex') and r.get('source') != 'fixtures'}
     episodes = [e for e in store.episodes(scope, id) if e['details'].get('mode') != 'rehearsal'
                 and not e['details'].get('job_id', '').startswith('fixture:')
                 and (not e['details'].get('run_id') or e['details']['run_id'] in live_ids)]

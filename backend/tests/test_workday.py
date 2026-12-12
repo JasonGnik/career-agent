@@ -345,8 +345,8 @@ def test_workday_draft_yes_with_no_saved_account(store, monkeypatch, mode, reque
     ('unconfirmed','verification_pending'), ('verification','submitted'), ('occupied','submitted'),
     ('conditional','submitted'), ('early_question','submitted'), ('upload_question','submitted'), ('lost_answer','needs_manual')])
 @pytest.mark.timeout(90)
-def test_workday_yes_owns_one_tab(store, monkeypatch, mode, expected):
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+def test_workday_yes_owns_one_tab(store, monkeypatch, simulate_submit, mode, expected):
+    simulate_submit()
     pdf = store.app_path.parent / 'candidate.pdf'
     pdf.write_bytes(letter_pdf('Fixture resume'))
     configure(store, resume_pdf=str(pdf))
@@ -452,8 +452,8 @@ def test_second_finder_card_cannot_submit_same_workday_requisition(store):
         apply_deck.check_prior_attempt(db, SCOPE, {'finder_id':2,'job':{'employer_url':URL}})
 
 
-def test_duplicate_reconciliation_blocks_workday_preparation_before_sign_in(store, monkeypatch):
-    monkeypatch.setenv('CAREER_ALLOW_SUBMIT', '1')
+def test_duplicate_reconciliation_blocks_workday_preparation_before_sign_in(store, monkeypatch, simulate_submit):
+    simulate_submit()
     old_url = URL.replace('/en-US', '').replace('/Sample-City/', '/Another-Site/')
     store.put(SCOPE, 'application','finder-9', dict(status='verification_pending', job={'employer_url':old_url}, events=[]))
     monkeypatch.setattr(apply_deck, 'run_workday', lambda *args: pytest.fail('Prior attempt opened'))

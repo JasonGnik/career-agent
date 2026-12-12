@@ -31,9 +31,7 @@ try:
         children.append(subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True))
     print(f"Career Agent: {web_origin}", flush=True)
     print(f"Finder: {web_origin}/finder · API: {api_origin}/docs", flush=True)
-    print("Live Finder setup in backend/.env: CAREER_ALLOW_LIVE=1, CAREER_RUN_CAP_USD=1, "
-          "an agreed CAREER_TOTAL_CAP_USD, ANTHROPIC_API_KEY, TAVILY_API_KEY and model token rates. "
-          "See docs/finder-v1.md.", flush=True)
+    print(f"Connect Codex CLI or Anthropic and enable live mode at {web_origin}/settings", flush=True)
     while all(child.poll() is None for child in children):
         time.sleep(0.5)
 except KeyboardInterrupt:

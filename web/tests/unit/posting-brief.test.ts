@@ -111,6 +111,19 @@ We offer a generous holiday allowance.`), [
   ]);
 });
 
+test('renders emphasis as plain text without losing later bullets, footnotes or operators', () => {
+  const description = [
+    'About the role', 'Join us as a *Sales Engineer*.',
+    'Responsibilities', '* *Technical discovery:* Ask customers about their goals.',
+    '* **Demos:** Show 2*3 and 4 * 5 in the calculator*.',
+  ].join('\n');
+  assert.deepEqual(brief('Example', description), [[
+    'What the job expects', 'Join us as a Sales Engineer.',
+    'Technical discovery: Ask customers about their goals.',
+    'Demos: Show 2*3 and 4 * 5 in the calculator*.',
+  ]]);
+});
+
 test('separates inline preferences and keeps minimums and mixed qualifications', () => {
   assert.deepEqual(brief('Example', `Requirements
 
@@ -126,7 +139,7 @@ test('separates inline preferences and keeps minimums and mixed qualifications',
       'Knowledge of containerization (Docker preferred).', 'Working knowledge of REST APIs', 'Debugging is a must',
       'Ability to troubleshoot integrations.'],
     ['Nice to have', 'SQL is a plus.', 'experience with observability is a plus.', 'Familiarity with IDEs is a major plus.',
-      '*Bonus:* Familiarity with frontend frameworks.', 'Ideally some exposure to cloud deployments.'],
+      'Bonus: Familiarity with frontend frameworks.', 'Ideally some exposure to cloud deployments.'],
   ]]);
 });
 

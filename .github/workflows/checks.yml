@@ -35,6 +35,14 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run test:unit
-      - run: npm run build
+      - run: CAREER_API_ORIGIN=http://127.0.0.1:8013 npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify fresh setup and checked drafts through both providers
+        working-directory: backend
+        run: |
+          uv sync --locked
+          uv run playwright install chromium
+          CAREER_DATA_DIR="$(mktemp -d)" timeout 90 uv run python scripts/provider_walkthrough.py "$RUNNER_TEMP/walkthrough"

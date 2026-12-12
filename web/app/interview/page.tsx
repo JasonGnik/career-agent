@@ -7,6 +7,8 @@ import { ArrowRight, Check, FileUp, Linkedin, X } from 'lucide-react';
 import { api } from '../api';
 import { TopBar } from '../shell';
 import type { InterviewQuestion } from '../types';
+import { ProviderForm, useSettings } from '../settings/provider';
+import '../settings/settings.css';
 import './interview.css';
 
 const steps = [
@@ -137,7 +139,9 @@ function Answer({ field }: { field: Field }) {
 
 export default function InterviewPage() {
   const router = useRouter();
+  const { settings, setSettings, error: settingsError } = useSettings();
   const [step, setStep] = useState(0);
+  const provider = step === -1;
   const [setup, setSetup] = useState<Setup>();
   const [optional, setOptional] = useState<Optional>();
   const [busy, setBusy] = useState(false);
@@ -174,7 +178,8 @@ export default function InterviewPage() {
 
   useEffect(() => {
     const index = steps.findIndex(item => '#' + item.id === location.hash);
-    if (index >= 0) setStep(index);
+    if (location.hash === '#provider') setStep(-1);
+    else if (index >= 0) setStep(index);
     void run(async () => {
       await load();
       if (location.hash === '#later') {
@@ -192,7 +197,7 @@ export default function InterviewPage() {
     setStep(index);
     setNotice('');
     setError('');
-    history.replaceState(null, '', '#' + (steps[index]?.id ?? 'later'));
+    history.replaceState(null, '', index === -1 ? '#provider' : '#' + (steps[index]?.id ?? 'later'));
     window.scrollTo(0, 0);
     if (index === steps.length) void run(loadOptional);
   }
@@ -254,10 +259,12 @@ export default function InterviewPage() {
 
   return <>
     <TopBar context={<Link href="/apply">Application review →</Link>} />
-    <main className="onboarding">
-      <aside>
+    <main className="career-setup">
+      <aside className="onboarding">
         <h1>Career setup</h1>
         <nav aria-label="Setup steps">
+          <button disabled={busy} aria-current={provider ? 'step' : undefined}
+            onClick={() => navigate(-1)}>Model and search</button>
           {steps.map((item, index) => <button key={item.id} disabled={busy}
             aria-current={step === index ? 'step' : undefined} onClick={() => navigate(index)}>
             <span>{index + 1}</span>{item.title}
@@ -266,7 +273,11 @@ export default function InterviewPage() {
             onClick={() => navigate(steps.length)}>Optional · Later</button>
         </nav>
       </aside>
-      <section aria-busy={busy}>
+      {provider ? <section>
+        {settings ? <ProviderForm settings={settings} onSettings={setSettings} />
+          : <p role={settingsError ? 'alert' : 'status'}>{settingsError || 'Loading settings…'}</p>}
+        <button className="resume-setup" onClick={() => navigate(0)}>Back to résumé <ArrowRight size={18} /></button>
+      </section> : <section className="onboarding" aria-busy={busy}>
         <p className="step-count">{later ? 'Optional' : 'Step ' + (step + 1) + ' of ' + steps.length}</p>
         <h2>{current?.heading ?? 'Stories and extra details'}</h2>
         {error && <p role="alert">{error}</p>}
@@ -278,7 +289,10 @@ export default function InterviewPage() {
           void run(() => save(form));
         }}>
           {step === 0 ? <>
-            <p>We’ll fill in your contact details and work history. You can edit your details next.</p>
+            {settings && !settings.live_enabled
+              ? <p className="policy-note">Résumé import works offline. To draft answers, <button type="button"
+                className="open-provider" disabled={busy} onClick={() => navigate(-1)}>connect a model and enable live mode</button>.</p>
+              : <p>We’ll fill in your contact details and work history. You can edit your details next.</p>}
             {['resume', 'linkedin'].map(kind => {
               const resume = kind === 'resume';
               const imported = setup.documents.includes(kind);
@@ -319,7 +333,7 @@ export default function InterviewPage() {
           {optional?.pending.map(q => <OptionalAnswer key={q.id} label={q.prompt} busy={busy}
             onSave={value => saveOptional(q.id, value, false)} />)}
         </>}
-      </section>
+      </section>}
     </main>
   </>;
 }

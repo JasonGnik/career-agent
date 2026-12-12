@@ -127,6 +127,10 @@ function excerpt(text: string, qualifications: boolean) {
   return cutoff < 0 ? text : lines.slice(0, cutoff).join('\n').trim();
 }
 
+function plainText(text: string) {
+  return text.replace(/(?<![\w*])(\*\*?)(?!\s)([^*\n]+)(?<!\s)\1(?![\w*])/g, '$2');
+}
+
 function briefBlocks(blocks: PostingBlock[], options: {qualifications?: boolean} = {}) {
   const result: PostingBlock[] = [];
   for (const block of blocks) {
@@ -135,7 +139,7 @@ function briefBlocks(blocks: PostingBlock[], options: {qualifications?: boolean}
       let truncated = false;
       for (const item of block.items) {
         const text = excerpt(item, options.qualifications ?? false);
-        if (text) items.push(text);
+        if (text) items.push(plainText(text));
         if (text !== item) {
           truncated = true;
           break;
@@ -145,7 +149,7 @@ function briefBlocks(blocks: PostingBlock[], options: {qualifications?: boolean}
       if (truncated) break;
     } else {
       const text = excerpt(block.text, options.qualifications ?? false);
-      if (text) result.push({kind: 'paragraph', text});
+      if (text) result.push({kind: 'paragraph', text: plainText(text)});
       if (text !== block.text) break;
     }
   }

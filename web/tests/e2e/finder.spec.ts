@@ -181,7 +181,8 @@ test('a failed ranking refresh does not prompt for the same decision twice', asy
 test('live-off state explains how to enable the disabled search', async ({page}) => {
   const state = await mockFinder(page,false);
   await page.goto('/finder');
-  await expect(page.locator('p[role="alert"]')).toHaveText('Live runs are off. Set CAREER_ALLOW_LIVE=1 in backend/.env and restart.');
+  await expect(page.locator('p[role="alert"]')).toHaveText('Live runs are off. Enable live mode in Settings.');
+  await expect(page.getByRole('alert').getByRole('link', {name: 'Settings'})).toHaveAttribute('href', '/settings');
   await expect(page.getByRole('button',{name:'Find jobs'})).toBeDisabled();
   await expect(page.getByLabel('Resume file')).toBeDisabled();
   expect(state.started).toBe(false);

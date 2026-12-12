@@ -1,4 +1,4 @@
-.onboarding {
+.career-setup {
   width: min(960px, 100% - 2 * var(--gutter));
   margin: clamp(32px, 6vh, 76px) auto;
   display: grid;
@@ -96,7 +96,7 @@
 .onboarding details form { margin-top: 12px; }
 .onboarding details button { justify-self: start; border: 1px solid var(--color-control-border); }
 @media (max-width: 800px) {
-  .onboarding { grid-template-columns: minmax(0, 1fr); margin-top: 24px; gap: 24px; }
+  .career-setup { grid-template-columns: minmax(0, 1fr); margin-top: 24px; gap: 24px; }
   .onboarding h1 { margin-bottom: 12px; }
   .onboarding nav { display: flex; overflow: auto; }
   .onboarding nav button { padding: 8px 12px; gap: 6px; font-size: 14px; outline-offset: -2px; }
@@ -106,3 +106,16 @@
   .onboarding .contact { flex-wrap: wrap; gap: 4px; }
   .onboarding .contact label { flex-basis: 100%; font-size: 14px; }
 }
+
+.onboarding .open-provider, .resume-setup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+}
+.resume-setup { margin-top: 20px; }

@@ -3,12 +3,13 @@ import json
 from contextlib import contextmanager
 
 from .claim_checker import metered_calls
+from .config import settings
 from .store import now
 
 
 @contextmanager
 def grounded_run(store, scope, job, inputs, rid, *, result_type, summary):
-    payload = dict(agent='writing', result_type=result_type, mode='anthropic', source='profile',
+    payload = dict(agent='writing', result_type=result_type, mode=settings(store.app_path.parent)['CAREER_MODEL_PROVIDER'], source='profile',
                    harness_version='grounded-writing-v1', job={k: job.get(k) for k in ('id', 'title', 'company')},
                    snapshot={'input_hash': inputs}, summary=summary, assessments=[], jobs=[])
     with store.db() as db:

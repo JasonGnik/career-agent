@@ -106,3 +106,134 @@ def test_gmail_setup_reuses_local_read_only_oauth(client, tmp_path, monkeypatch)
     assert failure.status_code == 409 and 'synthetic-private' not in failure.text
     monkeypatch.setattr(GoogleTools, 'check_connection', lambda self: {'connected': True, 'email': 'private'})
     assert client.post('/settings/gmail/check').json() == {'connected': True}
+
+
+def test_key_defaults_live_confirmation_and_pause_without_tavily(client, tmp_path):
+    saved = client.patch('/settings', json={'anthropic_api_key': 'synthetic-model-key'}).json()
+    assert saved['model'] == 'claude-haiku-5-5'
+    assert (saved['input_rate'], saved['output_rate']) == (.10, .50)
+    assert (saved['run_cap_usd'], saved['total_cap_usd']) == (1, 10)
+    assert config.readiness(require_search=False)['configured'] and not saved['live_enabled']
+    for invalid in ({'live_enabled': True}, {'live_enabled': True, 'confirm_live': 'true'}):
+        assert client.patch('/settings', json=invalid).status_code == 422
+        assert not config.readiness(require_search=False)['ready']
+    assert client.patch('/settings', json={'live_enabled': True, 'confirm_live': True}).status_code == 200
+    state = TestClient(create_app(tmp_path)).get('/state').json()
+    assert state['live_enabled'] and state['provider']['model_ready']
+    assert not state['provider']['ready'] and state['provider']['missing'] == ['Tavily API key']
+    assert client.patch('/settings', json={'live_enabled': False}).status_code == 200
+    assert not config.readiness(require_search=False)['ready']
+
+
+def test_environment_controls_live_mode_and_model_pricing(client, monkeypatch):
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
+    monkeypatch.setenv('CAREER_OPPORTUNITY_MODEL', 'claude-sonnet-4-6')
+    response = client.patch('/settings', json={'anthropic_api_key': 'test'}).json()
+    assert (response['input_rate'], response['output_rate']) == (3, 15)
+    assert 'live_enabled' in response['locked']
+    assert client.patch('/settings', json={'live_enabled': True, 'confirm_live': True}).status_code == 409
+
+
+@pytest.mark.parametrize(('status', 'expected'), [
+    (200, 'ok'), (401, 'invalid_key'), (403, 'model_access'), (429, 'rate_limit'), (None, 'network'),
+])
+def test_check_unsaved_key_has_no_side_effects(client, monkeypatch, tmp_path, status, expected):
+    import httpx
+
+    def check(url, *, headers, timeout):
+        assert url == 'https://api.anthropic.com/v1/models/claude-haiku-5-5'
+        assert headers['x-api-key'] == 'synthetic-private'
+        if not status:
+            raise httpx.ConnectTimeout('synthetic-private')
+        return httpx.Response(status, text='synthetic-private')
+
+    monkeypatch.setattr(httpx, 'get', check)
+    response = client.post('/settings/test', json={'anthropic_api_key': 'synthetic-private'})
+    assert response.json()['code'] == expected and response.json()['ok'] == (status == 200)
+    assert 'synthetic-private' not in response.text and not (tmp_path / 'provider.json').exists()
+
+
+def test_codex_detection_authentication_and_switching(client, monkeypatch):
+    import subprocess
+    from career_agent.grounded_writing import grounded_run
+
+    choice = {'model_provider': 'codex'}
+    monkeypatch.setattr(config.shutil, 'which', lambda _: None)
+    assert not client.get('/settings').json()['codex_available']
+    assert client.post('/settings/test', json=choice).json()['code'] == 'missing_cli'
+    monkeypatch.setattr(config.shutil, 'which', lambda _: '/fake/codex')
+    assert client.get('/settings').json()['codex_available']
+
+    def login(command, **options):
+        assert command == ['/fake/codex', 'login', 'status']
+        return subprocess.CompletedProcess(command, 0, '', output)
+
+    monkeypatch.setattr(subprocess, 'run', login)
+    output = 'Logged in using an API key synthetic-private'
+    response = client.post('/settings/test', json=choice)
+    assert response.json()['code'] == 'unauthenticated_cli' and 'synthetic-private' not in response.text
+    output = 'Logged in using ChatGPT'
+    assert client.post('/settings/test', json=choice).json()['ok']
+    assert client.patch('/settings', json={**choice, 'live_enabled': True, 'confirm_live': True}).status_code == 200
+    with grounded_run(client.app.state.store, 'local-candidate', {}, {}, 'draft', result_type='draft', summary='Draft'):
+        pass
+    state = client.get('/state').json()
+    assert state['provider']['model_ready'] and state['runs'][0]['mode'] == 'codex'
+    assert state['model'] == 'Codex CLI'
+    assert client.patch('/settings', json={'model_provider': 'anthropic', 'anthropic_api_key': 'test'}).status_code == 200
+    assert client.get('/state').json()['model'] == 'claude-haiku-5-5'
+
+
+def test_rotating_key_and_reducing_limits_stop_stale_calls(client, monkeypatch):
+    from types import SimpleNamespace
+    from career_agent.providers import BudgetStop, create_provider
+
+    def count_tokens(**kwargs):
+        assert client.patch('/settings', json={'run_cap_usd': .0001}).status_code == 200
+        return SimpleNamespace(input_tokens=500)
+
+    keys = []
+
+    def sdk(api_key, **kwargs):
+        keys.append(api_key)
+        return SimpleNamespace(messages=SimpleNamespace(
+            count_tokens=count_tokens,
+            create=lambda **_: pytest.fail('Budget should prevent generation')))
+
+    monkeypatch.setattr('anthropic.Anthropic', sdk)
+    store = client.app.state.store
+    client.patch('/settings', json={'anthropic_api_key': 'first', 'live_enabled': True, 'confirm_live': True})
+    stale = create_provider(store, 'one', 'run', search_required=False)
+    client.patch('/settings', json={'anthropic_api_key': 'second'})
+    with pytest.raises(BudgetStop, match='key changed'):
+        stale.generate([], [], 'draft')
+    model = create_provider(store, 'one', 'run', search_required=False)
+    assert keys == ['first', 'second']
+    with pytest.raises(BudgetStop, match='Spending cap'):
+        model.generate([], [], 'draft')
+    response = client.patch('/settings', json={'anthropic_api_key': 'third'})
+    assert response.json()['run_cap_usd'] == .0001
+
+
+def test_pause_during_backoff_prevents_paid_retry(client, monkeypatch):
+    from types import SimpleNamespace
+    from career_agent.providers import BudgetStop, create_provider
+
+    class RateLimitError(Exception):
+        pass
+
+    attempts = []
+
+    def generate(**kwargs):
+        attempts.append(1)
+        raise RateLimitError()
+
+    messages = SimpleNamespace(count_tokens=lambda **_: SimpleNamespace(input_tokens=500), create=generate)
+    monkeypatch.setattr('anthropic.Anthropic', lambda **_: SimpleNamespace(messages=messages))
+    monkeypatch.setattr('career_agent.providers.time.sleep',
+                        lambda _: client.patch('/settings', json={'live_enabled': False}))
+    client.patch('/settings', json={'anthropic_api_key': 'first', 'live_enabled': True, 'confirm_live': True})
+    model = create_provider(client.app.state.store, 'one', 'run', search_required=False)
+    with pytest.raises(BudgetStop, match='paused'):
+        model.generate([], [], 'draft')
+    assert len(attempts) == 1

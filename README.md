@@ -60,9 +60,14 @@ Review your contact details, search preferences, eligibility, and start date.
 Leave fields blank to skip them. Return to any step to edit saved answers.
 **Optional · Later** holds work stories and skill evidence.
 
-Open **Settings** to choose Anthropic or Codex CLI, save keys, set spending limits,
-and connect Gmail. Keys stay in the private data folder. Environment settings
-take precedence. Saving settings leaves live execution and submission permissions unchanged.
+Choose **Model and search** in the interview or open **Settings**.
+
+1. Choose **Codex CLI** if you already use Codex with ChatGPT. Install it on the server machine and sign in with `codex login --device-auth` if prompted. Or choose **Anthropic** and paste your API key.
+2. Click **Test connection**. This checks CLI sign-in or access to the selected Anthropic model without generating text or saving the key.
+3. Review the editable defaults of $1 per run and $10 total. The total includes past spending in this workspace. Haiku 5.5 starts at $0.10 input and $0.50 output per million tokens. The app enforces known price floors, including higher rates above 100,000 input tokens for Haiku. Codex uses your subscription. Dollar caps still apply to paid search.
+4. Turn on **Live mode**, choose **Save settings**, then **Confirm and save**. This permits provider calls using your profile and job details. Submission stays separate. To pause, turn off live mode and save.
+
+Settings apply to new runs immediately. Restart an interrupted run after changing providers or keys. Blank key fields preserve saved credentials. Keep the data directory private. Each local workspace shares one provider configuration across its browser sessions. Environment overrides take precedence and lock the corresponding fields. Gmail is optional.
 
 Under **Daily apply cap and automation**, choose how the worker handles ready cards.
 
@@ -100,13 +105,11 @@ Use the path after `-auth` as the viewer's `XAUTHORITY` value.
 
 ## Run Finder locally
 
-In your local `backend/.env`, set `CAREER_ALLOW_LIVE=1`, `CAREER_RUN_CAP_USD=1` and your agreed `CAREER_TOTAL_CAP_USD` (for example `5`). Enter your `ANTHROPIC_API_KEY`, `TAVILY_API_KEY`, `CAREER_SEARCH_PROVIDER=tavily` and the configured model’s `CAREER_INPUT_USD_PER_MTOK` and `CAREER_OUTPUT_USD_PER_MTOK`. Finder uses a $1 per-run cap by default and requires a positive total cap.
-
-From the repository root run `python3 scripts/dev.py`. Open [Finder](http://127.0.0.1:3000/finder), upload or paste your resume, enter your criteria, and select **Find jobs** to start. The API and worker both load the server-side configuration. Restart the stack after setup. The [Finder guide](docs/finder-v1.md#using-the-ui) includes the complete environment example and review shortcuts.
+Start the stack with `python3 scripts/dev.py` and complete provider setup above. Open **Finder**, add your résumé or profile facts, choose criteria and click **Find jobs**. Freehire works without a Tavily key. Add Tavily in Settings for Greenhouse or Ashby discovery.
 
 ## Configure Anthropic without running it
 
-Open `.env` in VS Code. If it does not exist,
+For an optional environment-managed deployment, open `.env` in VS Code. If it does not exist,
 copy `.env.example` to `.env` in the repository root. Put the key on the line
 `ANTHROPIC_API_KEY=your-actual-key` and add `TAVILY_API_KEY=your-tavily-key`.
 `CAREER_SEARCH_PROVIDER=tavily` is the default; `anthropic` selects the legacy adapter. Quotes are optional; do not include `export`.
@@ -155,7 +158,7 @@ validation for this milestone is still pending.
 
 Choose an exact model ID supported by your account and its current token rates.
 Haiku 5.5 token accounting includes its documented higher tier above 100k input
-tokens. There is no assumed spending allowance. Default search uses Tavily basic
+tokens. The web search adapter uses Tavily basic
 with auto-parameters, generated answers and raw-page content disabled. Each tool
 call returns up to ten leads directly to the agent; selected pages are read in batches. No Anthropic server search fee applies to the Tavily route.
 The legacy Anthropic search adapter remains available explicitly.

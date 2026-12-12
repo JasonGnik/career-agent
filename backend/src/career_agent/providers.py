@@ -3,7 +3,7 @@ import hashlib
 import json
 import math
 import time
-from .config import model_provider, settings, readiness
+from .config import HAIKU, MODEL_RATES, model_provider, settings, readiness
 from dataclasses import dataclass
 from .store import ident
 
@@ -25,12 +25,10 @@ class ModelReply:
 
 
 def token_rates(model, input_rate, output_rate, tokens):
-    if model == 'claude-haiku-5-5':
-        return (max(input_rate, .50 if tokens > 100000 else .10),
-                max(output_rate, 2.50 if tokens > 100000 else .50))
-    if model == 'claude-sonnet-4-6':
-        return max(input_rate, 3.), max(output_rate, 15.)
-    return input_rate, output_rate
+    minimum_in, minimum_out = MODEL_RATES.get(model, (0., 0.))
+    if model == HAIKU and tokens > 100000:
+        minimum_in, minimum_out = .50, 2.50
+    return max(input_rate, minimum_in), max(output_rate, minimum_out)
 
 
 def create_provider(store, scope, run_id, *, search_required=True, **options):
@@ -69,7 +67,8 @@ class AnthropicProvider:
         self.input_rate = float(config["CAREER_INPUT_USD_PER_MTOK"])
         self.output_rate = float(config["CAREER_OUTPUT_USD_PER_MTOK"])
         from anthropic import Anthropic
-        self.client = Anthropic(api_key=config["ANTHROPIC_API_KEY"], max_retries=0, timeout=90)
+        self.api_key = config["ANTHROPIC_API_KEY"]
+        self.client = Anthropic(api_key=self.api_key, max_retries=0, timeout=90)
         self.store, self.scope, self.run_id = store, scope, run_id
 
     def respond(self, messages, tools, system, context):
@@ -131,14 +130,22 @@ class AnthropicProvider:
         args['messages'] = [{'role': 'user', 'content': blocks or messages[0]['content']}]
         return True
 
-    def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
-        current = readiness(require_search=self.search_required, model_key=self.readiness_model)
+    def check_configuration(self):
+        config = settings()
+        current = readiness(config, require_search=self.search_required, model_key=self.readiness_model)
         if current['model_provider'] != self.name:
             raise BudgetStop('Model provider changed during this run')
         if not current["ready"]:
             raise BudgetStop("Provider execution paused or configuration incomplete")
+        if self.api_key != config["ANTHROPIC_API_KEY"]:
+            raise BudgetStop("Anthropic key changed. Start a new run to use the new key.")
         self.run_cap = min(self.run_cap, current["run_cap"])
         self.total_cap = min(self.total_cap, current["total_cap"])
+        self.input_rate = max(self.input_rate, float(config["CAREER_INPUT_USD_PER_MTOK"]))
+        self.output_rate = max(self.output_rate, float(config["CAREER_OUTPUT_USD_PER_MTOK"]))
+
+    def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
+        self.check_configuration()
         experiment = self.store.experiment_budget()
         if experiment:
             if experiment['status'] != 'active' or experiment['remaining_usd'] <= 0:
@@ -199,6 +206,8 @@ class AnthropicProvider:
             limit = 32000
         if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1 <= max_output <= limit:
             raise ValueError("Invalid output limit")
+        # Live mode, keys or caps may have changed during the remote token count.
+        self.check_configuration()
         # Reserve complete bounded output plus an input margin. Select the price
         # tier from the reservation bound, so near-threshold requests do not
         # accidentally reserve the cheaper tier then bill at the higher tier.
@@ -226,7 +235,11 @@ class AnthropicProvider:
                     "latency_ms": round((time.monotonic() - started) * 1000), "cost_status": "unknown; reservation retained",
                     "attempt": attempt, "will_retry": retry})
                 if retry:
-                    # Keep the first reservation held (the charge is uncertain) and reserve again for one retry.
+                    time.sleep(5)
+                    self.check_configuration()
+                    if token_rates(self.model, self.input_rate, self.output_rate, input_bound) != (input_rate, output_rate):
+                        raise BudgetStop('Token prices changed. Start a new run.')
+                    # The first charge is uncertain, so keep it reserved.
                     try:
                         charge = self.store.reserve(self.scope, self.run_id, reserved, self.total_cap, self.run_cap)
                     except ValueError:
@@ -234,7 +247,6 @@ class AnthropicProvider:
                 if not retry:
                     self.store.pause_experiment_budget('Uncertain model charge; review provider billing before more live testing')
                     raise RuntimeError("Provider request failed; see trace phase and error type") from None
-                time.sleep(5)
                 started = time.monotonic()
                 meta['charge_id'] = charge
                 self.store.event(self.scope, self.run_id, "request_started", {**meta, "reserved_usd": reserved, "max_output_tokens": max_output,
