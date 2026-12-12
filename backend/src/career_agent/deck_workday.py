@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
 from .deck_answers import load_profile
+from .autonomy import PolicyBlocked, require_dispatch
 from .deck_browser import dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
 from .verification_inbox import VerificationInbox, approved_workday_link
@@ -334,6 +335,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
     profile, files, cfg = load_profile(store, scope)
     facts = profile_summary(store, scope)['facts']
     account = WorkdayAccount(root, urlsplit(card['job']['employer_url']).hostname, profile.get('email'))
+    if card.get('automatic') and account.status() not in ('created', 'signed_in'):
+        raise ValueError('Workday requires a saved account for automatic application.')
     screenshot.parent.mkdir(parents=True, exist_ok=True)
     if card['status'] != 'filling' or not card.get('accepted_at'):
         raise ValueError('Workday requires approval before opening an application.')
@@ -380,7 +383,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                 event(note, reason=reason)
 
             guard = WorkdayGuard(context, page, form, card.get('workday_draft_id'), allow_finalize=not draft_only)
-            inbox = VerificationInbox(root) if not card.get('offline') else None
+            inbox = None if card.get('offline') or card.get('automatic') else VerificationInbox(root)
             step_numbers = {}
             confirmed = {}
 
@@ -452,6 +455,7 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                             verify_attachment_names(page, [r['value'] for r in result['readback'] if r.get('sha256')])
                             guard.locked = True
                             if submit:
+                                require_dispatch(store, scope, card)
                                 submit_review(page, guard, result['readback'], text, result)
                             elif draft_only:
                                 result.update(status='dry_run_filled', reason='Reached Workday Review with submission disabled.')
@@ -501,6 +505,9 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                         advance_step(page, next_button, step, report, guard, retry_transient=live)
                     else:
                         raise ValueError('Workday wizard exceeded its step limit.')
+                except PolicyBlocked as exc:
+                    result.update(status='needs_manual', reason=str(exc), authorized_submit=False)
+                    break
                 except (ValueError, PlaywrightError, WorkdayTransientError) as exc:
                     if guard.sent:
                         result['submit_clicked'] = True

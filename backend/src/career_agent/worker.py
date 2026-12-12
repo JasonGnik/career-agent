@@ -38,7 +38,8 @@ def tick(store, *, recover=False, keep_tabs=False):
             advance_campaigns(store)
         run = store.claim()
         if not run:
-            return False, True
+            from .apply_deck import auto_accept_next
+            return (False if paused else auto_accept_next(store)), True
         agent = run['payload'].get('agent', 'opportunity')
         if agent == 'opportunity':
             execute(store, run)

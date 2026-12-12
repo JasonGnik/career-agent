@@ -9,7 +9,10 @@ from .runtime import require_live, require_profile, run_live
 
 
 def saved_settings(store, scope):
-    saved = store.get(scope, 'settings', 'finder_criteria')
+    return parse_settings(store.get(scope, 'settings', 'finder_criteria'))
+
+
+def parse_settings(saved):
     if not saved:
         return Selections(cities=list(DEFAULT_CITIES), posted_within_days=DEFAULT_POSTED_WITHIN_DAYS, preferred_posting_days=7)
     if 'selections' in saved:

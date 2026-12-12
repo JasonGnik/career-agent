@@ -59,19 +59,28 @@ def manual_consent(flow, response_file, *, timeout, announce):
     raise TimeoutError('No OAuth response arrived.')
 
 
-def connect(data_dir, *, response_file=None, timeout=300, announce=None, with_drive=False):
+def connect(data_dir, *, response_file=None, timeout=300, announce=None, with_drive=False, open_browser=True):
     from google_auth_oauthlib.flow import InstalledAppFlow
     home = Path(data_dir) / 'google'
     scopes = [GMAIL_SCOPE, DRIVE_SCOPE] if with_drive else [GMAIL_SCOPE]
-    flow = InstalledAppFlow.from_client_secrets_file(str(home / 'client_secret.json'), scopes=scopes,
-                                                    autogenerate_code_verifier=True)
+
+    class ConsentFlow(InstalledAppFlow):
+        def authorization_url(self, **kwargs):
+            url, state = super().authorization_url(**kwargs)
+            if announce and response_file is None and not open_browser:
+                announce(url)
+            return url, state
+
+    flow = ConsentFlow.from_client_secrets_file(str(home / 'client_secret.json'), scopes=scopes,
+                                                autogenerate_code_verifier=True)
     if flow.client_type != 'installed':
         raise ValueError('Use a Desktop OAuth client.')
     if response_file is not None:
         creds = manual_consent(flow, response_file, timeout=timeout, announce=announce)
     else:
         creds = flow.run_local_server(host='127.0.0.1', port=0, timeout_seconds=timeout,
-            access_type='offline', prompt='consent',
+            access_type='offline', prompt='consent', open_browser=open_browser,
+            authorization_prompt_message='Open {url}' if open_browser else None,
             success_message='Career Agent connected. You can close this tab.')
     if not set(scopes).issubset(creds.granted_scopes or creds.scopes or []):
         raise ValueError('Google did not grant the requested permissions.')

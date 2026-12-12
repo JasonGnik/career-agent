@@ -7,6 +7,7 @@ from pydantic import Field
 from .application_judgment import answers_for_job
 from .application_materials import cover_letter_artifact, writing_attachments
 from .applications import _original, _write, get_application_profile
+from .autonomy import require_capacity
 from .models import StrictModel
 from .store import now
 
@@ -129,6 +130,7 @@ def claim_approved_attempt(store, scope, job_id, application_id, draft_version):
             return False
         if store.get(scope, 'submission_attempt', application_id):
             return False
+        require_capacity(store, db, scope)
         stamp = now()
         _write(db, scope, 'submission_attempt', application_id, {
             'run_id': draft['run_id'], 'status': 'claimed', 'phase': 'claimed',

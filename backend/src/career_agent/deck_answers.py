@@ -76,6 +76,7 @@ class StandardAnswer(StrictModel):
 
 
 class ApplyProfile(ApplicationProfile):
+    use_example_answers: bool = Field(default=False, strict=True)
     location: Location | str | None = None
     linkedin_url: str | None = None
     github_url: str | None = None
@@ -109,14 +110,22 @@ class ApplyProfile(ApplicationProfile):
 
 
 def private_profile(path):
-    return ApplyProfile.model_validate_json(path.read_text(encoding='utf-8')) if path.is_file() else ApplyProfile()
+    if not path.is_file():
+        return ApplyProfile(use_example_answers=False)
+    # Existing private profiles inherited rules and answers from the bundled example.
+    # New workspaces must never adopt that candidate's history or legal attestations.
+    private = ApplyProfile.model_validate_json(path.read_text(encoding='utf-8'))
+    if 'use_example_answers' not in private.model_fields_set:
+        private.use_example_answers = True
+    return private
 
 
 def load_profile(store, scope, today=None):
     root = store.app_path.parent.resolve()
     path = root / 'apply-profile.json'
-    defaults = ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text())
     private = private_profile(path)
+    defaults = (ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text())
+                if private.use_example_answers else ApplyProfile())
     supplied_defaults = defaults.model_dump(exclude_unset=True)
     supplied_defaults.update(private.model_dump(exclude_unset=True))
     patterns = {pattern for rule in private.standard_answers for pattern in rule.match}
@@ -137,16 +146,21 @@ def load_profile(store, scope, today=None):
         for key in ('city', 'state', 'country'):
             profile[key] = location.get(key, '') if isinstance(location, dict) else ''
         profile['location'] = ', '.join(filter(None, (profile['city'], profile['state'], profile['country']))) if isinstance(location, dict) else location or ''
-    for key, value in [('work_authorization', cfg.work_authorized_us), ('visa_sponsorship', cfg.needs_sponsorship)]:
-        if value is not None:
-            profile[key] = {**profile.get(key, {}), 'United States': value}
+    if not profile.get('location') and profile.get('city'):
+        profile['location'] = ', '.join(filter(None, (profile['city'], profile['state'], profile['country'])))
+    for key, setting in [('work_authorization', 'work_authorized_us'), ('visa_sponsorship', 'needs_sponsorship')]:
+        if setting not in private.model_fields_set and 'United States' in profile[key]:
+            setattr(cfg, setting, profile[key]['United States'])
+        elif (value := getattr(cfg, setting)) is not None:
+            profile[key] = {**profile[key], 'United States': value}
     # Do not import stored/interview EEO answers. Only the private Hispanic or Latino
     # fact may be used, and only for a required question with no decline option.
     private_eeo = {}
     if value := (cfg.eeo or {}).get('hispanic_or_latino'):
         private_eeo['hispanic_or_latino'] = value
-    profile.update(start_date=((today or date.today()) + timedelta(days=cfg.start_date_offset_days)).isoformat(),
-                   salary_expectation=None, eeo=private_eeo)
+    if not profile.get('start_date') and 'start_date_offset_days' in supplied_defaults:
+        profile['start_date'] = ((today or date.today()) + timedelta(days=cfg.start_date_offset_days)).isoformat()
+    profile.update(salary_expectation=None, eeo=private_eeo)
     files = {}
     if cfg.resume_pdf:
         pdf = Path(cfg.resume_pdf)
