@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
+const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+const topic = (page: Page, name: string) => page.getByLabel('Interview topic').selectOption(name);
+
 async function setup(page: Page, locations = '') {
   const questions = [
     ['legal_name', 'Legal name', 'text'], ['email', 'Email', 'email'], ['phone', 'Phone', 'phone'],
@@ -17,6 +20,7 @@ async function setup(page: Page, locations = '') {
     const path = new URL(request.url()).pathname.slice(5);
     if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
     if (request.postData() && !path.startsWith('profile/import/')) payloads.push(request.postDataJSON());
+    if (path === 'apply-deck/missing-facts') return route.fulfill({ json: { facts: [] } });
     if (path === 'profile/onboarding') {
       for (const field of questions) {
         if (field.id in policy) field.answer = String(policy[field.id as keyof typeof policy]);
@@ -51,27 +55,33 @@ test('résumé prefill, quick choices and threshold policy save the profile with
   });
   await expect(page.getByRole('status')).toContainText('Imported sample.txt');
   await click('Continue');
-  await expect(page.getByText('Ada Example')).toBeVisible();
-  await expect(page.getByText('user@example.test')).toBeVisible();
-  await click('Edit Email');
-  await page.getByLabel('Email', { exact: true }).fill('edited@example.test');
-  await click('Save and continue');
+  await expect(page.getByRole('heading', { name: 'Phone' })).toBeVisible();
+  await page.getByText('Review contact details').click();
+  await expect(page.getByRole('button', { name: 'Edit Ada Example' })).toBeVisible();
+  await click('Edit user@example.test');
+  const reply = page.getByLabel('Your answer');
+  await expect(reply).toHaveValue('user@example.test');
+  await reply.fill('edited@example.test');
+  await click('Send answer');
+  await expect(page.getByText('Saved to your profile.', { exact: true })).toBeVisible();
+  await topic(page, 'search');
   await click('QA Engineer');
   await click('Software Engineer');
   await click('QA Engineer');
+  await click('Send answer');
   await click('Chicago, IL');
   await click('Seattle, WA');
+  await click('Send answer');
   await click('Remote');
   await click('Hybrid');
+  await click('Send answer');
   await click('$100k');
-  await click('Save and continue');
   await page.getByRole('group', { name: 'Authorized?' }).getByRole('button', { name: 'Yes' }).click();
   await page.getByRole('group', { name: 'Require sponsorship?' }).getByRole('button', { name: 'No' }).click();
   await click('1 month');
-  await click('Save and continue');
+  await click('20');
   await expect(page.getByRole('radio', { name: /Approve every/ })).toBeChecked();
   await expect(page.getByText(/Draft only/)).toBeVisible();
-  await click('20');
   await page.getByText('Auto-apply above a threshold').click();
   await page.getByRole('button', { name: /Save and open/ }).click();
   await expect(page).toHaveURL(/\/apply$/);
@@ -89,24 +99,27 @@ test('résumé prefill, quick choices and threshold policy save the profile with
   ]);
   await page.goto('/interview#automation');
   await expect(page.getByRole('button', { name: '20', pressed: true })).toBeVisible();
+  await click('20');
   await expect(page.getByRole('radio', { name: /above a threshold/ })).toBeChecked();
-  await page.getByRole('button', { name: /Contact details/ }).click();
-  await expect(page.getByText('edited@example.test')).toBeVisible();
+  await topic(page, 'contact');
+  await click('Skip question');
+  await expect(reply).toHaveValue('edited@example.test');
 });
 
 test('custom choices and ready-card policy save and reopen', async ({ page }) => {
   const { payloads } = await setup(page);
-  await page.getByRole('button', { name: /Job preferences/ }).click();
-  await page.getByRole('button', { name: /Other role/ }).click();
-  await page.getByLabel('Other role').fill('Test Lead');
-  await page.getByLabel('Other role').press('Enter');
-  await expect(page.getByRole('button', { name: 'Test Lead', pressed: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Custom' }).click();
-  await page.getByLabel('Salary floor').fill('95000');
-  await page.getByRole('button', { name: 'Save and continue' }).click();
-  await page.getByRole('button', { name: /Skip this step/ }).click();
-  await page.getByRole('button', { name: 'Custom' }).click();
-  await page.getByLabel('Daily limit').fill('4');
+  await topic(page, 'search');
+  const reply = page.getByLabel('Your answer');
+  await reply.fill('Test Lead');
+  await reply.press('Enter');
+  await expect(page.getByText('Test Lead', { exact: true })).toBeVisible();
+  await click(page, 'Skip question');
+  await click(page, 'Skip question');
+  await reply.fill('95000');
+  await click(page, 'Send answer');
+  await topic(page, 'automation');
+  await reply.fill('4');
+  await click(page, 'Send answer');
   await page.getByRole('radio', { name: /Auto-apply to ready/ }).check();
   await page.getByRole('button', { name: /Save and open/ }).click();
   await expect(page).toHaveURL(/\/apply$/);
@@ -116,32 +129,36 @@ test('custom choices and ready-card policy save and reopen', async ({ page }) =>
     { daily_apply_cap: 4, autonomy_level: 'auto_ready' },
   ]);
   await page.goto('/interview#automation');
-  await expect(page.getByLabel('Daily limit')).toHaveValue('4');
+  await expect(reply).toHaveValue('4');
+  await click(page, 'Send answer');
   await expect(page.getByRole('radio', { name: /Auto-apply to ready/ })).toBeChecked();
 });
 
 test('earlier Remote locations keep workplace preferences when cities change', async ({ page }) => {
   const { payloads } = await setup(page, 'Chicago, IL; Remote');
-  const preferences = page.getByRole('button', { name: /Job preferences/ });
-  const next = page.getByRole('button', { name: 'Save and continue' });
-  await preferences.click();
+  await topic(page, 'search');
+  await click(page, 'Skip question');
+  await click(page, 'Send answer');
   await expect(page.getByRole('button', { name: 'Remote', pressed: true })).toBeVisible();
-  await next.click();
+  await click(page, 'Send answer');
+  await click(page, 'Skip question');
   await expect(page).toHaveURL(/#eligibility$/);
   expect(payloads).toEqual([]);
-  await preferences.click();
-  await page.getByRole('button', { name: 'Seattle, WA' }).click();
-  await next.click();
-  await expect(page).toHaveURL(/#eligibility$/);
+  await topic(page, 'search');
+  await click(page, 'Skip question');
+  await click(page, 'Seattle, WA');
+  await click(page, 'Send answer');
+  await expect(page.getByRole('button', { name: 'Remote', pressed: true })).toBeVisible();
   expect(payloads).toEqual([
-    { question_id: 'locations', answer: 'Chicago, IL; Seattle, WA' },
     { question_id: 'workplace_types', answer: 'Remote; Hybrid; Onsite' },
+    { question_id: 'locations', answer: 'Chicago, IL; Seattle, WA' },
   ]);
 });
 
-test('every first-run step can be skipped without writes', async ({ page }) => {
+test('every first-run question can be skipped without writes', async ({ page }) => {
   const { writes } = await setup(page);
-  for (let index = 0; index < 5; index++) await page.getByRole('button', { name: 'Skip this step' }).click();
+  await click(page, 'Continue');
+  for (let index = 0; index < 13; index++) await click(page, 'Skip question');
   await expect(page).toHaveURL(/\/apply$/);
   expect(writes).toEqual([]);
 });
@@ -157,4 +174,73 @@ test('LinkedIn import is optional and failed uploads can be retried', async ({ p
   await upload.setInputFiles(file);
   await expect(page.getByRole('status')).toContainText('Imported linkedin.pdf');
   expect(writes).toEqual(['POST profile/import/linkedin']);
+});
+
+test('one fact covers two jobs, followed by a checked paragraph from raw notes', async ({ page }) => {
+  await page.addInitScript(() => Object.assign(window, { SpeechRecognition: undefined, webkitSpeechRecognition: undefined }));
+  await setup(page);
+  const shared = {
+    finder_id: 7, version: 1, field_id: 'example', label: 'Tell us about your favorite project.',
+    companies: ['Apples', 'Oranges'], count: 2, can_dictate: true,
+    drafts: ['Built an internal scheduler.', 'Created a booking tool.'], options: [],
+    occurrences: [{ finder_id: 7, field_id: 'example' }, { finder_id: 8, field_id: 'project' }],
+  };
+  const facts = [shared, { ...shared, version: 2, field_id: 'example2', label: 'Describe a launch.', drafts: [] }];
+  const answers: unknown[] = [];
+  await page.route('**/api/apply-deck/missing-facts', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { facts } });
+    const body = route.request().postDataJSON();
+    answers.push(body);
+    facts.shift();
+    return route.fulfill({ json: { answer: body.choice ?? 'I launched a booking tool.' } });
+  });
+  await page.goto('about:blank');
+  await page.goto('/interview#missing');
+  await expect(page.getByText(/Apples · Oranges/)).toBeVisible();
+  await expect(page.getByText('Describe a launch.')).toHaveCount(0);
+  await page.getByRole('button', { name: /Draft B/ }).click();
+  await expect(page.getByText('Created a booking tool.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Describe a launch.' })).toBeVisible();
+  await click(page, 'Dictate raw thoughts');
+  await expect(page.getByText(/isn’t available in this browser/)).toBeVisible();
+  const notes = page.getByLabel('Raw thoughts');
+  await notes.fill('  uh, launched a booking tool  ');
+  await page.route('**/api/apply-deck/missing-facts', route =>
+    route.fulfill({ status: 409, json: { detail: 'Could not verify the answer.' } }), { times: 1 });
+  await click(page, 'Draft & save');
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText('Could not verify the answer.');
+  await expect(notes).toHaveValue('  uh, launched a booking tool  ');
+  await click(page, 'Draft & save');
+  await expect(page.getByText('I launched a booking tool.')).toBeVisible();
+  await expect(page.getByText(/No shared questions left/)).toBeVisible();
+  expect(answers).toEqual([
+    { finder_id: 7, version: 1, field_id: 'example', choice: shared.drafts[1] },
+    { finder_id: 7, version: 2, field_id: 'example2', raw_thoughts: 'uh, launched a booking tool' },
+  ]);
+});
+
+test('dictation previews speech and waits for confirmation before saving', async ({ page }) => {
+  await page.addInitScript(() => {
+    class Speech {
+      onresult!: (event: unknown) => void;
+      onend!: () => void;
+      start() {
+        for (const transcript of ['Test', 'Test Lead']) this.onresult({ results: [[{ transcript }]] });
+      }
+      stop() { this.onend(); }
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: Speech });
+  });
+  const { payloads } = await setup(page);
+  await topic(page, 'search');
+  await click(page, 'Dictate');
+  await expect(page.getByLabel('Your answer')).toHaveValue('Test Lead');
+  await expect(page.getByRole('button', { name: 'Send answer' })).toBeDisabled();
+  await click(page, 'Stop dictation');
+  expect(payloads).toEqual([]);
+  await click(page, 'Send answer');
+  await expect(page.getByRole('heading', { name: 'Locations' })).toBeVisible();
+  await expect(page.getByText('Test Lead', { exact: true })).toBeVisible();
+  expect(payloads).toEqual([{ question_id: 'target_roles', answer: 'Test Lead' }]);
 });
