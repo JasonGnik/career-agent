@@ -11,10 +11,11 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 
 from .deck_answers import load_profile
 from .autonomy import PolicyBlocked, require_dispatch
-from .deck_browser import dry_run_placeholder_files, submit_enabled
+from .deck_browser import CAPTCHA, CHALLENGE_WAIT_S, HEADLESS_CHALLENGE, dry_run_placeholder_files, submit_enabled
 from .finder.profile import profile_summary
 from .verification_inbox import VerificationInbox, approved_workday_link
 from .workday_accounts import WorkdayAccount
+from .workday_display import workday_display
 from .workday_dom import REVIEW_ANSWER, SCAN, STEP
 from .workday_fields import fill_step, upload_filename, verify_attachment_names
 from .workday_guard import RETRY_DELAYS, TRANSIENT_NETWORK, WorkdayGuard
@@ -28,12 +29,6 @@ class WorkdayTransientError(Exception):
 PASSWORD = 'input[type=password]:visible'
 EMAIL = ('input[type=email]:visible,input[data-automation-id=email]:visible,'
          '[data-automation-id=email] input:visible,input[autocomplete=username]:visible')
-CAPTCHA = r"""() => {
-  const visible = e => !!e.getClientRects().length;
-  return [...document.querySelectorAll('iframe[src*="/recaptcha/"][src*="bframe"],'
-    + 'iframe[title*="captcha challenge" i],iframe[src*="challenges.cloudflare.com"]')].some(visible)
-    || /^(?:security check|captcha required|verify (?:that )?you are human)$/im.test(document.body?.innerText || '');
-}"""
 CLOSED = r"""() => /the page you are looking for doesn.t exist|this job is no longer available|no longer accepting applications/i
     .test(document.querySelector('main')?.innerText || document.body?.innerText || '')"""
 EMAIL_RETRY_MS = 30000
@@ -84,8 +79,11 @@ def auth_state(page, *, after='', timeout=18000):
 
 def wait_for_captcha(page, event):
     if page.evaluate(CAPTCHA):
-        event('needs_captcha')
-        page.wait_for_function(f'() => !({CAPTCHA})()', timeout=0)
+        timeout = event('needs_captcha') or 0
+        try:
+            page.wait_for_function(f'() => !({CAPTCHA})()', timeout=timeout)
+        except PlaywrightTimeout:
+            raise ValueError('Workday requires a CAPTCHA. Retry with a desktop or CAREER_WORKDAY_XVFB=1.') from None
         event('captcha_cleared')
 
 
@@ -354,12 +352,12 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
     placeholders = not live and dry_run_placeholder_files()
     result = dict(status='needs_manual', reason='', readback=[], submit_clicked=False,
                   attachment_mode='original' if live else 'placeholder' if placeholders else 'skipped')
-    with TemporaryDirectory(dir=screenshot.parent) as tmp, sync_playwright() as pw:
+    with TemporaryDirectory(dir=screenshot.parent) as tmp, workday_display(live) as env, sync_playwright() as pw:
         desktop = os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')
-        headed = bool(live and desktop)
+        headed = bool(live and (env or desktop))
         # A background application tab still needs compositor frames for Workday's controls.
         flags = ['--disable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] if headed else []
-        browser = pw.chromium.launch(channel='chromium' if live else None, headless=not headed, args=flags)
+        browser = pw.chromium.launch(channel='chromium' if live else None, headless=not headed, args=flags, env=env)
         try:
             context = browser.new_context(service_workers='block', accept_downloads=False)
             page = context.new_page()
@@ -380,6 +378,13 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
             def report(note, *, reason=''):
                 if draft_only and note in ('needs_captcha', 'needs_email_verification'):
                     capture(screenshot)
+                if note == 'needs_captcha':
+                    if env:
+                        reason = (f'Open a local viewer on Workday display {env["DISPLAY"]} and solve the CAPTCHA. '
+                                  'This application will resume automatically.')
+                    elif not headed:
+                        event(note, reason=HEADLESS_CHALLENGE)
+                        return CHALLENGE_WAIT_S * 1000
                 event(note, reason=reason)
 
             guard = WorkdayGuard(context, page, form, card.get('workday_draft_id'), allow_finalize=not draft_only)

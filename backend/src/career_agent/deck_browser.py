@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from urllib.parse import urljoin, urlsplit
 
-from playwright.sync_api import Error as PlaywrightError, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
 from .autonomy import PolicyBlocked
 from .application_submission import confirmation, verification_required
@@ -18,8 +18,7 @@ from .ats_schema import required_groups
 from .deck_writing import letter_pdf
 
 HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account to (?:apply|continue)|'
-                     r'no longer accepting applications|position has been filled|job (?:is closed|not found)|'
-                     r'verify (?:you are|you.re) human|complete the captcha', re.I)
+                     r'no longer accepting applications|position has been filled|job (?:is closed|not found)', re.I)
 
 
 # Letter answers whose pasted-text twin is redundant once the same letter PDF is attached.
@@ -27,9 +26,21 @@ LETTER_REASONS = ('Generated cover letter.', 'Reviewed letter.', 'Candidate temp
                   'Candidate cover letter template.')
 
 
-# reCAPTCHA's image-challenge frame (bframe); the checkbox anchor and invisible badge are excluded.
-CHALLENGE = 'iframe[src*="/recaptcha/"][src*="bframe"]:visible, iframe[title*="recaptcha challenge" i]:visible'
+CAPTCHA = r"""() => {
+    const visible = frame => frame.checkVisibility({visibilityProperty: true, opacityProperty: true})
+        && frame.offsetWidth && frame.offsetHeight;
+    if ([...document.querySelectorAll('iframe[src*="/recaptcha/"][src*="bframe"], iframe[title*="captcha challenge" i]')]
+        .some(visible)) return true;
+    // A solved checkbox can remain visible after the employer receives its response.
+    if ([...document.querySelectorAll('[name="g-recaptcha-response"],[name="h-captcha-response"],[name="cf-turnstile-response"]')]
+        .some(input => input.value)) return false;
+    return [...document.querySelectorAll('iframe[title*="recaptcha" i]:not(.grecaptcha-badge iframe,[src*="size=invisible"]),'
+        + 'iframe[src*="hcaptcha.com"][title*="checkbox" i],iframe[src*="challenges.cloudflare.com"]')].some(visible)
+        || /^security check$/im.test(document.body?.innerText || '')
+        || /verify (?:that )?(?:you are|you.re) human|complete the captcha|captcha required/i.test(document.body?.innerText || '');
+}"""
 CHALLENGE_WAIT_S = 10
+HEADLESS_CHALLENGE = 'A CAPTCHA needs a visible browser. This headless run will stop if it stays blocked.'
 RECEIPT_WAIT_S = 25
 EMAIL_VERIFICATION_REASON = 'Greenhouse requested an email security code before showing a submission receipt.'
 UNCONFIRMED_REASON = 'The submission request was attempted. Check for an employer receipt before taking further action.'
@@ -106,12 +117,27 @@ def blocker(page):
     match = HANDOFF.search(text)
     if match:
         return match.group()
-    if page.locator('input[type=password]:visible, iframe[title*="challenge" i]:visible, '
-                    'iframe[title*="recaptcha" i]:not(.grecaptcha-badge iframe,[src*="size=invisible"]):visible, '
-                    'iframe[src*="hcaptcha.com"][title*="checkbox" i]:visible, '
+    if page.evaluate(CAPTCHA) or page.locator('input[type=password]:visible, iframe[title*="challenge" i]:visible, '
                     'input[autocomplete=one-time-code]:visible').count() or verification_required(text):
         return 'Employer requires a login or human verification.'
     return ''
+
+
+def wait_for_captcha(page, result, event):
+    if not page.evaluate(CAPTCHA):
+        return False
+    result['captcha'] = 'image_challenge'
+    headed = result['browser']['headed']
+    if event:
+        event('needs_captcha', reason='' if headed else HEADLESS_CHALLENGE)
+    try:
+        page.wait_for_function(f'() => !({CAPTCHA})()', timeout=0 if headed else CHALLENGE_WAIT_S * 1000)
+    except PlaywrightTimeout:
+        raise ValueError('Complete the CAPTCHA on the employer site. For future live runs, use CAREER_BROWSER_HEADED=1 on a desktop.') from None
+    result['captcha'] = 'image_challenge_cleared'
+    if event:
+        event('captcha_cleared')
+    return True
 
 
 def code_inputs(page):
@@ -160,7 +186,7 @@ def submit_destination(request, form):
 
 
 def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None,
-                  data_dir=None, automatic=False, before_submit=None):
+                  data_dir=None, automatic=False, before_submit=None, event=None):
     if form.ats == 'workday':
         raise ValueError('Workday requires the signed-in wizard.')
     screenshot = Path(screenshot)
@@ -231,15 +257,20 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                               ashby_live=can_submit and form.ats == 'ashby',
                               live_captcha=can_submit)
 
+            def wait_for_form(ready):
+                while True:
+                    page.wait_for_function(f'() => ({CAPTCHA})() || ({ready})()', timeout=12000)
+                    if not wait_for_captcha(page, result, event):
+                        return
+
             context.route('**/*', guard)
             context.add_init_script(SUBMIT_GUARD)
             try:
                 response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
-                if not response or response.status >= 400:
+                if not response or (response.status >= 400 and not page.evaluate(CAPTCHA)):
                     raise ValueError('The employer form is closed or unavailable.')
-                page.wait_for_function("""()=>!!document.querySelector('input:not([type=hidden]),textarea,select') ||
-                    /no longer accepting|has been filled|sign in|log in|captcha|verify you are human/i.test(document.body.innerText)""",
-                    timeout=12000)
+                wait_for_form("""()=>!!document.querySelector('input:not([type=hidden]),textarea,select') ||
+                    /no longer accepting|has been filled|sign in|log in/i.test(document.body.innerText)""")
                 if reason := blocker(page):
                     raise ValueError(reason)
                 if verify_schema:
@@ -254,8 +285,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                                   draft.answers[f.id].reason in LETTER_REASONS}
                 report = fill_fields(page, form, draft, files, file_hashes=hashes, alternate_text=alternate_text,
                                      allow_private_eeo=True)
-                page.wait_for_function("""()=>![...document.querySelectorAll('[data-state=uploading],[data-state=pending],.resume-upload-working')]
-                    .some(e=>e.getClientRects().length)""", timeout=12000)
+                wait_for_form("""()=>![...document.querySelectorAll('[data-state=uploading],[data-state=pending],.resume-upload-working')]
+                    .some(e=>e.getClientRects().length)""")
                 observed = {f['id']: f for f in readback(page, form)}
                 readback_at = monotonic()
                 good = set()
@@ -319,18 +350,9 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     result['submit_clicked'] = True
                     clicked = monotonic()
                     deadline = clicked + RECEIPT_WAIT_S
-                    challenge_since = None
                     while monotonic() < deadline:
-                        if not sent and page.locator(CHALLENGE).count():
-                            # A visible image challenge is never solved or bypassed by the agent.
-                            challenge_since = challenge_since or monotonic()
-                            result['captcha'] = 'image_challenge'
-                            if automatic:
-                                raise ValueError('Complete the employer CAPTCHA manually.')
-                            if monotonic() - challenge_since > CHALLENGE_WAIT_S:
-                                raise ValueError('The employer showed an image CAPTCHA before any application request was sent.')
-                        elif result.get('captcha') == 'image_challenge' and not sent:
-                            result['captcha'] = 'image_challenge_cleared'
+                        if not sent and wait_for_captcha(page, result, event):
+                            deadline = monotonic() + RECEIPT_WAIT_S
                         text = page.locator('body').inner_text(timeout=3000)
                         if (sent and form.ats == 'greenhouse' and result['status'] == 'submission_unconfirmed'
                                 and not code and verification_required(text) and code_inputs(page).count()):
@@ -372,9 +394,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         if code and result['status'] == 'submission_unconfirmed' and verification_required(text):
                             result.update(status='verification_pending', reason='Greenhouse did not confirm the security code.')
                         elif result['status'] == 'needs_manual':
-                            result['reason'] = ('The employer showed an image CAPTCHA before any application request was sent.'
-                                                if result.get('captcha') == 'image_challenge'
-                                                else 'The employer form did not send a submission request.')
+                            result['reason'] = 'The employer form did not send a submission request.'
                 else:
                     result.update(status='dry_run_filled', reason='Filled, not submitted (dry run)')
             except PolicyBlocked:

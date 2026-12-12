@@ -500,3 +500,46 @@ def test_unique_secrets_and_redacted_exception(tmp_path):
     records = json.loads(account.path.read_text()).values()
     unique = len({v['password'] for v in records}) == 2
     assert unique
+
+
+def test_captcha_pauses_same_run_and_preserves_email_step(store, monkeypatch):
+    ready = prepare(store)
+    apply_deck.decide(store, SCOPE, 2, action='accept', version=ready['version'])
+    run = store.claim()
+    snapshots = []
+
+    def employer(store, scope, card, form, screenshot, event, await_answer):
+        for note in ('needs_email_verification', 'needs_captcha', 'captcha_cleared', 'email_verified'):
+            event(note, reason='Solve the CAPTCHA on display :99.' if note == 'needs_captcha' else '')
+            snapshots.append(apply_deck.deck(store, scope))
+        return dict(status='dry_run_filled', screenshot_captured=False)
+
+    monkeypatch.setattr(workday_offline, 'fixture_fill', employer)
+    result = apply_deck.execute_deck(store, run)
+    assert result['status'] == 'dry_run_filled', result['reason']
+    assert [d['cards'][0]['status'] for d in snapshots] == [
+        'awaiting_verification', 'captcha_pending', 'awaiting_verification', 'filling']
+    pending = snapshots[1]
+    assert pending['counts'] == {'captcha_pending': 1}
+    item, = pending['pipeline']
+    assert item['status'] == 'captcha_pending'
+    assert 'CAPTCHA' in item['reason'] and ':99' in item['reason']
+    assert 'verification email' in snapshots[2]['pipeline'][0]['reason']
+    assert all(d['cards'][0]['apply_run_id'] == run['id'] for d in snapshots)
+    assert store.claim() is None
+
+
+def test_captcha_interruption_does_not_replay(store, monkeypatch):
+    ready = prepare(store)
+    apply_deck.decide(store, SCOPE, 2, action='accept', version=ready['version'])
+
+    def employer(store, scope, card, form, screenshot, event, await_answer):
+        event('needs_captcha')
+        store.recover()
+        event('captcha_cleared')
+
+    monkeypatch.setattr(workday_offline, 'fixture_fill', employer)
+    result = apply_deck.execute_deck(store, store.claim())
+    assert result['status'] == 'needs_manual'
+    assert 'interrupted' in result['reason']
+    assert store.claim() is None
