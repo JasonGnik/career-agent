@@ -151,3 +151,128 @@ def test_profile_validation_does_not_infer_sensitive_answers(tmp_path):
     store = setup(tmp_path)
     with pytest.raises(ValueError): save_application_profile(store, SCOPE, {**PROFILE, 'email': 'not-an-email'})
     assert get_application_profile(store, SCOPE)['answers'] == {}
+
+
+@pytest.fixture
+def tracker(tmp_path):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    app = create_app(tmp_path)
+    return app.state.store, TestClient(app)
+
+
+def tracked_application(store, key, company='Example Co', title='Project Coordinator', status='submitted'):
+    stamp = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    store.put(SCOPE, 'application', key, {
+        'job': {'company': company, 'title': title}, 'status': status, 'submitted_at': stamp,
+        'updated_at': stamp, 'events': [{'status': 'submitted', 'occurred_at': stamp}]})
+    return stamp
+
+
+def test_sync_gmail_orders_updates_preserves_submissions_and_retries(tracker, fake_gmail):
+    store, client = tracker
+    stamp = tracked_application(store, 'one')
+    tracked_application(store, 'two', title='UX Designer')
+    subject = 'Example Co • Project Coordinator'
+    received = datetime.now(timezone.utc) - timedelta(hours=12)
+    for hours, text in [(3, 'We are pursuing other candidates. Private code 123456'),
+                        (2, 'We invite you to interview'), (1, 'Application update'),
+                        (0, 'Thank you for applying')]:
+        fake_gmail.add('sender@example.org', subject, text, received=received + timedelta(hours=hours))
+    result = client.post('/applications/sync-gmail').json()
+    assert result == dict(updated=4, skipped=0, unmatched=[], truncated=False)
+    assert 'after:' in fake_gmail.queries[0] and '-in:sent' in fake_gmail.queries[0]
+    row = application_view(store, SCOPE, 'one')
+    assert row['status'] == 'rejected' and row['submitted_at'] == stamp
+    assert '123456' not in repr((row, result))
+    assert [(e['origin'], e['evidence']['kind'], e['evidence']['message_id'],
+             e['evidence']['classification'], e['status']) for e in row['events'][1:]] == [
+        ('gmail', 'gmail', '3', 'confirmation', 'submitted'),
+        ('gmail', 'gmail', '2', 'other_status_update', 'submitted'),
+        ('gmail', 'gmail', '1', 'interview_invite', 'interview'),
+        ('gmail', 'gmail', '0', 'rejection', 'rejected')]
+    assert application_view(store, SCOPE, 'two')['status'] == 'submitted'
+    assert tracker_summary(store, SCOPE)['totals'] == dict(submitted=2, interview=1, offer=0, rejected=1, accepted=0)
+    assert client.post('/applications/sync-gmail').json()['updated'] == 0
+    assert application_view(store, SCOPE, 'one') == row
+
+
+def test_sync_gmail_reports_missing_ambiguous_and_pre_submission_matches(tracker, fake_gmail):
+    store, client = tracker
+    tracked_application(store, 'one')
+    tracked_application(store, 'two')
+    tracked_application(store, 'three', company='Sample')
+    for subject in ['Project Coordinator', 'Sample', 'Example Co Project Coordinator',
+                    'SampleX Project Coordinator', 'Sample Project CoordinatorPlus']:
+        fake_gmail.add('sender@example.org', subject, 'Interview invitation')
+    fake_gmail.add('sender@example.org', 'Sample Project Coordinator', 'Interview invitation',
+                   received=datetime.now(timezone.utc) - timedelta(days=3))
+    assert client.post('/applications/sync-gmail').json() == dict(
+        updated=0, skipped=0, unmatched=['5', '0', '1', '2', '3', '4'], truncated=False)
+    assert tracker_summary(store, SCOPE)['current'] == {'submitted': 3}
+
+
+def test_sync_gmail_cannot_override_newer_manual_or_terminal_outcomes(tracker, fake_gmail):
+    store, client = tracker
+    tracked_application(store, 'one')
+    tracked_application(store, 'two', title='Designer', status='withdrawn')
+    record_application_event(store, SCOPE, 'one', 'interview', idempotency_key='manual')
+    fake_gmail.add('sender@example.org', 'Example Co Project Coordinator', 'Application was unsuccessful',
+                   received=datetime.now(timezone.utc) - timedelta(hours=1))
+    fake_gmail.add('sender@example.org', 'Example Co Designer', 'Interview invitation')
+    assert client.post('/applications/sync-gmail').json()['skipped'] == 2
+    assert tracker_summary(store, SCOPE)['current'] == {'interview': 1, 'withdrawn': 1}
+
+
+def test_gmail_event_requires_message_id_and_cannot_create_a_submission(tracker):
+    store, client = tracker
+    store.put(SCOPE, 'application', 'one', {'status': 'prepared', 'events': []})
+    path = '/applications/one/events'
+    received_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    evidence = dict(kind='gmail', classification='confirmation', received_ms=received_ms)
+    body = dict(status='submitted', idempotency_key='first', evidence=evidence)
+    assert client.post(path, json=body).status_code == 422
+    evidence['message_id'] = 'msg'
+    assert client.post(path, json=body).status_code == 409
+    tracked_application(store, 'one')
+    evidence['classification'] = 'interview_invite'
+    body['status'] = 'interview'
+    first = client.post(path, json=body).json()
+    assert first['status'] == 'interview' and first['events'][-1]['origin'] == 'gmail'
+    assert client.post(path, json=body).json() == first
+    assert client.post(path, json={**body, 'idempotency_key': 'again'}).json() == first
+    tracked_application(store, 'two')
+    assert client.post('/applications/two/events', json=body).status_code == 409
+    assert application_view(store, SCOPE, 'two')['status'] == 'submitted'
+
+
+def test_sync_gmail_no_submissions_and_reader_error(tracker, monkeypatch):
+    from career_agent.google_tools import GoogleTools
+
+    store, client = tracker
+    def unavailable(*args):
+        raise RuntimeError('private provider details')
+
+    monkeypatch.setattr(GoogleTools, 'service', unavailable)
+    assert client.post('/applications/sync-gmail').json()['updated'] == 0
+    tracked_application(store, 'one')
+    response = client.post('/applications/sync-gmail')
+    assert response.status_code == 502 and 'private provider details' not in response.text
+
+
+def test_legacy_applications_keep_their_submission_date_and_allow_outcomes(tracker, fake_gmail):
+    store, client = tracker
+    stamp = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()
+    for key in ('manual', 'mail'):
+        store.put(SCOPE, 'application', key, {
+            'job': {'company': key, 'title': 'Analyst'}, 'status': 'applied', 'submitted_at': stamp})
+    before = tracker_summary(store, SCOPE)
+    assert before['no_response'] == 2
+    response = client.post('/applications/manual/events', json={'status': 'offer', 'idempotency_key': 'one'})
+    assert response.json()['status'] == 'offer'
+    fake_gmail.add('sender@example.org', 'Mail Analyst', 'Thank you for applying')
+    assert client.post('/applications/sync-gmail').json()['updated'] == 1
+    after = tracker_summary(store, SCOPE)
+    assert after['no_response'] == 1
+    assert after['daily'] == before['daily']
