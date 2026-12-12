@@ -12,6 +12,17 @@ from .providers import BudgetStop, ModelReply, forces_tool
 from .store import ident
 
 
+def codex_env():
+    return {key: os.environ[key] for key in (
+        'PATH', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'
+    ) if key in os.environ}
+
+
+def signed_in(executable, **options):
+    login = subprocess.run([executable, 'login', 'status'], capture_output=True, timeout=10, **options)
+    return login.returncode == 0 and 'Logged in using ChatGPT' in (login.stdout + login.stderr)
+
+
 class CodexProvider:
     name = 'codex'
     model = 'Codex CLI'
@@ -29,20 +40,22 @@ class CodexProvider:
         if not executable:
             raise ValueError(CODEX_SETUP)
         self.executable = str(Path(executable).absolute())
-        self.env = {key: os.environ[key] for key in ('PATH', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS')
-                    if key in os.environ}
+        self.env = codex_env()
 
     def respond(self, messages, tools, system, context):
         return self.generate(messages, tools, system)
 
-    def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
-        if search_uses or any(tool.get('type', 'custom') != 'custom' for tool in tools):
-            raise ValueError('Server-side search tools require the Anthropic provider.')
+    def check_configuration(self):
         state = readiness(require_search=self.search_required, model_key=self.readiness_model)
         if state['model_provider'] != self.name:
             raise BudgetStop('Model provider changed during this run')
         if not state['ready']:
             raise BudgetStop('; '.join(state['missing']))
+
+    def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
+        if search_uses or any(tool.get('type', 'custom') != 'custom' for tool in tools):
+            raise ValueError('Server-side search tools require the Anthropic provider.')
+        self.check_configuration()
 
         names = [tool['name'] for tool in tools]
         forced = bool(names) and forces_tool(stage)
@@ -69,11 +82,12 @@ class CodexProvider:
         with TemporaryDirectory(prefix='career-codex-') as workdir:
             options = dict(cwd=workdir, env=self.env, text=True)
             try:
-                login = subprocess.run([self.executable, 'login', 'status'], capture_output=True, timeout=10, **options)
+                authenticated = signed_in(self.executable, **options)
             except (OSError, subprocess.TimeoutExpired):
                 raise ValueError(CODEX_SETUP) from None
-            if login.returncode or 'Logged in using ChatGPT' not in (login.stdout + login.stderr):
+            if not authenticated:
                 raise ValueError(CODEX_SETUP)
+            self.check_configuration()
             schema_path = Path(workdir) / 'schema.json'
             output = Path(workdir) / 'reply.json'
             schema_path.write_text(json.dumps(schema), encoding='utf-8')

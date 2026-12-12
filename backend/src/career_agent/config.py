@@ -9,6 +9,9 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parents[3]
 CODEX_SETUP = 'Install Codex CLI and run codex login --device-auth to sign in with ChatGPT.'
 HAIKU = 'claude-haiku-5-5'
+# Standard USD per million tokens. Higher long-context tiers apply at reservation and settlement.
+MODEL_RATES = {HAIKU: (.10, .50), 'claude-sonnet-4-6': (3., 15.),
+               'claude-sonnet-5-5': (2., 10.), 'claude-opus-5-5': (4., 20.)}
 KEYS = ('CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
         'CAREER_MODEL_PROVIDER', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
         'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'TAVILY_API_KEY', 'CAREER_SEARCH_PROVIDER', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
@@ -36,6 +39,10 @@ def settings(data_dir=None):
     root = data_dir or Path(os.getenv('CAREER_DATA_DIR', ROOT / '.data'))
     values = {} if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1' else provider_settings(root)
     values.update(environment_settings())
+    return resolve_settings(values)
+
+
+def resolve_settings(values):
     resolved = {key: str(values.get(key, '')) for key in KEYS}
     resolved['CAREER_MODEL_PROVIDER'] = resolved['CAREER_MODEL_PROVIDER'] or 'anthropic'
     resolved['CAREER_OPPORTUNITY_MODEL'] = resolved['CAREER_OPPORTUNITY_MODEL'] or HAIKU
@@ -89,7 +96,7 @@ def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY
         missing.append('Run limit must not exceed total limit')
     configured = not missing
     if v.get('CAREER_ALLOW_LIVE') != '1':
-        missing.append('Execution is paused until run behavior is reviewed')
+        missing.append('Enable live calls in Settings')
     return {'model_provider': provider, 'ready': not missing, 'configured': configured, 'key_present': bool(v.get('ANTHROPIC_API_KEY', '').strip()),
             'search_provider': search_provider, 'search_key_present': bool(v.get('TAVILY_API_KEY', '').strip()),
             'model': 'Codex CLI' if provider == 'codex' else v.get(model_key) or 'Not configured', 'missing': missing,

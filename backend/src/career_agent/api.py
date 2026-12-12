@@ -126,21 +126,24 @@ def create_app(data_dir=None):
         from .google_tools import GoogleTools
 
         snapshot = store.snapshot(LOCAL_SCOPE)
-        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") == "anthropic" and r.get("source") != "fixtures"
+        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") in ("anthropic", "codex") and r.get("source") != "fixtures"
                 and r.get("result_type") != "review_packet"]
         for run in runs:
             run["cost"] = store.run_cost(LOCAL_SCOPE, run["id"])
             run["stale"] = writing_inputs_changed(store, LOCAL_SCOPE, run) if run.get('result_type') == 'writing' else (run.get("job") != store.get(LOCAL_SCOPE, "job", run.get("job", {}).get("id", ""))) if run.get("result_type") == "research" else run["snapshot"] != (store.discovery_snapshot(LOCAL_SCOPE) if run.get("result_type") == "discovery" else snapshot)
             if not developer:
                 run.pop("snapshot", None)
+        config = settings(store.app_path.parent)
+        provider = readiness(config)
+        drafting = readiness(config, require_search=False)
         result = {"preferences": snapshot["preferences"],
                   "jobs": [j for j in store.all(LOCAL_SCOPE, "job") if not j.get("is_fixture")], "feedback": store.all(LOCAL_SCOPE, "feedback"),
                   "documents": [{"id": d["id"], "name": d["name"], "characters": len(d["text"]), "original_available": bool(d.get("original_file"))} for d in store.all(LOCAL_SCOPE, "document")],
-                  "runs": runs, "agents": catalog(), "provider": {**readiness(), "model_ready": readiness(require_search=False)["ready"], "model_missing": readiness(require_search=False)["missing"]},
+                  "runs": runs, "agents": catalog(), "provider": {**provider, "model_ready": drafting["ready"], "model_missing": drafting["missing"]},
                    "experiment_budget": store.experiment_budget(),
                    "gmail_connected": GoogleTools(store.app_path.parent).status(refresh=False)['connected'],
-                  "usage": store.usage(LOCAL_SCOPE), "live_enabled": readiness()["ready"],
-                  "model": readiness()["model"], "harness_version": "opportunity-v0.12"}
+                  "usage": store.usage(LOCAL_SCOPE), "live_enabled": config["CAREER_ALLOW_LIVE"] == "1",
+                  "model": provider["model"], "harness_version": "opportunity-v0.12"}
         # Local diagnostic view, not a hosted authorization boundary.
         result.update(applications=[{**a, 'form_preview': store.get(LOCAL_SCOPE, 'application_form', a['id'])} for a in list_applications(store, LOCAL_SCOPE)],
                       application_reviews=review_queue(store, LOCAL_SCOPE),
@@ -545,7 +548,7 @@ def create_app(data_dir=None):
     @app.post("/runs/{id}/review")
     def review(id: str, body: QualityReview):
         run = next((r for r in store.runs(LOCAL_SCOPE) if r["id"] == id), None)
-        if not run or run["status"] not in ("completed", "partial") or run.get("mode") != "anthropic":
+        if not run or run["status"] not in ("completed", "partial") or run.get("mode") not in ("anthropic", "codex"):
             raise HTTPException(409, "Review a completed live run")
         result = store.put(LOCAL_SCOPE, "quality_review", id, {
             **body.model_dump(), "agent": run.get("agent", "opportunity"), "rubric": "run-review.v1",

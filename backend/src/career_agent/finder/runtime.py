@@ -33,7 +33,7 @@ def live_status(enabled_routes):
 def require_live(enabled_routes):
     state = live_status(enabled_routes)
     if not state['ready']:
-        raise ValueError('Live calls are disabled: ' + (state['message'] or 'set CAREER_ALLOW_LIVE=1 in backend/.env'))
+        raise ValueError('Live calls are disabled: ' + (state['message'] or 'enable live calls in Settings'))
 
 
 def require_profile(store, scope):
