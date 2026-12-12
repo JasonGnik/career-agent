@@ -13,10 +13,8 @@ export function ReasonCounts({counts}: {counts?: Record<string, number>}) {
 export function RunOutcome({ run }: { run: FinderRun | null }) {
   if (!run) return null;
   const result = run.outcome;
-  const warning = (['partial', 'failed', 'interrupted'].includes(run.status) || !!result?.failed_feeds) && run.message;
   return <>
     {result && <p className="finder-run-summary" aria-label="Search summary">Scanned {number.format(result.scanned)} {result.scanned === 1 ? 'job' : 'jobs'}{result.title_matched !== undefined && ' · ' + number.format(result.title_matched) + ' title-matched'} · {number.format(result.judged)} judged · {number.format(result.saved)} saved · <span title="Estimated spend">{dollars.format(result.cost_usd)}</span></p>}
-    {warning && <p role="alert" className="rv-message">{warning}</p>}
     {result && (result.saved === 0 || !!Object.keys(result.reason_counts ?? {}).length) && <p className="finder-muted">{result.top_reasons.length
       ? 'Top reasons jobs were passed over — ' + result.top_reasons.map(r => r + (result.reason_counts?.[r] ? ' (' + number.format(result.reason_counts[r]) + ')' : '')).join(', ') + '.'
       : result.scanned === 0 ? 'No job listings were scanned.' : 'No rejection reasons were recorded.'}</p>}

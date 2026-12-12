@@ -1,6 +1,7 @@
-import { ReasonCounts } from './run-outcome';
+import Link from 'next/link';
+import { ReasonCounts, RunOutcome } from './run-outcome';
 import type { FinderCounts, FinderRun } from '../types';
-import { type Progress, routes, routeTotals, stages, recentBranches } from './progress';
+import { active, type Progress, routes, routeTotals, stages, recentBranches } from './progress';
 
 function dollars(n: number) { return '$' + n.toFixed(4); }
 
@@ -10,9 +11,32 @@ function CostRow({ name, c }: { name: string; c: FinderCounts }) {
     c.judge_invalid ?? '—',c.good_saved,dollars(cost),c.good_saved ? dollars(cost / c.good_saved) : '—'].map((v,i) => <td key={i}>{v}</td>)}</tr>;
 }
 
-export function RunProgress({ run, view, error }: { run: FinderRun; view: Progress; error: string }) {
+type RunView = { run: FinderRun; view: Progress };
+
+export function SearchSummary({ run, view }: RunView) {
+  const running = active(run);
+  const count = running ? routeTotals(view, run.routes).overall.good_saved : run.outcome?.saved;
+  const label = {
+    queued: 'Search queued', running: 'Finding jobs', completed: 'Last search',
+    partial: 'Partial results', failed: 'Search failed', interrupted: 'Search interrupted',
+  }[run.status];
+  const summary = <span aria-live="polite">{label}{count != null && ` · ${count} ${count === 1 ? 'job' : 'jobs'} saved`}</span>;
+  const warning = !running && (run.status !== 'completed' || !!run.outcome?.failed_feeds) && run.message;
+  return <>
+    <div className="finder-summary">
+      <Link href="/apply">Review jobs <span aria-hidden>→</span></Link>
+      {running || run.outcome ? <details key={run.id}>
+        <summary>{summary}</summary>
+        {running ? <RunProgress run={run} view={view} /> : <RunOutcome run={run} />}
+      </details> : summary}
+    </div>
+    {warning && <p role="alert" className="rv-message">{warning}</p>}
+  </>;
+}
+
+export function RunProgress({ run, view }: RunView) {
   const totals = routeTotals(view, run.routes);
-  return <article className="rv-card"><p className="rv-kicker">Finder</p><h1>Finding jobs</h1>
+  return <>
     <ol className="finder-steps" aria-label="Search progress">{stages.map((stage,i) => <li key={stage}
       data-lit={i <= stages.indexOf(view.stage)} aria-current={stage === view.stage ? 'step' : undefined}>
       <span>{stage}</span>
@@ -25,7 +49,6 @@ export function RunProgress({ run, view, error }: { run: FinderRun; view: Progre
         <span>{routes[b.route]} · {b.title}</span><small>{b.status}</small>
         <small>{b.counts.jobs_found} found · {b.counts.judged} judged · {b.counts.good_saved} saved</small>
       </li>)}</ul>}
-    {error && <p className="rv-message" role="alert">{error}</p>}
     <details className="finder-details"><summary>Details</summary>
       <p>Spent {dollars(totals.overall.llm_usd + totals.overall.search_usd)}{totals.overall.held_usd > 0 &&
         ' · ' + dollars(totals.overall.held_usd) + ' reserved'}</p>
@@ -35,5 +58,5 @@ export function RunProgress({ run, view, error }: { run: FinderRun; view: Progre
       <tfoot><CostRow name="Overall" c={totals.overall} /></tfoot></table></div>
       <ReasonCounts counts={view.reasons} />
     </details>
-  </article>;
+  </>;
 }

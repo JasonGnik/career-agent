@@ -1,8 +1,8 @@
-"""Compact skill evidence for assessments saved before Finder emitted structured skills."""
+"""Project saved assessments into review chips with posting and profile context."""
 import re
 
 from ..tailoring_keywords import PHRASES, STOP, TOOLS, mentions
-from .snapshot import short_excerpt
+from .snapshot import short_excerpt, split_sections, tidy
 
 # Only show skill names supported by both the posting and the assessment. Candidate
 # evidence in an old strength can mention tools the employer never asked for.
@@ -33,14 +33,61 @@ def _labels(text):
             yield match[0]
 
 
+def _excerpt(text, match):
+    # Keep the actual requirement visible even at the end of a long paragraph.
+    if len(text) > 240 and match.end() > 220:
+        start = text.find(' ', match.start() - 110, match.start()) + 1
+        text = '…' + text[start or match.start():]
+    return short_excerpt(text)
+
+
 def dossier(assessment, strengths, gaps, description, snapshot=None):
     snapshot = snapshot or {}
     brief = (assessment.get('brief') or assessment.get('summary') or snapshot.get('role_overview')
              or next(iter(snapshot.get('duties', [])), ''))
     if 'required_skills' in assessment and 'preferred_skills' in assessment:
-        return dict(brief=brief, required_skills=assessment['required_skills'],
-                    preferred_skills=assessment['preferred_skills'])
+        required, preferred = assessment['required_skills'], assessment['preferred_skills']
+    else:
+        brief = short_excerpt(brief, 160)
+        required, preferred = _legacy_skills(assessment, strengths, gaps, description, snapshot)
 
+    lines = [(kind, tidy(line)) for kind, heading, body in split_sections(description)
+             for line in re.split(r'\n|(?<=[.!?])\s+', heading + '\n' + body) if line.strip()]
+    lines += [(kind, text) for kind in ('required', 'preferred') for text in snapshot.get(kind, [])]
+
+    checks = {c['criterion'].casefold(): c['note'].strip() for c in assessment.get('criteria_checks', [])
+              if c.get('note') and c.get('source') != 'rules'}
+
+    def explain(skill, group):
+        label, status = skill['label'], skill['status']
+        term = re.compile(r'(?<![\w+#])' + re.escape(label) + r'(?![\w+#])', 0 if label == 'Go' else re.I)
+        note = checks.get(label.casefold())
+        candidates = [(kind == group, 'experience' in text.lower(), text, match)
+                      for kind, text in lines if (match := term.search(text))]
+        if candidates:
+            _, _, text, match = max(candidates, key=lambda row: row[:2])
+            evidence = _excerpt(text, match)
+        else:
+            evidence = 'Finder summary: ' + short_excerpt(brief or note or label)
+
+        strength = next((_excerpt(t, m) for t in strengths if (m := term.search(t))), None)
+        gap = next((_excerpt(t, m) for t in gaps if (m := term.search(t))), None)
+        if status == 'matched':
+            reason = note or strength or 'Your profile shows experience with this skill.'
+        elif status == 'gap':
+            reason = note or gap or 'Your profile does not demonstrate the requested experience.'
+        elif strength and gap:
+            reason = 'Your profile shows some experience, but Finder flagged this gap. ' + gap
+        else:
+            reason = note or 'Your profile has too little evidence to verify this skill.'
+        reason = re.sub(r'\s*\((?:facts?:\s*|experience\.|skills\.)[^)]*\)', '', reason, flags=re.I)
+        return {**skill, 'evidence': evidence, 'reason': short_excerpt(reason.strip() or 'No profile details available.')}
+
+    return dict(brief=brief, required_skills=[explain(row, 'required') for row in required],
+                preferred_skills=[explain(row, 'preferred') for row in preferred])
+
+
+def _legacy_skills(assessment, strengths, gaps, description, snapshot):
     preferred_text = '\n'.join(snapshot.get('preferred', []))
     skills = {}
 
@@ -80,4 +127,4 @@ def dossier(assessment, strengths, gaps, description, snapshot=None):
         # Preserve at least one gap when a long list of matches would hide it.
         return (matches[:limit - bool(missing)] + missing + unknown)[:limit]
 
-    return dict(brief=short_excerpt(brief, 160), required_skills=chips(False, 6), preferred_skills=chips(True, 4))
+    return chips(False, 6), chips(True, 4)

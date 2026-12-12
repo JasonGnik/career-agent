@@ -630,9 +630,9 @@ test('opening a manual application loads checked drafts alongside existing mater
 
 test('dossier toggles details, keeps shortcuts out of drafts and sends the chosen skip reason', async ({page}) => {
   const card: Card = {finder_id:8, version:1, status:'needs_you', reason:'',
-    job:{company:'Studio', title:'Builder', location:'Remote', url:'https://jobs.lever.co/studio/8',
-      brief:'Build client applications.', overall:88, required_skills:[{label:'SQL',status:'matched'}, {label:'Python',status:'gap'}],
-      preferred_skills:[{label:'Design',status:'neutral'}]},
+    job:{company:'Studio', title:'Builder', location:'Chicago; Atlanta; Boston', url:'https://jobs.lever.co/studio/8',
+      brief:'Build client applications.', overall:88, required_skills:[{label:'SQL',status:'matched', evidence:'Write SQL queries.',reason:'SQL on résumé.'}, {label:'Python',status:'gap',evidence:'Use Python.',reason:'Missing Python experience.'}],
+      preferred_skills:[{label:'Design',status:'neutral',evidence:'Design is a plus.',reason:'No verified design work.'}]},
     form:{fields:[{id:'story', label:'Describe a project', type:'textarea', required:true, options:[]}]},
     review_question_ids:['story']};
   await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0}}));
@@ -647,7 +647,26 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   });
   await page.goto('/apply');
   await expect(page.getByRole('region',{name:'Required'})).toContainText('1/2');
-  await expect(page.getByRole('region',{name:'Preferred'})).toContainText('–Design');
+  await expect(page.getByRole('group',{name:'Skip reason'})).toContainText('Skip reason:');
+  const tip = page.getByRole('tooltip');
+  const bounds = await page.getByRole('article').boundingBox();
+  for (const [label, excerpt, reason] of [
+    ['Chicago +2','Chicago · Atlanta · Boston','All locations'],
+    ['SQL','Write SQL queries.','SQL on résumé.'],
+    ['Python','Use Python.','Missing Python experience.'],
+    ['Design','Design is a plus.','No verified design work.'],
+  ]) {
+    const chip = page.locator('article [aria-describedby]').filter({hasText:label}).first();
+    await chip.hover();
+    await expect(tip).toContainText(excerpt);
+    await page.mouse.move(0,0);
+    await expect(tip).toHaveCount(0);
+    await chip.focus();
+    await expect(tip).toContainText(reason);
+    await expect(tip).toBeInViewport({ratio:1});
+    expect(await page.getByRole('article').boundingBox()).toEqual(bounds);
+    await chip.blur();
+  }
   await page.keyboard.press('m');
   await expect(page.getByRole('button',{name:/Draft A/})).toContainText('reporting tool');
   await page.getByRole('button',{name:'Type instead'}).click();
@@ -655,7 +674,15 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   await expect(page.getByLabel('Raw thoughts')).toHaveValue('many jobs');
   await page.keyboard.press('Escape');
   await expect(page.getByLabel('Raw thoughts')).toHaveCount(1);
-  await page.getByRole('button',{name:'Close drawer'}).click();
+  const back = page.getByRole('button',{name:/Back to job/});
+  await back.click();
+  await expect(page.getByRole('article')).toBeFocused();
+  for (const key of ['a','j']) {
+    await page.keyboard.press(key);
+    await expect(back).toContainText('Esc');
+    await back.click();
+    await expect(page.getByRole('region',{name:'Required'})).toBeVisible();
+  }
   await page.keyboard.press('j');
   await expect(page.getByRole('region',{name:'Job posting'})).toBeVisible();
   await page.keyboard.press('Escape');

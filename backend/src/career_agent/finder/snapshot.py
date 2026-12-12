@@ -111,7 +111,7 @@ def build_snapshot(posting: dict) -> dict:
     }
 
 
-def apply_posting_details(posting):
+def apply_posting_details(posting, preferred_locations=()):
     """Compact source excerpts for review, including explicit posting logistics."""
     description = posting.get('description') or ''
     snapshot = build_snapshot({**posting, 'location': posting.get('location_source') or posting.get('location')})
@@ -161,6 +161,15 @@ def apply_posting_details(posting):
         amount, = trips
         arrangement = ' · '.join(filter(None, (arrangement, f'{amount} travel')))
     snapshot['work_arrangement'] = arrangement if arrangement.casefold() != location.casefold() else ''
+    if preferred_locations and ';' in location:
+        places = location.split('; ')
+        for target in preferred_locations:
+            city = target.partition(',')[0].strip().casefold()
+            lead = next((place for place in places if place.partition(',')[0].casefold() == city), None)
+            if lead:
+                places.remove(lead)
+                location = '; '.join([lead, *places])
+                break
     return location, snapshot
 
 

@@ -212,3 +212,17 @@
   .dossier-body:has(.dossier-panel) { min-height: 406px; }
   .dossier-panel .fact-actions span { display: none; }
 }
+
+.decision-reasons span { color: var(--color-copy); font-size: 13px; margin-left: 6px; }
+.dossier-panel > header button { padding: 7px 10px; border: 1px solid var(--color-control-border); color: var(--color-ink); font: 500 14px/1.25 var(--font-body); }
+.dossier-panel > header button:hover { background: var(--color-subtle); }
+.dossier-panel kbd { margin-left: 6px; color: var(--color-muted); }
+.graphite-card [aria-describedby] { cursor: help; }
+.graphite-card [aria-describedby]:is(:hover,:focus-visible) { outline: 1px solid var(--color-copy); outline-offset: 2px; }
+.dossier-tooltip {
+  position: fixed; inset: auto; margin: 0; width: min(350px, 100vw - 20px); padding: 14px 16px;
+  border: 1px solid var(--color-control-border); background: #191919; color: var(--color-ink);
+  box-shadow: 0 8px 32px #0009; font: 400 14px/1.45 var(--font-body); pointer-events: none;
+}
+.dossier-tooltip strong { display: block; font: 500 12px/18px var(--font-mono); color: var(--color-muted); margin-bottom: 4px; text-transform: uppercase; }
+.dossier-tooltip strong + strong { margin-top: 12px; border-top: var(--line); padding-top: 10px; }

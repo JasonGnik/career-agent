@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { applyEvents, emptyProgress, routeTotals, zero } from '../../app/finder/progress';
-import { RunProgress } from '../../app/finder/run-progress';
+import { RunProgress, SearchSummary } from '../../app/finder/run-progress';
 import { JobCard } from '../../app/finder/job-card';
 import { criteria, opening, profile, options } from '../fixtures/finder';
 import { CriteriaForm } from '../../app/finder/criteria-form';
@@ -81,7 +81,7 @@ test('route details distinguish feed scans, title matches and unreadable judgmen
   const totals = routeTotals(view, [route]);
   assert.equal(totals.overall.scanned, 340);
   assert.equal(totals.routes[route].judge_invalid, 1);
-  const html = renderToStaticMarkup(createElement(RunProgress, { run, view, error: '' }));
+  const html = renderToStaticMarkup(createElement(RunProgress, { run, view }));
   for (const text of ['Scanned', 'Title-matched', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable judgment for Acme'])
     assert.ok(html.includes(text), text);
 });
@@ -91,7 +91,7 @@ test('finished card shows settled totals and the two leading reasons for zero sa
     message: '2 of 182 employer feeds could not be read.',
     outcome: { scanned: 12941, judged: 63, saved: 0, cost_usd: .633, feeds: 182, failed_feeds: 2,
       top_reasons: ['title', 'location'] } };
-  const text = renderToStaticMarkup(createElement(RunOutcome, { run })).replace(/<[^>]+>/g, '');
+  const text = renderToStaticMarkup(createElement(SearchSummary, { run, view: emptyProgress() })).replace(/<[^>]+>/g, '');
   assert.ok(text.includes('Scanned 12,941 jobs · 63 judged · 0 saved · $0.63'));
   assert.ok(text.includes(run.message) && text.includes('title, location'));
   const saved = renderToStaticMarkup(createElement(RunOutcome, { run: { ...run, outcome: { ...run.outcome, saved: 1 } } }));
@@ -105,6 +105,15 @@ test('a historical route is ignored in current chips and preserved in historical
   const done = applyEvents(view, [{id: 2, kind: 'summary', overall: counts, routes: {retired: counts}}]);
   assert.equal(routeTotals(done, []).overall.good_saved, 2);
   assert.deepEqual(routeTotals(done, []).routes, {});
+});
+
+test('search criteria links to Apply with a compact count and hides run details by default', () => {
+  const run = { id: 'r', status: 'completed' as const, target_count: 5, routes: [], message: '',
+    outcome: { scanned: 6, judged: 4, saved: 1, cost_usd: .12, feeds: 1, failed_feeds: 0, top_reasons: [] } };
+  const html = renderToStaticMarkup(createElement(SearchSummary, {run, view: emptyProgress()}));
+  assert.match(html, /Last search · 1 job saved/);
+  assert.match(html, /href="\/apply">Review jobs/);
+  assert.doesNotMatch(html, /<details open|<button|<article/);
 });
 
 test('structured controls show the current selections and enforce profile, role, workplace and route gates', () => {
@@ -138,7 +147,7 @@ test('public route chips, branch snapshots, and skip text reflect actual evidenc
   ]);
   assert.match(view.latest, /already considered in this run/);
   assert.doesNotMatch(view.latest, /duplicate|applied/i);
-  const html = renderToStaticMarkup(createElement(RunProgress, {run, view, error: ''}));
+  const html = renderToStaticMarkup(createElement(RunProgress, {run, view}));
   for (const text of ['Recent search branches', 'Freehire · Integration Lead', '9 found · 2 judged · 1 saved',
     'Reasons jobs were passed over']) assert.ok(html.includes(text), text);
   const stopped = applyEvents(view, [{...branch, id: 4, kind: 'branch_error', error_type: 'TimeoutError'},

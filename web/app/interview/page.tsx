@@ -9,12 +9,13 @@ import { CommandBar } from '../shell';
 import { ProviderForm, useSettings } from '../settings/provider';
 import type { InterviewQuestion } from '../types';
 import { MissingFact, loadFacts, type Fact } from './missing-fact';
+import { displayAnswer, profileQueue } from './queue';
 import { items, Reply, workplaces, type Field } from './reply';
 import '../settings/settings.css';
 import './interview.css';
 
 const topics = {
-  documents: 'Your résumé', contact: 'Contact details', search: 'Job preferences', eligibility: 'Work eligibility',
+  remaining: 'What’s left', documents: 'Your résumé', contact: 'Contact details', search: 'Job preferences', eligibility: 'Work eligibility',
   automation: 'Application controls', missing: 'Missing facts', later: 'Optional stories', provider: 'Model and search',
 };
 type Topic = keyof typeof topics;
@@ -69,14 +70,10 @@ async function saveField(field: Field, answer: string) {
 const label = (field: Field) => field.id === 'workplace_types' ? 'Which ways of working suit you?' : field.question;
 const storyList = () => api<Optional>('/profile/onboarding/optional');
 
-function Exchange({ prompt, reply, confirmation, privateReply }: Turn & { privateReply?: boolean }) {
-  const [revealed, setRevealed] = useState(false);
+function Exchange({ prompt, reply, confirmation }: Turn) {
   return <div className="interview-turn">
     <p>{prompt}</p>
-    <p className="interview-bubble">
-      {privateReply ? <button className="interview-link" onClick={() => setRevealed(!revealed)}>
-        {revealed ? reply : 'Show my saved answer'}</button> : reply}
-    </p>
+    <p className="interview-bubble">{reply}</p>
     <p className="interview-confirm"><Check size={15} aria-hidden /> {confirmation}</p>
   </div>;
 }
@@ -89,6 +86,7 @@ export default function InterviewPage() {
   const [setup, setSetup] = useState<Setup>();
   const [optional, setOptional] = useState<Optional>();
   const [editing, setEditing] = useState<Story>();
+  const [revising, setRevising] = useState<Field>();
   const [facts, setFacts] = useState<Fact[]>();
   const [factsError, setFactsError] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -108,8 +106,11 @@ export default function InterviewPage() {
 
   async function refreshFacts() {
     setFactsError('');
-    try { setFacts(await loadFacts()); }
-    catch (reason) {
+    try {
+      const loaded = await loadFacts();
+      setFacts(loaded);
+      return loaded;
+    } catch (reason) {
       setFacts(undefined);
       setFactsError(reason instanceof Error ? reason.message : 'Could not load missing facts.');
     }
@@ -117,6 +118,7 @@ export default function InterviewPage() {
 
   function navigate(next: Topic, position = 0, keepHistory = false) {
     setTopic(next);
+    setRevising(undefined);
     setIndex(position);
     setError('');
     setNotice('');
@@ -129,34 +131,28 @@ export default function InterviewPage() {
     if (next === 'later') void run(async () => setOptional(await storyList()));
   }
 
-  function resume(data: Setup, keepHistory = false) {
-    const first = data.questions.find(q => !q.answer) ?? data.questions.find(q => q.id === 'daily_apply_cap');
-    const next = (Object.keys(sections) as Topic[]).find(key => first && sections[key]?.includes(first.id));
-    if (next && first) navigate(next, sections[next]!.indexOf(first.id), keepHistory);
-    else navigate('contact');
+  async function start() {
+    const [data, deck] = await Promise.all([profile(), refreshFacts()]);
+    setSetup(data);
+    const hash = location.hash.slice(1);
+    if (Object.hasOwn(topics, hash)) navigate(hash as Topic);
+    else if (deck?.length || data.documents.length || profileQueue(data.questions).saved.length) navigate('remaining');
   }
 
   useEffect(() => {
-    void refreshFacts();
-    void run(async () => {
-      const data = await profile();
-      setSetup(data);
-      const hash = location.hash.slice(1);
-      if (Object.hasOwn(topics, hash)) navigate(hash as Topic);
-      else if (data.documents.length || data.questions.some(q => q.fact_id)) resume(data);
-    });
+    void run(start);
   }, []);
 
+  const queue = profileQueue(setup?.questions ?? []);
+  const remaining = topic === 'remaining';
   const ids = sections[topic];
-  const field = setup?.questions.find(q => q.id === ids?.[index]);
-  const fact = facts?.[index];
+  const field = remaining ? revising ?? queue.pending[index] : setup?.questions.find(q => q.id === ids?.[index]);
+  const showingFacts = topic === 'missing' || (remaining && !field);
+  const factIndex = remaining && showingFacts ? index - queue.pending.length : index;
+  const fact = facts?.[factIndex];
+  const profileLeft = queue.pending.length - index;
   const pending = optional?.pending[index];
   const story = editing ?? (pending && { id: pending.id, label: pending.prompt, answer: '' });
-  const prior = field && setup?.questions.slice(0, setup.questions.indexOf(field)).filter(q => q.answer).at(-1);
-  const privateReply = !!prior && sections.contact?.includes(prior.id);
-  const historyItems = turns.length || !prior || !field ? turns : [
-    { prompt: label(prior), reply: prior.answer, privateReply, confirmation: 'Saved in your profile.' },
-  ];
 
   function upload(kind: string, file: File) {
     void run(async () => {
@@ -171,7 +167,9 @@ export default function InterviewPage() {
   }
 
   function advance() {
-    if (ids && index + 1 < ids.length) {
+    if (revising) {
+      navigate('remaining', index);
+    } else if (remaining || (ids && index + 1 < ids.length)) {
       setIndex(index + 1);
       setError('');
       setNotice('');
@@ -195,10 +193,11 @@ export default function InterviewPage() {
         setSetup(await profile(field.id !== 'locations'));
       }
       setTurns(current => [...current, {
-        prompt: label(field), reply: answer,
+        prompt: label(field), reply: displayAnswer({ ...field, answer }),
         confirmation: policy ? 'I’ll save your limit with your application controls.' : 'Saved to your profile.',
       }]);
-      advance();
+      if (remaining) setRevising(undefined);
+      else advance();
     });
   }
 
@@ -235,18 +234,20 @@ export default function InterviewPage() {
         <button className="interview-link" onClick={() => navigate('documents')}>Back to résumé <ArrowRight size={16} /></button>
       </> : <section className="conversation" aria-label="Interview conversation" aria-busy={busy}>
         <div className="interview-transcript" aria-live="polite">
-          {historyItems.length > 1 && <details>
-            <summary>Earlier replies ({historyItems.length - 1})</summary>
-            {historyItems.slice(0, -1).map((turn, i) => <Exchange key={i} {...turn} />)}
+          {turns.length > 1 && <details>
+            <summary>Earlier replies ({turns.length - 1})</summary>
+            {turns.slice(0, -1).map((turn, i) => <Exchange key={i} {...turn} />)}
           </details>}
-          {historyItems.length > 0 && <Exchange key={historyItems.at(-1)!.prompt} {...historyItems.at(-1)!} />}
+          {turns.length > 0 && <Exchange key={turns.at(-1)!.prompt} {...turns.at(-1)!} />}
           <div className="interview-speaker">Career Agent
             {ids && <span>{topics[topic]} · {index + 1} of {ids.length}</span>}
-            {topic === 'missing' && fact && <span>{facts!.length - index} left</span>}
+            {remaining && field && <span>{revising ? 'Edit profile' :
+              profileLeft + (profileLeft === 1 ? ' profile question left' : ' profile questions left')}</span>}
+            {showingFacts && fact && <span>Missing facts · {facts!.length - factIndex} left</span>}
           </div>
           {error && <p role="alert">{error}</p>}
           {notice && <p role="status">{notice}</p>}
-          {!setup && (error ? <button onClick={() => run(async () => setSetup(await profile()))}>Try again</button> : 'Loading your profile…')}
+          {!setup && (error ? <button onClick={() => run(start)}>Try again</button> : 'Loading your profile…')}
           {setup && topic === 'documents' && <>
             <h2>Start with your résumé</h2>
             <p>I can fill in your contact details and work history. You can edit anything I find.</p>
@@ -269,15 +270,10 @@ export default function InterviewPage() {
                   }} />
               </label>;
             })}
-            <button className="primary-button" disabled={busy} onClick={() => resume(setup)}>Continue <ArrowRight size={16} aria-hidden /></button>
+            <button className="primary-button" disabled={busy} onClick={() => navigate(queue.saved.length || facts?.length ? 'remaining' : 'contact')}>Continue <ArrowRight size={16} aria-hidden /></button>
           </>}
           {field && setup && <>
             <h2>{label(field)}</h2>
-            {topic === 'contact' && index > 0 && setup.questions.slice(0, index).some(q => q.answer) && <details>
-              <summary>Review contact details</summary>
-              {setup.questions.slice(0, index).map((q, i) => q.answer && <button key={q.id}
-                disabled={busy} className="interview-link" onClick={() => navigate('contact', i)}>Edit {q.answer}</button>)}
-            </details>}
             {field.id === 'salary_floor' && <p>Annual USD, for search only.</p>}
             {field.id === 'daily_apply_cap' && <p>Your limit includes manual submissions and resets at midnight ({setup.timezone}). Set it to zero to pause.</p>}
             {field.id === 'autonomy_level' ? <form onSubmit={event => {
@@ -300,7 +296,7 @@ export default function InterviewPage() {
               <button disabled={busy} className="primary-button">Save and open review <ArrowRight size={16} aria-hidden /></button>
             </form> : <Reply key={field.id} field={field} send={answerField} busy={busy} />}
           </>}
-          {topic === 'missing' && (factsError ? <>
+          {showingFacts && (factsError ? <>
             <p role="alert">{factsError}</p><button onClick={refreshFacts}>Try again</button>
           </> : !facts ? 'Checking your deck…' : fact ? <>
             <p>{fact.companies.join(' · ')} · Saved answers carry over to matching questions.</p>
@@ -309,8 +305,12 @@ export default function InterviewPage() {
                 setTurns(current => [...current, { prompt: fact.label, reply: answer, confirmation: 'Saved to your profile and answers.' }]);
                 await refreshFacts();
               }} />
-          </> : <p>{facts.length ? 'That’s the last question. You can revisit skipped answers later.' :
-            'No shared questions left. Check individual applications for uploads and acknowledgements.'} <Link href="/apply">Open review</Link></p>)}
+          </> : <>
+            {remaining && <h2>{index ? 'You can revisit skipped questions anytime.' : 'You’re all caught up.'}</h2>}
+            <p>{facts.length ? 'That’s the last question for now.' :
+              'No shared questions left. Check individual applications for uploads and acknowledgements.'} <Link href="/apply">Open review</Link></p>
+            {remaining && index > 0 && <button className="interview-link" onClick={() => navigate('remaining')}>Review skipped questions</button>}
+          </>)}
           {topic === 'later' && optional && <>
             {story ? <>
               <h2>{story.label}</h2>
@@ -325,15 +325,26 @@ export default function InterviewPage() {
           </>}
         </div>
         <footer>
-          {field && index > 0 && <button disabled={busy} onClick={() => navigate(topic, index - 1)}>Previous</button>}
-          {field && <button disabled={busy} onClick={advance}>Skip question</button>}
-          {((topic === 'missing' && fact) || (topic === 'later' && story)) && <button disabled={busy}
+          {field && !revising && index > 0 && <button disabled={busy} onClick={() => navigate(topic, index - 1)}>Previous</button>}
+          {field && <button disabled={busy} onClick={advance}>{revising ? 'Cancel edit' : 'Skip question'}</button>}
+          {((showingFacts && fact) || (topic === 'later' && story)) && <button disabled={busy}
             onClick={() => editing ? setEditing(undefined) : setIndex(index + 1)}>{editing ? 'Cancel edit' : 'Skip question'}</button>}
-          {topic !== 'missing' && <button disabled={busy} onClick={() => navigate('missing')}>
+          {!showingFacts && <button disabled={busy} onClick={() => navigate('missing')}>
             Missing facts {facts && '· ' + facts.length}</button>}
           {topic !== 'later' && <button disabled={busy} onClick={() => navigate('later')}>Optional stories</button>}
           <button disabled={busy} onClick={() => navigate('provider')}>Model and search</button>
         </footer>
+        {queue.saved.length > 0 && <details className="saved-profile" key={field?.id}>
+          <summary>Saved in your profile ({queue.saved.length})</summary>
+          {queue.saved.map(item => <div key={item.id}>
+            <div>{label(item)}<strong>{displayAnswer(item)}</strong></div>
+            <button className="interview-link" aria-label={'Edit ' + label(item)} disabled={busy}
+              onClick={() => {
+                navigate('remaining', remaining ? index : 0);
+                setRevising(item);
+              }}>Edit</button>
+          </div>)}
+        </details>}
       </section>}
     </main>
   </>;

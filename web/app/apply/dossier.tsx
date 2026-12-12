@@ -1,6 +1,29 @@
+import { useId, useRef, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import type { Skill } from '../types';
 import type { Card } from './state';
+
+function Detail({children, detail, className}: {children: ReactNode; detail: ReactNode; className?: string}) {
+  const id = useId();
+  const tooltip = useRef<HTMLSpanElement>(null);
+  function show() {
+    const tip = tooltip.current!;
+    const anchor = tip.parentElement!.getBoundingClientRect();
+    tip.showPopover();
+    const margin = 10;
+    tip.style.maxHeight = 'none';
+    const above = anchor.top >= tip.offsetHeight + 2 * margin || anchor.top > innerHeight - anchor.bottom;
+    tip.style.maxHeight = (above ? anchor.top : innerHeight - anchor.bottom) - 2 * margin + 'px';
+    tip.style.top = (above ? anchor.top - tip.offsetHeight - margin : anchor.bottom + margin) + 'px';
+    tip.style.left = Math.max(margin, Math.min(anchor.left, innerWidth - tip.offsetWidth - margin)) + 'px';
+  }
+  function hide() { tooltip.current?.hidePopover(); }
+  return <span className={className} tabIndex={0} aria-describedby={id}
+    onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
+    {children}
+    <span ref={tooltip} id={id} role="tooltip" popover="hint" className="dossier-tooltip">{detail}</span>
+  </span>;
+}
 
 function posted(date?: string) {
   if (!date || !Number.isFinite(Date.parse(date))) return;
@@ -13,7 +36,8 @@ export function DossierHeader({job}: {job: Card['job']}) {
   const mode = job.snapshot?.work_arrangement || (job.remote_status !== 'unknown' && job.remote_status);
   const age = posted(job.posted_at);
   const locations = job.location?.split(';').map(s => s.trim()) ?? [];
-  const location = locations.length === 2 && locations[1] === 'United States' ? locations[0] : locations.length > 2 ? locations[0] + ' +' + (locations.length - 1) : job.location;
+  const multiple = locations.length > 2 || (locations.length === 2 && locations[1] !== 'United States');
+  const arrangement = mode && mode.toLowerCase() !== job.location?.toLowerCase() && <> · <b>{mode}</b></>;
   const salary = job.salary || job.snapshot?.pay || 'Pay unlisted';
   const pay = salary.replace(/^USD (\d+)[–-](\d+)(?: year)?$/, (_, low, high) =>
     '$' + Number(low) / 1000 + 'k–$' + Number(high) / 1000 + 'k');
@@ -21,7 +45,9 @@ export function DossierHeader({job}: {job: Card['job']}) {
     <div className="g-label">{[job.company, job.company_type, job.company_size].filter(Boolean).join(' · ')}</div>
     <h1>{job.title}</h1>
     <div className="dossier-meta">
-      <span title={job.location}>{location || 'Location unlisted'}{mode && mode.toLowerCase() !== job.location?.toLowerCase() && <> · <b>{mode}</b></>}</span>
+      {multiple ? <Detail detail={<><strong>All locations</strong>{locations.join(' · ')}</>}>
+        {locations[0]} +{locations.length - 1}{arrangement}
+      </Detail> : <span>{locations[0] || 'Location unlisted'}{arrangement}</span>}
       <span><b>{pay}</b></span>
       {age && <span>{age}</span>}
     </div>
@@ -39,9 +65,11 @@ function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
     <h2 className="g-label">{label}</h2>
     <div className="dossier-chips">
       {skills.length === 0 && <span className="graphite-detail">Not specified</span>}
-      {skills.map(({label, status}) => <span className={status} key={label}>
+      {skills.map(({label, status, evidence, reason}) => <Detail className={status} key={label}
+        detail={<><strong>Job posting</strong>{evidence}
+          <strong>Profile · {{matched:'Matched', gap:'Gap', neutral:'Unverified'}[status]}</strong>{reason}</>}>
         <b aria-label={status}>{status === 'matched' ? <Check size={13}/> : status === 'gap' ? '!' : '–'}</b>{label}
-      </span>)}
+      </Detail>)}
     </div>
     {skills.length > 0 && <span className="dossier-count"><b>{skills.filter(s => s.status === 'matched').length}</b>/{skills.length}</span>}
   </section>;
