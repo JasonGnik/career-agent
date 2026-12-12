@@ -69,3 +69,16 @@ def test_changed_location_and_age_hide_only_unread_rows(tmp_path):
         assert [r['id'] for r in rows] == [saved['id']]
     rows, _ = runner.backlog.rank(runner.criteria, today)
     assert {r['id'] for r in rows} == {saved['id'], unread['id']}
+
+
+def test_unprepared_expired_role_releases_company_for_fresh_opening(tmp_path):
+    from datetime import date
+
+    initial = search(tmp_path, opening(1, posted_at='2025-01-01'))
+    initial.run()
+    later = search(tmp_path, opening(2, title='Data Analyst II', posted_at='2026-05-31'))
+    later.today = date(2026, 6, 1)
+    later.criteria.posted_within_days = 30
+    (row,), _ = later.run()
+    assert row['title'] == 'Data Analyst II' and 'rank_score' not in row
+    assert later.backlog.agreement()['labels'] == 0
