@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
+from .autonomy import PolicyBlocked
 from .application_submission import confirmation, verification_required
 from .verification_inbox import VerificationInbox
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, has_invalid_controls, prepare_route, readback
@@ -159,7 +160,7 @@ def submit_destination(request, form):
 
 
 def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None,
-                  data_dir=None):
+                  data_dir=None, automatic=False, before_submit=None):
     if form.ats == 'workday':
         raise ValueError('Workday requires the signed-in wizard.')
     screenshot = Path(screenshot)
@@ -309,6 +310,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     while inflight and monotonic() < settle:
                         page.wait_for_timeout(100)
                     page.wait_for_timeout(600)
+                    if before_submit:
+                        before_submit()
                     armed = True
                     page.evaluate('window.__careerSubmitOnce=true')
                     result['readback_to_click_s'] = round(monotonic() - readback_at, 2)
@@ -322,6 +325,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                             # A visible image challenge is never solved or bypassed by the agent.
                             challenge_since = challenge_since or monotonic()
                             result['captcha'] = 'image_challenge'
+                            if automatic:
+                                raise ValueError('Complete the employer CAPTCHA manually.')
                             if monotonic() - challenge_since > CHALLENGE_WAIT_S:
                                 raise ValueError('The employer showed an image CAPTCHA before any application request was sent.')
                         elif result.get('captcha') == 'image_challenge' and not sent:
@@ -330,6 +335,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         if (sent and form.ats == 'greenhouse' and result['status'] == 'submission_unconfirmed'
                                 and not code and verification_required(text) and code_inputs(page).count()):
                             result.update(status='verification_pending', reason=EMAIL_VERIFICATION_REASON)
+                            if automatic:
+                                break
                             # Greenhouse emailed a one-time code. Wait for it once, enter it, resubmit once.
                             result['security_code'] = 'requested'
                             root = data_dir if data_dir is not None else screenshot.parent.parent
@@ -370,6 +377,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                                                 else 'The employer form did not send a submission request.')
                 else:
                     result.update(status='dry_run_filled', reason='Filled, not submitted (dry run)')
+            except PolicyBlocked:
+                raise
             except ValueError as exc:
                 result['reason'] = str(exc)
             except PlaywrightError:

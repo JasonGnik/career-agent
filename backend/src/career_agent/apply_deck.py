@@ -22,6 +22,7 @@ from .ats_education import ashby_education_fields, ashby_education_part, prepare
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_schema import (GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, parse_deck_posting,
                          required_groups, reviewed_form)
+from .autonomy import DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
 from .config import readiness
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
                            load_profile, model_question, motivation_question, posting_salary,
@@ -38,6 +39,7 @@ from .finder.snapshot import apply_posting_details
 from .deck_writing import letter_pdf, write_materials
 from .ats_locations import label_country
 from .deck_workday import fill_workday, workday_draft_only_enabled
+from .workday_accounts import WorkdayAccount
 from .workday_guard import RETRY_DELAYS, TRANSIENT_HTTP
 from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
@@ -534,8 +536,33 @@ def draft_card_answers(store, scope, job_id):
                        cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'])
 
 
+def auto_accept_next(store):
+    """Only the idle worker schedules approvals. Decide rechecks eligibility under its write lock."""
+    with store.db() as db:
+        rows = db.execute("""SELECT c.scope, json_extract(c.payload,'$.finder_id') AS finder_id,
+            json_extract(c.payload,'$.version') AS version, json_extract(c.payload,'$.offline') AS offline
+            FROM records p JOIN records c ON c.scope=p.scope AND c.kind='apply_card'
+            WHERE p.kind='settings' AND p.id='apply_policy'
+            AND json_extract(p.payload,'$.autonomy_level') IN ('auto_ready','auto_threshold')
+            AND json_extract(c.payload,'$.status')='ready'
+            ORDER BY json_extract(c.payload,'$.job.overall') DESC, c.created_at""").fetchall()
+    capped = set()
+    for row in rows:
+        if row['scope'] in capped:
+            continue
+        try:
+            decide(store, row['scope'], row['finder_id'], action='accept', version=row['version'],
+                   live=submit_enabled() and not row['offline'], automatic=True)
+            return True
+        except DailyLimit:
+            capped.add(row['scope'])
+        except (ValueError, OSError):
+            continue
+    return False
+
+
 def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
-           remember=False, reviewed_answers=None, reviewed_snapshot=None):
+           remember=False, reviewed_answers=None, reviewed_snapshot=None, automatic=False):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         card = _card(db, scope, job_id)
@@ -573,6 +600,13 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 raise ValueError('Enable live submission before approving this Workday application.')
         if action == 'accept' and live != (submit_enabled() and not card.get('offline')):
             raise ValueError('Submit mode changed. Reload the deck before accepting.')
+        if automatic:
+            if (card['status'] != 'ready' or card.get('missing') or card.get('letter_needs_review')
+                    or card.get('captcha') == 'image_challenge' or card.get('security_code') == 'requested'):
+                raise ValueError('This application needs review.')
+            require_automatic(store, db, scope, card)
+        if action == 'accept' and (live or automatic):
+            require_capacity(store, db, scope)
         form = normalize_prepared_card(card)
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
@@ -581,12 +615,19 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if form.ats != 'workday':
             memories = answer_memory(store, scope)
             refresh_profile_answers(form, card['job'], answers, lambda: candidate, memories=memories)
-        if reviewed_snapshot is not None or reviewed_answers is not None:
+        elif automatic:
+            account = WorkdayAccount(store.app_path.parent, parse_deck_posting(form.apply_url).host,
+                                     candidate[0].get('email') if candidate else None)
+            if account.status() not in ('created', 'signed_in'):
+                raise ValueError('Sign in to Workday before enabling automatic application.')
+        if automatic or reviewed_snapshot is not None or reviewed_answers is not None:
             propose_review_choices(form, answers, candidate)
         if reviewed_snapshot is not None and reviewed_snapshot != answer_snapshot(answers):
             raise ValueError('The prepared answers changed. Review the latest application before approving.')
         letter_fields = [f for f in form.fields if writable_letter(f)]
         review_ids = set(review_question_ids(card['form']['fields'], answers, [f.id for f in letter_fields]))
+        if automatic and review_ids:
+            raise ValueError('This application has open questions.')
         if reviewed_answers is not None and reviewed_answers != {key: answers[key]['value'] for key in review_ids}:
             raise ValueError('The proposed answers changed. Review the latest answers before approving.')
         if letter is not None and letter != card['letter']:
@@ -696,7 +737,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if draft_only:
             card.update(workday_step=None, screenshot=None, readback=[], submit_clicked=False)
         transition(db, scope, card, 'filling', accepted_at=now(), apply_run_id=rid, missing=blanks,
-                   authorized_submit=live and not blanks, workday_draft_only=draft_only)
+                   authorized_submit=live and not blanks, workday_draft_only=draft_only, automatic=automatic)
         return card
 
 
@@ -716,6 +757,7 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         if stage == 'prepare':
             status, updates = prep(store, scope, card, reader=reader, transport=transport)
         else:
+            require_dispatch(store, scope, card)
             form = ApplicationForm.model_validate(card['form'])
             posting = parse_deck_posting(card['job']['employer_url'])
             if not posting or form.apply_url != posting.apply_url or form.ats != posting.ats:
@@ -746,7 +788,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                 updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
                                  verify_schema=verify_schema,
-                                 **({'data_dir': store.app_path.parent} if filler is fill_approved else {}))
+                                 **({'data_dir': store.app_path.parent, 'automatic': card.get('automatic', False),
+                                     'before_submit': lambda: require_dispatch(store, scope, card)}
+                                    if filler is fill_approved else {}))
                 if (fresh_consent_form is not None and updates['status'] == 'needs_manual'
                         and updates.get('submit_clicked') is False):
                     answers = {**card['answers'], GREENHOUSE_DATA_CONSENT: Answer().model_dump()}
@@ -757,6 +801,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             status = updates.pop('status')
             if form.ats != 'workday' and shot.is_file():
                 updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"
+    except PolicyBlocked as exc:
+        status = 'ready'
+        updates = dict(authorized_submit=False, accepted_at=None, apply_run_id=None, automatic=False, reason=str(exc))
     except Exception as exc:
         # Provider/validation errors may contain contact fields and raw request bodies.
         status = 'needs_manual'

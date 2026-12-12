@@ -312,8 +312,7 @@ class Store:
                 card = _card(db, row['scope'], task['finder_id'])
                 if row['id'] in (card.get('prep_run_id'), card.get('apply_run_id')) and card['status'] in (
                         'preparing', 'filling', 'awaiting_answer', 'awaiting_verification'):
-                    if (task['stage'] == 'fill' and card.get('authorized_submit')
-                            and (card.get('form') or {}).get('ats') in ('ashby', 'greenhouse', 'lever')):
+                    if task['stage'] == 'fill' and card.get('authorized_submit'):
                         transition(db, row['scope'], card, 'submission_unconfirmed',
                                    reason='Worker interrupted during a live attempt. Check for an employer receipt before taking further action.')
                     else:
