@@ -11,7 +11,7 @@ from career_agent.api import create_app, LOCAL_SCOPE
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Answer, Draft
 from career_agent.ats_schema import ApplicationForm, FormField, Option, parse_posting
-from career_agent.deck_answers import (ApplyProfile, answer_memory, draft_answers, label_key, load_profile, memory_key,
+from career_agent.deck_answers import (ApplyProfile, answer_memory, draft_answers, label_key, load_profile, memory_key, model_question,
                                        refresh_profile_answers, remember_answer, resolve_follow_ups)
 from career_agent.deck_browser import fill_approved
 from career_agent.deck_offline import fixture_schema, fixture_with_letter, local_form, offline_services, seed
@@ -494,6 +494,109 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
     with pytest.raises(ValueError, match='Review the proposed answers'):
         decide(store, SCOPE, 1, action='accept', version=reviewed['version'], anyway=True)
     assert not store.claim()
+
+
+@pytest.mark.parametrize('required', [False, True])
+def test_opening_card_drafts_prose_independently_of_review_flag(store, monkeypatch, required):
+    from contextlib import contextmanager
+    from career_agent.apply_deck import draft_card_answers
+
+    question = 'Describe a specific AI-assisted workflow you built.'
+    interest = 'What excites you most about this opportunity?'
+    value = 'Which Example Studio value resonates most with you and why?'
+
+    def schema(posting):
+        form = fixture_schema(posting)
+        form.fields.extend(field(q, 'textarea', required=required) for q in (question, interest, value))
+        return form
+
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting, '$.description', 'Improve reporting software.') WHERE id=1")
+    enqueue_prep(store, SCOPE, 1)
+    execute_deck(store, store.claim(), reader=schema)
+    card = store.get(SCOPE, 'apply_card', 'finder-1')
+    card['offline'] = False
+    card['answers'][question] = Answer(value='Dear hiring team', source='letter template').model_dump()
+    for key in (interest, value):
+        card['answers'][key]['needs_review'] = False
+    store.put(SCOPE, 'apply_card', card['id'], card)
+
+    @contextmanager
+    def grounded_run(*args, **kwargs):
+        yield None
+
+    def write(call, job, facts, questions, **kwargs):
+        assert set(kwargs['motivation_ids']) == {interest, value}
+        return '', {f.id: Answer(source='model draft', value='Draft for ' + f.id) for f in questions}, [], []
+
+    monkeypatch.setattr('career_agent.apply_deck.readiness', lambda **_: {'ready': True})
+    monkeypatch.setattr('career_agent.apply_deck.grounded_run', grounded_run)
+    monkeypatch.setattr('career_agent.apply_deck.write_materials', write)
+    assert deck(store, SCOPE)['cards'][0]['draft_pending']
+    draft_card_answers(store, SCOPE, 1)
+    reviewed, = deck(store, SCOPE)['cards']
+    for key in (question, interest, value):
+        assert key in reviewed['review_question_ids']
+        assert reviewed['answers'][key]['value'] == 'Draft for ' + key
+    assert not reviewed.get('draft_pending')
+
+
+def test_optional_prose_excludes_personal_and_conditional_questions():
+    job = dict(company='Tracebit', description='Develop analytical software.')
+    blank = Answer(needs_review=False).model_dump()
+    for prompt in ('Why Tracebit?', 'Describe a time you disagreed with a team member.',
+                   'Any questions or comments?', 'Have you tried our tools? What did you build?'):
+        assert model_question(field(prompt, 'textarea', required=False), job, blank)
+    for prompt in ('Link to code or a project you are proud of', 'If yes, describe your experience.',
+                   'Describe your salary expectations', 'Describe your visa status',
+                   'If you’re an AI tool, describe your favorite algorithm.'):
+        assert not model_question(field(prompt, 'textarea', required=False), job, blank)
+
+
+def test_writer_receives_form_order_and_dates_for_recent_projects():
+    job = dict(company='Studio', title='Engineer', description='Develop analytical software.')
+    prompts = [field('What did you build recently?', 'textarea'), field('How did you know it worked?', 'textarea')]
+    facts = [dict(id=str(i), key=f'experience.role{i}.bullet', quote='Built analytical software.') for i in range(16)]
+    facts.extend([dict(id='date', key='experience.role0.end', quote='April 2026'),
+                  dict(id='other', key='experience.unrelated.end', quote='May 2020')])
+    contexts = {}
+
+    def call(step, context):
+        contexts[step.name] = context
+        return {'responses': []} if step.name == 'draft_apply_answers' else {'supported_indices': []}
+
+    _, answers, _, _ = write_materials(call, job, facts, prompts, include_letter=False)
+    assert not answers
+    draft = contexts['draft_apply_answers']
+    assert draft['field_order'] == [q.id for q in prompts]
+    assert [f['id'] for f in draft['facts'] if f['key'].endswith('.end')] == ['date']
+
+
+def test_omitted_prose_requires_checked_repair():
+    question = field('Describe a workflow you built.', 'textarea')
+    job = dict(company='Example Studio', title='Engineer', description='Improve reporting software.')
+    text = 'I built a reporting tool. I tested it with vendors.'
+    facts = [dict(id='tool', quote=text)]
+    calls = []
+
+    def call(step, context):
+        calls.append(step.name)
+        if step.name == 'draft_apply_answers':
+            return {'responses': []}
+        if step.name == 'check_apply_card':
+            unit, = context['units']
+            assert unit['question'] == question.label and not unit['text']
+            return dict(supported_indices=[], repairs=[dict(index=0, reason='Omitted', text=text, fact_ids=['tool'])])
+        if step.name == 'check_atomic_claims_batch':
+            return {'units': [{'unit': u['unit'], 'claims': [
+                dict(text=u['line'], types=['plain'], basis='candidate', fact_ids=['tool'],
+                     reason='Exact match.', verdict='supported')]} for u in context['units']]}
+        assert step.name == 'recheck_apply_card'
+        return {'supported_indices': [0]}
+
+    _, answers, _, _ = write_materials(call, job, facts, [question], include_letter=False)
+    assert calls == ['draft_apply_answers', 'check_apply_card', 'check_atomic_claims_batch', 'recheck_apply_card']
+    assert answers[question.id].value == text and answers[question.id].needs_review
 
 
 def test_required_pronouns_use_only_an_employer_offered_decline(store):

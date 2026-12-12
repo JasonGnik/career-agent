@@ -478,3 +478,22 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(pipeline).toBeVisible();
   expect(await theme()).toMatch(/^#(?:fff|ffffff)$/);
 });
+
+test('opening a manual application loads checked drafts alongside existing materials', async ({page}) => {
+  const item = {finder_id:7, status:'needs_manual', draft_pending:true,
+    job:{company:'Manual Studio', title:'Engineer', ats:'greenhouse'}};
+  let drafted = false;
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[], pipeline:[item], counts:{},
+    cost_usd:0, unprepared:0, submit_enabled:false}}));
+  await page.route('**/api/apply-deck/7/draft-answers', r => {
+    drafted = r.request().method() === 'POST';
+    return r.fulfill({json:{status:'complete'}});
+  });
+  await page.route('**/api/apply-deck/7/manual-materials', r => r.fulfill({json:{
+    letter:'Existing letter', answers:drafted ? {'Why us?':'I want to build reporting tools.'} : {},
+  }}));
+  await page.goto('/apply');
+  await page.locator('summary').filter({hasText:'Manual Studio'}).click();
+  await expect(page.getByLabel('Proposed answers', {exact:true})).toHaveValue(/I want to build reporting tools/);
+  await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Existing letter');
+});
