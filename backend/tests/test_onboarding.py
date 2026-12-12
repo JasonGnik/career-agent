@@ -1,0 +1,92 @@
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from career_agent.api import LOCAL_SCOPE, create_app
+from career_agent.deck_answers import load_profile
+from career_agent.deck_intake import save_intake
+from career_agent.profile_import import document_skills, skill_entries
+from career_agent.store import now
+
+
+def setup_answers(client):
+    return {q['id']: q for q in client.get('/profile/onboarding').json()['questions']}
+
+
+def test_first_run_feeds_finder_and_apply_and_can_be_edited(tmp_path):
+    app = create_app(tmp_path)
+    client = TestClient(app)
+    assert list(setup_answers(client)) == [
+        'legal_name', 'email', 'phone', 'city', 'target_roles', 'locations', 'salary_floor',
+        'work_authorization', 'sponsorship', 'start_date', 'daily_apply_cap', 'autonomy_level',
+    ]
+    path = Path(__file__).parent / 'fixtures/profile/resume.pdf'
+    uploaded = client.post('/profile/import/resume', files={'file': (path.name, path.read_bytes(), 'application/pdf')})
+    assert uploaded.is_success
+    assert setup_answers(client)['legal_name']['answer'] == 'Avery Example'
+    answers = {
+        'legal_name': 'Taylor Example', 'city': 'Chicago', 'target_roles': 'Data Analyst; Service Designer',
+        'locations': 'Chicago, IL; Remote', 'salary_floor': '82500', 'work_authorization': 'no',
+        'sponsorship': 'yes', 'start_date': '2027-04-09', 'phone': '312-555-0123', 'email': 'sample@example.test',
+    }
+    for key, text in answers.items():
+        response = client.post('/profile/onboarding/answers', json={'question_id': key, 'answer': text})
+        assert response.is_success, response.text
+    client = TestClient(create_app(tmp_path))
+    fields = setup_answers(client)
+    assert {key: fields[key]['answer'] for key in answers} == answers
+    profile, files, cfg = load_profile(app.state.store, LOCAL_SCOPE)
+    assert Path(files['resume']).read_bytes() == path.read_bytes()
+    assert profile['first_name'] == 'Taylor' and profile['last_name'] == 'Example'
+    assert profile['city'] == 'Chicago' and profile['start_date'] == '2027-04-09'
+    assert profile['work_authorization']['United States'] is False
+    assert profile['visa_sponsorship']['United States'] is True
+    assert not cfg.standard_answers and profile['salary_expectation'] is None
+    criteria = client.get('/finder/criteria').json()
+    assert criteria['target_roles'] == ['Data Analyst', 'Service Designer']
+    assert criteria['locations'] == ['Chicago'] and criteria['remote_ok']
+    assert criteria['salary_min'] == 82500
+    for key, text in [('salary_floor', '88000'), ('locations', 'Remote'), ('sponsorship', 'no')]:
+        assert client.patch('/profile/facts/' + fields[key]['fact_id'], json={'answer': text}).is_success
+    assert setup_answers(client)['sponsorship']['answer'] == 'no'
+    assert load_profile(app.state.store, LOCAL_SCOPE)[0]['visa_sponsorship']['United States'] is False
+    criteria = client.get('/finder/criteria').json()
+    assert criteria['salary_min'] == 88000 and criteria['locations'] == [] and criteria['remote_ok']
+    pending = client.get('/profile/onboarding/optional').json()['pending']
+    assert any(q['id'].startswith(('skill_evidence.', 'stories.')) for q in pending)
+    assert all(q['id'] not in ('criteria.locations', 'criteria.salary_floor') for q in pending)
+
+
+def test_skipped_legal_answers_never_inherit_example_profile(tmp_path):
+    store = create_app(tmp_path).state.store
+    save_intake(store, LOCAL_SCOPE, 'email', 'sample@example.test')
+    profile, _, cfg = load_profile(store, LOCAL_SCOPE)
+    assert profile['email'] == 'sample@example.test'
+    assert not profile['work_authorization'] and not profile['visa_sponsorship']
+    assert not cfg.previous_employers and not cfg.standard_answers and not profile['start_date']
+
+
+@pytest.mark.parametrize('key,text', [('legal_name', 'FirstOnly'), ('sponsorship', 'maybe'), ('start_date', 'soon'),
+                                     ('salary_floor', '300001'), ('application.approval', 'yes')])
+def test_invalid_answers_leave_setup_unchanged(tmp_path, key, text):
+    client = TestClient(create_app(tmp_path))
+    before = setup_answers(client)
+    assert client.post('/profile/onboarding/answers', json={'question_id': key, 'answer': text}).status_code == 422
+    assert setup_answers(client) == before
+
+
+def test_skills_discard_entities_and_punctuation_in_imports_and_old_facts(tmp_path):
+    text = 'Skills: &amp; | &#38; | &nbsp; | +++ | . | — | R | C++ | C# | .NET | R&amp;D'
+    expected = ['R', 'C++', 'C#', '.NET', 'R&D']
+    assert skill_entries(text) == expected
+    assert [s['value'] for s in document_skills(text, 'resume')] == expected
+    app = create_app(tmp_path)
+    with app.state.store.db() as db:
+        for i, value in enumerate(['&amp', '&amp;', '&mdash', '...', '++']):
+            db.execute("""INSERT INTO profile_facts VALUES (?,?,'skills',?,json_quote(?),'resume','fixture',
+                          ?,1,'active',?,?)""", (str(i), LOCAL_SCOPE, f'skills.junk{i}', value, value, now(), now()))
+    client = TestClient(app)
+    assert not client.get('/profile').json()['facts']
+    assert not client.get('/finder/profile').json()['facts']
+    assert not any(q['id'].startswith('skill_evidence.') for q in client.get('/profile/onboarding/optional').json()['pending'])

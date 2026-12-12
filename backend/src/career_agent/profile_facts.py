@@ -481,8 +481,34 @@ def _update_location_components(db, scope, facts, replacement, stamp):
             _merge_observation(db, scope, {**replacement, 'key': 'identity.' + part, 'value': value}, stamp)
 
 
+def _save_correction(db, scope, facts, replacement, stamp):
+    from .onboarding import update_finder
+
+    key = replacement['key']
+    if region := _legal_scope(key):
+        for f in facts:
+            if _legal_scope(f['key']) == region and f['key'] != key and f['status'] != 'superseded':
+                db.execute("UPDATE profile_facts SET status='superseded', updated_at=? WHERE id=?", (stamp, f['id']))
+    _update_location_components(db, scope, facts, replacement, stamp)
+    update_finder(db, scope, replacement, stamp)
+    return _replace(db, scope, replacement, stamp)
+
+
+def record_onboarding_answer(store, scope, question_id, text):
+    from .onboarding import answer
+
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        facts = _rows(db, scope)
+        stamp = now()
+        rows = [_save_correction(db, scope, facts, fact, stamp) for fact in answer(facts, question_id, text)]
+        project_application(_rows(db, scope))
+        return rows
+
+
 def edit_fact(store, scope, fact_id, answer=None):
     from .career_interview import parsed_edit
+    from .onboarding import FACT_KEYS, parse_answer
 
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -501,17 +527,13 @@ def edit_fact(store, scope, fact_id, answer=None):
         else:
             if not answer.strip() or len(answer) > 4000:
                 raise ValueError('Enter a correction of 1–4000 characters')
-            replacement = parsed_edit(facts, key, answer)
+            replacement = (parse_answer(facts, key, answer) if key in FACT_KEYS
+                           else parsed_edit(facts, key, answer))
             if replacement is None:
                 replacement = {**_manual_fact(key, answer.strip()), 'quote': answer}
         replacement.update(source_kind='user_edit', source_ref=fact_id)
         stamp = now()
-        if region := _legal_scope(key):
-            for f in facts:
-                if _legal_scope(f['key']) == region and f['key'] != key and f['status'] != 'superseded':
-                    db.execute("UPDATE profile_facts SET status='superseded', updated_at=? WHERE id=?", (stamp, f['id']))
-        _update_location_components(db, scope, facts, replacement, stamp)
-        row = _replace(db, scope, replacement, stamp)
+        row = _save_correction(db, scope, facts, replacement, stamp)
         profile = project_application(_rows(db, scope))
         if key.startswith('application.answers.'):
             # PR2's job-specific answer merger also reads the compatibility record.

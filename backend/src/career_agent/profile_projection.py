@@ -6,6 +6,7 @@ import re
 from typing import Literal, TypedDict, get_args
 
 from .applications import ApplicationProfile
+from .profile_import import has_skill_name
 
 ADEQUATE_CONFIDENCE = 0.8
 ContactField = Literal[
@@ -58,11 +59,15 @@ def flatten_application(profile):
     return flat
 
 
+def junk_skill(fact):
+    return fact['key'].startswith('skills.') and not has_skill_name(fact['value'])
+
+
 def usable(fact):
     if fact['status'] == 'declined':
         return fact['key'].startswith('application.eeo.') and fact['value'] == 'Decline to answer'
     return (fact['status'] == 'active' and fact['confidence'] >= ADEQUATE_CONFIDENCE
-            and fact['value'] is not None)
+            and fact['value'] is not None and not junk_skill(fact))
 
 
 def _role_history(facts):
@@ -181,6 +186,7 @@ def project_application(facts):
 
 
 def project_candidate(facts) -> CandidateProfile:
+    facts = [f for f in facts if not junk_skill(f)]
     conflicts = {row['key']: [] for row in facts if row['status'] == 'conflict'}
     values = {}
     for row in facts:

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Onboarding questions for new career-agent users. Answers are never stored here; each maps to a field in the private apply-profile.json or criteria.yaml.",
+  "description": "Onboarding prompts for Career Agent. Answers stay in the private workspace.",
   "questions": [
     {
       "id": "legal_name",
@@ -35,7 +35,7 @@
     {
       "id": "phone",
       "section": "contact",
-      "question": "What phone number should employers use, and is it a cell?",
+      "question": "What phone number should employers use?",
       "why": "Required contact field; Workday also asks device type and country code.",
       "type": "phone",
       "profile_field": "apply-profile.phone / phone_country_code",
@@ -126,7 +126,7 @@
     {
       "id": "work_authorization",
       "section": "eligibility",
-      "question": "Are you legally authorized to work in the US (and any other country you would work in)?",
+      "question": "Are you legally authorized to work in the United States?",
       "why": "Asked on nearly every application; a wrong answer can disqualify you.",
       "type": "yes_no",
       "profile_field": "apply-profile.work_authorized_us",
@@ -138,7 +138,7 @@
     {
       "id": "sponsorship",
       "section": "eligibility",
-      "question": "Will you now or in the future require visa/immigration sponsorship?",
+      "question": "Will you need US visa sponsorship now or in the future?",
       "why": "Asked on nearly every application in many wordings.",
       "type": "yes_no",
       "profile_field": "apply-profile.needs_sponsorship",
@@ -234,7 +234,7 @@
     {
       "id": "salary_floor",
       "section": "compensation",
-      "question": "What is the lowest salary you would accept?",
+      "question": "What is your minimum salary?",
       "why": "Filters out jobs below your floor. Never shown to an employer.",
       "type": "salary",
       "profile_field": "criteria.salary_min",
@@ -265,12 +265,12 @@
       "section": "timing",
       "question": "When can you start?",
       "why": "Start date / availability fields.",
-      "type": "date_or_offset",
+      "type": "date",
       "profile_field": "apply-profile.start_date_offset_days / start_date",
       "required": true,
       "source": "asked Jason",
       "answerable_default": true,
-      "default_policy": "Answered from start_date_offset_days (and notice period when a form asks)."
+      "default_policy": "Use the saved start date when available."
     },
     {
       "id": "notice_period",
@@ -373,7 +373,7 @@
     {
       "id": "locations",
       "section": "preferences",
-      "question": "Which locations do you want to work in, and is remote OK?",
+      "question": "Which locations would you consider, including remote work?",
       "why": "Finder location filter.",
       "type": "list",
       "profile_field": "criteria.locations / remote_ok / remote_regions",
@@ -574,6 +574,31 @@
       "source": "forms (Workday/Greenhouse/Lever)",
       "answerable_default": true,
       "default_policy": "Auto-check required data-processing and terms-and-conditions consent boxes during an Accept-initiated fill. Accepting the card is the approval for that job."
+    },
+    {
+      "id": "daily_apply_cap",
+      "section": "automation",
+      "question": "How many applications can I submit per day?",
+      "why": "The limit includes applications you approve and resets at local midnight.",
+      "type": "number",
+      "profile_field": "settings.daily_apply_cap",
+      "required": false,
+      "source": "application review"
+    },
+    {
+      "id": "autonomy_level",
+      "section": "automation",
+      "question": "When should I apply for you?",
+      "why": "I pause when you need to answer questions or verify an account.",
+      "type": "select",
+      "profile_field": "settings.autonomy_level",
+      "required": false,
+      "source": "application review",
+      "options": [
+        "approve_every",
+        "auto_ready",
+        "auto_threshold"
+      ]
     }
   ]
 }

@@ -87,7 +87,7 @@ class Selections(BaseModel):
     experience_levels: list[Term] = Field(default_factory=list)
     auto_apply_only: bool = True
     prefer_startups: bool = False
-    salary_min: int = Field(default=0, ge=0, le=300000, multiple_of=10000)
+    salary_min: int = Field(default=0, ge=0, le=300000)
     posted_within_days: int | None = Field(default=None, ge=0)
     preferred_posting_days: int | None = Field(default=None, ge=1)
     target_count: int = Field(default=20, ge=5, le=100)

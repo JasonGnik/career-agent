@@ -1,5 +1,6 @@
 """Extract quoted observations from local uploads. The grammar has no actions or legal-answer fields."""
 import hashlib
+import html
 import io
 import re
 import zipfile
@@ -395,7 +396,17 @@ def read_document(data: bytes, filename: str, source_kind: str) -> str:
     return _read_document(data, suffix, source_kind)
 
 
+def has_skill_name(value):
+    # Earlier imports split on the entity terminator, leaving values such as "&amp".
+    if not isinstance(value, str):
+        return False
+    if value.startswith('&') and not value.endswith(';'):
+        value += ';'
+    return any(c.isalpha() for c in html.unescape(value))
+
+
 def skill_entries(line):
+    line = html.unescape(line)
     label = SKILL_LABEL.match(line)
     entries = line[label.end():] if label else line
     if not label and HEADINGS.get(line.partition(':')[0].strip().casefold()) == 'skills':
@@ -409,7 +420,7 @@ def skill_entries(line):
     # Keep it attached instead of inventing proficiency in later entries.
     qualified = re.search(r'\b(?:no|not|never|without|learning|studying)\b', entries, re.I)
     values = [entries] if qualified else re.split(r'[|;•]|,(?![^()]*\))', entries)
-    return [value for entry in values if (value := entry.lstrip('-* ').strip())]
+    return [value for entry in values if has_skill_name(value := entry.lstrip('-* ').strip())]
 
 
 def printed_skills(lines):

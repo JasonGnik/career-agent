@@ -9,8 +9,13 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from pypdf import PdfReader
 from .models import Preferences, Feedback, RunRequest, QualityReview
+from . import onboarding
+from .autonomy import ApplyPolicy, read_policy, save_policy
+from .deck_browser import submit_enabled
+from .settings_api import settings_router
 from .deck_api import deck_router
 from .finder.api import finder_router
+from .finder.queue import engine_criteria, saved_settings
 from .config import readiness, settings
 from .workflow_models import ResearchRequest, JourneyRequest
 from .research_models import known_employer
@@ -18,8 +23,8 @@ from .registry import catalog, inspect_agent
 from .store import Store
 from .tracing import redact
 from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_document,
-                            profile_facts, record_answer, refresh_imports)
-from .career_interview import next_questions
+                            profile_facts, record_answer, record_onboarding_answer, refresh_imports)
+from .career_interview import PROMPTS, next_questions
 from .criteria import criteria_from_facts, match_criteria
 from .learning import save_feedback, replay_saved_jobs
 from .application_approvals import ApproveApplicationRequest, approve_application, review_queue
@@ -93,6 +98,7 @@ def create_app(data_dir=None):
 
     app = FastAPI(title="Career Agent — local development", version="0.1.0", lifespan=lifespan)
     app.state.store = store
+    app.include_router(settings_router(store))
     app.include_router(deck_router(store, LOCAL_SCOPE))
     app.include_router(finder_router(store, LOCAL_SCOPE))
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
@@ -209,6 +215,46 @@ def create_app(data_dir=None):
             raise HTTPException(404, 'Fact not found')
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @app.get('/profile/onboarding')
+    def setup():
+        facts = profile_facts(store, LOCAL_SCOPE)
+        policy = read_policy(store, LOCAL_SCOPE)
+        fields = onboarding.questions(facts)
+        for field in fields:
+            if field['id'] in policy:
+                field['answer'] = str(policy[field['id']])
+        return dict(questions=fields, policy=policy, submit_enabled=submit_enabled(),
+                    threshold=engine_criteria(saved_settings(store, LOCAL_SCOPE)).apply_threshold,
+                    timezone=store.preferences(LOCAL_SCOPE)['timezone'],
+                    documents=sorted({f['source_kind'] for f in facts if f['category'] == 'document'}))
+
+    @app.post('/profile/onboarding/answers')
+    def setup_answer(body: InterviewAnswer):
+        try:
+            return record_onboarding_answer(store, LOCAL_SCOPE, body.question_id, body.answer)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get('/profile/onboarding/optional')
+    def optional_answers():
+        facts = profile_facts(store, LOCAL_SCOPE)
+        saved = []
+        for fact in facts:
+            key = fact['key']
+            if key in onboarding.FACT_KEYS or fact['status'] != 'active' or fact['confidence'] < 0.8:
+                continue
+            if fact['source_kind'] not in ('interview', 'user_edit'):
+                continue
+            if key in PROMPTS or key.startswith(('stories.', 'skill_evidence.', 'application.work_authorization.',
+                                                'application.visa_sponsorship.')):
+                label = PROMPTS.get(key) or key.replace('_', ' ').replace('.', ' · ')
+                saved.append(dict(id=fact['id'], label=label, answer=fact['quote']))
+        return dict(pending=onboarding.optional_questions(facts), saved=saved)
+
+    @app.put('/profile/autonomy')
+    def update_policy(body: ApplyPolicy):
+        return save_policy(store, LOCAL_SCOPE, **body.model_dump())
 
     @app.get('/profile/interview/next')
     def interview_questions(limit: int = Query(5, ge=1, le=100)):

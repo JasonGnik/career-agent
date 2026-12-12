@@ -200,7 +200,8 @@ def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
         home = {normalize(state), normalize(US_STATES.get(state.upper(), state))}
         if places and all(re.fullmatch(r'[a-z .]+', p) for p in places):
             return standard(yes_no['yes' if places & home else 'no'], 'Residence from profile state.', 'profile.state')
-    if f.type in ('text', 'textarea') and re.search(r'notice|transition time', label):
+    if ('start_date_offset_days' in cfg.model_fields_set and f.type in ('text', 'textarea')
+            and re.search(r'notice|transition time', label)):
         days = cfg.start_date_offset_days
         text = f'{days // 7} weeks' if days % 7 == 0 and days >= 7 else f'{days} days'
         return standard(text, 'Notice period from start-date offset.', 'profile.start_date_offset_days')

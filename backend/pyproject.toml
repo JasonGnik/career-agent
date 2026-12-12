@@ -39,3 +39,4 @@ markers = ["live: operator-enabled benchmark with paid APIs and private external
 [tool.hatch.build.targets.wheel.force-include]
 "letter-template.example.md" = "career_agent/defaults/letter-template.md"
 "apply-profile.example.json" = "career_agent/defaults/apply-profile.json"
+"onboarding_questions.json" = "career_agent/onboarding_questions.json"

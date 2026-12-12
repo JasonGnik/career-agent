@@ -115,7 +115,7 @@ def test_catalog_and_validation_and_cli_yaml(tmp_path):
     for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
         with pytest.raises(ValidationError):
             Selections(**{field: ['unknown']})
-    for invalid in [{'target_count': 4}, {'salary_min': 11001}, {'custom_roles': ['FDE', 'fde']}]:
+    for invalid in [{'target_count': 4}, {'salary_min': 300001}, {'custom_roles': ['FDE', 'fde']}]:
         with pytest.raises(ValidationError):
             Selections(**invalid)
     path = tmp_path / 'criteria.yaml'
