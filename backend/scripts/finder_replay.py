@@ -19,6 +19,8 @@ def scores(rows):
 
 
 def distribution(values):
+    if not values:
+        return dict(n=0)
     return dict(n=len(values), mean=round(mean(values), 2), median=median(values),
                 under40=sum(v < 40 for v in values), at60=sum(v >= 60 for v in values),
                 at80=sum(v >= 80 for v in values))
@@ -49,7 +51,7 @@ def replay(store, scope, today):
     unrestricted = criteria.model_copy(update=dict(posted_within_days=None, backlog_cap=len(jobs)))
     with store.db() as db:
         db.execute('DROP INDEX finder_active_company')
-        db.execute("UPDATE finder_jobs SET status='new',feedback=NULL WHERE scope=?", (scope,))
+        db.execute("UPDATE finder_jobs SET status='saved',feedback=NULL WHERE scope=?", (scope,))
 
     def ranked():
         return scores(backlog.rank(unrestricted, today, trim=False)[0])
