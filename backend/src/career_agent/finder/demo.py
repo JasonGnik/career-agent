@@ -49,6 +49,9 @@ class Demo:
             value = {'scores': dict.fromkeys(('technical', 'experience', 'behavioral', 'career'), score),
                      'strengths': ['The listed duties match the sample target role.'],
                      'gaps': ['Prior experience with the employer’s tooling is unclear.'],
+                     'brief': 'Deliver projects with the sample team.',
+                     'required_skills': [{'label': 'Project delivery', 'status': 'matched'}],
+                     'preferred_skills': [],
                      'summary': f"Synthetic {posting['title']} opening at {posting['company']}.",
                      'criteria_checks': [dict(criterion=name, met=True, note='Synthetic match.')
                                          for name in context['requested_checks']],

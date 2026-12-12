@@ -197,6 +197,7 @@ def test_finder_forces_one_schema_tool_and_preserves_completed_verdict(tmp_path,
     posting = 'Synthetic private posting body for the verifier.'
     verdict = {'scores': dict(technical=75, experience=55, behavioral=65, career=85),
                'strengths': ['Implementation experience.'], 'gaps': ['Unclear domain expertise.'], 'summary': 'Implement solutions.',
+               'brief': 'Build reports.', 'required_skills': [], 'preferred_skills': [],
                'criteria_checks': [{'criterion': 'Role match', 'met': True, 'note': 'Relevant duties.'}],
                'employment_type': None, 'salary': None}
     def create(**args):

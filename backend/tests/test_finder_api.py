@@ -243,6 +243,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     judgment = {'scores': dict(technical=68, experience=68, behavioral=68, career=68),
                 'strengths': ['Relevant reporting experience.'], 'gaps': ['Industry unclear.'],
                 'summary': 'Build reporting tools.', 'employment_type': 'Full-time', 'salary': '$99k',
+                'brief': 'Build reports.', 'required_skills': [], 'preferred_skills': [],
                 'criteria_checks': [{'criterion': 'Role match', 'met': False, 'note': 'Reporting is incidental'}]}
     def generate(self, messages, tools, system, *, stage, output_limit):
         reply = {} if stage == 'finder_rewrite' else judgment
@@ -363,6 +364,7 @@ def test_retry_and_invalid_judgments_in_final_run(workspace, monkeypatch, offlin
         checks = json.loads(messages[0]['content'])['requested_checks']
         verdict = {'scores': dict(technical=20, experience=20, behavioral=20, career=20),
                    'strengths': ['Some reporting.'], 'gaps': ['Limited overlap.'], 'summary': 'Reporting.',
+                   'brief': 'Build reports.', 'required_skills': [], 'preferred_skills': [],
                    'criteria_checks': [dict(criterion=k, met=False, note='Weak fit.') for k in checks],
                    'employment_type': None, 'salary': None}
         return ModelReply([{'type': 'tool_use', 'name': tools[0]['name'], 'input': verdict}], stop_reason='tool_use')

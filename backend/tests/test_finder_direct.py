@@ -60,6 +60,7 @@ def test_backlog_saves_the_arcadis_listing_once(tmp_path):
     title = 'Digital EHS&S System Implementation Consultant'
     verdict = Judgment(scores=dict(technical=70, experience=75, behavioral=60, career=80),
                        strengths=['Implementation experience.'], gaps=['Domain expertise unclear.'], summary='Match.',
+                       brief='Implement solutions.', required_skills=[], preferred_skills=[],
                        criteria_checks=[], employment_type=None, salary=None)
     first = JobRecord(company='Arcadis', title=title, location='Chicago, IL',
                       url='https://freehire.me/jobs/arcadis-one', posted_at='2026-11-16',

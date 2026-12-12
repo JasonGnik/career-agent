@@ -2435,3 +2435,28 @@ def test_approval_remembers_visible_proposals_and_skip_does_not(store, decision)
     key = memory_key(requirement, job['company'], job['url'])
     assert bool(store.get(SCOPE, 'apply_answer', key)) == (decision == 'accept')
     assert bool(store.claim()) == (decision == 'accept')
+
+
+def test_review_projects_legacy_and_new_finder_assessments_without_repreparing(store):
+    enqueue_prep(store, SCOPE, 1)
+    execute_deck(store, store.claim(), reader=fixture_schema)
+    legacy = dict(summary='Build dashboard reports.', criteria_checks=[
+        dict(criterion='Location and remote work', met=True, source='rules'),
+        dict(criterion='SQL', met=True, source='model'),
+    ])
+    with store.db() as db:
+        db.execute('UPDATE finder_jobs SET assessment=?,strengths=?,gaps=? WHERE id=1',
+                   (json.dumps(legacy), json.dumps(['Python experience supports analytical work.']),
+                    json.dumps(['No Tableau experience for this preferred skill.', 'Lacks Kubernetes experience.'])))
+    card, = deck(store, SCOPE)['cards']
+    assert card['job']['brief'] == 'Build dashboard reports.'
+    assert card['job']['required_skills'] == [
+        dict(label='SQL', status='matched'), dict(label='Python', status='matched'), dict(label='Kubernetes', status='gap')]
+    assert card['job']['preferred_skills'] == [dict(label='Tableau', status='gap')]
+    structured = dict(brief='Design inventory reports.', required_skills=[dict(label='SQL', status='matched')],
+                      preferred_skills=[dict(label='Forecasting', status='neutral')])
+    with store.db() as db:
+        db.execute('UPDATE finder_jobs SET assessment=? WHERE id=1', (json.dumps(structured),))
+    fresh, = deck(store, SCOPE)['cards']
+    assert fresh['version'] == card['version']
+    assert {key: fresh['job'][key] for key in structured} == structured
