@@ -384,6 +384,15 @@ def rule_checks(job, criteria, today):
     return checks
 
 
+CLOSED_NOTICE = re.compile(
+    r'(?:^|[.!?\n])[ \t]*(?:sorry[,!]\s*)?'
+    r'(?:(?:this |the )?(?:job(?: posting)?|position|role|posting|vacancy) '
+    r'(?:has (?:expired|been (?:filled|closed|removed))|is (?:closed|no longer (?:available|open)))|'
+    r'(?:we are |this (?:job|position|role) is )?no longer accepting applications(?: for this (?:job|position|role))?|'
+    r'applications (?:are closed|have closed))[ \t]*(?=[.!?\r\n]|$)', re.I)
+TALENT_POOL = re.compile(r'\b(?:talent pool|future opportunities|join our talent (?:network|community))\b[)\]]?$', re.I)
+
+
 def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None):
     if demo_board(job.company, job.company_token, job.url) or demo_board(token=job.board, url=job.apply_url):
         return 'demo or test employer board'
@@ -391,6 +400,10 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
         return 'title outside configured and rewritten titles'
     if board_employer(job.company):
         return 'job board or aggregator employer'
+    if TALENT_POOL.search(job.title.strip()):
+        return 'talent pool or future opportunities'
+    if CLOSED_NOTICE.search(job.description):
+        return 'posting closed or expired'
     if criteria.entry_or_associate_only and (job.employment_type or '').casefold() in ('intern', 'internship'):
         return 'excluded employment type: internship'
     title = ' '.join(re.findall(r'\w+', job.title.casefold()))

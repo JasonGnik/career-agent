@@ -159,7 +159,7 @@ def finder_router(store, scope):
         criteria, today = engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()
         rows, _ = backlog.rank(criteria, today, trim=False)
         fields = ('id', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
-                  'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
+                  'rank_score', 'rank_reason', 'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url')
         resolved_new = False
         for row in rows:

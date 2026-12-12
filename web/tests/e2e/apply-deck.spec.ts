@@ -6,6 +6,33 @@ test.beforeEach(async ({page}) => {
   await page.route('**/api/apply-deck/*/manual-materials', r => r.fulfill({json:{answers:{}, letter:''}}));
 });
 
+test('No refreshes review order and explains how skips changed the rank score', async ({page}) => {
+  const cards: Card[] = ['Data Analyst', 'Data Analyst II', 'Designer'].map((title, i) => ({
+    finder_id: i+1, version: 1, status: 'ready', reason: '',
+    form: {fields: [{id: 'city', type: 'text', label: 'City', required: false, options: []}]},
+    job: {company: 'Studio', title, location: 'Remote', url: 'https://jobs.lever.co/studio/' + i, overall: 79},
+  }));
+  await page.route('**/api/apply-deck', route => route.fulfill({json: {
+    cards, counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false,
+  }}));
+  await page.route('**/api/apply-deck/1/decision', route => {
+    expect(route.request().postDataJSON()).toMatchObject({action: 'reject', note: ''});
+    cards.shift();
+    cards[0].job = {...cards[0].job, rank_score: 77, rank_reason: '−2 points for similar roles you skipped'};
+    cards.reverse();
+    return route.fulfill({json: {}});
+  });
+  await page.goto('/apply');
+  const posting = page.getByRole('region', {name: 'Job posting'});
+  await expect(posting.getByRole('heading', {name: 'Data Analyst'})).toBeVisible();
+  await page.getByRole('button', {name: 'No', exact: true}).click();
+  await expect(posting.getByRole('heading', {name: 'Designer'})).toBeVisible();
+  await page.getByRole('button', {name: 'Next card'}).click();
+  await expect(posting.getByRole('heading', {name: 'Data Analyst II'})).toBeVisible();
+  await expect(posting).toContainText('77/100 · Overall 79/100');
+  await expect(posting).toContainText('−2 points for similar roles you skipped');
+});
+
 test('review sidebar shows only the three posting sections on a compact screen', async ({page}) => {
   await page.setViewportSize({width: 1200, height: 720});
   const duties = Array.from({length: 7}, (_, index) =>

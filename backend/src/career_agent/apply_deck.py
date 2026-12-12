@@ -46,7 +46,8 @@ from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
-from .finder.backlog import Backlog, company_key, visible_job_ids
+from .finder.backlog import Backlog, company_key, outside_review, visible_job_ids
+from .finder.ranking import review_score, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.criteria import review_priority
@@ -182,8 +183,8 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         if from_review:
             require_review_label(db, scope, job_id)
         if restore or not from_review:
-            db.execute("UPDATE finder_jobs SET status='saved',feedback='yes',note=coalesce(?,note) WHERE scope=? AND id=?",
-                       (note, scope, job_id))
+            db.execute("UPDATE finder_jobs SET status='saved',feedback='yes',feedback_at=coalesce(feedback_at,?),note=coalesce(?,note) WHERE scope=? AND id=?",
+                       (now(), note, scope, job_id))
         if existing:
             if from_review and from_finder and not upgrade:
                 raise ValueError('Preparation already queued.')
@@ -639,8 +640,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if waiting and action not in ('save', 'reject'):
             raise ValueError('This application is already open.')
         if action == 'reject':
-            db.execute("UPDATE finder_jobs SET status='skipped',feedback='no',note=? WHERE scope=? AND id=?",
-                       (note, scope, job_id))
+            db.execute("UPDATE finder_jobs SET status='skipped',feedback='no',feedback_at=?,note=? WHERE scope=? AND id=?",
+                       (now(), note, scope, job_id))
             transition(db, scope, card, 'rejected_by_user', reason=note)
             return card
         if action not in ('accept','save') or card['status'] == 'unsupported':
@@ -795,8 +796,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             data = letter_pdf(card['letter'])
             card['files']['cover_letter'] = save_pdf(store, data)
             card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
-        db.execute("UPDATE finder_jobs SET status='saved',feedback='yes' WHERE scope=? AND id=? AND status='new'",
-                   (scope, job_id))
+        db.execute("UPDATE finder_jobs SET status='saved',feedback=?,feedback_at=? WHERE scope=? AND id=? AND status='new'",
+                   (None if automatic else 'yes', None if automatic else now(), scope, job_id))
         rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
         if draft_only:
             card.update(workday_step=None, screenshot=None, readback=[], submit_clicked=False)
@@ -896,7 +897,9 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
 
 
 def review_order(job, job_id, labels, criteria, today):
-    return (labels.get(job_id, {}).get('label') != 'yes', *review_priority(job, criteria, today), job_id)
+    score = job.get('rank_score', job.get('overall'))
+    return (labels.get(job_id, {}).get('label') != 'yes', *review_priority(job, criteria, today),
+            -(score if score is not None else -1), job_id)
 
 
 def saved_ids(store, scope, *, include_new=False, run_id=None):
@@ -905,12 +908,19 @@ def saved_ids(store, scope, *, include_new=False, run_id=None):
     today = datetime.now(timezone.utc).date()
     with store.db() as db:
         visible = visible_job_ids(db, scope)
-        rows = db.execute("""SELECT id, posting FROM finder_jobs f
+        rows = db.execute("""SELECT id, posting, overall, status FROM finder_jobs f
             WHERE scope=? AND (status='saved' OR (? AND status='new')) AND (? IS NULL OR run_id=?)
             AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind=? AND r.id='finder-'||f.id)
             """, (scope, include_new, run_id, run_id, KIND))
-        jobs = [(job_id, json.loads(posting)) for job_id, posting in rows
-                if job_id in visible and labels.get(job_id, {}).get('label') != 'no']
+        history = signals(db, scope, today)
+        jobs = []
+        for job_id, posting, overall, status in rows:
+            if job_id in visible and labels.get(job_id, {}).get('label') != 'no':
+                job = dict(json.loads(posting), overall=overall)
+                if status == 'new' and outside_review(job, criteria, today):
+                    continue
+                job.update(review_score(job, job_id, history))
+                jobs.append((job_id, job))
     jobs.sort(key=lambda row: review_order(row[1], row[0], labels, criteria, today))
     return [job_id for job_id, _ in jobs]
 
@@ -935,15 +945,25 @@ def deck(store, scope):
     criteria = engine_criteria(saved_settings(store, scope))
     today = datetime.now(timezone.utc).date()
     labels = labels_for(store, scope)
-    cards.sort(key=lambda card: review_order(card['job'], card['finder_id'], labels, criteria, today))
     with store.db() as db:
+        history = signals(db, scope, today)
         run = latest_run(db, scope)
         visible = visible_job_ids(db, scope, include_history=True)
-        rows = db.execute("""SELECT id,status,json_extract(posting,'$.title') AS title,
-            json_extract(posting,'$.company') AS company FROM finder_jobs WHERE scope=? ORDER BY id DESC""", (scope,))
-        found_jobs = [{**dict(row), 'excluded': labels.get(row['id'], {}).get('label') == 'no'}
-                      for row in rows if row['id'] in visible]
+        rows = db.execute("SELECT id,status,posting FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
+        found_jobs, outside = [], set()
+        for job_id, status, posting in rows:
+            if job_id not in visible:
+                continue
+            job = json.loads(posting)
+            if status == 'new' and outside_review(job, criteria, today):
+                outside.add(job_id)
+            found_jobs.append(dict(id=job_id, status=status, title=job.get('title'), company=job.get('company'),
+                                   excluded=job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
+    for card in cards:
+        card['job'].update(review_score(card['job'], card['finder_id'], history))
+    cards.sort(key=lambda card: (card['finder_id'] in outside,
+                                 review_order(card['job'], card['finder_id'], labels, criteria, today)))
     skipped.update(job_id for job_id, label in labels.items() if label.get('label') == 'no')
     skipped_cards = [dict(card, status='skipped') for card in cards
                      if card['status'] in PENDING_REVIEW and card['finder_id'] in skipped]
@@ -979,7 +999,7 @@ def deck(store, scope):
         prior = by_company.get(company_key(job['company']), [])
         card['already_applied'] = max((day for key, day in prior if key != card['id']), default=None)
         card['job'] = {k:job.get(k) for k in ('company','title','location','url','employer_url','ats',
-                                               'overall','band','employment_type','salary','remote_status','posted_at')}
+                                               'overall','rank_score','rank_reason','band','employment_type','salary','remote_status','posted_at')}
         form_to_review = None
         eligible = draftable_card(card, applications.get(card['id']))
         if card['status'] == 'needs_manual' and eligible and can_draft():

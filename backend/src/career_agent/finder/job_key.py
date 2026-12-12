@@ -89,6 +89,8 @@ def company_slug(name):
 
 def _title_slug(title):
     folded = _fold(title).replace('c++', 'cplusplus').replace('c#', 'csharp')
+    folded = re.sub(r'\bre-?post(?:ed|ing)?\b[\W_]*$', '', folded)
+    folded = re.sub(r'(?:[(\[|–—]|\s-)\s*(?:fully )?remote[\W_]*$', '', folded)
     return '-'.join(re.findall(r'[a-z0-9]+', folded.encode('ascii', 'ignore').decode()))
 
 

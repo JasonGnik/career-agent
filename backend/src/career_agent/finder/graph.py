@@ -297,6 +297,7 @@ class Finder:
                            for source in active]
                 branches = [Branch(self, query, source) for group in zip_longest(*queries)
                             for source, query in zip(active, group) if query is not None]
+                self.backlog.archive_expired(c, self.today)
                 self.fan_out(branches)
             except BudgetStop as exc:
                 self.admissions.halt('budget_stop')

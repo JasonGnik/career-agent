@@ -9,8 +9,9 @@ from dataclasses import asdict
 
 from ..job_identity import canonical_posting
 from ..store import now
-from .criteria import NOTE_LIMIT, display_location
+from .criteria import CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, within_window
 from .job_key import company_slug, job_key
+from .ranking import review_score, signals
 from .model import Scores, verdict_band
 
 SEEN = 'already considered in this run'
@@ -53,6 +54,18 @@ def visible_job_ids(db, scope, *, include_history=False):
     return ids
 
 
+def outside_review(posting, criteria, today):
+    if TALENT_POOL.search(posting['title'].strip()) or CLOSED_NOTICE.search(posting.get('description') or ''):
+        return True
+    posted = posting.get('posted_at')
+    if posted and criteria.posted_within_days is not None and not within_window(posted, criteria.posted_within_days, today):
+        return True
+    if not criteria.target_roles or not {'description', 'board', 'route', 'posted_at'} <= posting.keys():
+        return False
+    job = JobRecord(**{k: v for k, v in posting.items() if k in JobRecord.__dataclass_fields__})
+    return not location_match(job, criteria)
+
+
 class Backlog:
     def __init__(self, store, scope):
         self.store, self.scope = store, scope
@@ -90,13 +103,29 @@ class Backlog:
                     key = canonical_posting(job.get('employer_url') or job['url'])
                     db.execute('UPDATE finder_jobs SET employer_key=? WHERE id=?', (key,row['id']))
             db.execute('CREATE INDEX IF NOT EXISTS finder_employer_key ON finder_jobs(scope,employer_key)')
-            if migrate or 'job_key' not in columns or 'normalized_company' not in columns:
+            if 'feedback_at' not in columns:
+                db.execute('ALTER TABLE finder_jobs ADD COLUMN feedback_at TEXT')
+            if migrate or 'feedback_at' not in columns or 'job_key' not in columns or 'normalized_company' not in columns:
                 # Old active rows can share the new identity. Preserve their unique legacy company keys.
                 for row in db.execute('SELECT id, posting FROM finder_jobs'):
                     job = json.loads(row['posting'])
                     identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''))
                     db.execute('UPDATE finder_jobs SET job_key=?,normalized_company=? WHERE id=?',
                                (identity, company_key(job['company']), row['id']))
+
+    def archive_expired(self, criteria, today):
+        days = criteria.posted_within_days
+        if days is None:
+            return
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = db.execute("""SELECT id,json_extract(posting,'$.posted_at') FROM finder_jobs f
+                WHERE scope=? AND status='new' AND feedback IS NULL AND NOT EXISTS (
+                SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind='apply_card' AND r.id='finder-'||f.id)""",
+                              (self.scope,))
+            expired = [(job_id,) for job_id, posted in rows if (age_days(posted, today) or 0) > days]
+            db.executemany("UPDATE finder_jobs SET status='skipped',note='recheck: expired posting window' WHERE id=?",
+                           expired)
 
     def known(self, db, key, company, identity=None):
         rows = db.execute("""SELECT status, (canonical_url=? OR employer_key=? OR job_key=?) AS same_post FROM finder_jobs
@@ -193,16 +222,21 @@ class Backlog:
                 db.execute('BEGIN IMMEDIATE')
             rows = []
             visible = visible_job_ids(db, self.scope)
+            history = signals(db, self.scope, today)
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                      (self.scope,)):
                 if stored['id'] not in visible:
                     continue
                 row = dict(stored)
-                row.update(json.loads(row.pop('posting')))
+                posting = json.loads(row.pop('posting'))
+                if row['status'] == 'new' and outside_review(posting, criteria, today):
+                    continue
+                row.update(posting)
                 assessment = row.pop('assessment')
                 row.update(json.loads(assessment) if assessment else {
                     'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
+                row.update(review_score(row, row['id'], history))
                 row['location'] = display_location(row['location'])
                 row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
                 row['band'] = verdict_band(row['overall']) if row['scores'] else None
@@ -217,7 +251,10 @@ class Backlog:
             overflow = [(r['id'],) for r in rows[criteria.backlog_cap:]]
             if trim:
                 db.executemany("UPDATE finder_jobs SET status='skipped' WHERE id=?", overflow)
-        return rows[:criteria.backlog_cap], [row[0] for row in overflow]
+        retained = rows[:criteria.backlog_cap]
+        if history:
+            retained.sort(key=lambda r: r.get('rank_score', r['overall']) if r['scores'] else -1, reverse=True)
+        return retained, [row[0] for row in overflow]
 
     def recheck(self, criteria, today, *, apply=False):
         """Re-run today's hard rules on unreviewed rows. With apply, rows that now fail move from new to skipped."""
@@ -246,9 +283,10 @@ class Backlog:
 
     def mark(self, job_id, feedback, note, status=None, *, backlog_only=False):
         with self.store.db() as db:
-            row = db.execute("""UPDATE finder_jobs SET feedback=?,note=COALESCE(?,note),status=COALESCE(?,status)
+            row = db.execute("""UPDATE finder_jobs SET feedback_at=CASE WHEN feedback IS ? THEN feedback_at ELSE ? END,
+                                feedback=?,note=COALESCE(?,note),status=COALESCE(?,status)
                                 WHERE scope=? AND id=? AND (?=0 OR status='new' OR status=?)""",
-                             (feedback, note, status, self.scope, job_id, backlog_only, status))
+                             (feedback, now(), feedback, note, status, self.scope, job_id, backlog_only, status))
             if not row.rowcount:
                 raise ValueError('Unknown Finder job ID in this candidate scope')
 

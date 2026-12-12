@@ -1,0 +1,84 @@
+"""Offline admission and repeat-search behavior for real Finder branches."""
+from dataclasses import replace
+
+import pytest
+
+from career_agent.finder.criteria import Criteria, JobRecord
+from career_agent.finder.demo import Demo
+from career_agent.finder.graph import Finder
+from career_agent.store import Store, ident
+
+
+def opening(n, **changes):
+    return replace(JobRecord('Orbit', 'Data Analyst', 'Chicago', f'https://job-boards.greenhouse.io/orbit/jobs/{n}',
+                             None, 'Analyze reporting data.', 'fixture', 'orbit'), **changes)
+
+
+def search(tmp_path, *rows):
+    class Feed:
+        route = 'fixture'
+        batch_size = 10
+
+        def search(self, query, criteria, budget):
+            return rows
+
+    criteria = Criteria(target_roles=['Data Analyst'], locations=['Chicago'], enabled_routes=['fixture'])
+    return Finder(Store(tmp_path), 'candidate', ident(), criteria, Demo(criteria), {'fixture': Feed()})
+
+
+@pytest.mark.parametrize('other_title', ['Data Analyst II', 'Data Analyst - Remote Systems'])
+def test_skipped_repost_costs_no_judgment_and_other_roles_can_return(tmp_path, other_title):
+    initial = search(tmp_path, opening(1))
+    (first,), _ = initial.run()
+    initial.backlog.mark(first['id'], 'no', '', 'skipped')
+    rows, summary = search(
+        tmp_path,
+        opening(2, title='Data Analyst (Reposted)', company='ORBIT, Inc.', location='Chicago, IL'),
+        opening(3, title='Data Analyst - Repost', url='https://jobs.lever.co/orbit/other'),
+        opening(4, title='Data Analyst (Remote)', location='Remote, US'),
+        opening(5, title=other_title),
+    ).run()
+    assert [r['title'] for r in rows] == [other_title]
+    assert summary['overall']['judged'] == 1
+
+
+def test_closure_and_talent_pool_do_not_consume_judgments(tmp_path):
+    rows, summary = search(
+        tmp_path,
+        opening(1, description='This job has expired. Visit our careers page.'),
+        opening(2, description='No longer accepting applications'),
+        opening(3, description='Thank you! This position has been filled.'),
+        opening(4, title='Data Analyst - Talent Pool'),
+        opening(5, description='Build reports. We remove postings once the position has been filled.'),
+    ).run()
+    assert [r['url'] for r in rows] == [opening(5).url]
+    assert summary['overall']['judged'] == 1
+
+
+def test_changed_location_and_age_hide_only_unread_rows(tmp_path):
+    from datetime import date, timedelta
+    today = date(2026, 12, 12)
+    runner = search(tmp_path, opening(1, posted_at=today.isoformat()),
+                    opening(2, company='Orbit Two', posted_at=today.isoformat()))
+    runner.today = today
+    (saved, unread), _ = runner.run()
+    runner.backlog.mark(saved['id'], 'yes', '', 'saved')
+    for changes in [dict(locations=['Toronto']), dict(posted_within_days=7)]:
+        criteria = runner.criteria.model_copy(update=changes)
+        rows, _ = runner.backlog.rank(criteria, today + timedelta(days=8))
+        assert [r['id'] for r in rows] == [saved['id']]
+    rows, _ = runner.backlog.rank(runner.criteria, today)
+    assert {r['id'] for r in rows} == {saved['id'], unread['id']}
+
+
+def test_unprepared_expired_role_releases_company_for_fresh_opening(tmp_path):
+    from datetime import date
+
+    initial = search(tmp_path, opening(1, posted_at='2025-01-01'))
+    initial.run()
+    later = search(tmp_path, opening(2, title='Data Analyst II', posted_at='2026-05-31'))
+    later.today = date(2026, 6, 1)
+    later.criteria.posted_within_days = 30
+    (row,), _ = later.run()
+    assert row['title'] == 'Data Analyst II' and 'rank_score' not in row
+    assert later.backlog.agreement()['labels'] == 0

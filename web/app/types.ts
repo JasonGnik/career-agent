@@ -52,7 +52,11 @@ export type JobSnapshot = {
   preferred: string[];
   education: string | null;
 };
-export type FinderJob = {
+export type Ranking = {
+  rank_score?: number | null;
+  rank_reason?: string | null;
+};
+export type FinderJob = Ranking & {
   ats?: string; employer_url?: string;
   company_token?: string | null;
   posting_flag?: boolean | null;
