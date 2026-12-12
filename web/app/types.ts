@@ -57,7 +57,7 @@ export type Ranking = {
   rank_score?: number | null;
   rank_reason?: string | null;
 };
-export type Skill = { label: string; status: 'matched' | 'gap' | 'neutral' };
+export type Skill = { label: string; evidence: string; reason: string; status: 'matched' | 'gap' | 'neutral' };
 export type FinderJob = Ranking & {
   brief?: string; required_skills?: Skill[]; preferred_skills?: Skill[];
   ats?: string; employer_url?: string;

@@ -3,14 +3,14 @@ import { expect, test, type Page } from '@playwright/test';
 const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
 const topic = (page: Page, name: string) => page.getByLabel('Interview topic').selectOption(name);
 
-async function setup(page: Page, locations = '') {
+async function setup(page: Page, locations = '', saved: Record<string, string> = {}) {
   const questions = [
     ['legal_name', 'Legal name', 'text'], ['email', 'Email', 'email'], ['phone', 'Phone', 'phone'],
     ['city', 'City', 'text'], ['target_roles', 'Target roles', 'list'], ['locations', 'Locations', 'list'],
     ['workplace_types', 'Workplace', 'list'], ['salary_floor', 'Salary floor', 'salary'], ['work_authorization', 'Authorized?', 'yes_no'],
     ['sponsorship', 'Require sponsorship?', 'yes_no'], ['start_date', 'Start date', 'date'],
     ['daily_apply_cap', 'Daily limit', 'number'], ['autonomy_level', 'When to apply?', 'select'],
-  ].map(([id, question, type]) => ({ id, question, type, answer: id === 'locations' ? locations : '', fact_id: '' }));
+  ].map(([id, question, type]) => ({ id, question, type, answer: saved[id] ?? (id === 'locations' ? locations : ''), fact_id: '' }));
   let policy = { daily_apply_cap: 10, autonomy_level: 'approve_every' };
   const documents: string[] = [];
   const writes: string[] = [];
@@ -56,9 +56,9 @@ test('résumé prefill, quick choices and threshold policy save the profile with
   await expect(page.getByRole('status')).toContainText('Imported sample.txt');
   await click('Continue');
   await expect(page.getByRole('heading', { name: 'Phone' })).toBeVisible();
-  await page.getByText('Review contact details').click();
-  await expect(page.getByRole('button', { name: 'Edit Ada Example' })).toBeVisible();
-  await click('Edit user@example.test');
+  await page.getByText('Saved in your profile (2)').click();
+  await expect(page.getByText('Ada Example')).toBeVisible();
+  await click('Edit Email');
   const reply = page.getByLabel('Your answer');
   await expect(reply).toHaveValue('user@example.test');
   await reply.fill('edited@example.test');
@@ -112,7 +112,7 @@ test('custom choices and ready-card policy save and reopen', async ({ page }) =>
   const reply = page.getByLabel('Your answer');
   await reply.fill('Test Lead');
   await reply.press('Enter');
-  await expect(page.getByText('Test Lead', { exact: true })).toBeVisible();
+  await expect(page.getByText('Test Lead', { exact: true }).filter({ visible: true })).toBeVisible();
   await click(page, 'Skip question');
   await click(page, 'Skip question');
   await reply.fill('95000');
@@ -241,6 +241,40 @@ test('dictation previews speech and waits for confirmation before saving', async
   expect(payloads).toEqual([]);
   await click(page, 'Send answer');
   await expect(page.getByRole('heading', { name: 'Locations' })).toBeVisible();
-  await expect(page.getByText('Test Lead', { exact: true })).toBeVisible();
+  await expect(page.getByText('Test Lead', { exact: true }).filter({ visible: true })).toBeVisible();
   expect(payloads).toEqual([{ question_id: 'target_roles', answer: 'Test Lead' }]);
+});
+
+test('returning users see only open questions, then missing facts from the deck', async ({ page }) => {
+  const { writes } = await setup(page, 'Chicago, IL', {
+    legal_name: 'Ada Example', email: 'ada@example.test', phone: '312-555-0123',
+    target_roles: 'Developer', workplace_types: 'Hybrid', salary_floor: '100000',
+    work_authorization: 'yes', sponsorship: 'no', start_date: '2027-04-09',
+  });
+  await page.route('**/api/apply-deck/missing-facts', route => route.fulfill({ json: { facts: [{
+    finder_id: 12, field_id: 'travel', label: 'Can you travel?', companies: ['Example Co'],
+    drafts: [], options: ['Yes', 'No'], version: 1,
+  }] } }));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'City' })).toBeVisible();
+  const saved = page.getByText('Saved in your profile (10)');
+  await expect(saved).toBeVisible();
+  await expect(page.getByText('Ada Example')).toBeHidden();
+  await expect(page.getByText('Show my saved answer')).toHaveCount(0);
+  await saved.click();
+  await expect(page.getByText('Ada Example')).toBeVisible();
+  await expect(page.getByText('••• ••• 0123')).toBeVisible();
+  await click(page, 'Edit Phone');
+  await expect(page.getByLabel('Your answer')).toHaveValue('312-555-0123');
+  await click(page, 'Cancel edit');
+  await expect(page.getByRole('heading', { name: 'City' })).toBeVisible();
+  expect(writes).toEqual([]);
+  await page.getByLabel('Your answer').fill('Chicago');
+  await click(page, 'Send answer');
+  await expect(page.getByRole('group', { name: 'Can you travel?' })).toBeVisible();
+  await page.goto('about:blank');
+  await page.goto('/interview');
+  await expect(page.getByRole('group', { name: 'Can you travel?' })).toBeVisible();
+  await expect(page.getByText('Saved in your profile (11)')).toBeVisible();
+  expect(writes).toEqual(['POST profile/onboarding/answers']);
 });

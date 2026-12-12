@@ -2,7 +2,15 @@
 import json
 from pathlib import Path
 
-from career_agent.finder.snapshot import build_snapshot
+from career_agent.finder.snapshot import apply_posting_details, build_snapshot
+
+
+def test_review_leads_with_first_target_city_and_keeps_other_locations():
+    posting = {'location': 'Atlanta; Chicago Heights; Chicago, IL; Boston; United States'}
+    assert apply_posting_details(posting, ['New York', 'Chicago', 'Boston'])[0] == (
+        'Chicago, IL; Atlanta; Chicago Heights; Boston; United States')
+    assert apply_posting_details(posting, ['Dallas'])[0] == posting['location']
+
 
 FIXTURES = json.loads((Path(__file__).parent / 'fixtures/finder/label_snapshots.json').read_text())
 BY_NAME = {row['name']: row for row in FIXTURES}

@@ -1,6 +1,14 @@
 .finder-muted, .finder-details, .finder-new { color: var(--color-muted); }
 .finder-cap, .finder-details { font-size: var(--text-sm); }
-.rv-card section + .finder-run-summary { margin-block-start: var(--spacing-3); }
+.finder-summary {
+  padding: 12px var(--inset); border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-sm); color: var(--color-muted);
+}
+.finder-summary > a { float: right; color: var(--color-ink); text-decoration: none; font-weight: 500; }
+.finder-summary > a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.finder-summary summary { cursor: pointer; }
+.finder-summary summary:hover { color: var(--color-ink); }
+.finder-summary .finder-run-summary { margin-block: 12px 4px; color: var(--color-copy); }
 .finder-new { background: transparent; border: 0; padding: 6px 0; margin-left: 16px; text-decoration: underline; text-underline-offset: 3px; font-size: var(--text-sm); }
 .finder-steps { display: flex; align-items: flex-start; list-style: none; padding: 0; margin: 28px 0 20px; }
 .finder-steps li { flex: 1; padding: 10px 6px 0 0; border-top: 3px solid var(--color-border); color: var(--color-muted); font: 500 var(--text-sm)/var(--leading-sm) var(--font-display); }

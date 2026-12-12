@@ -2445,7 +2445,7 @@ def test_review_projects_legacy_and_new_finder_assessments_without_repreparing(s
     execute_deck(store, store.claim(), reader=fixture_schema)
     legacy = dict(summary='Build dashboard reports.', criteria_checks=[
         dict(criterion='Location and remote work', met=True, source='rules'),
-        dict(criterion='SQL', met=True, source='model'),
+        dict(criterion='SQL', met=True, source='model', note='Built SQL dashboards.'),
     ])
     with store.db() as db:
         db.execute('UPDATE finder_jobs SET assessment=?,strengths=?,gaps=? WHERE id=1',
@@ -2453,14 +2453,52 @@ def test_review_projects_legacy_and_new_finder_assessments_without_repreparing(s
                     json.dumps(['No Tableau experience for this preferred skill.', 'Lacks Kubernetes and failure analysis experience.'])))
     card, = deck(store, SCOPE)['cards']
     assert card['job']['brief'] == 'Build dashboard reports.'
-    assert card['job']['required_skills'] == [
-        dict(label='SQL', status='matched'), dict(label='Python', status='matched'), dict(label='Kubernetes', status='gap'),
-        dict(label='Failure analysis', status='gap')]
-    assert card['job']['preferred_skills'] == [dict(label='Tableau', status='gap')]
+    required = card['job']['required_skills']
+    assert [(row['label'], row['status']) for row in required] == [
+        ('SQL', 'matched'), ('Python', 'matched'), ('Kubernetes', 'gap'), ('Failure analysis', 'gap')]
+    assert all(row['evidence'] == 'Use SQL, Python and Kubernetes for failure analysis.' for row in required)
+    assert required[0]['reason'] == 'Built SQL dashboards.'
+    assert required[1]['reason'] == 'Python and Power BI experience support analytical work.'
+    assert required[2]['reason'] == 'Lacks Kubernetes and failure analysis experience.'
+    assert card['job']['preferred_skills'] == [
+        dict(label='Tableau', status='gap', evidence='Tableau is preferred.',
+             reason='No Tableau experience for this preferred skill.')]
     structured = dict(brief='Design inventory reports.', required_skills=[dict(label='SQL', status='matched')],
                       preferred_skills=[dict(label='Forecasting', status='neutral')])
     with store.db() as db:
         db.execute('UPDATE finder_jobs SET assessment=? WHERE id=1', (json.dumps(structured),))
     fresh, = deck(store, SCOPE)['cards']
     assert fresh['version'] == card['version']
-    assert {key: fresh['job'][key] for key in structured} == structured
+    assert fresh['job']['brief'] == 'Design inventory reports.'
+    sql, = fresh['job']['required_skills']
+    assert sql['label'] == 'SQL' and sql['status'] == 'matched' and sql['evidence'] == required[0]['evidence']
+    forecasting, = fresh['job']['preferred_skills']
+    assert forecasting['label'] == 'Forecasting' and forecasting['status'] == 'neutral'
+    assert 'Design inventory reports.' in forecasting['evidence']
+    assert 'profile' in forecasting['reason']
+
+
+def test_dossier_selects_the_matching_qualification_without_losing_long_line_context():
+    from career_agent.finder.dossier import dossier
+
+    assessment = dict(brief='Build APIs.', required_skills=[dict(label='Java', status='matched')],
+                      preferred_skills=[dict(label='RAG', status='neutral')])
+    posting = ('Our customers use Java.\nRequirements\n* Build JavaScript tools.\n* Maintain Java services.\n'
+               'Preferred qualifications\n* ' + 'Develop and evaluate ' * 20 + 'RAG pipelines.')
+    job = dossier(assessment, ['JavaScript frameworks.', 'Java backend experience (facts: experience.example.bullet).'], [], posting)
+    java, = job['required_skills']
+    assert java['evidence'] == 'Maintain Java services.'
+    assert java['reason'] == 'Java backend experience.'
+    rag, = job['preferred_skills']
+    assert 'RAG pipelines.' in rag['evidence'] and len(rag['evidence']) <= 240
+    assert 'profile' in rag['reason']
+
+
+def test_dossier_explains_conflicting_profile_evidence_without_claiming_a_match():
+    from career_agent.finder.dossier import dossier
+
+    job = dossier({}, ['Python scripting.'], ['No production Python experience.'], 'Maintain Python services.')
+    skill, = job['required_skills']
+    assert skill['status'] == 'neutral'
+    assert skill['evidence'] == 'Maintain Python services.'
+    assert 'No production Python experience.' in skill['reason']

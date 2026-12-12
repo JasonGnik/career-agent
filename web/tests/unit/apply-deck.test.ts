@@ -30,7 +30,7 @@ test('the resting dossier summarizes evidence and keeps individual answers priva
     live:false, saveDecision:async () => {}, refresh:async () => {},
     card:{finder_id:1, version:1, status:'ready', reason:'',
       job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
-        overall:82, required_skills:[{label:'SQL', status:'matched'}], preferred_skills:[{label:'Python',status:'gap'}],
+        overall:82, required_skills:[{label:'SQL', status:'matched', evidence:'SQL required', reason:'SQL in résumé'}], preferred_skills:[{label:'Python',status:'gap', evidence:'Python preferred', reason:'No Python experience'}],
         snapshot:{pay:'$90,000', experience:'At least 1 year', company_about:'We make reporting tools.',
           duties:['Build reports with customers.'], required:['SQL'], preferred:[], education:null}},
       letter:'Hello from Jason', letter_field_ids:[],
@@ -50,9 +50,11 @@ test('the resting dossier summarizes evidence and keeps individual answers priva
   }));
   assert.match(html, /Example Studio.*Analyst.*Chicago.*\$90,000.*82<sup>%/);
   assert.match(html, /Build reports with customers\..*Required.*SQL.*Preferred.*Python/);
+  assert.match(html, /aria-describedby=.*role="tooltip".*SQL required.*SQL in résumé/);
+  assert.match(html, /Python preferred.*No Python experience/);
   assert.match(html, /4 answers drafted.*2 missing facts.*Full posting/);
   assert.doesNotMatch(html, /Up to 25%|Alex|reporting tools|weekends|Arbitration agreement/);
-  assert.match(html, /No <kbd.*Yes — Apply <kbd/);
+  assert.match(html, /No <kbd.*Skip reason:.*Comp.*Yes — Apply <kbd/);
 });
 
 test('pipeline keeps dry runs and approved fills separate from submissions', () => {

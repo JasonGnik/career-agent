@@ -1012,7 +1012,7 @@ def deck(store, scope):
         if card['status'] in ('ready','needs_you','awaiting_answer'):
             form_to_review = card.get('form') or {}
             card['job']['description'] = job.get('description')
-            card['job']['location'], card['job']['snapshot'] = apply_posting_details(job)
+            card['job']['location'], card['job']['snapshot'] = apply_posting_details(job, criteria.locations)
             assessment, strengths, gaps = assessments.get(card['finder_id'], (None, None, None))
             card['job'].update(dossier(json.loads(assessment or '{}'), json.loads(strengths or '[]'),
                                        json.loads(gaps or '[]'), job.get('description'), card['job']['snapshot']))

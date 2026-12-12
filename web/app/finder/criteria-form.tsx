@@ -14,10 +14,10 @@ function Group({label, children}: {label: string; children: ReactNode}) {
 const payOptions = [0, 75000, 100000, 125000, 150000];
 const payLabel = (amount: number) => amount ? '$' + (amount / 1000) + 'k+' : 'No minimum';
 
-export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, onStatus, error, applicationSearch}: {
+export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, onStatus, error, children}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
   onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; onStatus: (status: FinderStatus) => void; error: string;
-  applicationSearch?: boolean;
+  children?: ReactNode;
 }) {
   const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
@@ -25,7 +25,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [allRoles, setAllRoles] = useState(false);
-  const [showProfile, setShowProfile] = useState(!profile.facts.length);
+  const [showSetup] = useState(!profile.facts.length);
   const [customPay, setCustomPay] = useState(false);
   const writePending = useRef(false);
   async function persist(next: FinderCriteria, refreshStatus = false) {
@@ -69,10 +69,15 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
   const shown = compact ? (selected.length ? selected : s.role_list).slice(0, 3) : s.role_list;
   const regionValue = JSON.stringify(s.remote_regions);
   const regionOptions = Object.entries(options.remote_regions);
+  const profileSection = <details className="finder-more" open={showSetup}>
+    <summary>Résumé and profile<span>{profile.facts.length} saved {profile.facts.length === 1 ? 'fact' : 'facts'}</span></summary>
+    <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
+  </details>;
   return <article className="rv-card finder-form">
     <header><h1>Search criteria</h1>
       <span role="status">{saving ? 'Saving…' : saved ? 'Saved ✓' : selected.length + (selected.length === 1 ? ' role' : ' roles')}</span>
     </header>
+    {children}
     <form onSubmit={e => {e.preventDefault(); if (!disabled) onFind(s);}}>
       <fieldset disabled={busy || saving} className="finder-controls" aria-busy={saving}>
         <Group label="Target roles">{shown.map(role => {
@@ -137,12 +142,10 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
             <Range label="Number of jobs" value={s.target_count} min={5} max={100} step={1} display={String(s.target_count)}
               onChange={v => update('target_count', v)} />
           </div>
+          {!showSetup && profileSection}
         </details>
       </fieldset>
-      <details className="finder-more" open={showProfile} onToggle={e => setShowProfile(e.currentTarget.open)}>
-        <summary>Résumé and profile<span>{profile.facts.length} saved {profile.facts.length === 1 ? 'fact' : 'facts'}</span></summary>
-        <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
-      </details>
+      {showSetup && profileSection}
       {(saveError || error || warning || !status.live_enabled) && <p role="alert" className="rv-message">
         {saveError || error || warning || <>Live runs are off. Enable live mode in <a href="/settings">Settings</a>.</>}
       </p>}
@@ -150,7 +153,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
         <p className="finder-muted finder-cap">Spend cap ${status.run_cap_usd} per run</p>
         <button type="button" className="rv-skip" disabled={busy || saving || uploading}
           onClick={() => void persist(s)}>Save criteria</button>
-        <button className="rv-approve" type="submit" disabled={disabled}>{applicationSearch ? 'Find new jobs' : 'Find jobs'}</button>
+        <button className="rv-approve" type="submit" disabled={disabled}>Find new jobs</button>
       </div>
     </form></article>;
 }

@@ -218,11 +218,13 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     {publicWorkday && <p className="review-note">Workday questions open after Yes{requiresLive && ' · Enable live submission to continue'}</p>}
     {card.already_applied && <p className="review-note">Prior application activity at {card.job.company} on {card.already_applied}</p>}
     <div className="dossier-body">
-      <div aria-hidden={!!panel}><Dossier job={card.job}/></div>
+      <div aria-hidden={!!panel} inert={!!panel}><Dossier job={card.job}/></div>
       {panel && <div className="dossier-panel" key={panel}>
         <header className="g-label">
+          <button autoFocus disabled={factBusy} onClick={() => {toggle(panel); article.current?.focus();}}>
+            ← Back to job <kbd>Esc</kbd>
+          </button>
           <span className={panel}>{panel === 'answers' ? answerLabel : panel === 'missing' ? '! ' + missingLabel : 'Full posting'}</span>
-          <button disabled={factBusy} onClick={() => toggle(panel)} aria-label="Close drawer">Esc ×</button>
         </header>
         {panel === 'posting' ? <Posting card={card}/> : panel === 'missing' ?
           <>
@@ -288,7 +290,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
         <div className="graphite-buttons">
           <button disabled={busy} onClick={() => decide('reject',false,reason)}>No <kbd aria-hidden="true">N</kbd></button>
-          <div className="decision-reasons">
+          <div className="decision-reasons" role="group" aria-label="Skip reason">
+            <span>Skip reason:</span>
             {Object.entries({Comp:'Salary', Location:'Location', Scope:'Not interested in role', 'Not a fit':'Bad fit'}).map(([label,note]) =>
               <button key={label} disabled={busy} aria-pressed={reason === note}
                 onClick={() => setReason(reason === note ? '' : note)}>{label}</button>)}
