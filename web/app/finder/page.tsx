@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { TopBar } from '../shell';
+import { CommandBar } from '../shell';
 import type { FinderCriteria, FinderOptions, FinderEvents, FinderJob, FinderProfile, FinderRun, FinderStatus } from '../types';
 import { CriteriaForm } from './criteria-form';
 import { RunOutcome } from './run-outcome';
@@ -108,9 +108,9 @@ function Finder() {
     finally { locked.current = false; setBusy(false); }
   }, [job]);
   const counter = (reviewed + 1) + ' of ' + (reviewed + jobs.length);
-  return <><TopBar context={<><span>Finder{job && screen === 'results' ? ' · ' + counter : ''}</span>
+  return <><CommandBar current="Search criteria">
     {screen === 'results' && <button className="finder-new" disabled={busy} onClick={() => { setScreen('criteria'); setError(''); }}>New search</button>}
-    {applicationSearch && screen !== 'results' && <Link className="finder-new" href="/apply">Application review</Link>}</>} />
+  </CommandBar>
     <main className="rv-stage">
       {screen === 'loading' && <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&
         <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}

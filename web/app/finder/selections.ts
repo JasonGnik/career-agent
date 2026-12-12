@@ -7,7 +7,11 @@ export function toggle(values: string[], value: string) {
 }
 
 export function addRole(s: FinderCriteria, role: string, presets: string[]): FinderCriteria {
-  if (s.role_list.some(name => same(name, role))) return s;
+  const existing = s.role_list.find(name => same(name, role));
+  if (existing) {
+    const key = presets.includes(existing) ? 'role_categories' : 'custom_roles';
+    return s[key].includes(existing) ? s : {...s, [key]: [...s[key], existing]};
+  }
   const key = presets.includes(role) ? 'role_categories' : 'custom_roles';
   return {...s, role_list: [...s.role_list, role], [key]: [...s[key], role]};
 }

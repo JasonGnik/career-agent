@@ -247,6 +247,7 @@ class Backlog:
                                   else bool(row.get('startup_evidence')))
                 rows.append(row)
             rows.sort(key=lambda r: (r['overall'] is None, -(r['overall'] if r['scores'] else r['score'] or 0),
+                                     not criteria.prefers(r['company']),
                                      not (criteria.prefer_startups and r['startup']), r['canonical_url']))
             overflow = [(r['id'],) for r in rows[criteria.backlog_cap:]]
             if trim:

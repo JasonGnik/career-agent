@@ -32,6 +32,7 @@ test('role library distinguishes deselection, removal, adding a custom role and 
   const unchecked = {...custom, custom_roles: toggle(custom.custom_roles, 'Data Mapper')};
   assert.deepEqual(unchecked.role_list, custom.role_list);
   assert.deepEqual(unchecked.custom_roles, []);
+  assert.deepEqual(addRole(unchecked, 'Data Mapper', presets), custom);
   assert.deepEqual(removeRole(custom, 'data mapper'), removed);
   assert.deepEqual(addRole(custom, 'Forward Deployed Engineer', presets).role_categories, ['Forward Deployed Engineer']);
   assert.deepEqual(resetRoles(custom, presets), {...criteria, role_categories: []});
@@ -112,6 +113,8 @@ test('structured controls show the current selections and enforce profile, role,
   const card = renderToStaticMarkup(createElement(CriteriaForm, props));
   assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
   assert.match(card, /Facts used by the fit judge/);
+  for (const label of ['Target roles', 'Locations', 'Workplace', 'Minimum pay', 'Exclusions', 'Companies'])
+    assert.ok(card.includes('aria-label="' + label + '"'));
   assert.match(card, /type="range"/);
   for (const text of ['Remove Forward Deployed Engineer', 'Remove Data Analyst', 'Remove Chicago, IL', 'Reset roles', 'Posted within'])
     assert.ok(card.includes(text), text);

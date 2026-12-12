@@ -598,3 +598,17 @@ def test_retired_structured_fields_never_affect_ui_judgments_or_limits(workspace
     assert engine['preference_checks'] == engine['dealbreakers'] == engine['must_have_keywords'] == []
     assert engine['candidate_notes'] == '' and not any('preference' in s.lower() for s in engine['selection_guidance'])
     assert (engine['per_branch_search_budget'], engine['backlog_cap'], engine['recency_bonus'], engine['tavily_credit_usd']) == (3, 120, 5, .008)
+
+
+def test_company_and_title_chips_persist_and_reach_finder(workspace, configured):
+    client, store = workspace
+    path = '/finder/criteria?view=selections'
+    selected = {**client.get(path).json(), 'role_categories': ['Data Analyst'], 'excluded_title_terms': ['overnight'],
+                'preferred_companies': ['Paper Kite'], 'excluded_companies': ['Snowy Peaks']}
+    assert client.put('/finder/criteria', json=selected).status_code == 200
+    assert client.get(path).json() == selected
+    run = client.post('/finder/runs').json()
+    frozen = store.get_run(LOCAL_SCOPE, run['id'])['criteria']
+    assert frozen['preferred_companies'] == ['Paper Kite']
+    assert frozen['excluded_companies'] == ['Snowy Peaks']
+    assert 'overnight' in frozen['excluded_title_terms']

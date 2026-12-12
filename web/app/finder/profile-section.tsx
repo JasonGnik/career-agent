@@ -64,7 +64,6 @@ export function ProfileSection({ profile, live, busy, onImport, onBusy }: {
       <button type="button" className="rv-skip" disabled={mode === 'file' ? !file : !text.trim()} onClick={upload}>
         {uploading ? 'Importing…' : 'Import resume'}</button>
     </fieldset>
-    {!live && <p role="alert" className="rv-message">Live runs are off. Enable live mode in <a href="/settings">Settings</a>.</p>}
     {message && <p role="status">{message}</p>}
   </section>;
 }

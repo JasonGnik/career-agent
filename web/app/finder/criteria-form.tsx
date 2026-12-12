@@ -6,9 +6,13 @@ import { ProfileSection } from './profile-section';
 import { addRole, removeRole, resetRoles, selectionWarning, toggle } from './selections';
 
 function Group({label, children}: {label: string; children: ReactNode}) {
-  return <fieldset className="finder-group"><legend className="rv-kicker">{label}</legend>
-    <div className="rv-pills finder-choices">{children}</div></fieldset>;
+  return <div role="group" aria-label={label} className="finder-group">
+    <span className="rv-kicker">{label}</span>
+    <div className="rv-pills finder-choices">{children}</div></div>;
 }
+
+const payOptions = [0, 75000, 100000, 125000, 150000];
+const payLabel = (amount: number) => amount ? '$' + (amount / 1000) + 'k+' : 'No minimum';
 
 export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, onStatus, error, applicationSearch}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
@@ -18,15 +22,19 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
   const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [allRoles, setAllRoles] = useState(false);
+  const [showProfile, setShowProfile] = useState(!profile.facts.length);
+  const [customPay, setCustomPay] = useState(false);
   const writePending = useRef(false);
   async function persist(next: FinderCriteria, refreshStatus = false) {
     if (writePending.current) return;
     writePending.current = true;
-    setSaving(true); setSaveError('');
+    setSaving(true); setSaved(false); setSaveError('');
     try {
-      const saved = await api<FinderCriteria>('/finder/criteria', {method: 'PUT', body: JSON.stringify(next)});
-      set(saved);
+      const current = await api<FinderCriteria>('/finder/criteria', {method: 'PUT', body: JSON.stringify(next)});
+      set(current); setSaved(true);
       if (refreshStatus) onStatus(await api<FinderStatus>('/finder/status'));
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save your changes.');
@@ -35,77 +43,114 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
   const warning = selectionWarning(s, !!profile.facts.length) || status.message;
   const disabled = busy || saving || uploading || !!warning || !status.ready;
   function update<K extends keyof FinderCriteria>(key: K, value: FinderCriteria[K]) {
+    setSaved(false);
     set(prev => ({...prev, [key]: value}));
   }
-  type List = 'workplace' | 'experience_levels' | 'routes';
-  function chips(key: List, values: string[], labels?: Record<string, string>) {
+  function chips(key: 'workplace' | 'experience_levels' | 'routes', values: string[], labels?: Record<string, string>) {
     return values.map(v => <Chip key={v} label={labels?.[v] ?? v} pressed={s[key].includes(v)}
-      onClick={() => {
-        const selected = toggle(s[key], v);
-        if (key === 'routes') void persist({...s, routes: selected}, true);
-        else update(key, selected);
-      }} />);
+      onClick={() => persist({...s, [key]: toggle(s[key], v)}, key === 'routes')} />);
+  }
+  function choices(key: 'cities' | 'excluded_title_terms' | 'excluded_companies' | 'preferred_companies', noun: string, hints: string[] = []) {
+    const values = s[key] ?? [];
+    function change(value: string) {
+      const next = {...s, [key]: toggle(values, value)};
+      if (key === 'preferred_companies' || key === 'excluded_companies') {
+        const opposite = key === 'preferred_companies' ? 'excluded_companies' : 'preferred_companies';
+        next[opposite] = s[opposite]?.filter(name => name.toLowerCase() !== value.toLowerCase());
+      }
+      return persist(next);
+    }
+    return <>{values.map(value => <RemovableChip key={value} label={value} onRemove={() => change(value)} />)}
+      <AddChoice noun={noun} choices={hints} selected={values} onAdd={change} /></>;
   }
   const roleNames = Object.keys(options.roles);
+  const selected = [...s.role_categories, ...s.custom_roles];
+  const compact = !allRoles && s.role_list.length > 5;
+  const shown = compact ? (selected.length ? selected : s.role_list).slice(0, 3) : s.role_list;
   const regionValue = JSON.stringify(s.remote_regions);
   const regionOptions = Object.entries(options.remote_regions);
-  return <article className="rv-card finder-form"><p className="rv-kicker">Finder</p><h1>Search criteria</h1>
-    <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
+  return <article className="rv-card finder-form">
+    <header><h1>Search criteria</h1>
+      <span role="status">{saving ? 'Saving…' : saved ? 'Saved ✓' : selected.length + (selected.length === 1 ? ' role' : ' roles')}</span>
+    </header>
     <form onSubmit={e => {e.preventDefault(); if (!disabled) onFind(s);}}>
       <fieldset disabled={busy || saving} className="finder-controls" aria-busy={saving}>
-        <Group label="Roles">{s.role_list.map(role => {
+        <Group label="Target roles">{shown.map(role => {
           const key = roleNames.includes(role) ? 'role_categories' : 'custom_roles';
           return <RemovableChip key={role} label={role} pressed={s[key].includes(role)}
             onToggle={() => persist({...s, [key]: toggle(s[key], role)})} onRemove={() => persist(removeRole(s, role))} />;
         })}
-          <AddChoice noun="role" choices={[...roleNames, ...Object.values(options.roles).flat()]} selected={s.role_list}
+          {s.role_list.length > 5 && <button type="button" aria-expanded={allRoles} onClick={() => setAllRoles(!allRoles)}>
+            {allRoles ? 'Show less' : selected.length > shown.length ? '+' + (selected.length - shown.length) + ' more' : 'All roles'}</button>}
+          <AddChoice noun="role" choices={[...s.role_list, ...roleNames, ...Object.values(options.roles).flat()]} selected={selected}
             onAdd={v => persist(addRole(s, v, roleNames))} />
-          <button type="button" className="finder-reset" onClick={() => persist(resetRoles(s, roleNames))}>Reset roles</button>
+          {!compact && <button type="button" className="finder-reset" onClick={() => persist(resetRoles(s, roleNames))}>Reset roles</button>}
         </Group>
-        <Group label="Location">{s.cities.map(city => <RemovableChip key={city} label={city}
-          onRemove={() => persist({...s, cities: s.cities.filter(name => name !== city)})} />)}
-          <AddChoice noun="city" choices={options.cities} selected={s.cities} onAdd={v => persist({...s, cities: [...s.cities, v]})} />
-        </Group>
-        <Group label="Workplace"><div className="finder-segmented">{chips('workplace', options.workplace)}</div>
+        <Group label="Locations">{choices('cities', 'city', options.cities)}</Group>
+        <Group label="Workplace">{chips('workplace', options.workplace)}
           {s.workplace.includes('Remote') && <label className="finder-inline">Remote region
-            <select value={regionValue} onChange={e => update('remote_regions', JSON.parse(e.target.value))}>
+            <select value={regionValue} onChange={e => persist({...s, remote_regions: JSON.parse(e.target.value)})}>
               {regionOptions.map(([name, regions]) => <option key={name} value={JSON.stringify(regions)}>{name}</option>)}
               {!regionOptions.some(([,r]) => JSON.stringify(r) === regionValue) && <option value={regionValue}>{s.remote_regions.join(' & ')}</option>}
             </select></label>}
         </Group>
-        <Group label="Experience level"><div className="finder-segmented">{chips('experience_levels', options.experience_levels)}</div></Group>
-        <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only ?? true}
-          onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs on supported application boards</label>
-        <label className="finder-inline"><input type="checkbox" checked={s.prefer_startups}
-          onChange={e => update('prefer_startups', e.target.checked)} /> Prefer startups</label>
-        <div className="finder-limits">
-          <Range label="Minimum base salary" value={s.salary_min} min={0} max={300000} step={10000}
-            display={s.salary_min ? '$' + (s.salary_min / 1000) + 'k+' : 'No minimum'} onChange={v => update('salary_min', v)} />
-          <Range label="Number of jobs" value={s.target_count} min={5} max={100} step={1} display={String(s.target_count)}
-            onChange={v => update('target_count', v)} />
-        </div>
-        <div className="finder-limits"><label className="finder-select"><span className="rv-kicker">Posted within</span>
-          <select value={s.posted_within_days ?? ''} onChange={e => update('posted_within_days', e.target.value ? Number(e.target.value) : null)}>
-            {Object.entries(options.posted_within).map(([label, days]) => <option key={label} value={days ?? ''}>{label}</option>)}
-            {!Object.values(options.posted_within).includes(s.posted_within_days) &&
-              <option value={s.posted_within_days ?? ''}>Past {s.posted_within_days} days</option>}
-          </select></label>
-        <label className="finder-inline">Prefer postings from
-          <select value={s.preferred_posting_days ?? ''} onChange={e => update('preferred_posting_days', e.target.value ? Number(e.target.value) : null)}>
-            <option value="">No preference</option>
-            {[3, 7, 14, 30, ...(s.preferred_posting_days && ![3, 7, 14, 30].includes(s.preferred_posting_days) ? [s.preferred_posting_days] : [])]
-              .map(days => <option key={days} value={days}>Past {days} days</option>)}
-          </select>
-        </label>
-          <Group label="Sources">{chips('routes', Object.keys(options.routes), options.routes)}</Group>
-        </div>
+        <Group label="Minimum pay">
+          {payOptions.map(pay => <Chip key={pay} label={payLabel(pay)} pressed={pay === s.salary_min}
+            onClick={() => { setCustomPay(false); void persist({...s, salary_min: pay}); }} />)}
+          <button type="button" aria-expanded={customPay} aria-pressed={!payOptions.includes(s.salary_min)} onClick={() => setCustomPay(!customPay)}>
+            {payOptions.includes(s.salary_min) ? 'Custom' : payLabel(s.salary_min)}</button>
+          {customPay && <Range label="Minimum base salary" value={s.salary_min} min={0} max={300000} step={1000}
+            display={payLabel(s.salary_min)} onChange={v => update('salary_min', v)} />}
+        </Group>
+        <Group label="Exclusions">
+          {choices('excluded_title_terms', 'title term', ['Intern', 'Director', 'Contract', 'Night shift'])}
+          {choices('excluded_companies', 'company')}
+        </Group>
+        <Group label="Companies">
+          <Chip label="Prefer startups" pressed={s.prefer_startups}
+            onClick={() => persist({...s, prefer_startups: !s.prefer_startups})} />
+          {choices('preferred_companies', 'preferred company')}
+        </Group>
+        <details className="finder-more">
+          <summary>Search settings<span>{s.target_count} jobs · {s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>
+          <Group label="Experience level">{chips('experience_levels', options.experience_levels)}</Group>
+          <Group label="Sources">{chips('routes', Object.keys(options.routes), options.routes)}
+            <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only ?? true}
+              onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs on supported application boards</label>
+          </Group>
+          <Group label="Posting age">
+            <label className="finder-inline">Posted within
+              <select value={s.posted_within_days ?? ''} onChange={e => persist({...s, posted_within_days: e.target.value ? Number(e.target.value) : null})}>
+                {Object.entries(options.posted_within).map(([label, days]) => <option key={label} value={days ?? ''}>{label}</option>)}
+                {!Object.values(options.posted_within).includes(s.posted_within_days) &&
+                  <option value={s.posted_within_days ?? ''}>Past {s.posted_within_days} days</option>}
+              </select></label>
+            <label className="finder-inline">Prefer postings from
+              <select value={s.preferred_posting_days ?? ''} onChange={e => persist({...s, preferred_posting_days: e.target.value ? Number(e.target.value) : null})}>
+                <option value="">No preference</option>
+                {[...new Set([3, 7, 14, 30, ...(s.preferred_posting_days ? [s.preferred_posting_days] : [])])]
+                  .map(days => <option key={days} value={days}>Past {days} days</option>)}
+              </select>
+            </label>
+          </Group>
+          <div className="finder-count">
+            <Range label="Number of jobs" value={s.target_count} min={5} max={100} step={1} display={String(s.target_count)}
+              onChange={v => update('target_count', v)} />
+          </div>
+        </details>
       </fieldset>
-      {(saveError || error || warning) && <p role="alert" className="rv-message">{saveError || error || warning}</p>}
+      <details className="finder-more" open={showProfile} onToggle={e => setShowProfile(e.currentTarget.open)}>
+        <summary>Résumé and profile<span>{profile.facts.length} saved {profile.facts.length === 1 ? 'fact' : 'facts'}</span></summary>
+        <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
+      </details>
+      {(saveError || error || warning || !status.live_enabled) && <p role="alert" className="rv-message">
+        {saveError || error || warning || <>Live runs are off. Enable live mode in <a href="/settings">Settings</a>.</>}
+      </p>}
       <div className="rv-actions finder-submit">
-        {applicationSearch && <button type="button" className="rv-skip" disabled={busy || saving || uploading}
-          onClick={() => void persist(s)}>Save criteria</button>}
+        <p className="finder-muted finder-cap">Spend cap ${status.run_cap_usd} per run</p>
+        <button type="button" className="rv-skip" disabled={busy || saving || uploading}
+          onClick={() => void persist(s)}>Save criteria</button>
         <button className="rv-approve" type="submit" disabled={disabled}>{applicationSearch ? 'Find new jobs' : 'Find jobs'}</button>
       </div>
-      <p className="finder-muted finder-cap">Spend cap ${status.run_cap_usd} per run</p>
     </form></article>;
 }

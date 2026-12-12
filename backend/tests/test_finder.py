@@ -1013,3 +1013,14 @@ def test_finder_rejects_prose_in_skill_chips(label):
     reply = judge(ScriptedModel(decide=lambda _: scoring(required_skills=[dict(label=label, status='gap')])),
                   job(), criteria(), [])
     assert reply.value is None and 'required_skills' in reply.error
+
+
+def test_named_employers_break_ties_and_exclusions_skip_judgment(tmp_path):
+    rows = [job(1, company='Paper Kite LLC'), job(2, company='Winter Sun'), job(3, company='Snowy Peaks Inc.'),
+            job(4, company='Fall Leaves', title='Data Analyst, Overnight')]
+    choices = criteria(excluded_title_terms=['overnight'], excluded_companies=['Paper Kite'],
+                       preferred_companies=['snowy peaks'])
+    runner = graph(tmp_path, rows, config=choices)
+    ranked, summary = runner.run()
+    assert [r['company'] for r in ranked] == ['Snowy Peaks Inc.', 'Winter Sun']
+    assert summary['overall']['judged'] == 2

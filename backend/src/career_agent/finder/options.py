@@ -87,6 +87,9 @@ class Selections(BaseModel):
     experience_levels: list[Term] = Field(default_factory=list)
     auto_apply_only: bool = True
     prefer_startups: bool = False
+    excluded_title_terms: list[Term] = Field(default_factory=list)
+    excluded_companies: list[Term] = Field(default_factory=list)
+    preferred_companies: list[Term] = Field(default_factory=list)
     salary_min: int = Field(default=0, ge=0, le=300000)
     posted_within_days: int | None = Field(default=None, ge=0)
     preferred_posting_days: int | None = Field(default=None, ge=1)
@@ -114,7 +117,7 @@ class Selections(BaseModel):
         return self
 
     @field_validator('role_list', 'role_categories', 'custom_roles', 'cities', 'workplace', 'remote_regions',
-                     'experience_levels', 'routes')
+                     'experience_levels', 'routes', 'excluded_title_terms', 'excluded_companies', 'preferred_companies')
     @classmethod
     def choices(cls, items, info: ValidationInfo):
         allowed = {'role_categories': ROLES, 'workplace': WORKPLACE, 'experience_levels': LEVELS,
@@ -179,7 +182,8 @@ def derive(s: Selections) -> Criteria:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
     return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
                     auto_apply_only=s.auto_apply_only, remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
-                    excluded_title_terms=excluded, salary_min=s.salary_min or None, prefer_startups=s.prefer_startups,
+                    excluded_title_terms=unique([*excluded, *s.excluded_title_terms]), salary_min=s.salary_min or None,
+                    excluded_companies=s.excluded_companies, preferred_companies=s.preferred_companies, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
                     posted_within_days=s.posted_within_days, preferred_posting_days=s.preferred_posting_days,
                     target_count=s.target_count, enabled_routes=s.routes,
@@ -224,6 +228,8 @@ def migrate(c: Criteria) -> Selections:
     return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=[*local, *(['Remote'] if c.remote_ok else [])],
                       remote_regions=unique(c.remote_regions), experience_levels=levels,
+                      excluded_title_terms=unique(c.excluded_title_terms), excluded_companies=unique(c.excluded_companies),
+                      preferred_companies=unique(c.preferred_companies),
                       auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,
                       posted_within_days=c.posted_within_days, preferred_posting_days=c.preferred_posting_days,
                       target_count=max(5, min(100, c.target_count)), routes=[r for r in c.enabled_routes if r in ROUTES])

@@ -81,6 +81,7 @@ test('application search opens editable criteria and goes straight to the review
   await page.goto('/finder?view=applications');
   await expect(page.getByRole('heading', {name:'Review your applications'})).toBeVisible();
   await page.getByRole('button', {name:'New search'}).click();
+  await page.locator('summary').filter({hasText: 'Search settings'}).click();
   const count = page.getByRole('slider', {name:'Number of jobs'});
   await count.press('Home');
   await count.press('ArrowRight');
@@ -90,6 +91,7 @@ test('application search opens editable criteria and goes straight to the review
   expect((await saved).ok()).toBe(true);
   state.started = state.finish = false;
   await page.reload();
+  await page.locator('summary').filter({hasText: 'Search settings'}).click();
   await expect(count).toHaveValue('6');
   await page.getByRole('button', {name:'Find new jobs'}).click();
   expect(state.criteria?.target_count).toBe(6);
@@ -102,6 +104,7 @@ test('Find jobs shows progress and reviews one posting at a time with Y and S', 
   const state = await mockFinder(page,true);
   await page.goto('/finder');
   await expect(page.getByText('Spend cap $0.75 per run')).toBeVisible();
+  await page.locator('summary').filter({hasText: 'Search settings'}).click();
   await page.getByRole('slider', {name: 'Number of jobs'}).press('Home');
   await page.getByRole('button',{name:'Find jobs'}).click();
   await expect(page.getByRole('heading',{name:'Finding jobs'})).toBeVisible();
@@ -184,6 +187,7 @@ test('live-off state explains how to enable the disabled search', async ({page})
   await expect(page.locator('p[role="alert"]')).toHaveText('Live runs are off. Enable live mode in Settings.');
   await expect(page.getByRole('alert').getByRole('link', {name: 'Settings'})).toHaveAttribute('href', '/settings');
   await expect(page.getByRole('button',{name:'Find jobs'})).toBeDisabled();
+  await page.locator('summary').filter({hasText: 'Résumé and profile'}).click();
   await expect(page.getByLabel('Resume file')).toBeDisabled();
   expect(state.started).toBe(false);
 });
@@ -193,6 +197,7 @@ test('switching to Freehire alone unlocks Find jobs without Tavily', async ({pag
   await page.goto('/finder');
   const find = page.getByRole('button', {name: 'Find jobs'});
   await expect(find).toBeEnabled();
+  await page.locator('summary').filter({hasText: 'Search settings'}).click();
   for (const name of ['Greenhouse', 'Ashby', 'LinkedIn guest'])
     await expect(page.getByRole('button', {name, exact: true})).toHaveAttribute('aria-pressed', 'false');
   await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
@@ -200,9 +205,9 @@ test('switching to Freehire alone unlocks Find jobs without Tavily', async ({pag
   await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
   await expect(find).toBeEnabled();
   await page.getByRole('slider', {name: 'Number of jobs'}).press('End');
-  const startup = page.getByRole('checkbox', {name: 'Prefer startups'});
-  await expect(startup).not.toBeChecked();
-  await startup.check();
+  const startup = page.getByRole('button', {name: 'Prefer startups'});
+  await expect(startup).toHaveAttribute('aria-pressed', 'false');
+  await startup.click();
   for (const city of ['New York, NY', 'San Francisco Bay Area', 'Austin, TX']) {
     await page.getByRole('button', {name: '+ Add city'}).click();
     await page.getByRole('option', {name: city, exact: true}).click();
@@ -235,6 +240,7 @@ test('custom roles and suggested cities use the keyboard listbox and persist wit
   await expect(custom).toHaveAttribute('aria-pressed', 'true');
   await expect(preset).toHaveCount(0);
   await expect(page.getByRole('button', {name:'Remove Chicago, IL'})).toHaveCount(0);
+  await page.locator('summary').filter({hasText: 'Search settings'}).click();
   const guest = page.getByRole('button', {name: 'LinkedIn guest', exact: true});
   await expect(guest).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('button', {name: 'Freehire', exact: true})).toHaveAttribute('aria-pressed', 'true');
@@ -249,15 +255,16 @@ test('custom roles and suggested cities use the keyboard listbox and persist wit
   await page.getByRole('button', {name:'Entry', exact:true}).click();
   await page.getByRole('button', {name:'Associate', exact:true}).click();
   await page.getByRole('combobox', {name:'Posted within'}).selectOption({label:'Past week'});
+  await page.getByRole('button', {name: 'Custom', exact: true}).click();
   const salary = page.getByRole('slider', {name:'Minimum base salary'});
   await salary.press('Home');
   await salary.press('ArrowRight');
-  await expect(salary).toHaveAttribute('aria-valuetext', '$10k+');
+  await expect(salary).toHaveAttribute('aria-valuetext', '$1k+');
   await page.getByRole('button',{name:'Find jobs'}).click();
   await expect(page.getByRole('heading',{name:'Finding jobs'})).toBeVisible();
   expect(state.criteria).toMatchObject({role_categories: [], role_list: ['Data Analyst', 'Field Enablement Lead'],
     custom_roles: ['Field Enablement Lead'], cities: ['New York, NY'],
-    routes: [...criteria.routes, 'linkedin_guest_search'], salary_min: 10000, experience_levels: ['Entry','Associate'], posted_within_days: 7});
+    routes: [...criteria.routes, 'linkedin_guest_search'], salary_min: 1000, experience_levels: ['Entry','Associate'], posted_within_days: 7});
 });
 
 test('reset restores the unselected presets without starting a search', async ({page}) => {
@@ -294,6 +301,7 @@ for (const mode of ['file', 'paste']) {
     await expect(find).toBeEnabled();
     await expect(page.getByRole('button',{name:'Remote',exact:true})).toHaveAttribute('aria-pressed', 'true');
     await page.getByLabel('Remote region').selectOption({label:'US & Canada'});
+    await page.locator('summary').filter({hasText: 'Search settings'}).click();
     await page.getByRole('button',{name:'Ashby',exact:true}).click();
     await expect(find).toBeEnabled();
     await find.click();
@@ -302,3 +310,26 @@ for (const mode of ['file', 'paste']) {
       remote_regions: ['US','Canada'], routes: ['freehire_search', 'ashby_site_search']});
   });
 }
+
+
+test('pay, excluded titles and employer preferences persist without running a search', async ({page}) => {
+  const state = await mockFinder(page, true);
+  await page.goto('/finder?view=applications');
+  await page.getByRole('button', {name: '$125k+'}).click();
+  for (const [noun, value] of [['title term', 'Night shift'], ['company', 'Snowy Peaks'], ['preferred company', 'Paper Kite']]) {
+    await page.getByRole('button', {name: '+ Add ' + noun, exact: true}).click();
+    const input = page.getByRole('combobox', {name: 'Search or add a ' + noun});
+    await input.fill(value);
+    await input.press('Enter');
+    await expect(page.getByRole('button', {name: 'Remove ' + value})).toBeVisible();
+  }
+  expect(state.started).toBe(false);
+  await page.reload();
+  await expect(page.getByRole('button', {name: '$125k+'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('group', {name: 'Exclusions'})).toContainText('Snowy Peaks');
+  await expect(page.getByRole('group', {name: 'Companies'})).toContainText('Paper Kite');
+  await page.getByRole('button', {name: 'Find new jobs'}).click();
+  await expect(page.getByRole('heading', {name: 'Finding jobs'})).toBeVisible();
+  expect(state.criteria).toMatchObject({salary_min: 125000, excluded_title_terms: ['Night shift'],
+    excluded_companies: ['Snowy Peaks'], preferred_companies: ['Paper Kite']});
+});

@@ -281,7 +281,8 @@ For salary and employment_type copy the stated wording or return null. Never inf
         expected.append(f'Minimum annual salary USD {criteria.salary_min:,}')
         prompt += '\nFor the salary check compare stated annual USD base pay to salary_min. Mark false if the entire range is below it, true if the minimum meets it, and null for overlapping ranges, missing pay or incomparable units. Explain the stated pay in the note. Overlapping, missing or incomparable pay must not lower the scores.'
     reply = structured(provider, Judgment, JUDGE_TOOL, prompt, {'profile_facts': facts, 'posting': posting,
-        'criteria': criteria.model_dump(), 'career_goals': preferences.career_goals,
+        'criteria': criteria.model_dump(exclude={'preferred_companies', 'excluded_companies'}),
+        'career_goals': preferences.career_goals,
         'behavioral_preferences': preferences.behavioral_preferences, 'requested_checks': expected}, f'finder_judge/{job.route}',
         output_limit=min(4000, 1750 + 180 * len(expected)))
     if reply.value and [check.criterion for check in reply.value.criteria_checks] != expected:
