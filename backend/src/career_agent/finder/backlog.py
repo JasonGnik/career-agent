@@ -9,7 +9,7 @@ from dataclasses import asdict
 
 from ..job_identity import canonical_posting
 from ..store import now
-from .criteria import NOTE_LIMIT, display_location
+from .criteria import CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, display_location, location_match, within_window
 from .job_key import company_slug, job_key
 from .model import Scores, verdict_band
 
@@ -51,6 +51,18 @@ def visible_job_ids(db, scope, *, include_history=False):
         if include_history or row['status'] != 'applied':
             ids.add(row['id'])
     return ids
+
+
+def outside_review(posting, criteria, today):
+    if TALENT_POOL.search(posting['title'].strip()) or CLOSED_NOTICE.search(posting.get('description') or ''):
+        return True
+    posted = posting.get('posted_at')
+    if posted and criteria.posted_within_days is not None and not within_window(posted, criteria.posted_within_days, today):
+        return True
+    if not criteria.target_roles or not {'description', 'board', 'route', 'posted_at'} <= posting.keys():
+        return False
+    job = JobRecord(**{k: v for k, v in posting.items() if k in JobRecord.__dataclass_fields__})
+    return not location_match(job, criteria)
 
 
 class Backlog:
@@ -198,7 +210,10 @@ class Backlog:
                 if stored['id'] not in visible:
                     continue
                 row = dict(stored)
-                row.update(json.loads(row.pop('posting')))
+                posting = json.loads(row.pop('posting'))
+                if row['status'] == 'new' and outside_review(posting, criteria, today):
+                    continue
+                row.update(posting)
                 assessment = row.pop('assessment')
                 row.update(json.loads(assessment) if assessment else {
                     'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
