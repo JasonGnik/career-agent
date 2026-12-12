@@ -7,6 +7,7 @@ import os
 import re
 from time import sleep
 from collections import Counter
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
@@ -480,26 +481,65 @@ def draft_questions(form, card):
     return questions
 
 
-def draft_card_answers(store, scope, job_id):
-    if not readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']:
-        return
-    lock_path = private_apply_path(store, 'apply-documents', app_id(job_id), 'answer-draft.lock')
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+def prepared_review_form(card, job, candidate, memories):
+    form = normalize_prepared_card(card)
+    if form.ats != 'workday':
+        refresh_profile_answers(form, job, card['answers'], candidate, memories=memories())
+    return form
+
+
+def draftable_card(card, application=None):
+    application = application or {}
+    return (card and not card.get('offline') and not card.get('submitted_at') and card.get('form')
+            and card['status'] in ('ready', 'needs_you', 'awaiting_answer', 'needs_manual')
+            and not application.get('submitted_at') and application.get('status') in (None, card['status']))
+
+
+def can_write_drafts(db, scope, card):
+    if not card:
+        return False
+    job_id = card['finder_id']
+    if db.execute("SELECT 1 FROM finder_jobs WHERE scope=? AND id=? AND status='skipped'", (scope, job_id)).fetchone():
+        return False
+    if db.execute("SELECT 1 FROM records WHERE scope=? AND kind=? AND id=? AND json_extract(payload, '$.label')='no'",
+                  (scope, LABEL_KIND, str(job_id))).fetchone():
+        return False
+    row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='application' AND id=?",
+                     (scope, app_id(job_id))).fetchone()
+    return draftable_card(card, json.loads(row[0]) if row else None)
+
+
+DRAFT_ERROR = 'The model could not draft this answer. Enter your own answer.'
+
+
+def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=False):
+    result = dict(draftable=0, drafted=0, unavailable=0)
+    if not dry_run:
+        if not readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']:
+            return result
+        lock_path = private_apply_path(store, 'apply-documents', app_id(job_id), 'answer-draft.lock')
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with nullcontext() if dry_run else lock_path.open('a') as lock:
+        if lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
         card = store.get(scope, KIND, app_id(job_id))
-        if not card or card.get('offline') or card['status'] not in ('ready', 'needs_you', 'awaiting_answer'):
-            return
-        form = normalize_prepared_card(card)
+        with store.db() as db:
+            if not can_write_drafts(db, scope, card):
+                return result
+        form = prepared_review_form(card, card['job'], lambda: review_profile(store, scope),
+                                    lambda: answer_memory(store, scope))
         answers, job = card['answers'], card['job']
-        if form.ats != 'workday':
-            refresh_profile_answers(form, job, answers, lambda: review_profile(store, scope),
-                                    memories=answer_memory(store, scope))
+        if retry_failed:
+            for answer in answers.values():
+                if answer.get('source') == 'draft unavailable' and answer.get('reason') == DRAFT_ERROR:
+                    answer['source'] = ''
         questions = draft_questions(form, card)
-        if not questions:
-            return
+        result['draftable'] = len(questions)
+        if dry_run or not questions:
+            return result
         run_id = ident()
-        reason = 'The saved facts and posting did not support a draft. Enter your own answer.'
+        unavailable = Answer(source='draft unavailable',
+                             reason='The saved facts and posting did not support a draft. Enter your own answer.')
         try:
             template = template_path(store)
             template = template if template.is_file() else default_file('letter-template.md')
@@ -514,26 +554,38 @@ def draft_card_answers(store, scope, job_id):
         except Exception as exc:
             store.event(scope, run_id, 'answer_draft_error', {'error_type': type(exc).__name__})
             proposals, citations = {}, []
-            reason = 'The model could not draft this answer. Enter your own answer.'
+            unavailable = Answer(source='draft unavailable', reason=DRAFT_ERROR)
         for index, field in enumerate(form.fields):
             if field.id in proposals and (parent := project_outcome_parent(form, index)):
                 outcome_facts = {fact['id'] for fact in proposals[field.id].evidence}
                 project = proposals.get(parent.id)
                 if not project or not outcome_facts.intersection(fact['id'] for fact in project.evidence):
                     proposals.pop(field.id)
+        omissions = {row['target']: row['review_issue'] for row in citations
+                     if not row.get('text') and row.get('review_issue')}
+        updated = {}
         for field in questions:
-            answers[field.id] = proposals.get(field.id, Answer(source='draft unavailable', reason=reason)).model_dump()
+            answer = proposals.get(field.id, unavailable)
+            if field.id in omissions:
+                answer = Answer(source='draft unavailable', reason=omissions[field.id][:500] + ' Enter your own answer.')
+            updated[field.id] = answer.model_dump()
         cost = store.run_cost(scope, run_id)
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             current = _card(db, scope, job_id)
-            if current['version'] != card['version']:
-                return
-            blanks = missing(form, answers)
-            status = card['status'] if card['status'] == 'awaiting_answer' else 'needs_you' if blanks else 'ready'
-            transition(db, scope, current, status, form=card['form'], answers=answers, missing=blanks,
-                       citations=citations, answer_draft_run_id=run_id,
-                       cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'])
+            if current['version'] != card['version'] or not can_write_drafts(db, scope, current):
+                return result
+            current['answers'].update(updated)
+            blanks = missing(ApplicationForm.model_validate(current['form']), current['answers'])
+            status = current['status']
+            if status in ('ready', 'needs_you'):
+                status = 'needs_you' if blanks else 'ready'
+            prior = [c for c in current.get('citations', []) if c.get('target') not in updated]
+            transition(db, scope, current, status, missing=blanks, citations=prior + citations,
+                       answer_draft_run_id=run_id, cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'])
+        result['drafted'] = sum(bool(a['value']) for a in updated.values())
+        result['unavailable'] = len(updated) - result['drafted']
+        return result
 
 
 def auto_accept_next(store):
@@ -916,6 +968,11 @@ def deck(store, scope):
         card['job'] = {k:job.get(k) for k in ('company','title','location','url','employer_url','ats',
                                                'overall','band','employment_type','salary','remote_status','posted_at')}
         form_to_review = None
+        eligible = draftable_card(card, applications.get(card['id']))
+        if card['status'] == 'needs_manual' and eligible and can_draft():
+            form = prepared_review_form(card, job, candidate, memories)
+            if draft_questions(form, {**card, 'job': job}):
+                card['draft_pending'] = True
         if card['status'] in ('ready','needs_you','awaiting_answer'):
             form_to_review = card.get('form') or {}
             card['job']['description'] = job.get('description')
@@ -924,20 +981,20 @@ def deck(store, scope):
         if form_to_review is not None and job.get('ats') == 'workday' and not card.get('workday_on_approval'):
             card['job']['web_fill_supported'] = False
         if form_to_review and (card['job']['web_fill_supported'] or card['status'] == 'awaiting_answer'):
+            form = prepared_review_form(card, job, candidate, memories)
+            form_to_review = card['form']
             answers = card['answers']
-            if form_to_review['ats'] != 'workday':
-                form = normalize_prepared_card(card)
-                form_to_review = card['form']
-                answers = card['answers']
-                refresh_profile_answers(form, job, answers, candidate, memories=memories())
-            else:
-                form = ApplicationForm.model_validate(form_to_review)
             propose_review_choices(form, answers, candidate())
             card['missing'] = missing(form, answers)
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
-            if not card.get('offline') and draft_questions(form, {**card, 'job': job}) and can_draft():
+            questions = draft_questions(form, {**card, 'job': job}) if eligible else []
+            if questions and can_draft():
                 card['draft_pending'] = True
+            elif questions:
+                for field in questions:
+                    answers[field.id] = Answer(source='draft unavailable', reason=(
+                        'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
             card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
             card['review_snapshot'] = answer_snapshot(answers)
@@ -959,6 +1016,8 @@ def deck(store, scope):
         item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats', 'web_fill_supported')}
         if record.get('submitted_at'):
             item['status'] = 'submitted'
+        elif card['status'] == 'needs_manual' and card.get('draft_pending'):
+            item['draft_pending'] = True
         pipeline.append(item)
     card_ids = {card['id'] for card in pipeline}
     for record in applications.values():

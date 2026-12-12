@@ -85,12 +85,19 @@ WRITE_ANSWERS = Step('draft_apply_answers', Responses,
     'issues before a demonstration, do not say they resolved the issues so the demonstration could happen. '
     'Never guess an employer value, applicant preference, dates, tools, results or experience. '
     'For hypothetical questions, clearly distinguish what the applicant would do from what they have done. '
-    'When a follow-up asks how a project worked, use the same project as the preceding answer, or omit the follow-up. '
-    'Leave the field out of the responses array when the evidence cannot answer it. Do not supply an empty string. '
-    'Do not write about missing '
-    'materials or speak as an assistant. If asked to choose a named company value, omit the answer unless the '
-    'posting identifies a value by name. If it does, name the value and explain the connection through one '
-    'specific example. Prefer a less complicated example if it makes the point.',
+    'Use field_order for the original order of questions. For a project outcome follow-up, use the project '
+    'from the immediately preceding field in field_order and cite its facts again, or omit the follow-up. '
+    'Answer every supported question, including optional ones. If only part is supported, answer that part '
+    'without inventing the rest. Omit a response when the central premise has no evidence. '
+    'For recent work, choose a dated example. Match experience dates to bullets by the shared key prefix. '
+    'Cite both the work and its date. Never infer a project date from an unrelated role. '
+    'For a superlative like hardest or most impressive, describe one strong example directly. Do not claim '
+    'a personal ranking. For an invitation to ask questions, start with one cited example of your work, '
+    'then ask a concrete question about the role without assuming an event happened. '
+    'Do not write about missing materials or speak as an assistant. For a values question, use a named '
+    'value from the posting or a '
+    'principle the employer explicitly describes in its culture or work. In the latter case, paraphrase it '
+    'without claiming an official value name. Connect it to one specific example.',
     None, 1600, 'structured_writing', 'CAREER_COVER_MODEL')
 GROUNDING = (
     'List the indices of fully supported original units. Each candidate claim must follow from its cited facts. '
@@ -101,6 +108,7 @@ GROUNDING = (
     'interest is specific to the posted work. Evidence paragraphs should connect evidence to that work. '
     'An answer can say the applicant would like to do a specific part of the posted work without evidence '
     'of a past preference. Approve clear forward-looking interest and do not demand biographical evidence for it. '
+    'A values answer may paraphrase an explicit employer principle without presenting it as an official name. '
     'Accept a named company value when employer evidence verifies the name and the example shows why it fits. '
     'Reject implicit claims of having done the same work when the example is only comparable. Check each detail '
     'including words like recent and a past employer name. Those need explicit support from a cited fact. '
@@ -108,6 +116,8 @@ GROUNDING = (
 AUDIT = Step('check_apply_card', Review, GROUNDING +
     ' For each rejected unit, including each supplied local issue, give its reason and repair only that unit. '
     'Use the supplied facts to correct missing citations or rewrite the claim. Drop it if unsupported. '
+    'When asked for the hardest or most impressive example, a concrete example can stand on its own '
+    'without a claim about personal ranking. Remove unverifiable rankings in repairs. '
     'Return an empty replacement if the evidence cannot answer the question as asked. An adjacent example does '
     'not satisfy a requested tool, experience, or timeframe that has no evidence. '
     'Only report copied posting text when it is flagged in local_issue. '
@@ -172,17 +182,26 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
     def relevance(fact):
         return len(terms.intersection(re.findall(r'[a-z]{4,}', str(fact['quote']).lower())))
     selected = sorted(facts, key=relevance, reverse=True)[:24 if include_letter else 16]
+    if not include_letter and re.search(r'\b(?:recent(?:ly)?|last \d+ (?:months?|years?))\b',
+                                        ' '.join(safe_questions.values()), re.I):
+        roles = {f['key'].rsplit('.', 1)[0] for f in selected if f.get('key', '').endswith('.bullet')}
+        selected.extend(f for f in facts if f.get('key', '').endswith(('.start', '.end'))
+                        and f['key'].rsplit('.', 1)[0] in roles and f not in selected)
     evidence = {f['id']: {**{key: f[key] for key in ('id', 'source_kind', 'source_ref') if key in f},
                          'quote': ' '.join(f['quote'].split())[:600]} for f in selected}
     motivations = {f.id for f in questions if f.id in safe_questions and (
         f.id in motivation_ids or question_category(f.label) == 'motivation')}
+    if not include_letter:
+        for fact in selected:
+            if fact.get('key', '').startswith('experience.'):
+                evidence[fact['id']]['key'] = fact['key']
     context = dict(posting=posting, questions=safe_questions, motivation_ids=sorted(motivations),
                    facts=list(evidence.values()))
     if include_letter:
         draft = WRITE.run(call, context)
     else:
         draft = Materials(paragraphs=[], responses=WRITE_ANSWERS.run(
-            call, {**context, 'voice_sample': voice_sample}, retry_invalid=True).responses)
+            call, {**context, 'field_order': list(safe_questions), 'voice_sample': voice_sample}, retry_invalid=True).responses)
     units = [(i, s) for i, p in enumerate(draft.paragraphs) for s in p.sentences]
     units += list({r.field_id: r.answer for r in draft.responses if r.field_id in safe_questions}.items())
     company, title = posting.get('company',''), posting.get('title','')
@@ -234,7 +253,8 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
             rows.append(dict(index=len(rows), target=target, text=text, fact_ids=sentence.fact_ids,
                              question=safe_questions.get(target),
                              purpose=draft.paragraphs[target].purpose if isinstance(target, int) else 'answer'))
-    for target in sorted(motivations - {row['target'] for row in rows}):
+    expected = motivations if include_letter else set(safe_questions)
+    for target in sorted(expected - {row['target'] for row in rows}):
         rows.append(dict(index=len(rows), target=target, text='', fact_ids=[], question=safe_questions[target],
                          purpose='answer'))
     issues = {r['index']: local_issue(r['target'], r['text'], r['fact_ids']) for r in rows}
@@ -247,6 +267,8 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         try:
             review = AUDIT.run(call, {**context, 'units':[dict(r, local_issue=issues[r['index']]) for r in rows]})
         except Exception as exc:
+            if not include_letter:
+                raise
             review = Review(supported_indices=[])
             audit_failure = f'Evidence review unavailable ({type(exc).__name__}).'
         else:

@@ -27,22 +27,34 @@ function CopyText({label, text}: {label: string; text: string}) {
   </div>;
 }
 
-function ManualMaterials({path}: {path: string}) {
+function ManualMaterials({path, draftId}: {path: string; draftId?: number}) {
   const [materials, setMaterials] = useState<Materials|null>(null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [answer, setAnswer] = useState('');
+  const [drafting, setDrafting] = useState(draftId != null);
   useEffect(() => {
     const controller = new AbortController();
-    api<Materials>(path, {signal: controller.signal})
-      .then(result => { if (!controller.signal.aborted) setMaterials(result); })
-      .catch(cause => {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load proposed materials.');
-      });
+    const {signal} = controller;
+    async function load() {
+      setDrafting(draftId != null);
+      const initial = await api<Materials>(path, {signal});
+      if (signal.aborted) return;
+      setMaterials(initial);
+      if (draftId != null) {
+        await api(`/apply-deck/${draftId}/draft-answers`, {method:'POST', signal});
+        const updated = await api<Materials>(path, {signal});
+        if (!signal.aborted) setMaterials(updated);
+      }
+    }
+    load().catch(cause => {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load proposed materials.');
+    }).finally(() => { if (!signal.aborted) setDrafting(false); });
     return () => controller.abort();
-  }, [path, attempt]);
+  }, [path, draftId, attempt]);
   return <div className="apply-fields">
-    {!materials && !error && <p role="status">Loading proposed materials…</p>}
+    {drafting && <p role="status">Drafting answers from your profile and résumé…</p>}
+    {!drafting && !materials && !error && <p role="status">Loading proposed materials…</p>}
     {error && <><p role="alert">{error}</p>
       <button className="finder-new" onClick={() => {setError(''); setAttempt(n => n + 1);}}>Retry loading materials</button></>}
     {materials && <>
@@ -83,7 +95,7 @@ function PipelineRow({item, status, manual, retry, review}: {
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
     {url && !unconfirmed && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
-    {manual && !verifying && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath}/>}
+    {manual && !verifying && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath} draftId={item.draft_pending ? id : undefined}/>}
     {retry && id != null && item.can_prepare_workday &&
       <button className="finder-new" onClick={() => void retry(id)}>Return Workday job to review</button>}
     {retry && id != null && item.status === 'needs_manual' && !item.accepted_at
