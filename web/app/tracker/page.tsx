@@ -9,8 +9,6 @@ import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { ApplicationTimeline } from './timeline';
 import { TrackerChart } from './chart';
-import '@fontsource/ibm-plex-sans/latin-400.css';
-import '@fontsource/ibm-plex-sans/latin-500.css';
 import '../finder/finder.css';
 import '../apply/style.css';
 import './tracker.css';

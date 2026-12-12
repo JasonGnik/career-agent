@@ -544,7 +544,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await page.getByRole('link', {name:'Tracker',exact:true}).click();
   await expect(page).toHaveURL(/\/tracker$/);
   await expect(pipeline).toBeVisible();
-  expect(await theme()).toMatch(/^#(?:fff|ffffff)$/);
+  expect(await theme()).toBe('#0c0c0c');
 });
 
 test('opening a manual application loads checked drafts alongside existing materials', async ({page}) => {

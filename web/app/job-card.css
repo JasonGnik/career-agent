@@ -4,14 +4,13 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 0 24px 26px;
+  padding: 28px 24px;
 }
 .rv-card {
   width: min(100%, var(--container-card));
   padding: 36px 36px 32px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
   overflow-wrap: anywhere;
 }
 .rv-intro, .rv-footer, .rv-panel-head {
@@ -22,7 +21,7 @@
 }
 .rv-card h1 {
   margin: 8px 0 0;
-  font: 700 var(--text-2xl)/var(--leading-2xl) var(--font-display);
+  font: 500 var(--text-2xl)/var(--leading-2xl) var(--font-display);
   letter-spacing: var(--tracking-snug);
 }
 .rv-kicker {
@@ -38,9 +37,9 @@
   align-items: center;
   padding: 6px 12px;
   border-radius: var(--radius-full);
-  font: 700 var(--text-sm)/var(--leading-sm) var(--font-display);
+  font: 500 var(--text-sm)/var(--leading-sm) var(--font-display);
 }
-.rv-fit { flex-shrink: 0; background: var(--color-chip-mint); color: #096b49; }
+.rv-fit { flex-shrink: 0; background: var(--color-subtle); color: var(--color-success); }
 .rv-why {
   margin: 20px 0 0;
   white-space: nowrap;
@@ -51,8 +50,8 @@
 .rv-flag {
   margin: 16px 0 0;
   gap: 8px;
-  background: var(--color-chip-coral);
-  color: #a02e21;
+  background: var(--color-subtle);
+  color: var(--color-danger);
 }
 .rv-flag > span, .rv-result {
   display: inline-grid;
@@ -60,7 +59,7 @@
   flex: none;
   border-radius: 50%;
 }
-.rv-flag > span { width: 16px; height: 16px; background: white; }
+.rv-flag > span { width: 16px; height: 16px; background: var(--color-bg); }
 .rv-pills, .rv-actions, .rv-shortcuts ul, .rv-job-tags {
   display: flex;
   align-items: center;
@@ -72,14 +71,14 @@
   align-items: center;
   gap: 8px;
   min-height: 40px;
-  border: 0;
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-full);
   padding: 8px 16px;
   background: var(--color-subtle);
   color: var(--color-ink);
-  font: 700 var(--text-sm)/var(--leading-sm) var(--font-display);
+  font: 500 var(--text-sm)/var(--leading-sm) var(--font-display);
 }
-.rv-pills button[aria-expanded='true'] { background: var(--color-ink); color: var(--color-white); }
+.rv-pills button[aria-expanded='true'] { background: var(--color-primary); color: var(--color-on-primary); }
 .rv-footer { align-items: center; margin-top: 32px; }
 .rv-actions { gap: 12px; }
 .rv-actions button {
@@ -87,19 +86,18 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  min-height: 64px;
-  padding: 12px 28px;
+  min-height: 44px;
+  padding: 10px 20px;
   border: 0;
-  border-radius: var(--radius-full);
-  font: 700 var(--text-lg)/var(--leading-lg) var(--font-display);
+  font: 500 15px/1.5 var(--font-display);
 }
 .rv-actions kbd, .rv-shortcuts kbd {
   font: 500 var(--text-xs)/var(--leading-sm) var(--font-mono);
 }
-.rv-approve { background: var(--color-ink); color: var(--color-white); }
+.rv-approve { background: var(--color-primary); color: var(--color-on-primary); }
 .rv-skip { color: var(--color-muted); }
 .rv-actions .rv-skip { padding-inline: 24px; background: transparent; }
-.rv-counter { white-space: nowrap; font: 700 var(--text-xl)/var(--leading-xl) var(--font-display); }
+.rv-counter { white-space: nowrap; font: 500 var(--text-xl)/var(--leading-xl) var(--font-display); }
 .rv-shortcuts { margin-top: 36px; text-align: center; color: var(--color-muted); }
 .rv-shortcuts ul { margin: 0; padding: 0; gap: 28px; justify-content: center; list-style: none; }
 .rv-shortcuts li { gap: 8px; font-size: var(--text-sm); }
@@ -109,11 +107,9 @@
   width: 28px;
   height: 28px;
   border: 1.5px solid var(--color-ink);
-  border-radius: 8px;
   color: var(--color-ink);
 }
 .rv-shortcuts p { margin: 6px 0 0; font: 400 var(--text-xs)/var(--leading-xs) var(--font-body); }
-.rv-card section:not([hidden]) { margin-top: 24px; }
 .rv-card section:not([hidden]) { margin-top: 24px; }
 .rv-job { white-space: pre-line; }
 .rv-panel-head { align-items: center; }
@@ -137,20 +133,20 @@
 .rv-criteria li { display: flex; align-items: flex-start; gap: 10px; min-height: 28px; padding-block: 4px; font: 400 var(--text-sm)/var(--leading-sm) var(--font-body); }
 .rv-criteria li span:not(.rv-result) { color: var(--color-muted); }
 .rv-criteria li b { display: inline-block; font-weight: 600; }
-.rv-result { width: 20px; height: 20px; font: 700 var(--text-xs)/var(--leading-xs) var(--font-display); }
-.rv-met { background: var(--color-chip-mint); color: var(--color-success); }
-.rv-miss { background: var(--color-chip-coral); color: #a02e21; }
+.rv-result { width: 20px; height: 20px; font: 500 var(--text-xs)/var(--leading-xs) var(--font-display); }
+.rv-met { background: var(--color-subtle); color: var(--color-success); }
+.rv-miss { background: var(--color-subtle); color: var(--color-danger); }
 .rv-unknown { background: var(--color-subtle); color: var(--color-muted); }
-.rv-message { background: var(--color-chip-yellow); }
+.rv-message { background: var(--color-subtle); }
 .rv-answer small, .rv-verified p { font-size: var(--text-sm); }
 .rv-answer details { margin-top: 8px; }
 .rv-verified dl { margin: 12px 0; }
 .rv-verified dt { font-weight: 700; }
 .rv-verified dd { margin: 0 0 8px; }
-.rv-message { padding: 10px 14px; margin-top: 16px; border-radius: 12px; font-size: var(--text-sm); }
+.rv-message { padding: 10px 14px; margin-top: 16px; font-size: var(--text-sm); }
 @media (max-width: 700px) {
   .rv-stage { padding: 20px 16px 28px; }
-  .rv-card { padding: 24px 20px; border-radius: var(--radius-lg); }
+  .rv-card { padding: 24px 20px; }
   .rv-footer { flex-wrap: wrap; }
   .rv-actions button { min-height: 48px; padding: 8px 18px; }
   .rv-actions .rv-skip { padding-inline: 10px; }
@@ -168,8 +164,5 @@
 }
 
 .rv-actions button:disabled { opacity: .52; }
-@media (prefers-reduced-motion: no-preference) {
-  .rv-pills button, .rv-actions button { transition: transform 150ms cubic-bezier(.2,.9,.3,1.4); }
-  .rv-pills button:enabled:hover, .rv-actions button:enabled:hover { transform: translateY(-2px); }
-  .rv-pills button:enabled:active, .rv-actions button:enabled:active { transform: translateY(1px) scale(.98); }
-}
+.rv-pills button:hover:enabled, .finder-removable:hover { border-color: var(--color-ink); }
+.rv-actions .rv-approve:enabled:hover { background: var(--color-copy); }

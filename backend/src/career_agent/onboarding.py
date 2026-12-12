@@ -23,6 +23,7 @@ FIRST_RUN: dict[str, tuple[str, ...]] = {
     'city': ('identity.city',),
     'target_roles': ('criteria.target_roles',),
     'locations': ('criteria.locations',),
+    'workplace_types': ('criteria.remote',),
     'salary_floor': ('criteria.salary_floor',),
     'work_authorization': ('application.work_authorization.United States',),
     'sponsorship': ('application.visa_sponsorship.United States',),
@@ -37,7 +38,9 @@ if not path.is_file():
 PROMPTS = {q['id']: q for q in json.loads(path.read_text(encoding='utf-8'))['questions']}
 
 
-def _display(value):
+def _display(key, value):
+    if key == 'criteria.remote':
+        return '; '.join(item.title() for item in value)
     if isinstance(value, bool):
         return 'yes' if value else 'no'
     if isinstance(value, list):
@@ -54,7 +57,7 @@ def questions(facts) -> list[Question]:
         prompt = PROMPTS[name]
         result.append(Question(
             id=name, question=prompt['question'], type=prompt['type'], why=prompt['why'],
-            answer=' '.join(_display(saved[key]['value']) for key in keys if key in saved),
+            answer=' '.join(_display(key, saved[key]['value']) for key in keys if key in saved),
             fact_id=saved[keys[0]]['id'] if len(keys) == 1 and keys[0] in saved else None,
         ))
     return result
@@ -87,9 +90,9 @@ def parse_answer(facts, key, text):
     return fact
 
 
-def update_finder(db, scope, fact, stamp):
+def update_finder(db, scope, facts, fact, stamp):
     """Edit one Finder control alongside its fact. Preserve unrelated saved selections."""
-    if fact['key'] not in {'criteria.target_roles', 'criteria.locations', 'criteria.salary_floor'}:
+    if fact['key'] not in {'criteria.target_roles', 'criteria.locations', 'criteria.remote', 'criteria.salary_floor'}:
         return
     from .applications import _write
     from .finder.options import ROLES, Selections, unique
@@ -111,15 +114,24 @@ def update_finder(db, scope, fact, stamp):
                         role_categories=categories, custom_roles=custom)
         else:
             data.update(target_roles=roles, seed_titles=roles)
-    elif fact['key'] == 'criteria.locations':
-        locations = unique(value or [])
-        cities = [s for s in locations if s.casefold() != 'remote']
-        remote = len(cities) != len(locations)
-        modes = ['On-site', 'Hybrid'] if cities else []
-        if selections:
-            data.update(cities=cities, workplace=modes + (['Remote'] if remote else []))
+    elif fact['key'] in {'criteria.locations', 'criteria.remote'}:
+        if fact['key'] == 'criteria.remote':
+            labels = {'onsite': 'On-site', 'hybrid': 'Hybrid', 'remote': 'Remote'}
+            modes = [labels[item] for item in value or []]
         else:
-            data.update(locations=cities, remote_ok=remote, local_workplace=modes)
+            locations = unique(value or [])
+            cities = [s for s in locations if s.casefold() != 'remote']
+            data['cities' if selections else 'locations'] = cities
+            modes = None
+            if not any(f['key'] == 'criteria.remote' and usable(f) for f in facts):
+                modes = ['On-site', 'Hybrid'] if cities else []
+                if len(cities) != len(locations):
+                    modes.append('Remote')
+        if modes is not None:
+            if selections:
+                data.update(workplace=modes)
+            else:
+                data.update(remote_ok='Remote' in modes, local_workplace=[m for m in modes if m != 'Remote'])
     else:
         if value and (value['currency'] != 'USD' or value['amount'] > 300000):
             raise ValueError('Enter an annual salary floor in USD up to $300,000.')

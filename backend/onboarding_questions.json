@@ -371,9 +371,19 @@
       "source": "asked Jason"
     },
     {
+      "id": "workplace_types",
+      "section": "search",
+      "question": "Workplace",
+      "why": "Filter Finder results by where you want to work.",
+      "type": "list",
+      "profile_field": "criteria.remote",
+      "required": false,
+      "source": "Finder"
+    },
+    {
       "id": "locations",
       "section": "preferences",
-      "question": "Which locations would you consider, including remote work?",
+      "question": "Which cities would you consider?",
       "why": "Finder location filter.",
       "type": "list",
       "profile_field": "criteria.locations / remote_ok / remote_regions",

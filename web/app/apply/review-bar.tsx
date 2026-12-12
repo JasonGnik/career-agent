@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { Brand } from '../shell';
 
 export function ReviewBar({loaded, live, workdayDraft, position, total, questions, questionsOnly, filter}: {
   loaded: boolean; live: boolean; workdayDraft: boolean; position: number; total: number; questions: number;
@@ -6,7 +7,7 @@ export function ReviewBar({loaded, live, workdayDraft, position, total, question
 }) {
   const pending = questionsOnly ? questions : total;
   return <header className="graphite-bar">
-    <Link href="/" className="graphite-brand" aria-label="Career Agent home"><i aria-hidden="true"/>Career Agent</Link>
+    <Brand />
     {loaded && <div className="graphite-filter" role="group" aria-label="Filter review cards">
       <button aria-pressed={!questionsOnly} onClick={() => filter(false)}>All ({total})</button>
       <button aria-pressed={questionsOnly} onClick={() => filter(true)}>Open questions ({questions})</button>

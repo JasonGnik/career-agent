@@ -1,39 +1,4 @@
-.tracker {
-  --tracker-bg: #0c0c0c;
-  --color-surface: #141414;
-  --color-border: #2e2e2e;
-  --color-ink: #f5f5f5;
-  --color-muted: #ababab;
-  --color-accent: var(--color-ink);
-  --color-success: #a7cdb5;
-  --font-display: "IBM Plex Sans", sans-serif;
-  --font-body: var(--font-display);
-  --gutter: clamp(20px, 3vw, 32px);
-  background: var(--tracker-bg);
-  color: var(--color-ink);
-  font-family: var(--font-body);
-  min-height: 100vh;
-  color-scheme: dark;
-}
-.tracker .top-bar {
-  padding: 0 var(--gutter);
-  height: 56px;
-  border-bottom: 1px solid var(--color-border);
-  justify-content: flex-start;
-}
-.tracker .brand { font: 500 15px var(--font-body); letter-spacing: 0; }
-.tracker .brand-mark {
-  width: 17px;
-  height: 17px;
-  border: 1px solid;
-  border-radius: 0;
-  box-shadow: none;
-  color: var(--color-muted);
-  background:
-    linear-gradient(currentColor,currentColor) center/1px 100% no-repeat,
-    linear-gradient(currentColor,currentColor) center/100% 1px no-repeat;
-}
-.tracker .brand-mark svg { display: none; }
+.tracker .top-bar { justify-content: flex-start; }
 .tracker .bar-context { border-left: 1px solid var(--color-border); padding-left: 14px; }
 .tracker .bar-context, .tracker-eyebrow {
   color: var(--color-muted);
@@ -42,12 +7,6 @@
   text-transform: uppercase;
 }
 .tracker-main {
-  --tracker-applied: #EBD79C;
-  --tracker-no-response: #C5C5BC;
-  --tracker-interview: #A5C3F4;
-  --tracker-offer: #A7CDB5;
-  --tracker-rejected: #EFB6B4;
-  --tracker-withdrawn: #C6B8D6;
   max-width: 1440px;
   margin-inline: auto;
   padding: 36px var(--gutter) 48px;
@@ -58,9 +17,9 @@
   position: absolute;
   pointer-events: none;
   inset: 12px;
-  border: 1px solid #828282;
-  mask: linear-gradient(to right, black 14px, transparent 14px calc(100% - 14px), black 0),
-        linear-gradient(to bottom, black 14px, transparent 14px calc(100% - 14px), black 0);
+  border: 1px solid var(--color-control-border);
+  mask: linear-gradient(to right, currentColor 14px, transparent 14px calc(100% - 14px), currentColor 0),
+        linear-gradient(to bottom, currentColor 14px, transparent 14px calc(100% - 14px), currentColor 0);
   mask-composite: intersect;
 }
 .tracker-heading, .tracker-chart-heading, .tracker-actions, .tracker-filters, .tracker-legend {
@@ -97,7 +56,7 @@
 .tracker-chip:disabled { opacity: .7; }
 button.tracker-chip:hover { border-color: var(--color-muted); color: var(--color-ink); }
 .tracker-filters button[aria-pressed="true"] {
-  color: var(--tracker-bg);
+  color: var(--color-bg);
   background: var(--color-ink);
   border-color: var(--color-ink);
 }
@@ -130,21 +89,21 @@ button.tracker-chip:hover { border-color: var(--color-muted); color: var(--color
 .tracker-table tbody tr { height: 72px; border-bottom: 1px solid var(--color-border); }
 .tracker-table tbody th { font: 500 18px/28px var(--font-display); letter-spacing: -.01em; }
 .tracker-table tbody th, .tracker-table tbody td:not(:last-child) { padding-right: 12px; }
-.tracker-role { color: #cecece; }
+.tracker-role { color: var(--color-copy); }
 .tracker-date, .tracker-source { color: var(--color-muted); }
 .tracker-date { font: 400 14px/20px var(--font-body); }
 .tracker-table .tracker-source { text-align: right; letter-spacing: .06em; }
 .tracker-source a { color: inherit; text-decoration: none; text-underline-offset: 3px; }
 .tracker-source a:is(:hover, :focus-visible) { text-decoration: underline; }
 .tracker-status .tracker-chip {
-  color-scheme: light;
   height: 28px;
   padding-inline: 10px;
   border: none;
-  color: #141414;
+  color: var(--color-on-primary);
   background: var(--chip);
 }
 .tracker-status select { cursor: pointer; field-sizing: content; }
+.tracker-status option { color: var(--color-ink); background: var(--color-surface); }
 .tracker-no-results { padding: 24px 0; color: var(--color-muted); }
 
 figure.tracker-chart { margin: 32px 0; }
