@@ -10,7 +10,7 @@ import pytest
 
 from career_agent.claim_checker import HAIKU, SONNET, check_document, check_line, sentence_texts
 from career_agent.cover_letter import build_cover_letter
-from career_agent.live_eval.finder import SCOPE
+from career_agent.live_eval import SCOPE
 from career_agent.postings import requirement_excerpt
 from career_agent.profile_facts import import_document
 from career_agent.providers import AnthropicProvider

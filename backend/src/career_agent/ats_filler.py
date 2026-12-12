@@ -181,7 +181,7 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
     if form.ats == 'greenhouse':
         hints.extend([('id', field.id.removesuffix('[]')), ('id', 'job_application_' + field.name),
                       ('name', f'job_application[{field.name}]')])
-    for key, value in hints:
+    for key, value in dict.fromkeys(hints):
         if value:
             matches = root.locator(native + _attr(key, value))
             if matches.count():
@@ -194,8 +194,8 @@ def _controls(page: Page, form: ApplicationForm, field: FormField) -> Locator:
 
 
 def _kind(controls: Locator) -> str:
-    kinds = controls.evaluate_all("els=>[...new Set(els.map(e=>e.matches('button[data-option]')?'choice':e.type))]")
-    if len(kinds) != 1 or (controls.count() != 1 and kinds[0] not in ('choice', 'radio', 'checkbox')):
+    kinds = controls.evaluate_all("els=>els.map(e=>e.matches('button[data-option]')?'choice':e.type)")
+    if len(set(kinds)) != 1 or (len(kinds) != 1 and kinds[0] not in ('choice', 'radio', 'checkbox')):
         raise SelectorMissing('Ambiguous form control.')
     return kinds[0]
 

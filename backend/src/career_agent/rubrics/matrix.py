@@ -2,7 +2,8 @@
 import math
 from statistics import mean
 
-from ..live_eval.materials import save, table
+from ..file_io import write_json
+from ..live_eval.materials import table
 from ..live_eval.rubric_stage import read, score_text
 from .catalog import RUBRIC, RubricInputError, document_items
 
@@ -65,7 +66,7 @@ def write_matrix_report(out, configs, pending, unfinished, usage):
     status = 'partial' if pending or unfinished else 'incomplete' if incomplete else 'complete'
     summary = dict(version=RUBRIC, status=status, configs=configs, pending=pending,
                    unfinished_writing_configs=unfinished, grading_ledger=usage)
-    save(out / 'rubric-matrix.json', summary)
+    write_json(out / 'rubric-matrix.json', summary)
     def number(value, suffix=''):
         return '—' if value is None else f'{value:.2f}{suffix}'
 

@@ -3,8 +3,10 @@ import json
 from collections import Counter
 
 from ..relevance import QUEUE_TIERS, TIERS
-from .finder import ARMS, SCOPE
-from .materials import save, table
+from . import SCOPE
+from .finder import ARMS
+from ..file_io import write_json
+from .materials import table
 from .metrics import (source_metrics, tier_counts, discovery_sections, form_sections, weak_points)
 from .rubric_stage import score_text, write_report
 from ..rubrics.catalog import RUBRIC
@@ -112,7 +114,7 @@ def report(out, store, state):
         events = [{**dict(r), 'payload': json.loads(r['payload'])} for r in
                   db.execute('SELECT * FROM events WHERE scope=? ORDER BY id', (SCOPE,))]
         charges = [dict(r) for r in db.execute('SELECT * FROM charges WHERE scope=? ORDER BY rowid', (SCOPE,))]
-    save(out / 'trace.json', {'events': events, 'charges': charges})
+    write_json(out / 'trace.json', {'events': events, 'charges': charges})
     def artifact(stage, default):
         file = out / (stage + '.json')
         if stage in ('tailor', 'compare', 'gap') and state['stages'][stage] == 'pending':
@@ -122,7 +124,7 @@ def report(out, store, state):
     costs = aggregate(events, charges, selected, state['cap_usd'])
     verified = len(artifact('finder', {}).get('verified', {}))
     costs['finder_usd_per_verified_job'] = costs['stages']['finder']['usd'] / verified if verified else None
-    save(out / 'costs.json', costs)
+    write_json(out / 'costs.json', costs)
     parts = ['# Career Agent live evaluation', state['outcome'], f"Started {state['started_at']}.",
              table(['Targets', 'Values'], [(k.title(), ', '.join(state['targets'][k])) for k in ('roles', 'locations')]),
              *state['notes'],
@@ -235,6 +237,6 @@ def report(out, store, state):
                       for f in state['forecasts']])])
     notes = weak_points(discovery, forms, costs, len(selected))
     parts.extend(["## What I'd change", *(notes or ['More measurements are needed.']), 'Operator notes: __________'])
-    save(out / 'goals.json', {'discovery': discovery, 'writing': writing, 'weak_points': notes})
+    write_json(out / 'goals.json', {'discovery': discovery, 'writing': writing, 'weak_points': notes})
     (out / 'report.md').write_text('\n\n'.join(parts) + '\n', encoding='utf-8')
-    save(out / 'run.json', state)
+    write_json(out / 'run.json', state)

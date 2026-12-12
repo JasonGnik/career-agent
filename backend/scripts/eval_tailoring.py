@@ -6,9 +6,8 @@ from pathlib import Path
 
 from career_agent.claim_checker import check_document, metered_calls
 from career_agent.cover_letter import posting_context, posting_fact
-from career_agent.config import readiness
-from career_agent.live_eval.materials import save
-from career_agent.live_eval.runner import ConfigurationError, configure, in_worktree, locked_output
+from career_agent.file_io import write_json
+from career_agent.live_eval.runner import ConfigurationError, configure, paid_readiness, in_worktree, locked_output
 from career_agent.providers import BudgetStop
 from career_agent.store import Store
 from career_agent.tailoring_agent import fact_role
@@ -168,7 +167,7 @@ def main(argv=None):
     try:
         cases = load_cases(args.fixtures)
         configure(args.cap_usd, out / 'data', ceiling=None)
-        if not readiness(require_search=False)['ready']:
+        if not paid_readiness(require_search=False)['ready']:
             raise ConfigurationError('Live model configuration is incomplete.')
         with locked_output(out):
             if any(out.iterdir()):
@@ -186,13 +185,13 @@ def main(argv=None):
                     decisions = check_document(call, units, group[0]['facts'], cover_letter=group[0]['kind'] == 'cover')
                     for i, case in enumerate(group):
                         rows.append({k: case[k] for k in ('id', 'kind', 'label', 'trap')} | decisions[i])
-                    save(out / 'results.partial.json', {'cases': rows})
+                    write_json(out / 'results.partial.json', {'cases': rows})
             except BudgetStop:
                 status = 'budget stop'
             except RuntimeError:
                 status = 'provider error'
             summary = dict(status=status, **rates(rows, len(cases)), cost_usd=store.usage(scope))
-            save(out / 'results.json', {'summary': summary, 'cases': rows})
+            write_json(out / 'results.json', {'summary': summary, 'cases': rows})
             print_summary(summary, rows)
             return 0 if summary['targets_met'] else 1
     except (ValueError, KeyError, TypeError, OSError) as exc:

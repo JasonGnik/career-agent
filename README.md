@@ -62,12 +62,16 @@ Leave fields blank to skip them. Return to any step to edit saved answers.
 
 Choose **Model and search** in the interview or open **Settings**.
 
-1. Choose **Codex CLI** if you already use Codex with ChatGPT. Install it on the server machine and sign in with `codex login --device-auth` if prompted. Or choose **Anthropic** and paste your API key.
-2. Click **Test connection**. This checks CLI sign-in or access to the selected Anthropic model without generating text or saving the key.
-3. Review the editable defaults of $1 per run and $10 total. The total includes past spending in this workspace. Haiku 5.5 starts at $0.10 input and $0.50 output per million tokens. The app enforces known price floors, including higher rates above 100,000 input tokens for Haiku. Codex uses your subscription. Dollar caps still apply to paid search.
+1. Choose **Codex CLI** if you already use Codex with ChatGPT. Install it on the server machine and sign in with `codex login --device-auth` if prompted. For **Claude Code CLI**, run `claude auth login` with a Claude subscription. For **Anthropic** or **OpenAI**, paste your own API key.
+2. Click **Test connection**. This checks CLI sign-in or access to the selected API model without generating text or saving the key.
+3. Review the editable defaults of $1 per run and $10 total. The total includes past spending in this workspace. Haiku 5.5 starts at $0.10 input and $0.50 output per million tokens. The app enforces known price floors, including higher rates above 100,000 input tokens for Haiku. Both CLIs use your subscription. OpenAI uses `CAREER_OPENAI_MODEL` (default `gpt-4.1-mini`). Update shared token prices when switching providers or models. Dollar caps still apply to paid search.
 4. Turn on **Live mode**, choose **Save settings**, then **Confirm and save**. This permits provider calls using your profile and job details. Submission stays separate. To pause, turn off live mode and save.
 
 Settings apply to new runs immediately. Restart an interrupted run after changing providers or keys. Blank key fields preserve saved credentials. Keep the data directory private. Each local workspace shares one provider configuration across its browser sessions. Environment overrides take precedence and lock the corresponding fields. Gmail is optional.
+
+Review your answers and letter template. A profile without explicit `use_example_answers: true` no longer inherits sample eligibility, work history or start dates. Enter your own values. Existing saved letters stay unchanged.
+
+After installing dependencies and Chromium, run `cd backend && uv run --locked pytest -qs tests/test_eval_*.py` for [offline application evaluations](docs/automation-speed-cost-research.md).
 
 Under **Daily apply cap and automation**, choose how the worker handles ready cards.
 

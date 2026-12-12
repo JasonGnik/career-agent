@@ -7,7 +7,7 @@ from ..employer_boards import board_plan
 from ..providers import BudgetStop, token_rates
 from ..tavily_search import BASIC_CREDIT_USD
 from ..claim_checker import HAIKU
-from .finder import SCOPE
+from . import SCOPE
 from .materials import qualifications
 
 PAID = {'ingest', 'finder', 'rejudge', 'rejudge-all', 'tailor', 'compare', 'gap'}

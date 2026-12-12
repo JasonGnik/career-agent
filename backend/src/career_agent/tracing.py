@@ -18,6 +18,6 @@ def redact(value):
                 return json.dumps(redact(json.loads(value)), ensure_ascii=False)
             except (ValueError, RecursionError):
                 pass
-        value = re.sub(r'\b(?:sk-ant-|tvly-)[A-Za-z0-9_-]+', '[redacted]', value)
+        value = re.sub(r'\b(?:sk-ant-|sk-proj-|tvly-)[A-Za-z0-9_-]+', '[redacted]', value)
         return re.sub(r'Bearer\s+[A-Za-z0-9._~+/-]+', 'Bearer [redacted]', value, flags=re.I)
     return value

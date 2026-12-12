@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..claim_checker import HAIKU
 from ..config import settings
-from ..live_eval.materials import save
+from ..file_io import write_json
 from .catalog import RUBRIC, RubricInputError, digest, items_for
 from .fit import active_facts
 from .grader import grade, same_text
@@ -60,7 +60,7 @@ def select_resume(store, scope, run_id, job, facts, base, tailored, *, force_reg
             else:
                 entry = {**document(base), 'run_id': run_id}
                 if not force_regrade:
-                    save(path, entry)
+                    write_json(path, entry)
         decision.update(base_points=entry['earned'], base_run_id=entry['run_id'])
         reuse = same_text(base, tailored) and not force_regrade
         earned = document(tailored, **({'prior_grade': entry} if reuse else {}))['earned']

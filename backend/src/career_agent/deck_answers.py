@@ -112,12 +112,7 @@ class ApplyProfile(ApplicationProfile):
 def private_profile(path):
     if not path.is_file():
         return ApplyProfile(use_example_answers=False)
-    # Existing private profiles inherited rules and answers from the bundled example.
-    # New workspaces must never adopt that candidate's history or legal attestations.
-    private = ApplyProfile.model_validate_json(path.read_text(encoding='utf-8'))
-    if 'use_example_answers' not in private.model_fields_set:
-        private.use_example_answers = True
-    return private
+    return ApplyProfile.model_validate_json(path.read_text(encoding='utf-8'))
 
 
 def load_profile(store, scope, today=None):

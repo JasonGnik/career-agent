@@ -5,7 +5,7 @@ import os
 import shutil
 from concurrent.futures import Future
 from threading import Lock, Thread
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
@@ -17,12 +17,13 @@ from .provider_health import Connection, check_connection
 from .google_tools import GoogleTools, connect, private_write
 from .models import StrictModel
 
-Provider = Literal['anthropic', 'codex']
+Provider = Literal['anthropic', 'codex', 'openai', 'claude']
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 FIELDS = {
     'model_provider': 'CAREER_MODEL_PROVIDER',
     'live_enabled': 'CAREER_ALLOW_LIVE',
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
+    'openai_api_key': 'OPENAI_API_KEY',
     'tavily_api_key': 'TAVILY_API_KEY',
     'run_cap_usd': 'CAREER_RUN_CAP_USD',
     'total_cap_usd': 'CAREER_TOTAL_CAP_USD',
@@ -36,6 +37,7 @@ class Changes(StrictModel):
     live_enabled: StrictBool | None = None
     confirm_live: StrictBool = False
     anthropic_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
     run_cap_usd: Amount | None = None
     total_cap_usd: Amount | None = None
@@ -47,7 +49,9 @@ class PublicSettings(StrictModel):
     model_provider: Provider | None
     codex_available: bool
     model: str
+    openai_model: str
     anthropic_key_set: bool
+    openai_key_set: bool
     tavily_key_set: bool
     run_cap_usd: float | None
     total_cap_usd: float | None
@@ -79,6 +83,8 @@ def spending_defaults(values):
     total = amount(values.get('CAREER_TOTAL_CAP_USD'))
     defaults = {'CAREER_RUN_CAP_USD': str(min(1., total or 1.)), 'CAREER_TOTAL_CAP_USD': '10'}
     model = values.get('CAREER_OPPORTUNITY_MODEL') or HAIKU
+    if values.get('CAREER_MODEL_PROVIDER') == 'openai':
+        model = values.get('CAREER_OPENAI_MODEL') or 'gpt-4.1-mini'
     if model in MODEL_RATES:
         price_in, price_out = MODEL_RATES[model]
         defaults.update(CAREER_INPUT_USD_PER_MTOK=str(price_in), CAREER_OUTPUT_USD_PER_MTOK=str(price_out))
@@ -126,10 +132,12 @@ def settings_router(store):
             if not values[key] and key not in controlled:
                 values[key] = default
         return PublicSettings(
-            model_provider=provider if provider in ('codex', 'anthropic') else None,
+            model_provider=provider if provider in get_args(Provider) else None,
             codex_available=bool(shutil.which('codex')),
             model=values['CAREER_OPPORTUNITY_MODEL'],
+            openai_model=values['CAREER_OPENAI_MODEL'],
             anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),
+            openai_key_set=bool(values['OPENAI_API_KEY'].strip()),
             tavily_key_set=bool(values['TAVILY_API_KEY'].strip()),
             run_cap_usd=amount(values['CAREER_RUN_CAP_USD']),
             total_cap_usd=amount(values['CAREER_TOTAL_CAP_USD']),
@@ -154,7 +162,7 @@ def settings_router(store):
         updates = await parse_changes(request)
         values = {**provider_settings(root), **updates}
         effective = {**values, **environment_settings()}
-        setup = updates.keys() & {'ANTHROPIC_API_KEY', 'TAVILY_API_KEY', 'CAREER_MODEL_PROVIDER'}
+        setup = updates.keys() & {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'TAVILY_API_KEY', 'CAREER_MODEL_PROVIDER'}
         enable_live = updates.get('CAREER_ALLOW_LIVE') == '1'
         if setup or enable_live:
             for key, default in spending_defaults(effective).items():

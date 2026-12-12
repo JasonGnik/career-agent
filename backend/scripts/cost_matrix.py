@@ -7,15 +7,15 @@ from pathlib import Path
 import sqlite3
 
 from career_agent.ats_schema import ApplicationForm
-from career_agent.config import readiness
 from career_agent.cover_letter import cover_fields
 from career_agent.job_identity import canonical_posting
-from career_agent.live_eval.finder import SCOPE
-from career_agent.live_eval.materials import ingest, read_bytes, revert_reasons, save, write_materials
+from career_agent.live_eval import SCOPE
+from career_agent.file_io import write_json
+from career_agent.live_eval.materials import ingest, read_bytes, revert_reasons, write_materials
 from career_agent.live_eval.projection import application_forecast
 from career_agent.live_eval.report import read
 from career_agent.live_eval.runner import (
-    ConfigurationError, configure, in_worktree, input_documents, locked_output, preferred_samples, private_paths,
+    ConfigurationError, configure, paid_readiness, in_worktree, input_documents, locked_output, preferred_samples, private_paths,
 )
 from career_agent.providers import BudgetStop
 from career_agent.profile_facts import recover_printed_skills
@@ -89,7 +89,7 @@ def run_matrix(args):
         if (os.getenv('CAREER_RESUME_GATE') != '0' and os.getenv('CAREER_RUBRIC_CACHE') and
                 in_worktree(Path(os.environ['CAREER_RUBRIC_CACHE']).resolve())):
             raise ConfigurationError('Keep the posting cache outside Git worktrees')
-        if not readiness(require_search=False)['ready']:
+        if not paid_readiness(require_search=False)['ready']:
             raise ConfigurationError('Incomplete Anthropic configuration.')
     with locked_output(out):
         if any(out.iterdir()):
@@ -109,7 +109,7 @@ def run_matrix(args):
             usd = sum(s['usd'] for stages in group.values() for s in stages.values())
             print(f'{name}: projected ${usd:.4f} for {len(group)} applications (${usd / len(group):.4f}/app).', flush=True)
         print(f'Matrix forecast ${sum(amounts):.4f}.', flush=True)
-        save(out / 'forecast.json', forecasts)
+        write_json(out / 'forecast.json', forecasts)
         if args.forecast_only:
             return 0
         run_caps = {name: min(per_run, .10) if name == 'haiku-all' else per_run for name in names}
@@ -122,15 +122,15 @@ def run_matrix(args):
             os.environ['CAREER_RUN_CAP_USD'] = str(run_caps[name])
             dest = out / name
             dest.mkdir(mode=0o700)
-            save(dest / 'ingest.json', profile)
+            write_json(dest / 'ingest.json', profile)
             results[name] = {}
             baseline_reasons, reasons = Counter(), Counter()
             for source, job in jobs:
                 folder = dest / source.name
                 folder.mkdir(mode=0o700)
-                save(folder / 'posting.json', job)
+                write_json(folder / 'posting.json', job)
                 if (source / 'requirements.json').is_file():
-                    save(folder / 'requirements.json', read(source / 'requirements.json'))
+                    write_json(folder / 'requirements.json', read(source / 'requirements.json'))
                 rid = f'{name}-{source.name}'
                 prior = source / 'resume.json'
                 baseline_reverts = revert_reasons(read(prior)) if prior.exists() else None
@@ -144,13 +144,13 @@ def run_matrix(args):
                                    changes=material['changes'], cover_words=len((folder / 'cover.txt').read_text().split()))
                     if not (folder / 'requirements.json').exists():
                         mapped = read(folder / 'resume.json')['requirement_map']
-                        save(folder / 'requirements.json', dict(quotes=[r['quote'] for r in mapped['requirements']]))
+                        write_json(folder / 'requirements.json', dict(quotes=[r['quote'] for r in mapped['requirements']]))
                     status = 'complete'
                 finally:
                     cost = store.run_cost(SCOPE, rid)
                     results[name][folder.name] = dict(identity=job['identity'], status=status, run_id=rid, **outcome, **cost)
-                    save(dest / 'costs.json', results[name])
-                    save(out / 'costs.json', results)
+                    write_json(dest / 'costs.json', results[name])
+                    write_json(out / 'costs.json', results)
             applications = list(results[name].values())
             # A gate failure may still ship the base while its provider charge is held.
             committed = [a['estimated_usd'] + a['reserved_usd'] for a in applications]
@@ -159,7 +159,7 @@ def run_matrix(args):
                 max_usd=max(committed), held_usd=sum(a['reserved_usd'] for a in applications),
                 within_target=sum(amount <= .10 for amount in committed),
                 baseline_revert_reasons=baseline_reasons.most_common(), revert_reasons=reasons.most_common())
-            save(out / 'summary.json', comparisons)
+            write_json(out / 'summary.json', comparisons)
             print(f"{name}: committed ${usd / len(applications):.4f}/app; "
                   f"{comparisons[name]['within_target']}/{len(applications)} at or below $0.10.", flush=True)
         return 0

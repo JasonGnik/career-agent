@@ -294,13 +294,13 @@ POPUP = '[data-behavior-click-outside-close]:visible'
 def close_popups(page):
     """Close Workday prompt popovers left open; they intercept clicks on the next control."""
     # Select dropdown menus (State, Phone Device Type) stay open the same way.
-    open_ = lambda: page.locator(POPUP).count() or page.locator('[data-automation-id=menuItem]:visible').count()
+    popups = page.locator(POPUP + ',[data-automation-id=menuItem]:visible')
     for _ in range(3):
-        if not open_():
+        if not popups.count():
             return
         page.keyboard.press('Escape')
         page.wait_for_timeout(200)
-    if open_():
+    if popups.count():
         # Click outside closes "click-outside" popovers; the step heading is inert.
         heading = page.locator('h2:visible,h3:visible').first
         if heading.count():
@@ -607,8 +607,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
     if placeholders and card.get('offline'):
         documents.setdefault('resume', 'Dry-run placeholder PDF')
     survey = normalize(step).startswith(('voluntary disclosure', 'self identify', 'self-identif', 'self identif'))
-    if (not page.evaluate(SCAN) and normalize(step).startswith(
-            ('application question', 'voluntary disclosure', 'self identify', 'self-identif', 'self identif'))):
+    if (normalize(step).startswith(('application question', 'voluntary disclosure', 'self identify',
+                                    'self-identif', 'self identif')) and not page.evaluate(SCAN)):
         # Those steps can show Save and Continue while skeletons still paint.
         try:
             page.wait_for_function("""() => {
