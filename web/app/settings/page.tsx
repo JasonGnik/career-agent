@@ -118,13 +118,17 @@ export default function SettingsPage() {
           <form onSubmit={save} onChange={() => setSaved(false)} className="settings-panel">
             <h2>Model and search</h2>
             {settings.locked.length > 0 && <p>Disabled fields are managed by your environment.</p>}
-            <label>Model provider
-              <select required name="model_provider" disabled={locked('model_provider')} value={provider} onChange={event => setProvider(event.target.value)}>
-                {!provider && <option value="">Unsupported provider</option>}
-                <option value="anthropic">Anthropic</option>
-                <option value="codex">Codex CLI</option>
-              </select>
-            </label>
+            <fieldset className="provider" disabled={locked('model_provider')}>
+              <legend>Model provider</legend>
+              {['anthropic', 'codex'].map(value => (
+                <label key={value}>
+                  <input type="radio" name="model_provider" required value={value}
+                    checked={provider === value} onChange={() => setProvider(value)} />
+                  {value === 'anthropic' ? 'Anthropic' : 'Codex CLI'}
+                </label>
+              ))}
+            </fieldset>
+            {!provider && <p>Unsupported provider</p>}
             {provider === 'codex' && <p>Install Codex CLI and sign in with <code>codex login --device-auth</code>.</p>}
             <div className="settings-pair">
               <label>Anthropic API key

@@ -1,25 +1,32 @@
 .settings-page { max-width: 1080px; margin: 42px auto 72px; padding: 0 28px; }
-.settings-page h1 { margin-bottom: 24px; font-size: clamp(36px, 4vw, 52px); line-height: 1.1; letter-spacing: var(--tracking-snug); }
+.settings-page h1 { margin-bottom: 24px; font-size: clamp(30px, 4vw, 40px); line-height: 1.1; letter-spacing: var(--tracking-snug); }
 .settings-columns { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(290px, 1fr); gap: 24px; align-items: start; }
-.settings-panel { display: grid; gap: 16px; padding: 28px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
+.settings-panel { display: grid; gap: 16px; padding: 28px; border: 1px solid var(--color-border); background: var(--color-surface); }
 .settings-panel h2 { display: flex; gap: 10px; align-items: center; font-size: 23px; }
 .settings-panel h2:not(:first-child) { margin-top: 6px; }
-.settings-panel label, .settings-panel summary { display: grid; gap: 6px; font-weight: 700; font-size: 15px; }
+.settings-panel label, .settings-panel summary { display: grid; gap: 6px; font-weight: 500; font-size: 15px; }
 .settings-panel summary { display: list-item; }
 .settings-panel p { font-size: 15px; color: var(--color-muted); }
-.settings-panel p[role="alert"] { color: #ae2318; }
-.settings-panel input, .settings-panel select { width: 100%; min-width: 0; border: 1px solid #bbbcb8; border-radius: var(--radius-sm); padding: 10px 12px; background: white; font-weight: 400; font-size: 16px; }
-.settings-panel :disabled { opacity: .6; background: var(--color-subtle); cursor: default; }
+.settings-panel p[role="alert"] { color: var(--color-danger); }
+.settings-panel input:not([type=radio]) { width: 100%; min-width: 0; border: 1px solid var(--color-control-border); padding: 10px 12px; background: var(--color-bg); font-weight: 400; font-size: 16px; }
+.provider { display: flex; border: 0; margin: 0; padding: 0; min-width: 0; }
+.provider legend { margin-bottom: 6px; padding: 0; font-size: 15px; font-weight: 500; }
+.provider label { flex: 1; display: flex; align-items: center; justify-content: center; padding: 9px; border: 1px solid var(--color-control-border); cursor: pointer; }
+.provider label:has(:checked) { background: var(--color-primary); color: var(--color-on-primary); border-color: var(--color-primary); }
+.provider input { margin: 0; accent-color: var(--color-on-primary); }
+.provider label:has(:focus-visible) { outline: 2px solid var(--color-ink); outline-offset: 3px; }
+.settings-panel input:disabled, .settings-panel button:disabled { color: var(--color-muted); background: var(--color-subtle); cursor: default; }
+.provider:disabled label { cursor: default; color: var(--color-muted); }
+.provider:disabled label:has(:checked) { color: var(--color-on-primary); background: var(--color-copy); }
 .settings-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .settings-panel details .settings-pair { margin-top: 12px; }
 .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.settings-actions button { background: white; border: 1px solid var(--color-ink); border-radius: var(--radius-full); padding: 10px 16px; font-weight: 700; }
-.settings-actions button:hover:enabled { background: var(--color-chip-yellow); }
-.settings-actions button[type="submit"] { background: var(--color-secondary); padding-inline: 24px; box-shadow: 2px 2px 0 var(--color-ink); }
-.settings-actions strong, .settings-panel .connected { color: #006343; }
+.settings-actions button { background: var(--color-bg); border: 1px solid var(--color-ink); padding: 10px 16px; font-weight: 500; }
+.settings-actions button:not([type="submit"]):hover:enabled { background: var(--color-subtle); }
+.settings-actions button[type="submit"] { background: var(--color-primary); color: var(--color-on-primary); padding-inline: 24px; }
+.settings-actions strong, .settings-panel .connected { color: var(--color-success); }
 .settings-page aside { display: grid; min-width: 0; gap: 20px; }
-.settings-page aside .settings-panel { background: var(--color-subtle); border: none; }
-.settings-page aside a { display: inline-flex; gap: 4px; align-items: center; justify-self: center; font-weight: 700; text-underline-offset: 4px; }
+.settings-page aside a { display: inline-flex; gap: 4px; align-items: center; justify-self: center; font-weight: 500; text-underline-offset: 4px; }
 .settings-page code { font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 800px) {
   .settings-columns { grid-template-columns: 1fr; }

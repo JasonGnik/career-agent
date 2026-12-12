@@ -10,7 +10,7 @@ function Node({ node }: { node: SankeyNode }) {
   return (
     <g>
       <rect x={x} y={y} width={width} height={height} fill={color} />
-      <text textAnchor="middle" fill={thin ? 'var(--color-ink)' : '#141414'}>
+      <text textAnchor="middle" fill={thin ? 'var(--color-ink)' : 'var(--color-on-primary)'}>
         {split ? <>
           <tspan x={cx} y={cy - (source ? 14 : 8)} fontSize={source ? 56 : 28}>{count}</tspan>
           <tspan x={cx} y={cy + (source ? 22 : 16)} fontSize={source ? 18 : 16}>{label}</tspan>

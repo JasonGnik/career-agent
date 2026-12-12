@@ -1,27 +1,8 @@
-/* Apply owns these tokens. The pipeline is also rendered in Tracker. */
 .graphite {
-  --color-bg: #0c0c0c;
-  --color-surface: #141414;
-  --color-border: #2e2e2e;
-  --color-ink: #f5f5f5;
-  --color-muted: #ababab;
-  --color-subtle: #202020;
-  --color-primary: #f5f5f5;
-  --color-on-primary: #0c0c0c;
-  --color-accent: #f5f5f5;
-  --color-secondary: #ababab;
-  --font-body: "IBM Plex Sans", sans-serif;
-  --font-display: var(--font-body);
   --side-pad: 32px;
   --answer-pad: 40px;
-  color-scheme: dark;
   min-height: 100svh;
-  background: var(--color-bg);
-  color: var(--color-ink);
-  font: 400 16px/1.55 var(--font-body);
 }
-.graphite :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
-.graphite button, .graphite input, .graphite select, .graphite textarea { border-radius: 0; box-shadow: none; }
 .graphite button:disabled { opacity: .5; }
 .graphite a { color: inherit; text-underline-offset: 3px; }
 .graphite .g-label, .graphite-spec dt {
@@ -39,20 +20,12 @@
   align-items: center;
   gap: 16px;
 }
-.graphite-brand { display: inline-flex; gap: 12px; align-items: center; font-weight: 500; font-size: 15px; white-space: nowrap; text-decoration: none; }
-.graphite-brand i {
-  width: 17px; height: 17px;
-  border: 1px solid currentColor;
-  background: linear-gradient(currentColor,currentColor) center/1px 100% no-repeat,
-    linear-gradient(currentColor,currentColor) center/100% 1px no-repeat;
-  color: var(--color-muted);
-}
-.graphite-filter { display: flex; border: 1px solid var(--color-border); font-size: 14px; }
+.graphite-filter { display: flex; border: 1px solid var(--color-control-border); font-size: 14px; }
 .graphite-filter button { border: 0; background: transparent; padding: 5px 12px; }
 .graphite-filter button:hover { background: var(--color-subtle); }
 .graphite-filter button[aria-pressed=true] { background: var(--color-ink); color: var(--color-bg); }
 .graphite-captchas {
-  background: #ffe4a8; color: #311e00;
+  background: var(--color-subtle); color: var(--color-ink); border-left: 3px solid var(--color-danger);
   padding: 10px var(--side-pad);
   font-size: 15px; overflow-wrap: anywhere; max-height: 25svh; overflow: auto;
 }
@@ -72,7 +45,7 @@
 }
 .graphite-ticks {
   position: absolute; inset: 12px; z-index: 1; pointer-events: none;
-  --mark: linear-gradient(#828282,#828282);
+  --mark: linear-gradient(var(--color-control-border),var(--color-control-border));
   background: var(--mark) left top/14px 1px, var(--mark) left top/1px 14px,
     var(--mark) right top/14px 1px, var(--mark) right top/1px 14px,
     var(--mark) left bottom/14px 1px, var(--mark) left bottom/1px 14px,
@@ -95,13 +68,13 @@
 }
 .graphite-spec dd { margin: 0; }
 .graphite-spec h1 { font-size: 22px; line-height: 1.35; font-weight: 500; letter-spacing: -.02em; }
-.graphite-location-mode { display: block; margin-top: 2px; color: #cecece; }
+.graphite-location-mode { display: block; margin-top: 2px; color: var(--color-copy); }
 .graphite-brief { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 18px; }
 .graphite-brief section { border-top: 1px solid var(--color-border); padding-top: 12px; }
 .graphite-brief h2 { margin-bottom: 6px; }
 .graphite-qualification h3 { color: var(--color-ink); font-size: 14px; font-weight: 700; margin: 0 0 4px; }
 .graphite-qualification + .graphite-qualification { margin-top: 12px; }
-.graphite-brief p, .graphite-brief li { color: #cecece; font-size: 15px; line-height: 1.45; white-space: pre-line; }
+.graphite-brief p, .graphite-brief li { color: var(--color-copy); font-size: 15px; line-height: 1.45; white-space: pre-line; }
 .graphite-brief ul { margin: 0; padding-left: 18px; }
 .graphite-brief li + li { margin-top: 3px; }
 .graphite-brief :is(p, ul) + :is(p, ul) { margin-top: .55em; }
@@ -119,16 +92,16 @@
 .graphite-detail { color: var(--color-muted); font-size: 14px; }
 .graphite-answer {
   position: relative; min-width: 0; display: grid; gap: 8px; margin: 0; padding: 16px 20px;
-  border: 1px solid var(--color-border); background: var(--color-surface);
+  border: 1px solid var(--color-control-border); background: var(--color-surface);
 }
-.graphite-answer:focus-within { border-color: var(--color-muted); }
+.graphite-answer:focus-within { outline: 2px solid var(--color-accent); }
 .graphite-answer :is(textarea,input,select) {
   width: 100%; min-width: 0; max-width: 100%; padding: 0;
   background: var(--color-surface); color: var(--color-ink); border: 0; font: 400 16.5px/1.6 var(--font-body);
 }
 .graphite-answer :is(textarea,input,select):focus-visible { outline: 0; }
 .graphite-answer textarea { field-sizing: content; min-height: 2lh; max-height: min(32svh, 18lh); resize: vertical; }
-.graphite-answer input::file-selector-button { font: inherit; background: transparent; border: 1px solid var(--color-border); color: var(--color-ink); }
+.graphite-answer input::file-selector-button { font: inherit; background: transparent; border: 1px solid var(--color-control-border); color: var(--color-ink); }
 .graphite-question-item .graphite-answer { padding: 6px 10px; }
 .graphite-question-item .graphite-answer :is(input, textarea, select) { font-size: 14px; line-height: 1.45; }
 .graphite-question-item .graphite-answer textarea { max-height: 5lh; }
@@ -153,10 +126,10 @@
 .graphite-buttons { display: flex; gap: 10px; margin-left: auto; }
 .graphite-buttons button {
   display: inline-flex; min-height: 44px; padding: 8px 18px; align-items: center; justify-content: center; gap: 10px;
-  border: 1px solid var(--color-border); background: transparent; font-size: 15px; font-weight: 500;
+  border: 1px solid var(--color-control-border); background: transparent; font-size: 15px; font-weight: 500;
 }
 .graphite .graphite-yes { background: var(--color-ink); color: var(--color-bg); border-color: var(--color-ink); }
-.graphite-buttons button:hover:enabled { border-color: #9a9a9a; }
+.graphite-buttons button:hover:enabled { border-color: var(--color-muted); }
 .graphite kbd { padding: 1px 5px; border: 1px solid currentColor; font: 500 11px/1.4 var(--font-mono), monospace; }
 .graphite-decision [role=alert] { margin-bottom: 8px; }
 .graphite-empty, .graphite-support { padding: 32px var(--side-pad); }
@@ -165,9 +138,7 @@
 .graphite-support h2 { margin-bottom: 7px; font-size: 22px; font-weight: 500; }
 .graphite-support h3 { font-size: 17px; font-weight: 500; }
 .graphite-support nav { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 8px; }
-.graphite :is(.rv-approve,.rv-skip) { padding: 8px 14px; border: 1px solid var(--color-border); color: var(--color-ink); background: var(--color-surface); font: inherit; }
-.graphite :is(.rv-approve,.rv-skip):hover { transform: none; }
-.graphite .apply-fields :is(input,textarea,select) { border-radius: 0; }
+.graphite :is(.rv-approve,.rv-skip) { padding: 8px 14px; border: 1px solid var(--color-control-border); color: var(--color-ink); background: var(--color-surface); font: inherit; }
 
 @keyframes graphite-question-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: no-preference) {

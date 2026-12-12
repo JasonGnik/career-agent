@@ -22,7 +22,7 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
 
   await page.goto('/');
   await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByLabel('Model provider').selectOption('codex');
+  await page.getByRole('radio', { name: 'Codex CLI' }).check();
   const key = page.getByLabel('Anthropic API key');
   await key.fill('synthetic');
   await page.getByLabel('Per run (USD)').fill('1.5');
@@ -31,7 +31,7 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await expect(page.getByText('Settings saved')).toBeVisible();
   await expect(key).toHaveValue('');
   await page.reload();
-  await expect(page.getByLabel('Model provider')).toHaveValue('codex');
+  await expect(page.getByRole('radio', { name: 'Codex CLI' })).toBeChecked();
   await expect(key).toHaveValue('');
   await expect(key).toHaveAttribute('placeholder', 'Set');
   await page.getByRole('button', { name: 'Connect Gmail' }).click();

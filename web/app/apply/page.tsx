@@ -11,9 +11,6 @@ import { followUpStep, reviewStack, type Deck, type PipelineItem } from './state
 import '../job-card.css';
 import '../finder/finder.css';
 import './style.css';
-import '@fontsource/ibm-plex-sans/latin-400.css';
-import '@fontsource/ibm-plex-sans/latin-500.css';
-import '@fontsource/ibm-plex-sans/latin-600.css';
 import './graphite.css';
 
 export default function ApplyPage() {

@@ -220,8 +220,9 @@ def migrate(c: Criteria) -> Selections:
             nearest = min(bounded, key=lambda level: (abs(bounded[level] - c.max_years_required), -bounded[level]))
             levels = [nearest]
     salary = min(300000, ((c.salary_min or 0) + 9999) // 10000 * 10000)
+    local = c.local_workplace if c.local_workplace is not None else ['On-site', 'Hybrid']
     return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
-                      workplace=['On-site', 'Hybrid', *(['Remote'] if c.remote_ok else [])],
+                      workplace=[*local, *(['Remote'] if c.remote_ok else [])],
                       remote_regions=unique(c.remote_regions), experience_levels=levels,
                       auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,
                       posted_within_days=c.posted_within_days, preferred_posting_days=c.preferred_posting_days,

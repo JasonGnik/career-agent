@@ -490,7 +490,7 @@ def _save_correction(db, scope, facts, replacement, stamp):
             if _legal_scope(f['key']) == region and f['key'] != key and f['status'] != 'superseded':
                 db.execute("UPDATE profile_facts SET status='superseded', updated_at=? WHERE id=?", (stamp, f['id']))
     _update_location_components(db, scope, facts, replacement, stamp)
-    update_finder(db, scope, replacement, stamp)
+    update_finder(db, scope, facts, replacement, stamp)
     return _replace(db, scope, replacement, stamp)
 
 

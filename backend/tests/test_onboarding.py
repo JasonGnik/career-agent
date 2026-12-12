@@ -18,7 +18,7 @@ def test_first_run_feeds_finder_and_apply_and_can_be_edited(tmp_path):
     app = create_app(tmp_path)
     client = TestClient(app)
     assert list(setup_answers(client)) == [
-        'legal_name', 'email', 'phone', 'city', 'target_roles', 'locations', 'salary_floor',
+        'legal_name', 'email', 'phone', 'city', 'target_roles', 'locations', 'workplace_types', 'salary_floor',
         'work_authorization', 'sponsorship', 'start_date', 'daily_apply_cap', 'autonomy_level',
     ]
     path = Path(__file__).parent / 'fixtures/profile/resume.pdf'
@@ -90,3 +90,25 @@ def test_skills_discard_entities_and_punctuation_in_imports_and_old_facts(tmp_pa
     assert not client.get('/profile').json()['facts']
     assert not client.get('/finder/profile').json()['facts']
     assert not any(q['id'].startswith('skill_evidence.') for q in client.get('/profile/onboarding/optional').json()['pending'])
+
+
+def test_workplace_choices_survive_location_edits(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    for key, text in [('workplace_types', 'Remote; Hybrid'), ('locations', 'Chicago, IL')]:
+        assert client.post('/profile/onboarding/answers', json={'question_id': key, 'answer': text}).is_success
+    workplace = setup_answers(client)['workplace_types']
+    assert workplace['answer'] == 'Remote; Hybrid'
+    criteria = client.get('/finder/criteria').json()
+    assert criteria['remote_ok'] and criteria['local_workplace'] == ['Hybrid']
+    assert client.patch('/profile/facts/' + workplace['fact_id'], json={'answer': 'Onsite'}).is_success
+    criteria = client.get('/finder/criteria').json()
+    assert not criteria['remote_ok'] and criteria['local_workplace'] == ['On-site']
+    assert criteria['locations'] == ['Chicago']
+
+
+def test_legacy_finder_form_keeps_explicit_workplace():
+    from career_agent.finder.criteria import Criteria
+    from career_agent.finder.options import migrate
+
+    assert migrate(Criteria(enabled_routes=['freehire_search'], local_workplace=['Hybrid'], remote_ok=False)).workplace == ['Hybrid']
+    assert migrate(Criteria(enabled_routes=['freehire_search'], local_workplace=[], remote_ok=True)).workplace == ['Remote']
