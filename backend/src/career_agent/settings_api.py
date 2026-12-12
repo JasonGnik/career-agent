@@ -1,0 +1,165 @@
+"""Local provider setup and read-only Gmail sign-in."""
+import json
+import math
+import os
+from concurrent.futures import Future
+from threading import Lock, Thread
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import Field, SecretStr, ValidationError
+
+from .config import environment_settings, provider_settings, settings
+from .google_tools import GoogleTools, connect, private_write
+from .models import StrictModel
+
+Provider = Literal['anthropic', 'codex']
+Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
+FIELDS = {
+    'model_provider': 'CAREER_MODEL_PROVIDER',
+    'anthropic_api_key': 'ANTHROPIC_API_KEY',
+    'tavily_api_key': 'TAVILY_API_KEY',
+    'run_cap_usd': 'CAREER_RUN_CAP_USD',
+    'total_cap_usd': 'CAREER_TOTAL_CAP_USD',
+    'input_rate': 'CAREER_INPUT_USD_PER_MTOK',
+    'output_rate': 'CAREER_OUTPUT_USD_PER_MTOK',
+}
+
+
+class Changes(StrictModel):
+    model_provider: Provider | None = None
+    anthropic_api_key: SecretStr | None = None
+    tavily_api_key: SecretStr | None = None
+    run_cap_usd: Amount | None = None
+    total_cap_usd: Amount | None = None
+    input_rate: Amount | None = None
+    output_rate: Amount | None = None
+
+
+class PublicSettings(StrictModel):
+    model_provider: Provider | None
+    anthropic_key_set: bool
+    tavily_key_set: bool
+    run_cap_usd: float | None
+    total_cap_usd: float | None
+    input_rate: float | None
+    output_rate: float | None
+    locked: list[str]
+    read_only: bool
+    live_enabled: bool
+    gmail_connected: bool
+    gmail_configured: bool
+
+
+def locked_fields():
+    if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
+        return list(FIELDS)
+    overrides = environment_settings()
+    return [field for field, key in FIELDS.items() if key in overrides]
+
+
+def amount(value):
+    try:
+        number = float(value)
+        return number if math.isfinite(number) and number > 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def settings_router(store):
+    router = APIRouter(prefix='/settings')
+    root = store.app_path.parent
+    google = GoogleTools(root)
+    lock = Lock()
+    pending = None
+
+    @router.get('')
+    def read() -> PublicSettings:
+        values = settings(root)
+        locked = locked_fields()
+        provider = values['CAREER_MODEL_PROVIDER']
+        return PublicSettings(
+            model_provider=provider if provider in ('codex', 'anthropic') else None,
+            anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),
+            tavily_key_set=bool(values['TAVILY_API_KEY'].strip()),
+            run_cap_usd=amount(values['CAREER_RUN_CAP_USD']),
+            total_cap_usd=amount(values['CAREER_TOTAL_CAP_USD']),
+            input_rate=amount(values['CAREER_INPUT_USD_PER_MTOK']),
+            output_rate=amount(values['CAREER_OUTPUT_USD_PER_MTOK']),
+            locked=locked,
+            read_only=len(locked) == len(FIELDS),
+            live_enabled=values['CAREER_ALLOW_LIVE'] == '1',
+            gmail_connected=google.status(refresh=False)['connected'],
+            gmail_configured=(google.home / 'client_secret.json').is_file(),
+        )
+
+    @router.patch('')
+    async def save(request: Request) -> PublicSettings:
+        # FastAPI's standard validation response can include the entire input, including secrets.
+        try:
+            changes = Changes.model_validate_json(await request.body())
+        except ValidationError:
+            raise HTTPException(422, 'Check the provider, API keys and positive dollar amounts.') from None
+        if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
+            raise HTTPException(409, 'Provider files are disabled in environment-only mode.')
+        values = provider_settings(root)
+        locked = locked_fields()
+        for field in changes.model_fields_set:
+            value = getattr(changes, field)
+            if isinstance(value, SecretStr):
+                value = value.get_secret_value().strip()
+                if value and (not value.isascii() or not value.isprintable() or ' ' in value):
+                    raise HTTPException(422, 'Use a single API key without spaces.')
+            if value in (None, ''):
+                continue
+            if field in locked:
+                raise HTTPException(409, 'An environment setting controls this field.')
+            values[FIELDS[field]] = str(value)
+        effective = {**values, **environment_settings()}
+        run = amount(effective.get('CAREER_RUN_CAP_USD', ''))
+        total = amount(effective.get('CAREER_TOTAL_CAP_USD', ''))
+        if run and total and run > total:
+            raise HTTPException(422, 'The per-run limit cannot exceed the total limit.')
+        private_write(root / 'provider.json', json.dumps(values))
+        return read()
+
+    def sign_in(started):
+        nonlocal pending
+        try:
+            connect(root, announce=started.set_result, open_browser=False)
+        except Exception:
+            # OAuth failures can contain credentials and consent URLs.
+            if not started.done():
+                started.set_result(None)
+        finally:
+            with lock:
+                pending = None
+
+    @router.post('/gmail/connect')
+    def start():
+        nonlocal pending
+        if not (google.home / 'client_secret.json').is_file():
+            raise HTTPException(409, 'Add a Google Desktop OAuth client at google/client_secret.json in your data folder.')
+        with lock:
+            if pending is None:
+                pending = Future()
+                Thread(target=sign_in, args=(pending,), daemon=True).start()
+            started = pending
+        try:
+            url = started.result(timeout=5)
+        except TimeoutError:
+            url = None
+        if not url or urlsplit(url).scheme != 'https' or urlsplit(url).netloc != 'accounts.google.com':
+            raise HTTPException(409, 'Could not start Gmail sign-in. Check your Desktop OAuth client.')
+        return {'url': url}
+
+    @router.post('/gmail/check')
+    def check():
+        try:
+            google.check_connection()
+        except Exception:
+            raise HTTPException(409, 'Gmail could not be verified. Finish sign-in or reconnect.') from None
+        return {'connected': True}
+
+    return router

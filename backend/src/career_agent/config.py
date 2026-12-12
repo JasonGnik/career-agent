@@ -16,16 +16,27 @@ KEYS = ('CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
         'CAREER_OUTPUT_USD_PER_MTOK')
 
 
-def settings():
+def environment_settings():
     values = {}
     if os.getenv('CAREER_CONFIG_ENV_ONLY') != '1':
-        path = Path(os.getenv('CAREER_DATA_DIR', ROOT / '.data')) / 'provider.json'
-        values = json.loads(path.read_text()) if path.exists() else {}
         for env_file in (ROOT / '.env', ROOT / 'backend' / '.env'):
             file_values = dotenv_values(env_file, interpolate=False)
             values.update({key: value for key, value in file_values.items()
                            if key in KEYS and value is not None and value.strip()})
-    resolved = {key: os.getenv(key, str(values.get(key, ''))) for key in KEYS}
+    values.update({key: os.environ[key] for key in KEYS if key in os.environ})
+    return values
+
+
+def provider_settings(data_dir):
+    path = data_dir / 'provider.json'
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def settings(data_dir=None):
+    root = data_dir or Path(os.getenv('CAREER_DATA_DIR', ROOT / '.data'))
+    values = {} if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1' else provider_settings(root)
+    values.update(environment_settings())
+    resolved = {key: str(values.get(key, '')) for key in KEYS}
     resolved['CAREER_MODEL_PROVIDER'] = resolved['CAREER_MODEL_PROVIDER'] or 'anthropic'
     resolved['CAREER_OPPORTUNITY_MODEL'] = resolved['CAREER_OPPORTUNITY_MODEL'] or HAIKU
     resolved['CAREER_INTERVIEW_MODEL'] = resolved['CAREER_INTERVIEW_MODEL'] or resolved['CAREER_OPPORTUNITY_MODEL']
