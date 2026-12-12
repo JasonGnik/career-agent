@@ -62,8 +62,11 @@ export async function mockWorkspace(page: Page) {
     if (method === 'GET' && path === '/api/state') {
       return reply({ applications: history });
     }
-    if (method === 'GET' && path === '/api/profile/interview/next') {
-      return reply(interview.slice(interviewStep));
+    if (method === 'GET' && path === '/api/profile/onboarding') {
+      return reply({ questions: [], documents: [], policy: { daily_apply_cap: 10, autonomy_level: 'approve_every' } });
+    }
+    if (method === 'GET' && path === '/api/profile/onboarding/optional') {
+      return reply({ pending: interview.slice(interviewStep), saved: [] });
     }
     if (method === 'POST' && path === '/api/profile/interview/answers') {
       const body = request.postDataJSON();

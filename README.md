@@ -8,8 +8,8 @@ answers from your profile and the posting, then check their claims before showin
 them for editing.
 
 Discovery uses public web search (Tavily by default) and configured Greenhouse
-boards. LinkedIn browser search and Easy Apply are disabled. The applying agent
-hands account creation, login and verification back to you. It cannot read Gmail.
+boards. LinkedIn browser search and Easy Apply are disabled. With your permission,
+the applying agent can read Gmail for verification codes during manual approval.
 The tracking tool reads scoped mail to classify interview invitations, rejections,
 confirmations and other updates. It treats mail as untrusted data and returns
 status labels without following instructions or links. Background inbox polling
@@ -52,6 +52,29 @@ and an independent queue worker, bound locally. Ctrl-C stops the owned processes
 Earlier local sample records remain on disk without destructive migration. They
 are hidden from current run lists and the agent inspector and excluded from live
 retrieval. Your uploaded resume and search preferences are preserved.
+
+## Set up your profile and application controls
+
+Choose **Start the interview** to upload a résumé and an optional LinkedIn PDF.
+Review your contact details, search preferences, eligibility, and start date.
+Leave fields blank to skip them. Return to any step to edit saved answers.
+**Optional · Later** holds work stories and skill evidence.
+
+Open **Settings** to choose Anthropic or Codex CLI, save keys, set spending limits,
+and connect Gmail. Keys stay in the private data folder. Environment settings
+take precedence. Saving settings leaves live execution and submission permissions unchanged.
+
+Under **Daily apply cap and automation**, choose how the worker handles ready cards.
+
+- **Ask me every time** defaults to manual approval.
+- **Apply to ready cards** requires zero open questions.
+- **Apply above my Finder threshold** also requires a score at or above the saved threshold.
+
+The worker checks existing and new cards. It pauses for a missing account, CAPTCHA,
+or email code. Automatic approval uses the same checks as **Yes**. Without live
+submission permission it can only prepare drafts or dry runs. The default cap is
+10 submissions per Chicago calendar day, including manual approvals. Active live
+fills reserve slots. Set the cap to zero to pause submissions.
 
 ## Run Finder locally
 

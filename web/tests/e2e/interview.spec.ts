@@ -1,79 +1,91 @@
-import path from 'node:path';
-import { expect, test } from '@playwright/test';
-import type { InterviewQuestion } from '../../app/types';
+import { expect, test, type Page } from '@playwright/test';
 
-const travel: InterviewQuestion = {
-  id: 'criteria.travel_limit', category: 'criteria', needs_clarification: false,
-  prompt: 'What is the maximum travel percentage you would accept, for example 20%?',
-};
-const roles: InterviewQuestion = {
-  id: 'criteria.target_roles', category: 'criteria', needs_clarification: false,
-  prompt: 'Which roles are you looking for? List titles separated by semicolons.',
-};
-
-test('a saved answer survives a failed question refresh and completion opens review', async ({ page }) => {
-  let saved = false;
-  let recovered = false;
-  const answers: unknown[] = [];
-  await page.route('**/api/**', route => route.abort());
-  await page.route('**/api/profile/interview/next?limit=100', route => {
-    if (saved && !recovered) {
-      recovered = true;
-      return route.fulfill({ status: 503, json: { detail: 'Please try again.' } });
+async function setup(page: Page) {
+  const questions = [
+    ['legal_name', 'Legal name', 'text'], ['email', 'Email', 'email'], ['phone', 'Phone', 'phone'],
+    ['city', 'City', 'text'], ['target_roles', 'Target roles', 'list'], ['locations', 'Locations', 'list'],
+    ['salary_floor', 'Salary floor', 'salary'], ['work_authorization', 'Authorized?', 'yes_no'],
+    ['sponsorship', 'Require sponsorship?', 'yes_no'], ['start_date', 'Start date', 'date'],
+    ['daily_apply_cap', 'Daily limit', 'number'], ['autonomy_level', 'When to apply?', 'select'],
+  ].map(([id, question, type]) => ({ id, question, type, answer: '', fact_id: '' }));
+  let policy = { daily_apply_cap: 10, autonomy_level: 'approve_every' };
+  const documents: string[] = [];
+  const writes: string[] = [];
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice(5);
+    if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
+    if (path === 'profile/onboarding') {
+      for (const field of questions) {
+        if (field.id in policy) field.answer = String(policy[field.id as keyof typeof policy]);
+      }
+      return route.fulfill({ json: { questions, documents, policy, timezone: 'America/Chicago', submit_enabled: false } });
     }
-    return route.fulfill({ json: saved ? [] : [travel] });
+    if (path.startsWith('profile/import/')) {
+      expect(request.headers()['content-type']).toContain('multipart/form-data');
+      documents.push(path.split('/').at(-1)!);
+      Object.assign(questions[1], { answer: 'user@example.test', fact_id: 'email-id' });
+    } else if (path === 'profile/autonomy') {
+      policy = request.postDataJSON();
+    } else if (path === 'profile/onboarding/answers' || path === 'profile/facts/email-id') {
+      const { question_id, answer } = request.postDataJSON();
+      const field = questions.find(q => q.id === (question_id ?? 'email'))!;
+      field.answer = answer;
+    } else return route.abort();
+    return route.fulfill({ json: {} });
   });
-  await page.route('**/api/profile/interview/answers', route => {
-    expect(route.request().method()).toBe('POST');
-    answers.push(route.request().postDataJSON());
-    saved = true;
-    return route.fulfill({ json: {
-      id: 'travel-answer', scope: 'local-candidate', category: 'criteria', key: travel.id,
-      source_kind: 'interview', source_ref: travel.id, value: 25, quote: '25%', confidence: 1,
-      status: 'active', created_at: '2026-11-10T13:00:00Z', updated_at: '2026-11-10T13:00:00Z',
-    } });
-  });
-
   await page.goto('/interview');
-  await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Question 1 of 1 in this session');
-  await page.getByRole('textbox', { name: 'Your answer' }).fill('25%');
-  await page.getByRole('textbox', { name: 'Your answer' }).press('Enter');
-  await expect(page.getByRole('main').getByRole('alert')).toContainText('Could not load your next question');
-  await expect(page.getByRole('log')).toContainText('25%');
-  await page.getByRole('button', { name: 'Try again' }).click();
+  return writes;
+}
+
+test('import, correct a saved fact, skip fields and choose automatic review', async ({ page }) => {
+  const writes = await setup(page);
+  await expect(page.getByText(/STAR story/)).toHaveCount(0);
+  await page.getByLabel('Resume file').setInputFiles({
+    name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('Sample Co\nProduct designer\nuser@example.test'),
+  });
+  await expect(page.getByRole('status')).toContainText('Imported sample.txt');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByLabel('Email')).toHaveValue('user@example.test');
+  await page.getByLabel('Email').fill('edited@example.test');
+  await page.getByLabel('Legal name').fill('Ada Example');
+  const next = page.getByRole('button', { name: 'Save and continue' });
+  await next.click();
+  await page.getByLabel('Target roles').fill('QA Engineer');
+  await next.click();
+  await page.getByLabel('Require sponsorship?').selectOption('no');
+  await next.click();
+  await expect(page.getByRole('radio', { name: /Ask me/ })).toBeChecked();
+  await expect(page.getByText(/Draft only/)).toBeVisible();
+  await page.getByLabel('Daily limit').fill('4');
+  await page.getByRole('radio', { name: /Apply to ready/ }).check();
+  await page.getByRole('button', { name: /Save and open/ }).click();
   await expect(page).toHaveURL(/\/apply$/);
-  expect(answers).toEqual([{ question_id: travel.id, answer: '25%' }]);
+  expect(writes).toEqual(['POST profile/import/resume', 'POST profile/onboarding/answers', 'PATCH profile/facts/email-id',
+    'POST profile/onboarding/answers', 'POST profile/onboarding/answers', 'PUT profile/autonomy']);
+  await page.goto('/interview#automation');
+  await expect(page.getByLabel('Daily limit')).toHaveValue('4');
+  await expect(page.getByRole('radio', { name: /Apply to ready/ })).toBeChecked();
+  await page.getByRole('button', { name: /Contact details/ }).click();
+  await expect(page.getByLabel('Email')).toHaveValue('edited@example.test');
 });
 
-for (const kind of ['resume', 'linkedin'] as const) {
-  test(`import a ${kind} file and continue with the updated prompt`, async ({ page }) => {
-    let imported = false;
-    const filename = kind === 'resume' ? 'sample.txt' : 'linkedin.pdf';
-    await page.route('**/api/**', route => route.abort());
-    await page.route('**/api/profile/interview/next?limit=100', route =>
-      route.fulfill({ json: imported ? [travel] : [roles, travel] }));
-    await page.route(`**/api/profile/import/${kind}`, route => {
-      expect(route.request().method()).toBe('POST');
-      expect(route.request().headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/);
-      expect(route.request().postDataBuffer()?.toString('latin1')).toContain(`name="file"; filename="${filename}"`);
-      imported = true;
-      return route.fulfill({ json: { id: '1'.repeat(64), characters: 60, autofilled_fields: [] } });
-    });
+test('every first-run step can be skipped without writes', async ({ page }) => {
+  const writes = await setup(page);
+  for (let index = 0; index < 5; index++) await page.getByRole('button', { name: 'Skip this step' }).click();
+  await expect(page).toHaveURL(/\/apply$/);
+  expect(writes).toEqual([]);
+});
 
-    await page.goto('/interview');
-    await page.getByRole('button', { name: 'Import a document' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Import a document' });
-    if (kind === 'resume') {
-      await dialog.getByLabel('Resume file').setInputFiles({
-        name: filename, mimeType: 'text/plain', buffer: Buffer.from('Sample Co\nProduct designer\nDesigned the customer onboarding flow.'),
-      });
-    } else {
-      await dialog.getByLabel('LinkedIn PDF file').setInputFiles(
-        path.resolve('../backend/tests/fixtures/profile/linkedin.pdf'));
-    }
-    await expect(dialog).not.toBeVisible();
-    await expect(page.getByRole('log')).toContainText(travel.prompt);
-    await expect(page.getByRole('status')).toHaveText(`Imported ${filename}.`);
-    await expect(page.getByRole('log')).not.toContainText(roles.prompt);
-  });
-}
+test('LinkedIn import is optional and failed uploads can be retried', async ({ page }) => {
+  const writes = await setup(page);
+  await page.route('**/api/profile/import/linkedin', route =>
+    route.fulfill({ status: 422, json: { detail: 'Choose a readable PDF.' } }), { times: 1 });
+  const upload = page.getByLabel('LinkedIn PDF file');
+  const file = { name: 'linkedin.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fixture') };
+  await upload.setInputFiles(file);
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Choose a readable PDF.');
+  await upload.setInputFiles(file);
+  await expect(page.getByRole('status')).toContainText('Imported linkedin.pdf');
+  expect(writes).toEqual(['POST profile/import/linkedin']);
+});

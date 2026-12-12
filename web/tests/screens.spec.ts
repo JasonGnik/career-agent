@@ -10,17 +10,19 @@ async function capture(page: Page, name: string) {
   await page.screenshot({ path: path.join(directory, name + '.png'), fullPage: true, animations: 'disabled' });
 }
 
-test('landing and a conversation with Pip', async ({ page }) => {
+test('landing and optional interview prompts', async ({ page }) => {
   await mockWorkspace(page);
   await page.goto('/');
   await expect(page.getByRole('link', { name: 'Application review' })).toBeVisible();
   await capture(page, '01-landing');
   await page.getByRole('link', { name: 'Start the interview' }).click();
+  await page.getByRole('button', { name: /Optional/ }).click();
+  await page.getByText(/what was the action/).click();
   const answer = page.getByRole('textbox', { name: 'Your answer' });
   await answer.fill('I led the rollout of a scheduling tool with clinic teams. I worked on-site to help staff use the new workflow.');
-  await answer.press('Enter');
-  await expect(page.getByRole('log')).toContainText('what was the result?');
-  await answer.blur();
+  await page.getByRole('button', { name: 'Save answer' }).click();
+  await expect(page.getByRole('status')).toHaveText('Answer saved.');
+  await expect(page.getByText(/what was the result/)).toBeVisible();
   await capture(page, '02-interview');
 });
 
