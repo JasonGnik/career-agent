@@ -23,7 +23,7 @@ from .ats_education import ashby_education_fields, ashby_education_part, prepare
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_schema import (GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, parse_deck_posting,
                          required_groups, reviewed_form)
-from .autonomy import DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
+from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
 from .config import readiness
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
                            load_profile, model_question, motivation_question, posting_salary,
@@ -145,11 +145,11 @@ def check_prior_attempt(db, scope, card):
     rows = db.execute("""SELECT id,payload FROM records WHERE scope=? AND kind='application'
         AND (json_extract(payload,'$.submitted_at') IS NOT NULL OR json_extract(payload,'$.status')
         IN ('submitted','applied','interview','offer','accepted','filling','awaiting_answer',
-            'awaiting_verification','verification_pending','submission_unconfirmed','needs_manual'))""", (scope,))
+            'awaiting_verification','captcha_pending','verification_pending','submission_unconfirmed','needs_manual'))""", (scope,))
     for key, payload in rows:
         record = json.loads(payload)
         if not record.get('submitted_at') and record.get('status') in (
-                'filling', 'awaiting_answer', 'awaiting_verification', 'needs_manual'):
+                *ACTIVE_FILL, 'needs_manual'):
             authorized = record.get('authorized_submit')
             if authorized is None:
                 old = db.execute("SELECT json_extract(payload,'$.authorized_submit') FROM records WHERE scope=? AND kind=? AND id=?",
@@ -311,19 +311,15 @@ def record_questions(db, scope, finder_id, prepared):
 
 
 
-def run_workday(store, scope, card, form):
-    browser = fill_workday
-    if card.get('offline'):
-        from .workday_offline import fixture_fill
-        browser = fixture_fill
+def browser_events(store, scope, card, form):
     blockers = {}
 
-    def account_event(note, *, reason=''):
+    def report(note, *, reason=''):
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             current = _card(db, scope, card['finder_id'])
             if current.get('apply_run_id') != card['apply_run_id'] or current['status'] not in (
-                    'filling', 'awaiting_verification'):
+                    'filling', 'awaiting_verification', 'captcha_pending'):
                 raise ValueError('The application is no longer active.')
             if note == 'account_created':
                 transition(db, scope, current, current['status'],
@@ -333,13 +329,29 @@ def run_workday(store, scope, card, form):
                 blockers['email'] = (f'{reason} ' if reason else '') + (
                     'Open the Workday verification email. This application will continue after you verify.')
             elif note == 'needs_captcha':
-                blockers['captcha'] = 'Complete the CAPTCHA in the open Workday browser. This application will continue there.'
+                browser = 'Workday' if form.ats == 'workday' else 'employer'
+                blockers['captcha'] = reason or (
+                    f'Complete the CAPTCHA in the open {browser} browser. This application resumes automatically.')
             elif note == 'email_verified':
                 blockers.pop('email', None)
             elif note == 'captcha_cleared':
                 blockers.pop('captcha', None)
-            reason = blockers.get('captcha') or blockers.get('email') or ''
-            transition(db, scope, current, 'awaiting_verification' if reason else 'filling', reason=reason)
+            if 'captcha' in blockers:
+                transition(db, scope, current, 'captcha_pending', reason=blockers['captcha'])
+            elif 'email' in blockers:
+                transition(db, scope, current, 'awaiting_verification', reason=blockers['email'])
+            else:
+                transition(db, scope, current, 'filling', reason='')
+
+    return report
+
+
+def run_workday(store, scope, card, form):
+    browser = fill_workday
+    if card.get('offline'):
+        from .workday_offline import fixture_fill
+        browser = fixture_fill
+
     def await_answer(page, step, active, fields, answers):
         # The owning thread pumps this same Playwright page while the API edits the card.
         job_id = card['finder_id']
@@ -365,7 +377,7 @@ def run_workday(store, scope, card, form):
             if current['status'] == 'filling':
                 return current
     shot = private_apply_path(store, 'apply-screenshots', app_id(card['finder_id']) + '.png')
-    result = browser(store, scope, card, form, shot, account_event, await_answer)
+    result = browser(store, scope, card, form, shot, browser_events(store, scope, card, form), await_answer)
     result['screenshot'] = (f"/apply-deck/{card['finder_id']}/screenshot"
                             if result.pop('screenshot_captured') else None)
     return result
@@ -841,6 +853,7 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
                                  verify_schema=verify_schema,
                                  **({'data_dir': store.app_path.parent, 'automatic': card.get('automatic', False),
+                                     'event': browser_events(store, scope, card, form),
                                      'before_submit': lambda: require_dispatch(store, scope, card)}
                                     if filler is fill_approved else {}))
                 if (fresh_consent_form is not None and updates['status'] == 'needs_manual'
@@ -872,7 +885,7 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
             cost = store.run_cost(scope, run['id'])
             updates.update(cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'], held_usd=cost['reserved_usd'])
         if stage == 'fill' and (current.get('apply_run_id') != run['id'] or
-                                current['status'] not in ('awaiting_answer', 'awaiting_verification', 'filling')):
+                                current['status'] not in ACTIVE_FILL):
             status, updates = current['status'], {}
         else:
             transition(db, scope, current, status, **updates)

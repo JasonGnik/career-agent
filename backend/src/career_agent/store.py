@@ -306,12 +306,13 @@ class Store:
 
             # A crashed browser may already have dispatched. Never replay an accepted card.
             from .apply_deck import _card, transition
+            from .autonomy import ACTIVE_FILL
             for row in db.execute("""SELECT * FROM runs WHERE status='interrupted'
                     AND json_extract(payload,'$.agent')='apply_deck'"""):
                 task = json.loads(row['payload'])
                 card = _card(db, row['scope'], task['finder_id'])
                 if row['id'] in (card.get('prep_run_id'), card.get('apply_run_id')) and card['status'] in (
-                        'preparing', 'filling', 'awaiting_answer', 'awaiting_verification'):
+                        'preparing', *ACTIVE_FILL):
                     if task['stage'] == 'fill' and card.get('authorized_submit'):
                         transition(db, row['scope'], card, 'submission_unconfirmed',
                                    reason='Worker interrupted during a live attempt. Check for an employer receipt before taking further action.')

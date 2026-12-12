@@ -65,6 +65,7 @@ export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups
   }
   if (status === 'awaiting_answer') return {group:'To review', status:'Workday needs your answer'};
   if (status === 'filling') return {group: 'Fill in progress', status: 'Approved · fill in progress'};
+  if (status === 'captcha_pending') return {group: 'Needs attention / manual', status: 'CAPTCHA pending'};
   if (status === 'awaiting_verification') return {group: 'Needs attention / manual', status: 'Workday verification required'};
   if (status === 'needs_manual' && item.captcha === 'image_challenge') {
     return {group: 'Needs attention / manual', status: 'CAPTCHA requires manual completion'};
@@ -127,6 +128,7 @@ export function reviewStack(cards: Card[]) {
 }
 
 export function followUpStep(item: PipelineItem) {
+  if (item.status === 'captcha_pending') return item.reason || 'Solve the CAPTCHA in the open browser. This application will resume automatically.';
   if (item.status === 'submission_unconfirmed') return 'Check for an employer receipt before applying again.';
   if (item.status === 'awaiting_verification') return item.reason || 'Complete verification to continue this application.';
   if (item.status === 'verification_pending' && boardName(item.job) === 'Greenhouse') {

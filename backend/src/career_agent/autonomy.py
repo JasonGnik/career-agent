@@ -9,6 +9,9 @@ from .models import StrictModel
 from .store import now
 
 
+ACTIVE_FILL = ('filling', 'awaiting_answer', 'awaiting_verification', 'captcha_pending')
+
+
 class PolicyBlocked(ValueError):
     pass
 
@@ -58,7 +61,7 @@ def require_capacity(store, db, scope, *, reserved_id=None):
             counts = status != 'confirmed' and is_today(row['stamp'])
         elif row['submitted']:
             counts = is_today(row['submitted'])
-        elif status in ('filling', 'awaiting_answer', 'awaiting_verification'):
+        elif status in ACTIVE_FILL:
             counts = row['authorized']
         else:
             counts = status in ('submitted', 'applied', 'submission_unconfirmed', 'verification_pending') and is_today(row['stamp'])

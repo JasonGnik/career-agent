@@ -84,6 +84,74 @@ test('review sidebar uses opportunity headings and leaves out pay and policies w
   await expect(posting.getByText('$90,000', {exact: true})).toHaveCount(1);
 });
 
+test('CAPTCHA alert follows the paused application while another card stays open', async ({page}) => {
+  const reason = 'Solve the CAPTCHA in the Workday browser on display :99. This application will resume automatically.';
+  const paused = {finder_id:1, status:'captcha_pending', reason,
+    job:{company:'Example Instruments', title:'Engineer', ats:'workday'}};
+  const ready:Card = {finder_id:2, version:1, status:'ready', reason:'',
+    job:{company:'Studio', title:'Writer', location:'Remote', url:'https://jobs.lever.co/example/2'},
+    form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]}, review_question_ids:['city']};
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards:[ready], pipeline:[paused, ready], counts:{ready:1}, cost_usd:0, unprepared:0, submit_enabled:false,
+  }}));
+  await page.goto('/apply');
+  const alert = page.getByRole('alert').filter({hasText:'CAPTCHA needs you'});
+  await expect(alert).toBeInViewport();
+  await expect(alert).toContainText('Example Instruments');
+  await expect(alert).toContainText(reason);
+  await expect(page.locator('summary').filter({hasText:'CAPTCHA pending'})).toContainText(reason);
+  const city = page.getByRole('article').getByLabel('City');
+  await city.fill('Chicago');
+  paused.status = 'filling';
+  paused.reason = '';
+  await expect(alert).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Fill in progress (1)'})).toBeVisible();
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByRole('button',{name:'Open questions (0)'}).click();
+  await expect(city).toHaveValue('Chicago');
+});
+
+test('open questions filters review navigation and updates counts as answers are saved', async ({page}) => {
+  const cards:Card[] = ['ready', 'needs_you', 'needs_you', 'unsupported'].map((status,i) => ({
+    finder_id:i+1, version:1, status, reason:'',
+    job:{company:'Studio', title:'Role '+(i+1), location:'Remote', url:'https://jobs.lever.co/example/'+i},
+    form:{fields:[{id:'city', type:'text', label:'City', required:true, options:[]}]},
+    review_question_ids:status === 'needs_you' ? ['city'] : [],
+  }));
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards, counts:{ready:cards.filter(c=>c.status==='ready').length, needs_you:cards.filter(c=>c.status==='needs_you').length,
+      unsupported:1}, cost_usd:0, unprepared:0, submit_enabled:false,
+  }}));
+  await page.route('**/api/apply-deck/*/decision', r => {
+    const card = cards.find(c => r.request().url().endsWith('/'+c.finder_id+'/decision'))!;
+    expect(r.request().postDataJSON()).toMatchObject({action:'save', edits:{city:'Chicago'}});
+    card.status = 'ready';
+    card.version++;
+    card.review_question_ids = [];
+    return r.fulfill({json:{}});
+  });
+  await page.goto('/apply');
+  const all = page.getByRole('button',{name:'All (3)', exact:true});
+  await expect(all).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByText(/1 prepared .* 2 need you/)).toBeVisible();
+  await page.getByRole('button',{name:'Open questions (2)'}).click();
+  await expect(page.getByText('1 of 2 to review')).toBeInViewport();
+  await expect(page.getByRole('article')).toContainText('Role 2');
+  await page.getByRole('button',{name:'Next card'}).click();
+  await expect(page.getByRole('article')).toContainText('Role 3');
+  for (const remaining of [1,0]) {
+    await page.getByRole('article').getByLabel('City').fill('Chicago');
+    await page.getByRole('button',{name:'Save edits'}).click();
+    await expect(page.getByRole('button',{name:`Open questions (${remaining})`})).toHaveAttribute('aria-pressed','true');
+  }
+  await expect(page.getByRole('heading',{name:'No open questions.'})).toBeVisible();
+  await expect(page.getByText(/3 prepared .* 0 need you/)).toBeVisible();
+  await page.locator('summary').filter({hasText:'Role 2'}).click();
+  await page.getByRole('button',{name:'Open review card'}).click();
+  await expect(all).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('article')).toContainText('Role 2');
+});
+
 test('Workday email verification displays the pause and resumes without a second Yes', async ({page}) => {
   const reason = 'Open the Workday verification email. This application will continue after you verify.';
   const card:Card = {finder_id:2, version:1, status:'awaiting_verification', reason,

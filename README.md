@@ -76,6 +76,28 @@ submission permission it can only prepare drafts or dry runs. The default cap is
 10 submissions per Chicago calendar day, including manual approvals. Active live
 fills reserve slots. Set the cap to zero to pause submissions.
 
+### Review open questions and solve CAPTCHAs
+
+On **Application review**, choose **Open questions** to see only cards marked
+`needs_you`. Choose **All** to restore the full review deck.
+
+When **CAPTCHA needs you** appears, solve the challenge in the worker's open
+browser. The same application resumes automatically. Workday uses a desktop
+when available. For other live forms, set `CAREER_BROWSER_HEADED=1` on a desktop
+with `DISPLAY` before starting the worker. A headless run waits 10 seconds for
+the challenge to clear, then hands the application back for manual completion.
+
+### Hide the Workday browser on Linux
+
+Install `xvfb` and `xauth`. Set `CAREER_WORKDAY_XVFB=1` in the worker's environment
+before starting the stack. Each live Workday browser, including draft-only sessions,
+opens on a private virtual display. The worker closes the display with the browser.
+Unset the variable to restore the default behavior. Offline fixtures stay headless.
+
+If a CAPTCHA appears, connect a local viewer to the display in the alert.
+Run `ps -C Xvfb -o args=` to find the matching display number.
+Use the path after `-auth` as the viewer's `XAUTHORITY` value.
+
 ## Run Finder locally
 
 In your local `backend/.env`, set `CAREER_ALLOW_LIVE=1`, `CAREER_RUN_CAP_USD=1` and your agreed `CAREER_TOTAL_CAP_USD` (for example `5`). Enter your `ANTHROPIC_API_KEY`, `TAVILY_API_KEY`, `CAREER_SEARCH_PROVIDER=tavily` and the configured model’s `CAREER_INPUT_USD_PER_MTOK` and `CAREER_OUTPUT_USD_PER_MTOK`. Finder uses a $1 per-run cap by default and requires a positive total cap.
