@@ -664,3 +664,29 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   await page.keyboard.press('n');
   await expect.poll(() => decisions).toEqual([expect.objectContaining({action:'reject',note:'Salary'})]);
 });
+
+test('live approval shows review drafts even when the cover letter opened first', async ({ page }) => {
+  const card: Card = {
+    finder_id:9, version:1, status:'ready', reason:'', letter:'Dear team', letter_needs_review:true,
+    job:{company:'Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/9'},
+    form:{fields:[{id:'why',label:'Why this role?',type:'textarea',required:true,options:[]}]},
+    answers:{why:{source:'model draft',value:'I build scheduling tools.',needs_review:true,reason:'From résumé'}},
+    review_question_ids:['why'],
+  };
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true}}));
+  const decisions: unknown[] = [];
+  await page.route('**/api/apply-deck/9/decision', r => {
+    decisions.push(r.request().postDataJSON());
+    return r.fulfill({json:{}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByRole('article')).toBeVisible();
+  await page.keyboard.press('e');
+  await expect(page.getByLabel('Cover letter',{exact:true})).toHaveValue('Dear team');
+  const yes = page.getByRole('button',{name:'Yes — Apply', exact:true});
+  await yes.click();
+  await expect(page.getByLabel('Why this role?')).toHaveValue('I build scheduling tools.');
+  expect(decisions).toEqual([]);
+  await yes.click();
+  await expect.poll(() => decisions).toEqual([expect.objectContaining({action:'accept',reviewed_answers:{why:'I build scheduling tools.'}})]);
+});

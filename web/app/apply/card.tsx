@@ -90,6 +90,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>
 }) {
   const [isLetter, setIsLetter] = useState(false);
+  const [openedLetter, setOpenedLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
   const [edits, setEdits] = useState<Record<string,Value>>({});
   const [names, setNames] = useState<Record<string,string>>({});
@@ -102,7 +103,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const [panel, setPanel] = useState<'answers'|'missing'|'posting'>();
   const [reason, setReason] = useState('');
   function toggle(name: NonNullable<typeof panel>) {
-    if (!factBusy) {
+    if (!factBusy && !skipping) {
       setPanel(panel === name ? undefined : name);
       setIsLetter(false);
     }
@@ -155,7 +156,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   }
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
   useImperativeHandle(canLeave, () => () => !busy && (!dirty || window.confirm('Discard unsaved edits to this card?')));
-  const missing = new Set([...summary.missing, ...questions.filter(f => !values[f.id] || (!Object.hasOwn(edits,f.id) && card.answers?.[f.id]?.source === 'choice proposal'))].map(f => f.alternative_group || f.id)).size;
+  const unanswered = questions.filter(f => !values[f.id] ||
+    (!Object.hasOwn(edits,f.id) && card.answers?.[f.id]?.source === 'choice proposal'));
+  const missing = new Set([...summary.missing, ...unanswered].map(f => f.alternative_group || f.id)).size;
   const answerLabel = summary.filled + (summary.filled === 1 ? ' answer drafted' : ' answers drafted');
   const missingLabel = missing + (missing === 1 ? ' missing fact' : ' missing facts');
   function approve() {
@@ -163,7 +166,12 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       setPanel(dirty || waiting ? 'answers' : 'missing');
       return;
     }
-    if (live && (questions.length || card.letter_needs_review) && panel !== 'answers') {
+    if (live && showLetter && card.letter_needs_review && !openedLetter) {
+      editLetter();
+      return;
+    }
+    if (live && questions.length && (panel !== 'answers' || isLetter)) {
+      setIsLetter(false);
       setPanel('answers');
       return;
     }
@@ -172,6 +180,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   function editLetter() {
     if (!showLetter) return;
     setPanel('answers');
+    setOpenedLetter(true);
     setIsLetter(true);
     requestAnimationFrame(() => editRef.current?.focus());
   }

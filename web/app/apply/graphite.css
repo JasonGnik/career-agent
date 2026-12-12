@@ -15,13 +15,13 @@
 .graphite-filter button { border: 0; background: transparent; padding: 4px 9px; }
 .graphite-filter button:hover { background: var(--color-subtle); }
 .graphite-filter button[aria-pressed=true] { background: var(--color-ink); color: var(--color-bg); }
-.graphite-captchas {
+.graphite-pauses {
   background: var(--color-subtle); color: var(--color-ink); border-left: 3px solid var(--color-danger);
   padding: 10px var(--side-pad);
   font-size: 15px; overflow-wrap: anywhere; max-height: 25svh; overflow: auto;
 }
-.graphite-captchas p { display: flex; flex-wrap: wrap; column-gap: 16px; }
-.graphite-captchas p + p { margin-top: 8px; }
+.graphite-pauses p { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.graphite-pauses p + p { margin-top: 8px; }
 .graphite-ticks {
   position: absolute; inset: 12px; z-index: 1; pointer-events: none;
   --mark: linear-gradient(var(--color-control-border),var(--color-control-border));
@@ -120,7 +120,7 @@
 .dossier-heading { display: grid; grid-template-columns: 1fr auto; column-gap: 24px; padding: 28px var(--side-pad) 24px; border-bottom: var(--line); }
 .dossier-heading h1 { grid-column: 1; margin: 8px 0 12px; font: 500 32px/38px var(--font-body); letter-spacing: -.02em; }
 .dossier-meta { display: flex; flex-wrap: wrap; row-gap: 6px; color: var(--color-copy); font: 400 13px/16px var(--font-mono),monospace; }
-.dossier-meta span + span { margin-left: 14px; padding-left: 14px; border-left: var(--line); }
+.dossier-meta span + span { margin-left: 10px; padding-left: 10px; border-left: var(--line); }
 .dossier-meta b, .dossier-count b { font-weight: 500; color: var(--color-ink); }
 .dossier-fit { grid-area: 1 / 2 / 4; align-self: end; display: flex; gap: 12px; align-items: center; }
 .dossier-fit > span { font: 500 40px/1 var(--font-body); letter-spacing: -.03em; }
@@ -170,7 +170,7 @@
 }
 @media (max-width: 760px) {
   .graphite { --side-pad: 14px; }
-  .dossier-body { min-height: 370px; }
+  .dossier-body { min-height: 320px; }
   .graphite-ticks, .review-hint span + span, .dossier-util :is(i,kbd,b), .graphite-buttons kbd { display: none; }
   .graphite-queue { order: 2; margin: 0; gap: 4px; }
   .graphite-filter { order: 3; }
@@ -208,3 +208,7 @@
 .dossier-panel .fact-links { margin-top: 6px; }
 .dossier-panel .fact-drafts button { padding-block: 7px; line-height: 18px; }
 .dossier-chips { align-content: start; }
+@media (max-width: 760px) {
+  .dossier-body:has(.dossier-panel) { min-height: 406px; }
+  .dossier-panel .fact-actions span { display: none; }
+}
