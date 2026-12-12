@@ -77,3 +77,15 @@ def fake_gmail(monkeypatch):
 
     monkeypatch.setattr(GoogleTools, '__init__', init)
     return SimpleNamespace(add=add, queries=queries)
+
+
+@pytest.fixture
+def simulate_submit(monkeypatch):
+    """Exercise offline employer responses without authorizing real submissions."""
+    from career_agent import api, apply_deck, deck_browser, deck_workday, workday_guard
+
+    def configure(enabled=True):
+        for module in (api, apply_deck, deck_browser, deck_workday, workday_guard):
+            monkeypatch.setattr(module, 'submit_enabled', lambda: enabled)
+
+    return configure
