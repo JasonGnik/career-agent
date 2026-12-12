@@ -1,6 +1,7 @@
 """Exercise a production web build against FastAPI with offline provider and ATS fixtures."""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -81,11 +82,13 @@ def find(page, store):
     page.goto(BASE + '/finder')
     page.locator('summary').filter(has_text='Search settings').click()
     page.get_by_role('slider', name='Number of jobs').press('Home')
-    page.get_by_role('button', name='Find jobs').click()
-    expect(page.get_by_role('heading', name='Finding jobs')).to_be_visible()
+    page.get_by_role('button', name='Find new jobs').click()
+    progress = page.get_by_text(re.compile(r'^(Search queued|Finding jobs)'))
+    expect(progress).to_be_visible()
     with patch('career_agent.finder.queue.run_live', partial(run_finder, dry_run=True)):
         assert tick(store)[0]
-    expect(page.get_by_role('heading', name='Finding jobs')).not_to_be_visible()
+    expect(progress).not_to_be_visible()
+    expect(page.get_by_role('link', name='Review jobs')).to_have_attribute('href', '/apply')
     assert len(store.all(SCOPE, 'apply_card')) >= 2, page.locator('main').inner_text()[:500]
 
 
@@ -159,8 +162,7 @@ def walkthrough(page, store, evidence):
         expect(page.get_by_label(f'{label} (USD)')).to_have_value(value)
     shot('05-settings')
     page.goto(BASE + '/finder')
-    page.get_by_role('button', name='New search').click()
-    expect(page.get_by_role('button', name='Find jobs')).to_be_enabled()
+    expect(page.get_by_role('button', name='Find new jobs')).to_be_enabled()
     shot('06-finder')
     draft('anthropic')
     page.goto(BASE + '/tracker')
