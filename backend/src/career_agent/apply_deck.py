@@ -502,14 +502,14 @@ def prepared_review_form(card, job, candidate, memories):
     return form
 
 
-def draftable_card(card, application=None):
+def draftable_card(card, application=None, *, include_offline=False):
     application = application or {}
-    return (card and not card.get('offline') and not card.get('submitted_at') and card.get('form')
+    return (card and (include_offline or not card.get('offline')) and not card.get('submitted_at') and card.get('form')
             and card['status'] in ('ready', 'needs_you', 'awaiting_answer', 'needs_manual')
             and not application.get('submitted_at') and application.get('status') in (None, card['status']))
 
 
-def can_write_drafts(db, scope, card):
+def can_write_drafts(db, scope, card, *, include_offline=False):
     if not card:
         return False
     job_id = card['finder_id']
@@ -520,7 +520,7 @@ def can_write_drafts(db, scope, card):
         return False
     row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='application' AND id=?",
                      (scope, app_id(job_id))).fetchone()
-    return draftable_card(card, json.loads(row[0]) if row else None)
+    return draftable_card(card, json.loads(row[0]) if row else None, include_offline=include_offline)
 
 
 DRAFT_ERROR = 'The model could not draft this answer. Enter your own answer.'
@@ -758,7 +758,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             sources = {answer['source'] for answer in answers.values() if answer['value'] and answer['needs_review']}
             if 'profile.experience_years' in sources:
                 raise ValueError('Review the proposed experience range or enter your own answer before approving.')
-            if sources.intersection({'model draft', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
+            if sources.intersection({'model draft', 'profile.response', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
                 raise ValueError('Review the proposed answers or enter your own answers before approving.')
         company = card['job']['company']
         country = eligibility_country(form, card['job'])

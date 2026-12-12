@@ -159,6 +159,14 @@ def answer_claim_issues(call, rows, posting, evidence, selected, motivations):
     return issues
 
 
+def prohibits_writing(description, questions):
+    return re.search(
+            r"\b(?:do not|don.t|must not) use (?:generative )?ai\b.{0,100}\b(?:application|answer|response)s?\b"
+            r"|\b(?:no|do not (?:use|submit)) (?:generative )?ai[- ](?:generated|written|assisted) (?:application|answer|response)s?\b"
+            r"|\b(?:application|answer|response)s?\b.{0,100}\b(?:must be your own work|without (?:generative )?ai)\b",
+            ' '.join([description, *questions]), re.I)
+
+
 def write_materials(call, job, facts, questions, applicant_name='', *, include_letter=True, voice_sample='',
                     motivation_ids=()):
     posting = posting_context(job)
@@ -171,11 +179,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
             safe_questions[field.id] = label[:1200]
     if not include_letter and not safe_questions:
         return '', {}, [], []
-    if flagged or job.get('posting_flag') or not facts or re.search(
-            r"\b(?:do not|don.t|must not) use (?:generative )?ai\b.{0,100}\b(?:application|answer|response)s?\b"
-            r"|\b(?:no|do not (?:use|submit)) (?:generative )?ai[- ](?:generated|written|assisted) (?:application|answer|response)s?\b"
-            r"|\b(?:application|answer|response)s?\b.{0,100}\b(?:must be your own work|without (?:generative )?ai)\b",
-            ' '.join([description, *safe_questions.values()]), re.I):
+    if flagged or job.get('posting_flag') or not facts or prohibits_writing(description, safe_questions.values()):
         return '', {}, [], ['Writing needs review because posting or profile evidence is unavailable or flagged.']
     # Only a truncated claim-check prompt needs extra excerpts from the full posting.
     if not include_letter and len(description) > CLAIM_POSTING_LIMIT:

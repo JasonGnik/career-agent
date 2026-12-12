@@ -6,6 +6,7 @@ from pydantic import Field
 
 from .apply_deck import (KIND, app_id, attachment, deck, decide, draft_card_answers, enqueue_prep,
                          legacy_workday_draft, queue_found_jobs)
+from .deck_facts import FactError, missing_facts, save_fact
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .applications import tracker_summary
@@ -24,6 +25,14 @@ class Decision(StrictModel):
     note: str = Field(default='', max_length=2000)
 
 
+class FactAnswer(StrictModel):
+    finder_id: int
+    version: int
+    field_id: str = Field(min_length=1, max_length=1000)
+    raw_thoughts: str | None = Field(default=None, max_length=4000)
+    choice: str | None = Field(default=None, max_length=4000)
+
+
 class IntakeEdit(StrictModel):
     id: str = Field(max_length=1000)
     value: str = Field(max_length=12000)
@@ -35,6 +44,17 @@ def deck_router(store, scope):
     @router.get('')
     def snapshot():
         return deck(store, scope)
+
+    @router.get('/missing-facts')
+    def outstanding(finder_id: int | None = None):
+        return {'facts': missing_facts(store, scope, finder_id)}
+
+    @router.post('/missing-facts')
+    def answer(body: FactAnswer):
+        try:
+            return save_fact(store, scope, **body.model_dump())
+        except FactError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @router.get('/intake')
     def read_intake(response: Response):
