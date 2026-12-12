@@ -2,8 +2,6 @@ import { useRef, useState } from 'react';
 import { api } from '../api';
 import type { FinderProfile } from '../types';
 
-export const liveOff = 'Live runs are off. Set CAREER_ALLOW_LIVE=1 in backend/.env and restart.';
-
 function ProfileFacts({ facts }: { facts: FinderProfile['facts'] }) {
   const groups = Map.groupBy(facts, fact => {
     const [category, entry] = fact.key.split('.');
@@ -66,7 +64,7 @@ export function ProfileSection({ profile, live, busy, onImport, onBusy }: {
       <button type="button" className="rv-skip" disabled={mode === 'file' ? !file : !text.trim()} onClick={upload}>
         {uploading ? 'Importing…' : 'Import resume'}</button>
     </fieldset>
-    {!live && <p role="alert" className="rv-message">{liveOff}</p>}
+    {!live && <p role="alert" className="rv-message">Live runs are off. Enable live mode in <a href="/settings">Settings</a>.</p>}
     {message && <p role="status">{message}</p>}
   </section>;
 }

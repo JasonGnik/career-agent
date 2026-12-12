@@ -23,7 +23,9 @@ uv run python3 -m career_agent.finder eval --dry-run
 
 ## Using the UI
 
-Create the gitignored `backend/.env` in your editor. All live searches require Anthropic for resume import, title rewriting and fit judgments. Add a Tavily key only when Greenhouse or Ashby discovery is enabled. Freehire-only and LinkedIn-guest-only searches work with the Anthropic key and the agreed spending limits. This example uses the repository’s default Finder model and a $1 per-run limit. The total limit includes spend already recorded in this installation. Set the input and output rates to those for your model, in USD per million tokens.
+Connect Codex CLI or Anthropic in **Settings**. Test the connection, review your limits, enable live mode and confirm. Changes take effect without restarting. Only Greenhouse and Ashby discovery require a Tavily key.
+
+For an optional environment-managed Anthropic installation, these values in `backend/.env` override Settings. The total cap includes previous spending in this workspace.
 
 ```dotenv
 CAREER_ALLOW_LIVE=1
