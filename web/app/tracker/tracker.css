@@ -122,8 +122,8 @@ button.tracker-chip:hover { border-color: var(--color-muted); color: var(--color
 .tracker-plot svg { display: block; width: 100%; height: min(330px, 30vw); font-weight: 500; }
 
 .tracker-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 8px; }
-.tracker-table .company-col { width: min(19%, 260px); }
-.tracker-table .date-col { width: min(11%, 140px); }
+.tracker-table .company-col { width: 18.9%; }
+.tracker-table .date-col { width: 10.175%; }
 .tracker-table .status-col { width: 160px; }
 .tracker-table .source-col { width: 80px; }
 .tracker-table th, .tracker-table td { text-align: left; padding: 0; overflow-wrap: anywhere; }
