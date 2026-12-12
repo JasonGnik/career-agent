@@ -954,21 +954,26 @@ def deck_evidence(rows, profile, store=None, scope=None):
 def model_question(field, job, answer):
     if (field.type not in ('text', 'textarea') or field.survey or field.file_upload or field.alternative_group
             or human_only(field) or cover_field(field) or job.get('posting_flag') or not job.get('description')
-            or answer.get('value') or answer.get('source') or not answer.get('needs_review')
+            or answer.get('value') or answer.get('source')
             or clean_posting(field.label + ' ' + field.description)[1]):
         return False
-    if motivation_question(field, job['company']) or field.type == 'textarea' and re.search(
-            r'\b(?:tell us about|describe|share an example|give an example|explain)\b', normalize(field.label)):
-        return True
     q = normalize(field.label).rstrip('?.: ')
+    if re.search(r"^(?:link to|if (?:yes|so)\b)|\b(?:post-government employment|you['’]re an ai tool|"
+                 r'gender|ethnicity|race|disability|visa|sponsorship|work authorization|salary|compensation)\b', q):
+        return False
+    if motivation_question(field, job['company']) or field.type == 'textarea' and re.search(
+            r'\b(?:tell us (?:about|why|how)|describe|share an example|give an example|explain)\b', q):
+        return True
     return normalize(field.label) == PROJECT_OUTCOME_QUESTION or bool(re.search(
-        r'^(?:in your own words\b|how (?:would|did) you\b|what (?:would|did) you\b'
+        r'^(?:any questions or comments$|anything else$|what motivates you\b|in your own words\b'
+        r'|how (?:would|did) you\b|what (?:would|did) you\b'
         r'|how many documents (?:fit in|can you process in)\b|while .+nights and weekend.+type of environment)'
         r'|\b(?:career accomplishments|hardest problem|proud (?:to share|of)|most impactful thing|most impressive thing'
         r'|exceptional ability|something cool you.ve built|piece of work|biggest challenge|real-world problem'
         r'|most recent production software project|most complex product|fit for this role|good fit'
         r'|aligns with your strengths|strengths would you bring|additional information|personal note'
-        r'|anything else (?:you want to share|worth sharing)|what languages are you most comfortable coding in'
+        r'|what did you (?:build|explore)|anything else (?:you want to share|worth sharing)'
+        r'|what languages are you most comfortable coding in'
         r'|experience working with apis|experience working with healthcare|experience.*external customers'
         r'|years of experience do you have with ai/ml tools|which ai development tools have you used)\b'
         r'|\b(?:case|problem|time)\b.*\b(?:client|business team|production)\b'

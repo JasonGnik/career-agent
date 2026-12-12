@@ -46,7 +46,7 @@ export function sourceLabel(a: Answer) {
   return 'Standard answer';
 }
 
-export type PipelineItem = Pick<Card, 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at' | 'captcha'> & {
+export type PipelineItem = Pick<Card, 'draft_pending' | 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at' | 'captcha'> & {
   id?: string; finder_id?: number; reason?: string; can_prepare_workday?: boolean;
   job: {title?: string; company?: string; url?: string; employer_url?: string; ats?: string; web_fill_supported?: boolean};
 };

@@ -115,6 +115,19 @@ The key is not included in browser responses or traces. Setup sends no API reque
 API and worker read configuration when needed. After installing this `.env` loading
 change, restart the development stack once. Subsequent file edits need no restart
 for new requests. Pausing prevents future calls, not a request already in flight.
+
+To preview missing prose drafts on prepared review and manual cards, run this
+from the repository root with the workspace path you use for the app.
+
+```sh
+CAREER_DATA_DIR=/path/to/workspace uv run --project backend python scripts/draft_deck_answers.py --dry-run
+```
+
+Remove `--dry-run` to call the configured model and save checked drafts.
+Add `--finder-id 42` to limit the run to one job. The command skips submitted
+and skipped applications, preserves edits and retries failed model calls.
+Questions without supporting evidence stay open for you to answer.
+
 The v0.8 discovery-to-draft changes have offline regression coverage; live acceptance
 validation for this milestone is still pending.
 
