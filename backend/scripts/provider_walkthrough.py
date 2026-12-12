@@ -1,0 +1,248 @@
+"""Exercise a production web build against FastAPI with offline provider and ATS fixtures."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from threading import Thread
+from unittest.mock import patch
+from urllib.request import urlopen
+
+import httpx
+import httpx2
+import uvicorn
+from playwright.sync_api import expect, sync_playwright
+
+from career_agent.config import ROOT, environment_settings
+
+SCOPE = 'local-candidate'
+QUESTION = 'Describe a project with reporting tools in one sentence.'
+ANSWER = 'I built a sample reporting tool.'
+BASE = 'http://127.0.0.1:3013'
+
+
+def reply(tool):
+    if tool == 'draft_apply_answers':
+        return {'responses': [{'field_id': QUESTION, 'answer': {'text': ANSWER, 'fact_ids': ['sample-tool']}}]}
+    if tool == 'check_apply_card':
+        return {'supported_indices': [0]}
+    assert tool == 'check_atomic_claims'
+    return {'claims': [dict(text=ANSWER, types=['plain'], basis='candidate',
+             fact_ids=['sample-tool'], reason='The profile records this.', verdict='supported')]}
+
+
+def anthropic_request(transport, request):
+    assert request.url.host == 'api.anthropic.com'
+    key = request.headers.get('x-api-key') or request.headers['authorization'].split()[-1]
+    if key == 'invalid-fixture':
+        return httpx.Response(401)
+    assert key == 'valid-fixture'
+    if request.method == 'GET':
+        return httpx.Response(200, json={'id': 'claude-haiku-5-5'})
+    if request.url.path.endswith('count_tokens'):
+        return httpx2.Response(200, json={'input_tokens': 600})
+    tool = json.loads(request.content)['tools'][0]['name']
+    block = dict(type='tool_use', id='tool_1', name=tool, input=reply(tool))
+    return httpx2.Response(200, json=dict(id='msg_1', type='message', role='assistant', model='claude-haiku-5-5',
+                          content=[block], stop_reason='tool_use', usage=dict(input_tokens=600, output_tokens=15)))
+
+
+def prepare(store):
+    from career_agent.apply_deck import execute_deck
+    from career_agent.ats_schema import FormField
+    from career_agent.deck_offline import fixture_schema
+
+    def form(posting):
+        schema = fixture_schema(posting)
+        schema.fields.append(FormField(id=QUESTION, name=QUESTION, label=QUESTION, type='textarea',
+                                       raw_type='textarea', required=True))
+        return schema
+
+    run = store.claim()
+    assert run and run['payload']['stage'] == 'prepare'
+    card = execute_deck(store, run, reader=form)
+    assert card['status'] == 'needs_you', card['status']
+    return card['finder_id']
+
+
+def find(page, store):
+    from functools import partial
+    from career_agent.finder.runtime import run_finder
+    from career_agent.store import now
+    from career_agent.worker import tick
+
+    with store.db() as db:
+        db.execute("""INSERT INTO profile_facts VALUES ('sample-tool',?,'experience','experience.demo.bullet.tool',
+            '"Built a sample reporting tool"','resume','fixture','Built a sample reporting tool.',1,'active',?,?)""",
+            (SCOPE, now(), now()))
+    page.goto(BASE + '/finder')
+    page.get_by_role('slider', name='Number of jobs').press('Home')
+    page.get_by_role('button', name='Find jobs').click()
+    expect(page.get_by_role('heading', name='Finding jobs')).to_be_visible()
+    with patch('career_agent.finder.queue.run_live', partial(run_finder, dry_run=True)):
+        assert tick(store)[0]
+    expect(page.get_by_role('heading', name='Finding jobs')).not_to_be_visible()
+    assert len(store.all(SCOPE, 'apply_card')) >= 2, page.locator('main').inner_text()[:500]
+
+
+def walkthrough(page, store, evidence):
+    def click(name):
+        page.get_by_role('button', name=name, exact=True).click()
+
+    def shot(name):
+        page.screenshot(path=evidence / f'{name}.png', full_page=True)
+        print(name, flush=True)
+
+    def draft(provider):
+        number = prepare(store)
+        page.goto(BASE + '/apply')
+        answer = page.get_by_role('region', name='Proposed application').get_by_label(QUESTION)
+        if provider == 'anthropic' and answer.input_value() == ANSWER:
+            click('Next card')
+        expect(answer).to_have_value(ANSWER, timeout=10000)
+        card = store.get(SCOPE, 'apply_card', f'finder-{number}')
+        events = store.events(SCOPE, card['answer_draft_run_id'])
+        calls = [e['payload'] for e in events if e['kind'] == 'usage']
+        tools = [e['payload']['tool'] for e in events if e['kind'] == 'tool_started']
+        print(provider, tools, flush=True)
+        assert tools == ['draft_apply_answers', 'check_atomic_claims', 'check_apply_card']
+        assert len(calls) == 3 and all(c.get('provider', 'anthropic') == provider for c in calls)
+        shot(f'apply-{provider}')
+
+    page.set_default_timeout(6000)
+    page.goto(BASE + '/interview')
+    expect(page.get_by_text('Start with your résumé')).to_be_visible()
+    shot('01-onboarding')
+    click('Continue')
+    click('Save and continue')
+    click('QA Engineer')
+    click('Chicago, IL')
+    click('Remote')
+    click('Save and continue')
+    click('Save and continue')
+    page.get_by_role('button', name='Model and search').click()
+    page.get_by_role('radio', name='Codex CLI').check()
+    click('Test connection')
+    expect(page.get_by_text('Codex CLI is signed in with ChatGPT.')).to_be_visible()
+    shot('02-cli')
+    live = page.get_by_role('switch', name='Live mode')
+    live.check()
+    click('Save settings')
+    shot('03-confirm')
+    click('Confirm and save')
+    expect(page.get_by_text('Settings saved')).to_be_visible()
+    find(page, store)
+    shot('finder-results')
+    draft('codex')
+    page.goto(BASE + '/settings')
+    expect(live).to_be_checked()
+    page.get_by_role('radio', name='Anthropic').check()
+    key = page.get_by_label('Anthropic API key')
+    key.fill('invalid-fixture')
+    click('Test connection')
+    expect(page.locator('form').get_by_role('alert')).to_contain_text('401')
+    shot('04-401')
+    key.fill('valid-fixture')
+    click('Test connection')
+    expect(page.locator('form').get_by_role('status')).to_contain_text('accepted')
+    click('Save settings')
+    expect(page.get_by_text('Settings saved')).to_be_visible()
+    page.reload()
+    expect(live).to_be_checked()
+    expect(key).to_have_value('')
+    page.get_by_text('Anthropic rates per million tokens').click()
+    for label, value in [('Per run', '1'), ('Total', '10'), ('Input', '0.1'), ('Output', '0.5')]:
+        expect(page.get_by_label(f'{label} (USD)')).to_have_value(value)
+    shot('05-settings')
+    page.goto(BASE + '/finder')
+    page.get_by_role('button', name='New search').click()
+    expect(page.get_by_role('button', name='Find jobs')).to_be_enabled()
+    shot('06-finder')
+    draft('anthropic')
+    page.goto(BASE + '/tracker')
+    expect(page.get_by_role('heading', name='What’s moving.')).to_be_visible()
+    assert not store.all(SCOPE, 'submission_attempt')
+    assert not any(r.get('status') == 'submitted' for r in store.all(SCOPE, 'application'))
+    shot('08-tracker')
+    page.goto(BASE + '/settings')
+    live.uncheck()
+    click('Save settings')
+    expect(page.get_by_text('Settings saved')).to_be_visible()
+    page.reload()
+    expect(live).not_to_be_checked()
+
+
+def run():
+    data = Path(os.environ['CAREER_DATA_DIR']).resolve()
+    if any(data.iterdir()) or environment_settings() or 'CAREER_ALLOW_SUBMIT' in os.environ:
+        sys.exit('Requires an empty data directory, no provider overrides and submission disabled.')
+    routes = json.loads((ROOT / 'web/.next/routes-manifest.json').read_text())['rewrites']
+    destinations = [r['destination'] for rules in routes.values() for r in rules]
+    if destinations != ['http://127.0.0.1:8013/:path*']:
+        sys.exit('Build web with CAREER_API_ORIGIN=http://127.0.0.1:8013')
+    for port in (8013, 3013):
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(('127.0.0.1', port))
+    evidence = Path(sys.argv[1]).resolve()
+    evidence.mkdir(parents=True, exist_ok=True)
+    os.environ.update(CAREER_WEB_PORT='3013', CAREER_API_PORT='8013')
+    from career_agent.api import app
+
+    cli = data / 'codex'
+    cli.write_text(f'#!{sys.executable}\n' + """
+import json, sys
+from pathlib import Path
+if sys.argv[1:] == ['login', 'status']:
+    print('Logged in using ChatGPT')
+else:
+    tool = json.loads(sys.stdin.read().split('\\n', 1)[1])['tools'][0]['name']
+    replies = json.loads(Path(__file__).with_suffix('.json').read_text())
+    Path(sys.argv[sys.argv.index('-o')+1]).write_text(json.dumps(dict(tool=tool, content=json.dumps(replies[tool]))))
+""")
+    cli.chmod(0o700)
+    cli.with_suffix('.json').write_text(json.dumps({name: reply(name) for name in
+        ('draft_apply_answers', 'check_apply_card', 'check_atomic_claims')}))
+    os.environ['PATH'] = str(data) + os.pathsep + os.environ['PATH']
+    if shutil.which('codex') != str(cli):
+        sys.exit('The CLI fixture must be executable.')
+    api = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=8013, log_level='warning'))
+    thread = Thread(target=api.run, daemon=True)
+    thread.start()
+    web = subprocess.Popen(['node_modules/.bin/next', 'start', '-H', '127.0.0.1', '-p', '3013'], cwd=ROOT / 'web')
+    try:
+        for _ in range(80):
+            assert web.poll() is None and thread.is_alive()
+            try:
+                with urlopen(BASE + '/api/health', timeout=1) as response:
+                    if response.status == 200:
+                        break
+            except OSError:
+                time.sleep(.1)
+        else:
+            raise RuntimeError('Build web with CAREER_API_ORIGIN=http://127.0.0.1:8013')
+        with (patch.object(httpx.HTTPTransport, 'handle_request', anthropic_request),
+              patch.object(httpx2.HTTPTransport, 'handle_request', anthropic_request),
+              patch.object(socket.socket, 'connect', side_effect=AssertionError('Unexpected socket')),
+              sync_playwright() as pw):
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={'width': 1440, 'height': 960})
+            try:
+                walkthrough(page, app.state.store, evidence)
+            except Exception:
+                page.screenshot(path=evidence / 'failure.png', full_page=True)
+                raise
+            finally:
+                browser.close()
+    finally:
+        web.terminate()
+        web.wait(timeout=10)
+        api.should_exit = True
+        thread.join(timeout=10)
+
+
+if __name__ == '__main__':
+    run()
