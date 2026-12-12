@@ -6,13 +6,14 @@ import { layoutSankey } from '../../app/tracker/sankey';
 
 const outcome = (status: TrackerStatus, interviewed = false) => ({ status, interviewed });
 
-test('chart counts agree with current outcomes and all six flows of the Paper example', () => {
+test('chart counts and straight bands agree with all six flows of the Design Studio example', () => {
   const rows = [
     outcome('Applied'), outcome('Applied'), outcome('Applied'), outcome('Rejected'),
     outcome('Interview', true), outcome('Interview', true), outcome('Offer', true), outcome('Rejected', true),
   ];
-  const { nodes, bands, current } = layoutSankey(rows);
-  assert.deepEqual(current, { Applied: 3, Interview: 2, Offer: 1, Rejected: 2, Withdrawn: 0 });
+  const { nodes, bands, current } = layoutSankey(rows, 3);
+  assert.deepEqual(current, { Applied: 0, 'No response': 3, Interview: 2, Offer: 1, Rejected: 2, Withdrawn: 0 });
+  assert.equal(bands[0].path, 'M 178 58 L 430 36 V 114 L 178 136 Z');
   assert.deepEqual(bands.map(band => [band.from, band.to, band.count]), [
     ['applied', 'pending', 3], ['applied', 'rejected', 1], ['applied', 'interviewed', 4],
     ['interviewed', 'offer', 1], ['interviewed', 'interviewing', 2], ['interviewed', 'rejectedAfter', 1],
@@ -42,11 +43,21 @@ test('empty, single, and all-rejected stacks omit every zero-count node and band
   assert.deepEqual(empty.nodes, []);
   assert.deepEqual(empty.bands, []);
   const single = layoutSankey([outcome('Applied')]);
-  assert.deepEqual(single.nodes.map(node => node.id), ['applied', 'pending']);
+  assert.deepEqual(single.nodes.map(node => node.label), ['Applied', 'Recently applied']);
   assert.equal(single.nodes[0].height, single.bands[0].height);
   const rejected = layoutSankey(Array.from({ length: 15 }, () => outcome('Rejected')));
   assert.deepEqual(rejected.bands.map(band => [band.to, band.count]), [['rejected', 15]]);
   assert.equal(rejected.nodes[0].height, rejected.nodes[1].height);
+});
+
+test('only the backend no-response count leaves the recent Applied branch and legend', () => {
+  const rows = [outcome('Applied'), outcome('Applied'), outcome('Applied'), outcome('Offer')];
+  const { nodes, current } = layoutSankey(rows, 1);
+  assert.deepEqual(current, { Applied: 2, 'No response': 1, Interview: 0, Offer: 1, Rejected: 0, Withdrawn: 0 });
+  assert.deepEqual(nodes.map(node => [node.label, node.count]), [
+    ['Applied', 4], ['Recently applied', 2], ['No response', 1], ['Offer', 1],
+  ]);
+  assert.equal(layoutSankey(rows).current['No response'], 0);
 });
 
 test('direct offers and withdrawals follow the recorded path without adding an interview', () => {
@@ -62,7 +73,7 @@ test('thin branches stay proportional and inside the plot at either edge', () =>
   const { nodes, bands } = layoutSankey([
     ...many, outcome('Rejected'), outcome('Withdrawn'), outcome('Offer'), outcome('Interview'),
     outcome('Withdrawn', true), outcome('Offer', true), outcome('Rejected', true),
-  ]);
+  ], 1);
   for (const node of nodes) {
     assert.ok(node.y >= 0 && node.y + node.height <= 330);
     assert.ok(Math.abs(node.height - node.count * 208 / 1007) < 1e-8);

@@ -1,25 +1,26 @@
 import type { TrackerRow, TrackerStatus } from './activity';
 
 const stage = {
-  applied: { label: 'Applied', color: 'var(--color-secondary)' },
-  pending: { label: 'No response', color: '#C5C5BC' },
-  rejected: { label: 'Rejected', color: 'var(--color-danger)' },
-  directOffer: { label: 'Offer', color: 'var(--color-success)' },
-  withdrawn: { label: 'Withdrawn', color: 'var(--color-muted)' },
-  interviewed: { label: 'Interview', color: 'var(--color-accent)' },
-  offer: { label: 'Offer', color: 'var(--color-success)' },
-  interviewing: { label: 'In interview', color: 'var(--color-accent)' },
-  rejectedAfter: { label: 'Rejected after', color: 'var(--color-danger)' },
-  withdrawnAfter: { label: 'Withdrawn after', color: 'var(--color-muted)' },
+  applied: { label: 'Applied', color: 'var(--tracker-applied)' },
+  recent: { label: 'Recently applied', color: 'var(--tracker-applied)' },
+  pending: { label: 'No response', color: 'var(--tracker-no-response)' },
+  rejected: { label: 'Rejected', color: 'var(--tracker-rejected)' },
+  directOffer: { label: 'Offer', color: 'var(--tracker-offer)' },
+  withdrawn: { label: 'Withdrawn', color: 'var(--tracker-withdrawn)' },
+  interviewed: { label: 'Interview', color: 'var(--tracker-interview)' },
+  offer: { label: 'Offer', color: 'var(--tracker-offer)' },
+  interviewing: { label: 'In interview', color: 'var(--tracker-interview)' },
+  rejectedAfter: { label: 'Rejected after', color: 'var(--tracker-rejected)' },
+  withdrawnAfter: { label: 'Withdrawn after', color: 'var(--tracker-withdrawn)' },
 };
 type StageId = keyof typeof stage;
-const firstOutcomes: StageId[] = ['pending', 'rejected', 'directOffer', 'withdrawn', 'interviewed'];
+const firstOutcomes: StageId[] = ['recent', 'pending', 'rejected', 'directOffer', 'withdrawn', 'interviewed'];
 const interviewOutcomes: StageId[] = ['offer', 'interviewing', 'rejectedAfter', 'withdrawnAfter'];
 type Outcome = Pick<TrackerRow, 'status' | 'interviewed'>;
 
 function endStage({ status, interviewed }: Outcome): StageId {
   switch (status) {
-    case 'Applied': return 'pending';
+    case 'Applied': return 'recent';
     case 'Interview': return 'interviewing';
     case 'Rejected': return interviewed ? 'rejectedAfter' : 'rejected';
     case 'Withdrawn': return interviewed ? 'withdrawnAfter' : 'withdrawn';
@@ -36,11 +37,13 @@ type SankeyBand = {
   startY: number; endY: number; path: string; color: string;
 };
 
-export function layoutSankey(rows: readonly Outcome[]) {
+export function layoutSankey(rows: readonly Outcome[], noResponse = 0) {
   const nodes: SankeyNode[] = [];
   const bands: SankeyBand[] = [];
   const counts: Partial<Record<StageId, number>> = {};
-  const current: Record<TrackerStatus, number> = { Applied: 0, Interview: 0, Offer: 0, Rejected: 0, Withdrawn: 0 };
+  const current: Record<TrackerStatus | 'No response', number> = {
+    Applied: 0, 'No response': 0, Interview: 0, Offer: 0, Rejected: 0, Withdrawn: 0,
+  };
   if (!rows.length) return { nodes, bands, current };
 
   for (const row of rows) {
@@ -48,7 +51,10 @@ export function layoutSankey(rows: readonly Outcome[]) {
     counts[end] = (counts[end] ?? 0) + 1;
     current[row.status]++;
   }
-  counts.applied = rows.length;
+  current['No response'] = Math.min(noResponse, current.Applied);
+  current.Applied -= current['No response'];
+  counts.recent = current.Applied;
+  counts.pending = current['No response'];
   counts.interviewed = interviewOutcomes.reduce((total, key) => total + (counts[key] ?? 0), 0);
 
   const pixelsPerApplication = 208 / rows.length;
@@ -59,20 +65,16 @@ export function layoutSankey(rows: readonly Outcome[]) {
     const visible = destinations.filter(key => counts[key]);
     const groupHeight = source.height + gap * (visible.length - 1);
     // Center the branch on its source, then keep both ends within the SVG.
-    let endY = Math.max(8, Math.min(322 - groupHeight, source.y - (groupHeight - source.height) / 2));
+    let endY = Math.max(4, Math.min(322 - groupHeight, source.y - (groupHeight - source.height) / 2));
     let startY = source.y;
     const startX = source.x + source.width;
-    const bendX = (startX + x) / 2;
     for (const id of visible) {
       const count = counts[id]!;
       const height = count * pixelsPerApplication;
       const node = { id, ...stage[id], count, x, y: endY, width, height };
       nodes.push(node);
       const startBottom = startY + height, endBottom = endY + height;
-      const path = [
-        `M ${startX} ${startY} C ${bendX} ${startY} ${bendX} ${endY} ${x} ${endY}`,
-        `V ${endBottom} C ${bendX} ${endBottom} ${bendX} ${startBottom} ${startX} ${startBottom} Z`,
-      ].join(' ');
+      const path = `M ${startX} ${startY} L ${x} ${endY} V ${endBottom} L ${startX} ${startBottom} Z`;
       bands.push({ from: source.id, to: id, count, height, startY, endY, path, color: node.color });
       startY = startBottom;
       endY = endBottom + gap;
