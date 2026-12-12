@@ -1,6 +1,8 @@
 'use client';
 import { Fragment, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { api } from '../api';
+import { CardFacts } from '../interview/missing-fact';
+import { Dossier, DossierHeader } from './dossier';
 import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
 import { fieldSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
@@ -83,9 +85,9 @@ function QuestionInstructions({description}: {description: string}) {
   </details>;
 }
 
-export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, next, canLeave}: {
+export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave}: {
   canLeave?: Ref<() => boolean>;
-  card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>; next?: () => void
+  card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>
 }) {
   const [isLetter, setIsLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
@@ -95,7 +97,16 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const [skipping, setSkipping] = useState(false);
   const [saving, setSaving] = useState(false);
   const [drafting, setDrafting] = useState(!!card.draft_pending);
-  const busy = saving || drafting;
+  const [factBusy, setFactBusy] = useState(false);
+  const busy = saving || drafting || factBusy;
+  const [panel, setPanel] = useState<'answers'|'missing'|'posting'>();
+  const [reason, setReason] = useState('');
+  function toggle(name: NonNullable<typeof panel>) {
+    if (!factBusy) {
+      setPanel(panel === name ? undefined : name);
+      setIsLetter(false);
+    }
+  }
   const lock = useRef(false);
   const [error, setError] = useState('');
   const editRef = useRef<HTMLTextAreaElement>(null);
@@ -144,8 +155,23 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   }
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
   useImperativeHandle(canLeave, () => () => !busy && (!dirty || window.confirm('Discard unsaved edits to this card?')));
+  const missing = new Set([...summary.missing, ...questions.filter(f => !values[f.id] || (!Object.hasOwn(edits,f.id) && card.answers?.[f.id]?.source === 'choice proposal'))].map(f => f.alternative_group || f.id)).size;
+  const answerLabel = summary.filled + (summary.filled === 1 ? ' answer drafted' : ' answers drafted');
+  const missingLabel = missing + (missing === 1 ? ' missing fact' : ' missing facts');
+  function approve() {
+    if (summary.missing.length) {
+      setPanel(dirty || waiting ? 'answers' : 'missing');
+      return;
+    }
+    if (live && (questions.length || card.letter_needs_review) && panel !== 'answers') {
+      setPanel('answers');
+      return;
+    }
+    void decide(waiting ? 'save' : 'accept');
+  }
   function editLetter() {
     if (!showLetter) return;
+    setPanel('answers');
     setIsLetter(true);
     requestAnimationFrame(() => editRef.current?.focus());
   }
@@ -153,14 +179,21 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     function key(e:KeyboardEvent) {
       const target = e.target;
       const bounds = article.current?.getBoundingClientRect();
-      if (!bounds || bounds.bottom <= 0 || bounds.top >= window.innerHeight || busy || skipping ||
-          e.repeat || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing ||
-          (target instanceof HTMLElement && (target.closest('input,textarea,select,[contenteditable=true]') ||
-           (target !== document.body && !article.current?.contains(target))))) return;
+      if (e.repeat || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || e.isComposing || factBusy ||
+          (target instanceof HTMLElement && target.closest('input,textarea,select,[contenteditable=true],dialog'))) return;
+      if (e.key === 'Escape') {
+        if (skipping) setSkipping(false);
+        else if (panel) {setPanel(undefined); article.current?.focus();}
+        return;
+      }
+      if (!bounds || bounds.bottom <= 0 || bounds.top >= window.innerHeight || busy || skipping) return;
       switch (e.key.toLowerCase()) {
-        case 'y': if (!requiresLive && !summary.missing.length) {e.preventDefault(); void decide(waiting ? 'save' : 'accept');} break;
+        case 'y': if (!requiresLive && (!panel || !summary.missing.length)) {e.preventDefault(); approve();} break;
         case 'e': if (showLetter) {e.preventDefault(); editLetter();} break;
-        case 'n': e.preventDefault(); void decide('reject'); break;
+        case 'n': e.preventDefault(); void decide('reject',false,reason); break;
+        case 'm': e.preventDefault(); toggle('missing'); break;
+        case 'a': e.preventDefault(); toggle('answers'); break;
+        case 'j': e.preventDefault(); toggle('posting'); break;
       }
     }
     window.addEventListener('keydown', key);
@@ -170,11 +203,24 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     setEdits(prev => ({...prev, [id]:value}));
   }
   return <article tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}>
-    <i className="graphite-ticks" aria-hidden="true"/>
-    <Posting card={card}/>
-    <section className="graphite-proposal" aria-label="Proposed application">
-      <div className="graphite-scroll">
-        {drafting && <p role="status">Drafting answers from your profile and résumé…</p>}
+    <DossierHeader job={card.job}/>
+    {drafting && <p className="review-note" role="status">Drafting answers from your profile and résumé…</p>}
+    {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
+    {publicWorkday && <p className="review-note">Workday questions open after Yes{requiresLive && ' · Enable live submission to continue'}</p>}
+    {card.already_applied && <p className="review-note">Prior application activity at {card.job.company} on {card.already_applied}</p>}
+    <div className="dossier-body">
+      <div aria-hidden={!!panel}><Dossier job={card.job}/></div>
+      {panel && <div className="dossier-panel" key={panel}>
+        <header className="g-label">
+          <span className={panel}>{panel === 'answers' ? answerLabel : panel === 'missing' ? '! ' + missingLabel : 'Full posting'}</span>
+          <button disabled={factBusy} onClick={() => toggle(panel)} aria-label="Close drawer">Esc ×</button>
+        </header>
+        {panel === 'posting' ? <Posting card={card}/> : panel === 'missing' ?
+          <>
+          {dirty && <p className="review-note">Save your edits in Answers before adding a reusable fact.</p>}
+          <CardFacts finderId={card.finder_id} version={card.version} refresh={refresh} disabled={busy || dirty}
+            onBusy={setFactBusy} openAnswers={() => setPanel('answers')}/></> :
+          <section className="graphite-proposal" aria-label="Proposed application">
         {publicWorkday ? <div className="graphite-question">
           <h2>Workday questions open after Yes</h2>
           {requiresLive && <p>Enable live submission to start this Workday application.</p>}
@@ -205,31 +251,42 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
         <aside className="graphite-tools" aria-label="Application actions">
-          {card.already_applied && <p>Prior application activity at {card.job.company} on {card.already_applied}</p>}
+          {!isLetter && fields.filter(f => !reviewIds.has(f.id) && values[f.id]).map(f =>
+            <div className="saved-answer" key={f.id}><span>{f.label || f.id}</span>
+              <span>{card.attachments?.[String(values[f.id])] || [values[f.id]].flat().map(v =>
+                f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span></div>)}
           {card.flags?.map(flag => <p key={flag}>{flag}</p>)}
+        </aside>
           <div className="graphite-extra-actions">
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {isLetter && <button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
             {!waiting && !live && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
             <button disabled={busy || skipping} onClick={() => setSkipping(true)}>Skip with reason</button>
-            {next && !waiting && <button disabled={busy} onClick={next}>Next card</button>}
           </div>
-        </aside>
-      </div>
-    </section>
+      </section>}
+      </div>}
+    </div>
+    <div className="dossier-util">
+      <button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
+        <i/>{answerLabel} <b>✓</b><kbd>A</kbd></button>
+      <button aria-pressed={panel === 'missing'} onClick={() => toggle('missing')}>
+        <i/>{missingLabel}<kbd>M</kbd></button>
+      <button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Full posting ↗ <kbd>J</kbd></button>
+    </div>
     <footer className="graphite-decision">
       {error && <p role="alert">{error}</p>}
       {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
-        <div className="graphite-decision-row">
-          <strong>{waiting ? 'Workday is waiting for your answer' : 'Approve this application?'}</strong>
-          <p className="graphite-scope">{waiting ? 'Your application tab is open. Answer here to continue.' : <>Yes {live ? 'approves live submission' : workdayDraft ? 'saves a draft on Workday with your résumé' : 'approves a dry run'}. No skips this application.</>}</p>
-          <div className="graphite-buttons">
-            <button className="graphite-yes" disabled={busy || requiresLive || !!summary.missing.length} onClick={() => decide(waiting ? 'save' : 'accept')}>
-              <kbd aria-hidden="true">Y</kbd> {waiting ? 'Continue application' : 'Yes'}</button>
-            {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
-            <button disabled={busy} onClick={() => decide('reject')}><kbd aria-hidden="true">N</kbd> No</button>
+        <div className="graphite-buttons">
+          <button disabled={busy} onClick={() => decide('reject',false,reason)}>No <kbd aria-hidden="true">N</kbd></button>
+          <div className="decision-reasons">
+            {Object.entries({Comp:'Salary', Location:'Location', Scope:'Not interested in role', 'Not a fit':'Bad fit'}).map(([label,note]) =>
+              <button key={label} disabled={busy} aria-pressed={reason === note}
+                onClick={() => setReason(reason === note ? '' : note)}>{label}</button>)}
           </div>
+          {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
+          <button className="graphite-yes" disabled={busy || requiresLive || (!!panel && !!summary.missing.length)} onClick={approve}>
+            {waiting ? 'Continue application' : 'Yes — Apply'} <kbd aria-hidden="true">Y</kbd></button>
         </div>}
     </footer>
   </article>;

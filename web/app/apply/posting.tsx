@@ -12,7 +12,7 @@ export function Posting({card}: {card: Card}) {
     </header>
     <dl className="graphite-spec">
       <div><dt>Company</dt><dd>{job.company}</dd></div>
-      <div><dt>Role</dt><dd><h1>{job.title}</h1></dd></div>
+      <div><dt>Role</dt><dd>{job.title}</dd></div>
       <div><dt>Location</dt><dd>{job.location || 'Unlisted'}{mode && <span className="graphite-location-mode">{mode}</span>}</dd></div>
       <div><dt>Pay</dt><dd>{snapshot?.pay || job.salary || 'Unlisted'}</dd></div>
       {job.rank_score != null && <div><dt>Rank score</dt><dd>{job.rank_score}/100
@@ -29,6 +29,7 @@ export function Posting({card}: {card: Card}) {
         </div>) : <PostingBlocks blocks={section.blocks} />}
       </section>)}
     </div>
+    {job.description && <details><summary>Original listing</summary><p style={{whiteSpace:"pre-line"}}>{job.description}</p></details>}
   </section>;
 }
 

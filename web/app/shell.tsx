@@ -15,3 +15,20 @@ export function TopBar({ context }: { context: ReactNode }) {
     </header>
   );
 }
+
+const destinations = {
+  Apply: '/apply', Tracker: '/tracker', 'Search criteria': '/finder?view=applications',
+  Interview: '/interview', Settings: '/settings',
+};
+
+export function CommandBar({current, children}: {current: keyof typeof destinations; children?: ReactNode}) {
+  return <header className="command-bar">
+    <Brand/>
+    <span className="command-context">{current === 'Apply' ? 'Apply · Review' : current}</span>
+    <nav aria-label="Primary">
+      {Object.entries(destinations).map(([name, href]) =>
+        <Link key={name} href={href} aria-current={name === current ? 'page' : undefined}>{name}</Link>)}
+    </nav>
+    {children}
+  </header>;
+}

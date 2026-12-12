@@ -25,11 +25,12 @@ test('template and deferred profile answers show their source and review state',
   assert.equal(sourceLabel({value:null,source:'standard answer',reason:'Needs your answer',needs_review:true}), 'Needs you');
 });
 
-test('application card renders posting evidence alongside editable proposed answers', () => {
+test('the resting dossier summarizes evidence and keeps individual answers private until opened', () => {
   const html = renderToStaticMarkup(createElement(ApplyCard, {
     live:false, saveDecision:async () => {}, refresh:async () => {},
     card:{finder_id:1, version:1, status:'ready', reason:'',
       job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
+        overall:82, required_skills:[{label:'SQL', status:'matched'}], preferred_skills:[{label:'Python',status:'gap'}],
         snapshot:{pay:'$90,000', experience:'At least 1 year', company_about:'We make reporting tools.',
           duties:['Build reports with customers.'], required:['SQL'], preferred:[], education:null}},
       letter:'Hello from Jason', letter_field_ids:[],
@@ -47,18 +48,11 @@ test('application card renders posting evidence alongside editable proposed answ
         name:{value:'Alex', reason:'Matched profile.', source:'profile.first_name', needs_review:false}},
       review_question_ids:['travel','why','schedule','arbitration']}
   }));
-  assert.match(html, /aria-label="Job posting".*Build reports with customers\..*aria-label="Proposed application"/);
-  assert.match(html, /Edit cover letter/);
-  assert.doesNotMatch(html, /role="tab"[^>]*title="Cover letter"/);
-  assert.match(html, /<input[^>]*id="question-travel"[^>]*value="Up to 25%"/);
-  assert.match(html, /<textarea[^>]*id="question-why"[^>]*>I built reporting tools\./);
-  assert.match(html, /<select[^>]*id="question-schedule".*?<option value="No" selected="">No<\/option>/);
-  assert.match(html, /Confirm your availability\./);
-  assert.doesNotMatch(html, /<input[^>]*id="question-arbitration"[^>]*checked/);
-  assert.match(html, /Review this request and make your own selection\./);
-  assert.doesNotMatch(html, /question-name|Previous question|Next question/);
-  assert.match(html, /<kbd aria-hidden="true">Y<\/kbd> Yes<\/button>/);
-  assert.match(html, /<kbd aria-hidden="true">N<\/kbd> No<\/button>/);
+  assert.match(html, /Example Studio.*Analyst.*Chicago.*\$90,000.*82<sup>%/);
+  assert.match(html, /Build reports with customers\..*Required.*SQL.*Preferred.*Python/);
+  assert.match(html, /4 answers drafted.*2 missing facts.*Full posting/);
+  assert.doesNotMatch(html, /Up to 25%|Alex|reporting tools|weekends|Arbitration agreement/);
+  assert.match(html, /No <kbd.*Yes — Apply <kbd/);
 });
 
 test('pipeline keeps dry runs and approved fills separate from submissions', () => {

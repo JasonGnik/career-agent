@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { TopBar } from '../shell';
+import { CommandBar } from '../shell';
 import { ApplicationPipeline } from '../apply/pipeline';
 import type { Deck, PipelineItem } from '../apply/state';
 import type { AppState } from '../types';
@@ -136,7 +136,7 @@ export default function TrackerPage() {
   const visible = rows?.filter(row => filter === 'All' || row.status === filter) ?? [];
   return (
     <div className="tracker">
-      <TopBar context="Tracker" />
+      <CommandBar current="Tracker" />
       <main className="tracker-main" id="main-content">
         <div className="tracker-heading">
           <div><p className="tracker-eyebrow">Tracker</p><h1>What’s moving.</h1></div>
@@ -164,7 +164,16 @@ export default function TrackerPage() {
           </>}
         <ApplicationTimeline days={summary?.daily ?? []}/>
         {pipelineError && <p role="alert">{pipelineError}</p>}
-        {pipeline && <ApplicationPipeline items={pipeline} cost={cost}/>}
+        {pipeline && <ApplicationPipeline items={pipeline} cost={cost}
+          review={id => location.assign('/apply?card=' + id)}
+          retry={async id => {
+            try {
+              await api('/apply-deck/' + id + '/retry', {method:'POST'});
+              setAttempt(value => value + 1);
+            } catch (cause) {
+              setPipelineError(cause instanceof Error ? cause.message : 'Retry failed.');
+            }
+          }}/>}
       </main>
     </div>
   );
