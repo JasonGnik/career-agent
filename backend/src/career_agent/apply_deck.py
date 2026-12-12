@@ -1015,7 +1015,7 @@ def deck(store, scope):
             card['job']['location'], card['job']['snapshot'] = apply_posting_details(job)
             assessment, strengths, gaps = assessments.get(card['finder_id'], (None, None, None))
             card['job'].update(dossier(json.loads(assessment or '{}'), json.loads(strengths or '[]'),
-                                       json.loads(gaps or '[]'), card['job']['snapshot']))
+                                       json.loads(gaps or '[]'), job.get('description'), card['job']['snapshot']))
         card['job']['web_fill_supported'] = web_fill_supported(job, form_to_review, card.get('answers'))
         if form_to_review is not None and job.get('ats') == 'workday' and not card.get('workday_on_approval'):
             card['job']['web_fill_supported'] = False

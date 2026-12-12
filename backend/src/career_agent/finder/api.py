@@ -169,7 +169,7 @@ def finder_router(store, scope):
                 resolved_new |= bool(resolved.get('employer_url'))
         if resolved_new:
             rows, _ = backlog.rank(criteria, today, trim=False)
-        return [{**{k: r.get(k) for k in fields}, **dossier(r, r['strengths'], r['gaps'])} for r in rows]
+        return [{**{k: r.get(k) for k in fields}, **dossier(r, r['strengths'], r['gaps'], r.get('description'))} for r in rows]
 
     @router.post('/jobs/{job_id}/feedback')
     def feedback(job_id: int, body: Label):

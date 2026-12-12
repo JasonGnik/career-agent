@@ -2438,6 +2438,9 @@ def test_approval_remembers_visible_proposals_and_skip_does_not(store, decision)
 
 
 def test_review_projects_legacy_and_new_finder_assessments_without_repreparing(store):
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting, '$.description', ?) WHERE id=1",
+                   ('Use SQL, Python and Kubernetes for failure analysis. Tableau is preferred.',))
     enqueue_prep(store, SCOPE, 1)
     execute_deck(store, store.claim(), reader=fixture_schema)
     legacy = dict(summary='Build dashboard reports.', criteria_checks=[
@@ -2446,12 +2449,13 @@ def test_review_projects_legacy_and_new_finder_assessments_without_repreparing(s
     ])
     with store.db() as db:
         db.execute('UPDATE finder_jobs SET assessment=?,strengths=?,gaps=? WHERE id=1',
-                   (json.dumps(legacy), json.dumps(['Python experience supports analytical work.']),
-                    json.dumps(['No Tableau experience for this preferred skill.', 'Lacks Kubernetes experience.'])))
+                   (json.dumps(legacy), json.dumps(['Python and Power BI experience support analytical work.']),
+                    json.dumps(['No Tableau experience for this preferred skill.', 'Lacks Kubernetes and failure analysis experience.'])))
     card, = deck(store, SCOPE)['cards']
     assert card['job']['brief'] == 'Build dashboard reports.'
     assert card['job']['required_skills'] == [
-        dict(label='SQL', status='matched'), dict(label='Python', status='matched'), dict(label='Kubernetes', status='gap')]
+        dict(label='SQL', status='matched'), dict(label='Python', status='matched'), dict(label='Kubernetes', status='gap'),
+        dict(label='Failure analysis', status='gap')]
     assert card['job']['preferred_skills'] == [dict(label='Tableau', status='gap')]
     structured = dict(brief='Design inventory reports.', required_skills=[dict(label='SQL', status='matched')],
                       preferred_skills=[dict(label='Forecasting', status='neutral')])
