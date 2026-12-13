@@ -260,7 +260,12 @@ def skill_frame(q, kind, hint=''):
     from .tailoring_keywords import SKILL_NAMES
 
     if (len(q) > 180 or CONDITIONAL.search(q) or OTHER_SUBJECT.search(q)
-            or not (_PRACTICE | {'years', 'yrs'}).intersection(_WORD.findall(q))):
+            or re.search(r"\b(?:authori[sz]\w*|lawfully|legally|eligible|entitled|sponsor\w*|visa|clearance|permit)\b", q)):
+        return None
+    # Bare "work" can be a right, obligation or preference. Require a
+    # practice predicate before interpreting a free-form object as a tool.
+    if not (_PRACTICE - {"work"} | {"years", "yrs"}).intersection(_WORD.findall(q)) and not re.search(
+            r"\b(?:done|did|occasion to|chance to|opportunity to) (?:any )?work (?:with|using)\b", q):
         return None
     # Reduce framing phrases before locating the object. A modifier outside
     # one of these phrases (notably "production") stays part of the assertion.

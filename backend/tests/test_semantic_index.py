@@ -92,3 +92,11 @@ def test_product_span_preserves_qualifications(product):
     assert identifier('Have you used {} professionally?') != general
     if ' ' in product:
         assert key('Have you used ' + product.split()[0] + '?', 'boolean').question_key != general
+
+
+@pytest.mark.parametrize('country', ['Canada', 'United States', 'United Kingdom'])
+def test_legal_work_is_never_a_skill_object(country):
+    for phrase in ['legally authorized to work', 'authorized to work lawfully']:
+        field = FormField(id='q', name='q', label=f'Are you {phrase} in {country}?',
+                          type='boolean', raw_type='boolean', required=True)
+        assert classify(field, {}, country=country).family == 'eligibility.work_authorized'
