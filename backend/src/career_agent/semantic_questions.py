@@ -29,27 +29,42 @@ NAMES = {
 }
 
 
+# Bind only recognized attributes. A word that could change who, where, when or
+# what is being requested must not disappear just because the vector is close.
+_REQUEST = frozenset("""
+    what which where who whom how do you are your yours is the a an us we should would could can may
+    i my as it for in on of at with to by that this from here enter fill list provide tell share
+    please kindly give write type select specify supply indicate choose state confirm put down
+    applicant candidate personal information details need let know want like use answer question
+    application form field records exactly just below only appear appears appearing shown printed
+    recorded reflected listed written displayed used normally typically generally usually commonly
+    right now then these days today currently current present presently time moment point
+""".split())
+_ADDRESS = frozenset("""
+    residential residence reside residing resides live living lives based base located situated
+    location stay staying home address primary out physical call consider city locality town
+    municipality state province nation country postal zip zipcode code postcode or
+""".split())
+_PERSON = frozenset("""
+    first given last family surname forename full complete legal official legally name names
+    identification document documents passport government issued id card photo birth certificate
+    pronounced pronounce pronunciation phonetic phonetically spelling spell prefer preferred nickname
+    called call address refer known go wished wish correspondence communication communications
+    during process interview and
+""".split())
+_EMPLOYMENT = frozenset("""
+    employer employed employ employs employing employment organization organisation company firm
+    business work working position occupation job role professional title designation hold holding
+    held occupied occupy serve serving official name workplace place
+""".split())
+
+
 def _personal(q, terms, candidates):
-    if re.search(r"\b(?:of|for) (?:your|the|a|an) (?:manager|lead|boss|teacher|team|client|agent|customer|applicant.s)\b|\w+'s\b", q):
+    if re.search(r"\\w+'s\\b|[/&+]", q):
         return None
-    if terms & {'manager','boss','advisor','mentor','supervisor','instructor','teacher','client',
-                'team','coworker','preferred-location','payroll','contract','region','abbreviation',
-                'grew','growing','raised','originally','native','origin','assigned','family-member',
-                'destination','headquarters','registered','remote','nearest','commute','email','phone',
-                'number','website','salary','responsibilities','duties','industry','size','school','university',
-                'unemployed','prospective','hiring','alternate','alternative','intended','other','second',
-                'former', 'prior', 'past', 'previous', 'next', 'future', 'recent', 'latest',
-                'born', 'citizen', 'citizenship', 'origin', 'nationality', 'visa', 'school'}:
-        return None
-    if 'birth' in terms and 'certificate' not in terms:
-        return None
-    if re.search(r'\b(?:relocat\w*|mov\w*|planning|intend|desired|target|office|interested|applying)\b', q):
-        return None
-    if (terms & {'name','surname','forename','nickname','called'} or 'call you' in q or 'address you' in q or 'refer to you' in q or 'call you' in q):
-        if terms & {'company','organization','business','employer','firm','role','position','title',
-                    'team','project','product','middle','initials','maiden','alias','signature','email'}:
-            return None
-        if terms & {'phonetic','pronunciation','pronounce','pronounced'}:
+    payload = terms - _REQUEST
+    if (payload <= _PERSON and terms & {'name','surname','forename','nickname','called','call','refer','address','go'}):
+        if terms & {'phonetic','pronunciation','pronounce','pronounced','phonetically'}:
             return 'identity.name_pronunciation' if 'identity.name_pronunciation' in candidates else None
         choices = {k for k,v in NAMES.items() if v & terms}
         if 'identity.preferred_name' in choices and len(choices) > 1:
@@ -61,34 +76,28 @@ def _personal(q, terms, candidates):
         if len(choices) == 1:
             name = choices.pop()
             return name if name in candidates else None
-    if terms & {'prefer', 'preferred','want','would','should','choose','like','from','worksite','workplace'}:
+    if terms & {'prefer','preferred','want','would','should','like','from'}:
         return None
-    places = {key for key, nouns in RESIDENCE.items() if nouns & terms}
-    if places:
-        if len(places) != 1 or terms & {'employer','company','work','working','job','school','permanent',
-                                        'county','tax','payroll','mailing','shipping','billing','codepoint'}:
+    if payload <= _ADDRESS:
+        places = {key for key, nouns in RESIDENCE.items() if nouns & terms}
+        if len(places) > 1 and q.startswith('state '):
+            places.discard('identity.state')
+        if len(places) != 1:
             return None
         place = places.pop()
         if 'code' in terms and place != 'identity.postal_code':
             return None
-        if re.search(r'\b(?:went|study|studied|studying|attended|attending|hire|hired|employed|hometown|'
-                     r'vote|voting|grew|lived|resided|travel|visiting|preference|offices?|headquartered|'
-                     r'eligible|pay|based company|employers?|willing|open|accept|interview|authorized)\b', q):
-            return None
-        if 'address' in terms and ('and' in terms or 'street' in terms):
-            return None
         return place if place in candidates else None
-    if terms & {'address','location','contact','department','employer-sponsored','start','end','date','when','how','why'}:
-        return None
-    if 'employment.current_company' in candidates and re.search(
-            r'^(?:who|whom|for whom|which (?:firm|company)) (?:do|are) you (?:currently )?(?:work|working|employed) (?:for|by)(?: today| now)?$', q):
-        return 'employment.current_company'
-    if not terms & {'current','currently','present','presently','now','today','moment','employs'}:
+    if not payload <= _EMPLOYMENT:
         return None
     if terms & {'title','role','position','designation','occupation'}:
-        return 'employment.current_title' if 'employment.current_title' in candidates else None
-    if terms & {'employer','employs','organization','organisation','company','firm','business'}:
-        return 'employment.current_company' if 'employment.current_company' in candidates else None
+        if terms & {'current','currently','present','presently','now','today','moment','hold','occupy'}:
+            return 'employment.current_title' if 'employment.current_title' in candidates else None
+    if ('employment.current_company' in candidates and
+            (terms & {'employs','employing'} or terms & {'who','whom'} and terms & {'work','working','employed'}
+             or terms & {'current','currently','present','presently','now','today','moment'}
+             and terms & {'employer','organization','organisation','company','business','firm'})):
+        return 'employment.current_company'
 
 
 def _legal(q, terms, country, candidates):
@@ -184,15 +193,15 @@ _EXPERIENCE = frozenset("""
     what how many much total number of in the a an your you have has did is are do any can could please
     ever previously prior before previous personally yourself practical real direct actual hands-on hands
     on professional professionally job jobs work working worked experience experienced using used use
-    utilization utilized utilizing utilise utilised done doing involve involved involved employed interacting interact interacted tried had gained spent time years year yrs count duration long would been with by as
+    utilization utilized utilizing utilise utilised done doing involve involved employed interacting interact interacted tried had gained spent time years year yrs count duration long would been with by as
     for during at career to this that tool technology software language background capacity setting
     skills skill set list enter indicate specify quantify provide share tell us state describe amount
     cumulative combined altogether overall roughly approximately estimate nearest measured expressed
     real-world firsthand first-hand put tooling worksite workplace role roles through across course
     practiced practice apply applied applying before past previously day-to-day duties environments
     environment context contexts tasks position positions part directly individually personal
-    working hands-on accumulated length measured involvement time total sum years
-    give report indicate state answer whether tell us know if ever
+    accumulated length involvement sum
+    give report answer whether know
 
 """.split())
 
@@ -225,6 +234,54 @@ def skill_frame(q, kind):
     professional = bool(terms & {'professional', 'professionally', 'workplace', 'jobs','job','career','roles','role'}
                         or re.search(r'\bat work\b|\b(?:employment|employed|duties|positions?|worksite|day-to-day)\b', q))
     slots = dict(skill=subject)
+    if years:
+        slots.update(unit='years', context='professional' if professional else 'general')
+    elif professional:
+        slots['context'] = 'professional'
+    return family, slots
+
+
+@lru_cache(maxsize=2048)
+def tool_assertion(q, kind):
+    """Identify the tool first, then ask the encoder about the surrounding predicate."""
+    from .tailoring_keywords import TOOLS, SKILL_NAMES
+    if (kind not in ('boolean', 'single_select', 'number', 'text') or len(q) > 180
+            or CONDITIONAL.search(q) or OTHER_SUBJECT.search(q)):
+        return None
+    names = {t.casefold() for t in TOOLS} | set(SKILL_NAMES) | {
+        'c', 'r', 'ruby', 'php', 'sentry', 'kotlin', 'scala', 'swift', 'node.js', 'golang',
+        'gcp', 'azure', 'linux', 'mysql', 'redis', 'kafka', 'databricks', 'salesforce', 'sap'}
+    found = list(re.finditer(r'(?<![\w+#.])(?:' + '|'.join(map(re.escape, sorted(names, key=lambda s:(-len(s),s)))) + r')(?![\w+#.])',q))
+    if len(found) != 1:
+        return None
+    item = found[0]
+    rest = q[:item.start()] + ' ' + q[item.end():]
+    if re.search(r'[\d+&/;:#]',rest):
+        return None
+    terms = set(re.findall(r'[\w-]+',rest))
+    if terms - _EXPERIENCE - _REQUEST - {'doing','done','used','put','toolkit','part','involving','included',
+            'include','includes','involved','utilized','utilised','utilise','utilize','exercised','exercising',
+            'previously','prior','past','earlier','tasks','task','projects','project','real-world','get','got',
+            'chance','opportunity','worked','hands-on','day','counting','writing','written','wrote','code','coding'}:
+        return None
+    if terms & {'would','should','want','like','current','currently','presently','today','now','prefer','can','could'}:
+        return None
+    years = bool(terms & {'years','year','yrs'})
+    if years and kind in ('boolean','single_select'):
+        return None
+    if not years and (kind not in ('boolean','single_select') or terms & {'how','much','many','describe'}):
+        return None
+    if not terms & {'experience','experienced','background','used','use','using','worked','working','utilized',
+                    'utilised','utilizing','hands-on','applied','practice','involved','included','done'}:
+        return None
+    masked = q[:item.start()] + 'python' + q[item.end():]
+    family = 'experience.skill_duration' if years else 'experience.skill'
+    top, score = neighbors(masked)[0]
+    if top != family or score < .5:
+        return None
+    professional = bool(terms & {'professional','professionally','career','workplace','job','jobs','role','roles',
+                                 'position','positions','employed','duties','worksite'} or 'at work' in rest)
+    slots = {'skill': SKILL_NAMES.get(item[0], item[0])}
     if years:
         slots.update(unit='years', context='professional' if professional else 'general')
     elif professional:

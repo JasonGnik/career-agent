@@ -9,7 +9,7 @@ from .ats_consent import human_only
 from .ats_locations import label_country
 from .posting_guard import clean_posting
 from .profile_projection import country_name
-from .semantic_questions import OTHER_SUBJECT, semantic_frame, skill_frame
+from .semantic_questions import OTHER_SUBJECT, semantic_frame, skill_frame, tool_assertion
 from .question_concepts import (clearance_concept, common_label, legal_concept, personal_concept,
                                 prior_employment, technical_experience, travel_concept)
 
@@ -175,7 +175,7 @@ def classify(field, job, *, country=''):
         key = digest([VERSION, family, scope, slots, contract])
         return QuestionSpec(family, slots, scope, field.type, key, fact, reusable)
 
-    if (not q or field.survey or field.file_upload or field.alternative_group or human_only(field)
+    if (not q or field.raw_type == 'phone_country' or field.survey or field.file_upload or field.alternative_group or human_only(field)
             or field.type not in ('text', 'textarea', 'number', 'single_select', 'boolean')
             or question_category(q) in ('demographic', 'consent') or job.get('posting_flag')
             or clean_posting(field.label + ' ' + field.description)[1]):
@@ -231,7 +231,7 @@ def classify(field, job, *, country=''):
         return spec('employment.previous', scope='employer:' + company, employer=company)
     if policy := travel(q) or travel_concept(q):
         return spec('availability.travel', **policy)
-    skill = experience(q)
+    skill = tool_assertion(q, field.type) or experience(q)
     if not skill or ' ' in skill[1]['skill']:
         skill = skill_frame(q, field.type) or skill or technical_experience(q)
     if skill:

@@ -1490,6 +1490,9 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                       if human_only(field) else survey_answer(field, {}, ats=form.ats))
             answers[field.id] = answer.model_dump()
         elif field.type not in ('hidden', 'unsupported', 'file') and not field.alternative_group:
+            if candidate and form.ats == 'greenhouse' and field.raw_type == 'phone_country':
+                answers[field.id] = hosted_answer(field, profile, []).model_dump()
+                continue
             screen = screening_key(field, job['company'])
             if not screen and human_only(field):
                 if proposal := salary_alignment_proposal(field, cfg) or acknowledgement_proposal(field):

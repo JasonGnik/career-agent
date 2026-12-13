@@ -1014,7 +1014,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-v2', profile, supplied, memories().revision, criteria.locations, drafting)
+        return digest('review-v3', profile, supplied, memories().revision, criteria.locations, drafting)
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
