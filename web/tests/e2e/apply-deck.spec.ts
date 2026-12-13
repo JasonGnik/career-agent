@@ -614,7 +614,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   expect(await theme()).toBe('#0c0c0c');
 });
 
-test('opening a manual application loads checked drafts alongside existing materials', async ({page}) => {
+test('manual application waits for Yes before drafting', async ({page}) => {
   const item = {finder_id:7, status:'needs_manual', draft_pending:true,
     job:{company:'Manual Studio', title:'Engineer', ats:'greenhouse'}};
   let drafted = false;
@@ -629,6 +629,9 @@ test('opening a manual application loads checked drafts alongside existing mater
   }}));
   await page.goto('/tracker');
   await page.locator('summary').filter({hasText:'Manual Studio'}).click();
+  await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Existing letter');
+  expect(drafted).toBe(false);
+  await page.getByRole('button', {name:'Yes, draft answers'}).click();
   await expect(page.getByLabel('Proposed answers', {exact:true})).toHaveValue(/I want to build reporting tools/);
   await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Existing letter');
 });
@@ -755,4 +758,31 @@ test('slim deck checks its version and keeps the same fit position after No and 
     await expect(page.locator('article h1')).toHaveText(title);
     await expect(page.locator('.graphite-queue')).toContainText('2 of');
   }
+});
+
+test('Y requests the draft immediately and keeps it for review before applying', async ({page}) => {
+  const card: Card = {finder_id: 5, version: 1, status: 'ready', reason: '', draft_pending: true,
+    job: {company: 'Studio', title: 'Engineer', location: 'Remote', url: 'https://jobs.lever.co/studio/5'},
+    form: {fields: [{id:'why', type:'textarea', label:'Why us?', required:false, options:[]}]}};
+  let drafts = 0;
+  let decisions = 0;
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{},
+    cost_usd:0, unprepared:0, submit_enabled:false}}));
+  await page.route('**/api/apply-deck/5/decision', r => {
+    decisions++;
+    return r.fulfill({json:{}});
+  });
+  await page.route('**/api/apply-deck/5/draft-answers', r => {
+    drafts++;
+    card.draft_pending = false;
+    card.version++;
+    return r.fulfill({json:{status:'complete'}});
+  });
+  await page.goto('/apply');
+  await expect(page.getByRole('button', {name:'Yes, draft answers'})).toBeVisible();
+  expect(drafts).toBe(0);
+  await page.keyboard.press('y');
+  await expect(page.getByRole('button', {name:/Yes .* Apply/})).toBeVisible();
+  expect(drafts).toBe(1);
+  expect(decisions).toBe(0);
 });

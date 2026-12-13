@@ -10,6 +10,7 @@ import time
 from threading import Thread
 from pathlib import Path
 from .store import Store
+from .provider_retry import draft
 from .finder.queue import execute_finder
 from .harness import execute
 from .research import execute_research
@@ -18,7 +19,7 @@ from .campaigns import advance_campaigns
 
 
 def tick(store, *, recover=False, keep_tabs=False):
-    """Run at most one generic queued stage; never wait while holding the lease.
+    """Run one queued stage and service incoming approvals during Finder.
 
     Returns (executed, recovery_finished). A busy journey leaves recovery pending.
     """
@@ -34,9 +35,11 @@ def tick(store, *, recover=False, keep_tabs=False):
         # A queued record alone is not a live owner (launch may have crashed).
         # Only the execution lease excludes this worker, so orphaned records
         # cannot starve unrelated generic preparation work.
-        if not paused:
-            advance_campaigns(store)
-        run = store.claim()
+        run = store.claim(priority_only=True)
+        if not run:
+            if not paused:
+                advance_campaigns(store)
+            run = store.claim()
         if not run:
             from .apply_deck import auto_accept_next
             return (False if paused else auto_accept_next(store)), True
@@ -44,20 +47,40 @@ def tick(store, *, recover=False, keep_tabs=False):
         if agent == 'opportunity':
             execute(store, run)
         elif agent == 'finder':
-            execute_finder(store, run)
-        elif agent == 'apply_deck':
-            from .apply_deck import execute_deck
-            payload = run['payload']
-            card = store.get(run['scope'], 'apply_card', f"finder-{payload['finder_id']}") if keep_tabs and payload['stage'] == 'fill' else None
-            if card and card.get('workday_on_approval'):
-                Thread(target=execute_deck, args=(store, run), name='workday-' + run['id'], daemon=True).start()
+            if keep_tabs:
+                # Keep the execution lease while the daemon serves approvals during discovery.
+                search = Thread(target=execute_finder, args=(store, run), daemon=True)
+                search.start()
+                while search.is_alive():
+                    if urgent := store.claim(priority_only=True):
+                        execute_application(store, urgent, keep_tabs)
+                    else:
+                        search.join(timeout=0.5)
             else:
-                execute_deck(store, run)
+                execute_finder(store, run)
+        elif agent in ('apply_deck', 'draft_answers'):
+            execute_application(store, run, keep_tabs)
         elif agent == 'writing':
             execute_writing(store, run)
         else:
             execute_research(store, run)
         return True, True
+
+
+def execute_application(store, run, keep_tabs):
+    if run['payload']['agent'] == 'draft_answers':
+        try:
+            draft(store, run['scope'], run['payload']['finder_id'], run)
+        except Exception as exc:
+            store.finish(run['scope'], run['id'], 'failed', {'summary': f'Draft failed ({type(exc).__name__})'})
+        return
+    from .apply_deck import execute_deck
+    payload = run['payload']
+    card = store.get(run['scope'], 'apply_card', f"finder-{payload['finder_id']}") if keep_tabs and payload['stage'] == 'fill' else None
+    if card and card.get('workday_on_approval'):
+        Thread(target=execute_deck, args=(store, run), name='workday-' + run['id'], daemon=True).start()
+    else:
+        execute_deck(store, run)
 
 
 def main():

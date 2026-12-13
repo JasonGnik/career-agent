@@ -177,7 +177,9 @@ def finder_router(store, scope):
         try:
             if body.feedback == 'yes':
                 from ..apply_deck import enqueue_prep
-                enqueue_prep(store, scope, job_id, from_finder=True, note=body.note)
+                from ..provider_retry import request_after_prep
+                card = enqueue_prep(store, scope, job_id, from_finder=True, note=body.note)
+                request_after_prep(store, scope, card)
             else:
                 backlog.mark(job_id, body.feedback, body.note, status, backlog_only=True)
         except ValueError as exc:

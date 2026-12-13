@@ -97,7 +97,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const [letter, setLetter] = useState(card.letter ?? '');
   const [skipping, setSkipping] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [drafting, setDrafting] = useState(!!card.draft_pending);
+  const [drafting, setDrafting] = useState(false);
   const [factBusy, setFactBusy] = useState(false);
   const busy = saving || drafting || factBusy;
   const [panel, setPanel] = useState<'answers'|'missing'|'posting'>();
@@ -111,15 +111,6 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const lock = useRef(false);
   const [error, setError] = useState('');
   const editRef = useRef<HTMLTextAreaElement>(null);
-  const draftRequested = useRef(false);
-  useEffect(() => {
-    if (!card.draft_pending || draftRequested.current) return;
-    draftRequested.current = true;
-    setDrafting(true);
-    void api(`/apply-deck/${card.finder_id}/draft-answers`, {method:'POST'}).then(refresh).catch(() => {
-      setError('Could not draft answers. You can enter your own.');
-    }).finally(() => setDrafting(false));
-  }, [card.draft_pending, card.finder_id, refresh]);
   const fields = card.form?.fields.filter(f => f.type !== 'hidden') ?? [];
   const waiting = card.status === 'awaiting_answer';
   const publicWorkday = card.job.ats === 'workday' && !fields.length;
@@ -161,7 +152,24 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const missing = new Set([...summary.missing, ...unanswered].map(f => f.alternative_group || f.id)).size;
   const answerLabel = summary.filled + (summary.filled === 1 ? ' answer drafted' : ' answers drafted');
   const missingLabel = missing + (missing === 1 ? ' missing fact' : ' missing facts');
+  const needsDraft = card.draft_pending && !dirty;
   function approve() {
+    if (needsDraft) {
+      void perform(async () => {
+        setDrafting(true);
+        try {
+          const result = await api<{retry_at?: string}>(`/apply-deck/${card.finder_id}/draft-answers`, {method:'POST'});
+          if (result.retry_at) {
+            setError('Provider limit reached. Retrying automatically at ' + new Date(result.retry_at).toLocaleString());
+          } else {
+            await refresh();
+          }
+        } finally {
+          setDrafting(false);
+        }
+      });
+      return;
+    }
     if (summary.missing.length) {
       setPanel(dirty || waiting ? 'answers' : 'missing');
       return;
@@ -197,7 +205,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       }
       if (!bounds || bounds.bottom <= 0 || bounds.top >= window.innerHeight || busy || skipping) return;
       switch (e.key.toLowerCase()) {
-        case 'y': if (!requiresLive && (!panel || !summary.missing.length)) {e.preventDefault(); approve();} break;
+        case 'y': if (!requiresLive && (needsDraft || !panel || !summary.missing.length)) {e.preventDefault(); approve();} break;
         case 'e': if (showLetter) {e.preventDefault(); editLetter();} break;
         case 'n': e.preventDefault(); void decide('reject',false,reason); break;
         case 'm': e.preventDefault(); toggle('missing'); break;
@@ -297,8 +305,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
                 onClick={() => setReason(reason === note ? '' : note)}>{label}</button>)}
           </div>
           {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
-          <button className="graphite-yes" disabled={busy || requiresLive || (!!panel && !!summary.missing.length)} onClick={approve}>
-            {waiting ? 'Continue application' : 'Yes — Apply'} <kbd aria-hidden="true">Y</kbd></button>
+          <button className="graphite-yes" disabled={busy || requiresLive || (!needsDraft && !!panel && !!summary.missing.length)} onClick={approve}>
+            {needsDraft ? 'Yes, draft answers' : waiting ? 'Continue application' : 'Yes — Apply'} <kbd aria-hidden="true">Y</kbd></button>
         </div>}
     </footer>
   </article>;

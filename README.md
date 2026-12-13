@@ -3,9 +3,9 @@
 Career Agent helps job seekers discover roles and prepare employer applications in
 the background. In **Application review**, check the employer and form answers
 before deciding on each application. The deck uses your saved résumé and fills in
-your cover letter template with the employer and role. It can draft open-ended
-answers from your profile and the posting, then check their claims before showing
-them for editing.
+your cover letter template with the employer and role. Choose **Yes, draft answers** to write
+and check open-ended answers from your profile and the posting. Review the
+result before you approve the application.
 
 Discovery uses public web search (Tavily by default) and configured Greenhouse
 boards. LinkedIn browser search and Easy Apply are disabled. With your permission,
@@ -60,14 +60,14 @@ Review your contact details, search preferences, eligibility, and start date.
 Leave fields blank to skip them. Return to any step to edit saved answers.
 **Optional · Later** holds work stories and skill evidence.
 
-Choose **Model and search** in the interview or open **Settings**.
+Choose **Model and search** in the interview or open **Settings**. Anthropic remains the default. [Subscription setup and retry behavior](docs/apply-deck.md#subscription-providers-and-retries) cover Codex and Claude Code.
 
 1. Choose **Codex CLI** if you already use Codex with ChatGPT. Install it on the server machine and sign in with `codex login --device-auth` if prompted. For **Claude Code CLI**, run `claude auth login` with a Claude subscription. For **Anthropic** or **OpenAI**, paste your own API key.
 2. Click **Test connection**. This checks CLI sign-in or access to the selected API model without generating text or saving the key.
 3. Review the editable defaults of $1 per run and $10 total. The total includes past spending in this workspace. Haiku 5.5 starts at $0.10 input and $0.50 output per million tokens. The app enforces known price floors, including higher rates above 100,000 input tokens for Haiku. Both CLIs use your subscription. OpenAI uses `CAREER_OPENAI_MODEL` (default `gpt-4.1-mini`). Update shared token prices when switching providers or models. Dollar caps still apply to paid search.
 4. Turn on **Live mode**, choose **Save settings**, then **Confirm and save**. This permits provider calls using your profile and job details. Submission stays separate. To pause, turn off live mode and save.
 
-Settings apply to new runs immediately. Restart an interrupted run after changing providers or keys. Blank key fields preserve saved credentials. Keep the data directory private. Each local workspace shares one provider configuration across its browser sessions. Environment overrides take precedence and lock the corresponding fields. Gmail is optional.
+Settings apply to new runs immediately. Restart an interrupted run after changing providers or keys. Blank key fields preserve saved credentials. Keep the data directory private. Each local workspace shares one provider configuration across its browser sessions. Environment overrides take precedence and lock the corresponding fields. Gmail is optional. [Connect Gmail directly or through Composio](docs/gmail.md).
 
 Review your answers and letter template. A profile without explicit `use_example_answers: true` no longer inherits sample eligibility, work history or start dates. Enter your own values. Existing saved letters stay unchanged.
 

@@ -21,6 +21,8 @@ export type Settings = {
   submit_enabled: boolean;
   gmail_connected: boolean;
   gmail_configured: boolean;
+  gmail_provider: 'direct' | 'composio';
+  composio_configured: boolean;
 };
 
 export function useSettings() {
@@ -34,6 +36,22 @@ export function useSettings() {
     return () => { active = false; };
   }, []);
   return { settings, setSettings, error };
+}
+
+function CliStatus() {
+  const [codes, setCodes] = useState<Record<string, string>>();
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Record<string, string>>('/settings/cli', {signal: controller.signal})
+      .then(setCodes).catch(() => {});
+    return () => controller.abort();
+  }, []);
+  if (!codes) return null;
+  return <p>{(['codex', 'claude'] as const).map(name =>
+    <span key={name} style={{display:'block'}}>{providers[name]} · {
+      codes[name] === 'ok' ? 'Signed in' : codes[name] === 'missing_cli' ? 'Not installed' :
+      codes[name] === 'unauthenticated_cli' ? 'Sign in required' : 'Check connection'
+    }</span>)}</p>;
 }
 
 type Amount = 'run_cap_usd' | 'total_cap_usd' | 'input_rate' | 'output_rate';
@@ -105,6 +123,8 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
 
   return <form className="settings-panel" onSubmit={submit} onChange={resetFeedback}>
     <h2>Model and search</h2>
+    {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
+    <CliStatus key={settings.model_provider} />
     {settings.locked.length > 0 && <p>Disabled fields are managed by your environment.</p>}
     <fieldset className="settings-fields" disabled={!!busy}>
       <fieldset className="provider" disabled={locked('model_provider')}>

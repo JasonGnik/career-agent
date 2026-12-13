@@ -8,6 +8,19 @@ from dataclasses import dataclass
 from .store import ident
 
 
+class ProviderLimit(Exception):
+    def __init__(self, retry_after=None):
+        super().__init__('Provider usage limit reached')
+        self.retry_after = retry_after
+
+
+def rate_limit(exc):
+    response = getattr(exc, 'response', None)
+    if getattr(response, 'status_code', None) == 429:
+        delay = response.headers.get('retry-after', '')
+        return ProviderLimit(int(delay) if delay.isdecimal() else None)
+
+
 class BudgetStop(ValueError):
     """A terminal budget decision, never a recoverable tool error."""
 
@@ -120,6 +133,8 @@ class PaidProvider:
             count = self.count_tokens(args)
         except Exception as exc:
             self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "token_count", "error_type": type(exc).__name__, "generation_sent": False})
+            if limit_error := rate_limit(exc):
+                raise limit_error from None
             raise RuntimeError("Provider request failed; see trace phase and error type") from None
         self.store.event(self.scope, self.run_id, "token_count", {**meta, "input_tokens": count, "latency_ms": round((time.monotonic() - counting_started) * 1000)})
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
@@ -153,7 +168,12 @@ class PaidProvider:
                 blocks, stop_reason, usage, response_id, request_id = self.send(args, max_output)
                 break
             except Exception as exc:
-                retry = attempt == 1 and type(exc).__name__ in transient
+                limited = rate_limit(exc)
+                if limited and (self.store.get_run(self.scope, self.run_id) or {}).get('result_type') in ('finder', 'answer_draft'):
+                    self.store.settle(self.scope, charge, 0)
+                    self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'error_type': 'RateLimitError'})
+                    raise limited from None
+                retry = attempt == 1 and (limited is not None or type(exc).__name__ in transient)
                 self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "generation", "error_type": type(exc).__name__,
                     "latency_ms": round((time.monotonic() - started) * 1000), "cost_status": "unknown; reservation retained",
                     "attempt": attempt, "will_retry": retry})

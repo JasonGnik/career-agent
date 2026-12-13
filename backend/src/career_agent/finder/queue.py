@@ -2,6 +2,9 @@
 import json
 
 from ..store import ident, now
+from ..config import settings as provider_settings
+from ..providers import ProviderLimit
+from ..provider_retry import retry
 from .criteria import Criteria
 from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive
 from .sources import MyGreenhouse
@@ -46,6 +49,9 @@ def enqueue(store, scope, submitted=None):
     criteria.validate_for_run()
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
+        db.execute("""UPDATE runs SET status='interrupted' WHERE scope=? AND status='queued'
+            AND json_extract(payload,'$.agent')='finder' AND json_extract(payload,'$.retry_provider')!=?""",
+            (scope, provider_settings()['CAREER_MODEL_PROVIDER']))
         active = db.execute("""SELECT id FROM runs WHERE scope=? AND status IN ('queued','running')
             AND json_extract(payload,'$.agent')='finder' AND coalesce(json_extract(payload,'$.dry_run'),0)=0""",
                             (scope,)).fetchone()
@@ -72,10 +78,13 @@ def latest_run(db, scope):
 
 def execute_finder(store, run):
     payload, scope, run_id = run['payload'], run['scope'], run['id']
+    provider = provider_settings()['CAREER_MODEL_PROVIDER']
     try:
         if payload.get('dry_run'):  # A demo left queued by an older UI must never become a paid run.
             store.finish(scope, run_id, 'interrupted', {'summary': 'Legacy demo closed.'})
             return
+        if payload.get('retry_provider') and payload['retry_provider'] != provider:
+            raise ValueError('Provider changed. Start a new search.')
         _, summary = run_live(store, scope, run_id, Criteria.model_validate(payload['criteria']))
         reason = summary['stop_reason']
         status = {'budget_stop': 'partial', 'failed': 'failed'}.get(reason, 'completed')
@@ -87,6 +96,9 @@ def execute_finder(store, run):
                 status, message = 'partial', warning
             else:
                 message += ' ' + warning
+    except ProviderLimit as exc:
+        retry(store, scope, run_id, payload, exc, provider)
+        return
     except ValueError as exc:
         status, message = 'failed', str(exc)
     except Exception as exc:

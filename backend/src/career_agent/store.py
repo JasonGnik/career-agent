@@ -252,7 +252,7 @@ class Store:
                 ids[agent] = rid
         return ids
 
-    def claim(self):
+    def claim(self, *, priority_only=False):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             experiment = self._experiment_state(db)
@@ -262,7 +262,11 @@ class Store:
                 db.execute("""UPDATE runs SET status='partial', payload=json_set(payload, '$.summary', ?)
                     WHERE status='queued' AND json_extract(payload,'$.agent')='finder'""",
                     ('The shared spending allowance was paused or exhausted before the search started.',))
-            rows = db.execute("SELECT * FROM runs WHERE status='queued' ORDER BY created_at,id").fetchall()
+            rows = db.execute("""SELECT * FROM runs WHERE status='queued'
+                AND coalesce(json_extract(payload,'$.retry_at'),'')<=?
+                AND (?=0 OR json_extract(payload,'$.priority')=1)
+                ORDER BY coalesce(json_extract(payload,'$.priority'),0) DESC, created_at,id""",
+                (now(), priority_only)).fetchall()
             for row in rows:
                 payload = json.loads(row['payload'])
                 if paused and payload.get('agent') != 'apply_deck':

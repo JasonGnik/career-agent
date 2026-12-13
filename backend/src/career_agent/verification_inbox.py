@@ -71,15 +71,14 @@ def mail_parts(payload):
 
 
 def gmail_value(api, query, since, extract, seen, deadline):
-    rows = api.list(userId='me', q=f'{query} after:{int(since.timestamp()) - 1}',
-                    maxResults=20, includeSpamTrash=False).execute()
+    rows = api.search(f'{query} after:{int(since.timestamp()) - 1}', 20)
     after_ms = int(since.timestamp() * 1000)
     for row in rows.get('messages', []):
         if monotonic() >= deadline:
             break
         if row['id'] in seen:
             continue
-        mail = api.get(userId='me', id=row['id'], format='full').execute()
+        mail = api.message(row['id'])
         seen.add(row['id'])
         if not after_ms <= int(mail.get('internalDate') or 0) <= datetime.now(timezone.utc).timestamp() * 1000:
             continue
@@ -143,7 +142,7 @@ class VerificationInbox:
         reason = 'No matching verification email arrived before the Gmail wait expired.'
         with waiting_file(path, marker, {**details, 'requested_at': requested_at.isoformat()}) as read:
             try:
-                api = self.tools.service('gmail', 'v1').users().messages()
+                api = self.tools.messages()
             except FileNotFoundError:
                 api, reason = None, 'Gmail is not connected.'
             except Exception:

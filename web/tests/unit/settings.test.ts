@@ -10,6 +10,7 @@ const settings: Settings = {
   anthropic_key_set: true, tavily_key_set: false, live_enabled: false, submit_enabled: false,
   run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
   locked: [], read_only: false, gmail_connected: false, gmail_configured: false,
+  gmail_provider: 'direct', composio_configured: false,
 };
 
 function render(changes: Partial<Settings>) {

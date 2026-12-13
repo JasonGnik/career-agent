@@ -25,6 +25,7 @@ from .ats_forms import PostingClosed
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
 from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
 from .config import readiness
+from .providers import ProviderLimit
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
                            load_profile, model_question, motivation_question, posting_salary,
                            project_outcome_parent, refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
@@ -108,9 +109,9 @@ def transition(db, scope, card, status, **changes):
     _write(db, scope, 'application', key, record, stamp)
 
 
-def queue(db, scope, job_id, stage, offline):
+def queue(db, scope, job_id, stage, offline, *, priority=True):
     rid = ident()
-    payload = dict(agent='apply_deck', stage=stage, finder_id=job_id, offline=offline)
+    payload = dict(agent='apply_deck', stage=stage, finder_id=job_id, offline=offline, priority=priority)
     db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (rid, scope, 'queued', json.dumps(payload), now()))
     return rid
 
@@ -200,6 +201,9 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
                         (current['status'] == 'unsupported' and current['job'].get('ats') == 'workday')):
                     raise ValueError('Only reviewable cards and finished dry-run attempts can be refreshed.')
             elif not upgrade and (from_finder or current['status'] != 'needs_manual' or current.get('accepted_at')):
+                if not from_review and current['status'] == 'preparing':
+                    db.execute("UPDATE runs SET payload=json_set(payload,'$.priority',1) WHERE id=? AND status='queued'",
+                               (current['prep_run_id'],))
                 return current
         job = json.loads(row['posting'])
         if (existing and upgrade) or submission_identity(job.get('employer_url') or job.get('url')):
@@ -207,7 +211,7 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         assessment = json.loads(row['assessment'] or '{}')
         job.update({k: assessment[k] for k in ('salary','employment_type') if not job.get(k) and assessment.get(k)})
         job.update(overall=row['overall'], band=verdict_band(row['overall']) if row['overall'] is not None else None)
-        rid = queue(db, scope, job_id, 'prepare', offline)
+        rid = queue(db, scope, job_id, 'prepare', offline, priority=not from_review)
         card = current if existing else {}
         if existing and upgrade:
             card = {k:current[k] for k in ('version','cost_usd') if k in current}
@@ -554,7 +558,7 @@ def can_write_drafts(db, scope, card, *, include_offline=False):
 DRAFT_ERROR = 'The model could not draft this answer. Enter your own answer.'
 
 
-def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=False):
+def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=False, run_id=None):
     result = dict(draftable=0, drafted=0, unavailable=0)
     if not dry_run:
         if not readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']:
@@ -579,7 +583,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         result['draftable'] = len(questions)
         if dry_run or not questions:
             return result
-        run_id = ident()
+        run_id = run_id or ident()
         unavailable = Answer(source='draft unavailable',
                              reason='The saved facts and posting did not support a draft. Enter your own answer.')
         try:
@@ -593,6 +597,8 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
                 _, proposals, citations, _ = write_materials(
                     call, job, facts, questions, voice_sample=voice, include_letter=False,
                     motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])
+        except ProviderLimit:
+            raise
         except Exception as exc:
             store.event(scope, run_id, 'answer_draft_error', {'error_type': type(exc).__name__})
             proposals, citations = {}, []

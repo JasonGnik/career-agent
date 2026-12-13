@@ -32,27 +32,29 @@ function ManualMaterials({path, draftId}: {path: string; draftId?: number}) {
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [answer, setAnswer] = useState('');
-  const [drafting, setDrafting] = useState(draftId != null);
+  const [drafting, setDrafting] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const [retryAt, setRetryAt] = useState('');
   useEffect(() => {
     const controller = new AbortController();
     const {signal} = controller;
     async function load() {
-      setDrafting(draftId != null);
-      const initial = await api<Materials>(path, {signal});
-      if (signal.aborted) return;
-      setMaterials(initial);
-      if (draftId != null) {
-        await api(`/apply-deck/${draftId}/draft-answers`, {method:'POST', signal});
-        const updated = await api<Materials>(path, {signal});
-        if (!signal.aborted) setMaterials(updated);
+      if (draftId != null && requested) {
+        setDrafting(true);
+        const result = await api<{retry_at?: string}>(`/apply-deck/${draftId}/draft-answers`, {method:'POST', signal});
+        if (result.retry_at) setRetryAt(result.retry_at);
       }
+      const updated = await api<Materials>(path, {signal});
+      if (!signal.aborted) setMaterials(updated);
     }
     load().catch(cause => {
       if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load proposed materials.');
     }).finally(() => { if (!signal.aborted) setDrafting(false); });
     return () => controller.abort();
-  }, [path, draftId, attempt]);
+  }, [path, draftId, attempt, requested]);
   return <div className="apply-fields">
+    {draftId != null && !requested && <button className="finder-new" onClick={() => setRequested(true)}>Yes, draft answers</button>}
+    {retryAt && <p role="status">Provider limit reached. Retrying automatically at {new Date(retryAt).toLocaleString()}</p>}
     {drafting && <p role="status">Drafting answers from your profile and résumé…</p>}
     {!drafting && !materials && !error && <p role="status">Loading proposed materials…</p>}
     {error && <><p role="alert">{error}</p>
