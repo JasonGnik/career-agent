@@ -85,6 +85,24 @@ def classify(field, job, *, country=''):
     if re.search(r'\b(?:referr?er|referral|reference|emergency|dependent|previous|alternate|manager|supervisor|employer address|school)\b', context[0]):
         return restricted()
 
+    binary = field.type == 'boolean' or field.type == 'single_select' and options == ['no', 'yes']
+    if country == 'United States' and binary:
+        if re.fullmatch(
+                r'are you (?:currently )?(?:legally )?authori[sz]ed to work '
+                r'(?:without (?:any )?restrictions? in (?:the )?(?:united states|u\.?s\.?)|'
+                r'in (?:the )?(?:united states|u\.?s\.?) (?:for any employer )?without (?:any )?restrictions?)', q):
+            # A two-option select and a checkbox encode the same assertion.
+            if context[0] in ('', 'questions', 'application') or re.fullmatch(
+                    r'please answer (?:carefully|thoroughly)(?: for the best chances of being considered)?', context[0]):
+                contract[:] = ['yes-no']
+            return spec('eligibility.unrestricted', scope=country, country=country.casefold(),
+                        timing='now', restrictions='none')
+        if re.fullmatch(r'(?:this (?:position|role) requires (?:us|u\.s\.|united states) citizenship\. '
+                        r'do you meet (?:this|these) requirements?|are you a (?:us|u\.s\.|united states) citizen)', q):
+            return spec('eligibility.citizenship', scope=country, country=country.casefold())
+    if country and field.type == 'single_select' and q == 'what is your current right to work status':
+        return spec('eligibility.immigration_status', scope=country, country=country.casefold(), timing='now')
+
     label = re.sub(r'^(?:please )?(?:(?:what|who) is your |(?:enter|select|provide) (?:your |the )?|your )?', '', q)
     for name, pattern in IDENTITY.items():
         if re.fullmatch(pattern, label):
@@ -148,9 +166,11 @@ def canonical_response_key(field, job, *, country=''):
     from .deck_answers import response_key
 
     old = response_key(field, job)
+    spec = classify(field, job, country=country)
+    if spec.family in ('eligibility.unrestricted', 'eligibility.citizenship', 'eligibility.immigration_status'):
+        return 'application.response.choice-' + spec.question_key
     if not old:
         return None
-    spec = classify(field, job, country=country)
     if spec.family == 'sensitive.personal':
         return None
     if spec.reusable or spec.family != 'application.contextual' or field.section or re.search(

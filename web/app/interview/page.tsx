@@ -156,6 +156,7 @@ export default function InterviewPage() {
   const showingFacts = topic === 'missing' || (remaining && !field);
   const factIndex = remaining && showingFacts ? index - queue.pending.length : index;
   const fact = facts?.[factIndex];
+  const affectedCards = new Set(fact?.occurrences?.map(o => o.finder_id)).size;
   const profileLeft = queue.pending.length - index;
   const pending = optional?.pending[index];
   const story = editing ?? (pending && { id: pending.id, label: pending.prompt, answer: '' });
@@ -308,7 +309,9 @@ export default function InterviewPage() {
           {showingFacts && (factsError ? <>
             <p role="alert">{factsError}</p><button onClick={refreshFacts}>Try again</button>
           </> : !facts ? 'Checking your deck…' : fact ? <>
-            <p>{fact.companies.join(' · ')} · Saved answers carry over to matching questions.</p>
+            <p>{fact.companies.join(' · ')} · {affectedCards > 1
+              ? `Answer once for ${affectedCards} applications.`
+              : 'Saved answers carry over to matching questions.'}</p>
             <MissingFact key={fact.finder_id + '/' + fact.field_id} fact={fact} disabled={busy} onBusy={setBusy}
               onSaved={async answer => {
                 setTurns(current => [...current, { prompt: fact.label, reply: answer, confirmation: 'Saved to your profile and answers.' }]);

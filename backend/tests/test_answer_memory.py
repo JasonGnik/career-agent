@@ -190,3 +190,36 @@ def test_clearance_responses_require_same_jurisdiction(tmp_path):
     snapshot = MemorySnapshot(store, LOCAL_SCOPE)
     assert resolve_question(snapshot, question, OTHER, country='Canada').value == 'Yes'
     assert resolve_question(snapshot, question, OTHER, country='United States').state == 'ask'
+
+
+def test_unrestricted_answer_never_establishes_other_legal_assertions(tmp_path):
+    question = control('Are you authorized to work without restriction in the United States?', 'boolean')
+    store = Store(tmp_path)
+    key = canonical_response_key(question, JOB, country='United States')
+    assert key
+    with store.db() as db:
+        _replace(db, LOCAL_SCOPE, _manual_fact(key, 'Yes'), now())
+    snapshot = MemorySnapshot(store, LOCAL_SCOPE)
+    assert resolve_question(snapshot, question, OTHER, country='United States').value == 'Yes'
+    for country in ('', 'Canada'):
+        assert not resolve_question(snapshot, question, JOB, country=country).value
+    for label in ('Are you a US citizen?', 'Are you legally authorized to work in the United States?',
+                  'Will you need sponsorship to work in the US?', 'Do you hold an active security clearance?'):
+        assert not resolve_question(snapshot, control(label, 'boolean'), OTHER, country='United States').value
+    for field in (question.model_copy(update={'section': 'Please answer for your spouse'}),
+                  question.model_copy(update={'description': 'For the next five years'}),
+                  question.model_copy(update={'survey': True})):
+        assert not resolve_question(snapshot, field, OTHER, country='United States').value
+
+
+def test_contextual_clearance_answer_survives_refresh_only_in_original_scope(tmp_path):
+    store = Store(tmp_path)
+    question = control('This role requires active clearance. Do you meet this condition?', 'boolean')
+    key = canonical_response_key(question, JOB, country='United States')
+    assert key
+    with store.db() as db:
+        _replace(db, LOCAL_SCOPE, _manual_fact(key, 'No'), now())
+    snapshot = MemorySnapshot(store, LOCAL_SCOPE)
+    assert resolve_question(snapshot, question, JOB, country='United States').value == 'No'
+    assert not resolve_question(snapshot, question, JOB, country='Canada').value
+    assert not resolve_question(snapshot, question, OTHER, country='United States').value

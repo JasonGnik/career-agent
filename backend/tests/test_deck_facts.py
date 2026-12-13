@@ -280,3 +280,23 @@ def test_reopening_prepared_cards_replaces_stale_contact_only(client):
         'question_id':'email', 'answer':'changed@example.org'}).is_success
     values = {c['finder_id']: c['answers']['story']['value'] for c in details(client)}
     assert values == {1:'changed@example.org', 2:'original@example.invalid'}
+
+
+def test_unrestricted_interview_choice_resolves_two_controls_with_one_answer(client):
+    store = client.app.state.store
+    for i, label, kind, options in [
+        (1, 'Are you authorized to work without restriction in the United States?', 'single_select',
+         [dict(label='Yes', value='y'), dict(label='No', value='n')]),
+        (2, 'Are you legally authorized to work in the United States for any employer without any restrictions?',
+         'boolean', []),
+    ]:
+        add_card(store, i, label, kind, options)
+        card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+        card['form']['country'] = 'United States'
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    fact, = client.get(FACTS).json()['facts']
+    assert fact['count'] == 2
+    assert client.post(FACTS, json={**BODY, 'choice': 'No'}).is_success
+    assert not client.get(FACTS).json()['facts']
+    assert {c['finder_id']: (c['status'], c['answers']['story']['value']) for c in details(client)} == {
+        1: ('ready', 'n'), 2: ('ready', 'No')}

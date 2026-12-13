@@ -2591,3 +2591,23 @@ def test_drafting_reserves_relevant_redacted_interview_evidence_outside_finder(s
     assert len(evidence) == 16
     assert any(f['id'] == story['id'] and 'automated invoices' in f['quote'] for f in evidence)
     assert 'joe@example.invalid' not in json.dumps(evidence)
+
+
+def test_repeated_refresh_keeps_payroll_location_reviewable(store):
+    question = field('Where do you plan on working from (for payroll tax purposes)?', 'location')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [question]})
+    profile, _, cfg = load_profile(store, SCOPE)
+    answers = {question.id: Answer().model_dump()}
+    for city in ('Chicago, IL', 'Seattle, WA'):
+        profile['location'] = city
+        refresh_profile_answers(form, {'company': 'Studio'}, answers, lambda: (profile, cfg, {}))
+        assert answers[question.id]['value'] == city
+        assert answers[question.id]['needs_review']
+
+
+def test_old_clearance_default_requires_current_evidence(store):
+    question = field('This role requires active security clearance. Do you meet this requirement?', 'boolean')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [question]})
+    answers = {question.id: Answer(source='standard answer', value='No', needs_review=False).model_dump()}
+    refresh_profile_answers(form, {'company': 'Studio'}, answers, lambda: ({}, ApplyProfile(), {}))
+    assert not answers[question.id]['value']

@@ -112,7 +112,7 @@ def resolve_question(snapshot, field, job, *, country=''):
         return result('blocked', 'Use the dedicated control.')
     if spec.family.startswith('eligibility.') and country and spec.slots.get('country'):
         from .profile_projection import country_name
-        if country_name(country).casefold() != spec.slots['country']:
+        if country_name(country).casefold() != spec.slots['country'].casefold():
             return result('blocked', 'The posting and question countries differ.')
 
     def render(row, text, confidence, reason):

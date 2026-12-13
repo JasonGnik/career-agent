@@ -200,6 +200,7 @@ test('one fact covers two jobs, followed by a checked paragraph from raw notes',
   await page.goto('about:blank');
   await page.goto('/interview#missing');
   await expect(page.getByText(/Apples · Oranges/)).toBeVisible();
+  await expect(page.getByText(/Answer once for 2 applications/)).toBeVisible();
   await expect(page.getByText('Describe a launch.')).toHaveCount(0);
   await page.getByRole('button', { name: /Draft B/ }).click();
   await expect(page.getByText('Created a booking tool.', { exact: true })).toBeVisible();

@@ -777,7 +777,7 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
                 return standard(value, 'Matched your work eligibility profile.', 'profile.' + legal_key.replace(':', '.'))
         return None
     # Country-specific legal answers use the dedicated timing and conflict checks above.
-    if (not legal_key and (not key or key.startswith(('travel:', 'previous-employment:')))
+    if (not legal_key and (not key or key.startswith(('travel:', 'previous-employment:', FULL_TIME_DEGREE_ENROLLMENT + '\n')))
             and not human_only(field) and not job.get('posting_flag')):
         if resolved := memory_answer(field, job, memories, country):
             return resolved
@@ -1422,6 +1422,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 continue
             source = stored.get('source', '')
             if (stored.get('memory') or source == 'profile.response'
+                    or source in ('standard answer', 'answer memory') and 'clearance' in normalize(field.label)
                     or field.type in ('text', 'textarea') and source == 'experience draft'
                     or field.type in ('text', 'textarea') and source == 'workplace proposal'
                     and normalize(field.label).startswith('while ') and 'nights and weekend' in normalize(field.label)):
@@ -1460,7 +1461,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
             answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg, country=country, profile=profile)
             if answer and (answer.source in ('answer memory', 'standard answer', 'eligibility proposal', 'workplace proposal',
                                              'source proposal')
-                           or answer.value and (not stored.get('value') or is_eligibility)):
+                           or answer.value and (not stored.get('value') or is_eligibility or refresh_contact)):
                 answers[field.id] = answer.model_dump()
             elif candidate and not field.survey and (not stored.get('value') or refresh_fact or source == CHOICE_PROPOSAL) and (
                     fact := from_candidate_facts(field, job, profile, cfg, evidence, memories, form.ats, country)):
