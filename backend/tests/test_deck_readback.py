@@ -1,0 +1,83 @@
+"""Offline replicas of the Parloa, Together AI and Lever readbacks."""
+import pytest
+
+from career_agent import deck_browser
+from career_agent.ats_drafting import Draft
+from career_agent.ats_filler import equivalent
+from career_agent.ats_schema import ApplicationForm, FormField, coverage
+
+
+@pytest.fixture
+def dry_run(tmp_path, monkeypatch):
+    def run(ats, markup, fields, values):
+        def open_browser(pw, *, live):
+            assert not live
+            browser = pw.chromium.launch(headless=True)
+            context = browser.new_context()
+            context.on('page', lambda page: page.route('**/*', lambda route: route.fulfill(
+                content_type='text/html; charset=utf-8', body=f'<form id="application-form">{markup}</form>')))
+            return browser, context
+
+        monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
+        form = ApplicationForm(ats=ats, board='example', job_id='1', title='Engineer',
+                               apply_url='https://example.invalid/application', source_url='', fields=fields)
+        draft = Draft(answers={f.id: {'value': values.get(f.id)} for f in fields}, **coverage(fields, set(values)))
+        result = deck_browser.fill_approved(form, draft, {}, {}, 'Example', tmp_path/'proof.png')
+        assert not result['submit_clicked']
+        return result
+    return run
+
+
+def test_parloa_location_survives_delayed_selection_and_state_expansion(dry_run):
+    location = FormField(id='_systemfield_location', name='_systemfield_location', label='Location',
+                         type='location', raw_type='Location', required=True)
+    markup = """
+        <div data-field-path="_systemfield_location"><input role="combobox" required></div>
+        <div role="option">Chicago, Illinois, United States</div>
+        <div role="option">Chicago Heights, Illinois, United States</div>
+        <script>
+        document.querySelector('[role=option]').onclick=()=>{
+            const input=document.querySelector('input');
+            setTimeout(()=>input.value='Chicago, IL',120);
+        };
+        </script>"""
+    result = dry_run('ashby', markup, [location], {location.id: 'Chicago, IL, United States'})
+    assert result['status'] == 'dry_run_filled'
+    assert result['readback'][0]['value'] == 'Chicago, IL'
+    for rejected in ('Chicago', 'Chicago, OH', 'Chicago Heights, IL', 'Chicago, IL, Canada', ''):
+        assert not equivalent(location, rejected, 'Chicago, Illinois, United States')
+
+
+RESUME = FormField(id='resume', name='resume', label='Resume', type='file', raw_type='file',
+                   file_upload=True, required=True, alternative_group='resume')
+
+
+@pytest.mark.parametrize('message', ['dry-run-resume.pdf failed to upload', "Couldn’t auto-read resume."])
+def test_upload_error_beats_retained_file_and_matching_hash(dry_run, message):
+    markup = f"""<input type="file" id="resume"><div data-state="pending"></div>
+        <script>
+        resume.onchange=()=>setTimeout(()=>{{
+            const status=document.querySelector('div');
+            status.innerText="{message}";
+            status.removeAttribute('data-state');
+        }}, 150)
+        </script>"""
+    result = dry_run('lever', markup, [RESUME], {'resume': 'resume'})
+    assert result['status'] == 'needs_manual' and 'upload' in result['reason']
+    assert result['readback'][0]['status'] == 'upload unverified'
+    assert result['readback'][0]['sha256']
+
+
+@pytest.mark.parametrize('required', [True, False])
+def test_blank_survey_never_waives_a_required_field(dry_run, required):
+    fields = [
+        FormField(id='resume_text', name='resume_text', label='Resume', type='textarea',
+                  raw_type='textarea', required=True, alternative_group='resume'),
+        RESUME,
+        FormField(id='gender', name='gender', label='Gender', type='single_select',
+                  raw_type='select', required=required, survey=True),
+    ]
+    result = dry_run('greenhouse', '<input type="file" id="resume">', fields, {'resume': 'resume'})
+    assert result['status'] == ('needs_manual' if required else 'dry_run_filled')
+    assert [row['status'] for row in result['readback']] == [
+        'intentionally blank', 'filled', 'blank' if required else 'intentionally blank']

@@ -1,3 +1,5 @@
+.settings-submit { margin-left: auto; color: var(--color-muted); font: 500 13px/1.5 var(--font-mono), monospace; }
+.settings-submit[data-live="true"] { color: var(--color-danger); }
 .settings-page { max-width: 1080px; margin: 42px auto 72px; padding: 0 28px; }
 .settings-page h1 { margin-bottom: 24px; font-size: clamp(30px, 4vw, 40px); line-height: 1.1; letter-spacing: var(--tracking-snug); }
 .settings-columns { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(290px, 1fr); gap: 24px; align-items: start; }

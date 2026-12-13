@@ -278,3 +278,13 @@ test('returning users see only open questions, then missing facts from the deck'
   await expect(page.getByText('Saved in your profile (11)')).toBeVisible();
   expect(writes).toEqual(['POST profile/onboarding/answers']);
 });
+
+test('saved Finder workplace wins over an inferred city preference', async ({ page }) => {
+  const { writes } = await setup(page, 'Chicago, IL', { workplace_types: 'Remote' });
+  await topic(page, 'search');
+  await click(page, 'Skip question');
+  await click(page, 'Skip question');
+  await expect(page.getByRole('button', { name: 'Remote', pressed: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Onsite', pressed: false })).toBeVisible();
+  expect(writes).toEqual([]);
+});

@@ -1,10 +1,17 @@
 """First-run prompts and the facts that feed applications and Finder."""
 import json
+from datetime import date, timedelta
 from pathlib import Path
 from typing import TypedDict
 
-from .career_interview import _answer_fact, _money, next_questions
-from .profile_projection import usable
+from .career_interview import PROMPTS as INTERVIEW_PROMPTS, _answer_fact, _money, _question_identity, next_questions
+from .deck_answers import private_profile
+from .finder.options import ROLES, Selections, migrate, unique
+from .finder.preferences import load_preferences
+from .finder.queue import parse_settings, stored_settings
+from .profile_facts import profile_facts
+from .profile_import import location_parts
+from .profile_projection import flatten_application, usable
 
 
 class Question(TypedDict):
@@ -14,6 +21,7 @@ class Question(TypedDict):
     type: str
     answer: str
     fact_id: str | None
+    source: str | None
 
 
 FIRST_RUN: dict[str, tuple[str, ...]] = {
@@ -38,6 +46,74 @@ if not path.is_file():
 PROMPTS = {q['id']: q for q in json.loads(path.read_text(encoding='utf-8'))['questions']}
 
 
+def _finder_answers(saved):
+    if not saved or saved.get('from_interview'):
+        return {}
+    criteria = parse_settings(saved)
+    if isinstance(criteria, Selections):
+        roles = [*criteria.role_categories, *criteria.custom_roles]
+        cities, workplace = criteria.cities, criteria.workplace
+    else:
+        roles = criteria.target_roles or criteria.seed_titles
+        cities, workplace = criteria.locations, migrate(criteria).workplace
+    return {
+        'criteria.target_roles': roles,
+        'criteria.locations': cities,
+        'criteria.remote': [mode.lower().replace('-', '') for mode in workplace],
+        'criteria.salary_floor': {'amount': criteria.salary_min, 'currency': 'USD'} if criteria.salary_min is not None else None,
+    }
+
+
+def _apply_answers(path):
+    try:
+        private = private_profile(path)
+    except (ValueError, OSError):
+        return {}
+    values = flatten_application(private.model_dump(exclude_unset=True))
+    if private.location:
+        location = location_parts(private.location) if isinstance(private.location, str) else private.location.model_dump()
+        if city := location.get('city'):
+            values['identity.city'] = city
+    if private.salary_floor is not None:
+        values['criteria.salary_floor'] = {'amount': private.salary_floor, 'currency': 'USD'}
+    if 'start_date_offset_days' in private.model_fields_set:
+        values.setdefault('criteria.start_date', (date.today() + timedelta(days=private.start_date_offset_days)).isoformat())
+    if private.work_authorized_us is not None:
+        values['application.work_authorization.United States'] = private.work_authorized_us
+    if private.needs_sponsorship is not None:
+        values['application.visa_sponsorship.United States'] = private.needs_sponsorship
+    return {key: value for key, value in values.items() if key in FACT_KEYS or key in INTERVIEW_PROMPTS
+            or key.startswith(('application.work_authorization.', 'application.visa_sponsorship.'))}
+
+
+def interview_facts(store, scope):
+    """Resolve saved answers for display only. Never promote defaults or Finder answers to employer evidence."""
+    facts = profile_facts(store, scope)
+    known = {_question_identity(f['key']) for f in facts if usable(f) or f['status'] in ('declined', 'conflict')}
+
+    def add(source, values):
+        for key, value in values.items():
+            identity = _question_identity(key)
+            if identity in known or value is None or value == '' or value == []:
+                continue
+            known.add(identity)
+            facts.append(dict(id=None, key=key, value=value, source_kind=source, category=key.split('.')[0],
+                              confidence=1, status='active'))
+
+    add('Finder', _finder_answers(store.get(scope, 'settings', 'finder_criteria')))
+    root = store.app_path.parent
+    add('Apply profile', _apply_answers(root / 'apply-profile.json'))
+    if (root / 'finder-preferences.json').is_file():
+        try:
+            us = load_preferences(store, scope).work_authorization.get('united states')
+        except (ValueError, OSError):
+            us = None
+        if us:
+            add('Finder', {'application.work_authorization.United States': us.authorized,
+                           'application.visa_sponsorship.United States': us.needs_sponsorship})
+    return facts
+
+
 def _display(key, value):
     if key == 'criteria.remote':
         return '; '.join(item.title() for item in value)
@@ -51,14 +127,16 @@ def _display(key, value):
 
 
 def questions(facts) -> list[Question]:
-    saved = {f['key']: f for f in facts if usable(f)}
+    saved = {_question_identity(f['key']): f for f in facts if usable(f)}
     result = []
     for name, keys in FIRST_RUN.items():
         prompt = PROMPTS[name]
+        rows = [saved[_question_identity(key)] for key in keys if _question_identity(key) in saved]
         result.append(Question(
             id=name, question=prompt['question'], type=prompt['type'], why=prompt['why'],
-            answer=' '.join(_display(key, saved[key]['value']) for key in keys if key in saved),
-            fact_id=saved[keys[0]]['id'] if len(keys) == 1 and keys[0] in saved else None,
+            answer=' '.join(_display(row['key'], row['value']) for row in rows) if len(rows) == len(keys) else '',
+            fact_id=rows[0]['id'] if len(keys) == 1 and rows else None,
+            source=next((row['source_kind'] for row in rows if not row['id']), None),
         ))
     return result
 
@@ -95,12 +173,11 @@ def update_finder(db, scope, facts, fact, stamp):
     if fact['key'] not in {'criteria.target_roles', 'criteria.locations', 'criteria.remote', 'criteria.salary_floor'}:
         return
     from .applications import _write
-    from .finder.options import ROLES, Selections, unique
-    from .finder.queue import parse_settings, stored_settings
 
     row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='settings' AND id='finder_criteria'",
                      (scope,)).fetchone()
-    saved = parse_settings(json.loads(row[0]) if row else None)
+    previous = json.loads(row[0]) if row else None
+    saved = parse_settings(previous)
     data = saved.model_dump()
     selections = isinstance(saved, Selections)
     value = fact['value']
@@ -137,4 +214,7 @@ def update_finder(db, scope, facts, fact, stamp):
             raise ValueError('Enter an annual salary floor in USD up to $300,000.')
         data.update(salary_min=value['amount'] if value else 0)
     updated = type(saved).model_validate(data)
-    _write(db, scope, 'settings', 'finder_criteria', stored_settings(updated), stamp)
+    payload = stored_settings(updated)
+    if not previous or previous.get('from_interview'):
+        payload['from_interview'] = True
+    _write(db, scope, 'settings', 'finder_criteria', payload, stamp)

@@ -184,7 +184,7 @@ def test_approval_requires_confirmation_of_an_experience_range_proposal(store, m
         dict(match=['how many years of experience do you have'], answer='2'),
     ])))
     client = TestClient(create_app(store.app_path.parent))
-    card, = client.get('/apply-deck').json()['cards']
+    card = client.get('/apply-deck/1/detail').json()
     assert card['review_question_ids'] == [question.id]
     payload = dict(action='accept', version=card['version'], live=live)
     blocked = client.post('/apply-deck/1/decision', json={**payload, 'anyway': True})
@@ -215,7 +215,7 @@ def test_resuming_workday_requires_confirmation_of_an_experience_range_proposal(
     assert rejected.status_code == 409
     assert 'experience range' in rejected.json()['detail']
     assert store.get(SCOPE, 'apply_card', 'finder-1')['status'] == 'awaiting_answer'
-    card, = client.get('/apply-deck').json()['cards']
+    card = client.get('/apply-deck/1/detail').json()
     payload.update(reviewed_answers={question.id: 'early'}, reviewed_snapshot=card['review_snapshot'])
     assert client.post('/apply-deck/1/decision', json=payload).json() == {'status': 'filling'}
 
@@ -304,7 +304,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
         form=form.model_dump(), answers=answers, files={'resume': str(root / 'sample.pdf')}, letter=''))
 
     with TestClient(create_app(root)) as client:
-        card, = client.get('/apply-deck').json()['cards']
+        card = client.get('/apply-deck/1/detail').json()
         assert card['review_question_ids'] == [f.id for f in (unknown[0], *unknown[2:])]
         assert card['missing_labels'] == [[f.label] for f in (unknown[0], unknown[2])]
         assert [card['answers'][f.id]['value'] for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
@@ -314,7 +314,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
         response = client.post('/apply-deck/1/decision', json=dict(action='save', version=1,
                                                                   edits={unknown[0].id: 'I like the product.'}))
         assert response.status_code == 200
-        saved, = client.get('/apply-deck').json()['cards']
+        saved = client.get('/apply-deck/1/detail').json()
         assert saved['review_question_ids'] == [f.id for f in unknown[2:]]
         assert [store.get(SCOPE, 'apply_card', 'finder-1')['answers'][f.id]['value'] for f in known] == [
             'Chicago', 'Chicago', '1', '0', 'Yes']
@@ -345,7 +345,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
 
     (root / 'apply-profile.json').write_text('{')
     with TestClient(create_app(root)) as client:
-        card, = client.get('/apply-deck').json()['cards']
+        card = client.get('/apply-deck/1/detail').json()
         assert card['review_question_ids'] == [f.id for f in unknown[2:]]
         assert client.post('/apply-deck/1/decision', json=dict(action='save', version=card['version'],
                                                                edits={unknown[1].id: '0'})).status_code == 200
@@ -959,7 +959,7 @@ def test_changed_hidden_profile_values_require_fresh_review(store):
     profile = store.app_path.parent / 'apply-profile.json'
     profile.write_text('{"needs_sponsorship":false,"start_date_offset_days":14}')
     client = TestClient(create_app(store.app_path.parent))
-    original, = client.get('/apply-deck').json()['cards']
+    original = client.get('/apply-deck/1/detail').json()
     assert original['answers'][sponsor.id]['value'] == 'No'
     assert original['answers'][start.id]['value'] > '2000-01-01'
     assert not original['review_question_ids']
@@ -970,7 +970,7 @@ def test_changed_hidden_profile_values_require_fresh_review(store):
     stale = client.post('/apply-deck/1/decision', json=body)
     assert stale.status_code == 409 and 'prepared answers changed' in stale.json()['detail']
     assert store.claim() is None
-    latest, = client.get('/apply-deck').json()['cards']
+    latest = client.get('/apply-deck/1/detail').json()
     assert latest['answers'][sponsor.id]['value'] == 'Yes'
     approved = client.post('/apply-deck/1/decision', json={**body, 'reviewed_snapshot': latest['review_snapshot']})
     assert approved.json() == {'status': 'filling'}
@@ -984,7 +984,7 @@ def test_saving_web_draft_before_yes_does_not_write_answer_memory(store):
                                                            edits={city.id: 'Sample City'}))
     assert saved.json() == {'status': 'ready'}
     assert not store.all(SCOPE, 'apply_answer')
-    card, = client.get('/apply-deck').json()['cards']
+    card = client.get('/apply-deck/1/detail').json()
     approved = client.post('/apply-deck/1/decision', json=dict(action='accept', version=card['version'],
                                                                reviewed_snapshot=card['review_snapshot']))
     assert approved.json() == {'status': 'filling'}
@@ -1003,7 +1003,7 @@ def test_confirming_a_saved_eligibility_answer_resolves_a_profile_conflict(store
         remember_answer(db, SCOPE, sponsor, job, 'No', finder_id=1, stamp=now(), country='United States')
 
     client = TestClient(create_app(store.app_path.parent))
-    outstanding, = client.get('/apply-deck').json()['cards']
+    outstanding = client.get('/apply-deck/1/detail').json()
     assert outstanding['review_question_ids'] == [sponsor.id]
     assert outstanding['answers'][sponsor.id]['value'] == 'No'
     accepted = client.post('/apply-deck/1/decision', json=dict(
@@ -1224,7 +1224,7 @@ def test_web_yes_dispatches_reviewed_application_once(store, monkeypatch, simula
     card = execute_deck(store, store.claim(), reader=schema)
     assert card['answers']['first']['value'] == 'Example'
     assert store.claim() is None and not client.get('/apply-deck/activity').json()['totals']['submitted']
-    snapshot, = client.get('/apply-deck').json()['cards']
+    snapshot = client.get('/apply-deck/1/detail').json()
     seen = {key: snapshot['answers'][key]['value'] for key in snapshot['review_question_ids']}
     body = dict(action='accept', live=True, version=card['version'], reviewed_answers=seen,
                 reviewed_snapshot=snapshot['review_snapshot'])
@@ -1519,7 +1519,12 @@ def test_placeholder_files_and_disabled_uploads(store,monkeypatch,tmp_path):
     _, files, hashes = dry_run_attachments(form,draft,tmp_path,True)
     for key, kind in [('resume','resume'),('upload-custom','cover letter')]:
         pdf = PdfReader(files[key])
-        assert len(pdf.pages) == 1 and pdf.pages[0].extract_text().strip() == f'Placeholder {kind} - dry run'
+        assert len(pdf.pages) == 1
+        text = pdf.pages[0].extract_text()
+        if kind == 'resume':
+            assert all(word in text for word in ('@example.invalid', 'Experience', 'Education', 'Skills'))
+        else:
+            assert text.strip() == f'Placeholder {kind} - dry run'
         assert hashlib.sha256(files[key].read_bytes()).hexdigest() == hashes[key]
     monkeypatch.setenv('CAREER_DRY_RUN_PLACEHOLDER_FILES','0')
     monkeypatch.setattr('career_agent.deck_browser.submit_enabled',lambda:True)
@@ -1540,7 +1545,7 @@ def test_yes_batch_manual_and_no_reason(store):
     assert len(store.runs(SCOPE)) == 1
     assert tick(store)[0]
     snapshot = client.get('/apply-deck').json()
-    card, = snapshot['cards']
+    card = client.get('/apply-deck/1/detail').json()
     assert card['status'] == 'unsupported' and card['cost_usd'] == 0
     row, = snapshot['pipeline']
     assert row['job']['ats'] == 'icims' and row['job']['employer_url'] == 'https://demo.icims.com/job/1'
@@ -1590,7 +1595,7 @@ def test_offline_worker_and_tracker(store):
     client = TestClient(create_app(store.app_path.parent))
     enqueue_prep(store, SCOPE, 1, offline=True)
     assert tick(store)[0]
-    card, = client.get('/apply-deck').json()['cards']
+    card = client.get('/apply-deck/1/detail').json()
     decision = dict(action='accept', version=card['version'], letter='Edited sample letter.')
     client.post('/apply-deck/1/decision',json=decision).raise_for_status()
     assert client.post('/apply-deck/1/decision',json=decision).status_code == 409
@@ -1653,7 +1658,7 @@ def test_finder_yes_enqueues_once_and_save_edits_survives_reload(store):
     assert 'cover_letter' not in card['files']
     client.post('/apply-deck/1/decision', json={'action':'save','version':card['version'],
                 'edits':{'first':'Sample'},'letter':'A reviewed example.'}).raise_for_status()
-    reloaded, = client.get('/apply-deck').json()['cards']
+    reloaded = client.get('/apply-deck/1/detail').json()
     assert reloaded['answers']['first']['value'] == 'Sample' and reloaded['letter'] == 'A reviewed example.'
     assert len(store.runs(SCOPE)) == 1
     accepted = decide(store,SCOPE,1,action='accept',version=reloaded['version'])
@@ -1761,7 +1766,7 @@ def test_uploaded_letter_satisfies_an_unmounted_alternative(store):
                                'Example Studio', store.app_path.parent / 'result.png')
         assert result['status'] == 'dry_run_filled' and not activity
         assert [(f['id'],f['status']) for f in result['readback'][-2:]] == [
-            ('cover_letter','filled'),('cover_letter_text','blank')]
+            ('cover_letter','filled'),('cover_letter_text','intentionally blank')]
 
 
 TEMPLATE = 'Hello {company},\n\nRegarding {role}.\n\nRegards,\n{name}'
@@ -2001,8 +2006,10 @@ def test_review_queues_approved_edits_then_exposes_missing_labels(store, monkeyp
     card = execute_deck(store, store.claim(), reader=schema)
     snapshot = client.get('/apply-deck').json()
     assert not snapshot['submit_enabled']
-    assert snapshot['cards'][0]['job']['description'] == 'Develop analytical software.'
-    assert snapshot['cards'][0]['missing_labels'] == [['Why this company?'], ['Postal code']]
+    assert 'answers' not in snapshot['cards'][0]
+    detail = client.get('/apply-deck/1/detail').json()
+    assert detail['job']['description'] == 'Develop analytical software.'
+    assert detail['missing_labels'] == [['Why this company?'], ['Postal code']]
     payload = dict(action='accept', version=card['version'], live=False, remember=False,
                    edits={'Why this company?': 'My reviewed answer.'}, letter='My reviewed letter.')
     assert client.post('/apply-deck/1/decision', json=payload).status_code == 409
@@ -2017,7 +2024,7 @@ def test_review_queues_approved_edits_then_exposes_missing_labels(store, monkeyp
 
     finished = execute_deck(store, store.claim(), reader=schema, filler=fill)
     assert finished['letter'] == 'My reviewed letter.'
-    result, = client.get('/apply-deck').json()['cards']
+    result = client.get('/apply-deck/1/detail').json()
     assert result['status'] == 'needs_manual' and result['reason'] == 'Required fields remain.'
     assert result['missing_labels'] == [['Postal code']]
 
@@ -2248,7 +2255,8 @@ def test_found_job_becomes_reviewable_only_after_worker_reads_public_form(store,
     assert snapshot['unprepared'] == 0 and len(snapshot['found_jobs']) == 2
     for ready in snapshot['cards']:
         assert ready['status'] in ('ready', 'needs_you') and ready['job']['web_fill_supported']
-        assert ready['form']['fields'] and ready['answers']['first']['value']
+        detail = client.get(f"/apply-deck/{ready['finder_id']}/detail").json()
+        assert detail['form']['fields'] and detail['answers']['first']['value']
     with store.db() as db:
         assert all(tuple(r) == ('new', None) for r in db.execute('SELECT status,feedback FROM finder_jobs'))
     assert store.claim() is None
@@ -2264,7 +2272,7 @@ def test_public_review_preparation_leaves_manual_boards_out_of_fill(store, url):
     client = TestClient(create_app(store.app_path.parent))
     assert client.post('/apply-deck/prepare').json() == {'queued':1}
     execute_deck(store, store.claim(), reader=lambda *_: pytest.fail('Manual form reader called'))
-    manual, = client.get('/apply-deck').json()['cards']
+    manual = client.get('/apply-deck/1/detail').json()
     assert manual['status'] == 'unsupported' and not manual['job']['web_fill_supported']
     assert client.post('/apply-deck/1/decision', json={'action':'accept', 'version':manual['version']}).status_code == 409
     assert store.claim() is None
@@ -2275,7 +2283,7 @@ def test_incomplete_stored_draft_cannot_queue_a_web_fill(store):
     form = fixture_schema(parse_posting(URL)).model_dump()
     store.put(SCOPE, 'apply_card', 'finder-1', {'finder_id':1, 'version':1, 'status':'ready',
         'job':{'employer_url':URL, 'company':'Example', 'title':'Engineer'}, 'form':form, 'answers':{}})
-    card, = client.get('/apply-deck').json()['cards']
+    card = client.get('/apply-deck/1/detail').json()
     assert not card['job']['web_fill_supported']
     response = client.post('/apply-deck/1/decision', json={'action':'accept', 'version':1, 'anyway':True})
     assert response.status_code == 409
@@ -2502,3 +2510,28 @@ def test_dossier_explains_conflicting_profile_evidence_without_claiming_a_match(
     assert skill['status'] == 'neutral'
     assert skill['evidence'] == 'Maintain Python services.'
     assert 'No production Python experience.' in skill['reason']
+
+
+def test_slim_deck_reuses_prepared_detail_across_restarts_and_tracks_edits(store, monkeypatch):
+    from career_agent import apply_deck
+
+    enqueue_prep(store, SCOPE, 1, offline=True)
+    execute_deck(store, store.claim())
+    with monkeypatch.context() as patch:
+        def unexpected(*args):
+            pytest.fail('Prepared review was recomputed')
+
+        patch.setattr(apply_deck, 'prepared_review_form', unexpected)
+        patch.setattr(apply_deck, 'apply_posting_details', unexpected)
+        for _ in range(2):
+            client = TestClient(create_app(store.app_path.parent))
+            snapshot = client.get('/apply-deck').json()
+            item, = snapshot['cards']
+            assert item['has_form'] and not {'form', 'answers', 'letter'} & item.keys()
+            assert client.get('/apply-deck/version').json()['version'] == snapshot['version']
+            assert client.get('/apply-deck/1/detail').json()['answers']['first']['value'] == 'Example'
+            assert client.get('/apply-deck/999/detail').status_code == 404
+    client.post('/apply-deck/1/decision', json=dict(action='save', version=item['version'],
+                                                    edits={'first': 'Edited'})).raise_for_status()
+    assert client.get('/apply-deck/version').json()['version'] != snapshot['version']
+    assert client.get('/apply-deck/1/detail').json()['answers']['first']['value'] == 'Edited'

@@ -4,8 +4,10 @@ from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field
 
-from .apply_deck import (KIND, app_id, attachment, deck, decide, draft_card_answers, enqueue_prep,
+from .apply_deck import (KIND, app_id, attachment, decide, draft_card_answers, enqueue_prep,
                          legacy_workday_draft, queue_found_jobs)
+from .deck_views import summary
+from .deck_freshness import check_queue
 from .deck_facts import FactError, missing_facts, save_fact
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
@@ -38,12 +40,23 @@ class IntakeEdit(StrictModel):
     value: str = Field(max_length=12000)
 
 
-def deck_router(store, scope):
+def deck_router(store, scope, views):
     router = APIRouter(prefix='/apply-deck')
 
     @router.get('')
     def snapshot():
-        return deck(store, scope)
+        return summary(views.read())
+
+    @router.get('/version')
+    def version():
+        return {'version': views.version()}
+
+    @router.get('/{job_id}/detail')
+    def detail(job_id: int):
+        for card in views.read()['cards']:
+            if card['finder_id'] == job_id:
+                return card
+        raise HTTPException(404, 'Apply card not found.')
 
     @router.get('/missing-facts')
     def outstanding(finder_id: int | None = None):
@@ -89,6 +102,10 @@ def deck_router(store, scope):
     @router.get('/activity')
     def activity():
         return tracker_summary(store, scope)
+
+    @router.post('/freshness')
+    def freshness(finder_id: int | None = None):
+        return check_queue(store, scope, finder_id)
 
     @router.post('/prepare', status_code=202)
     def batch():

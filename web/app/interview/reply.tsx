@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowUp, X } from 'lucide-react';
 import { useDictation } from './dictate';
 
-export type Field = { id: string; question: string; type: string; answer: string; fact_id: string | null };
+export type Field = { id: string; question: string; type: string; answer: string; fact_id: string | null; source?: string | null };
 export const workplaces = ['Remote', 'Hybrid', 'Onsite'];
 const multi: Record<string, string[]> = {
   target_roles: ['Software Engineer', 'Product Manager', 'Data Analyst', 'AI Engineer', 'Solutions Engineer', 'QA Engineer'],

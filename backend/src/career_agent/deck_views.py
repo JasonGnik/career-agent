@@ -1,0 +1,60 @@
+"""Disposable, candidate-scoped projections. Decisions always read the source records."""
+import hashlib
+from datetime import date, datetime, timezone
+from threading import Lock
+
+from .apply_deck import (can_draft, deck, digest, dry_run_placeholder_files, submit_enabled,
+                         workday_draft_only_enabled)
+
+
+class DeckViews:
+    def __init__(self, store, scope):
+        self.store = store
+        self.scope = scope
+        self.lock = Lock()
+        self.current = None
+        with store.db() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS deck_versions (scope TEXT PRIMARY KEY, revision INTEGER NOT NULL)")
+            for table in ('records', 'profile_facts', 'finder_jobs', 'runs'):
+                for event in ('INSERT', 'UPDATE', 'DELETE'):
+                    row = 'OLD' if event == 'DELETE' else 'NEW'
+                    db.execute(f"""CREATE TRIGGER IF NOT EXISTS deck_{table}_{event}
+                        AFTER {event} ON {table} BEGIN
+                        INSERT INTO deck_versions VALUES ({row}.scope, 1)
+                        ON CONFLICT(scope) DO UPDATE SET revision=revision+1;
+                        END""")
+
+    def version(self):
+        with self.store.db() as db:
+            row = db.execute('SELECT revision FROM deck_versions WHERE scope=?', (self.scope,)).fetchone()
+        profile = self.store.app_path.parent / 'apply-profile.json'
+        try:
+            private = profile.read_bytes()
+        except OSError:
+            private = b''
+        return digest(row[0] if row else 0, hashlib.sha256(private).hexdigest(), date.today(),
+                      datetime.now(timezone.utc).date(), can_draft(), submit_enabled(),
+                      dry_run_placeholder_files(), workday_draft_only_enabled())
+
+    def read(self):
+        with self.lock:
+            version = self.version()
+            if not self.current or self.current['version'] != version:
+                self.current = dict(deck(self.store, self.scope), version=version)
+            return self.current
+
+
+def summary(view):
+    cards = []
+    for card in view['cards']:
+        job = card['job']
+        cards.append(dict(finder_id=card['finder_id'], version=card.get('version'), status=card['status'],
+                          offline=card.get('offline', False), deferred_at=card.get('deferred_at'),
+                          has_form=bool((card.get('form') or {}).get('fields')),
+                          job={k: job.get(k) for k in ('company', 'title', 'ats', 'overall', 'rank_score', 'web_fill_supported')}))
+    pipeline = [{k: v for k, v in item.items() if k != 'readback' and v is not None and v != []}
+                for item in view['pipeline']]
+    for row, item in zip(pipeline, view['pipeline']):
+        if item.get('readback'):
+            row['has_readback'] = True
+    return dict(view, cards=cards, pipeline=pipeline)

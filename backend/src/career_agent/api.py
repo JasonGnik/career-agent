@@ -14,6 +14,7 @@ from .autonomy import ApplyPolicy, read_policy, save_policy
 from .deck_browser import submit_enabled
 from .settings_api import settings_router
 from .deck_api import deck_router
+from .deck_views import DeckViews
 from .finder.api import finder_router
 from .finder.queue import engine_criteria, saved_settings
 from .config import readiness, settings
@@ -94,13 +95,15 @@ def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         refresh_imports(store, LOCAL_SCOPE)
+        views.read()
         yield
 
     app = FastAPI(title="Career Agent — local development", version="0.1.0", lifespan=lifespan)
     app.state.store = store
     app.include_router(settings_router(store))
-    app.include_router(deck_router(store, LOCAL_SCOPE))
     app.include_router(finder_router(store, LOCAL_SCOPE))
+    views = DeckViews(store, LOCAL_SCOPE)
+    app.include_router(deck_router(store, LOCAL_SCOPE, views))
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
     web_port = os.getenv("CAREER_WEB_PORT", "3000")
     api_port = os.getenv("CAREER_API_PORT", "8000")
@@ -221,7 +224,7 @@ def create_app(data_dir=None):
 
     @app.get('/profile/onboarding')
     def setup():
-        facts = profile_facts(store, LOCAL_SCOPE)
+        facts = onboarding.interview_facts(store, LOCAL_SCOPE)
         policy = read_policy(store, LOCAL_SCOPE)
         fields = onboarding.questions(facts)
         for field in fields:
@@ -241,7 +244,7 @@ def create_app(data_dir=None):
 
     @app.get('/profile/onboarding/optional')
     def optional_answers():
-        facts = profile_facts(store, LOCAL_SCOPE)
+        facts = onboarding.interview_facts(store, LOCAL_SCOPE)
         saved = []
         for fact in facts:
             key = fact['key']
@@ -261,7 +264,7 @@ def create_app(data_dir=None):
 
     @app.get('/profile/interview/next')
     def interview_questions(limit: int = Query(5, ge=1, le=100)):
-        return next_questions(profile_facts(store, LOCAL_SCOPE), limit=limit)
+        return next_questions(onboarding.interview_facts(store, LOCAL_SCOPE), limit=limit)
 
     @app.post('/profile/interview/answers')
     def interview_answer(body: InterviewAnswer):

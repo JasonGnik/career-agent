@@ -51,7 +51,7 @@ async function profile(inferWorkplace = true) {
     const places = items(locations.answer);
     const cities = places.filter(city => city.toLowerCase() !== 'remote');
     locations.answer = cities.join('; ');
-    if (!workplace.fact_id && inferWorkplace) {
+    if (!workplace.answer && inferWorkplace) {
       const remote = cities.length !== places.length;
       workplace.answer = workplaces.filter(mode => mode === 'Remote' ? remote : cities.length > 0).join('; ');
     }
@@ -337,7 +337,8 @@ export default function InterviewPage() {
         {queue.saved.length > 0 && <details className="saved-profile" key={field?.id}>
           <summary>Saved in your profile ({queue.saved.length})</summary>
           {queue.saved.map(item => <div key={item.id}>
-            <div>{label(item)}<strong>{displayAnswer(item)}</strong></div>
+            <div>{item.id === 'city' ? 'Home city' : label(item)}{item.source && ' · ' + item.source}
+              <strong>{displayAnswer(item)}</strong></div>
             <button className="interview-link" aria-label={'Edit ' + label(item)} disabled={busy}
               onClick={() => {
                 navigate('remaining', remaining ? index : 0);

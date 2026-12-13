@@ -159,38 +159,48 @@ def required_groups(fields: list[FormField]) -> list[set[str]]:
 
 
 def reviewed_form(reviewed: ApplicationForm, fresh: ApplicationForm, *,
-                  keep_preceding: Collection[str] = ()) -> ApplicationForm | None:
-    """Bind fresh Ashby selectors to approved answer IDs, including older cards."""
+                  keep_preceding: Collection[str] = (), allow_new_required=False) -> ApplicationForm | None:
+    """Bind fresh selectors to reviewed IDs. Retained answers must mean exactly the same thing."""
     if reviewed.model_dump(exclude={'fields','risk_flags'}) != fresh.model_dump(exclude={'fields','risk_flags'}):
         return None
-    if reviewed.ats != 'ashby':
-        return fresh if reviewed.fields == fresh.fields else None
 
     def stable(field):
-        data = field.model_dump()
-        control_id = data['control_id']
-        data['control_id'] = re.sub(rf'^{UUID}_', '', control_id)
-        for key in ('id', 'name'):
-            if data[key] == control_id:
-                data[key] = data['control_id']
-        return data
+        if reviewed.ats != 'ashby':
+            return field
+        key = re.sub(rf'^{UUID}_', '', field.control_id)
+        return field.model_copy(update={k: key for k in ('control_id', 'id', 'name')
+                                        if getattr(field, k) == field.control_id})
 
-    current = {stable(f)['id']: (index, f) for index, f in enumerate(fresh.fields)}
-    if len(current) != len(fresh.fields) or len(current) != len(reviewed.fields):
+    previous = {stable(f).id: (i, f) for i, f in enumerate(reviewed.fields)}
+    current = [stable(f).id for f in fresh.fields]
+    if len(previous) != len(reviewed.fields) or len(set(current)) != len(current):
         return None
-    current_ids = list(current)
+    reviewed_ids = {f.id for f in reviewed.fields}
     fields = []
-    for index, old in enumerate(reviewed.fields):
-        approved = stable(old)
-        current_index, new = current.pop(approved['id'], (0, None))
-        if new is None or stable(new) != approved:
+    last_index = -1
+    for index, new in enumerate(fresh.fields):
+        prior = previous.get(current[index])
+        if prior is None:
+            if new.id in reviewed_ids or (new.required and new.type != 'hidden' and not allow_new_required):
+                return None
+            fields.append(new)
+            continue
+        old_index, old = prior
+        if reviewed.ats != 'ashby' and old_index < last_index:
+            return None
+        last_index = old_index
+        expected = stable(old)
+        if allow_new_required and new.required and not old.required:
+            expected = expected.model_copy(update={'required': True})
+        if expected != stable(new):
             return None
         if old.id in keep_preceding:
-            reviewed_previous = stable(reviewed.fields[index - 1])['id'] if index else None
-            current_previous = current_ids[current_index - 1] if current_index else None
-            if reviewed_previous != current_previous:
+            before = stable(reviewed.fields[old_index - 1]).id if old_index else None
+            if before != (current[index - 1] if index else None):
                 return None
         fields.append(new.model_copy(update={'id': old.id}))
+    if len({field.id for field in fields}) != len(fields):
+        return None
     return fresh.model_copy(update={'fields': fields})
 
 
