@@ -55,17 +55,15 @@ def wording(text):
     q = re.sub(r'\s*[\[(](?:required|optional|yes/no|select one|choose one)[\])]\s*$', '', q)
     q = common_label(q)
     q = re.sub(r'\s*[(\[]?(?:answer (?:with )?)?yes\s*(?:or|/)\s*no[)\]]?$', '', q).rstrip(' ?.:,-')
-    q = re.sub(r'^(?:please |kindly )?(?:let us know|tell us|indicate|specify|confirm|state|select) '
-               r'(?:whether|if) (?:or not )?(?=you )', '', q)
+    q = re.sub(r"^(?:please|kindly)[,:]? ", "", q).rstrip(' *?:.')
+    q = re.sub(r"^(?:could|can|would) you (?:please )?(?=tell|share|provide|indicate|specify|confirm)", "", q)
+    q = re.sub(r'^(?:let us know|tell us|indicate|specify|confirm|state|select) '
+               r'(?:(?:whether|if) (?:or not )?|that )?(?=you )', '', q)
     q = re.sub(r'^you (have|are|were|will) ', r'\1 you ', q)
-    q = re.sub(r'^(?:can|could|would) you (?:please )?(?:confirm|indicate|tell us) (?:whether|if) ', '', q)
+    q = re.sub(r'^you (need|require) ', r'do you \1 ', q)
     q = re.sub(r'^(?:at any (?:time|point)(?: in (?:the past|your career))?|in the past|previously),? '
                r'(have|were|did) you ', r'\1 you ever ', q)
-    q = re.sub(r'\b(?:hands on|hands‐on|first hand)\b', lambda m: 'hands-on' if m[0].startswith('hands') else 'first-hand', q)
-    q = re.sub(r"^(?:please|kindly)[,:]? ", "", q).rstrip(' *?:.')
-    q = re.sub(r"^(?:could|can|would) you (?:please )?(?=tell|share|provide|indicate|specify)", "", q)
-    q = re.sub(r"^(?:tell us|indicate|specify|state|confirm|let us know) (?:whether|if) you (are|have|need|require) ",
-               lambda m: ('are you ' if m[1] == 'are' else 'do you ' + m[1] + ' '), q)
+    q = q.replace('hands on ', 'hands-on ').replace('first hand ', 'first-hand ')
     q = re.sub(r"^(?:do you have) (?:you )?(?=ever |worked |used |been )", "have you ", q)
     return q.replace("what's ", "what is ").replace("who's ", "who is ").replace("you've ", "you have ")
 

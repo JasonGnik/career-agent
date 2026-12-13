@@ -42,12 +42,12 @@ _REQUEST = frozenset("""
 """.split())
 _ADDRESS = frozenset("""
     residential residence reside residing resides live living lives based base located situated
-    location stay staying home address primary out physical physically call consider city locality town
+    location stay staying home address primary main out physical physically call consider city locality town corresponds corresponding name
     municipality state province nation country postal zip zipcode code postcode or
 """.split())
 _PERSON = frozenset("""
     first given last family surname forename full complete legal official legally name names
-    identification document documents documentation passport government issued id card photo birth certificate
+    identification document documents documentation passport government issued government-issued according per id card photo birth certificate
     pronounced pronounce pronunciation phonetic phonetically spelling spell prefer preferred nickname
     called call address refer known go wished wish correspondence communication communications
     during process interview addressed communications conversations work and
@@ -69,6 +69,9 @@ def _personal(q, terms, candidates, hint):
         if terms & {'phonetic','pronunciation','pronounce','pronounced','phonetically'}:
             return 'identity.name_pronunciation' if 'identity.name_pronunciation' in candidates else None
         choices = {k for k,v in NAMES.items() if v & terms}
+        if (not choices and 'identity.preferred_name' in candidates and 'name' in terms
+                and 'known' in terms and 'by' in terms and terms & {'wish','want','like'}):
+            return 'identity.preferred_name'
         if (not choices and hint == 'identity.preferred_name' and 'name' in terms
                 and terms & {'wish','want','like'} and terms & {'use','used'}
                 and not terms & {'first','last','given','official','full','complete'}):
@@ -96,6 +99,8 @@ def _personal(q, terms, candidates, hint):
         return place if place in candidates else None
     if not payload <= _EMPLOYMENT:
         return None
+    if re.search(r'\b(?:at (?:this|the present) time|at the moment)\b', q):
+        terms = terms | {'now'}
     if terms & {'title','role','position','designation','occupation'}:
         if terms & {'current','currently','present','presently','now','today','moment','hold','occupy'}:
             return 'employment.current_title' if 'employment.current_title' in candidates else None
@@ -236,7 +241,7 @@ _FRAME = _REQUEST | _PRACTICE | _PROFESSIONAL | _DURATION | frozenset("""
     task tasks made make making carried out doing brought project projects
     actually practically real-world applying
     point specifically history already
-    toolset technologies tools including actively
+    toolset technologies tools including actively opportunity work-related
     built building delivered completed performed involve acquired
     regularly situations codebase coding
 """.split())
@@ -276,13 +281,16 @@ def skill_frame(q, kind, hint=''):
             qualifiers[context] = 'required'
     if years and kind in ('boolean','single_select'):
         return None
-    if not years and (kind not in ('boolean','single_select') or terms & _DURATION):
+    if not years and (kind not in ('boolean','single_select') or terms & (_DURATION - {'time'})):
+        return None
+    if not years and 'time' in terms and 'at any time' not in q:
         return None
     masked = q[:item.start()] + 'python' + q[item.end():]
     family = 'experience.skill_duration' if years else 'experience.skill'
     if hint != family and dict(neighbors(masked)[:2]).get(family, 0.) < .50:
         return None
-    professional = bool(terms & _PROFESSIONAL or re.search(r'\bat work\b|\bwork experience\b', rest))
+    professional = bool(terms & _PROFESSIONAL or re.search(
+        r'\b(?:at work|work experience|in your work|for work|as part of your work|work-related|in a work setting)\b', rest))
     slots = {'skill': SKILL_NAMES.get(item[0], item[0]), **qualifiers}
     if years:
         slots.update(unit='years', context='professional' if professional else 'general')

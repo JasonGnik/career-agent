@@ -98,12 +98,22 @@ def technical_experience(q):
     return 'experience.skill', dict(skill=subject, **({'context': 'professional'} if professional else {}))
 
 
+# Strip only content-free qualifiers. Preserve dates, named jurisdictions,
+# negation and comparator direction in the resulting assertion.
+def time_phrases(q):
+    q = re.sub(r'\b(?:at (?:any|some) (?:point|time|date)(?: in)? (?:the )?future|at a later (?:date|time)|'
+               r'at (?:any|some) later (?:date|time)|in (?:the )?future|going forward|down the road)\b', 'later', q)
+    q = re.sub(r'\b(?:at (?:the )?(?:present(?: time)?|moment)|at this (?:time|moment)|as of today|'
+               r'as of now|right now|today|presently|currently)\b', 'now', q)
+    return re.sub(r'\s+', ' ', q.replace(',', ' ')).strip()
+
+
 def legal_concept(q, country):
-    """Require an explicit jurisdiction and unchanged polarity. Reject compound questions."""
+    """Recognize jurisdiction-bound legal predicates regardless of word order."""
     from .ats_locations import label_country
     from .profile_projection import country_name
 
-    if not country or re.search(r'[;?&/]|\b(?:if|unless|no|not|without|only|except|ever|none|any|'
+    if not country or re.search(r'[;?&/\d]|\b(?:if|unless|no|not|without|only|except|ever|none|'
                                 r'restrict\w*|citizen\w*|permanent|resident|unlimited|unrestricted|'
                                 r'full.time|part.time|clearance|subsidiar\w*|another|different)\b', q):
         return None
@@ -115,23 +125,31 @@ def legal_concept(q, country):
     stripped, n = re.subn(r'(?<!\w)' + names.get(region, re.escape(region)) + r'(?!\w)', '', q)
     if n != 1:
         return None
+    stripped = time_phrases(stripped)
     terms = words(stripped)
-    base = words('please are you do have hold possess is it your for in to be by a an the of can currently '
-                 'now present presently today at this time within work working employment legally lawfully '
-                 'confirm whether indicate tell us allowed permission right entitled authorized '
-                 'authorised permitted eligible authorization authorisation under law there')
-    if terms & {'work','working','employment'} and not terms - base and terms & words(
-            'authorized authorised permitted authorization authorisation right eligible entitled permission allowed'):
+    base = words('please are you do have hold possess is it your for in to be by a an the of can '
+                 'now present at this time within work working employment legally lawfully current '
+                 'confirm whether indicate tell us under law there allow allowed authorized authorised '
+                 'legal permission right entitled permitted eligible authorization authorisation '
+                 'employed accept take up status does lawful valid granted given has')
+    if (terms & {'work','working','employment','employed'} and not terms - base and (
+            re.match(r'^(?:is it (?:legal|lawful) for you to work|can you (?:lawfully|legally) work)\b', stripped)
+            or terms & words(
+            'authorized authorised permitted authorization authorisation right eligible entitled permission '
+            'allowed allow'))):
         return 'work_authorized', region, 'now'
-    if 'sponsorship' not in terms or not terms & {'require', 'requires', 'need', 'needs', 'required'}:
+    if not terms & {'sponsorship','sponsor','sponsored'} or not (
+            terms & {'require','requires','need','needs','required','necessary','needed','needing','requiring'}
+            or 'have to' in stripped):
         return None
     remaining = terms - words(
         'please tell us confirm whether indicate do you will would require requires requiring need needs required '
-        'sponsorship sponsor visa employment employer immigration work working for in within to be is by a an the '
-        'now currently today at present presently or future later point time')
-    if remaining:
+        'sponsorship sponsor sponsored visa employment employer immigration work working for in within to be is by a an the '
+        'now current present at or future later point time either necessary needed needing have your from '
+        'some expect anticipate any obtain seek company this being employ')
+    if remaining or re.search(r'\b(?:you (?:need |have )?to sponsor|you sponsor)\b', stripped) or re.search(r'\b(?:specific|any|this|your|the) (?:company|employer)\b', stripped):
         return None
-    now = bool(terms & {'now','today','currently','present','presently'})
+    now = bool(terms & {'now','present','current'})
     future = bool(terms & {'future','later'})
     if not (now or future) or ('or' in terms) != (now and future):
         return None
@@ -152,13 +170,13 @@ def prior_employment(q, company):
     terms = words(phrase.replace("'s", ''))
     if terms - words(
             'have has had you your been were was did do are a an the employee employees employer employers '
-            'employment employed employ worked work staff payroll member job position role held hold organization '
+            'employment employed employ worked work workforce staff payroll member job position role held hold organization '
             'at by with for of us here our company ever in before prior previously former formerly previous past '
             'time any point once earlier as part on to now joining from this during career history '
             'please tell indicate confirm whether there one list include included'):
         return False
     if not terms & {'employee','employees','employment','employed','employ','worked','work','staff','payroll',
-                    'job','position','role','employer','employers'}:
+                    'workforce','job','position','role','employer','employers'}:
         return False
     if not terms & {'ever','prior','previously','former','formerly','before','previous','past','once','earlier',
                     'worked','was','were','did','had','held','history'} and 'been' not in terms:
@@ -169,13 +187,13 @@ def prior_employment(q, company):
 
 
 def clearance_concept(q):
-    terms = words(q)
+    terms = words(time_phrases(q))
     if not {'security', 'clearance'} <= terms:
         return ''
     common = words('do you are have a an the security clearance currently presently now today at this time '
-                   'is your current active valid please confirm whether indicate tell us')
-    if (terms & {'hold','holder','possess','have','holding'} and
-            not terms - common - words('hold holder possess holding of in possession')):
+                   'is your current active valid please confirm whether indicate tell us still does')
+    if (terms & {'hold','holder','possess','have','holding','active','valid','effect'} and
+            not terms - common - words('hold holder possess holding of in possession remain remains effect')):
         return 'held'
     if (terms & {'eligible', 'qualify', 'eligibility'} and
             not terms - common - words('eligible eligibility qualify for to get obtain receive obtaining')):

@@ -70,3 +70,21 @@ def test_changed_assertion_stays_blank_in_apply(tmp_path, original, follow_up, c
     resolution, draft = approval_and_draft(tmp_path, original, follow_up, **context)
     assert resolution.value is None
     assert draft.value is None
+
+
+def test_legal_slots_survive_reordered_prompts():
+    from career_agent.question_families import classify
+
+    def key(label):
+        field = FormField(id='q', name='q', type='boolean', raw_type='boolean', label=label, required=True)
+        return classify(field, {}, country='Canada').question_key
+
+    future = key('Will you need sponsorship in Canada in the future')
+    assert future == key('Will an employer need to sponsor you to work in Canada at a later date')
+    assert future != key('Do you need sponsorship in Canada at present')
+    assert future != key('Will you need sponsorship in Canada within 2 years')
+    assert future != key('Will you need sponsorship in Ireland in the future')
+    auth = key('Are you authorized to work in Canada')
+    assert auth == key('Is it legal for you to work in Canada')
+    assert auth != key('Is it legal for you to work in Canada without restrictions')
+    assert key('Do you hold a security clearance') != key('Are you eligible for active security clearance')
