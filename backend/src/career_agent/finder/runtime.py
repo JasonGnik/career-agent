@@ -3,6 +3,7 @@ from ..config import CLI_SETUP, readiness, settings
 from ..providers import create_provider
 from ..store import Store
 from .graph import Finder
+from .seed_boards import known_boards
 from .profile import NO_PROFILE, profile_summary
 from .sources import DOMAINS, link_ok, live_index, source_registry
 
@@ -47,7 +48,8 @@ def run_live(store, scope, run_id, criteria, *, check_links=False):
     require_live(criteria.enabled_routes)
     facts = require_profile(store, scope)
     provider = create_provider(store, scope, run_id, search_required=False, model_key='CAREER_FINDER_MODEL')
-    sources = source_registry(live_index(provider, store, scope, run_id))
+    sources = source_registry(live_index(provider, store, scope, run_id),
+                              history=lambda: known_boards(store, scope))
     return Finder(store, scope, run_id, criteria, provider, sources,
                   check_link=link_ok if check_links else None, facts=facts).run()
 

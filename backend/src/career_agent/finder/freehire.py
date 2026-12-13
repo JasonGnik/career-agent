@@ -168,15 +168,17 @@ class Freehire:
                 matches = [r for r in rows if isinstance(r, dict) and isinstance(r.get('title'), str)
                            and matches_title(r['title'], patterns)]
                 feed_result(budget, 'freehire', len(rows), len(matches))
+                jobs = []
                 for row in matches:
                     if budget.stopped():
                         return
                     job = opening(row)
                     if job:
-                        yield job
+                        jobs.append(job)
                     else:
                         budget.event('filter_reject', reason='invalid source identity',
                                      company=row.get('company'), job_title=row['title'])
+                yield from budget.ordered(jobs)
                 next_offset = offset + PAGE_SIZE
                 total = (body.get('meta') or {}).get('total', RESULT_WINDOW)
                 if len(rows) == PAGE_SIZE and next_offset < total and next_offset + PAGE_SIZE <= RESULT_WINDOW:

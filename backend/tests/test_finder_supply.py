@@ -82,3 +82,28 @@ def test_unprepared_expired_role_releases_company_for_fresh_opening(tmp_path):
     (row,), _ = later.run()
     assert row['title'] == 'Data Analyst II' and 'rank_score' not in row
     assert later.backlog.agreement()['labels'] == 0
+
+
+def test_expired_senior_and_wrong_city_do_not_consume_judgments(tmp_path):
+    from datetime import date
+    runner = search(tmp_path, opening(1, posted_at='2026-11-01'),
+                    opening(2, location='Boston'), opening(3, title='Senior Data Analyst'),
+                    opening(4, description='Requires 6 years of experience in SQL.'),
+                    opening(5, posted_at='2026-12-10'))
+    runner.today = date(2026, 12, 12)
+    runner.criteria.posted_within_days = 7
+    runner.criteria.excluded_title_terms = ['senior']
+    runner.criteria.max_years_required = 3
+    rows, summary = runner.run()
+    assert [r['url'] for r in rows] == [opening(5).url]
+    assert summary['overall']['judged'] == 1
+
+
+def test_employer_anniversary_is_not_a_candidate_requirement(tmp_path):
+    text = 'Celebrating over 30 years of experience as design-build experts.'
+    runner = search(tmp_path, opening(1, description=text + ' Requires 6 years of experience.'),
+                    opening(2, description=text + ' Requires 2 years of experience.'))
+    runner.criteria.max_years_required = 3
+    rows, summary = runner.run()
+    assert [r['url'] for r in rows] == [opening(2).url]
+    assert summary['overall']['judged'] == 1

@@ -94,6 +94,8 @@ def test_freehire_alone_reaches_twenty_using_later_pages_and_all_rewritten_title
         query, limit, offset = params['q'], int(params['limit']), int(params['offset'])
         calls.append((query, offset))
         page = offset // limit
+        if query == 'title:Data Analyst':
+            return httpx.Response(200, json={'data': []})
         if page < 3:
             rows = [{'title': 'Unrelated'}] * limit
         else:
@@ -109,7 +111,7 @@ def test_freehire_alone_reaches_twenty_using_later_pages_and_all_rewritten_title
     _, summary = runner.run()
     assert summary['stop_reason'] == 'target_reached' and summary['overall']['good_saved'] == 20
     queries = {' OR '.join('title:' + t for t in batch) for batch in (titles[:5], titles[5:])}
-    assert {q for q, _ in calls} == queries
+    assert {q for q, _ in calls} == queries | {'title:Data Analyst'}
     assert all(len({offset for q, offset in calls if q == query}) == 4 for query in queries)
 
 
@@ -738,7 +740,8 @@ def test_freehire_batches_ten_rewritten_titles_and_survives_a_source_outage(tmp_
                    config=criteria(enabled_routes=list(registry)))
     rows, summary = runner.run()
     assert len(rows) == 1 and summary['overall']['judged'] == 1
-    assert sorted(queries) == [['title:' + t for t in titles[:5]], ['title:' + t for t in titles[5:]]]
+    assert sorted(queries) == [['title:Data Analyst'], ['title:' + t for t in titles[:5]],
+                               ['title:' + t for t in titles[5:]]]
     assert summary['routes']['freehire_search']['search_usd'] == 0
     assert summary['outcome']['failed_feeds'] == 1
 

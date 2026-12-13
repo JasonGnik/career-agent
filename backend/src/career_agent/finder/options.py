@@ -40,7 +40,7 @@ REGIONS = {'US': ['US'], 'US & Canada': ['US', 'Canada'], 'Anywhere': []}
 POSTED = {'Any time': None, 'Past 24 hours': 1, 'Past 3 days': 3, 'Past week': 7, 'Past 2 weeks': 14, 'Past month': 30}
 ROUTES = {'greenhouse_site_search': 'Greenhouse', 'ashby_site_search': 'Ashby',
           'freehire_search': 'Freehire', 'linkedin_guest_search': 'LinkedIn guest',
-          'ats_board_seed': 'Startup ATS boards'}
+          'ats_board_seed': 'Startup ATS boards', 'public_boards': 'SmartRecruiters and Workable (manual only)'}
 DEFAULT_ROUTES = ('freehire_search',)
 DEFAULT_CITIES = ('Chicago, IL', 'San Francisco Bay Area', 'New York, NY')
 DEFAULT_POSTED_WITHIN_DAYS = 30

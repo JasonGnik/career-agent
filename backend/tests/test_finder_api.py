@@ -513,7 +513,7 @@ Bachelor of Science
     monkeypatch.setattr(model, 'generate', capture)
     monkeypatch.setattr(runtime, 'create_provider', lambda *args, **kwargs: model)
     monkeypatch.setattr(runtime, 'live_index', lambda *_: model)
-    monkeypatch.setattr(runtime, 'source_registry', lambda provider: provider.sources())
+    monkeypatch.setattr(runtime, 'source_registry', lambda provider, **kwargs: provider.sources())
     started = client.post('/finder/runs', json={'criteria': settings})
     assert started.status_code == 202
     assert tick(store) == (True, True)

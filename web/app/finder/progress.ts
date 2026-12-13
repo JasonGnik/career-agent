@@ -2,6 +2,7 @@ import type { FinderCounts, FinderEvent, FinderRun } from '../types';
 
 export const routes: Record<string, string> = {
   greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby', freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest',
+  ats_board_seed: 'Startup ATS boards', public_boards: 'SmartRecruiters and Workable',
 };
 export const stages = ['Rewrite titles', 'Searching', 'Ranking', 'Done'] as const;
 export type Stage = typeof stages[number];

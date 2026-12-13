@@ -6,6 +6,7 @@ from functools import partial
 
 from ..providers import ModelReply
 from .criteria import JobRecord
+from .options import ROUTES
 from .sources import DOMAINS, BoardSource, MyGreenhouse
 
 
@@ -32,7 +33,7 @@ class Demo:
         self.posted_at = datetime.now(timezone.utc).isoformat()
 
     def sources(self):
-        sources = {route: DemoSource(route, self) for route in (*DOMAINS, 'freehire_search', 'linkedin_guest_search')}
+        sources = {route: DemoSource(route, self) for route in ROUTES}
         sources[MyGreenhouse.route] = MyGreenhouse()
         return sources
 

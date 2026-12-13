@@ -16,6 +16,8 @@ from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
 from .criteria import JobRecord, matches_title, rejection, rule_checks, title_patterns
 from .model import judge, rewrite
+from .freehire import Freehire
+from .overlap import overlap_key
 from .outcome import feed_warning, finished_outcome
 from .preferences import eligibility, load_preferences
 from .profile import profile_summary
@@ -164,8 +166,8 @@ class Branch:
         try:
             stats.unique += 1
             reason = rejection(job, g.criteria, g.today, patterns=g.patterns)
-            eligibility_reason, unverified = eligibility(job, g.preferences)
-            reason = reason or eligibility_reason
+            if not reason:
+                reason, unverified = eligibility(job, g.preferences)
             if not reason and g.check_link and not job.detail_verified and not g.check_link(job.url):
                 reason = 'posting link unavailable'
             if reason:
@@ -190,7 +192,7 @@ class Branch:
                 return
             stats.passed_filter += 1
             # A rejected location at one URL must not suppress a remote opening with the same title.
-            skip = g.admissions.admit_judge(stable_key, employer_key)
+            skip = g.admissions.admit_judge(stable_key, requisition_key(url) or employer_key)
             if skip:
                 if skip != 'stopped':
                     self.event('dedupe_skip', **identity, reason=skip)
@@ -234,7 +236,7 @@ class Branch:
             if g.admissions.search_stopped():
                 return
             self.event('branch_start', search_budget=limit)
-            budget = BranchBudget(limit, g.admissions.search_stopped, self.event, g.patterns)
+            budget = BranchBudget(limit, g.admissions.search_stopped, self.event, g.patterns, priority=g.priority)
             rows = iter(self.source.search(self.query, g.criteria, budget)) if limit else iter(())
             while not g.admissions.search_stopped():
                 job = next(rows, None)
@@ -256,6 +258,26 @@ class Branch:
             self.event('branch_stop', reason=self.stop_reason, **self.stats.report())
 
 
+def requisition_key(url):
+    """Ignore Workday locale and application suffix on aliases of the same job."""
+    posting = parse_deck_posting(url)
+    if posting and posting.ats == 'workday':
+        return f'workday:{posting.host}:{posting.board}:{posting.job_id}'
+    return canonical_posting(url) if posting else None
+
+
+def search_queries(source, criteria, titles):
+    if not hasattr(source, 'batch_size'):
+        return titles
+    batches = list(batched(titles, source.batch_size))
+    if source.route == Freehire.route:
+        # Keep the saved vocabulary even if the model compresses the search to ten titles.
+        covered = {t.casefold() for t in titles}
+        batches.extend(batch for batch in batched(criteria.seed_titles, source.batch_size)
+                       if any(t.casefold() not in covered for t in batch))
+    return batches
+
+
 class Finder:
     def __init__(self, store, scope, run_id, criteria, provider, sources, *, check_link=None, facts=None):
         self.store, self.scope, self.run_id = store, scope, run_id
@@ -269,6 +291,7 @@ class Finder:
         self.backlog = Backlog(store, scope)
         self.admissions = Admissions(criteria.target_count, self.backlog)
         self.facts = facts if facts is not None else profile_summary(store, scope)['facts']
+        self.priority = overlap_key(self.facts, self.preferences)
 
     def event(self, kind, **payload):
         self.store.event(self.scope, self.run_id, 'finder_' + kind, {'cost_usd': 0, **payload})
@@ -308,8 +331,7 @@ class Finder:
                                stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
                 self.patterns = title_patterns(c, titles)
                 # Interleave routes so direct searches can start alongside the board searches.
-                queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
-                           for source in active]
+                queries = [search_queries(source, c, titles) for source in active]
                 branches = [Branch(self, query, source) for group in zip_longest(*queries)
                             for source, query in zip(active, group) if query is not None]
                 self.backlog.archive_expired(c, self.today)
