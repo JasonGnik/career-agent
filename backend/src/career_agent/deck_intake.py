@@ -8,8 +8,9 @@ from .ats_consent import human_only
 from .ats_drafting import LABELS, _fact
 from .ats_schema import FormField
 from .deck_answers import (ApplyProfile, configured_answer, estimated_salary, load_profile, matching_rule,
-                           private_profile, writable_letter)
+                           writable_letter)
 from .file_io import atomic_write
+from .memory_ingest import profile_inputs
 from .deck_defaults import default_file
 from .deck_template import LEGACY_SLOTS, template_letter
 
@@ -117,7 +118,7 @@ def profile_path(store):
 
 
 def intake(store, scope):
-    private = private_profile(profile_path(store))
+    private, _ = profile_inputs(store, scope)
     profile, _, cfg = load_profile(store, scope)
     path = template_path(store)
     template = (path if path.is_file() else default_file('letter-template.md')).read_text(encoding='utf-8')
@@ -137,7 +138,7 @@ def save_intake(store, scope, key, value):
     path = profile_path(store)
     with private_apply_path(store, 'apply-profile.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        private = private_profile(path)
+        private, _ = profile_inputs(store, scope, writing=True)
         profile, _, cfg = load_profile(store, scope)
         rows = {r['id']: r for r in answer_rows(store, scope, profile, cfg, private)}
         if key not in rows:
@@ -163,7 +164,7 @@ def save_intake(store, scope, key, value):
                 *(rule for rule in rules if rule['match'][0] != patterns[0]),
             ]
         elif key.startswith('location.'):
-            data['location'] = {**cfg.location.model_dump(), key.split('.')[1]: value}
+            data['location'] = {**private.location.model_dump(exclude_unset=True), key.split('.')[1]: value}
         elif key in ('needs_sponsorship', 'has_restrictive_agreement'):
             if value.casefold() not in ('yes', 'no'):
                 raise ValueError('Enter Yes or No.')
@@ -177,11 +178,12 @@ def save_intake(store, scope, key, value):
             data[key] = value
         validated = ApplyProfile.model_validate(data)
         atomic_write(path, validated.model_dump_json(exclude_unset=True, indent=2) + '\n')
+        profile_inputs(store, scope, edit=key)
     return {'value': value}
 
 
 def manual_materials(store, scope, card):
-    private = private_profile(profile_path(store))
+    private, _ = profile_inputs(store, scope)
     profile, _, cfg = load_profile(store, scope)
     rows = answer_rows(store, scope, profile, cfg, private)
     answers = {r['label']: r['value'] for r in rows if r['value'] and not r['id'].startswith(('salary_', 'bank:'))}

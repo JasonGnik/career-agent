@@ -47,6 +47,7 @@ from .workday_guard import RETRY_DELAYS, TRANSIENT_HTTP
 from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
+from .memory_store import revision
 from .sources import public_feed
 from .finder.backlog import Backlog, company_key, outside_review, visible_job_ids
 from .finder.ranking import review_score, signals
@@ -265,9 +266,10 @@ def form_changes(form, answers):
                 letter_field_ids=[field.id for field in form.fields if writable_letter(field)])
 
 
-def answer_snapshot(answers):
-    values = {key: answer['value'] for key, answer in answers.items()}
-    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+def answer_snapshot(answers, memory_revision):
+    basis = {key: [answer.get(k) for k in ('value', 'memory', 'evidence')]
+             for key, answer in answers.items()}
+    return digest('review-v2', memory_revision, basis)
 
 
 def normalize_deck_form(form):
@@ -297,12 +299,12 @@ def normalize_prepared_card(card):
     return normalized
 
 
-def review_profile(store, scope):
+def review_profile(store, scope, *, db=None):
     try:
-        profile, _, cfg = load_profile(store, scope)
+        profile, _, cfg = load_profile(store, scope, db=db)
     except (OSError, ValidationError):
         return None  # Prepared cards remain reviewable while the profile is unavailable.
-    return profile, cfg, deck_evidence(profile_facts(store, scope), profile, store, scope)
+    return profile, cfg, deck_evidence(profile_facts(store, scope, db=db), profile, store, scope)
 
 
 def propose_review_choices(form, answers, candidate):
@@ -482,6 +484,12 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     facts = profile_summary(store, scope)['facts']
     answers, _ = draft_answers(store, scope, form, job, profile,
                                {k: Path(v).name for k, v in files.items()}, cfg, facts)
+    if not card.get('offline') and card.get('prep_run_id'):
+        from .family_fallback import prepare_families
+        if prepare_families(store, scope, card['prep_run_id'], form.fields, job,
+                            eligibility_country(form, job), answers):
+            answers, _ = draft_answers(store, scope, form, job, profile,
+                                       {k: Path(v).name for k, v in files.items()}, cfg, facts)
     prepare_education(posting, form.fields, answers, transport)
     name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
     letter_fields = [f for f in form.fields if writable_letter(f)]
@@ -530,7 +538,9 @@ def draft_questions(form, card):
 def prepared_review_form(card, job, candidate, memories):
     form = normalize_prepared_card(card)
     if form.ats != 'workday':
-        refresh_profile_answers(form, job, card['answers'], candidate, memories=memories())
+        # Reconcile changed private inputs before taking the snapshot.
+        current = candidate()
+        refresh_profile_answers(form, job, card['answers'], lambda: current, memories=memories())
     return form
 
 
@@ -572,8 +582,9 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         with store.db() as db:
             if not can_write_drafts(db, scope, card):
                 return result
-        form = prepared_review_form(card, card['job'], lambda: review_profile(store, scope),
-                                    lambda: answer_memory(store, scope))
+        candidate = review_profile(store, scope)
+        memories = answer_memory(store, scope)
+        form = prepared_review_form(card, card['job'], lambda: candidate, lambda: memories)
         answers, job = card['answers'], card['job']
         if retry_failed:
             for answer in answers.values():
@@ -591,8 +602,8 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             template = template if template.is_file() else default_file('letter-template.md')
             with template.open(encoding='utf-8') as stream:
                 voice = stream.read(6000)
-            facts = profile_summary(store, scope)['facts']
-            with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
+            facts = profile_summary(store, scope, include_interview=True)['facts']
+            with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers, memories.revision), run_id,
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
                 _, proposals, citations, _ = write_materials(
                     call, job, facts, questions, voice_sample=voice, include_letter=False,
@@ -621,7 +632,8 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             current = _card(db, scope, job_id)
-            if current['version'] != card['version'] or not can_write_drafts(db, scope, current):
+            if (current['version'] != card['version'] or revision(db, scope) != memories.revision
+                    or not can_write_drafts(db, scope, current)):
                 return result
             current['answers'].update(updated)
             blanks = missing(ApplicationForm.model_validate(current['form']), current['answers'])
@@ -710,10 +722,9 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         form = normalize_prepared_card(card)
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
-        candidate = review_profile(store, scope)
-        memories = {}
+        candidate = review_profile(store, scope, db=db)
+        memories = answer_memory(store, scope, db=db)
         if form.ats != 'workday':
-            memories = answer_memory(store, scope)
             refresh_profile_answers(form, card['job'], answers, lambda: candidate, memories=memories)
         elif automatic:
             account = WorkdayAccount(store.app_path.parent, parse_deck_posting(form.apply_url).host,
@@ -722,7 +733,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 raise ValueError('Sign in to Workday before enabling automatic application.')
         if automatic or reviewed_snapshot is not None or reviewed_answers is not None:
             propose_review_choices(form, answers, candidate)
-        if reviewed_snapshot is not None and reviewed_snapshot != answer_snapshot(answers):
+        if reviewed_snapshot is not None and reviewed_snapshot != answer_snapshot(answers, memories.revision):
             raise ValueError('The prepared answers changed. Review the latest application before approving.')
         letter_fields = [f for f in form.fields if writable_letter(f)]
         review_ids = set(review_question_ids(card['form']['fields'], answers, [f.id for f in letter_fields]))
@@ -790,6 +801,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         approving = action == 'accept' or waiting
         if approving and (reviewed_snapshot is None or reviewed_answers is None):
             sources = {answer['source'] for answer in answers.values() if answer['value'] and answer['needs_review']}
+            if any(answer.get('memory') and answer['needs_review'] and answer['value'] for answer in answers.values()):
+                raise ValueError('Review the saved answers before approving.')
             if 'profile.experience_years' in sources:
                 raise ValueError('Review the proposed experience range or enter your own answer before approving.')
             if sources.intersection({'model draft', 'profile.response', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
@@ -800,7 +813,9 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         for f in form.fields:
             answer = answers[f.id]
             value = answer['value']
-            if not value or answer['source'] == 'answer memory':
+            if automatic or not value or answer['source'] in ('answer memory', 'model draft', 'profile.response'):
+                continue
+            if not remember and model_question(f, card['job'], {}):
                 continue
             if approving:
                 if (f.id not in review_ids and answer['source'] != 'job_answer'
@@ -1005,7 +1020,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-v1', profile, supplied, memories(), criteria.locations, drafting)
+        return digest('review-v3', profile, supplied, memories().revision, criteria.locations, drafting)
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
@@ -1062,7 +1077,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
             card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
-            card['review_snapshot'] = answer_snapshot(answers)
+            card['review_snapshot'] = answer_snapshot(answers, memories().revision)
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}

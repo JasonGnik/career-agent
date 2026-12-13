@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 import sys
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,23 +12,36 @@ sys.path.insert(0, str(ROOT / 'backend' / 'src'))
 
 from career_agent.apply_deck import KIND, draft_card_answers, draftable_card
 from career_agent.config import readiness
+from career_agent.memory_store import flush_memory, migrate_answer_memory
+from career_agent.memory_ingest import reconcile_startup
 from career_agent.store import Store
 
 SCOPE = 'local-candidate'
 
 
 class PreviewStore(Store):
-    """Read the existing workspace without initializing or migrating either database."""
+    """Migrate and reconcile only a private in-memory snapshot during preview."""
 
     def __init__(self, root):
         self.app_path = root / 'application.db'
 
-    def db(self):
         # A read-only WAL connection still creates sidecars on an idle database.
         options = '?mode=ro' if self.app_path.with_suffix('.db-wal').exists() else '?immutable=1'
-        connection = sqlite3.connect(self.app_path.resolve().as_uri() + options, uri=True)
-        connection.row_factory = sqlite3.Row
-        return closing(connection)
+        self.preview = sqlite3.connect(':memory:')
+        self.preview.row_factory = sqlite3.Row
+        with closing(sqlite3.connect(self.app_path.resolve().as_uri() + options, uri=True)) as source:
+            source.backup(self.preview)
+        with self.db() as db:
+            migrate_answer_memory(db)
+        reconcile_startup(self)
+        with self.db() as db:
+            flush_memory(db)
+
+    def db(self):
+        return self.preview
+
+    def close(self):
+        self.preview.close()
 
 
 def main(argv=None):
@@ -43,7 +56,11 @@ def main(argv=None):
         config = readiness(require_search=False, model_key='CAREER_COVER_MODEL')
         if not config['ready']:
             parser.error('Answer drafting is unavailable. ' + ', '.join(config['missing']))
-    store = PreviewStore(root) if args.dry_run else Store(root)
+    with closing(PreviewStore(root)) if args.dry_run else nullcontext(Store(root)) as store:
+        run(store, args)
+
+
+def run(store, args):
     cards = sorted(store.all(SCOPE, KIND), key=lambda card: card['finder_id'])
     summary = dict(dry_run=args.dry_run, cards=0, draftable=0, drafted=0, unavailable=0)
     for card in cards:

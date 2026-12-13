@@ -38,6 +38,14 @@ export function AnswerInput({field, value, change, upload, filename}: {
   return <input type={field.type === 'phone' ? 'tel' : ['date','number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
 }
 
+function Suggestion({field, value, confirm, busy}: {
+  field: Field; value?: Value; confirm: (v: Value) => void; busy: boolean;
+}) {
+  if (!value) return null;
+  const label = [value].flat().map(v => field.options.find(option => option.value === v)?.label ?? v).join(', ');
+  return <button type="button" disabled={busy} onClick={() => confirm(value)}>Confirm {label}</button>;
+}
+
 function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
   const reason = answer?.reason === 'No matching candidate fact or saved answer.' ? '' : answer?.reason;
   const reviewReason = ['choice proposal', 'export status proposal', 'export follow-up proposal',
@@ -46,11 +54,14 @@ function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
   if (!reason && !answer?.evidence?.length && !changed) return null;
   return <details className="graphite-source">
     <summary>{changed ? 'Your edit' : answer?.value ? sourceLabel(answer) : 'Review notes'}</summary>
+    {answer?.memory && <small>Saved evidence · {answer.memory.family.replaceAll(/[._]/g, ' ')}</small>}
     {answer?.evidence?.map((item,i) => <div key={i}>
       {item.source_url?.startsWith('https://') ? <a href={item.source_url}>{item.source_ref || 'Source'}</a> :
         (item.source_kind || item.source_ref) && <small>{[item.source_kind, item.source_ref].filter(Boolean).join(' · ')}</small>}
+      {item.question && <blockquote>{item.question}</blockquote>}
       {item.quote && <blockquote>{item.quote}</blockquote>}
-      {!item.quote && (item.finder_id || item.id) && <p>{item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id}</p>}
+      {!item.quote && (item.finder_id || item.id && !answer.memory) &&
+        <p>{item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id}</p>}
     </div>)}
     {reason && <p className="graphite-detail">{reason}</p>}
   </details>;
@@ -266,6 +277,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
                 change(field.id, result.token); setNames(prev => ({...prev,[field.id]:file.name}));
               })}/>
             </fieldset>
+            {!Object.hasOwn(edits, field.id) && <Suggestion field={field} busy={busy}
+              value={card.answers?.[field.id]?.memory?.suggested_answer} confirm={value => change(field.id, value)}/>}
             <AnswerNotes answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
           </div>)}
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
@@ -273,7 +286,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           {!isLetter && fields.filter(f => !reviewIds.has(f.id) && values[f.id]).map(f =>
             <div className="saved-answer" key={f.id}><span>{f.label || f.id}</span>
               <span>{card.attachments?.[String(values[f.id])] || [values[f.id]].flat().map(v =>
-                f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span></div>)}
+                f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span>
+              {card.answers?.[f.id]?.memory && <AnswerNotes answer={card.answers[f.id]} changed={false}/>}
+            </div>)}
           {card.flags?.map(flag => <p key={flag}>{flag}</p>)}
         </aside>
           <div className="graphite-extra-actions">

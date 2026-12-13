@@ -191,12 +191,16 @@ test('one fact covers two jobs, followed by a checked paragraph from raw notes',
     if (route.request().method() === 'GET') return route.fulfill({ json: { facts } });
     const body = route.request().postDataJSON();
     answers.push(body);
+    if (body.raw_thoughts) {
+      return route.fulfill({ json: { suggested_answer: 'I launched a booking tool.', confirmation_id: 'proposal-id' } });
+    }
     facts.shift();
     return route.fulfill({ json: { answer: body.choice ?? 'I launched a booking tool.' } });
   });
   await page.goto('about:blank');
   await page.goto('/interview#missing');
   await expect(page.getByText(/Apples · Oranges/)).toBeVisible();
+  await expect(page.getByText(/Answer once for 2 applications/)).toBeVisible();
   await expect(page.getByText('Describe a launch.')).toHaveCount(0);
   await page.getByRole('button', { name: /Draft B/ }).click();
   await expect(page.getByText('Created a booking tool.', { exact: true })).toBeVisible();
@@ -212,10 +216,13 @@ test('one fact covers two jobs, followed by a checked paragraph from raw notes',
   await expect(notes).toHaveValue('  uh, launched a booking tool  ');
   await click(page, 'Draft & save');
   await expect(page.getByText('I launched a booking tool.')).toBeVisible();
+  await expect(page.getByText(/No shared questions left/)).toHaveCount(0);
+  await click(page, 'Confirm and save');
   await expect(page.getByText(/No shared questions left/)).toBeVisible();
   expect(answers).toEqual([
     { finder_id: 7, version: 1, field_id: 'example', choice: shared.drafts[1] },
     { finder_id: 7, version: 2, field_id: 'example2', raw_thoughts: 'uh, launched a booking tool' },
+    { finder_id: 7, version: 2, field_id: 'example2', confirmation_id: 'proposal-id' },
   ]);
 });
 
@@ -287,4 +294,63 @@ test('saved Finder workplace wins over an inferred city preference', async ({ pa
   await expect(page.getByRole('button', { name: 'Remote', pressed: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Onsite', pressed: false })).toBeVisible();
   expect(writes).toEqual([]);
+});
+
+test('a populated suggestion needs explicit confirmation before entering saved answers', async ({ page }) => {
+  const { payloads } = await setup(page);
+  await page.route('**/api/profile/onboarding', route => route.fulfill({ json: {
+    documents: [], policy: {}, questions: [{
+      id: 'city', question: 'Home city', type: 'text', answer: 'Denver', fact_id: null,
+      resolution: payloads.length ? 'resolved' : 'confirm', source_label: 'Previous application',
+    }],
+  } }));
+  await page.goto('/interview#remaining');
+  await page.reload();
+  await expect(page.getByText(/Suggested by Previous application/)).toBeVisible();
+  await expect(page.getByText(/Saved in your profile/)).toHaveCount(0);
+  await click(page, 'Change');
+  await expect(page.getByLabel('Your answer')).toHaveValue('Denver');
+  expect(payloads).toEqual([]);
+  await page.reload();
+  await click(page, 'Confirm');
+  await expect(page.getByText('Saved in your profile (1)')).toBeVisible();
+  expect(payloads).toEqual([{ question_id: 'city', answer: 'Denver' }]);
+});
+
+test('a tools question saves only explicit choices and leaves skipped tools open', async ({ page }) => {
+  await setup(page);
+  const items = ['Copper', 'Slate', 'Jade'].map((tool, i) => ({
+    finder_id: i + 1, version: 1, field_id: 'tool', label: 'Have you used ' + tool + '?',
+    required: true, companies: ['Studio ' + i], count: 1, can_dictate: false,
+    drafts: [], options: ['Yes', 'No'], occurrences: [{ finder_id: i + 1, field_id: 'tool' }],
+  }));
+  const question = {
+    ...items[0], label: 'Which tools and platforms have you used?', items, count: 3,
+    occurrences: items.flatMap(item => item.occurrences),
+  };
+  const writes: unknown[] = [];
+  await page.route('**/api/apply-deck/missing-facts', route => route.fulfill({
+    json: writes.length ? { facts: items.slice(2) } : { facts: items, interview: [question] },
+  }));
+  await page.route('**/api/apply-deck/missing-facts/choices', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { saved: 2 } });
+  });
+  await page.goto('about:blank');
+  await page.goto('/interview#missing');
+  await expect(page.getByText('Across 3 applications')).toBeVisible();
+  const save = page.getByRole('button', { name: 'Save choices' });
+  await expect(save).toBeDisabled();
+  const select = (i: number, name: string) =>
+    page.getByRole('group', { name: items[i].label, exact: true }).getByRole('button', { name }).click();
+  await select(0, 'Yes');
+  await select(1, 'No');
+  await select(2, 'Yes');
+  await select(2, 'Yes');
+  await save.click();
+  await expect(page.getByRole('group', { name: items[2].label })).toBeVisible();
+  expect(writes).toEqual([{ answers: [
+    { finder_id: 1, version: 1, field_id: 'tool', choice: 'Yes' },
+    { finder_id: 2, version: 1, field_id: 'tool', choice: 'No' },
+  ] }]);
 });

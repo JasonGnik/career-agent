@@ -14,7 +14,7 @@ from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
 from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
-from .deck_answers import draft_answers, standard, writable_letter
+from .deck_answers import answer_memory, draft_answers, standard, writable_letter
 from .deck_browser import dry_run_attachments
 from .finder.job_key import company_slug
 from .workday_dom import SCAN
@@ -616,6 +616,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             }""", timeout=15000)
         except PlaywrightTimeout:
             pass
+    memories = answer_memory(store, scope)
     for attempt in range(6):
         batch = [FormField(**data, section=step, survey=survey) for data in page.evaluate(SCAN)]
         if any(f.type == 'unsupported' and not f.name.startswith('dateSection') for f in batch):
@@ -627,7 +628,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         if attempt and all(seen.get(f.id) == f for f in batch):
             break
         dynamic = form.model_copy(update={'fields':batch})
-        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True)
+        answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True, memories=memories)
         for field in batch:
             key = step + '/' + field.id
             prior = reviewed.get(key)
@@ -699,7 +700,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                     if draft.answers[field.id].source == 'job_answer':
                         return draft.answers[field.id]
                     current = dynamic.model_copy(update={'fields':[field]})
-                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts, authorized=True)
+                    supplied, _ = draft_answers(store, scope, current, job, profile, documents, cfg, facts, authorized=True, memories=memories)
                     return field_answer(field, supplied[field.id], step, profile, cfg, facts, authorized=True)
                 source = bool(re.search(r'how did you hear|source of (this )?application|referral source',
                                         normalize(f.label)))

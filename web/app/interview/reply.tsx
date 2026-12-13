@@ -2,7 +2,12 @@ import { useState } from 'react';
 import { ArrowUp, X } from 'lucide-react';
 import { useDictation } from './dictate';
 
-export type Field = { id: string; question: string; type: string; answer: string; fact_id: string | null; source?: string | null };
+export type Field = {
+  id: string; question: string; type: string; answer: string; fact_id: string | null; source?: string | null;
+  resolution?: 'ask' | 'confirm' | 'resolved' | 'conflict' | 'declined';
+  suggested_answer?: string | null; source_label?: string | null;
+  conflicting_answers?: { answer: string; source: string; date: string }[];
+};
 export const workplaces = ['Remote', 'Hybrid', 'Onsite'];
 const multi: Record<string, string[]> = {
   target_roles: ['Software Engineer', 'Product Manager', 'Data Analyst', 'AI Engineer', 'Solutions Engineer', 'QA Engineer'],
@@ -35,7 +40,9 @@ function choices(id: string, type: string): Preset[] {
 export function Reply({ field, busy, send }: {
   field: Field; busy: boolean; send: (value: string) => void;
 }) {
-  const { id, question, answer, type } = field;
+  const { id, question, type } = field;
+  const answer = field.suggested_answer ?? field.answer;
+  const [changing, setChanging] = useState(false);
   const options = multi[id];
   const presets = choices(id, type);
   const [selected, setSelected] = useState(() => options ? items(answer) : []);
@@ -52,6 +59,18 @@ export function Reply({ field, busy, send }: {
     placeholder: options ? 'Add another…' : 'Type your answer…',
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText(event.target.value),
   };
+
+  if (field.resolution === 'confirm' && answer && !changing) {
+    return <fieldset className="reply" disabled={busy} aria-label={question}>
+      <p>{field.source_label === 'Apply profile' ? 'You previously provided this in your application profile.'
+        : 'Suggested by ' + (field.source_label || 'your profile') + '.'} Confirm before using it.</p>
+      <strong>{answer}</strong>
+      <div className="reply-pills">
+        <button type="button" onClick={() => send(answer)}>Confirm</button>
+        <button type="button" onClick={() => setChanging(true)}>Change</button>
+      </div>
+    </fieldset>;
+  }
 
   return <form onSubmit={event => {
     event.preventDefault();

@@ -485,8 +485,8 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
     assert calls[:3] == ['draft_apply_answers', 'check_atomic_claims_batch', 'check_apply_card']
     assert calls.count('draft_apply_answers') == 1
     assert question in reviewed['review_question_ids']
-    assert unknown in reviewed['review_question_ids'] and [unknown] not in reviewed['missing_labels']
-    assert reviewed['answers'][unknown]['value'] == 'No'
+    assert unknown in reviewed['review_question_ids'] and [unknown] in reviewed['missing_labels']
+    assert reviewed['answers'][unknown]['value'] is None
     assert answer['source'] == 'model draft' and answer['value'] == text
     assert reviewed['answers'][unsupported]['value'] is None
     assert [fact['id'] for fact in answer['evidence']] == ['sample-tool']
@@ -747,7 +747,8 @@ def test_export_and_unrestricted_work_questions_use_confirmed_profile_facts(stor
     path.write_text(json.dumps(profile))
 
     card, = deck(store, SCOPE)['cards']
-    assert card['answers'][status.id]['value'] == 'us' and status.id in card['review_question_ids']
+    assert card['answers'][status.id]['value'] is None and status.id in card['review_question_ids']
+    assert all(card['answers'][f.id]['needs_review'] for f in (full_time, unrestricted))
     path.write_text(json.dumps(dict(profile, standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
     card, = deck(store, SCOPE)['cards']
     assert [card['answers'][f.id]['value'] for f in (primary, additional, first, full_time, unrestricted, status, attest)] == [
@@ -894,7 +895,7 @@ def test_sponsorship_replays_after_approval_across_companies(store, decision):
 
 @pytest.mark.parametrize('ats', ['greenhouse', 'workday'])
 @pytest.mark.parametrize('source', ['profile', 'now', 'future'])
-def test_consistent_us_sponsorship_no_covers_each_period(store, source, ats):
+def test_us_sponsorship_no_covers_only_approved_periods(store, source, ats):
     fields = [field(f'Will you {when} require visa sponsorship?', 'boolean')
               for when in ('now', 'in the future', 'now or in the future')]
     job, form = store_axon_card(store, fields)
@@ -907,7 +908,8 @@ def test_consistent_us_sponsorship_no_covers_each_period(store, source, ats):
             remember_answer(db, SCOPE, fields[0] if source == 'now' else fields[1], job, 'No',
                             finder_id=1, stamp=now(), country='United States')
     answers, _ = draft_answers(store, SCOPE, form, job, profile, {}, ApplyProfile())
-    assert [(a.value, a.needs_review) for a in answers.values()] == [('No', False)] * 3
+    expected = {'profile': ['No', 'No', 'No'], 'now': ['No', None, None], 'future': [None, 'No', None]}
+    assert [(a.value, a.needs_review) for a in answers.values()] == [(v, v is None) for v in expected[source]]
 
 
 def test_relative_us_eligibility_reuses_memory_and_profile_on_saved_cards(store):
@@ -927,11 +929,11 @@ def test_relative_us_eligibility_reuses_memory_and_profile_on_saved_cards(store)
         original = field('Will you in the future require immigration sponsorship?', 'boolean')
         remember_answer(db, SCOPE, original, job, 'No', finder_id=1, stamp=now(), country='United States')
     drafted, _ = draft_answers(store, SCOPE, form, job, profile, {}, cfg)
-    assert [x.value for x in drafted.values()] == ['No', 'Yes', 'Yes', None]
+    assert [x.value for x in drafted.values()] == [None, 'Yes', 'Yes', None]
     answers = {f.id: Answer().model_dump() for f in form.fields}
     refresh_profile_answers(form, job, answers, lambda: (profile, cfg, {}),
                             memories=answer_memory(store, SCOPE))
-    assert [x['value'] for x in answers.values()] == ['No', 'Yes', 'Yes', None]
+    assert [x['value'] for x in answers.values()] == [None, 'Yes', 'Yes', None]
     for locations, location in [
         (['Palo Alto HQ', 'Toronto'], job['location']),
         (['Unknown; Canada'], 'United States'),
@@ -2535,3 +2537,77 @@ def test_slim_deck_reuses_prepared_detail_across_restarts_and_tracks_edits(store
                                                     edits={'first': 'Edited'})).raise_for_status()
     assert client.get('/apply-deck/version').json()['version'] != snapshot['version']
     assert client.get('/apply-deck/1/detail').json()['answers']['first']['value'] == 'Edited'
+
+
+def test_explicit_web_reuse_requires_current_review_and_carries_between_phrasings(store):
+    question = field('Do you have experience using Python?', 'boolean')
+    job, form = store_axon_card(store, [question])
+    client = TestClient(create_app(store.app_path.parent))
+    detail = client.get('/apply-deck/1/detail').json()
+    body = dict(action='save', version=detail['version'], remember=True, edits={question.id: 'No'})
+    assert client.post('/apply-deck/1/decision', json={**body, 'reviewed_snapshot': '0' * 64}).status_code == 409
+    assert not store.all(SCOPE, 'apply_answer')
+    assert client.post('/apply-deck/1/decision', json={**body, 'reviewed_snapshot': detail['review_snapshot']}).is_success
+    later = field('Have you used Python?', 'boolean')
+    answers, _ = draft_answers(store, SCOPE, form.model_copy(update={'fields': [later]}),
+                               {**job, 'url': URL + '2', 'company': 'Other'}, {}, {}, ApplyProfile())
+    assert answers[later.id].value == 'No'
+    assert answers[later.id].memory.family == 'experience.skill'
+
+
+def test_current_sponsorship_does_not_settle_future_visa_question(store):
+    current = field('Do you currently need visa sponsorship to work in the US?', 'boolean')
+    future = field('Will you in the future require sponsorship to work in the United States?', 'boolean')
+    job, form = store_axon_card(store, [current, future])
+    with store.db() as db:
+        remember_answer(db, SCOPE, current, job, 'No', finder_id=1, stamp=now(), country='United States')
+    answers, _ = draft_answers(store, SCOPE, form, job, {}, {}, ApplyProfile())
+    assert answers[current.id].value == 'No'
+    assert answers[future.id].value is None
+
+
+def test_drafting_reserves_relevant_redacted_interview_evidence_outside_finder(store):
+    from career_agent.finder.profile import profile_summary
+    from career_agent.profile_facts import _replace
+
+    with store.db() as db:
+        story = _replace(db, SCOPE, dict(key='stories.demo.narrative', category='stories',
+            value='I automated invoices.', quote='I automated invoices for joe@example.invalid.',
+            source_kind='interview', source_ref='stories.demo.narrative', confidence=1.0), now())
+    assert all(f['id'] != story['id'] for f in profile_summary(store, SCOPE)['facts'])
+    facts = [dict(id=str(index), key=f'experience.role{index}.bullet', quote='Built accounting and audit software.')
+             for index in range(20)]
+    facts.extend(profile_summary(store, SCOPE, include_interview=True)['facts'])
+    contexts = {}
+
+    def call(step, context):
+        contexts[step.name] = context
+        return {'responses': []} if step.name == 'draft_apply_answers' else {'supported_indices': []}
+
+    prompt = field('Describe a time you automated reporting.', 'textarea')
+    job = dict(company='Studio', title='Engineer', description='Built accounting and audit software.')
+    write_materials(call, job, facts, [prompt], include_letter=False)
+    evidence = contexts['draft_apply_answers']['facts']
+    assert len(evidence) == 16
+    assert any(f['id'] == story['id'] and 'automated invoices' in f['quote'] for f in evidence)
+    assert 'joe@example.invalid' not in json.dumps(evidence)
+
+
+def test_repeated_refresh_keeps_payroll_location_reviewable(store):
+    question = field('Where do you plan on working from (for payroll tax purposes)?', 'location')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [question]})
+    profile, _, cfg = load_profile(store, SCOPE)
+    answers = {question.id: Answer().model_dump()}
+    for city in ('Chicago, IL', 'Seattle, WA'):
+        profile['location'] = city
+        refresh_profile_answers(form, {'company': 'Studio'}, answers, lambda: (profile, cfg, {}))
+        assert answers[question.id]['value'] == city
+        assert answers[question.id]['needs_review']
+
+
+def test_old_clearance_default_requires_current_evidence(store):
+    question = field('This role requires active security clearance. Do you meet this requirement?', 'boolean')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [question]})
+    answers = {question.id: Answer(source='standard answer', value='No', needs_review=False).model_dump()}
+    refresh_profile_answers(form, {'company': 'Studio'}, answers, lambda: ({}, ApplyProfile(), {}))
+    assert not answers[question.id]['value']

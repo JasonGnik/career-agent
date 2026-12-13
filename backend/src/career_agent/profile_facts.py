@@ -46,7 +46,13 @@ def resume_fact_snapshot(store, scope, resume_id=None):
 
 
 def candidate_profile(store, scope) -> CandidateProfile:
-    return project_candidate(profile_facts(store, scope))
+    from .memory_ingest import profile_inputs
+
+    try:
+        _, facts = profile_inputs(store, scope)
+    except (OSError, ValueError):
+        facts = profile_facts(store, scope)
+    return project_candidate(facts)
 
 
 def _insert(db, scope, fact, stamp):
@@ -239,7 +245,8 @@ def _resolve_import_conflicts(db, scope, keys, stamp):
         if row['key'] in keys and row['status'] != 'superseded':
             by_key[row['key']].append(row)
     for key, peers in by_key.items():
-        observed = [p for p in peers if p['source_kind'] in ('resume', 'linkedin')]
+        observed = [p for p in peers if p['source_kind'] in ('resume', 'linkedin')
+                    or (p['source_kind'] == 'apply_profile' and key.startswith('identity.') and p['value'] is not None)]
         choices = [p for p in peers if p['source_kind'] in ('user_edit', 'interview')
                    and p['status'] in ('active', 'declined') and
                    (p['confidence'] >= 0.8 or p['status'] == 'declined')]
@@ -444,6 +451,16 @@ def refresh_imports(store, scope):
                     return
 
 
+def _link_confirmation(store, db, scope, fact):
+    from .career_interview import INTERVIEW_CONTROLS, suggested_answer
+    from .deck_answers import answer_memory
+
+    if fact['key'] in INTERVIEW_CONTROLS and fact['status'] == 'active':
+        proposal = suggested_answer(answer_memory(store, scope, db=db), fact['key'])
+        if proposal and proposal['suggested_answer'] == fact['quote'].strip() and proposal['evidence_ids']:
+            fact['source_ref'] = proposal['evidence_ids'][0]
+
+
 def record_answer(store, scope, question_id, answer, *, countries=()):
     from .career_interview import answer_question
 
@@ -451,12 +468,17 @@ def record_answer(store, scope, question_id, answer, *, countries=()):
         db.execute('BEGIN IMMEDIATE')
         facts = _rows(db, scope)
         # A lost HTTP response can be retried without inventing another attestation.
-        retry = next((f for f in facts if f['source_kind'] == 'interview' and f['source_ref'] == question_id
+        retry = next((f for f in facts if f['source_kind'] == 'interview' and f['key'] == question_id
                       and f['status'] in ('active', 'declined') and f['quote'] == answer), None)
         if retry:
             return retry
         fact = answer_question(facts, question_id, answer, countries=countries)
-        row = _replace(db, scope, fact, now())
+        _link_confirmation(store, db, scope, fact)
+        if usable(fact) and (question_id != 'criteria.salary_floor'
+                             or (fact['value']['currency'] == 'USD' and fact['value']['amount'] <= 300000)):
+            row = _save_correction(db, scope, facts, fact, now())
+        else:
+            row = _replace(db, scope, fact, now())
         project_application(_rows(db, scope))  # Validate before committing a new answer.
         return row
 
@@ -485,6 +507,10 @@ def _save_correction(db, scope, facts, replacement, stamp):
     from .onboarding import update_finder
 
     key = replacement['key']
+    if key == 'criteria.start_date':
+        db.execute("""UPDATE profile_facts SET status='superseded', updated_at=?
+                      WHERE scope=? AND key='criteria.start_date_offset_days' AND status!='superseded'""",
+                   (stamp, scope))
     if region := _legal_scope(key):
         for f in facts:
             if _legal_scope(f['key']) == region and f['key'] != key and f['status'] != 'superseded':
@@ -501,7 +527,18 @@ def record_onboarding_answer(store, scope, question_id, text):
         db.execute('BEGIN IMMEDIATE')
         facts = _rows(db, scope)
         stamp = now()
-        rows = [_save_correction(db, scope, facts, fact, stamp) for fact in answer(facts, question_id, text)]
+        rows = []
+        for fact in answer(facts, question_id, text):
+            peers = [row for row in facts if row['key'] == fact['key'] and row['status'] != 'superseded']
+            prior = peers[0] if len(peers) == 1 else None
+            if prior and prior['source_kind'] == 'interview' and prior['quote'] == fact['quote']:
+                rows.append(prior)
+                continue
+            if prior:
+                fact['source_ref'] = prior['id']
+            elif not peers:
+                _link_confirmation(store, db, scope, fact)
+            rows.append(_save_correction(db, scope, facts, fact, stamp))
         project_application(_rows(db, scope))
         return rows
 

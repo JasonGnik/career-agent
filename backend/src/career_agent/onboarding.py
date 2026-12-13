@@ -1,17 +1,15 @@
 """First-run prompts and the facts that feed applications and Finder."""
 import json
-from datetime import date, timedelta
 from pathlib import Path
 from typing import TypedDict
 
-from .career_interview import PROMPTS as INTERVIEW_PROMPTS, _answer_fact, _money, _question_identity, next_questions
-from .deck_answers import private_profile
-from .finder.options import ROLES, Selections, migrate, unique
+from .career_interview import _answer_fact, _money, _question_identity, next_questions, suggested_answer
+from .finder.options import ROLES, Selections, unique
 from .finder.preferences import load_preferences
 from .finder.queue import parse_settings, stored_settings
+from .memory_ingest import LOCAL_SCOPE, profile_inputs
 from .profile_facts import profile_facts
-from .profile_import import location_parts
-from .profile_projection import flatten_application, usable
+from .profile_projection import usable, with_availability
 
 
 class Question(TypedDict):
@@ -22,6 +20,12 @@ class Question(TypedDict):
     answer: str
     fact_id: str | None
     source: str | None
+    resolution: str
+    suggested_answer: str | None
+    source_label: str | None
+    evidence_ids: list[str]
+    memory_revision: int
+    conflicting_answers: list[dict]
 
 
 FIRST_RUN: dict[str, tuple[str, ...]] = {
@@ -46,72 +50,34 @@ if not path.is_file():
 PROMPTS = {q['id']: q for q in json.loads(path.read_text(encoding='utf-8'))['questions']}
 
 
-def _finder_answers(saved):
-    if not saved or saved.get('from_interview'):
-        return {}
-    criteria = parse_settings(saved)
-    if isinstance(criteria, Selections):
-        roles = [*criteria.role_categories, *criteria.custom_roles]
-        cities, workplace = criteria.cities, criteria.workplace
-    else:
-        roles = criteria.target_roles or criteria.seed_titles
-        cities, workplace = criteria.locations, migrate(criteria).workplace
-    return {
-        'criteria.target_roles': roles,
-        'criteria.locations': cities,
-        'criteria.remote': [mode.lower().replace('-', '') for mode in workplace],
-        'criteria.salary_floor': {'amount': criteria.salary_min, 'currency': 'USD'} if criteria.salary_min is not None else None,
-    }
-
-
-def _apply_answers(path):
-    try:
-        private = private_profile(path)
-    except (ValueError, OSError):
-        return {}
-    values = flatten_application(private.model_dump(exclude_unset=True))
-    if private.location:
-        location = location_parts(private.location) if isinstance(private.location, str) else private.location.model_dump()
-        if city := location.get('city'):
-            values['identity.city'] = city
-    if private.salary_floor is not None:
-        values['criteria.salary_floor'] = {'amount': private.salary_floor, 'currency': 'USD'}
-    if 'start_date_offset_days' in private.model_fields_set:
-        values.setdefault('criteria.start_date', (date.today() + timedelta(days=private.start_date_offset_days)).isoformat())
-    if private.work_authorized_us is not None:
-        values['application.work_authorization.United States'] = private.work_authorized_us
-    if private.needs_sponsorship is not None:
-        values['application.visa_sponsorship.United States'] = private.needs_sponsorship
-    return {key: value for key, value in values.items() if key in FACT_KEYS or key in INTERVIEW_PROMPTS
-            or key.startswith(('application.work_authorization.', 'application.visa_sponsorship.'))}
-
-
 def interview_facts(store, scope):
-    """Resolve saved answers for display only. Never promote defaults or Finder answers to employer evidence."""
-    facts = profile_facts(store, scope)
-    known = {_question_identity(f['key']) for f in facts if usable(f) or f['status'] in ('declined', 'conflict')}
+    return interview_snapshot(store, scope)[0]
 
-    def add(source, values):
-        for key, value in values.items():
-            identity = _question_identity(key)
-            if identity in known or value is None or value == '' or value == []:
-                continue
-            known.add(identity)
-            facts.append(dict(id=None, key=key, value=value, source_kind=source, category=key.split('.')[0],
-                              confidence=1, status='active'))
 
-    add('Finder', _finder_answers(store.get(scope, 'settings', 'finder_criteria')))
-    root = store.app_path.parent
-    add('Apply profile', _apply_answers(root / 'apply-profile.json'))
-    if (root / 'finder-preferences.json').is_file():
+def interview_snapshot(store, scope):
+    """Only explicit facts settle a question. Finder-only eligibility is a suggestion."""
+    from .deck_answers import answer_memory
+
+    with store.db() as db:
+        try:
+            _, facts = profile_inputs(store, scope, db=db)
+        except (ValueError, OSError):
+            facts = profile_facts(store, scope, db=db)
+        memory = answer_memory(store, scope, db=db)
+    facts = with_availability(facts)
+    if scope == LOCAL_SCOPE and (store.app_path.parent / 'finder-preferences.json').is_file():
+        known = {_question_identity(f['key']) for f in facts if usable(f) or f['status'] in ('declined', 'conflict')}
         try:
             us = load_preferences(store, scope).work_authorization.get('united states')
         except (ValueError, OSError):
             us = None
         if us:
-            add('Finder', {'application.work_authorization.United States': us.authorized,
-                           'application.visa_sponsorship.United States': us.needs_sponsorship})
-    return facts
+            for field, value in [('work_authorization', us.authorized), ('visa_sponsorship', us.needs_sponsorship)]:
+                key = f'application.{field}.United States'
+                if value is not None and _question_identity(key) not in known:
+                    facts.append(dict(id=None, key=key, value=value, category='application', source_kind='finder',
+                                      confidence=.85, status='active'))
+    return facts, memory
 
 
 def _display(key, value):
@@ -126,23 +92,56 @@ def _display(key, value):
     return value
 
 
-def questions(facts) -> list[Question]:
-    saved = {_question_identity(f['key']): f for f in facts if usable(f)}
+SOURCES = {'apply_profile': 'Apply profile', 'finder': 'Finder', 'resume': 'Résumé',
+           'linkedin': 'LinkedIn', 'user_edit': 'Profile edit', 'interview': 'Interview'}
+
+
+def questions(facts, *, memory=None) -> list[Question]:
+    observed = {}
+    for row in facts:
+        if usable(row) or row['status'] in ('conflict', 'declined'):
+            observed.setdefault(_question_identity(row['key']), []).append(row)
     result = []
     for name, keys in FIRST_RUN.items():
         prompt = PROMPTS[name]
-        rows = [saved[_question_identity(key)] for key in keys if _question_identity(key) in saved]
+        groups = [observed.get(_question_identity(key), []) for key in keys]
+        selected = [max(group, key=lambda f: f['confidence']) for group in groups if group]
+        rows = [row for group in groups for row in group]
+        answer = ''
+        state = 'ask'
+        if any(row['status'] == 'declined' for row in rows):
+            state = 'declined'
+        elif any(row['status'] == 'conflict' for row in rows):
+            state = 'conflict'
+            if name == 'salary_floor':
+                answer = next((_display(row['key'], row['value']) for row in rows if row['source_kind'] == 'finder'), '')
+        elif selected and len(selected) == len(keys):
+            answer = ' '.join(_display(row['key'], row['value']) for row in selected)
+            if name == 'workplace_types' and selected[0]['source_kind'] == 'finder':
+                labels = selected[0].get('quote', '').split('; ')
+                if [s.lower().replace('-', '') for s in labels] == selected[0]['value'] and 'On-site' in labels:
+                    answer = '; '.join(labels)
+            state = 'resolved' if min(row['confidence'] for row in selected) >= .95 else 'confirm'
+        source = SOURCES.get(selected[0]['source_kind']) if selected else None
+        evidence = [row['id'] for row in rows if row['id']]
+        if state == 'ask' and len(keys) == 1 and (suggestion := suggested_answer(memory, keys[0])):
+            state, answer = 'confirm', suggestion['suggested_answer']
+            source, evidence = suggestion['source_label'], suggestion['evidence_ids']
         result.append(Question(
             id=name, question=prompt['question'], type=prompt['type'], why=prompt['why'],
-            answer=' '.join(_display(row['key'], row['value']) for row in rows) if len(rows) == len(keys) else '',
-            fact_id=rows[0]['id'] if len(keys) == 1 and rows else None,
-            source=next((row['source_kind'] for row in rows if not row['id']), None),
+            answer=answer, resolution=state, suggested_answer=answer if state == 'confirm' else None,
+            fact_id=selected[0]['id'] if len(keys) == 1 and selected and name != 'start_date' else None,
+            source=source, source_label=source, evidence_ids=evidence,
+            memory_revision=memory.revision if memory is not None else 0,
+            conflicting_answers=[dict(answer=_display(row['key'], row['value']),
+                                      source=SOURCES.get(row['source_kind']), date=row['created_at'][:10])
+                                 for row in rows if row['value'] is not None] if state == 'conflict' else [],
         ))
     return result
 
 
-def optional_questions(facts):
-    return [q for q in next_questions(facts) if q['id'] not in FACT_KEYS]
+def optional_questions(facts, *, memory=None):
+    return [q for q in next_questions(facts, memory=memory) if q['id'] not in FACT_KEYS]
 
 
 def answer(facts, question_id, text):

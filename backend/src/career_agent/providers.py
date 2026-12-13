@@ -173,7 +173,7 @@ class PaidProvider:
                     self.store.settle(self.scope, charge, 0)
                     self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'error_type': 'RateLimitError'})
                     raise limited from None
-                retry = attempt == 1 and (limited is not None or type(exc).__name__ in transient)
+                retry = stage != 'question_family' and attempt == 1 and (limited is not None or type(exc).__name__ in transient)
                 self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "generation", "error_type": type(exc).__name__,
                     "latency_ms": round((time.monotonic() - started) * 1000), "cost_status": "unknown; reservation retained",
                     "attempt": attempt, "will_retry": retry})
@@ -252,6 +252,8 @@ class AnthropicProvider(PaidProvider):
         args = {"model": self.model, "system": system, "messages": messages, "tools": tools}
         if stage == "application_navigation":
             args["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
+        if stage == "question_family" and self.model == HAIKU:
+            args["thinking"] = {"type": "disabled"}
         if forces_tool(stage):
             if self.model == 'claude-haiku-5-5':
                 args['thinking'] = {'type':'disabled'}

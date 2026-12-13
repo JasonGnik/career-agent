@@ -161,3 +161,19 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
 }
 .saved-profile .interview-link { flex: none; }
 .saved-profile strong { display: block; font-weight: 500; color: var(--color-ink); }
+.interview-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 13px 0;
+  border-top: 1px solid var(--color-border);
+  line-height: 1.4;
+}
+.interview-choice small { display: block; margin-bottom: 4px; color: var(--color-muted); }
+.interview-choice .reply-pills { flex: none; gap: 6px; }
+.interview-choice .reply-pills button { padding: 5px 12px; }
+.interview-choice + .primary-button { margin-top: 12px; }
+@media (max-width: 600px) {
+  .interview-choice { align-items: start; flex-direction: column; }
+}

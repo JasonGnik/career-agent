@@ -1,0 +1,158 @@
+{
+  "baseline": "6860849e41dc8a0a3ea3a945446ff9cfa2aec1aa",
+  "clock": "2026-12-12T18:00:00Z",
+  "hashes": {
+    "scripts/answer_memory_performance.py": "ae733f6300eba8bc130d80513c339a57fcda77e65b6cdda144fc75d4db049542",
+    "scripts/answer_memory_replay.py": "76060969f655b3c50b91bd9e0344e85a2ac44e93d42ddaba27f252fafd4950ce",
+    "scripts/build_answer_memory_fixtures.py": "713946bfdb3301b9e876b257538c7570cf2d6c1b71dad3c8d46a73a7dfefb050",
+    "scripts/eval_answer_memory.py": "38edb3018b9e264b79e1ad74ee9fe4be95ab20dbd58f964936f24e1b438d46fd",
+    "tests/fixtures/answer_memory/v1/baselines/dev.json": "fdc8a0c3997a3dffa3d19657699f69e21c755d390608ed4b2e0af86f810fd226",
+    "tests/fixtures/answer_memory/v1/baselines/train.json": "60daddfc2f2ee360113f4d44da5df12e9e87e89bf642ea2985ba7ff33c8b4b05",
+    "tests/fixtures/answer_memory/v1/dev/first_run_redundancy.json": "18fc6a0e0c1b9eafc0f863def9b3f3d0132cc956d50088b3d2c4568baa17378f",
+    "tests/fixtures/answer_memory/v1/dev/forget_and_replay.json": "faa385c3ad913eb4ccfe2779de8fef03fab0393b7cb001a4d5a5ed14c53b4885",
+    "tests/fixtures/answer_memory/v1/dev/legal_boundaries.json": "70119d245be565ac73ab91590778d11e3a6fc90aa0b132e17df65ead41c75487",
+    "tests/fixtures/answer_memory/v1/dev/migration_v1.json": "4be4767b63dfab48abba7d3a19cf54d8afc35ddf6c97013265161161bcf7603d",
+    "tests/fixtures/answer_memory/v1/dev/missing_facts.json": "43b11d5ae11d29f16ca26a4efbbcb022257be1d343845cc0eab6958e2f275471",
+    "tests/fixtures/answer_memory/v1/dev/paraphrase_negative.json": "24510497b760482ceb79f40e0fde55620276b920e77d1ed2266ec7934313f948",
+    "tests/fixtures/answer_memory/v1/dev/paraphrase_positive.json": "04eadd62319a00a4651e7a1da087e22fbc9e5f053a2dacb3502454b7b1ae8876",
+    "tests/fixtures/answer_memory/v1/dev/scope_isolation.json": "ed14028ca345cf6c4d44ab155b78a341cbb7c8a6c88bb70f917b743058cb797c",
+    "tests/fixtures/answer_memory/v1/dev/unanswered_traps.json": "338cb3ad4e49ca682d2135756cbeb40fb6f21df973c567c9729addd35ed24c08",
+    "tests/fixtures/answer_memory/v1/dev/unified_sources.json": "fbbcab6c128f2236d368f470d99957940e9a3be1de440fdbf445c72ea84fd431",
+    "tests/fixtures/answer_memory/v1/gates.json": "a840734345604d1f3c91841e6d12a7e79c798b3c7f8e9286043205d0136d4c8f",
+    "tests/fixtures/answer_memory/v1/paraphrase_templates.json": "8fd4f6f2dcaea5b79aa82e332c6375512aced66bc75f7ef24a3fc404c3877785",
+    "tests/fixtures/answer_memory/v1/splits.json": "c10132c5ce1b17699e1c16d00419db948e9f4be5eb8cb8d2cd75390677121899",
+    "tests/fixtures/answer_memory/v1/train/first_run_redundancy.json": "4fc62f91cba9bf0672b6bf8a944a49c2b2cb521044adbbb16f3f0f360181d74d",
+    "tests/fixtures/answer_memory/v1/train/forget_and_replay.json": "0a87e70ceb4a44c2e1d9bdf57f4094203017514fde239209d26d5b04d717b7cd",
+    "tests/fixtures/answer_memory/v1/train/legal_boundaries.json": "fe8ffca811b1489fe0e842be6b9e780a4651d9f57886e2dbf9a663b4a2cc9bb5",
+    "tests/fixtures/answer_memory/v1/train/migration_v1.json": "9d68cd9d7eb53bd2213285da0cca447b98d35ad4898d8506a3c86f6745403128",
+    "tests/fixtures/answer_memory/v1/train/missing_facts.json": "062bc6f7b699654891b7702c1429612a50da851f2a4b84c70b75c9d13f94c4f0",
+    "tests/fixtures/answer_memory/v1/train/paraphrase_negative.json": "02c66007df61b1f475c89b01fd2ce9278aacba63ff8072e3d611b36246d527f5",
+    "tests/fixtures/answer_memory/v1/train/paraphrase_positive.json": "d315f8df2849bf3f4fbdcd91024184401731d66f5d03357c216ed4fecf57faa1",
+    "tests/fixtures/answer_memory/v1/train/scope_isolation.json": "c459ed8fdd48b0d8be5eaffe11644e276d8278484564d3506d33d3232cafbc7a",
+    "tests/fixtures/answer_memory/v1/train/unanswered_traps.json": "122313186f97407a9ba86024beecb1a7426d205cc2066e81328e407b0b9173b6",
+    "tests/fixtures/answer_memory/v1/train/unified_sources.json": "a7cea5514e75ab9d9cbf520f6834c0bdb35a45efd8fe7cb97c8213f44d7406a0",
+    "tests/fixtures/ats/ashby/Ashby-7458d4e9-da2e-47bd-98cb-adfda43d42b2.json": "78b0b2af1a3f0c6d63693fa4c06558cb766bff20af74b2d8f837e14e3071fc0e",
+    "tests/fixtures/ats/ashby/notion-1fc309c8-da20-4ff2-84c7-8b863ece2b0a.json": "6fefb2ebf08a9d1a1f75c8c3f0e03e9a9a01e6b3e78daada490926c7dbdffc96",
+    "tests/fixtures/ats/ashby/openai-8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3.json": "359cc8e7f0d7412a3ba017db01f250adf0bc14ecafcef9d3c4eb73dd20e50569",
+    "tests/fixtures/ats/expected/leverdemo.json": "8ffb02f4cb3e2624cee8c1b2027e49fd0ba5ffcc3a6a766439ad744246a7769a",
+    "tests/fixtures/ats/expected/spotify.json": "a017e90e252a567d9b697432939ba1fa485f4039e24815f3cacbc38dcf979d15",
+    "tests/fixtures/ats/greenhouse/airbnb-8365363.json": "f42bf120a2ab537201f8495f16cf5b8b57ded89ec42372d2720b82b1e3ea6a9e",
+    "tests/fixtures/ats/greenhouse/reddit-8153017.json": "21069c3c9770e21c7fa68bf8b5ebb5d2d718fe1a60c49a625aeb50b52b6234bf",
+    "tests/fixtures/ats/greenhouse/stripe-8172510.json": "c11ccd0e8227fb63da0d880b93fa18304e583e1c0e26cf62a059fcd838744748",
+    "tests/fixtures/ats/lever/leverdemo-ad208490-4052-4f91-a57e-433f2d1e484b.json": "da0cc4bdc89ec6d9031c80273d067a4c6a5058b3155d916edd7c8bc9fed9eca4",
+    "tests/fixtures/ats/lever/palantir-6ed76ce8-4156-4b60-b120-403538bd66cd.json": "86788ccc5dd6d6f2264e875c7be435997e869928a558da80788f802dfeb98565",
+    "tests/fixtures/ats/lever/spotify-2a55d6c9-c564-443a-be3e-a3851db5a93b.json": "3e55bb4a281b8b88a241e21314740fb3fdb9e44c1a0045fce21e6e7098e251c0",
+    "tests/fixtures/ats/replicas/ashby.html": "7b701c41348c058ad7dded41d34708e05816adb1f6e98a92ae23182d30565c25",
+    "tests/fixtures/ats/replicas/greenhouse.html": "673607cb2ce8d7588cd47ebe55f3c222e3ebf1f853714bbe677bbf68901ed6cc",
+    "tests/fixtures/ats/replicas/lever.html": "688bbadc7c6538b9a45332faaeab026aa1388d167025de33c79300009cf56bc3",
+    "tests/test_ats_filler.py": "d9511399847c7984391bae2126b30521074f06b61da5f5d2f64e28e387badd2e",
+    "tests/test_ats_forms.py": "8091b8d49d32b8e94c1aebe575a1b2b0fc13d1c3ecde3d1b9568500c225842a9",
+    "tests/test_eval_answer_memory_safety.py": "151486d64500cc38b701d625d9c4c4b0166282d333de85681c69e1adb2ae99cb",
+    "tests/test_eval_forms.py": "bec24e5b42eac7dc56a2af01f0ddc8ac5782bc87168ce6690a51337e4a533e7e"
+  },
+  "provider": "replay",
+  "seed": 0,
+  "source": {
+    "catalog": {
+      "availability.travel": {
+        "control": "single_select",
+        "source_ref": "question_inventory-0065"
+      },
+      "eligibility.clearance_held": {
+        "control": "single_select",
+        "source_ref": "question_inventory-0109"
+      },
+      "eligibility.sponsorship.both": {
+        "control": "single_select",
+        "source_ref": "question_inventory-0420"
+      },
+      "eligibility.sponsorship.future": {
+        "control": "single_select",
+        "source_ref": "question_inventory-0214"
+      },
+      "eligibility.sponsorship.now": {
+        "control": "boolean",
+        "source_ref": "question_inventory-0132"
+      },
+      "eligibility.work_authorized": {
+        "control": "single_select",
+        "source_ref": "question_inventory-0033"
+      },
+      "employment.current_company": {
+        "control": "text",
+        "source_ref": "question_inventory-0088"
+      },
+      "employment.current_title": {
+        "control": "text",
+        "source_ref": "question_inventory-0349"
+      },
+      "employment.previous": {
+        "control": "single_select",
+        "source_ref": "question_inventory-0170"
+      },
+      "experience.skill": {
+        "control": "single_select",
+        "source_ref": "question_inventory-0119"
+      },
+      "experience.skill_duration": {
+        "control": "text",
+        "source_ref": "question_inventory-0187"
+      },
+      "identity.city": {
+        "control": "text",
+        "source_ref": "question_inventory-0333"
+      },
+      "identity.first_name": {
+        "control": "textarea",
+        "source_ref": "question_inventory-0223"
+      },
+      "identity.last_name": {
+        "control": "textarea",
+        "source_ref": "question_inventory-0225"
+      },
+      "identity.legal_name": {
+        "control": "text",
+        "source_ref": "question_inventory-0154"
+      },
+      "identity.postal_code": {
+        "control": "text",
+        "source_ref": "question_inventory-0275"
+      },
+      "identity.preferred_name": {
+        "control": "text",
+        "source_ref": "question_inventory-0280"
+      },
+      "trap.0": {
+        "control": "single_select",
+        "source_ref": "question_inventory-0189"
+      },
+      "trap.2": {
+        "control": "boolean",
+        "source_ref": "question_inventory-0328"
+      },
+      "trap.3": {
+        "control": "textarea",
+        "source_ref": "question_inventory-0123"
+      },
+      "trap.4": {
+        "control": "text",
+        "source_ref": "question_inventory-0095"
+      },
+      "trap.5": {
+        "control": "textarea",
+        "source_ref": "question_inventory-0202"
+      }
+    },
+    "counts": {
+      "approved_answers": 15,
+      "form_inventory": 1704,
+      "question_inventory": 442
+    },
+    "sha256": "c17217943fb3c14a70d9dc45828369a241a801f8e4ebd8fc86a4debce07b3b37",
+    "unresolved": {
+      "approved_answers": 0,
+      "question_inventory": 43
+    }
+  },
+  "version": 1
+}

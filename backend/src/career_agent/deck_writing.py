@@ -191,6 +191,18 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
     def relevance(fact):
         return len(terms.intersection(re.findall(r'[a-z]{4,}', str(fact['quote']).lower())))
     selected = sorted(facts, key=relevance, reverse=True)[:24 if include_letter else 16]
+    if not include_letter:
+        interview = [f for f in facts if f.get('key', '').startswith(('stories.', 'skill_evidence.'))]
+        reserved = []
+        for question in safe_questions.values():
+            terms_q = set(re.findall(r'[a-z]{4,}', question.casefold())) - {
+                'about', 'your', 'what', 'that', 'have', 'when', 'describe', 'tell', 'time', 'example', 'with'}
+            def overlap(fact):
+                return len(terms_q.intersection(re.findall(r'[a-z]{4,}', fact['quote'].casefold())))
+            match = max(interview, key=overlap, default=None)
+            if match and overlap(match) and match not in reserved:
+                reserved.append(match)
+        selected = (reserved + [fact for fact in selected if fact not in reserved])[:16]
     if not include_letter and re.search(r'\b(?:recent(?:ly)?|last \d+ (?:months?|years?))\b',
                                         ' '.join(safe_questions.values()), re.I):
         roles = {f['key'].rsplit('.', 1)[0] for f in selected if f.get('key', '').endswith('.bullet')}

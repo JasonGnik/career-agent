@@ -1,0 +1,132 @@
+{
+  "origin": "Synthetic questions, recorded 2026-12-13. No applicant data.",
+  "system_sha256": "3557a45e97da908217ca4b4de7534586dc0f337434b8a14d6781a4c09ee54c1b",
+  "records": [
+    {
+      "question": "Identification document name",
+      "family": "none",
+      "provider": "codex",
+      "input": 10772,
+      "output": 31
+    },
+    {
+      "question": "Which cloud services have you administered?",
+      "family": "experience.skill",
+      "provider": "codex",
+      "input": 10770,
+      "output": 18
+    },
+    {
+      "question": "Family name on your photo card",
+      "family": "identity.last_name",
+      "provider": "codex",
+      "input": 10770,
+      "output": 19
+    },
+    {
+      "question": "Which cloud services have you administered?",
+      "family": "none",
+      "provider": "anthropic",
+      "input": 285,
+      "output": 3
+    },
+    {
+      "question": "Where are you employed?",
+      "family": "employment.current_company",
+      "provider": "anthropic",
+      "input": 281,
+      "output": 8
+    },
+    {
+      "question": "Name you wish us to use",
+      "family": "identity.preferred_name",
+      "provider": "anthropic",
+      "input": 283,
+      "output": 10
+    },
+    {
+      "question": "Where do you earn your paycheck currently?",
+      "family": "employment.current_company",
+      "provider": "anthropic",
+      "input": 288,
+      "output": 8
+    },
+    {
+      "question": "Name on documentation",
+      "family": "identity.legal_name",
+      "provider": "anthropic",
+      "input": 281,
+      "output": 9
+    },
+    {
+      "question": "What is your job function?",
+      "family": "none",
+      "provider": "anthropic",
+      "input": 281,
+      "output": 3
+    },
+    {
+      "question": "What is your place of work?",
+      "family": "employment.current_company",
+      "provider": "anthropic",
+      "input": 282,
+      "output": 8
+    },
+    {
+      "question": "Where are you physically based?",
+      "family": "identity.city",
+      "provider": "anthropic",
+      "input": 282,
+      "output": 6
+    },
+    {
+      "question": "Where do you live now?",
+      "family": "identity.city",
+      "provider": "anthropic",
+      "input": 281,
+      "output": 6
+    },
+    {
+      "question": "Who pays you today?",
+      "family": "employment.current_company",
+      "provider": "anthropic",
+      "input": 281,
+      "output": 8
+    },
+    {
+      "question": "How do colleagues address you?",
+      "family": "identity.preferred_name",
+      "provider": "anthropic",
+      "input": 284,
+      "output": 10
+    },
+    {
+      "question": "What was your first employer?",
+      "family": "employment.previous",
+      "provider": "anthropic",
+      "input": 282,
+      "output": 7
+    },
+    {
+      "question": "In which district is your home?",
+      "family": "none",
+      "provider": "anthropic",
+      "input": 282,
+      "output": 3
+    },
+    {
+      "question": "Where do you clock in?",
+      "family": "none",
+      "provider": "anthropic",
+      "input": 282,
+      "output": 3
+    },
+    {
+      "question": "What do friends call you?",
+      "family": "identity.preferred_name",
+      "provider": "anthropic",
+      "input": 282,
+      "output": 10
+    }
+  ]
+}

@@ -8,7 +8,7 @@ from .apply_deck import (KIND, app_id, attachment, decide, enqueue_prep,
                          legacy_workday_draft, queue_found_jobs)
 from .deck_views import summary
 from .deck_freshness import check_queue
-from .deck_facts import FactError, missing_facts, save_fact
+from .deck_facts import MAX_CHOICES, FactError, interview_questions, missing_facts, save_choices, save_fact
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .provider_retry import draft
@@ -34,6 +34,19 @@ class FactAnswer(StrictModel):
     field_id: str = Field(min_length=1, max_length=1000)
     raw_thoughts: str | None = Field(default=None, max_length=4000)
     choice: str | None = Field(default=None, max_length=4000)
+    confirmation_id: str | None = Field(default=None, min_length=1, max_length=128)
+    save_original: bool = False
+
+
+class Choice(StrictModel):
+    finder_id: int
+    version: int
+    field_id: str = Field(min_length=1, max_length=1000)
+    choice: Literal['Yes', 'No', 'Not sure']
+
+
+class ChoiceAnswers(StrictModel):
+    answers: list[Choice] = Field(min_length=1, max_length=MAX_CHOICES)
 
 
 class IntakeEdit(StrictModel):
@@ -61,7 +74,19 @@ def deck_router(store, scope, views):
 
     @router.get('/missing-facts')
     def outstanding(finder_id: int | None = None):
-        return {'facts': missing_facts(store, scope, finder_id)}
+        facts = missing_facts(store, scope, finder_id)
+        if finder_id is None:
+            interview = interview_questions(facts)
+            if len(interview) < len(facts):
+                return {'facts': facts, 'interview': interview}
+        return {'facts': facts}
+
+    @router.post('/missing-facts/choices')
+    def save_interview_choices(body: ChoiceAnswers):
+        try:
+            return save_choices(store, scope, [answer.model_dump() for answer in body.answers])
+        except FactError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @router.post('/missing-facts')
     def answer(body: FactAnswer):
@@ -119,8 +144,10 @@ def deck_router(store, scope, views):
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
         try:
-            # Saving an unapproved web draft only edits this application.
-            card = decide(store, scope, job_id, **body.model_dump(exclude={'remember'}))
+            # An unreviewed web save is always job-specific, including older clients.
+            options = body.model_dump()
+            options['remember'] = body.remember and body.reviewed_snapshot is not None
+            card = decide(store, scope, job_id, **options)
             return {'status': card['status']}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
