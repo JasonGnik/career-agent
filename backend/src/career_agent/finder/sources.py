@@ -13,6 +13,7 @@ from .freehire import Freehire
 from .job_key import readable_company
 from .linkedin_guest import LinkedInGuest
 from .seed_boards import SeedBoards
+from .public_boards import PublicBoards
 from .criteria import Criteria, JobRecord, matches_title, title_patterns
 
 DOMAINS = {
@@ -28,6 +29,10 @@ class BranchBudget:
     event: Callable
     patterns: frozenset[frozenset[str]] | None = None
     end_reason: str | None = None
+    priority: Callable[[JobRecord], float] | None = None
+
+    def ordered(self, jobs):
+        return sorted(jobs, key=self.priority, reverse=True) if self.priority else jobs
 
 
 class JobSource(Protocol):
@@ -129,9 +134,9 @@ def live_index(provider, store, scope, run_id):
     return search
 
 
-def source_registry(search, feed=employer_boards.read_board, *, optional_sources=()):
+def source_registry(search, feed=employer_boards.read_board, *, optional_sources=(), history=None):
     sources = {route: BoardSource(route, search, feed) for route in DOMAINS}
-    for adapter in (MyGreenhouse(), Freehire(), LinkedInGuest(), SeedBoards(feed), *optional_sources):
+    for adapter in (MyGreenhouse(), Freehire(), LinkedInGuest(), PublicBoards(), SeedBoards(feed, history=history), *optional_sources):
         sources[adapter.route] = adapter
     return sources
 

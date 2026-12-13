@@ -738,7 +738,8 @@ def test_freehire_batches_ten_rewritten_titles_and_survives_a_source_outage(tmp_
                    config=criteria(enabled_routes=list(registry)))
     rows, summary = runner.run()
     assert len(rows) == 1 and summary['overall']['judged'] == 1
-    assert sorted(queries) == [['title:' + t for t in titles[:5]], ['title:' + t for t in titles[5:]]]
+    assert sorted(queries) == [['title:Data Analyst'], ['title:' + t for t in titles[:5]],
+                               ['title:' + t for t in titles[5:]]]
     assert summary['routes']['freehire_search']['search_usd'] == 0
     assert summary['outcome']['failed_feeds'] == 1
 

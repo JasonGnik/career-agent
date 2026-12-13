@@ -82,6 +82,8 @@ class Criteria(BaseModel):
             raise ValueError('Add at least one target role and a location or remote.')
         if not self.enabled_routes:
             raise ValueError('Select at least one search route.')
+        if self.auto_apply_only and set(self.enabled_routes) == {'public_boards'}:
+            raise ValueError('Select a supported board source or allow manual applications for SmartRecruiters and Workable.')
 
     @classmethod
     def load(cls, path: Path):
@@ -325,8 +327,11 @@ def stated_minimum_years(description):
     return max(found, default=None)
 
 
+EMPLOYER_ANNIVERSARY = re.compile(r'\bcelebrating (?:over |more than )?\d+\+? years? (?:of |in )', re.I)
+
+
 def required_years(job, criteria):
-    description = job.description
+    description = EMPLOYER_ANNIVERSARY.sub(' ', job.description)
     description = re.sub(r'\byrs?\.?(?=\s|$)', 'years', description, flags=re.I)
     description = re.sub(r'\b(six|seven|eight|nine|ten)(?=\s*\+?\s+years?\b)',
                          lambda m: str(6 + ['six','seven','eight','nine','ten'].index(m[1].lower())), description, flags=re.I)
@@ -410,6 +415,10 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
         return 'demo or test employer board'
     if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
         return 'title outside configured and rewritten titles'
+    if criteria.posted_within_days is not None:
+        # Unknown dates stay eligible; only a known out-of-window or future date is rejected.
+        if job.posted_at and not within_window(job.posted_at, criteria.posted_within_days, today):
+            return 'out-of-window or future posting date'
     if matches_company(job.company, criteria.excluded_companies):
         return 'excluded company'
     if board_employer(job.company):
@@ -449,10 +458,6 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
             return f'requires {years} years (maximum {limit})'
     if reason := senior_reason(job, criteria):
         return reason
-    if criteria.posted_within_days is not None:
-        # Unknown dates stay eligible; only a known out-of-window or future date is rejected.
-        if job.posted_at and not within_window(job.posted_at, criteria.posted_within_days, today):
-            return 'out-of-window or future posting date'
     return None
 
 
