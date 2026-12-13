@@ -20,6 +20,43 @@ def work_facts(rows):
     return facts
 
 
+_PARTIAL = re.compile(
+    r'\b(?:(?:partial|incomplete|abridged|selected|recent|representative|limited|condensed|sample) '
+    r'(?:(?:employment|professional|work|career|job) )?(?:history|experience|roles|positions|jobs|employers)'
+    r'|(?:earlier|additional|other|some|prior|previous) (?:roles|positions|experience|jobs|employers|employment)'
+    r' (?:are |were |have been )?(?:omitted|excluded|not (?:shown|listed|included)|available (?:on|upon) request)'
+    r'|(?:not (?:a |an )?(?:full|complete|exhaustive)|non-exhaustive) (?:list|record|history)'
+    r'|(?:employment|work|career) history (?:is )?(?:incomplete|partial|abridged|limited))\b', re.I)
+
+
+def partial_history(store, scope, facts):
+    """Check the documents behind the ledger, including pre-migration uploads."""
+    sources = {(row['source_kind'], row['source_ref']) for row in facts
+               if row['source_kind'] in ('resume', 'linkedin') and row['key'].startswith('experience.')}
+    for kind, ref in sources:
+        doc = store.get(scope, 'document' if kind == 'resume' else 'profile_document', ref)
+        if doc and (doc.get('truncated') or _PARTIAL.search(normalize(doc.get('text') or ''))):
+            return True
+    return False
+
+
+def dated_history(employers, evidence):
+    dates = {row['key']: row['value'] for row in evidence.get('work_history', [])
+             if row['key'].endswith(('.start', '.end'))}
+    for employer in employers:
+        prefix = employer['key'].removesuffix('company')
+        start = re.search(r'\b(?:19|20)\d{2}\b', dates.get(prefix + 'start', ''))
+        end = dates.get(prefix + 'end', '')
+        if not start:
+            return False
+        if end.casefold() in ('current', 'present', 'now'):
+            continue
+        finish = re.search(r'\b(?:19|20)\d{2}\b', end)
+        if not finish or finish[0] < start[0]:
+            return False
+    return True
+
+
 def company_key(company):
     # Only legal suffixes are interchangeable. "Acme Labs" is distinct from "Acme".
     name = normalize(company).rstrip('., ')
@@ -108,6 +145,8 @@ def employment_answer(question, company, previous, cfg, evidence):
             if not matches:  # A current role alone cannot establish former employment.
                 return None
         return True, [matches[0]], 'Employer listed in your work history.'
+    if evidence.get('partial_history') or not dated_history(employers, evidence):
+        return None
     if not employers and (not listed or cfg.use_example_answers):
         return None
     if any(row not in current for row in companies):

@@ -132,3 +132,32 @@ def test_refresh_recomputes_when_history_changes_and_respects_job_edits():
     assert refresh() is None
     answers['q'].update(source='job_answer', value='No')
     assert refresh('Acme') == 'No'
+
+
+@pytest.mark.parametrize('disclaimer', [
+    'Selected employment history', 'Prior positions have been omitted.',
+    'Work history is partial', 'Additional roles available upon request',
+])
+def test_partial_document_cannot_support_absence(tmp_path, disclaimer):
+    from career_agent.profile_facts import import_document, profile_facts
+    from career_agent.store import Store
+
+    store = Store(tmp_path)
+    text = f'{disclaimer}\nEXPERIENCE\nRiver Labs | Data Analyst | 2018 - 2024\n'
+    import_document(store, 'candidate', text.encode(), 'resume.txt', 'resume')
+    rows = profile_facts(store, 'candidate')
+    evidence = deck_evidence(rows, project_application(rows), store, 'candidate')
+    def prior(company):
+        return work_answer(field(f'Have you ever worked for {company}?'),
+                           {'company': company}, ApplyProfile(), evidence)
+    assert prior('River Labs').value == 'Yes'
+    assert prior('Other Labs') is None
+
+
+def test_absence_requires_dated_roles():
+    employer = fact('experience.a.company', 'River Labs')
+    start = fact('experience.a.start', '2020')
+    question = 'Have you ever worked for Acme?'
+    assert answer(question, employer, start) is None
+    assert answer(question, employer, start, fact('experience.a.end', '2019')) is None
+    assert answer(question, employer, start, fact('experience.a.end', '2024')).needs_review

@@ -30,7 +30,7 @@ from .finder.salary import AMOUNT, amount
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_facts import profile_facts
-from .work_evidence import employment_answer, experience_support, work_facts
+from .work_evidence import employment_answer, experience_support, partial_history, work_facts
 from .profile_projection import CONTACT_FIELDS, country_name, project_application, usable, with_availability
 from .semantic_questions import OTHER_SUBJECT
 
@@ -1053,6 +1053,8 @@ def response_draft(field, fact):
 def deck_evidence(rows, profile, store=None, scope=None):
     evidence = draft_evidence(rows, profile)
     evidence['work_facts'] = work_facts(rows)
+    if store:
+        evidence['partial_history'] = partial_history(store, scope, evidence['work_facts'])
     evidence['responses'] = {r['key']: r for r in rows if r['key'].startswith('application.response.')
                              and r['source_kind'] in ('interview', 'user_edit') and usable(r)}
     evidence['experience'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
