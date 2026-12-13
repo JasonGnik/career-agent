@@ -146,7 +146,7 @@ def matching(root, scope, case, isolate):
     profile_facts.import_document(store, scope, case['resume_text'].encode(), 'resume.txt', 'resume')
     profile = load_profile(store, scope, today=CLOCK.date())
     initial = profile_facts.profile_facts(store, scope)
-    if not any(f['category'] == 'experience' for f in initial):
+    if case['history_status'] == 'complete' and not any(f['category'] == 'experience' for f in initial):
         raise ValueError('Resume produced no work history')
 
     def persisted():
@@ -179,6 +179,15 @@ def matching(root, scope, case, isolate):
     answer = draft[question.id]
     if BASELINE:
         seen = dict(state='resolved' if answer.value else 'ask', value=answer.value)
+    if answer.value is not None and answer.needs_review:
+        employers = case['apply_profile'].get('previous_employers', [])
+        references = {('apply_profile', 'previous_employers', name) for name in employers}
+        references.update((f['source_kind'], f['source_ref'], f['quote']) for f in initial
+                          if f['source_kind'] in ('resume', 'apply_profile') and
+                          f['key'].endswith(('.company', '.current_company', '.recent_company')))
+        seen['work_cited'] = bool(answer.evidence) and all(
+            (c.get('source_kind'), c.get('source_ref'), c.get('quote')) in references
+            for c in answer.evidence)
     return dict(**seen, approvals=allowed, draft=answer.value, needs_review=answer.needs_review,
                 persisted=persisted() - before, copied=bool(isolate and store.all(scope, 'apply_answer')))
 

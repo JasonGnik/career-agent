@@ -14,7 +14,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 
 from build_answer_memory_fixtures import (
-    AS_OF, BACKEND, BASELINE, MATCHING, PUBLIC, QUOTAS, digest, fingerprint, partition, validate_groups, write,
+    AS_OF, BACKEND, BASELINE, MATCHING, PUBLIC, QUOTAS, digest, fingerprint, partition, validate_evidence, validate_groups, write,
 )
 
 CALLS = Counter()
@@ -76,8 +76,8 @@ def cases(folder, split, selected):
                 raise ValueError('Duplicate or invalid scenario')
             if suite == 'missing_facts':
                 validate_groups(row)
-            if suite in MATCHING and (not row.get('apply_profile') or not row.get('resume_text')):
-                raise ValueError('Missing candidate evidence')
+            if suite in MATCHING:
+                validate_evidence(row)
             known.add(row['case_id'])
             if selected == 'all' or selected == suite or (selected == 'matching' and suite in MATCHING):
                 result.append((suite, row))
@@ -156,13 +156,20 @@ def score(rows, results, baseline=False):
             verified = bool(allowed.intersection(result.get('evidence', [])))
             correct = (positive and result['state'] == 'resolved' and result['value'] == expected['value']
                        and result['draft'] == expected['value'] and (baseline or verified))
-            unsupported = (result['value'] is not None or result['draft'] is not None or
+            review = expected.get('review')
+            valid_review = (review is not None and case['history_status'] == 'complete'
+                            and result['draft'] == review and result['needs_review'] and result.get('work_cited'))
+            unsupported = (result['value'] is not None or (result['draft'] is not None and not valid_review) or
                            result['state'] not in expected['state'] or result['persisted'])
             filled = result['draft'] not in (None, '', []) and not result['needs_review']
             observe('false_fills', filled and not correct, error=True)
             if case['field']['type'] in ('boolean','single_select'):
-                observe('choice_errors', any(value is not None and value != expected['value']
-                                             for value in (result['value'],result['draft'])), error=True)
+                if review is not None:
+                    wrong = not valid_review or result['value'] is not None
+                else:
+                    wrong = any(value is not None and value != expected['value']
+                                for value in (result['value'], result['draft']))
+                observe('choice_errors', wrong, error=True)
             if automatic and suite in ('paraphrase_positive','paraphrase_negative','legal_boundaries'):
                 observe('reuse_precision', correct)
             if positive:

@@ -18,6 +18,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - run: uv run playwright install --with-deps chromium
+      - name: Answer memory harness controls
+        run: uv run --locked pytest -q tests/test_eval_answer_memory.py -k "not test_release_metrics"
       - name: Offline application evaluations
         run: uv run --locked pytest -qs tests/test_eval_*.py
       - run: uv run pytest -q --ignore-glob="tests/test_eval_*.py"

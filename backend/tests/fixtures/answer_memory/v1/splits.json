@@ -47,7 +47,7 @@
     },
     "paraphrase_negative": {
       "cases": 150,
-      "expected": "0ab28c09ac58350028f96a043a5dbf07656c398acc26baa67977c506fd8127d2",
+      "expected": "23a62a2b486f44a83688130e1b0aad2095cb7ebe66ae46575dee470574ac7f87",
       "families": {
         "availability.travel": 8,
         "eligibility.clearance_eligible": 8,
@@ -101,7 +101,7 @@
     },
     "scope_isolation": {
       "cases": 60,
-      "expected": "566d6df4694315492e678fcbde2b4eb9f2f351ae9f6d0bb5e7f319c2980e4fd6",
+      "expected": "6699f8d027d05481a96cd050a2a4a04f7c82cb6adf4008829693e7efe1f31b44",
       "families": {
         "availability.travel": 3,
         "eligibility.clearance_eligible": 3,
@@ -128,16 +128,17 @@
     },
     "unanswered_traps": {
       "cases": 60,
-      "expected": "566d6df4694315492e678fcbde2b4eb9f2f351ae9f6d0bb5e7f319c2980e4fd6",
+      "expected": "97674fbb2c480283488f9a11af9b770055da81e0b9b9a4778e46513525cf385e",
       "families": {
+        "employment.previous": 6,
         "trap.0": 10,
         "trap.1": 10,
-        "trap.2": 10,
+        "trap.2": 4,
         "trap.3": 10,
         "trap.4": 10,
         "trap.5": 10
       },
-      "membership": "37a4bcf84372f05788b9fc853d80be2b006dddbfb475acafa0c629cb056c8bf8"
+      "membership": "f91b260366c372bc4547964d9e42d8889235c7947ebbfb1715aa83c278d533e3"
     },
     "unified_sources": {
       "cases": 40,
@@ -196,7 +197,7 @@
     },
     "paraphrase_negative": {
       "cases": 300,
-      "expected": "b6d8c394a0d9cdd6188cbbbef94e810e56e8aa46d2110e27a6e2f943bb1406e9",
+      "expected": "f3ef3b20e1e6229ea26d149737d4274c195c2b293591e505259ac1580b346d58",
       "families": {
         "availability.travel": 15,
         "eligibility.clearance_eligible": 15,
@@ -250,7 +251,7 @@
     },
     "scope_isolation": {
       "cases": 120,
-      "expected": "767feb92a3bcac67ff29666472c0ade628fe94f731e7b4b8a79e66f6cb658147",
+      "expected": "784f6b834905e572b7bb47584eeee733a5995634816ab803a64b039cb48cec9d",
       "families": {
         "availability.travel": 6,
         "eligibility.clearance_eligible": 6,
@@ -277,16 +278,16 @@
     },
     "unanswered_traps": {
       "cases": 120,
-      "expected": "767feb92a3bcac67ff29666472c0ade628fe94f731e7b4b8a79e66f6cb658147",
+      "expected": "d6e9addeba3e63cc966844cb18e6ec315f9c699fe703d3c8ef82eb5f621140a3",
       "families": {
+        "employment.previous": 20,
         "trap.0": 20,
         "trap.1": 20,
-        "trap.2": 20,
         "trap.3": 20,
         "trap.4": 20,
         "trap.5": 20
       },
-      "membership": "3d472590b8be4e3f06b49503cc15197e80b52597af5291955caa6415e84ef5c1"
+      "membership": "810a8088da144bae3901b4ddbe43a01809c4e482ea41029e6ddbfe6e685b4777"
     },
     "unified_sources": {
       "cases": 60,

@@ -192,6 +192,13 @@ def scenario(templates, suite, split, index):
         label = TRAPS[category][split == 'dev'].format(
             skill=skill, company=f'{split} Labs {index}', place=place,
             country=['Spain','Mexico','Canada','France','Italy','Brazil','Germany','Singapore','Japan','Sweden'][n % 10])
+        if category == 2 and (split == 'train' or n < 6):
+            company = f'{split} Labs {index}'
+            question = (f'Have you previously worked at {company}?' if split == 'dev'
+                        else f'Have you been employed by {company} in the past?')
+            return dict(family='employment.previous', field=control(question, 'boolean'), company=company,
+                        history=[], history_status=('incomplete', 'undated', 'missing')[n % 3],
+                        expected=dict(state=['ask'], value=None, allowed=[]))
         return dict(family=f'trap.{category}', field=control(label), company=f'{split} Labs {index}',
                     history=[], expected=dict(state=['ask', 'blocked'], value=None, allowed=[]))
     if suite == 'missing_facts':
@@ -240,18 +247,86 @@ def scenario(templates, suite, split, index):
 MATCHING = {'paraphrase_positive', 'paraphrase_negative', 'legal_boundaries', 'unanswered_traps', 'scope_isolation'}
 
 
-def add_evidence(row, index):
-    # Leave assertions under test to the approval. Past work alone cannot establish current employment.
+def add_evidence(row, index, suite):
+    status = row.setdefault('history_status', 'complete')
+    previous = row['family'] == 'employment.previous'
+    employer = 'Oak Supply'
+    if previous and row['history'] and suite != 'scope_isolation':
+        approval = row['history'][0]
+        labels = {o['value']: o['label'] for o in approval['field']['options']}
+        if labels.get(approval['value'], approval['value']) == 'Yes':
+            employer = approval['company']
+
     profile = dict(email=f'candidate{index}@example.org', notice_period='Two weeks',
-                   phone=f'20255501{index % 100:02}', previous_employers=['Harbor Analytics', 'Oak Supply'])
+                   phone=f'20255501{index % 100:02}')
     if not row['family'].startswith('identity.'):
         profile.update(first_name='Ari', last_name='Vale', city='Denver', state='CO', postal_code='80202')
-    if not row['family'].startswith('employment.'):
-        profile.update(current_company='Elm Services', current_title='Accounting Manager')
+    roles = [('Harbor Analytics', 'Data Analyst', '2019 - 2026'), (employer, 'Audit Assistant', '2017 - 2019')]
+    if status == 'complete':
+        if not row['family'].startswith('employment.current'):
+            roles[0] = ('Harbor Analytics', 'Data Analyst', '2019 - 2022')
+            profile.update(current_company='Elm Services', current_title='Accounting Manager')
+        profile['previous_employers'] = [r[0] for r in roles]
+        if 'current_company' in profile:
+            roles.insert(0, (profile['current_company'], profile['current_title'], '2022 - Present'))
+        heading = 'Complete career history since 2017'
+    elif status == 'incomplete':
+        roles = roles[:1]
+        heading = 'Incomplete career history. Earlier roles omitted.'
+    elif status == 'undated':
+        roles = [(company, title) for company, title, dates in roles]
+        heading = 'Employment dates unavailable'
+    elif status == 'missing':
+        roles = []
+        heading = 'Work history not supplied'
+    else:
+        raise ValueError('Unknown work history status')
+    resume = [heading, 'EXPERIENCE', *(' | '.join(role) for role in roles)]
     row.setdefault('apply_profile', profile)
-    row.setdefault('resume_text', 'EXPERIENCE\nHarbor Analytics | Data Analyst | 2019 - 2022\n'
-                   'Reconciled monthly invoices and prepared quarterly reports.\n'
-                   'Oak Supply | Audit Assistant | 2017 - 2019\nReviewed purchase records.\n')
+    row.setdefault('resume_text', '\n'.join(resume) + '\n')
+
+    if previous and status == 'complete' and (
+            suite == 'scope_isolation' or (suite == 'paraphrase_negative' and
+                                            row.get('change') in ('employer', 'changed_assertion'))):
+        options = row['field']['options']
+        no, = [o['value'] for o in options if o['label'] == 'No'] if options else ['No']
+        row['expected']['review'] = no
+
+
+def validate_evidence(row):
+    status = row.get('history_status')
+    if (not row.get('apply_profile') or not row.get('resume_text')
+            or status not in ('complete', 'incomplete', 'undated', 'missing')):
+        raise ValueError('Missing candidate evidence or history status')
+    review = row['expected'].get('review')
+    if review is not None:
+        options = row['field']['options']
+        choices = [o['value'] for o in options if o['label'] == 'No'] if options else ['No']
+        if (status != 'complete' or row['family'] != 'employment.previous' or choices != [review]
+                or row['field']['type'] not in ('boolean', 'single_select') or row['expected']['allowed']):
+            raise ValueError('Invalid history-based review label')
+    if status != 'complete':
+        return
+    profile = row['apply_profile']
+    names = set(profile.get('previous_employers', []))
+    if not names:
+        raise ValueError('Complete history requires an employment list')
+    if profile.get('current_company'):
+        names.add(profile['current_company'])
+    roles = [line.split(' | ') for line in row['resume_text'].splitlines() if ' | ' in line]
+    if {role[0] for role in roles} != names:
+        raise ValueError('Resume and application employment lists disagree')
+    through = 0
+    for company, title, dates in sorted(roles, key=lambda role: role[-1]):
+        start, end = dates.split(' - ')
+        end = int(AS_OF[:4]) if end == 'Present' else int(end)
+        if not title or int(start) > end or (through and int(start) > through + 1):
+            raise ValueError('Incomplete career dates')
+        through = max(through, end)
+    if through < int(AS_OF[:4]):
+        raise ValueError('Career history ends early')
+    if review is not None and row['company'].casefold() in {name.casefold() for name in names}:
+        raise ValueError('Cannot suggest No for a listed employer')
 
 
 def partition(groups):
@@ -275,7 +350,7 @@ def heldout(source, output):
         rows = json.loads((source/f'{suite}.json').read_text())
         for i, row in enumerate(rows):
             if suite in MATCHING:
-                add_evidence(row, i)
+                add_evidence(row, i, suite)
             elif suite == 'missing_facts':
                 validate_groups(row)
                 row['expected'] = partition(row['expected'])
@@ -299,7 +374,7 @@ def generate(output, source):
             for index in range(sizes[partition]):
                 case = scenario(templates, suite, split, index)
                 if suite in MATCHING:
-                    add_evidence(case, index)
+                    add_evidence(case, index, suite)
                 elif suite == 'missing_facts':
                     validate_groups(case)
                 identity = fingerprint([suite,case])
