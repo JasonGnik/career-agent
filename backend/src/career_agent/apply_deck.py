@@ -484,6 +484,12 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     facts = profile_summary(store, scope)['facts']
     answers, _ = draft_answers(store, scope, form, job, profile,
                                {k: Path(v).name for k, v in files.items()}, cfg, facts)
+    if not card.get('offline') and card.get('prep_run_id'):
+        from .family_fallback import prepare_families
+        if prepare_families(store, scope, card['prep_run_id'], form.fields, job,
+                            eligibility_country(form, job), answers):
+            answers, _ = draft_answers(store, scope, form, job, profile,
+                                       {k: Path(v).name for k, v in files.items()}, cfg, facts)
     prepare_education(posting, form.fields, answers, transport)
     name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
     letter_fields = [f for f in form.fields if writable_letter(f)]

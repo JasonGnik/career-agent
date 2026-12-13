@@ -126,7 +126,8 @@ def open_fields(store, scope, finder_id=None, *, selected_ids=None):
                     continue
                 if (answer.get('memory') or {}).get('state') == 'declined':
                     continue
-                key = canonical_response_key(field, job, country=eligibility_country(form, job))
+                key = canonical_response_key(field, job, country=eligibility_country(form, job),
+                                             hint=memories().hint(field))
                 if not key:
                     continue
                 options, drafts = [], []
@@ -299,7 +300,10 @@ def _record_response(db, scope, match, text, quote):
     card, form, field, key, _, _ = match
     fact = _replace(db, scope, dict(category='application', key=key, value=text, quote=quote,
                                    source_kind='interview', source_ref=field.label, confidence=1.0), now())
-    _write(db, scope, 'response_context', fact['id'], asdict(classify(field, card['job'], country=eligibility_country(form, card['job']))), now())
+    from .family_fallback import cached_family
+    spec = classify(field, card['job'], country=eligibility_country(form, card['job']),
+                    hint=cached_family(db, scope, field))
+    _write(db, scope, 'response_context', fact['id'], asdict(spec), now())
     card['answers'][field.id] = response_draft(field, fact).model_dump()
 
 

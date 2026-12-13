@@ -7,6 +7,7 @@ import sqlite3
 from typing import Literal
 
 from .application_judgment import normalize
+from .family_fallback import cache_key
 from .memory_store import has_fts, revision
 from .profile_projection import usable
 from .question_families import canonical_response_key, classify, digest, VERSION
@@ -47,6 +48,7 @@ class MemorySnapshot(dict):
     def _read(self, db):
         self.revision = revision(db, self.scope)
         self.fts = has_fts(db)
+        self.hints = dict(db.execute('SELECT wording_hash,family FROM family_proposals WHERE scope=?', (self.scope,)))
         self.contact_history = {r[0].partition('.')[2] for r in db.execute(
             "SELECT DISTINCT key FROM profile_facts WHERE scope=? AND key LIKE 'identity.%'", (self.scope,))}
         rows = db.execute("""SELECT f.*, (SELECT id FROM answer_observations a WHERE a.scope=f.scope
@@ -72,6 +74,10 @@ class MemorySnapshot(dict):
         for key, rows in aliases.items():
             if len({normalize(r['answer']) for r in rows}) == 1:
                 self.setdefault(key, max(rows, key=lambda r: r['approved_at']))
+
+    def hint(self, field):
+        family = self.hints.get(cache_key(field.label)) if self.hints else None
+        return family if family and family != 'none' else ''
 
     def search(self, spec):
         """Rank up to 20 same-scope candidates. Stale indexes cannot supplement this snapshot."""
@@ -103,7 +109,7 @@ class MemorySnapshot(dict):
 def resolve_question(snapshot, field, job, *, country=''):
     from .deck_answers import remembered_choice, memory_key, requisition_key, response_key
 
-    spec = classify(field, job, country=country)
+    spec = classify(field, job, country=country, hint=snapshot.hint(field))
 
     def result(state, reason, **details):
         return Resolution(state, spec.family, snapshot.revision, reason, **details)
@@ -127,7 +133,7 @@ def resolve_question(snapshot, field, job, *, country=''):
                                     or spec.family.startswith('behavioral.') or spec.family == 'experience.project'),
                       evidence_ids=ids, observation_ids=obs, retrieved_ids=ids)
 
-    current = canonical_response_key(field, job, country=country)
+    current = canonical_response_key(field, job, country=country, hint=snapshot.hint(field))
     keys = [spec.fact_key, current]
     if current and 'clearance' not in normalize(field.label):
         keys.append(response_key(field, job))

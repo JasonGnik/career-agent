@@ -153,7 +153,7 @@ def legal_assertion(q):
             return 'sponsorship', request['region'], timing
 
 
-def classify(field, job, *, country=''):
+def classify(field, job, *, country='', hint=''):
     from .deck_answers import FULL_TIME_DEGREE_ENROLLMENT, question_context, requisition_key, screening_key
 
     q = wording(field.label)
@@ -231,7 +231,7 @@ def classify(field, job, *, country=''):
         return spec('employment.previous', scope='employer:' + company, employer=company)
     if policy := travel(q) or travel_concept(q):
         return spec('availability.travel', **policy)
-    skill = skill_frame(q, field.type) or experience(q)
+    skill = skill_frame(q, field.type, hint) or experience(q)
     if not skill and field.type not in ('text', 'textarea'):
         skill = technical_experience(q)
     if skill:
@@ -249,7 +249,7 @@ def classify(field, job, *, country=''):
         return spec('eligibility.clearance_held', scope=country or requisition, clearance='security', status='active')
     if clearance == 'eligible':
         return spec('eligibility.clearance_eligible', scope=country or requisition, clearance='security')
-    if frame := semantic_frame(q, company, country, field.type):
+    if frame := semantic_frame(q, company, country, field.type, hint):
         family = frame[0]
         if family == 'employment.previous':
             return spec(family, scope='employer:' + company, employer=company)
@@ -282,11 +282,11 @@ def classify(field, job, *, country=''):
     return restricted()
 
 
-def canonical_response_key(field, job, *, country=''):
+def canonical_response_key(field, job, *, country='', hint=''):
     from .deck_answers import prohibits_writing, response_key
 
     old = response_key(field, job)
-    spec = classify(field, job, country=country)
+    spec = classify(field, job, country=country, hint=hint)
     if spec.family == 'sensitive.personal':
         return None
     if spec.reusable and spec.family.startswith('eligibility.'):

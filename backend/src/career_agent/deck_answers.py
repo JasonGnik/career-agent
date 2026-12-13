@@ -668,7 +668,8 @@ def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country='
         return
     from .question_families import classify
 
-    spec = classify(field, job, country=country)
+    from .family_fallback import cached_family
+    spec = classify(field, job, country=country, hint=cached_family(db, scope, field))
     memory = dict(question=field.label, answer=binary or text, finder_id=finder_id, approved_at=stamp,
                   spec=asdict(spec))
     if binary and (profile_value := eligibility_profile_value(profile, legal_key)):

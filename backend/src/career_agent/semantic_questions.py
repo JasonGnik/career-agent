@@ -59,7 +59,7 @@ _EMPLOYMENT = frozenset("""
 """.split())
 
 
-def _personal(q, terms, candidates):
+def _personal(q, terms, candidates, hint):
     if re.search(r"\w+'s\b|[/&+]", q):
         return None
     payload = terms - _REQUEST
@@ -69,6 +69,10 @@ def _personal(q, terms, candidates):
         if terms & {'phonetic','pronunciation','pronounce','pronounced','phonetically'}:
             return 'identity.name_pronunciation' if 'identity.name_pronunciation' in candidates else None
         choices = {k for k,v in NAMES.items() if v & terms}
+        if (not choices and hint == 'identity.preferred_name' and 'name' in terms
+                and terms & {'wish','want','like'} and terms & {'use','used'}
+                and not terms & {'first','last','given','official','full','complete'}):
+            return hint
         if 'identity.preferred_name' in choices and len(choices) > 1:
             return None
         if len(choices) > 1 and 'identity.legal_name' in choices:
@@ -160,7 +164,7 @@ def _legal(q, terms, country, candidates):
 
 
 @lru_cache(maxsize=4096)
-def semantic_frame(q, company, country, kind):
+def semantic_frame(q, company, country, kind, hint=''):
     """The caller has already checked field type, sections, disclosure and posting policy."""
     if not q or len(q) > 260 or CONDITIONAL.search(q) or OTHER_SUBJECT.search(q):
         return None
@@ -175,12 +179,14 @@ def semantic_frame(q, company, country, kind):
     if not ranked:
         return None
     candidates = {name for name, score in ranked[:3] if score >= max(.42, ranked[0][1] - .16)}
+    if hint:
+        candidates = {hint}
     if terms & {'authorized','authorised','sponsor','sponsorship','clearance','employment','work','working','employed'}:
         if legal := _legal(q, terms, country, candidates):
             return legal
     if (kind in ('text','textarea','single_select') and 'sensitive.personal' != ranked[0][0] and
             not re.match(r'^(?:is|are|can|have|do|did|will) (?:you|your)\b', q)):
-        if key := _personal(q, terms, candidates):
+        if key := _personal(q, terms, candidates, hint):
             return (key,)
     if company and 'employment.previous' in candidates and not re.search(
             r'\b(?:hired|directly|indirectly|contract|intern|subsidiary|affiliate|parent|agencies|partner|'
@@ -233,7 +239,7 @@ _WORD = re.compile(r'\.?[\w+#-]+(?:\.[\w+#-]+)*')
 
 
 @lru_cache(maxsize=2048)
-def skill_frame(q, kind):
+def skill_frame(q, kind, hint=''):
     """Compare predicates with a common placeholder, then restore the exact tool."""
     from .tailoring_keywords import SKILL_NAMES
 
@@ -262,7 +268,7 @@ def skill_frame(q, kind):
         return None
     masked = q[:item.start()] + 'python' + q[item.end():]
     family = 'experience.skill_duration' if years else 'experience.skill'
-    if dict(neighbors(masked)[:2]).get(family, 0.) < .50:
+    if hint != family and dict(neighbors(masked)[:2]).get(family, 0.) < .50:
         return None
     professional = bool(terms & _PROFESSIONAL or re.search(r'\bat work\b|\bwork experience\b', rest))
     slots = {'skill': SKILL_NAMES.get(item[0], item[0])}

@@ -9,6 +9,8 @@ from .question_families import QuestionSpec, digest
 from .store import ident, now
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS family_proposals (
+    scope TEXT NOT NULL, wording_hash TEXT NOT NULL, family TEXT NOT NULL, PRIMARY KEY(scope,wording_hash));
 CREATE TABLE IF NOT EXISTS memory_state (
     scope TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, schema_version INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS answer_observations (
