@@ -106,28 +106,40 @@ def normalize_form(posting: Posting, payload: dict, lever_form: str | list[dict]
         source_url=posting.source_url, apply_url=posting.apply_url, fields=fields)
 
 
-def read_form(posting: Posting, *, transport: httpx.BaseTransport | None = None, get_only=False) -> ApplicationForm:
-    """Fetch only validated board URLs. Do not follow redirects or trust returned destinations."""
+class PostingClosed(ValueError):
+    """An authoritative response from the public posting endpoint."""
+
+
+def posting_payload(posting: Posting, client: httpx.Client, *, get_only=False) -> dict:
     if parse_posting(posting.apply_url) != posting:
         raise ValueError('Invalid public posting identity')
+    if posting.ats == 'ashby':
+        variables = {'organizationHostedJobsPageName': posting.board, 'jobPostingId': posting.job_id}
+        query = {'operationName': 'ApiJobPosting', 'query': ASHBY_QUERY}
+        headers = {'Origin': 'https://jobs.ashbyhq.com', 'Referer': posting.apply_url}
+        if get_only:
+            response = client.get(posting.source_url, headers=headers, params={
+                **query, 'op': 'ApiJobPosting', 'variables': json.dumps(variables)})
+        else:
+            response = client.post(posting.source_url, headers=headers, json={**query, 'variables': variables})
+        body = response.raise_for_status().json()
+        if body.get('errors') or 'jobPosting' not in (body.get('data') or {}):
+            raise ValueError('Ashby could not return this posting and its form')
+        if body['data']['jobPosting'] is None:
+            raise PostingClosed('Ashby no longer lists this posting.')
+        return body['data']['jobPosting']
+    response = client.get(posting.source_url)
+    if response.status_code in (404, 410):
+        raise PostingClosed('The employer no longer lists this posting.')
+    payload = response.raise_for_status().json()
+    if posting.ats == 'lever' and (str(payload['id']) != posting.job_id or parse_posting(payload['applyUrl']) != posting):
+        raise ValueError('Lever apply URL does not match this posting')
+    return payload
+
+
+def read_form(posting: Posting, *, transport: httpx.BaseTransport | None = None, get_only=False) -> ApplicationForm:
+    """Fetch only validated board URLs. Do not follow redirects or trust returned destinations."""
     with httpx.Client(transport=transport, timeout=15, follow_redirects=False) as client:
-        if posting.ats == 'ashby':
-            variables = {'organizationHostedJobsPageName': posting.board, 'jobPostingId': posting.job_id}
-            query = {'operationName': 'ApiJobPosting', 'query': ASHBY_QUERY}
-            headers = {'Origin': 'https://jobs.ashbyhq.com', 'Referer': posting.apply_url}
-            if get_only:
-                response = client.get(posting.source_url, headers=headers, params={
-                    **query, 'op': 'ApiJobPosting', 'variables': json.dumps(variables)})
-            else:
-                response = client.post(posting.source_url, headers=headers, json={**query, 'variables': variables})
-            body = response.raise_for_status().json()
-            if body.get('errors') or not (body.get('data') or {}).get('jobPosting'):
-                raise ValueError('Ashby could not return this posting and its form')
-            return normalize_form(posting, body['data']['jobPosting'])
-        payload = client.get(posting.source_url).raise_for_status().json()
-        html = None
-        if posting.ats == 'lever':
-            if str(payload['id']) != posting.job_id or parse_posting(payload['applyUrl']) != posting:
-                raise ValueError('Lever apply URL does not match this posting')
-            html = client.get(posting.apply_url).raise_for_status().text
+        payload = posting_payload(posting, client, get_only=get_only)
+        html = client.get(posting.apply_url).raise_for_status().text if posting.ats == 'lever' else None
         return normalize_form(posting, payload, html)

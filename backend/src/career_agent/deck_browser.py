@@ -25,6 +25,26 @@ HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account t
 LETTER_REASONS = ('Generated cover letter.', 'Reviewed letter.', 'Candidate template with selected proof point.',
                   'Candidate cover letter template.')
 
+DRY_RUN_RESUME = """Alex Example
+alex@example.invalid | +1 312-555-0142 | Chicago, IL
+
+Experience
+Software Engineer, Example Studio | January 2020 - Present
+Built web applications and maintained automated tests.
+
+Education
+Example University | BS in Computer Science | 2019
+
+Skills
+Python, SQL, TypeScript
+
+Synthetic resume for application testing only."""
+
+UPLOAD_ERROR = re.compile(
+    r"upload (?:didn['’]t finish|failed)|(?:failed|unable) to (?:upload|parse|read)|error (?:uploading|parsing)|"
+    r"(?:could not|couldn['’]t|cannot) (?:upload|(?:auto[- ]?)?(?:read|parse) (?:your |the )?r[eé]sum[eé])|"
+    r"r[eé]sum[eé] (?:parsing failed|rejected|could not be (?:read|parsed|uploaded))", re.I)
+
 
 CAPTCHA = r"""() => {
     const visible = frame => frame.checkVisibility({visibilityProperty: true, opacityProperty: true})
@@ -105,11 +125,36 @@ def dry_run_attachments(form, draft, folder, placeholders):
         directory = folder / str(len(files))
         directory.mkdir()
         path = directory / ('dry-run-' + kind.replace(' ', '-') + '.pdf')
-        content = letter_pdf(f'Placeholder {kind} - dry run')
+        content = letter_pdf(DRY_RUN_RESUME if kind == 'resume' else f'Placeholder {kind} - dry run')
         path.write_bytes(content)
         files[role] = path
         hashes[role] = hashlib.sha256(content).hexdigest()
     return copy, files, hashes
+
+
+def upload_error(page, form, *, live):
+    if not live and urlsplit(form.apply_url).hostname == 'jobs.ashbyhq.com':
+        return 'Dry run blocked the Ashby upload. The attachment could not be verified.'
+    if (UPLOAD_ERROR.search(page.locator('body').inner_text()) or
+            page.locator('[data-state=failed]:visible, .resume-upload-failure:visible, .resume-upload-oversize:visible').count()):
+        return 'The employer reported an upload or resume parsing failure.'
+    if (form.ats == 'lever' and page.locator('.resume-upload-success').count()
+            and not page.locator('.resume-upload-success:visible').count()):
+        return 'Lever did not confirm the resume upload.'
+    return ''
+
+
+def verified_fields(form, draft, observed, expected, hashes, upload_failure):
+    good = set()
+    for field in form.fields:
+        row = observed.get(field.id, {})
+        if field.id not in expected or not equivalent(field, row.get('raw_value'), expected[field.id]):
+            continue
+        if field.file_upload:
+            if upload_failure or not row.get('sha256') or row['sha256'] != hashes.get(draft.answers[field.id].value):
+                continue
+        good.add(field.id)
+    return good
 
 
 def blocker(page):
@@ -195,6 +240,15 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
     can_submit = bool(authorized and submit_enabled())
     if authorized and not can_submit:
         return {**result, 'reason': 'Live submission was disabled after approval.'}
+    if verify_schema:
+        try:
+            current = verify_schema()
+        except Exception:
+            return {**result, 'reason': 'Employer form could not be verified against the approved card.'}
+        if current is None:
+            return {**result, 'reason': 'Employer form changed since review.'}
+        form = current
+    uploads = {f.id for f in form.fields if f.file_upload and draft.answers[f.id].value}
     placeholders = dry_run_placeholder_files()
     with TemporaryDirectory(dir=screenshot.parent) as folder, sync_playwright() as pw:
         if not can_submit:
@@ -273,45 +327,45 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     /no longer accepting|has been filled|sign in|log in/i.test(document.body.innerText)""")
                 if reason := blocker(page):
                     raise ValueError(reason)
-                if verify_schema:
-                    try:
-                        current = verify_schema()
-                    except Exception:
-                        raise ValueError('Employer form could not be verified against the approved card.') from None
-                    if current is None:
-                        raise ValueError('Employer form changed since review.')
-                    form = current
                 alternate_text = {f.id for f in form.fields if f.type == 'textarea' and f.alternative_group and
                                   draft.answers[f.id].reason in LETTER_REASONS}
                 report = fill_fields(page, form, draft, files, file_hashes=hashes, alternate_text=alternate_text,
                                      allow_private_eeo=True)
-                wait_for_form("""()=>![...document.querySelectorAll('[data-state=uploading],[data-state=pending],.resume-upload-working')]
-                    .some(e=>e.getClientRects().length)""")
+                try:
+                    wait_for_form("""()=>![...document.querySelectorAll('[data-state=uploading],[data-state=pending],.resume-upload-working')]
+                        .some(e=>e.getClientRects().length)""")
+                except PlaywrightTimeout:
+                    raise ValueError('The employer did not finish processing the upload.') from None
                 observed = {f['id']: f for f in readback(page, form)}
                 readback_at = monotonic()
-                good = set()
                 mismatch = False
+                upload_failure = upload_error(page, form, live=can_submit) if uploads else ''
+                good = verified_fields(form, draft, observed, report['verified_values'], hashes, upload_failure)
+                attached = {f.alternative_group for f in form.fields if f.file_upload and f.id in good and f.alternative_group}
                 for field in form.fields:
                     if field.type == 'hidden':
                         continue
                     answer = draft.answers[field.id].value
                     row = observed.get(field.id, {})
                     raw = row.get('raw_value')
-                    filled = field.id in report['verified_values']
                     blank = not (any(raw) if isinstance(raw, list) else raw)
-                    if filled and equivalent(field, raw, report['verified_values'][field.id]) and (
-                            not field.file_upload or row.get('sha256') == hashes.get(answer)):
+                    if field.id in good:
                         state = 'filled'
-                        good.add(field.id)
+                    elif field.id in uploads:
+                        state = 'upload unverified'
+                        upload_failure = upload_failure or f'The employer did not confirm the upload for {field.label or field.name}.'
                     elif blank and (answer is None or field.id in report['unused_alternatives']):
-                        state = 'blank'
+                        alternative = field.type == 'textarea' and field.alternative_group in attached
+                        state = 'intentionally blank' if alternative or (field.survey and not field.required) else 'blank'
                     else:
                         state = 'mismatch'
                         mismatch = True
-                    item = dict(id=field.id, label=field.label, status=state, value=raw)
+                    item = dict(id=field.id, label=field.label or field.section or field.name, status=state, value=raw)
                     if field.file_upload:
                         item['sha256'] = row.get('sha256')
                     result['readback'].append(item)
+                if upload_failure:
+                    raise ValueError(upload_failure)
                 if mismatch or any(not group & good for group in required_groups(form.fields)):
                     raise ValueError('Required answers are blank or approved values differ on readback.')
                 if has_invalid_controls(page, form, report['verified_values']):

@@ -16,7 +16,8 @@ test('required alternatives count once when satisfied and whitespace stays blank
 });
 test('timeline orders days and tracks real submissions separately', () => {
   const series = timeline([{date:'2026-06-08',submitted:1,dry_run_filled:3},{date:'2026-06-01',submitted:0,dry_run_filled:2}]);
-  assert.deepEqual(series.map(s => [s.dry,s.sent]),[[2,0],[5,1]]);
+  assert.deepEqual(series.map(s => [s.date, s.sent]), [['2026-06-08', 1]]);
+  assert.deepEqual(timeline([{date:'2026-06-01',submitted:0,dry_run_filled:2}]), []);
 });
 test('template and deferred profile answers show their source and review state', () => {
   assert.equal(sourceLabel({value:'cover_letter',source:'letter template',reason:'',needs_review:false}), 'Letter template');

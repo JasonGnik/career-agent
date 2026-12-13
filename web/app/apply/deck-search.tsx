@@ -2,9 +2,28 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { type Deck, type SearchRun } from './state';
 
-export function DeckSearch({deck, refresh, searchStarted}: {
-  deck:Deck; refresh:() => Promise<void>; searchStarted:(run:SearchRun) => void
+export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
+  deck:Deck; canRefresh:() => boolean; refresh:() => Promise<void>; searchStarted:(run:SearchRun) => void
 }) {
+  const [checking, setChecking] = useState(false);
+  const [report, setReport] = useState('');
+  async function checkQueue() {
+    if (!canRefresh()) return;
+    setChecking(true);
+    try {
+      const {counts} = await api<{counts:Record<string,number>}>('/apply-deck/freshness', {method:'POST'});
+      const labels: Record<string,string> = {
+        needs_you: 'need answers', availability_only: 'checked for availability only',
+        changed: 'with other form changes', unavailable: 'could not be checked',
+      };
+      setReport(Object.entries(counts).map(([key,n]) => n + ' ' + (labels[key] ?? key)).join(' · ') || 'No open postings to check.');
+      await refresh();
+    } catch {
+      setReport('Could not check postings. Try again.');
+    } finally {
+      setChecking(false);
+    }
+  }
   const [starting, setStarting] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [prepError, setPrepError] = useState(false);
@@ -47,6 +66,8 @@ export function DeckSearch({deck, refresh, searchStarted}: {
     <p role="status">{searching ? 'Searching with your saved criteria…'
       : runStatus === 'failed' || runStatus === 'interrupted' ? 'Search stopped. See the run in Finder.'
       : runStatus === 'partial' ? 'Search ended early. Review the available applications.' : ''}</p>
+    <button disabled={checking || searching} onClick={checkQueue}>Check open postings</button>
+    <p role="status">{checking ? 'Checking public job boards…' : report}</p>
     {searchError && <p role="alert">{searchError} <a href="/finder">Open Finder</a></p>}
     {prepError && <p role="alert">Could not queue preparation. <button onClick={prepare}>Retry preparation</button></p>}
   </section>;

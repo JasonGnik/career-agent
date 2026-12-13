@@ -1,3 +1,5 @@
+import json
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -112,3 +114,49 @@ def test_legacy_finder_form_keeps_explicit_workplace():
 
     assert migrate(Criteria(enabled_routes=['freehire_search'], local_workplace=['Hybrid'], remote_ok=False)).workplace == ['Hybrid']
     assert migrate(Criteria(enabled_routes=['freehire_search'], local_workplace=[], remote_ok=True)).workplace == ['Remote']
+
+
+def test_interview_resolves_known_answers_without_writing_or_importing_example_defaults(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    (tmp_path / 'apply-profile.json').write_text(json.dumps(dict(
+        location={'city': 'Chicago'}, salary_floor=55000, start_date_offset_days=14,
+        linkedin_url='https://linkedin.com/in/example', needs_sponsorship=False,
+    )))
+    (tmp_path / 'finder-preferences.json').write_text(json.dumps(dict(
+        work_authorization={'US': {'authorized': True, 'needs_sponsorship': True}})))
+    assert client.put('/finder/criteria', json=dict(role_categories=['Data Analyst'], custom_roles=['QA Lead'],
+        cities=['Chicago, IL', 'San Francisco Bay Area'], workplace=['Hybrid'], salary_min=70000)).is_success
+    fields = setup_answers(client)
+    assert {key: fields[key]['answer'] for key in (
+        'city', 'target_roles', 'locations', 'workplace_types', 'salary_floor',
+        'work_authorization', 'sponsorship', 'start_date',
+    )} == dict(city='Chicago', target_roles='Data Analyst; QA Lead', locations='Chicago, IL; San Francisco Bay Area',
+              workplace_types='Hybrid', salary_floor='70000', work_authorization='yes', sponsorship='no',
+              start_date=(date.today() + timedelta(days=14)).isoformat())
+    assert fields['city']['source'] == 'Apply profile' and fields['city']['fact_id'] is None
+    assert fields['work_authorization']['source'] == 'Finder'
+    pending = client.get('/profile/interview/next?limit=100').json()
+    assert not {'criteria.target_roles', 'criteria.locations', 'criteria.salary_floor', 'identity.linkedin_url'} & {
+        q['id'] for q in pending}
+    assert client.get('/profile').json()['facts'] == []
+    assert client.post('/profile/onboarding/answers', json={'question_id': 'city', 'answer': 'Boston'}).is_success
+    edited = setup_answers(client)['city']
+    assert edited['answer'] == 'Boston' and edited['fact_id']
+    assert client.delete('/profile/facts/' + edited['fact_id']).is_success
+    assert setup_answers(client)['city']['answer'] == ''
+
+
+def test_interview_uses_only_explicit_choices_and_supports_legacy_criteria(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    (tmp_path / 'apply-profile.json').write_text('{"use_example_answers": true}')
+    (tmp_path / 'finder-preferences.json').write_text('{"work_authorization":{"Canada":{"authorized":true}}}')
+    assert client.post('/profile/onboarding/answers', json={'question_id': 'target_roles', 'answer': 'QA'}).is_success
+    fields = setup_answers(client)
+    assert all(not fields[key]['answer'] for key in (
+        'city', 'work_authorization', 'sponsorship', 'locations', 'workplace_types', 'salary_floor', 'start_date'))
+    assert client.put('/finder/criteria', json=dict(enabled_routes=['freehire_search'], local_workplace=['On-site'],
+        locations=['Boston'], remote_ok=False, salary_min=71234)).is_success
+    legacy = setup_answers(client)
+    assert legacy['workplace_types']['answer'] == 'Onsite'
+    assert legacy['locations']['answer'] == 'Boston'
+    assert legacy['salary_floor']['answer'] == '71234'

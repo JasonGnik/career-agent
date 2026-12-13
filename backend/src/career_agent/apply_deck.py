@@ -21,8 +21,8 @@ from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, Draft
 from .ats_education import ashby_education_fields, ashby_education_part, prepare_education
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
-from .ats_schema import (GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, parse_deck_posting,
-                         required_groups, reviewed_form)
+from .ats_forms import PostingClosed
+from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
 from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
 from .config import readiness
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
@@ -90,6 +90,7 @@ def transition(db, scope, card, status, **changes):
     card.update(status=status, updated_at=stamp, version=card.get('version', 0) + 1, **changes)
     key = app_id(card['finder_id'])
     _write(db, scope, KIND, key, card, stamp)
+    db.execute("DELETE FROM deck_reviews WHERE scope=? AND finder_id=?", (scope, card['finder_id']))
     prior = db.execute("SELECT payload FROM records WHERE scope=? AND kind='application' AND id=?", (scope, key)).fetchone()
     record = json.loads(prior[0]) if prior else {'events': []}
     event = dict(id=ident(), status=status, occurred_at=stamp, note=card.get('reason', ''),
@@ -231,6 +232,33 @@ def save_pdf(store, content):
 def missing(form, answers):
     present = {key for key, a in answers.items() if a['value']}
     return [sorted(g) for g in required_groups(form.fields) if not g & present]
+
+
+def reconcile_form(form, fresh, answers):
+    """Keep only reviewed answers, and leave every new control blank."""
+    keep_preceding = {f.id for f in form.fields if answers[f.id]['value'] and
+                      (adjacent_follow_up(f) or visa_details_follow_up(f) and
+                       answers[f.id]['source'] == 'derived follow-up')}
+    bound = reviewed_form(form, normalize_deck_form(fresh), keep_preceding=keep_preceding, allow_new_required=True)
+    if bound is None:
+        return None
+    prior = {f.id: f for f in form.fields}
+    values = {}
+    added_required = False
+    for field in bound.fields:
+        old = prior.get(field.id)
+        if old and old.required == field.required:
+            values[field.id] = answers[field.id]
+            continue
+        required = field.required and field.type != 'hidden'
+        added_required |= required
+        values[field.id] = Answer(needs_review=required, reason='Added by the employer since review.').model_dump()
+    return bound, values, added_required
+
+
+def form_changes(form, answers):
+    return dict(form=form.model_dump(), answers=answers, missing=missing(form, answers),
+                letter_field_ids=[field.id for field in form.fields if writable_letter(field)])
 
 
 def answer_snapshot(answers):
@@ -835,21 +863,26 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                 updates = run_workday(store, scope, card, form)
             else:
                 draft = Draft(answers=card['answers'], **coverage(form.fields, {k for k,a in card['answers'].items() if a['value']}))
-                keep_preceding = {f.id for f in form.fields if draft.answers[f.id].value and
-                                  (adjacent_follow_up(f) or visa_details_follow_up(f) and
-                                   draft.answers[f.id].source == 'derived follow-up')}
-                fresh_consent_form = None
+                changes = {}
 
                 def verify_schema():
-                    nonlocal fresh_consent_form
-                    fresh = normalize_deck_form(reader(posting))
-                    if form.ats == 'greenhouse' and GREENHOUSE_DATA_CONSENT not in draft.answers:
-                        remaining = [field for field in fresh.fields
-                                     if not (field.id == GREENHOUSE_DATA_CONSENT and field.required)]
-                        if (len(remaining) == len(fresh.fields) - 1 and
-                                reviewed_form(form, fresh.model_copy(update={'fields': remaining})) is not None):
-                            fresh_consent_form = fresh
-                    return reviewed_form(form, fresh, keep_preceding=keep_preceding)
+                    try:
+                        fresh = reader(posting)
+                    except PostingClosed:
+                        changes.update(status='closed', reason='The employer closed this posting.')
+                        return None
+                    result = reconcile_form(form, fresh, card['answers'])
+                    if result is None:
+                        return None
+                    current, answers, added_required = result
+                    if current != form:
+                        changes.update(form_changes(current, answers))
+                    if added_required:
+                        changes.update(status='needs_you', reason='The employer added required questions. Review them before approving again.')
+                        return None
+                    draft.answers = {f.id: draft.answers.get(f.id) or Answer.model_validate(answers[f.id])
+                                     for f in current.fields}
+                    return current
 
                 updates = filler(form, draft, {k: Path(v) for k,v in card['files'].items()}, card['hashes'],
                                  card['job']['company'], shot, authorized=card['authorized_submit'],
@@ -858,16 +891,16 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
                                      'event': browser_events(store, scope, card, form),
                                      'before_submit': lambda: require_dispatch(store, scope, card)}
                                     if filler is fill_approved else {}))
-                if (fresh_consent_form is not None and updates['status'] == 'needs_manual'
-                        and updates.get('submit_clicked') is False):
-                    answers = {**card['answers'], GREENHOUSE_DATA_CONSENT: Answer().model_dump()}
-                    updates = dict(status='needs_you', form=fresh_consent_form.model_dump(), answers=answers,
-                                   missing=missing(fresh_consent_form, answers), authorized_submit=False,
-                                   accepted_at=None, apply_run_id=None,
-                                   reason='The employer added a required consent. Review it before approving again.')
+                if 'status' not in changes:
+                    updates.update(changes)
+                elif updates['status'] == 'needs_manual' and updates.get('submit_clicked') is False:
+                    updates = dict(**changes, authorized_submit=False, accepted_at=None, apply_run_id=None, automatic=False)
             status = updates.pop('status')
             if form.ats != 'workday' and shot.is_file():
                 updates['screenshot'] = f"/apply-deck/{card['finder_id']}/screenshot"
+    except PostingClosed:
+        status = 'closed'
+        updates = dict(reason='The employer closed this posting.')
     except PolicyBlocked as exc:
         status = 'ready'
         updates = dict(authorized_submit=False, accepted_at=None, apply_run_id=None, automatic=False, reason=str(exc))
@@ -894,6 +927,8 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         run_status = {'needs_manual': 'failed', 'submission_unconfirmed': 'partial'}.get(status, 'completed')
         db.execute("UPDATE runs SET status=?,payload=json_set(payload,'$.summary',?) WHERE scope=? AND id=?",
                    (run_status, status, scope, run['id']))
+    if status in ('ready', 'needs_you') and 'form' in updates:
+        cache_prepared_review(store, scope, current['finder_id'])
     return current
 
 
@@ -941,47 +976,15 @@ def queue_found_jobs(store, scope, *, run_id=None):
     return queued
 
 
-def deck(store, scope):
-    cards = store.all(scope, KIND)
-    criteria = engine_criteria(saved_settings(store, scope))
-    today = datetime.now(timezone.utc).date()
-    labels = labels_for(store, scope)
-    with store.db() as db:
-        history = signals(db, scope, today)
-        run = latest_run(db, scope)
-        visible = visible_job_ids(db, scope, include_history=True)
-        rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
-        assessments = {}
-        found_jobs, outside = [], set()
-        for job_id, status, posting, assessment, strengths, gaps in rows:
-            assessments[job_id] = (assessment, strengths, gaps)
-            if job_id not in visible:
-                continue
-            job = json.loads(posting)
-            if status == 'new' and outside_review(job, criteria, today):
-                outside.add(job_id)
-            found_jobs.append(dict(id=job_id, status=status, title=job.get('title'), company=job.get('company'),
-                                   excluded=job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
-        skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
-    for card in cards:
-        card['job'].update(review_score(card['job'], card['finder_id'], history))
-    cards.sort(key=lambda card: (card['finder_id'] in outside,
-                                 review_order(card['job'], card['finder_id'], labels, criteria, today)))
-    skipped.update(job_id for job_id, label in labels.items() if label.get('label') == 'no')
-    skipped_cards = [dict(card, status='skipped') for card in cards
-                     if card['status'] in PENDING_REVIEW and card['finder_id'] in skipped]
-    cards = [card for card in cards
-             if card['status'] not in PENDING_REVIEW
-             or card['finder_id'] not in skipped]
-    applications = {app['id']: app for app in store.all(scope, 'application')}
-    by_company = {}
-    for app in applications.values():
-        date = app.get('submitted_at')
-        if not date and app.get('status') in ('submitted','applied','interview','accepted','offer'):
-            date = app.get('updated_at') or app['created_at']
-        if date:
-            key = company_key((app.get('job') or {}).get('company', ''))
-            by_company.setdefault(key, []).append((app['id'], date[:10]))
+def digest(*inputs):
+    return hashlib.sha256(json.dumps(inputs, default=str, sort_keys=True).encode()).hexdigest()
+
+
+def can_draft():
+    return readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']
+
+
+def project_reviews(store, scope, cards, criteria, assessments, applications):
     @cache
     def candidate():
         return review_profile(store, scope)
@@ -990,22 +993,39 @@ def deck(store, scope):
     def memories():
         return answer_memory(store, scope)
 
-    @cache
-    def can_draft():
-        return readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']
+    drafting = can_draft()
 
-    for card in cards:
+    @cache
+    def shared_inputs():
+        profile = candidate()
+        supplied = profile[1].model_dump(exclude_unset=True) if profile else None
+        return digest('review-v1', profile, supplied, memories(), criteria.locations, drafting)
+
+    with store.db() as db:
+        query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
+        if len(cards) == 1:
+            rows = db.execute(query + ' AND finder_id=?', (scope, cards[0]['finder_id']))
+        else:
+            rows = db.execute(query, (scope,))
+        cached = {row['finder_id']: row for row in rows}
+    updates = []
+    for index, card in enumerate(cards):
+        job_id = card['finder_id']
+        eligible = bool(draftable_card(card, applications.get(card['id'])))
+        fingerprint = None
+        if card['status'] in ('ready', 'needs_you', 'awaiting_answer') or (card['status'] == 'needs_manual' and eligible):
+            fingerprint = digest(shared_inputs(), card, eligible, assessments.get(job_id))
+            if job_id in cached and cached[job_id]['fingerprint'] == fingerprint:
+                cards[index] = json.loads(cached[job_id]['payload'])
+                continue
         job = card['job']
         if (card['status'] == 'verification_pending' and job.get('ats') == 'greenhouse'
                 and card.get('reason') == 'Employer emailed a security code; not submitted.'):
             card['reason'] = EMAIL_VERIFICATION_REASON
-        prior = by_company.get(company_key(job['company']), [])
-        card['already_applied'] = max((day for key, day in prior if key != card['id']), default=None)
         card['job'] = {k:job.get(k) for k in ('company','company_type','company_size','title','location','url','employer_url','ats',
                                                'overall','rank_score','rank_reason','band','employment_type','salary','remote_status','posted_at')}
         form_to_review = None
-        eligible = draftable_card(card, applications.get(card['id']))
-        if card['status'] == 'needs_manual' and eligible and can_draft():
+        if card['status'] == 'needs_manual' and eligible and drafting:
             form = prepared_review_form(card, job, candidate, memories)
             if draft_questions(form, {**card, 'job': job}):
                 card['draft_pending'] = True
@@ -1028,7 +1048,7 @@ def deck(store, scope):
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
             questions = draft_questions(form, {**card, 'job': job}) if eligible else []
-            if questions and can_draft():
+            if questions and drafting:
                 card['draft_pending'] = True
             elif questions:
                 for field in questions:
@@ -1046,6 +1066,73 @@ def deck(store, scope):
         if card['status'] not in (*REVIEW, 'awaiting_answer'):
             for key in ('form','answers','letter','attachments'):
                 card.pop(key, None)
+        if fingerprint:
+            updates.append((scope, job_id, fingerprint, json.dumps(card)))
+    if updates:
+        with store.db() as db:
+            db.executemany("INSERT OR REPLACE INTO deck_reviews VALUES (?,?,?,?)", updates)
+
+
+def cache_prepared_review(store, scope, job_id):
+    card = store.get(scope, KIND, app_id(job_id))
+    with store.db() as db:
+        row = db.execute("SELECT assessment,strengths,gaps FROM finder_jobs WHERE scope=? AND id=?",
+                         (scope, job_id)).fetchone()
+    project_reviews(store, scope, [card], engine_criteria(saved_settings(store, scope)),
+                    {job_id: tuple(row)} if row else {}, {card['id']: store.get(scope, 'application', card['id'])})
+
+
+def deck(store, scope):
+    cards = store.all(scope, KIND)
+    criteria = engine_criteria(saved_settings(store, scope))
+    today = datetime.now(timezone.utc).date()
+    labels = labels_for(store, scope)
+    with store.db() as db:
+        history = signals(db, scope, today)
+        run = latest_run(db, scope)
+        visible = visible_job_ids(db, scope, include_history=True)
+        rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
+        assessments = {}
+        found_jobs, outside = [], set()
+        for job_id, status, posting, assessment, strengths, gaps in rows:
+            assessments[job_id] = (assessment, strengths, gaps)
+            if job_id not in visible:
+                continue
+            job = json.loads(posting)
+            if status == 'new' and outside_review(job, criteria, today):
+                outside.add(job_id)
+            found_jobs.append(dict(id=job_id, status=status, title=job.get('title'), company=job.get('company'),
+                                   excluded=job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
+        skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
+    scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history) for c in cards}
+
+    def priority(card):
+        job_id = card['finder_id']
+        job = card['job']
+        fit = scores[job_id].get('rank_score', job.get('overall'))
+        return (-(fit if fit is not None else -1), job_id in outside, review_order(job, job_id, labels, criteria, today))
+
+    cards.sort(key=priority)
+    skipped.update(job_id for job_id, label in labels.items() if label.get('label') == 'no')
+    skipped_cards = [dict(card, status='skipped') for card in cards
+                     if card['status'] in PENDING_REVIEW and card['finder_id'] in skipped]
+    cards = [card for card in cards
+             if card['status'] not in PENDING_REVIEW
+             or card['finder_id'] not in skipped]
+    applications = {app['id']: app for app in store.all(scope, 'application')}
+    by_company = {}
+    for app in applications.values():
+        date = app.get('submitted_at')
+        if not date and app.get('status') in ('submitted','applied','interview','accepted','offer'):
+            date = app.get('updated_at') or app['created_at']
+        if date:
+            key = company_key((app.get('job') or {}).get('company', ''))
+            by_company.setdefault(key, []).append((app['id'], date[:10]))
+    project_reviews(store, scope, cards, criteria, assessments, applications)
+    for card in cards:
+        card['job'].update(scores[card['finder_id']])
+        prior = by_company.get(company_key(card['job']['company']), [])
+        card['already_applied'] = max((day for key, day in prior if key != card['id']), default=None)
     pipeline = []
     for card in [*cards, *skipped_cards]:
         record = applications.get(card['id'], {})

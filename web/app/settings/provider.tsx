@@ -18,6 +18,7 @@ export type Settings = {
   locked: string[];
   read_only: boolean;
   live_enabled: boolean;
+  submit_enabled: boolean;
   gmail_connected: boolean;
   gmail_configured: boolean;
 };

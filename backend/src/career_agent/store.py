@@ -34,6 +34,13 @@ class Store:
               scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
               payload TEXT NOT NULL, created_at TEXT NOT NULL,
               PRIMARY KEY(scope,kind,id));
+            CREATE TABLE IF NOT EXISTS deck_reviews (
+              scope TEXT NOT NULL, finder_id INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+              payload TEXT NOT NULL, PRIMARY KEY(scope,finder_id));
+            CREATE TRIGGER IF NOT EXISTS discard_review AFTER DELETE ON records
+              WHEN OLD.kind='apply_card' BEGIN
+              DELETE FROM deck_reviews WHERE scope=OLD.scope AND finder_id=json_extract(OLD.payload,'$.finder_id');
+              END;
             CREATE TABLE IF NOT EXISTS discovered_boards (
               scope TEXT NOT NULL, ats TEXT NOT NULL, board TEXT COLLATE NOCASE NOT NULL, eu INTEGER NOT NULL,
               first_seen TEXT NOT NULL, source_posting TEXT NOT NULL,

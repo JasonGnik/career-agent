@@ -22,6 +22,7 @@ def test_write_only_settings_survive_reload_and_reach_provider(tmp_path, client)
     path = tmp_path / 'provider.json'
     path.write_text(json.dumps({'CAREER_TAILOR_MODEL': 'existing'}))
     before = client.get('/settings').json()
+    assert before['submit_enabled'] is False
     assert before['model_provider'] == 'anthropic'
     assert not before['anthropic_key_set'] and not before['tavily_key_set']
 

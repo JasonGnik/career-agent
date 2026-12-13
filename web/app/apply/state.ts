@@ -5,7 +5,7 @@ export type Field = {id: string; name?:string; label: string; type: string; raw_
   options: {value: string; label: string}[]; section?: string; description?: string};
 export type Answer = {value: Value; source: string; reason: string; needs_review: boolean;
   evidence?: {quote?: string; source_kind?:string; source_ref?:string; source_url?:string; id?:string; finder_id?:number}[]};
-export type Card = {finder_id: number; version: number; deferred_at?:string; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
+export type Card = {has_form?: boolean; finder_id: number; version: number; deferred_at?:string; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
   job: Ranking & {brief?: string; required_skills?: Skill[]; preferred_skills?: Skill[];
     company_type?: string | null; company_size?: string | null; title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
     salary?: string; overall?: number; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};
@@ -19,7 +19,7 @@ export type Card = {finder_id: number; version: number; deferred_at?:string; sta
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};
 export type SearchRun = {id:string; status:string};
-export type Deck = {cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
+export type Deck = {version?:string; cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
   found_jobs?:FoundJob[]; finder_run?:SearchRun|null; submit_enabled:boolean; placeholder_files?:boolean; workday_draft_only?:boolean};
 export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const visible = fields.filter(f => f.type !== 'hidden');
@@ -49,7 +49,7 @@ export function sourceLabel(a: Answer) {
 }
 
 export type PipelineItem = Pick<Card, 'draft_pending' | 'status' | 'missing_labels' | 'screenshot' | 'readback' | 'accepted_at' | 'captcha'> & {
-  id?: string; finder_id?: number; reason?: string; can_prepare_workday?: boolean;
+  has_readback?: boolean; id?: string; finder_id?: number; reason?: string; can_prepare_workday?: boolean;
   job: {title?: string; company?: string; url?: string; employer_url?: string; ats?: string; web_fill_supported?: boolean};
 };
 
@@ -58,6 +58,7 @@ export const pipelineGroups = ['To review', 'Fill in progress', 'Approved, fille
 
 export function pipelineStage(item: PipelineItem): {group: typeof pipelineGroups[number]; status: string} | undefined {
   const {status, job} = item;
+  if (status === 'closed') return {group: 'Skipped', status: 'Posting closed'};
   if (status === 'submitted') return {group: 'Submitted', status: 'Submitted'};
   if (status === 'submission_unconfirmed') return {group: 'Submission unconfirmed', status: 'Possibly submitted'};
   if (status === 'rejected_by_user' || status === 'skipped') return {group: 'Skipped', status: 'Skipped'};
@@ -119,11 +120,12 @@ export function boardName(job: PipelineItem['job']) {
 export const supportsFill = (job: PipelineItem['job']) =>
   job.web_fill_supported ?? ['Greenhouse', 'Ashby', 'Lever', 'Workday'].includes(boardName(job));
 export const reviewable = (card: Card) => card.status === 'awaiting_answer' ||
-  (['ready', 'needs_you'].includes(card.status) && supportsFill(card.job) && !!card.form &&
-    (boardName(card.job) === 'Workday' || card.form.fields.length > 0));
+  (['ready', 'needs_you'].includes(card.status) && supportsFill(card.job) &&
+    (boardName(card.job) === 'Workday' ? !!card.form || card.has_form !== undefined : card.has_form ?? !!card.form?.fields.length));
 
 export function reviewStack(cards: Card[]) {
-  const ready = cards.filter(reviewable);
+  const fit = (card: Card) => card.job.rank_score ?? card.job.overall ?? -1;
+  const ready = cards.filter(reviewable).sort((a,b) => fit(b) - fit(a));
   const waiting = ready.filter(card => card.status === 'awaiting_answer')
     .sort((a,b) => (a.deferred_at ?? '').localeCompare(b.deferred_at ?? ''));
   return [...ready.filter(card => card.status !== 'awaiting_answer'), ...waiting];

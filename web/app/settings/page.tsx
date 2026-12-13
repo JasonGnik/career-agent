@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowUpRight, Mail } from 'lucide-react';
 import { api } from '../api';
-import { TopBar } from '../shell';
+import { CommandBar } from '../shell';
 import { ProviderForm, useSettings, type Settings } from './provider';
 import './settings.css';
 
@@ -55,7 +55,11 @@ export default function SettingsPage() {
 
   return (
     <>
-      <TopBar context={<Link href="/">Workspace</Link>} />
+      <CommandBar current="Settings">
+        {settings && <strong className="settings-submit" data-live={settings.submit_enabled}>
+          {settings.submit_enabled ? 'Live · Submission enabled' : 'Dry-run · Submission disabled'}
+        </strong>}
+      </CommandBar>
       <main className="settings-page">
         <h1>Settings</h1>
         {!settings && <p role={error ? 'alert' : 'status'}>{error || 'Loading settings…'}</p>}

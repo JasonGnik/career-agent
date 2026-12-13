@@ -128,9 +128,10 @@ test('CAPTCHA alert follows the paused application while another card stays open
     job:{company:'Studio', title:'Writer', location:'Remote', url:'https://jobs.lever.co/example/2'},
     form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]}, review_question_ids:['city']};
   await page.route('**/api/apply-deck', r => r.fulfill({json:{
-    cards:[ready], pipeline:[paused, ready], counts:{ready:1}, cost_usd:0, unprepared:0, submit_enabled:false,
+    version:paused.status, cards:[ready], pipeline:[paused, ready], counts:{ready:1}, cost_usd:0, unprepared:0, submit_enabled:false,
   }}));
   await page.goto('/apply');
+  await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:paused.status}}));
   const alert = page.getByRole('alert').filter({hasText:'CAPTCHA needs you'});
   await expect(alert).toBeInViewport();
   await expect(alert).toContainText('Example Instruments');
@@ -198,8 +199,9 @@ test('Workday email verification displays the pause and resumes without a second
     form:{fields:[]}, letter:'', answers:{}};
   await page.route(/\/api\/apply-deck(?:$|\/\d+\/decision$)/, async route => {
     expect(route.request().method()).toBe('GET');
-    return route.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false}});
+    return route.fulfill({json:{version:card.status, cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false}});
   });
+  await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:card.status}}));
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
   await expect(page.getByRole('button',{name:'Yes — Apply',exact:true})).toHaveCount(0);
@@ -435,7 +437,9 @@ test('tracker separates dry runs, unconfirmed attempts and confirmed submissions
   submitted = true;
   await expect(page.getByRole('heading',{name:'Applications over time'})).toBeVisible();
   await expect(page.getByRole('img',{name:/daily and cumulative/})).toBeVisible();
-  await expect(page.getByText('Daily bars and cumulative lines · 1 dry runs · 1 submitted')).toBeVisible();
+  const history = page.getByRole('figure').filter({ hasText: 'Applications over time' });
+  await expect(history).toContainText('1 submitted');
+  await expect(history).not.toContainText(/dry runs|2026-06-01/i);
   await page.getByText('Example Studio · Analyst · Lever · Filled, not submitted (dry run)', {exact:true}).click();
   await expect(page.getByRole('link',{name:'Screenshot'})).toHaveAttribute('href','/api/apply-deck/1/screenshot');
   await expect(page.getByRole('table',{name:'Applications'}).locator('tbody tr')).toHaveCount(1);
@@ -543,7 +547,8 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   let unprepared = 1;
   let releasePrep!:() => void;
   const holdPrep = new Promise<void>(resolve => {releasePrep = resolve;});
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards, counts:{}, found_jobs:[{id:8, title:'An old job', company:'Example Studio', status:'skipped'}], unprepared,
+  await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:searchStatus}}));
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{version:searchStatus, cards, counts:{}, found_jobs:[{id:8, title:'An old job', company:'Example Studio', status:'skipped'}], unprepared,
     finder_run:searchStatus ? {id:'search', status:searchStatus} : null, submit_enabled:false, cost_usd:0}}));
   await page.route('**/api/apply-deck/prepare', async r => {
     expect(r.request().method()).toBe('POST');
@@ -579,7 +584,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await page.getByRole('button',{name:'Review tools'}).click();
   await expect(yes).toHaveCount(0);
   const find = page.getByRole('button', {name:'Find with saved criteria'});
-  await find.click();
+  await Promise.all([page.waitForResponse('**/api/apply-deck'), find.click()]);
   await expect(find).toBeDisabled();
   await expect(page.getByText('Searching with your saved criteria…')).toBeVisible();
   searchStatus = 'completed';
@@ -716,4 +721,38 @@ test('live approval shows review drafts even when the cover letter opened first'
   expect(decisions).toEqual([]);
   await yes.click();
   await expect.poll(() => decisions).toEqual([expect.objectContaining({action:'accept',reviewed_answers:{why:'I build scheduling tools.'}})]);
+});
+
+test('slim deck checks its version and keeps the same fit position after No and Yes', async ({page}) => {
+  const cards = [60, 70, 80, 90].map(score => ({
+    finder_id: score, version: 1, has_form: true, status: 'ready',
+    job: {company: 'Studio', title: 'Job ' + score, ats: 'lever', overall:score, web_fill_supported:true},
+  }));
+  let reads = 0;
+  await page.route('**/api/apply-deck', route => {
+    reads++;
+    return route.fulfill({json:{cards, version:'v1', counts:{}, cost_usd:0, submit_enabled:false}});
+  });
+  await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:'v1'}}));
+  await page.route('**/api/apply-deck/*/detail', route => {
+    const card = cards.find(c => route.request().url().endsWith('/' + c.finder_id + '/detail'));
+    return route.fulfill({json:{...card, form:{fields:[]}, answers:{}}});
+  });
+  await page.route('**/api/apply-deck/*/decision', route => {
+    const id = Number(route.request().url().split('/').at(-2));
+    expect(route.request().postDataJSON()).toMatchObject({action:id === 80 ? 'reject' : 'accept', live:false});
+    cards.splice(cards.findIndex(c => c.finder_id === id), 1);
+    return route.fulfill({json:{}});
+  });
+  await page.goto('/apply');
+  await expect(page.locator('article h1')).toHaveText('Job 90');
+  await page.waitForResponse('**/api/apply-deck/version');
+  await page.getByRole('button',{name:'Next card'}).click();
+  await expect(page.locator('article h1')).toHaveText('Job 80');
+  expect(reads).toBe(1);
+  for (const [key,title] of [['n','Job 70'],['y','Job 60']]) {
+    await page.keyboard.press(key);
+    await expect(page.locator('article h1')).toHaveText(title);
+    await expect(page.locator('.graphite-queue')).toContainText('2 of');
+  }
 });

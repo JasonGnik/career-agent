@@ -220,6 +220,8 @@ test('custom roles and suggested cities use the keyboard listbox and persist wit
   await salary.press('Home');
   await salary.press('ArrowRight');
   await expect(salary).toHaveAttribute('aria-valuetext', '$1k+');
+  const pay = page.getByRole('group', { name: 'Minimum pay', exact: true });
+  await expect(pay.getByRole('button')).toHaveText(['No minimum', '$1k+', '$75k+', '$100k+', '$125k+', '$150k+', 'Custom']);
   await page.getByRole('button',{name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
   expect(state.criteria).toMatchObject({role_categories: [], role_list: ['Data Analyst', 'Field Enablement Lead'],

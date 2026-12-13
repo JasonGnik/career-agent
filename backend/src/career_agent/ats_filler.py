@@ -13,7 +13,7 @@ from .ats_consent import pronouns_decline_text
 from .ats_drafting import Draft, required_hispanic_disclosure
 from .ats_education import ASHBY_EDUCATION, ashby_education_part, education_list, select_ashby_school, select_education
 from .ats_schema import GREENHOUSE, GREENHOUSE_DATA_CONSENT, ApplicationForm, FormField, coverage, required_groups
-from .profile_import import STATE_ABBREVIATIONS
+from .profile_import import STATE_ABBREVIATIONS, US_CODES
 from .profile_projection import country_name
 
 SUBMIT_GUARD = """document.addEventListener('submit',event=>{
@@ -234,8 +234,11 @@ def read_lever_location(control, *, pin=False):
 
 
 def _location_parts(text):
-    return [country_name(STATE_ABBREVIATIONS.get(s.strip().title(), s)).casefold()
-            for s in text.split(',') if s.strip()]
+    parts = [s.strip() for s in text.split(',') if s.strip()]
+    if not parts:
+        return []
+    return [parts[0].casefold(), *(country_name(STATE_ABBREVIATIONS.get(s.title(), s)).casefold()
+                                  for s in parts[1:])]
 
 
 def location_matches(label, value):
@@ -323,6 +326,13 @@ def _read(controls: Locator, kind: str, field=None):
 
 
 def equivalent(field, observed, expected):
+    if field.type == 'location' and not field.options and isinstance(observed, str) and isinstance(expected, str):
+        def place(text):
+            parts = _location_parts(text)
+            if len(parts) == 2 and parts[1].upper() in US_CODES:
+                parts.append('united states')
+            return parts
+        return bool(observed.strip()) and place(observed) == place(expected)
     if field.type == 'phone' and isinstance(observed, str) and isinstance(expected, str):
         return re.sub(r'[ ()\s.-]', '', observed) == re.sub(r'[ ()\s.-]', '', expected)
     def canonical(value):
@@ -461,6 +471,12 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
     else:
         raise ValueError('Unsupported selector or control type.')
     observed = _read(controls, kind, field)
+    if field.type == 'location' and controls.get_attribute('role') == 'combobox':
+        # React can briefly show only the typed city after the option click.
+        deadline = monotonic() + 2
+        while not equivalent(field, observed, expected) and monotonic() < deadline:
+            page.wait_for_timeout(50)
+            observed = _read(controls, kind, field)
     if not equivalent(field, observed, expected):
         raise ValueError('Filled value did not persist.')
     # Greenhouse marks each input in a required checkbox group as required.

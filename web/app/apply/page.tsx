@@ -6,33 +6,58 @@ import { DeckSearch } from './deck-search';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
 import { ApplicationIntake } from './intake';
-import { followUpStep, reviewStack, type Deck, type PipelineItem } from './state';
+import { followUpStep, reviewStack, type Card, type Deck, type PipelineItem } from './state';
 import '../job-card.css';
 import '../finder/finder.css';
 import './style.css';
 import './graphite.css';
 
+function filtered(all: Card[], filter: Filter) {
+  return filter === 'All' ? all : all.filter(card => (card.status === 'ready') === (filter === 'Ready'));
+}
+
 export default function ApplyPage() {
   const [data,setData] = useState<Deck|null>(null);
+  const [detail, setDetail] = useState<Card>();
   const [selectedId, setSelectedId] = useState<number>();
   const [selected, setSelected] = useState<Filter>('All');
   const tools = useRef<HTMLDialogElement>(null);
   const canLeave = useRef<() => boolean>(null);
   const deciding = useRef(false);
   const [error,setError] = useState('');
+  const version = useRef<string | undefined>(undefined);
   const generation = useRef(0);
   const deckStart = useRef<HTMLDivElement>(null);
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (cursor?: {position:number; filter:Filter}) => {
     const id = ++generation.current;
     try {
       const snapshot = await api<Deck>('/apply-deck');
-      if (id === generation.current) {setData(snapshot); setError('');}
+      if (id !== generation.current) return;
+      version.current = snapshot.version;
+      if (cursor) {
+        const queue = filtered(reviewStack(snapshot.cards), cursor.filter);
+        setSelectedId(queue[Math.min(cursor.position, queue.length) - 1]?.finder_id);
+      }
+      setData(snapshot);
+      setError('');
     } catch (e) {if (id === generation.current) setError(e instanceof Error ? e.message : 'Could not load deck.');}
   },[]);
+  const refresh = useCallback(() => load(), [load]);
   useEffect(() => {
     setSelectedId(Number(new URLSearchParams(location.search).get('card')) || undefined);
     void refresh();
-    const timer = setInterval(() => {if (!deciding.current) void refresh();}, 4000);
+    const timer = setInterval(async () => {
+      if (deciding.current) return;
+      const start = generation.current;
+      try {
+        const result = await api<{version:string}>('/apply-deck/version');
+        if (start !== generation.current) return;
+        if (result.version !== version.current) await refresh();
+        else setError(message => message === 'Could not check for queue updates.' ? '' : message);
+      } catch {
+        if (start === generation.current) setError('Could not check for queue updates.');
+      }
+    }, 4000);
     return () => {clearInterval(timer); generation.current++;};
   },[refresh]);
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];
@@ -42,11 +67,28 @@ export default function ApplyPage() {
   const questions = all.filter(item => item.status === 'needs_you' || item.status === 'awaiting_answer');
   const prepared = all.filter(item => item.status === 'ready').length;
   const waiting = all.filter(item => item.status === 'awaiting_answer').length;
-  const cards = selected === 'All' ? all : selected === 'Ready' ? all.filter(item => item.status === 'ready') : questions;
-  const card = cards.find(item => item.finder_id === selectedId) ?? cards[0];
-  const position = cards.indexOf(card) + 1;
+  const cards = filtered(all, selected);
+  const summary = cards.find(item => item.finder_id === selectedId) ?? cards[0];
+  const position = cards.indexOf(summary) + 1;
+  const card = summary?.has_form === undefined ? summary :
+    detail?.finder_id === summary.finder_id && detail.version === summary.version ? detail : undefined;
+  useEffect(() => {
+    if (summary?.has_form === undefined) return;
+    const controller = new AbortController();
+    api<Card>('/apply-deck/' + summary.finder_id + '/detail', {signal:controller.signal})
+      .then(result => {
+        if (result.version === summary.version) setDetail(result);
+        else void refresh();
+      }).catch(e => {
+        if (!controller.signal.aborted) {
+          version.current = undefined;
+          setError(e.message);
+        }
+      });
+    return () => controller.abort();
+  }, [summary, refresh]);
   // Keep the open draft selected when another preparation finishes ahead of it.
-  useEffect(() => {if (data) setSelectedId(card?.finder_id);}, [data, card?.finder_id]);
+  useEffect(() => {if (data) setSelectedId(summary?.finder_id);}, [data, summary?.finder_id]);
   function filter(name: Filter) {
     if (card && name !== 'All' && (name === 'Ready') !== (card.status === 'ready') && !canLeave.current?.()) return;
     setSelected(name);
@@ -65,8 +107,8 @@ export default function ApplyPage() {
     generation.current++; // An earlier poll must not replace the card during feedback.
     try {
       await api('/apply-deck/' + card.finder_id + '/decision', {method: 'POST', body: JSON.stringify(body)});
-      if (card.status === 'awaiting_answer' || !('action' in body) || body.action !== 'save') setSelectedId(undefined);
-      await refresh();
+      const advance = card.status === 'awaiting_answer' || !('action' in body) || body.action !== 'save';
+      await load(advance ? {position, filter:selected} : undefined);
     } finally {
       deciding.current = false;
     }
@@ -86,6 +128,7 @@ export default function ApplyPage() {
         <i className="graphite-ticks" aria-hidden="true"/>
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           canLeave={canLeave}/> :
+          summary ? <p role="status">Loading card…</p> :
           selected !== 'All' ? <section className="graphite-empty"><h1>{selected === 'Ready' ? 'No ready cards.' : 'No open questions.'}</h1>
             <p>Choose All to review the full deck.</p></section> :
           <section className="graphite-empty"><h1>{data ? 'No cards to review.' : 'Loading apply deck…'}</h1>
@@ -96,7 +139,7 @@ export default function ApplyPage() {
           {card && <span>N no · Y apply · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}
         {!!receipts.length && <Link className="review-receipts" href="/tracker">{receipts.length} awaiting email verification ↗</Link>}
-        {data && !card && <button onClick={() => tools.current?.showModal()}>Search and application setup</button>}
+        {data && !summary && <button onClick={() => tools.current?.showModal()}>Search and application setup</button>}
       </div>
     <dialog ref={tools} aria-label="Review tools">
       <button onClick={() => tools.current?.close()}>Close</button>
@@ -107,7 +150,7 @@ export default function ApplyPage() {
         <p>{prepared} prepared · {data.counts.preparing || 0} preparing · {questions.length} need you · {waiting > 0 && `${waiting} awaiting Workday answers · `}{data.counts.unsupported || 0} unsupported · ${data.cost_usd.toFixed(4)} total</p>
       </>}
     </header>
-    {data && <DeckSearch deck={data} refresh={refresh} searchStarted={run => {
+    {data && <DeckSearch deck={data} refresh={refresh} canRefresh={() => !card || !!canLeave.current?.()} searchStarted={run => {
       generation.current++;
       setData(previous => previous && {...previous, finder_run:run});
     }}/>}

@@ -13,6 +13,7 @@ from pydantic import Field, SecretStr, StrictBool, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .config import HAIKU, MODEL_RATES, environment_settings, provider_settings, readiness, resolve_settings, settings
+from .deck_browser import submit_enabled
 from .provider_health import Connection, check_connection
 from .google_tools import GoogleTools, connect, private_write
 from .models import StrictModel
@@ -60,6 +61,7 @@ class PublicSettings(StrictModel):
     locked: list[str]
     read_only: bool
     live_enabled: bool
+    submit_enabled: bool
     gmail_connected: bool
     gmail_configured: bool
 
@@ -146,6 +148,7 @@ def settings_router(store):
             locked=locked,
             read_only=len(locked) == len(FIELDS),
             live_enabled=values['CAREER_ALLOW_LIVE'] == '1',
+            submit_enabled=submit_enabled(),
             gmail_connected=google.status(refresh=False)['connected'],
             gmail_configured=(google.home / 'client_secret.json').is_file(),
         )

@@ -79,6 +79,17 @@ function PipelineRow({item, status, manual, retry, review}: {
   review?: (id: number) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [readback, setReadback] = useState(item.readback);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!open || !item.has_readback || !item.finder_id) return;
+    const controller = new AbortController();
+    setFailed(false);
+    api<PipelineItem>('/apply-deck/' + item.finder_id + '/detail', {signal: controller.signal})
+      .then(card => setReadback(card.readback))
+      .catch(() => {if (!controller.signal.aborted) setFailed(true);});
+    return () => controller.abort();
+  }, [open, item.finder_id, item.has_readback, item.status]);
   const url = postingLink(item.job);
   const id = item.finder_id;
   const unconfirmed = item.status === 'submission_unconfirmed';
@@ -102,7 +113,8 @@ function PipelineRow({item, status, manual, retry, review}: {
       && (supportsFill(item.job) || (boardName(item.job) === 'Job aggregator' && !item.job.ats))
       && <button className="finder-new" onClick={() => void retry(id)}>Retry preparation</button>}
     {item.screenshot && <p><a href={'/api' + item.screenshot} target="_blank" rel="noreferrer">Screenshot</a></p>}
-    {item.readback?.map(field => <p key={field.id}>{field.label} · {field.status} · {
+    {failed && <p role="alert">Could not load field verification.</p>}
+    {readback?.map(field => <p key={field.id}>{field.label} · {field.status} · {
       Array.isArray(field.value) ? field.value.join(', ') : field.value}</p>)}
   </details>;
 }

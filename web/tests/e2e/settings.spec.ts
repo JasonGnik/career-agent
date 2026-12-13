@@ -4,7 +4,7 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   const settings = {
     model_provider: 'codex', model: 'sample-model', codex_available: true, anthropic_key_set: false, tavily_key_set: false,
     run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
-    live_enabled: false, locked: [], read_only: false, gmail_connected: false, gmail_configured: true,
+    live_enabled: false, submit_enabled: false, locked: [], read_only: false, gmail_connected: false, gmail_configured: true,
   };
   await page.route('**/api/**', route => route.abort());
   await page.route('**/api/settings', route => {
@@ -51,6 +51,8 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
   await expect(page.getByRole('switch', { name: 'Live mode' })).toBeChecked();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Apply' })).toBeVisible();
+  await expect(page.getByText('Dry-run · Submission disabled')).toBeVisible();
   await expect(key).toHaveValue('');
   await expect(key).toHaveAttribute('placeholder', 'Set');
   await page.getByRole('button', { name: 'Connect Gmail' }).click();

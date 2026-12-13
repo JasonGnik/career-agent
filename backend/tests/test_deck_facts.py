@@ -17,6 +17,11 @@ PARAGRAPH = 'I built a reporting tool for invoices.'
 BODY = {'finder_id': 1, 'version': 1, 'field_id': 'story'}
 
 
+def details(client):
+    return [client.get(f"/apply-deck/{card['finder_id']}/detail").json()
+            for card in client.get('/apply-deck').json()['cards']]
+
+
 def add_card(store, finder_id, label=QUESTION, kind='textarea', options=(), **changes):
     url = f'https://job-boards.greenhouse.io/example/jobs/{finder_id}'
     form = fixture_schema(parse_posting(url))
@@ -85,7 +90,7 @@ def test_dictation_is_checked_saved_and_reused_without_an_approval(client, monke
     assert calls[1][1]['cited_facts'][0]['quote'] == NOTES
     add_card(store, 3)
     assert client.get(FACTS).json() == {'facts': []}
-    cards = client.get('/apply-deck').json()['cards']
+    cards = details(client)
     assert len(cards) == 3
     for card in cards:
         assert card['status'] == 'ready' and not card['missing']
@@ -108,7 +113,7 @@ def test_select_a_profile_example_without_a_provider(client):
     assert client.post(FACTS, json={**BODY, 'choice': 'Made up a result.'}).status_code == 409
     result = client.post(FACTS, json={**BODY, 'choice': fact['drafts'][0]})
     assert result.json() == {'answer': 'Built a sample reporting tool'}
-    assert client.get('/apply-deck').json()['cards'][0]['answers']['story']['value'] == result.json()['answer']
+    assert details(client)[0]['answers']['story']['value'] == result.json()['answer']
 
 
 def test_answers_map_to_each_employers_option_values(client):
@@ -120,7 +125,7 @@ def test_answers_map_to_each_employers_option_values(client):
     assert not fact['can_dictate'] and fact['options'] == ['Yes', 'No']
     assert client.post(FACTS, json={**BODY, 'choice': 'Yes'}).status_code == 200
     assert client.get(FACTS).json()['facts'] == []
-    for card in client.get('/apply-deck').json()['cards']:
+    for card in details(client):
         assert card['answers']['story']['value'] == f"y{card['finder_id']}"
 
 
@@ -174,7 +179,7 @@ def test_corrections_refresh_every_draft_and_cannot_bypass_review(client):
     assert client.post(FACTS, json={**BODY, 'choice': draft}).is_success
     fact = next(f for f in client.get('/profile').json()['facts'] if f['quote'] == draft)
     assert client.patch('/profile/facts/' + fact['id'], json={'answer': 'I tested the tool.'}).is_success
-    cards = client.get('/apply-deck').json()['cards']
+    cards = details(client)
     assert all(card['answers']['story']['value'] == 'I tested the tool.' for card in cards)
     assert client.post('/apply-deck/1/decision', json={'action': 'accept', 'version': 2}).status_code == 409
     assert client.delete('/profile/facts/' + fact['id']).status_code == 409
@@ -192,5 +197,5 @@ def test_no_ai_postings_do_not_reuse_dictation(client, monkeypatch):
     card['job']['description'] = 'Do not use AI in your application.'
     store.put(LOCAL_SCOPE, 'apply_card', 'finder-2', card)
     assert not client.get(FACTS).json()['facts']
-    second = next(c for c in client.get('/apply-deck').json()['cards'] if c['finder_id'] == 2)
+    second = next(c for c in details(client) if c['finder_id'] == 2)
     assert second['answers']['story']['value'] is None

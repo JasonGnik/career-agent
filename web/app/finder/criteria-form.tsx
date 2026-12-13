@@ -27,6 +27,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
   const [allRoles, setAllRoles] = useState(false);
   const [showSetup] = useState(!profile.facts.length);
   const [customPay, setCustomPay] = useState(false);
+  const amounts = [...new Set([...payOptions, s.salary_min])].sort((a, b) => a - b);
   const writePending = useRef(false);
   async function persist(next: FinderCriteria, refreshStatus = false) {
     if (writePending.current) return;
@@ -100,10 +101,9 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
             </select></label>}
         </Group>
         <Group label="Minimum pay">
-          {payOptions.map(pay => <Chip key={pay} label={payLabel(pay)} pressed={pay === s.salary_min}
+          {amounts.map(pay => <Chip key={pay} label={payLabel(pay)} pressed={pay === s.salary_min}
             onClick={() => { setCustomPay(false); void persist({...s, salary_min: pay}); }} />)}
-          <button type="button" aria-expanded={customPay} aria-pressed={!payOptions.includes(s.salary_min)} onClick={() => setCustomPay(!customPay)}>
-            {payOptions.includes(s.salary_min) ? 'Custom' : payLabel(s.salary_min)}</button>
+          <button type="button" aria-expanded={customPay} onClick={() => setCustomPay(!customPay)}>Custom</button>
           {customPay && <Range label="Minimum base salary" value={s.salary_min} min={0} max={300000} step={1000}
             display={payLabel(s.salary_min)} onChange={v => update('salary_min', v)} />}
         </Group>
