@@ -51,6 +51,7 @@ _PERSON = frozenset("""
     pronounced pronounce pronunciation phonetic phonetically spelling spell prefer preferred nickname
     called call address refer known go wished wish correspondence communication communications
     during process interview addressed communications conversations work and
+    contact contacting when speaking communicate our team written introductions
 """.split())
 _EMPLOYMENT = frozenset("""
     employer employed employ employs employing employment organization organisation company firm
@@ -64,7 +65,7 @@ def _personal(q, terms, candidates, hint):
         return None
     payload = terms - _REQUEST
     if (payload <= _PERSON and terms & {'name','surname','forename','nickname','called','call','refer','address','addressed','go'}):
-        if 'identity.preferred_name' in candidates and terms & {'communication','communications','correspondence'} and not terms & {'legal','official','first','last','family'}:
+        if 'identity.preferred_name' in candidates and terms & {'communication','communications','correspondence','contacting','introductions'} and not terms & {'legal','official','first','last','family'}:
             return 'identity.preferred_name'
         if terms & {'phonetic','pronunciation','pronounce','pronounced','phonetically'}:
             return 'identity.name_pronunciation' if 'identity.name_pronunciation' in candidates else None
@@ -122,7 +123,11 @@ def _legal(q, terms, country, candidates):
                 'form','proof','permanently','restricted','specific','certain','unconditionally','limit',
                 'national','contract','support','citizenship','sponsored-by'}:
         return None
+    if re.search(r'\byou (?:need to |have to |will |would )?sponsor\b', q):
+        return None
     if 'clearance' in terms:
+        if re.search(r'\b(?:have to|need to|expected to|required to)\b', q):
+            return None
         if terms - _REQUEST - set('security clearance still eligible qualify obtain receive acquire get secure valid active possession possess hold holder holding have to for able granted obtaining under eligibility a'.split()):
             return None
         if 'security' not in terms or terms & {'prior','past','ever','previous','level','type','secret',
@@ -241,7 +246,8 @@ _FRAME = _REQUEST | _PRACTICE | _PROFESSIONAL | _DURATION | frozenset("""
     task tasks made make making carried out doing brought project projects
     actually practically real-world applying
     point specifically history already
-    toolset technologies tools including actively opportunity work-related
+    toolset technologies tools including actively opportunity chance work-related
+    previous occasions
     built building delivered completed performed involve acquired
     regularly situations codebase coding
 """.split())
@@ -256,16 +262,34 @@ def skill_frame(q, kind, hint=''):
     if (len(q) > 180 or CONDITIONAL.search(q) or OTHER_SUBJECT.search(q)
             or not (_PRACTICE | {'years', 'yrs'}).intersection(_WORD.findall(q))):
         return None
+    # Reduce framing phrases before locating the object. A modifier outside
+    # one of these phrases (notably "production") stays part of the assertion.
+    q = re.sub(r"\b(?:direct|hands-on|practical|first-hand) exposure to\b", "experience with", q)
+    q = re.sub(r"\btechnical (experience|background|toolkit)\b", r"\1", q)
+    q = re.sub(r"\b(?:at some point|at any point|at any time) in (?:your|the) past\b", "before", q)
+    q = re.sub(r"\b(?:as a part of|as part of)\b", "in", q)
     found = list(_tool_pattern().finditer(q))
-    if not found:
-        # A new tool needs an unambiguous span. Never drop unknown modifiers.
-        found = [m for m in _WORD.finditer(q) if m[0] not in _FRAME]
-    if len(found) != 1:
+    # A dictionary hit may identify only the head of a product name.
+    # Mask the entire contiguous noun phrase for embedding, retaining its
+    # exact spelling in the key. Never bridge a conjunction or a second tool.
+    if len(found) > 1:
         return None
-    item = found[0]
-    rest = q[:item.start()] + ' ' + q[item.end():]
+    spans = [m.span() for m in found]
+    for token in _WORD.finditer(q):
+        if token[0] not in _FRAME and not any(a <= token.start() < b for a, b in spans):
+            spans.append(token.span())
+    spans.sort()
+    if not 1 <= len(spans) <= 4:
+        return None
+    if any(q[left[1]:right[0]] != ' ' for left, right in zip(spans, spans[1:])):
+        return None
+    start, end = spans[0][0], spans[-1][1]
+    subject = q[start:end]
+    if re.search(r'\b(?:and|or|not|but|nor|plus)\b', subject):
+        return None
+    rest = q[:start] + ' ' + q[end:]
     terms = set(_WORD.findall(rest))
-    if (not re.search('[a-z]', item[0]) or re.search(r'[\d+&/;:#]', rest) or terms - _FRAME
+    if (not re.search('[a-z]', subject) or re.search(r'[\d+&/;:#]', rest) or terms - _FRAME
             or terms & {'would','should','want','like','current','currently','presently','today','now',
                         'prefer','can','could','may','typically','usually','only','normally'}):
         return None
@@ -285,13 +309,13 @@ def skill_frame(q, kind, hint=''):
         return None
     if not years and 'time' in terms and 'at any time' not in q:
         return None
-    masked = q[:item.start()] + 'python' + q[item.end():]
+    masked = q[:start] + 'python' + q[end:]
     family = 'experience.skill_duration' if years else 'experience.skill'
     if hint != family and dict(neighbors(masked)[:2]).get(family, 0.) < .50:
         return None
     professional = bool(terms & _PROFESSIONAL or re.search(
         r'\b(?:at work|work experience|in your work|for work|as part of your work|work-related|in a work setting)\b', rest))
-    slots = {'skill': SKILL_NAMES.get(item[0], item[0]), **qualifiers}
+    slots = {'skill': SKILL_NAMES.get(subject, subject), **qualifiers}
     if years:
         slots.update(unit='years', context='professional' if professional else 'general')
     elif professional:

@@ -149,7 +149,8 @@ def legal_concept(q, country):
         'some expect anticipate any obtain seek company this being employ')
     if remaining or re.search(r'\b(?:you (?:need |have )?to sponsor|you sponsor)\b', stripped) or re.search(r'\b(?:specific|any|this|your|the) (?:company|employer)\b', stripped):
         return None
-    now = bool(terms & {'now','present','current'})
+    now = bool(terms & {'now','present','current'} or
+               re.search(r'\bdo you (?:need|require) .{0,48}or will you\b', stripped))
     future = bool(terms & {'future','later'})
     if not (now or future) or ('or' in terms) != (now and future):
         return None
@@ -187,6 +188,8 @@ def prior_employment(q, company):
 
 
 def clearance_concept(q):
+    if re.search(r'\b(?:have to|need to|required to)\b', q):
+        return ''
     terms = words(time_phrases(q))
     if not {'security', 'clearance'} <= terms:
         return ''
@@ -214,6 +217,9 @@ def travel_concept(q):
     remaining = q[:amount.start()] + ' ' + q[amount.end():]
     if re.search(r'\d|[/%&+-]', remaining):
         return None
+    remaining = re.sub(r'\b(?:agree|prepared) to\b', 'willing to', remaining)
+    remaining = re.sub(r'\b(?:willingness and ability|willingness)\b',
+                       lambda m: 'willing and able' if 'ability' in m[0] else 'willing', remaining)
     terms = words(remaining)
     if terms - words('are you do would be will willing able open comfortable can and to with for business '
                      'travel traveling travelling of your the working work time this role position job '

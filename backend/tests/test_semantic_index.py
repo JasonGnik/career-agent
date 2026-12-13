@@ -75,3 +75,20 @@ def test_project_context_is_retained_when_grouping_skill_questions():
     assert key('Have you used Rust on a project?', 'boolean').question_key == job.question_key
     assert key('Have you used Rust?', 'boolean').question_key != job.question_key
     assert key('Have you used Rust in production projects?', 'boolean').question_key != job.question_key
+
+
+@pytest.mark.parametrize('product', ['AWS Lambda', 'Google Cloud', 'Acme Analytics', 'C++'])
+def test_product_span_preserves_qualifications(product):
+    def identifier(label):
+        return key(label.format(product), 'boolean').question_key
+
+    general = identifier('Have you used {}?')
+    assert identifier('Have you used {} in practice?') == general
+    assert identifier('Have you had hands-on exposure to {}?') == general
+    assert identifier('Does your technical background include working with {}?') == general
+    assert identifier('Have you used {} in production?') != general
+    assert identifier('Have you used {} on a project?') != general
+    assert identifier('Have you used {} or Excel?') != general
+    assert identifier('Have you used {} professionally?') != general
+    if ' ' in product:
+        assert key('Have you used ' + product.split()[0] + '?', 'boolean').question_key != general
