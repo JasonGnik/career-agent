@@ -201,7 +201,7 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
         text = quote
         if field.type == 'number':
             if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', quote):
-                raise FactError('Enter the number of years.')
+                raise FactError('Enter a number.')
         elif not save_original:
             try:
                 text, run_id = condense(store, scope, card, field, quote)

@@ -9,6 +9,8 @@ from .ats_consent import human_only
 from .ats_locations import label_country
 from .posting_guard import clean_posting
 from .profile_projection import country_name
+from .question_concepts import (clearance_concept, common_label, legal_concept, personal_concept,
+                                prior_employment, technical_experience, travel_concept)
 
 VERSION = 1
 
@@ -50,6 +52,7 @@ def wording(text):
     """Strip form instructions, never qualifications or conditional clauses."""
     q = normalize(text).translate(str.maketrans("’–—‑", "'---")).rstrip(' *?:.')
     q = re.sub(r'\s*[\[(](?:required|optional|yes/no|select one|choose one)[\])]\s*$', '', q)
+    q = common_label(q)
     q = re.sub(r"^(?:please|kindly)[,:]? ", "", q).rstrip(' *?:.')
     q = re.sub(r"^(?:could|can|would) you (?:please )?(?=tell|share|provide|indicate|specify)", "", q)
     q = re.sub(r"^(?:tell us|indicate|specify|state|confirm|let us know) (?:whether|if) you (are|have|need|require) ",
@@ -91,9 +94,6 @@ def personal_field(q):
 def experience(q):
     # Preserve language punctuation and modifiers such as "professional" and "paid".
     skill = r'(?P<skill>[\w.+#-]+(?: [\w.+#-]+){0,4}?)'
-    if not re.match(r'(?:how many |number of |total )?years?\\b', q):
-        if m := re.fullmatch(rf'{skill} experience', q):
-            return 'experience.skill', dict(skill=m[1])
     for pattern in (
         rf'(?:do you have|have you had|have you gained) (?:any )?(?:prior |previous |hands[- ]on )?experience (?:in |with |using |working with |working in |of using ){skill}',
         rf'have you (?:ever |previously )?(?:used|worked (?:with|in)|had hands[- ]on experience with) {skill}(?: before| in the past)?',
@@ -186,6 +186,8 @@ def classify(field, job, *, country=''):
     if (screen := screening_key(field, company)) and screen.startswith(FULL_TIME_DEGREE_ENROLLMENT + '\n'):
         context[1] = screen.partition('\n')[2]
         return spec('education.enrollment', attendance='full-time', degree='current')
+    if description and re.fullmatch(r'(?:please )?(?:enter|provide|select|choose) (?:your answer|one|an option|yes or no)\.?', description):
+        context[1] = description = ''
     if description:
         if q == 'name pronunciation' and re.fullmatch(
                 r'please share the phonetic spelling of your name to help our team pronounce it correctly\.?', description):
@@ -212,22 +214,23 @@ def classify(field, job, *, country=''):
     if country and field.type == 'single_select' and q == 'what is your current right to work status':
         return spec('eligibility.immigration_status', scope=country, country=country.casefold(), timing='now')
 
-    if key := personal_field(q):
+    if key := personal_field(q) or personal_concept(q):
         if key == 'identity.name_pronunciation' and context[0] == 'name pronunciation':
             context[0] = ''
         slots = {'meaning': 'residence'} if key in ('identity.city', 'identity.state', 'identity.country') else {}
         return spec(key, fact=key.replace('employment.', 'application.'), **slots)
 
-    if company and (screen and screen.startswith('previous-employment:') or re.fullmatch(
+    if company and (prior_employment(q, company)
+                    or screen and screen.startswith('previous-employment:') or re.fullmatch(
             r'(?:did you (?:ever |previously )?work (?:at|for)|were you (?:ever |previously )?employed by|'
             r'have you (?:ever )?(?:previously )?been an employee of|have you worked (?:at|for)) '
             rf'(?:{re.escape(company)}|our company|us)(?: previously| in the past| before)?', q)):
         return spec('employment.previous', scope='employer:' + company, employer=company)
-    if policy := travel(q):
+    if policy := travel(q) or travel_concept(q):
         return spec('availability.travel', **policy)
-    if skill := experience(q):
+    if skill := experience(q) or technical_experience(q):
         return spec(skill[0], **skill[1])
-    if assertion := legal_assertion(q):
+    if assertion := legal_assertion(q) or legal_concept(q, country):
         family, name, timing = assertion
         region = country_name(name).casefold()
         if not region or label_country(name).casefold() != region:
@@ -235,11 +238,10 @@ def classify(field, job, *, country=''):
         fact = 'application.work_authorization.' + region if family == 'work_authorized' else (
             'application.visa_sponsorship.' + region if timing == 'both' else '')
         return spec('eligibility.' + family, scope=region, country=region, timing=timing, fact=fact)
-    if re.fullmatch(r'(?:do you (?:currently |presently )?(?:hold|have|possess) (?:an active|a current|a valid|a) '
-                    r'security clearance(?: currently| at present)?|is your security clearance (?:currently )?active)', q):
+    clearance = clearance_concept(q)
+    if clearance == 'held' or re.fullmatch(r'is your security clearance (?:currently )?active', q):
         return spec('eligibility.clearance_held', scope=country or requisition, clearance='security', status='active')
-    if re.fullmatch(r'(?:are you (?:currently )?eligible (?:for|to (?:get|obtain|receive))|'
-                    r'do you qualify for) (?:a )?security clearance', q):
+    if clearance == 'eligible':
         return spec('eligibility.clearance_eligible', scope=country or requisition, clearance='security')
     if re.search(r'\bclearance\b', q):
         return restricted('eligibility.clearance_context')
@@ -261,7 +263,7 @@ def classify(field, job, *, country=''):
 
 
 def canonical_response_key(field, job, *, country=''):
-    from .deck_answers import response_key
+    from .deck_answers import prohibits_writing, response_key
 
     old = response_key(field, job)
     spec = classify(field, job, country=country)
@@ -272,13 +274,18 @@ def canonical_response_key(field, job, *, country=''):
             return None
         if field.type in ('single_select', 'boolean'):
             return 'application.response.choice-' + spec.question_key
-    if field.type == 'number' and spec.family == 'experience.skill_duration':
+    if field.type == 'number' and question_category(field.label) == 'qualification':
         return 'application.response.number-' + spec.question_key
-    if spec.family.startswith(('identity.', 'employment.current_')) and field.type in ('text', 'textarea'):
-        from .deck_answers import prohibits_writing
+    if (spec.reusable and field.type in ('text', 'textarea') and
+            spec.family.startswith(('identity.', 'employment.current_', 'experience.skill', 'eligibility.'))):
         if not prohibits_writing(job.get('description') or '', [field.label, field.description]):
             return 'application.response.text-' + spec.question_key
     if not old:
+        if field.type in ('text', 'textarea', 'single_select', 'boolean') and spec.family in (
+                'compensation.minimum', 'compensation.expected', 'availability.start'):
+            if not prohibits_writing(job.get('description') or '', [field.label, field.description]):
+                kind = 'choice' if field.type in ('single_select', 'boolean') else 'text'
+                return f'application.response.{kind}-' + spec.question_key
         return None
     if spec.reusable or spec.family != 'application.contextual' or field.section or re.search(
             r'\b(?:if yes|if no|above|anything else|other|your answer|that company|there|additional detail)\b',

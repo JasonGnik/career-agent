@@ -261,3 +261,23 @@ def test_explicit_finder_workplace_label_survives_round_trip(tmp_path):
         persist_settings(db, LOCAL_SCOPE, Selections(workplace=['On-site']))
     rows = questions(interview_facts(store, LOCAL_SCOPE))
     assert next(q['answer'] for q in rows if q['id'] == 'workplace_types') == 'On-site'
+
+
+@pytest.mark.parametrize('a,b', [
+    ('Work authorization in Canada', 'Work authorization in France'),
+    ('What country are you from?', 'Country of residence'),
+    ('What country would you like to live in?', 'Country of residence'),
+    ('Which city would you choose?', 'Home city'),
+    ('Would you work for an employer in Canada?', 'Who currently employs you?'),
+    ('Will you require sponsorship in Canada in the future?', 'Do you need sponsorship in Canada now?'),
+    ('What city are you moving to?', 'Home city'),
+    ('Have you worked with Python?', 'Have you managed a team working in Python?'),
+    ('How many years have you used Go?', 'How many years have you used Go professionally?'),
+    ('How many years of paid work with C++?', 'How many years of paid work with C#?'),
+    ('Were you ever employed by Studio?', 'Have you ever worked with Studio?'),
+    ('Are you willing to travel up to 25%?', 'Are you willing to travel 25-30%?'),
+])
+def test_qualifiers_survive_concept_extraction(a, b):
+    from career_agent.question_families import classify
+    assert classify(control(a), JOB, country='Canada').question_key != classify(
+        control(b), JOB, country='Canada').question_key

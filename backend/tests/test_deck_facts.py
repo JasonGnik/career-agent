@@ -300,3 +300,15 @@ def test_unrestricted_interview_choice_resolves_two_controls_with_one_answer(cli
     assert not client.get(FACTS).json()['facts']
     assert {c['finder_id']: (c['status'], c['answers']['story']['value']) for c in details(client)} == {
         1: ('ready', 'n'), 2: ('ready', 'No')}
+
+
+def test_numeric_gap_reuses_only_the_stated_duration(client):
+    store = client.app.state.store
+    add_card(store, 1, 'How many years of professional experience do you have with Rust?', 'number')
+    add_card(store, 2, 'Years of professional experience using Rust', 'number')
+    add_card(store, 3, 'Years of professional experience using Go', 'number')
+    first, second = client.get(FACTS).json()['facts']
+    assert (first['count'], second['count']) == (2, 1)
+    assert client.post(FACTS, json={**BODY, 'raw_thoughts': 'several'}).status_code == 409
+    assert client.post(FACTS, json={**BODY, 'raw_thoughts': '2.5'}).is_success
+    assert {c['finder_id'] for c in details(client) if c['status'] == 'ready'} == {1, 2}
