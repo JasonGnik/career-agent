@@ -61,6 +61,7 @@ class Admissions:
         self.stop = Event()
         self.seen = set()
         self.judged_keys = set()
+        self.saved_aliases = set()
         self.pending_companies = set()
         self.saved = 0
         self.reason = None
@@ -103,10 +104,12 @@ class Admissions:
             self.judged_keys.update(keys)
             return None
 
-    def finish(self, company, saved):
+    def finish(self, company, saved, aliases=()):
         with self.lock:
             self.pending_companies.remove(company)
             self.saved += int(saved)
+            if saved:
+                self.saved_aliases.update(alias for alias in aliases if alias)
             if self.saved == self.target:
                 self.halt('target_reached')
             self.lock.notify_all()
@@ -163,6 +166,7 @@ class Branch:
                 self.event('dedupe_skip', **identity, reason=skip)
             return
         saved = None
+        aliases = ()
         try:
             stats.unique += 1
             reason = rejection(job, g.criteria, g.today, patterns=g.patterns)
@@ -192,7 +196,8 @@ class Branch:
                 return
             stats.passed_filter += 1
             # A rejected location at one URL must not suppress a remote opening with the same title.
-            skip = g.admissions.admit_judge(stable_key, requisition_key(url) or employer_key, mirror_key(job))
+            aliases = (stable_key, requisition_key(url) or employer_key, mirror_key(job))
+            skip = g.admissions.admit_judge(*aliases)
             if skip:
                 if skip != 'stopped':
                     self.event('dedupe_skip', **identity, reason=skip)
@@ -227,7 +232,7 @@ class Branch:
             g.admissions.halt('budget_stop')
             raise
         finally:
-            g.admissions.finish(company, saved is not None)
+            g.admissions.finish(company, saved is not None, aliases)
 
     def run(self):
         g = self.graph
@@ -275,16 +280,13 @@ def requisition_key(url):
     return canonical_posting(url) if posting else None
 
 
-def search_queries(source, criteria, titles):
-    if not hasattr(source, 'batch_size'):
-        return titles
-    batches = list(batched(titles, source.batch_size))
-    if source.route == Freehire.route:
-        # Keep the saved vocabulary even if the model compresses the search to ten titles.
-        covered = {t.casefold() for t in titles}
-        batches.extend(batch for batch in batched(criteria.seed_titles, source.batch_size)
-                       if any(t.casefold() not in covered for t in batch))
-    return batches
+def extra_batches(source, criteria, titles):
+    if source.route != Freehire.route or not hasattr(source, 'batch_size'):
+        return
+    covered = {t.casefold() for t in titles}
+    for batch in batched(criteria.seed_titles, source.batch_size):
+        if any(t.casefold() not in covered for t in batch):
+            yield batch
 
 
 class Finder:
@@ -327,6 +329,8 @@ class Finder:
                 pending = self.store.get(self.scope, 'finder_retry', self.run_id)
                 if pending:
                     titles = pending['titles']
+                    self.admissions.saved_aliases.update(pending.get('saved_aliases', []))
+                    self.admissions.judged_keys.update(self.admissions.saved_aliases)
                     routes = {r: Stats(**stats) for r, stats in pending['routes'].items()}
                     self.admissions.saved = sum(stats.good_saved for stats in routes.values())
                 elif getattr(self.provider, 'name', None) in CLI_SETUP:
@@ -340,7 +344,8 @@ class Finder:
                                stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
                 self.patterns = title_patterns(c, titles)
                 # Interleave routes so direct searches can start alongside the board searches.
-                queries = [search_queries(source, c, titles) for source in active]
+                queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
+                           for source in active]
                 branches = [Branch(self, query, source) for group in zip_longest(*queries)
                             for source, query in zip(active, group) if query is not None]
                 self.backlog.archive_expired(c, self.today)
@@ -353,6 +358,13 @@ class Finder:
                         branch.consider(job)
                 if not self.admissions.stop.is_set():
                     self.fan_out(branches)
+                # Supplemental searches must not crowd the primary queries out of a capped run.
+                if not self.admissions.stop.is_set():
+                    extra = [Branch(self, batch, source) for source in active
+                             for batch in extra_batches(source, c, titles)]
+                    if extra:
+                        branches.extend(extra)
+                        self.fan_out(extra)
             except BudgetStop as exc:
                 self.admissions.halt('budget_stop')
                 self.event('budget_stop', reason=str(exc))
@@ -365,6 +377,7 @@ class Finder:
             jobs = [row for _, row in self.refused]
             jobs.extend(remaining)
             self.store.put(self.scope, 'finder_retry', self.run_id, dict(titles=titles, jobs=jobs,
+                           saved_aliases=sorted(self.admissions.saved_aliases),
                            routes={r: asdict(stats) for r, stats in routes.items()}))
             raise max((exc for exc, _ in self.refused), key=lambda e: e.retry_after or 0)
         self.store.remove(self.scope, 'finder_retry', self.run_id)

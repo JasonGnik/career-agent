@@ -116,3 +116,31 @@ def test_identical_cross_board_mirror_only_paid_once_but_another_site_survives(t
                     opening(3, company='Second site', location='Chicago, IL', description=text))
     rows, summary = runner.run()
     assert len(rows) == summary['overall']['judged'] == 2
+
+
+def test_mirror_is_not_judged_again_after_subscription_retry(tmp_path):
+    from career_agent.codex_provider import cli_failure
+    from career_agent.providers import ProviderLimit
+
+    text = 'Analyze SQL data and support enterprise technical projects. ' * 30
+    jobs = [opening(1, description=text), opening(2, company='Second'),
+            opening(3, company='Alternate label', description=text)]
+    calls = []
+
+    class Limited(Demo):
+        name = 'codex'
+
+        def generate(self, messages, *args, **kwargs):
+            calls.append(kwargs['stage'])
+            if len(calls) == 2:
+                cli_failure('Usage limit reached. Try again in 300 seconds')
+            return super().generate(messages, *args, **kwargs)
+
+    runner = search(tmp_path, *jobs)
+    runner.provider = Limited(runner.criteria)
+    with pytest.raises(ProviderLimit):
+        runner.run()
+    retry = Finder(runner.store, runner.scope, runner.run_id, runner.criteria, runner.provider, runner.sources)
+    rows, summary = retry.run()
+    assert len(rows) == summary['overall']['judged'] == 2
+    assert len(calls) == 3
