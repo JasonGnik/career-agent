@@ -41,7 +41,10 @@ type Setup = {
   threshold: number;
 };
 type Story = { id: string; label: string; answer: string };
-type Optional = { pending: InterviewQuestion[]; saved: Story[] };
+type Optional = {
+  pending: (InterviewQuestion & Pick<Field, 'resolution' | 'source_label' | 'suggested_answer'>)[];
+  saved: Story[];
+};
 type Turn = { prompt: string; reply: string; confirmation: string };
 
 async function profile(inferWorkplace = true) {
@@ -52,7 +55,7 @@ async function profile(inferWorkplace = true) {
     const places = items(locations.answer);
     const cities = places.filter(city => city.toLowerCase() !== 'remote');
     locations.answer = cities.join('; ');
-    if (!workplace.answer && inferWorkplace) {
+    if (!workplace.answer && !workplace.resolution && inferWorkplace) {
       const remote = cities.length !== places.length;
       workplace.answer = workplaces.filter(mode => mode === 'Remote' ? remote : cities.length > 0).join('; ');
     }
@@ -137,7 +140,8 @@ export default function InterviewPage() {
     setSetup(data);
     const hash = location.hash.slice(1);
     if (Object.hasOwn(topics, hash)) navigate(hash as Topic);
-    else if (deck?.length || data.documents.length || profileQueue(data.questions).saved.length) navigate('remaining');
+    else if (deck?.length || data.documents.length || profileQueue(data.questions).saved.length
+      || data.questions.some(q => q.resolution === 'conflict' || q.resolution === 'confirm')) navigate('remaining');
   }
 
   useEffect(() => {
@@ -145,6 +149,7 @@ export default function InterviewPage() {
   }, []);
 
   const queue = profileQueue(setup?.questions ?? []);
+  const conflicts = setup?.questions.filter(q => q.resolution === 'conflict') ?? [];
   const remaining = topic === 'remaining';
   const ids = sections[topic];
   const field = remaining ? revising ?? queue.pending[index] : setup?.questions.find(q => q.id === ids?.[index]);
@@ -185,9 +190,9 @@ export default function InterviewPage() {
     void run(async () => {
       const policy = field.id === 'daily_apply_cap';
       if (policy) setCap(Number(answer));
-      else if (field.answer !== answer) {
+      else if (field.answer !== answer || field.resolution === 'confirm' || field.resolution === 'conflict') {
         const workplace = setup.questions.find(q => q.id === 'workplace_types');
-        if (field.id === 'locations' && workplace?.answer && !workplace.fact_id) {
+        if (field.id === 'locations' && workplace?.answer && !workplace.fact_id && !workplace.resolution) {
           await saveField(workplace, workplace.answer);
         }
         await saveField(field, answer);
@@ -310,7 +315,8 @@ export default function InterviewPage() {
                 await refreshFacts();
               }} />
           </> : <>
-            {remaining && <h2>{index ? 'You can revisit skipped questions anytime.' : 'You’re all caught up.'}</h2>}
+            {remaining && <h2>{conflicts.length ? 'Review conflicting answers below.' :
+              index ? 'You can revisit skipped questions anytime.' : 'You’re all caught up.'}</h2>}
             <p>{facts.length ? 'That’s the last question for now.' :
               'No shared questions left. Check individual applications for uploads and acknowledgements.'} <Link href="/apply">Open review</Link></p>
             {remaining && index > 0 && <button className="interview-link" onClick={() => navigate('remaining')}>Review skipped questions</button>}
@@ -318,7 +324,7 @@ export default function InterviewPage() {
           {topic === 'later' && optional && <>
             {story ? <>
               <h2>{story.label}</h2>
-              <Reply key={story.id} field={{ id: story.id, answer: story.answer, question: story.label, type: 'story', fact_id: null }}
+              <Reply key={story.id} field={{ ...(!editing && pending), id: story.id, answer: story.answer, question: story.label, type: 'story', fact_id: null }}
                 send={answerStory} busy={busy} />
             </> : <p>No more stories for now. <Link href="/apply">Open review</Link></p>}
             {optional.saved.length > 0 && <details>
@@ -338,6 +344,20 @@ export default function InterviewPage() {
           {topic !== 'later' && <button disabled={busy} onClick={() => navigate('later')}>Optional stories</button>}
           <button disabled={busy} onClick={() => navigate('provider')}>Model and search</button>
         </footer>
+        {conflicts.length > 0 && <details className="saved-profile" open>
+          <summary>Conflicting answers ({conflicts.length})</summary>
+          {conflicts.map(item => <div key={item.id}>
+            <div>{label(item)}
+              {item.conflicting_answers?.map((entry, i) => <strong key={i}>
+                {displayAnswer({ ...item, answer: entry.answer })} · {entry.source} · {entry.date}
+              </strong>)}
+            </div>
+            <button className="interview-link" disabled={busy} onClick={() => {
+              navigate('remaining');
+              setRevising(item);
+            }}>Resolve</button>
+          </div>)}
+        </details>}
         {queue.saved.length > 0 && <details className="saved-profile" key={field?.id}>
           <summary>Saved in your profile ({queue.saved.length})</summary>
           {queue.saved.map(item => <div key={item.id}>

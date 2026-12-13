@@ -22,6 +22,7 @@ from .workflow_models import ResearchRequest, JourneyRequest
 from .research_models import known_employer
 from .registry import catalog, inspect_agent
 from .store import Store
+from .memory_ingest import LOCAL_SCOPE
 from .tracing import redact
 from .profile_facts import (MEDIA_TYPES, candidate_profile, edit_fact, import_document,
                             profile_facts, record_answer, record_onboarding_answer, refresh_imports)
@@ -87,7 +88,6 @@ def material_view(row):
     return {**row, 'base_id': row['id'], 'kind': {'resume_variant': 'resume', 'cover_letter_base': 'cover_letter'}.get(row['kind'], row['kind'])}
 
 ROOT = Path(__file__).resolve().parents[3]
-LOCAL_SCOPE = "local-candidate"
 
 
 def create_app(data_dir=None):
@@ -224,12 +224,13 @@ def create_app(data_dir=None):
 
     @app.get('/profile/onboarding')
     def setup():
-        facts = onboarding.interview_facts(store, LOCAL_SCOPE)
+        facts, memory = onboarding.interview_snapshot(store, LOCAL_SCOPE)
         policy = read_policy(store, LOCAL_SCOPE)
-        fields = onboarding.questions(facts)
+        fields = onboarding.questions(facts, memory=memory)
         for field in fields:
             if field['id'] in policy:
                 field['answer'] = str(policy[field['id']])
+                field['resolution'] = 'resolved'
         return dict(questions=fields, policy=policy, submit_enabled=submit_enabled(),
                     threshold=engine_criteria(saved_settings(store, LOCAL_SCOPE)).apply_threshold,
                     timezone=store.preferences(LOCAL_SCOPE)['timezone'],
@@ -244,19 +245,19 @@ def create_app(data_dir=None):
 
     @app.get('/profile/onboarding/optional')
     def optional_answers():
-        facts = onboarding.interview_facts(store, LOCAL_SCOPE)
+        facts, memory = onboarding.interview_snapshot(store, LOCAL_SCOPE)
         saved = []
         for fact in facts:
             key = fact['key']
             if key in onboarding.FACT_KEYS or fact['status'] != 'active' or fact['confidence'] < 0.8:
                 continue
-            if fact['source_kind'] not in ('interview', 'user_edit'):
+            if fact['source_kind'] not in ('interview', 'user_edit', 'apply_profile'):
                 continue
             if key in PROMPTS or key.startswith(('stories.', 'skill_evidence.', 'application.work_authorization.',
                                                 'application.visa_sponsorship.')):
                 label = PROMPTS.get(key) or key.replace('_', ' ').replace('.', ' · ')
                 saved.append(dict(id=fact['id'], label=label, answer=fact['quote']))
-        return dict(pending=onboarding.optional_questions(facts), saved=saved)
+        return dict(pending=onboarding.optional_questions(facts, memory=memory), saved=saved)
 
     @app.put('/profile/autonomy')
     def update_policy(body: ApplyPolicy):
@@ -264,7 +265,8 @@ def create_app(data_dir=None):
 
     @app.get('/profile/interview/next')
     def interview_questions(limit: int = Query(5, ge=1, le=100)):
-        return next_questions(onboarding.interview_facts(store, LOCAL_SCOPE), limit=limit)
+        facts, memory = onboarding.interview_snapshot(store, LOCAL_SCOPE)
+        return next_questions(facts, limit=limit, memory=memory)
 
     @app.post('/profile/interview/answers')
     def interview_answer(body: InterviewAnswer):

@@ -1,7 +1,7 @@
 """Read the same evidence as either a career profile or a PR2 application profile."""
 from calendar import monthrange
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import re
 from typing import Literal, TypedDict, get_args
 
@@ -135,11 +135,21 @@ def _last_employer(roles):
     return company + end_facts
 
 
+def with_availability(facts, today=None):
+    """Evaluate an explicitly configured relative policy at the application date."""
+    if any(f['key'] == 'criteria.start_date' and f['status'] != 'superseded' for f in facts):
+        return facts
+    return [{**f, 'key': 'criteria.start_date',
+             'value': ((today or date.today()) + timedelta(days=f['value'])).isoformat()}
+            if f['key'] == 'criteria.start_date_offset_days' and usable(f) and isinstance(f['value'], int)
+            else f for f in facts]
+
+
 def application_evidence(facts):
     """Index the evidence that actually supports each field, including current role dates."""
     evidence = defaultdict(list)
     assigned = set()
-    for fact in facts:
+    for fact in with_availability(facts):
         key = fact['key']
         if fact['status'] != 'superseded':
             assigned.add(key)

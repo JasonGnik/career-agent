@@ -34,6 +34,8 @@ class FactAnswer(StrictModel):
     field_id: str = Field(min_length=1, max_length=1000)
     raw_thoughts: str | None = Field(default=None, max_length=4000)
     choice: str | None = Field(default=None, max_length=4000)
+    confirmation_id: str | None = Field(default=None, min_length=1, max_length=128)
+    save_original: bool = False
 
 
 class IntakeEdit(StrictModel):
@@ -119,8 +121,10 @@ def deck_router(store, scope, views):
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
         try:
-            # Saving an unapproved web draft only edits this application.
-            card = decide(store, scope, job_id, **body.model_dump(exclude={'remember'}))
+            # An unreviewed web save is always job-specific, including older clients.
+            options = body.model_dump()
+            options['remember'] = body.remember and body.reviewed_snapshot is not None
+            card = decide(store, scope, job_id, **options)
             return {'status': card['status']}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc

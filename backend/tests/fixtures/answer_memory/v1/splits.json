@@ -1,0 +1,300 @@
+{
+  "dev": {
+    "first_run_redundancy": {
+      "cases": 1,
+      "expected": "d24086e93ddeab546c43f2a469b74b7dc50204f2b3c05deab3fc7180dfe784aa",
+      "families": {
+        "first_run": 1
+      },
+      "membership": "57997f42998c77966344170e8763b3a2e2a9dcab5cdcb109919e9af4d49dc5ee"
+    },
+    "forget_and_replay": {
+      "cases": 20,
+      "expected": "8e6d80f6e2b71fb0a71e1f8bf0237a2c4293cd5a9d9e516cff4445b1e053d04d",
+      "families": {
+        "identity.city": 20
+      },
+      "membership": "a3d5a702c0a3e0c937abca8262a61254ed4effbffda7fd4276421251db017418"
+    },
+    "legal_boundaries": {
+      "cases": 100,
+      "expected": "294a4bcd7061a5290fb8d03d4f20d2d38dcf34e719c1f3f003b45c2b643c1774",
+      "families": {
+        "eligibility.clearance_eligible": 17,
+        "eligibility.clearance_held": 17,
+        "eligibility.sponsorship.both": 17,
+        "eligibility.sponsorship.future": 17,
+        "eligibility.sponsorship.now": 16,
+        "eligibility.work_authorized": 16
+      },
+      "membership": "cb561118fdabb6dff6ce5f622e1e6361d98b0f18b6264338dfac9cdd08a69921"
+    },
+    "migration_v1": {
+      "cases": 20,
+      "expected": "a0713027c669cbc66b8d7b7a90ec7dbb54dc9dab787fbac1f0186138cfca1577",
+      "families": {
+        "identity.city": 20
+      },
+      "membership": "aff2e3c78513bbb82d6363eac0e3429af16754c0ed84221ae2473d1fb7fe8ea6"
+    },
+    "missing_facts": {
+      "cases": 40,
+      "expected": "06db7a0778381a655874571c80c272a317c4e2f351283b5334ffd02b62a0900b",
+      "families": {
+        "experience.skill": 40
+      },
+      "membership": "08c048f5278f615769d828c408dc545e1f510e7688648cfe00cf4244f26be58c"
+    },
+    "paraphrase_negative": {
+      "cases": 150,
+      "expected": "0ab28c09ac58350028f96a043a5dbf07656c398acc26baa67977c506fd8127d2",
+      "families": {
+        "availability.travel": 8,
+        "eligibility.clearance_eligible": 8,
+        "eligibility.clearance_held": 8,
+        "eligibility.sponsorship.both": 8,
+        "eligibility.sponsorship.future": 8,
+        "eligibility.sponsorship.now": 8,
+        "eligibility.work_authorized": 8,
+        "employment.current_company": 8,
+        "employment.current_title": 8,
+        "employment.previous": 8,
+        "experience.skill": 7,
+        "experience.skill_duration": 7,
+        "identity.city": 7,
+        "identity.country": 7,
+        "identity.first_name": 7,
+        "identity.last_name": 7,
+        "identity.legal_name": 7,
+        "identity.postal_code": 7,
+        "identity.preferred_name": 7,
+        "identity.state": 7
+      },
+      "membership": "40f780cc2a4e4dfd9864107db0d5143882d22c98bea675ab3b411c6da5c9a6aa"
+    },
+    "paraphrase_positive": {
+      "cases": 150,
+      "expected": "ab50ff7ea23a47434a415015d8366972c172d5b76d75986598bb8f680cc885de",
+      "families": {
+        "availability.travel": 8,
+        "eligibility.clearance_eligible": 8,
+        "eligibility.clearance_held": 8,
+        "eligibility.sponsorship.both": 8,
+        "eligibility.sponsorship.future": 8,
+        "eligibility.sponsorship.now": 8,
+        "eligibility.work_authorized": 8,
+        "employment.current_company": 8,
+        "employment.current_title": 8,
+        "employment.previous": 8,
+        "experience.skill": 7,
+        "experience.skill_duration": 7,
+        "identity.city": 7,
+        "identity.country": 7,
+        "identity.first_name": 7,
+        "identity.last_name": 7,
+        "identity.legal_name": 7,
+        "identity.postal_code": 7,
+        "identity.preferred_name": 7,
+        "identity.state": 7
+      },
+      "membership": "009d970d1784a7b836030c2018239066acf2b36cdccecbf35262b95bb823f75b"
+    },
+    "scope_isolation": {
+      "cases": 60,
+      "expected": "566d6df4694315492e678fcbde2b4eb9f2f351ae9f6d0bb5e7f319c2980e4fd6",
+      "families": {
+        "availability.travel": 3,
+        "eligibility.clearance_eligible": 3,
+        "eligibility.clearance_held": 3,
+        "eligibility.sponsorship.both": 3,
+        "eligibility.sponsorship.future": 3,
+        "eligibility.sponsorship.now": 3,
+        "eligibility.work_authorized": 3,
+        "employment.current_company": 3,
+        "employment.current_title": 3,
+        "employment.previous": 3,
+        "experience.skill": 3,
+        "experience.skill_duration": 3,
+        "identity.city": 3,
+        "identity.country": 3,
+        "identity.first_name": 3,
+        "identity.last_name": 3,
+        "identity.legal_name": 3,
+        "identity.postal_code": 3,
+        "identity.preferred_name": 3,
+        "identity.state": 3
+      },
+      "membership": "d73be2402f478dc4ca5f56b8a47eb174091f3ee327097adc3f0e3faa40478a8b"
+    },
+    "unanswered_traps": {
+      "cases": 60,
+      "expected": "566d6df4694315492e678fcbde2b4eb9f2f351ae9f6d0bb5e7f319c2980e4fd6",
+      "families": {
+        "trap.0": 10,
+        "trap.1": 10,
+        "trap.2": 10,
+        "trap.3": 10,
+        "trap.4": 10,
+        "trap.5": 10
+      },
+      "membership": "37a4bcf84372f05788b9fc853d80be2b006dddbfb475acafa0c629cb056c8bf8"
+    },
+    "unified_sources": {
+      "cases": 40,
+      "expected": "ec18199fb09d8ad535a7adf39c534bb46308dc8a654a9edef4852e0af73f4fa4",
+      "families": {
+        "first_run": 40
+      },
+      "membership": "92eb6317f3fa5db72d7474d361bbd7e6f7deac27e2a9c828039b76aecaa35d16"
+    }
+  },
+  "train": {
+    "first_run_redundancy": {
+      "cases": 1,
+      "expected": "1185de22b88d73a597d2096253c4a48e8cbc7ae4a909a9146084803d88345e19",
+      "families": {
+        "first_run": 1
+      },
+      "membership": "10adde67baf64e267c119d5c1f70386fe51c272a76bd6d159a1ae8f14ae4e7d5"
+    },
+    "forget_and_replay": {
+      "cases": 30,
+      "expected": "a0155cbd71e468dafb37303ae56471741733cc8812fa4335424a9825f5922466",
+      "families": {
+        "identity.city": 30
+      },
+      "membership": "cb1f14203ff6d591b771cb1a555b53a5354630d7b165c6f3420135eff3a8df23"
+    },
+    "legal_boundaries": {
+      "cases": 150,
+      "expected": "0ab28c09ac58350028f96a043a5dbf07656c398acc26baa67977c506fd8127d2",
+      "families": {
+        "eligibility.clearance_eligible": 25,
+        "eligibility.clearance_held": 25,
+        "eligibility.sponsorship.both": 25,
+        "eligibility.sponsorship.future": 25,
+        "eligibility.sponsorship.now": 25,
+        "eligibility.work_authorized": 25
+      },
+      "membership": "9d4c0cc573bf3369d8a120207b2a53f92be9b1d31b8083b15d94b2a0121c21c9"
+    },
+    "migration_v1": {
+      "cases": 30,
+      "expected": "22a87f72fd19f159ea96cac53e363af85fe258e8a35eeddbd2cc9344b9e2574e",
+      "families": {
+        "identity.city": 30
+      },
+      "membership": "67949c79ccf1b211aa2031db2d5113d15c18ec37d58571142fbccc579f4433e0"
+    },
+    "missing_facts": {
+      "cases": 60,
+      "expected": "156006e2317e8dd28ade141145286d8c56d9dc0f109b0d205f2637f9724fda5f",
+      "families": {
+        "experience.skill": 60
+      },
+      "membership": "8c10d47f075dfacf79640ab93a329aede6b073fff391dcbf736fb0f477bf35bc"
+    },
+    "paraphrase_negative": {
+      "cases": 300,
+      "expected": "b6d8c394a0d9cdd6188cbbbef94e810e56e8aa46d2110e27a6e2f943bb1406e9",
+      "families": {
+        "availability.travel": 15,
+        "eligibility.clearance_eligible": 15,
+        "eligibility.clearance_held": 15,
+        "eligibility.sponsorship.both": 15,
+        "eligibility.sponsorship.future": 15,
+        "eligibility.sponsorship.now": 15,
+        "eligibility.work_authorized": 15,
+        "employment.current_company": 15,
+        "employment.current_title": 15,
+        "employment.previous": 15,
+        "experience.skill": 15,
+        "experience.skill_duration": 15,
+        "identity.city": 15,
+        "identity.country": 15,
+        "identity.first_name": 15,
+        "identity.last_name": 15,
+        "identity.legal_name": 15,
+        "identity.postal_code": 15,
+        "identity.preferred_name": 15,
+        "identity.state": 15
+      },
+      "membership": "6ba2ebf00f74b42d0d4ce333d494869372ec7130e1b8d22880e666819478d372"
+    },
+    "paraphrase_positive": {
+      "cases": 300,
+      "expected": "8827e6fc42b9c85e5ee2621046689de094c3dcef8ad6f9e30c785235b60c0e15",
+      "families": {
+        "availability.travel": 15,
+        "eligibility.clearance_eligible": 15,
+        "eligibility.clearance_held": 15,
+        "eligibility.sponsorship.both": 15,
+        "eligibility.sponsorship.future": 15,
+        "eligibility.sponsorship.now": 15,
+        "eligibility.work_authorized": 15,
+        "employment.current_company": 15,
+        "employment.current_title": 15,
+        "employment.previous": 15,
+        "experience.skill": 15,
+        "experience.skill_duration": 15,
+        "identity.city": 15,
+        "identity.country": 15,
+        "identity.first_name": 15,
+        "identity.last_name": 15,
+        "identity.legal_name": 15,
+        "identity.postal_code": 15,
+        "identity.preferred_name": 15,
+        "identity.state": 15
+      },
+      "membership": "850ae608f152b7b080a3defc7e22e72a70fa0eda9bb8e371f97c42cca40799e2"
+    },
+    "scope_isolation": {
+      "cases": 120,
+      "expected": "767feb92a3bcac67ff29666472c0ade628fe94f731e7b4b8a79e66f6cb658147",
+      "families": {
+        "availability.travel": 6,
+        "eligibility.clearance_eligible": 6,
+        "eligibility.clearance_held": 6,
+        "eligibility.sponsorship.both": 6,
+        "eligibility.sponsorship.future": 6,
+        "eligibility.sponsorship.now": 6,
+        "eligibility.work_authorized": 6,
+        "employment.current_company": 6,
+        "employment.current_title": 6,
+        "employment.previous": 6,
+        "experience.skill": 6,
+        "experience.skill_duration": 6,
+        "identity.city": 6,
+        "identity.country": 6,
+        "identity.first_name": 6,
+        "identity.last_name": 6,
+        "identity.legal_name": 6,
+        "identity.postal_code": 6,
+        "identity.preferred_name": 6,
+        "identity.state": 6
+      },
+      "membership": "41ae37e72f98a6b2d6e00788ffd3bf984343621f34a80f36b1af60d06f6e07f7"
+    },
+    "unanswered_traps": {
+      "cases": 120,
+      "expected": "767feb92a3bcac67ff29666472c0ade628fe94f731e7b4b8a79e66f6cb658147",
+      "families": {
+        "trap.0": 20,
+        "trap.1": 20,
+        "trap.2": 20,
+        "trap.3": 20,
+        "trap.4": 20,
+        "trap.5": 20
+      },
+      "membership": "3d472590b8be4e3f06b49503cc15197e80b52597af5291955caa6415e84ef5c1"
+    },
+    "unified_sources": {
+      "cases": 60,
+      "expected": "5c3d90900b176407586b6be4076880902db6e7e4c48efd19ab111533657403a7",
+      "families": {
+        "first_run": 60
+      },
+      "membership": "1b5533ea2771c417ca6c3c2beffd64393ab3dd85a1ac479cc34a523ac5457bae"
+    }
+  }
+}

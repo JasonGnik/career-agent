@@ -11,7 +11,7 @@ CHOICE_PROPOSAL = 'choice proposal'
 
 
 def choice_proposal(field, answer, evidence):
-    if (field.type not in CHOICE_TYPES or answer.get('source') == 'job_answer'
+    if (answer.get('memory') or field.type not in CHOICE_TYPES or answer.get('source') == 'job_answer'
             or not (field.required or answer.get('needs_review'))):
         return None
     if human_only(field) or re.search(r'\bbackground checks?\b', normalize(field.label)):
@@ -25,6 +25,8 @@ def choice_proposal(field, answer, evidence):
         return None
 
     q = normalize(field.label)
+    if q.rstrip('?.: ') == 'what is your current right to work status':
+        return Answer(source=REVIEW_REQUIRED, reason='Choose your exact immigration status.')
     options = {normalize(o.label): o.value for o in field.options if o.value and o.label.strip()}
     if field.type == 'boolean':
         options = {'yes': 'Yes', 'no': 'No'}
@@ -40,18 +42,9 @@ def choice_proposal(field, answer, evidence):
         if proposal := propose([label for label in options if label in DECLINE_OPTIONS][:1],
                                'The form offers an option to decline. Confirm your preference.'):
             return proposal
-        if 'pronoun' in q and (proposal := propose(['they/them'], 'Suggested neutral pronouns. Choose how you want to be addressed.')):
-            return proposal
         return Answer(source=REVIEW_REQUIRED, reason='Choose how to identify yourself. No decline option is offered.')
 
     criteria = evidence.get('criteria') or {}
-    if field.section == 'Education' and q.endswith('start month'):
-        if proposal := propose(['september'], 'The school start month is missing. September is a proposed academic-year start.'):
-            return proposal
-    if q.startswith('before seeing this job posting, how familiar were you'):
-        return propose(['never heard of it before'], 'No prior familiarity is recorded. Choose the level that fits.')
-    if q.startswith('do you speak fluent english'):
-        return propose(['yes'], 'Your résumé is in English and describes work with US teams. Confirm the stated fluency level.')
     if q.startswith('what tangible factors are most important'):
         priorities = ['career growth']
         if criteria.get('salary_min'):
@@ -72,10 +65,4 @@ def choice_proposal(field, answer, evidence):
     if not options:
         return Answer(source=REVIEW_REQUIRED, reason='The employer form supplied no selectable options.')
 
-    # Prefer uncertainty or an explicit negative over asserting experience, a qualification, or a preference.
-    for pattern in (r'(?:not sure|unknown|unsure)', r'(?:n/?a|not applicable|none(?: of the above)?)',
-                    r'(?:no|no\b.*(?:not interested|prefer not))', r'(?:no\b|not yet\b|0\b|less than\b).*',
-                    r'other'):
-        if label := next((label for label in options if re.fullmatch(pattern, label)), None):
-            return propose([label], 'Your saved information does not settle this question. Confirm this selection.')
-    return propose([next(iter(options))], 'The profile does not distinguish the offered choices. Confirm this selection.')
+    return Answer(source=REVIEW_REQUIRED, reason='Choose an answer. Your saved information does not settle this question.')

@@ -1,0 +1,102 @@
+{
+  "identity.city": {
+    "train":["City of residence","City"],
+    "dev":["What city do you currently reside in?","Current city"],
+    "boundary":"Which city would you relocate to?", "values":["Denver","Seattle","Austin","Boston","Chicago","Dallas","Atlanta","Newark"]
+  },
+  "identity.state": {
+    "train":["What is your current state?","Current state"],
+    "dev":["State of residence","State"],
+    "boundary":"Preferred state for relocation", "values":["OH","NJ","VA","CA","OR","IL","CO","TX"]
+  },
+  "identity.country": {
+    "train":["Please select the country where you currently reside","Current country"],
+    "dev":["Country","Country of residence"],
+    "boundary":"Country of citizenship", "values":["Canada","France","Brazil","Mexico","Germany","Poland","Japan","Spain"]
+  },
+  "identity.postal_code": {
+    "train":["Home ZIP code","Home postal code"],
+    "dev":["ZIP code","Postal code"],
+    "boundary":"Employer ZIP code", "values":["60601","10001","94115","05201","30305","84111","80302","94701"]
+  },
+  "identity.first_name": {
+    "train":["Given name","First name"],
+    "dev":["Legal first name","Legal given name"],
+    "boundary":"Referrer's first name","values":["Robin","Sam","Jules","Felix","Jo","Billie","Cameron","Laney"]
+  },
+  "identity.last_name": {
+    "train":["Last name","Surname"],
+    "dev":["Legal last name","Legal family name"],
+    "boundary":"Referrer's last name", "values":["Lake","Ford","River","Song","Brook","Day","Moon","Hart"]
+  },
+  "identity.legal_name": {
+    "train":["Legal name","Legal first and last name"],
+    "dev":["Full legal name","Legal full name"],
+    "boundary":"Preferred full name","values":["Lane Hart","Robin Day","Sal Moon","Rey Ford","Felix River","Jess Ray","Lee Lake","Al Cloud"]
+  },
+  "identity.preferred_name": {
+    "train":["Preferred name or nickname","Preferred name (if applicable)"],
+    "dev":["Preferred name","What is your preferred name?"],
+    "boundary":"Legal name","values":["Alex","Sky","Ali","Ash","Bill","Moe","Cal","Tom"]
+  },
+  "employment.current_company": {
+    "train":["What is your current company?","Who is your current employer?"],
+    "dev":["Current company","Current employer"],
+    "boundary":"Previous employer","values":["Sample Mining","Finch Toys","Example Studio","River LLC","Sample Co","Example Tools","Sample Services","Snow Co"]
+  },
+  "employment.current_title": {
+    "train":["What is your current position?","Current position"],
+    "dev":["Current job title","Current title"],
+    "boundary":"Desired title","values":["Engineer","Developer","Analyst","QA Lead","Consultant","Recruiter","Cashier","Accountant"]
+  },
+  "employment.previous": {
+    "train":["Have you ever worked for {company}?","Have you previously been employed by {company}?"],
+    "dev":["Have you been employed by {company}?","Have you worked at {company} before?"],
+    "boundary":"Have you worked for {company} or its subsidiaries?"
+  },
+  "availability.travel": {
+    "train":["Are you willing to travel up to {limit}%?","Are you willing to travel up to {limit} percent?"],
+    "dev":["Are you willing and able to travel up to {limit}%?","Are you willing and able to travel at most {limit}%?"],
+    "boundary":"Are you willing and able to travel at least {limit}%?"
+  },
+  "experience.skill_duration": {
+    "train":["How many years of professional experience do you have using {skill}?","Years of professional experience with {skill}"],
+    "dev":["How many years of professional experience do you have with {skill}?","How many years of professional experience with {skill} do you have?"],
+    "boundary":"How many years have you managed a {skill} team?","values":["0","1","2","3","4","5","6","7"]
+  },
+  "experience.skill": {
+    "train":["Do you have experience using {skill}?","Have you used {skill}?"],
+    "dev":["Do you have experience with {skill}?","Do you have experience working with {skill}?"],
+    "boundary":"Do you have experience leading a {skill} team?"
+  },
+  "eligibility.work_authorized": {
+    "train":["Are you authorized to work in {country}?","Are you lawfully authorized to work in {alias}?"],
+    "dev":["Are you authorized to work lawfully in {country}?","Are you legally authorized to work in {alias}?"],
+    "boundary":"Are you authorized to work without restriction in {country}?"
+  },
+  "eligibility.sponsorship.now": {
+    "train":["Do you now require sponsorship to work in {country}?","Do you now need sponsorship to work in {alias}?"],
+    "dev":["Do you currently require visa sponsorship to work in {country}?","Do you currently need visa sponsorship to work in {alias}?"],
+    "boundary":"Will you require visa sponsorship in the future to work in {country}?"
+  },
+  "eligibility.sponsorship.future": {
+    "train":["In the future will you need sponsorship to work in {country}?","In the future will you require sponsorship to work in {alias}?"],
+    "dev":["Will you require sponsorship to work in {country} in the future?","Will you need sponsorship to work in {alias} in the future?"],
+    "boundary":"Do you need sponsorship now to work in {country}?"
+  },
+  "eligibility.sponsorship.both": {
+    "train":["Do you now or will you in the future need sponsorship to work in {country}?","Do you now or will you in the future require sponsorship to work in {alias}?"],
+    "dev":["Will you now or in the future require sponsorship to work in {country}?","Will you now or in the future need sponsorship to work in {alias}?"],
+    "boundary":"Do you need sponsorship to work in {country} today?"
+  },
+  "eligibility.clearance_held": {
+    "train":["Do you currently hold a security clearance?","Do you currently have a security clearance?"],
+    "dev":["Do you hold an active security clearance?","Do you have an active security clearance?"],
+    "boundary":"Are you eligible to obtain a security clearance?"
+  },
+  "eligibility.clearance_eligible": {
+    "train":["Are you eligible for security clearance?","Are you eligible to get security clearance?"],
+    "dev":["Are you eligible to obtain a security clearance?","Are you eligible for a security clearance?"],
+    "boundary":"Do you hold an active security clearance?"
+  }
+}

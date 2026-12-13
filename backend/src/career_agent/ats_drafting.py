@@ -15,12 +15,23 @@ from .profile_projection import application_evidence, country_name
 from .writing import check_numbers
 
 
+class AnswerMemory(BaseModel):
+    state: str
+    family: str
+    confidence: float
+    revision: int
+    evidence_ids: list[str]
+    observation_ids: list[str]
+    suggested_answer: str | list[str] | None = None
+
+
 class Answer(BaseModel):
     value: str | list[str] | None = None
     source: str = ''
     needs_review: bool = True
     reason: str = 'No matching candidate fact or saved answer.'
     evidence: list[dict] = Field(default_factory=list)
+    memory: AnswerMemory | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Draft(BaseModel):
@@ -132,7 +143,7 @@ SPONSORSHIP_WHEN = (
     r'will you now or (?:will you )?in the future|do you now or will you (?:at any time )?in the future|'
     r'do you currently or will you in the future|'
     r'do you now or will you within the next \d+ months|will you now|will you in the future|'
-    r'in the future will you|do you|will you'
+    r'in the future will you|do you currently|do you now|do you|will you'
 )
 US = r'(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
 US_VISA_EXAMPLES = re.compile(
@@ -204,7 +215,8 @@ def sponsorship_scope(question, employer, country):
     combined = bool(match['combined'] or match['combined_end'])
     if (timing not in ('do you', 'will you') and combined) or (match['combined'] and match['combined_end']):
         return None
-    when = {'will you now': 'now', 'will you in the future': 'future', 'in the future will you': 'future'}.get(timing, 'both')
+    when = {'will you now': 'now', 'do you currently': 'now', 'do you now': 'now',
+            'will you in the future': 'future', 'in the future will you': 'future'}.get(timing, 'both')
     if 'within the next' in timing:
         when = 'limited'
     named = (match['region'] or '').removeprefix('the ')

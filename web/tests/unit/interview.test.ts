@@ -23,3 +23,11 @@ test('a saved phone shows only the last four digits and keeps its original edita
   assert.equal(phone.answer, '+1 (312) 555-0123');
   assert.equal(displayAnswer(field('phone', '123')), '••• ••• ••••');
 });
+
+test('suggested answers require confirmation and conflicts and declines stay out of the queue', () => {
+  const suggestion = { ...field('city', 'Chicago'), resolution: 'confirm' as const };
+  const queue = profileQueue([suggestion,
+    { ...field('phone', ''), resolution: 'declined' },
+    { ...field('locations', ''), resolution: 'conflict' }]);
+  assert.deepEqual(queue, { pending: [suggestion], saved: [] });
+});

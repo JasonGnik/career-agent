@@ -199,3 +199,84 @@ def test_no_ai_postings_do_not_reuse_dictation(client, monkeypatch):
     assert not client.get(FACTS).json()['facts']
     second = next(c for c in details(client) if c['finder_id'] == 2)
     assert second['answers']['story']['value'] is None
+
+
+def test_process_examples_share_one_gap_and_reuse_only_the_reviewed_wording(client, monkeypatch):
+    store = client.app.state.store
+    add_card(store, 1, 'Describe a process you improved.')
+    add_card(store, 2, 'Tell us about a time you streamlined a process.')
+    add_card(store, 3, 'Describe a time you led a team.')
+    groups = client.get(FACTS).json()['facts']
+    assert [group['count'] for group in groups] == [2, 1]
+    notes = 'Automated invoice reports using a tool I built.'
+    calls = stub_provider(monkeypatch)
+    result = client.post(FACTS, json={**BODY, 'raw_thoughts': notes}).json()
+    assert result['suggested_answer'] == PARAGRAPH
+    assert not [f for f in client.get('/profile').json()['facts'] if f['quote'] == notes]
+    approval = {**BODY, 'confirmation_id': result['confirmation_id']}
+    assert client.post(FACTS, json={**approval, 'finder_id': 2}).status_code == 409
+    assert client.post(FACTS, json=approval).json() == {'answer': PARAGRAPH}
+    assert len(calls) == 2
+    fact, = [f for f in client.get('/profile').json()['facts'] if f['quote'] == notes]
+    assert fact['value'] == PARAGRAPH
+    assert client.get(FACTS).json()['facts'][0]['companies'] == ['Studio 3']
+    answer = client.get('/apply-deck/2/detail').json()['answers']['story']
+    assert answer['value'] == PARAGRAPH
+    assert answer['memory']['family'] == 'behavioral.improvement'
+    assert fact['id'] in answer['memory']['evidence_ids']
+
+
+def test_notes_can_be_saved_verbatim_after_condensation_failure(client, monkeypatch):
+    calls = stub_provider(monkeypatch, verdict='unsupported')
+    notes = {**BODY, 'raw_thoughts': NOTES}
+    assert client.post(FACTS, json=notes).status_code == 409
+    count = len(calls)
+    assert client.post(FACTS, json={**notes, 'save_original': True}).json() == {'answer': NOTES}
+    assert len(calls) == count
+    assert details(client)[0]['answers']['story']['value'] == NOTES
+
+
+def test_replacing_identical_evidence_requires_fresh_review(client):
+    draft = client.get(FACTS).json()['facts'][0]['drafts'][0]
+    assert client.post(FACTS, json={**BODY, 'choice': draft}).is_success
+    card, = details(client)
+    fact = next(f for f in client.get('/profile').json()['facts'] if f['quote'] == draft)
+    for text in ['I tested the tool.', draft]:
+        assert client.patch('/profile/facts/' + fact['id'], json={'answer': text}).is_success
+        fact = next(f for f in client.get('/profile').json()['facts'] if f['value'] == text and f['status'] == 'active')
+    current, = details(client)
+    assert current['answers']['story']['value'] == draft
+    assert current['review_snapshot'] != card['review_snapshot']
+    decision = dict(action='save', version=card['version'], reviewed_snapshot=card['review_snapshot'])
+    assert client.post('/apply-deck/1/decision', json=decision).status_code == 409
+
+
+def test_experience_suggestion_stays_out_of_controls_until_confirmed(client):
+    from career_agent.deck_answers import remember_answer
+    from career_agent.store import now
+
+    store = client.app.state.store
+    old = FormField(id='time', name='time', label='How many years of professional experience do you have with Python?',
+                    type='text', raw_type='text', required=True)
+    with store.db() as db:
+        remember_answer(db, LOCAL_SCOPE, old, dict(company='Studio', url='https://example.invalid/one'), '3',
+                        finder_id=9, stamp=now())
+    add_card(store, 1, 'Have you used Python?', 'single_select',
+             options=[dict(label='No', value='n'), dict(label='Yes', value='y')])
+    fact, = client.get(FACTS).json()['facts']
+    assert fact['suggested_answer'] == 'Yes' and fact['resolution'] == 'confirm'
+    card, = details(client)
+    assert card['answers']['story']['value'] is None and card['missing']
+    assert client.post(FACTS, json={**BODY, 'choice': 'Yes'}).is_success
+    assert details(client)[0]['answers']['story']['value'] == 'y'
+
+
+def test_reopening_prepared_cards_replaces_stale_contact_only(client):
+    store = client.app.state.store
+    for i, source in enumerate(('profile.email', 'job_answer'), 1):
+        add_card(store, i, 'Email', 'email', answers={'story': Answer(
+            value='original@example.invalid', source=source, needs_review=False).model_dump()})
+    assert client.post('/profile/onboarding/answers', json={
+        'question_id':'email', 'answer':'changed@example.org'}).is_success
+    values = {c['finder_id']: c['answers']['story']['value'] for c in details(client)}
+    assert values == {1:'changed@example.org', 2:'original@example.invalid'}

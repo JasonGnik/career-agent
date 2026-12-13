@@ -8,8 +8,11 @@ import { useDictation } from './dictate';
 type Occurrence = { finder_id: number; field_id: string };
 export type Fact = Occurrence & {
   version: number; required: boolean; label: string; description?: string; companies: string[]; count: number;
+  suggested_answer?: string; reason?: string; resolution?: string;
   drafts: string[]; options: string[]; can_dictate: boolean; occurrences: Occurrence[];
 };
+type Proposal = { suggested_answer: string; confirmation_id: string };
+type Reply = { answer: string } | Proposal;
 const endpoint = '/apply-deck/missing-facts';
 
 export async function loadFacts(finderId?: number) {
@@ -21,20 +24,22 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
   fact: Fact; onSaved: (answer: string) => Promise<void>; disabled: boolean; onBusy?: (busy: boolean) => void;
 }) {
   const [thoughts, setThoughts] = useState('');
+  const [proposal, setProposal] = useState<Proposal>();
   const [writing, setWriting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const { recording, mic } = useDictation(thoughts, setThoughts);
-  const { finder_id, field_id, version } = fact;
+  const { finder_id, field_id, version, suggested_answer } = fact;
 
-  async function save(input: { choice: string } | { raw_thoughts: string }) {
+  async function save(input: { choice: string } | { raw_thoughts: string; save_original?: boolean } | { confirmation_id: string }) {
     onBusy?.(true);
     setSaving(true);
     setError('');
     try {
       const body = JSON.stringify({ finder_id, field_id, version, ...input });
-      const result = await api<{ answer: string }>(endpoint, { method: 'POST', body });
-      await onSaved(result.answer);
+      const result = await api<Reply>(endpoint, { method: 'POST', body });
+      if ('confirmation_id' in result) setProposal(result);
+      else await onSaved(result.answer);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not save your answer.');
     } finally {
@@ -46,26 +51,44 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
   return <fieldset className="fact-editor" disabled={disabled || saving}>
     <legend>{fact.required && 'Required · '}{fact.label}</legend>
     {fact.description && <details><summary>Question details</summary>{fact.description}</details>}
-    {fact.drafts.length > 0 && <div className="fact-drafts">
-      {fact.drafts.map((text, index) => <button type="button" key={text} disabled={recording}
-        onClick={() => save({ choice: text })}><b>Draft {index ? 'B' : 'A'}</b>{text}</button>)}
-    </div>}
-    {fact.options.length > 0 && <div className="fact-options">
-      {fact.options.map(option => <button type="button" key={option} disabled={recording}
-        onClick={() => save({ choice: option })}>{option}</button>)}
-    </div>}
-    {fact.can_dictate && <>
-      <div className="fact-actions">
-        {mic('Dictate raw thoughts', () => setWriting(true))}
-        {!writing && <button type="button" className="fact-type" onClick={() => setWriting(true)}>Type instead</button>}
-        <span>→ One short paragraph</span>
+    {proposal ? <div>
+      <p>Review the wording before saving it to your profile.</p>
+      <blockquote>{proposal.suggested_answer}</blockquote>
+      <div className="fact-options">
+        <button type="button" onClick={() => save({ confirmation_id: proposal.confirmation_id })}>Confirm and save</button>
+        <button type="button" onClick={() => setProposal(undefined)}>Change notes</button>
+        <button type="button" onClick={() => save({ raw_thoughts: thoughts.trim(), save_original: true })}>Save original notes</button>
       </div>
-      {writing && <div className="fact-compose">
-        <textarea aria-label="Raw thoughts" placeholder="What happened? A few details are enough." rows={2}
-          maxLength={4000} value={thoughts} readOnly={recording} onChange={e => setThoughts(e.target.value)} />
-        <button type="button" disabled={recording || !thoughts.trim() || thoughts.length > 4000}
-          onClick={() => save({ raw_thoughts: thoughts.trim() })}>Draft &amp; save</button>
+    </div> : <>
+      {fact.reason && <p>{fact.reason}</p>}
+      {suggested_answer && !writing && <div className="fact-drafts">
+        <button type="button" disabled={recording} onClick={() => save({ choice: suggested_answer })}>
+          <b>Confirm</b>{suggested_answer}
+        </button>
       </div>}
+      {fact.drafts.length > 0 && <div className="fact-drafts">
+        {fact.drafts.map((text, index) => <button type="button" key={text} disabled={recording}
+          onClick={() => save({ choice: text })}><b>Draft {index ? 'B' : 'A'}</b>{text}</button>)}
+      </div>}
+      {fact.options.length > 0 && <div className="fact-options">
+        {fact.options.map(option => <button type="button" key={option} disabled={recording}
+          onClick={() => save({ choice: option })}>{option}</button>)}
+      </div>}
+      {fact.can_dictate && <>
+        <div className="fact-actions">
+          {mic('Dictate raw thoughts', () => setWriting(true))}
+          {!writing && <button type="button" className="fact-type" onClick={() => setWriting(true)}>Type instead</button>}
+          <span>→ One short paragraph</span>
+        </div>
+        {writing && <div className="fact-compose">
+          <textarea aria-label="Raw thoughts" placeholder="What happened? A few details are enough." rows={2}
+            maxLength={4000} value={thoughts} readOnly={recording} onChange={e => setThoughts(e.target.value)} />
+          <button type="button" disabled={recording || !thoughts.trim() || thoughts.length > 4000}
+            onClick={() => save({ raw_thoughts: thoughts.trim() })}>Draft &amp; save</button>
+          <button type="button" disabled={recording || !thoughts.trim() || thoughts.length > 4000}
+            onClick={() => save({ raw_thoughts: thoughts.trim(), save_original: true })}>Save original notes</button>
+        </div>}
+      </>}
     </>}
     {thoughts.length > 4000 && <p role="alert">Please shorten your thoughts to 4,000 characters.</p>}
     {saving && <p role="status">Saving your answer…</p>}

@@ -13,7 +13,7 @@ from .dossier import dossier
 from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
 from .options import ROUTES, Selections, migrate, options
-from .queue import engine_criteria, enqueue, latest_run, saved_settings, stored_settings
+from .queue import engine_criteria, enqueue, latest_run, saved_settings, persist_settings
 from .labels import batch_view, default_csv, load_batch, record_label
 from .runtime import live_status
 from .sources import MyGreenhouse
@@ -107,7 +107,9 @@ def finder_router(store, scope):
         engine = engine_criteria(body)
         validate_routes(engine)
         settings = engine if isinstance(body, Criteria) else body
-        store.put(scope, 'settings', 'finder_criteria', stored_settings(settings))
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            persist_settings(db, scope, settings)
         return settings
 
     @router.post('/runs', status_code=202)

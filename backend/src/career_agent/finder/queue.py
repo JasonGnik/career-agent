@@ -30,6 +30,14 @@ def stored_settings(value):
     return {key: value.model_dump()}
 
 
+def persist_settings(db, scope, settings):
+    from ..applications import _write
+    from ..memory_ingest import reconcile_finder_settings
+
+    _write(db, scope, 'settings', 'finder_criteria', stored_settings(settings), now())
+    reconcile_finder_settings(db, scope, settings)
+
+
 def engine_criteria(value):
     if isinstance(value, Selections):
         return derive(value)
@@ -58,9 +66,7 @@ def enqueue(store, scope, submitted=None):
         if active:
             return active['id']
         if submitted is not None:
-            db.execute("""INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
-                          DO UPDATE SET payload=excluded.payload""", (scope, 'settings', 'finder_criteria',
-                          json.dumps(stored_settings(criteria if isinstance(settings, Criteria) else settings)), now()))
+            persist_settings(db, scope, criteria if isinstance(settings, Criteria) else settings)
         run_id = ident()
         payload = {'agent': 'finder', 'result_type': 'finder', 'criteria': criteria.model_dump(),
                    'summary': 'Waiting for the local worker'}

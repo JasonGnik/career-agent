@@ -3,6 +3,7 @@ import json
 import re
 from collections import Counter
 
+from ..posting_guard import clean_posting
 from ..profile_facts import profile_facts
 from ..profile_import import EMAIL, PHONE
 from ..profile_projection import usable
@@ -12,7 +13,7 @@ NO_PROFILE = 'Upload your resume first. The fit judge needs it.'
 OTHER_PHONE = re.compile(r'(?<!\w)(?:\+\d(?:[ ().-]*\d){7,14}|\d{10,11})(?!\w)')
 
 
-def judge_facts(rows):
+def judge_facts(rows, *, include_interview=False):
     contact_keys = {'identity.email', 'identity.phone', 'identity.linkedin_url', 'identity.github_url'}
     contacts = {f['value'] for f in rows if f['key'] in contact_keys and isinstance(f['value'], str) and f['value']}
 
@@ -32,10 +33,18 @@ def judge_facts(rows):
         # Bullet keys include a slug of the original text. The ID already identifies the source.
         key = fact['key'].partition('.bullet.')[0] + '.bullet' if '.bullet.' in fact['key'] else fact['key']
         facts.append({**fact, 'key': clean(key), 'value': clean(fact['value']), 'quote': clean(fact['quote'])})
+    if include_interview:
+        for row in rows:
+            if (usable(row) and row['key'].startswith(('stories.', 'skill_evidence.'))
+                    and row['source_kind'] in ('interview', 'user_edit') and row['quote']):
+                quote, suspicious = clean_posting(clean(row['quote']))
+                if quote and not suspicious:
+                    facts.append(dict(id=row['id'], key=clean(row['key']), value=quote,
+                                      quote=quote, source_kind=row['source_kind']))
     return facts
 
 
-def profile_summary(store, scope):
+def profile_summary(store, scope, *, include_interview=False):
     with store.db() as db:
         db.execute('BEGIN')
         rows = profile_facts(store, scope, db=db)
@@ -54,5 +63,5 @@ def profile_summary(store, scope):
         'imported_at': document['imported_at'],
         'updated_at': max((f['updated_at'] for f in rows), default=None),
         'counts': dict(Counter(f['category'] for f in rows if usable(f))),
-        'facts': judge_facts(rows),
+        'facts': judge_facts(rows, include_interview=include_interview),
     }

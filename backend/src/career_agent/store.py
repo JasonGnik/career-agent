@@ -70,6 +70,9 @@ class Store:
             ''')
             from .profile_facts import migrate_application_profiles
             migrate_application_profiles(db)
+        from .memory_store import migrate_answer_memory
+        with self.db() as db:
+            migrate_answer_memory(db)
         with self.db(episodes=True) as db:
             db.executescript('''
             CREATE TABLE IF NOT EXISTS episodes (
@@ -77,6 +80,9 @@ class Store:
               summary TEXT NOT NULL, details TEXT NOT NULL, created_at TEXT NOT NULL,
               PRIMARY KEY(scope,id));
             ''')
+
+        from .memory_ingest import reconcile_startup
+        reconcile_startup(self)
 
     @contextmanager
     def db(self, episodes=False):
@@ -86,6 +92,10 @@ class Store:
         conn.execute("PRAGMA journal_mode=WAL")
         try:
             yield conn
+            if not episodes and conn.total_changes and conn.in_transaction and conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='memory_pending'").fetchone():
+                from .memory_store import flush_memory
+                flush_memory(conn)
             conn.commit()
         except Exception:
             conn.rollback()

@@ -147,7 +147,32 @@ def _question_identity(key):
     return key
 
 
-def next_questions(facts, *, countries=(), limit=None):
+INTERVIEW_CONTROLS = {
+    'identity.city': ('City of residence', 'text'),
+    'application.current_company': ('Current employer', 'text'),
+    'application.work_authorization.United States': ('Are you authorized to work in the United States?', 'boolean'),
+    'application.visa_sponsorship.United States': ('Will you now or in the future need sponsorship to work in the US?', 'boolean'),
+}
+
+
+def suggested_answer(memory, key):
+    """A form approval suggests a reply. Only a confirmation makes it a personal fact."""
+    if memory is None or key not in INTERVIEW_CONTROLS:
+        return None
+    from .answer_memory import resolve_question
+    from .ats_schema import FormField
+
+    label, kind = INTERVIEW_CONTROLS[key]
+    field = FormField(id=key, name=key, label=label, type=kind, raw_type=kind, required=False)
+    candidate = resolve_question(memory, field, {'company': ''}, country='United States')
+    if candidate.state in ('resolved', 'confirm') and isinstance(candidate.value, str):
+        value = candidate.value.lower() if kind == 'boolean' else candidate.value
+        return dict(resolution='confirm', suggested_answer=value, source_label='Previous application',
+                    evidence_ids=list(candidate.evidence_ids), memory_revision=memory.revision)
+    return None
+
+
+def next_questions(facts, *, countries=(), limit=None, memory=None):
     """Only return unresolved questions. Declining is a durable, explicit answer."""
     values = known_values(facts)
     done = set(values) | {f['key'] for f in facts if f.get('status') in ('declined', 'conflict')}
@@ -157,8 +182,9 @@ def next_questions(facts, *, countries=(), limit=None):
     for key, prompt in _questions(facts, values, countries):
         if _question_identity(key) in done:
             continue
+        suggestion = suggested_answer(memory, key)
         result.append({'id': key, 'category': key.split('.')[0], 'prompt': prompt,
-                       'needs_clarification': key in weak})
+                       'needs_clarification': key in weak or bool(suggestion), **(suggestion or {})})
     return result if limit is None else result[:limit]
 
 

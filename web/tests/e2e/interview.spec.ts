@@ -191,6 +191,9 @@ test('one fact covers two jobs, followed by a checked paragraph from raw notes',
     if (route.request().method() === 'GET') return route.fulfill({ json: { facts } });
     const body = route.request().postDataJSON();
     answers.push(body);
+    if (body.raw_thoughts) {
+      return route.fulfill({ json: { suggested_answer: 'I launched a booking tool.', confirmation_id: 'proposal-id' } });
+    }
     facts.shift();
     return route.fulfill({ json: { answer: body.choice ?? 'I launched a booking tool.' } });
   });
@@ -212,10 +215,13 @@ test('one fact covers two jobs, followed by a checked paragraph from raw notes',
   await expect(notes).toHaveValue('  uh, launched a booking tool  ');
   await click(page, 'Draft & save');
   await expect(page.getByText('I launched a booking tool.')).toBeVisible();
+  await expect(page.getByText(/No shared questions left/)).toHaveCount(0);
+  await click(page, 'Confirm and save');
   await expect(page.getByText(/No shared questions left/)).toBeVisible();
   expect(answers).toEqual([
     { finder_id: 7, version: 1, field_id: 'example', choice: shared.drafts[1] },
     { finder_id: 7, version: 2, field_id: 'example2', raw_thoughts: 'uh, launched a booking tool' },
+    { finder_id: 7, version: 2, field_id: 'example2', confirmation_id: 'proposal-id' },
   ]);
 });
 
@@ -287,4 +293,25 @@ test('saved Finder workplace wins over an inferred city preference', async ({ pa
   await expect(page.getByRole('button', { name: 'Remote', pressed: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Onsite', pressed: false })).toBeVisible();
   expect(writes).toEqual([]);
+});
+
+test('a populated suggestion needs explicit confirmation before entering saved answers', async ({ page }) => {
+  const { payloads } = await setup(page);
+  await page.route('**/api/profile/onboarding', route => route.fulfill({ json: {
+    documents: [], policy: {}, questions: [{
+      id: 'city', question: 'Home city', type: 'text', answer: 'Denver', fact_id: null,
+      resolution: payloads.length ? 'resolved' : 'confirm', source_label: 'Previous application',
+    }],
+  } }));
+  await page.goto('/interview#remaining');
+  await page.reload();
+  await expect(page.getByText(/Suggested by Previous application/)).toBeVisible();
+  await expect(page.getByText(/Saved in your profile/)).toHaveCount(0);
+  await click(page, 'Change');
+  await expect(page.getByLabel('Your answer')).toHaveValue('Denver');
+  expect(payloads).toEqual([]);
+  await page.reload();
+  await click(page, 'Confirm');
+  await expect(page.getByText('Saved in your profile (1)')).toBeVisible();
+  expect(payloads).toEqual([{ question_id: 'city', answer: 'Denver' }]);
 });
