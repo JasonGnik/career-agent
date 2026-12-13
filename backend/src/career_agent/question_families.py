@@ -30,37 +30,147 @@ class QuestionSpec:
 
 
 IDENTITY = {
-    'first_name': r'(?:legal )?(?:given|first) name',
-    'last_name': r'(?:legal )?(?:(?:last|family) name|surname)',
-    'legal_name': r'(?:full )?legal (?:full |first and last )?name',
+    'first_name': r'(?:(?:legal )?(?:given|first)(?: \((?:given|first)\))? name(?: \((?:given|first)(?: name)?\))?|first/given name)',
+    'last_name': r'(?:legal )?(?:(?:last|family) name(?: \((?:surname|family name)\))?|surname|last/family name)',
+    'legal_name': r'(?:(?:full )?legal (?:full |first and last )?name|full name as (?:it )?appears on your (?:id|passport))',
     'preferred_first_name': r'preferred first name',
-    'preferred_name': r'preferred name(?: or nickname| \(if applicable\))?',
+    'preferred_name': r'(?:preferred name(?: or nickname| \(if applicable\))?|nickname or preferred name|name you (?:prefer|go by))',
     'postal_code': r'(?:home |residential )?(?:zip|postal)(?: code)?',
     'name_pronunciation': r'(?:list your )?name pronunciation(?: so our team can address you correctly)?',
 }
-EMPLOYMENT = {'current_company': r'current (?:company|employer)', 'current_title': r'current (?:job title|title|position)'}
 STORIES = {
     'behavioral.improvement': r'(?:describe|tell us about|give (?:us )?an example of) a (?:time (?:when )?you (?:improved|streamlined) a process|process you (?:improved|streamlined))',
     'behavioral.conflict': r'(?:describe|tell us about) a (?:time you resolved a conflict|conflict you resolved)',
     'behavioral.leadership': r'(?:describe|tell us about) a time (?:when )?you led a team',
     'experience.project': r'(?:describe|tell us about) a project you (?:built|created)',
 }
-REGION = r'(?:the )?([a-z. ]+?)'
-SKILL = r'([a-z.+#][a-z0-9.+#-]{0,40})'
+
+
+def wording(text):
+    """Strip form instructions, never qualifications or conditional clauses."""
+    q = normalize(text).translate(str.maketrans("’–—‑", "'---")).rstrip(' *?:.')
+    q = re.sub(r'\s*[\[(](?:required|optional|yes/no|select one|choose one)[\])]\s*$', '', q)
+    q = re.sub(r"^(?:please|kindly)[,:]? ", "", q).rstrip(' *?:.')
+    q = re.sub(r"^(?:could|can|would) you (?:please )?(?=tell|share|provide|indicate|specify)", "", q)
+    q = re.sub(r"^(?:tell us|indicate|specify|state|confirm|let us know) (?:whether|if) you (are|have|need|require) ",
+               lambda m: ('are you ' if m[1] == 'are' else 'do you ' + m[1] + ' '), q)
+    q = re.sub(r"^(?:do you have) (?:you )?(?=ever |worked |used |been )", "have you ", q)
+    return q.replace("what's ", "what is ").replace("who's ", "who is ").replace("you've ", "you have ")
+
+
+def personal_field(q):
+    label = re.sub(r'^(?:(?:what|who|which) is |(?:enter|list|provide|supply|give us|tell us|share|type|'
+                   r'specify|indicate|select|choose|write|fill in|confirm|state(?! of )) )(?:the |your )?|^your ', '', q)
+    label = re.sub(r'^(?:name of (?:your |the )?|the )(?=(?:current|present) (?:employer|company))', '', label)
+    label = re.sub(r'\s*\((?:as (?:shown|it appears) on (?:your )?(?:id|passport)|legal)\)$', '', label)
+    for name, pattern in IDENTITY.items():
+        if re.fullmatch(pattern, label):
+            return 'identity.' + name
+    if re.fullmatch(r'(?:what |which )?name (?:would you like (?:us )?to (?:call you|use)|'
+                    r'do you (?:prefer|go by|prefer to (?:go by|be called)))', label):
+        return 'identity.preferred_name'
+    for key, area in [('city', 'city'), ('state', 'state'), ('country', 'country'),
+                      ('postal_code', r'(?:zip|postal)(?: code)?')]:
+        if re.fullmatch(
+                rf'(?:(?:in )?(?:which |what )?)?(?:(?:present|current|residential|home) )?{area}'
+                r'(?: of (?:current |primary )?residence| (?:where |that |in which )?(?:do |are )?you '
+                r'(?:(?:currently|presently) )?(?:live|reside|based|located|living|residing)(?: in)?(?: now| today)?'
+                r'| (?:for|of) (?:your )?(?:current |home |residential )?(?:address|residence)| \(current\))?', label):
+            return 'identity.' + key
+    label = re.sub(r'\bpresent\b', 'current', label)
+    if re.fullmatch(r'(?:current (?:company|employer|organization)(?: name)?|'
+                    r'(?:employer|company)(?: name)? \(current\)|(?:where|who|what company|which company) '
+                    r'(?:do|are) you currently (?:work|working|employed)(?: for| by| at)?)', label):
+        return 'employment.current_company'
+    if re.fullmatch(r'(?:current (?:job |professional |position )?(?:title|position|role)|'
+                    r'(?:job )?title (?:at|with|of|in) (?:your )?current (?:employer|company|job|role|position))', label):
+        return 'employment.current_title'
+    return ''
+
+
+def experience(q):
+    # Preserve language punctuation and modifiers such as "professional" and "paid".
+    skill = r'(?P<skill>[\w.+#-]+(?: [\w.+#-]+){0,4}?)'
+    if not re.match(r'(?:how many |number of |total )?years?\\b', q):
+        if m := re.fullmatch(rf'{skill} experience', q):
+            return 'experience.skill', dict(skill=m[1])
+    for pattern in (
+        rf'(?:do you have|have you had|have you gained) (?:any )?(?:prior |previous |hands[- ]on )?experience (?:in |with |using |working with |working in |of using ){skill}',
+        rf'have you (?:ever |previously )?(?:used|worked (?:with|in)|had hands[- ]on experience with) {skill}(?: before| in the past)?',
+        rf'(?:experience (?:with|using|in)|hands[- ]on experience with) {skill}',
+    ):
+        if match := re.fullmatch(pattern, q):
+            return 'experience.skill', dict(skill=match['skill'])
+    duration = r'(?:how many |number of |total |how many total )?years?(?: of)?'
+    for pattern in (
+        rf'{duration} (?P<context>professional |work |paid )?experience (?:do you have )?(?:working )?(?:with|in|using) {skill}(?: do you have)?',
+        rf'{duration} (?:have you|did you) (?:been )?(?:worked with|used|work with|use|working with|using) {skill}(?P<context> professionally| at work)?',
+        rf'{duration} (?:of )?(?P<context>professional |work |paid )?{skill} experience(?: do you have)?',
+        rf'{skill} (?P<context>professional |work |paid )?experience (?:in years|\(years\))',
+    ):
+        if match := re.fullmatch(pattern, q):
+            context = (match['context'] or 'general').strip().removesuffix('ly')
+            return 'experience.skill_duration', dict(skill=match['skill'], context=context, unit='years')
+    if m := re.fullmatch(rf'{skill} experience', q):
+        return 'experience.skill', dict(skill=m[1])
+    return None
+
+
+def travel(q):
+    match = re.fullmatch(r'(?:are|would) you (?:be )?(willing and able|willing|able|open|comfortable) '
+                         r'(?:to travel|to traveling|with travel(?:ing)?) (?:for )?'
+                         r'(?:up to|at most|as much as|no more than|a maximum of) '
+                         r'(?:(\d{1,3})\s*(?:%|percent)|((?:a|one) quarter|half|one half))'
+                         r'(?: of (?:your |the )?(?:working |work )?time)?(?: for (?:work|this role))?', q)
+    if match:
+        limit = int(match[2]) if match[2] else 25 if 'quarter' in match[3] else 50
+        if limit <= 100:
+            return dict(kind=match[1], comparator='maximum', percent=str(limit))
+
+
+def legal_assertion(q):
+    """Parse explicit work countries and keep time periods distinct."""
+    q = q.replace(',', '')
+    region = r'(?:in|within) (?:the )?([a-z. ]+)'
+    if m := re.fullmatch(
+            r'(?:are you (?:currently |legally |lawfully )*(?:authori[sz]ed|permitted|eligible) to work'
+            r'|can you (?:legally|lawfully) work|do you (?:currently )?have (?:the )?(?:legal )?'
+            r'(?:right to work|authori[sz]ation to work|work authori[sz]ation)) '
+            rf'(?:(?:legally|lawfully|currently) )?{region}', q):
+        return 'work_authorized', m[1], 'now'
+    period = r'now or (?:at any (?:point|time) )?in the future|now or later|currently or in the future|now|currently|today|in the future|at present'
+    request = re.fullmatch(
+        rf'(?:(?P<front>{period}) )?(?:will|do) you (?:(?P<early>{period}|(?:currently|now) or will you in the future) )?'
+        r'(?:require|need) (?:(?:employment |work |immigration |employer )?visa |employer |immigration )?sponsorship'
+        rf'(?: (?P<middle>{period}))? (?:to work |for employment |for work )?(?:in|within) (?:the )?'
+        rf'(?P<region>[a-z. ]+?)(?: (?P<end>{period}))?', q)
+    if request:
+        periods = [request[k] for k in ('front','early','middle','end') if request[k]]
+        if len(periods) == 1:
+            wording = periods[0]
+            timing = 'both' if ' or ' in wording else 'future' if 'future' in wording else 'now'
+            return 'sponsorship', request['region'], timing
 
 
 def classify(field, job, *, country=''):
     from .deck_answers import FULL_TIME_DEGREE_ENROLLMENT, question_context, requisition_key, screening_key
 
-    q = normalize(field.label).rstrip('?.: ')
+    q = wording(field.label)
     description = question_context(field)
     company = normalize(job.get('company', ''))
     options = sorted(normalize(o.label) for o in field.options if o.value)
     context = [normalize(field.section), description, field.alternative_group]
+    binary = field.type == 'boolean' or field.type == 'single_select' and options == ['no', 'yes']
     contract = [field.type, options, context]
     requisition = digest([company, requisition_key(job)])
 
     def spec(family, *, scope='candidate', fact='', reusable=True, **slots):
+        if reusable and context[0] in ('application', 'questions', 'personal information', 'basic info'):
+            context[0] = ''
+        if reusable and field.type == 'textarea' and not options:
+            contract[0] = 'text'
+        if reusable and binary:
+            contract[:2] = ['boolean', []]
         key = digest([VERSION, family, scope, slots, contract])
         return QuestionSpec(family, slots, scope, field.type, key, fact, reusable)
 
@@ -85,7 +195,6 @@ def classify(field, job, *, country=''):
     if re.search(r'\b(?:referr?er|referral|reference|emergency|dependent|previous|alternate|manager|supervisor|employer address|school)\b', context[0]):
         return restricted()
 
-    binary = field.type == 'boolean' or field.type == 'single_select' and options == ['no', 'yes']
     if country == 'United States' and binary:
         if re.fullmatch(
                 r'are you (?:currently )?(?:legally )?authori[sz]ed to work '
@@ -94,7 +203,7 @@ def classify(field, job, *, country=''):
             # A two-option select and a checkbox encode the same assertion.
             if context[0] in ('', 'questions', 'application') or re.fullmatch(
                     r'please answer (?:carefully|thoroughly)(?: for the best chances of being considered)?', context[0]):
-                contract[:] = ['yes-no']
+                context[0] = ''
             return spec('eligibility.unrestricted', scope=country, country=country.casefold(),
                         timing='now', restrictions='none')
         if re.fullmatch(r'(?:this (?:position|role) requires (?:us|u\.s\.|united states) citizenship\. '
@@ -103,51 +212,40 @@ def classify(field, job, *, country=''):
     if country and field.type == 'single_select' and q == 'what is your current right to work status':
         return spec('eligibility.immigration_status', scope=country, country=country.casefold(), timing='now')
 
-    label = re.sub(r'^(?:please )?(?:(?:what|who) is your |(?:enter|select|provide) (?:your |the )?|your )?', '', q)
-    for name, pattern in IDENTITY.items():
-        if re.fullmatch(pattern, label):
-            if name == 'name_pronunciation' and field.type in ('text', 'textarea'):
-                contract[0] = 'text'
-                if context[0] in ('personal information', 'name pronunciation', 'application'):
-                    context[0] = ''
-            return spec('identity.' + name, fact='identity.' + name)
-    for name in ('city', 'state', 'country'):
-        if re.fullmatch(rf'(?:(?:current |home |residential )?{name}(?: of residence)?|(?:what |which )?{name} (?:do you |where you )(?:currently )?(?:reside|live)(?: in)?)', label):
-            return spec('identity.' + name, fact='identity.' + name, meaning='residence')
-    for name, pattern in EMPLOYMENT.items():
-        if re.fullmatch(pattern, label):
-            return spec('employment.' + name, fact='application.' + name)
+    if key := personal_field(q):
+        if key == 'identity.name_pronunciation' and context[0] == 'name pronunciation':
+            context[0] = ''
+        slots = {'meaning': 'residence'} if key in ('identity.city', 'identity.state', 'identity.country') else {}
+        return spec(key, fact=key.replace('employment.', 'application.'), **slots)
 
-    if company and screen and screen.startswith('previous-employment:'):
+    if company and (screen and screen.startswith('previous-employment:') or re.fullmatch(
+            r'(?:did you (?:ever |previously )?work (?:at|for)|were you (?:ever |previously )?employed by|'
+            r'have you (?:ever )?(?:previously )?been an employee of|have you worked (?:at|for)) '
+            rf'(?:{re.escape(company)}|our company|us)(?: previously| in the past| before)?', q)):
         return spec('employment.previous', scope='employer:' + company, employer=company)
-    if m := re.fullmatch(r'are you (willing and able|willing|able) to travel (?:up to|at most) (\d{1,3})\s*(?:%|percent)', q):
-        if int(m[2]) <= 100:
-            return spec('availability.travel', kind=m[1], comparator='maximum', percent=m[2])
-    if m := re.fullmatch(rf'(?:do you have experience (?:working with|with|using)|have you used) {SKILL}', q):
-        return spec('experience.skill', skill=m[1])
-    if m := re.fullmatch(rf'(?:how many )?years of professional experience (?:do you have )?(?:with|using) {SKILL}(?: do you have)?', q):
-        return spec('experience.skill_duration', skill=m[1], context='professional', unit='years')
-    if m := re.fullmatch(rf'are you (?:currently )?(?:legally |lawfully )?(?:authori[sz]ed|permitted) to work (?:lawfully )?in {REGION}', q):
-        region = country_name(m[1]).casefold()
-        if not region or label_country(m[1]).casefold() != region:
+    if policy := travel(q):
+        return spec('availability.travel', **policy)
+    if skill := experience(q):
+        return spec(skill[0], **skill[1])
+    if assertion := legal_assertion(q):
+        family, name, timing = assertion
+        region = country_name(name).casefold()
+        if not region or label_country(name).casefold() != region:
             return restricted()
-        return spec('eligibility.work_authorized', scope=region, country=region, timing='now',
-                    fact='application.work_authorization.' + region)
-    if m := re.fullmatch(rf'(do you now or will you in the future|will you now or in the future|do you currently|do you now|in the future will you|will you in the future|will you) (?:require|need) (?:visa )?sponsorship to work in {REGION}( in the future)?', q):
-        if (m[1] == 'will you') != bool(m[3]):
-            return restricted()
-        timing = 'both' if ' or ' in m[1] else 'future' if 'future' in q else 'now'
-        region = country_name(m[2]).casefold()
-        if not region or label_country(m[2]).casefold() != region:
-            return restricted()
-        return spec('eligibility.sponsorship', scope=region, country=region, timing=timing,
-                    fact='application.visa_sponsorship.' + region if timing == 'both' else '')
-    if re.fullmatch(r'do you (?:currently (?:hold|have) a|(?:hold|have) an active) security clearance', q):
+        fact = 'application.work_authorization.' + region if family == 'work_authorized' else (
+            'application.visa_sponsorship.' + region if timing == 'both' else '')
+        return spec('eligibility.' + family, scope=region, country=region, timing=timing, fact=fact)
+    if re.fullmatch(r'(?:do you (?:currently |presently )?(?:hold|have|possess) (?:an active|a current|a valid|a) '
+                    r'security clearance(?: currently| at present)?|is your security clearance (?:currently )?active)', q):
         return spec('eligibility.clearance_held', scope=country or requisition, clearance='security', status='active')
-    if re.fullmatch(r'are you eligible (?:for|to (?:get|obtain)) (?:a )?security clearance', q):
+    if re.fullmatch(r'(?:are you (?:currently )?eligible (?:for|to (?:get|obtain|receive))|'
+                    r'do you qualify for) (?:a )?security clearance', q):
         return spec('eligibility.clearance_eligible', scope=country or requisition, clearance='security')
     if re.search(r'\bclearance\b', q):
         return restricted('eligibility.clearance_context')
+    label = re.sub(r'^(?:give|share|provide|describe|tell us about) (?:us )?an (?:example|instance) (?:of )?', 'describe ', q)
+    label = re.sub(r'^(?:share|outline|explain|walk us through|talk about) ', 'describe ', label)
+    label = re.sub(r'\b(?:instance|situation|occasion) (?:where|when) ', 'time ', label)
     for family, pattern in STORIES.items():
         if re.fullmatch(pattern, label):
             return spec(family)
@@ -167,11 +265,20 @@ def canonical_response_key(field, job, *, country=''):
 
     old = response_key(field, job)
     spec = classify(field, job, country=country)
-    if spec.family in ('eligibility.unrestricted', 'eligibility.citizenship', 'eligibility.immigration_status'):
-        return 'application.response.choice-' + spec.question_key
-    if not old:
-        return None
     if spec.family == 'sensitive.personal':
+        return None
+    if spec.reusable and spec.family.startswith('eligibility.'):
+        if spec.slots.get('country') and country_name(country).casefold() != spec.slots['country']:
+            return None
+        if field.type in ('single_select', 'boolean'):
+            return 'application.response.choice-' + spec.question_key
+    if field.type == 'number' and spec.family == 'experience.skill_duration':
+        return 'application.response.number-' + spec.question_key
+    if spec.family.startswith(('identity.', 'employment.current_')) and field.type in ('text', 'textarea'):
+        from .deck_answers import prohibits_writing
+        if not prohibits_writing(job.get('description') or '', [field.label, field.description]):
+            return 'application.response.text-' + spec.question_key
+    if not old:
         return None
     if spec.reusable or spec.family != 'application.contextual' or field.section or re.search(
             r'\b(?:if yes|if no|above|anything else|other|your answer|that company|there|additional detail)\b',

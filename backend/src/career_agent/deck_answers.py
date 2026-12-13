@@ -777,7 +777,8 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
                 return standard(value, 'Matched your work eligibility profile.', 'profile.' + legal_key.replace(':', '.'))
         return None
     # Country-specific legal answers use the dedicated timing and conflict checks above.
-    if (not legal_key and (not key or key.startswith(('travel:', 'previous-employment:', FULL_TIME_DEGREE_ENROLLMENT + '\n')))
+    if ((not legal_key or not eligibility_profile_value(profile or {}, legal_key))
+            and (not key or key.startswith(('travel:', 'previous-employment:', FULL_TIME_DEGREE_ENROLLMENT + '\n')))
             and not human_only(field) and not job.get('posting_flag')):
         if resolved := memory_answer(field, job, memories, country):
             return resolved

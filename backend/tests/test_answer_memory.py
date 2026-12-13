@@ -223,3 +223,41 @@ def test_contextual_clearance_answer_survives_refresh_only_in_original_scope(tmp
     assert resolve_question(snapshot, question, JOB, country='United States').value == 'No'
     assert not resolve_question(snapshot, question, JOB, country='Canada').value
     assert not resolve_question(snapshot, question, OTHER, country='United States').value
+
+
+@pytest.mark.parametrize('prior,target,other', [
+    ('In which city are you currently living?', 'Home city', 'Preferred city'),
+    ('Provide your present employer', 'Company name (current)', 'Former employer'),
+    ('Enter the name of your current company', 'Who is your present employer?', 'Most recent employer'),
+    ('Your present job title', 'Current role', 'Title you want'),
+    ('Have you ever used .NET?', 'Have you worked with .NET before?', 'Have you managed a .NET team?'),
+    ('How many years have you worked with C# professionally?',
+     'Years of professional experience with C#', 'Years of professional experience with C++'),
+    ('Are you willing to travel up to one quarter of the time?', 'Are you willing to travel at most 25%?',
+     'Are you willing to travel at least 25%?'),
+    ('Do you currently possess a security clearance?', 'Is your security clearance active?',
+     'Are you eligible for a security clearance?'),
+    ('Do you have the legal right to work in Canada?', 'Can you legally work in Canada?',
+     'Can you legally work in Canada without restriction?'),
+    ('Will you require sponsorship in Canada in the future?', 'Will you need sponsorship in the future to work in Canada?',
+     'Do you currently need sponsorship to work in Canada?'),
+])
+def test_general_language_variants_respect_modifiers(prior, target, other):
+    from career_agent.question_families import classify
+    def meaning(label):
+        return classify(control(label), JOB, country='Canada')
+    left, right, boundary = map(meaning, (prior, target, other))
+    assert left.reusable and left.question_key == right.question_key
+    assert left.question_key != boundary.question_key
+
+
+def test_explicit_finder_workplace_label_survives_round_trip(tmp_path):
+    from career_agent.finder.options import Selections
+    from career_agent.finder.queue import persist_settings
+    from career_agent.onboarding import interview_facts, questions
+
+    store = Store(tmp_path)
+    with store.db() as db:
+        persist_settings(db, LOCAL_SCOPE, Selections(workplace=['On-site']))
+    rows = questions(interview_facts(store, LOCAL_SCOPE))
+    assert next(q['answer'] for q in rows if q['id'] == 'workplace_types') == 'On-site'

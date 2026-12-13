@@ -159,7 +159,8 @@ def reconcile_finder_settings(db, scope, settings, *, legacy=False):
     previous = _checkpoint(db, scope, 'finder').get('fields', {})
     edited = {k for k, v in values.items() if previous.get(k) != fingerprint(v) and k not in uncertain}
     _reconcile(db, scope, 'finder', values, fingerprint(settings.model_dump()),
-               edited=() if legacy else edited, uncertain=uncertain)
+               edited=() if legacy else edited, uncertain=uncertain,
+               quotes={'criteria.remote': '; '.join(workplace)} if isinstance(settings, Selections) and workplace else None)
 
 
 def reconcile_startup(store):

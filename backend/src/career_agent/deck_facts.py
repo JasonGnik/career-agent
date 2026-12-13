@@ -132,7 +132,7 @@ def open_fields(store, scope, finder_id=None):
                                [o.label for o in field.options if o.label.strip() and remembered_choice(field, o.label)])
                     if not options:
                         continue
-                elif not (answer.get('memory') or {}).get('suggested_answer'):
+                elif field.type != 'number' and not (answer.get('memory') or {}).get('suggested_answer'):
                     drafts = examples(field.label, facts())
                 yield OpenField(card, form, field, key, options, drafts)
 
@@ -199,7 +199,10 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
         if options or not quote:
             raise FactError('Choose an answer or add your thoughts.')
         text = quote
-        if not save_original:
+        if field.type == 'number':
+            if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', quote):
+                raise FactError('Enter the number of years.')
+        elif not save_original:
             try:
                 text, run_id = condense(store, scope, card, field, quote)
             except FactError:

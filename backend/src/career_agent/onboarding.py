@@ -117,6 +117,10 @@ def questions(facts, *, memory=None) -> list[Question]:
                 answer = next((_display(row['key'], row['value']) for row in rows if row['source_kind'] == 'finder'), '')
         elif selected and len(selected) == len(keys):
             answer = ' '.join(_display(row['key'], row['value']) for row in selected)
+            if name == 'workplace_types' and selected[0]['source_kind'] == 'finder':
+                labels = selected[0].get('quote', '').split('; ')
+                if [s.lower().replace('-', '') for s in labels] == selected[0]['value'] and 'On-site' in labels:
+                    answer = '; '.join(labels)
             state = 'resolved' if min(row['confidence'] for row in selected) >= .95 else 'confirm'
         source = SOURCES.get(selected[0]['source_kind']) if selected else None
         evidence = [row['id'] for row in rows if row['id']]
