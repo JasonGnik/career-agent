@@ -107,3 +107,12 @@ def test_employer_anniversary_is_not_a_candidate_requirement(tmp_path):
     rows, summary = runner.run()
     assert [r['url'] for r in rows] == [opening(2).url]
     assert summary['overall']['judged'] == 1
+
+
+def test_identical_cross_board_mirror_only_paid_once_but_another_site_survives(tmp_path):
+    text = 'Develop enterprise data products and train customer teams. ' * 30
+    runner = search(tmp_path, opening(1, description=text),
+                    opening(2, company='Alternate employer', description=text.upper()),
+                    opening(3, company='Second site', location='Chicago, IL', description=text))
+    rows, summary = runner.run()
+    assert len(rows) == summary['overall']['judged'] == 2

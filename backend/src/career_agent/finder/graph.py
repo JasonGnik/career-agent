@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
+from hashlib import sha256
 from itertools import batched, zip_longest
 from threading import Condition, Event
 import httpx
@@ -92,15 +93,14 @@ class Admissions:
             self.pending_companies.add(company)
             return None
 
-    def admit_judge(self, identity, employer_key=None):
+    def admit_judge(self, *aliases):
+        keys = set(aliases) - {None}
         with self.lock:
             if self.stop.is_set():
                 return 'stopped'
-            if identity in self.judged_keys or employer_key and employer_key in self.judged_keys:
+            if keys & self.judged_keys:
                 return SEEN
-            self.judged_keys.add(identity)
-            if employer_key:
-                self.judged_keys.add(employer_key)
+            self.judged_keys.update(keys)
             return None
 
     def finish(self, company, saved):
@@ -192,7 +192,7 @@ class Branch:
                 return
             stats.passed_filter += 1
             # A rejected location at one URL must not suppress a remote opening with the same title.
-            skip = g.admissions.admit_judge(stable_key, requisition_key(url) or employer_key)
+            skip = g.admissions.admit_judge(stable_key, requisition_key(url) or employer_key, mirror_key(job))
             if skip:
                 if skip != 'stopped':
                     self.event('dedupe_skip', **identity, reason=skip)
@@ -256,6 +256,15 @@ class Branch:
         finally:
             self.stop_reason = self.stop_reason or g.admissions.reason
             self.event('branch_stop', reason=self.stop_reason, **self.stats.report())
+
+
+def mirror_key(job):
+    """Detect identical cross-board ads even when a syndicator changes the company label."""
+    if len(job.description) < 1000 or job.location.strip().casefold() in ('', 'unknown'):
+        return None
+    fields = (job.title, job.location, job.description)
+    content = '\n'.join(' '.join(value.casefold().split()) for value in fields)
+    return 'mirror:' + sha256(content.encode()).hexdigest()
 
 
 def requisition_key(url):
