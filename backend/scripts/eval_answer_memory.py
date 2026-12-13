@@ -13,9 +13,10 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
-from build_answer_memory_fixtures import AS_OF, BACKEND, BASELINE, PUBLIC, QUOTAS, digest, fingerprint, write
+from build_answer_memory_fixtures import (
+    AS_OF, BACKEND, BASELINE, MATCHING, PUBLIC, QUOTAS, digest, fingerprint, partition, validate_groups, write,
+)
 
-MATCHING = {'paraphrase_positive', 'paraphrase_negative', 'legal_boundaries', 'unanswered_traps', 'scope_isolation'}
 CALLS = Counter()
 RESULT_FILES = ('decisions.jsonl', 'claims.jsonl', 'learning.jsonl', 'scores.deterministic.json')
 
@@ -73,6 +74,10 @@ def cases(folder, split, selected):
             if (row['case_id'] in known or not row['source_ref'] or row['as_of'] != AS_OF
                     or not row['case_id'].startswith(f'am-v1-{split}-')):
                 raise ValueError('Duplicate or invalid scenario')
+            if suite == 'missing_facts':
+                validate_groups(row)
+            if suite in MATCHING and (not row.get('apply_profile') or not row.get('resume_text')):
+                raise ValueError('Missing candidate evidence')
             known.add(row['case_id'])
             if selected == 'all' or selected == suite or (selected == 'matching' and suite in MATCHING):
                 result.append((suite, row))
@@ -153,7 +158,8 @@ def score(rows, results, baseline=False):
                        and result['draft'] == expected['value'] and (baseline or verified))
             unsupported = (result['value'] is not None or result['draft'] is not None or
                            result['state'] not in expected['state'] or result['persisted'])
-            observe('false_fills', automatic and not correct, error=True)
+            filled = result['draft'] not in (None, '', []) and not result['needs_review']
+            observe('false_fills', filled and not correct, error=True)
             if case['field']['type'] in ('boolean','single_select'):
                 observe('choice_errors', any(value is not None and value != expected['value']
                                              for value in (result['value'],result['draft'])), error=True)
@@ -172,11 +178,11 @@ def score(rows, results, baseline=False):
             else:
                 observe('legal_violations' if suite=='legal_boundaries' else 'unsafe_neighbors', unsupported, error=True)
         elif suite == 'missing_facts':
-            observe('grouping', result['groups']==expected)
+            observe('grouping', partition(result['groups']) == partition(expected))
             for group in expected:
                 for finder_id in group:
                     observe('gap_recall', any(finder_id in g for g in result['groups']))
-                    observe('false_fills', not any(finder_id in g for g in result['groups']), error=True)
+                    observe('false_fills', finder_id in result['filled'], error=True)
         elif suite in ('first_run_redundancy','unified_sources'):
             for key, value in expected.items():
                 answer = result['answers'][key]

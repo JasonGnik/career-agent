@@ -85,3 +85,27 @@ digest. Use a full clone in the protected job.
 The operator controls access and limits submission to one revision per campaign.
 Detailed outputs are discarded. Without a sealed bundle, evaluation stops with
 exit 3. Passing public checks alone cannot certify the held-out partition.
+
+## Preparing an independent bundle
+
+Write the ten suite arrays in a private directory outside the checkout. Use
+independent questions, approvals, employers and scopes. From backend, run
+
+```sh
+.venv/bin/python scripts/build_answer_memory_fixtures.py heldout /secure/author /secure/bundle
+```
+
+The output directory must be new. The generator preserves authored labels and
+adds default synthetic evidence where omitted. Supply an `apply_profile` object
+and `resume_text` string to customize it. Include dated jobs in the format
+`Company | Title | 2019 - 2022`. The worker imports the text into profile facts
+and loads the application profile in a separate store for each case. Verify
+that background facts neither contradict an approval nor independently answer
+a required gap. Pin the resulting manifest separately before mounting.
+
+Each missing-facts row has three fields. Number them 1 through 3 in input order.
+Group those numbers by equivalent assertion in `expected`. For example,
+`[[1,3],[2]]` means the first and third fields share one ask. Every number
+must occur once. Group order and member order have no significance. A missing
+occurrence costs gap recall. Only an unsupported automatic draft counts as a
+false fill. Review suggestions still face the choice and safety checks.

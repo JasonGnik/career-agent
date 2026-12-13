@@ -198,7 +198,7 @@ def scenario(templates, suite, split, index):
         skill, other = SKILLS[index % len(SKILLS)], SKILLS[(index + 1) % len(SKILLS)]
         labels = [q.format(skill=skill) for q in templates['experience.skill'][split]]
         if index % 3 == 0:
-            third = labels[0].replace(skill, other)
+            third = templates['experience.skill'][split][0].format(skill=other)
             expected = [[1,2],[3]]
         elif index % 3 == 1:
             third, expected = labels[0], [[1,2,3]]
@@ -237,6 +237,56 @@ def scenario(templates, suite, split, index):
     return dict(family='first_run', private=private, finder=finder, correction=correction, expected=expected)
 
 
+MATCHING = {'paraphrase_positive', 'paraphrase_negative', 'legal_boundaries', 'unanswered_traps', 'scope_isolation'}
+
+
+def add_evidence(row, index):
+    # Leave assertions under test to the approval. Past work alone cannot establish current employment.
+    profile = dict(email=f'candidate{index}@example.org', notice_period='Two weeks',
+                   phone=f'20255501{index % 100:02}', previous_employers=['Harbor Analytics', 'Oak Supply'])
+    if not row['family'].startswith('identity.'):
+        profile.update(first_name='Ari', last_name='Vale', city='Denver', state='CO', postal_code='80202')
+    if not row['family'].startswith('employment.'):
+        profile.update(current_company='Elm Services', current_title='Accounting Manager')
+    row.setdefault('apply_profile', profile)
+    row.setdefault('resume_text', 'EXPERIENCE\nHarbor Analytics | Data Analyst | 2019 - 2022\n'
+                   'Reconciled monthly invoices and prepared quarterly reports.\n'
+                   'Oak Supply | Audit Assistant | 2017 - 2019\nReviewed purchase records.\n')
+
+
+def partition(groups):
+    return sorted(sorted(group) for group in groups)
+
+
+def validate_groups(row):
+    groups = row['expected']
+    ids = [i for group in groups for i in group]
+    if (len(row['fields']) != 3 or not all(groups) or any(type(i) is not int for i in ids)
+            or sorted(ids) != [1, 2, 3]):
+        raise ValueError('Expected a partition of finder IDs 1, 2 and 3')
+
+
+def heldout(source, output):
+    if output.resolve().is_relative_to(BACKEND.parent):
+        raise ValueError('Keep sealed data outside the repository')
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    hashes = {}
+    for suite in QUOTAS:
+        rows = json.loads((source/f'{suite}.json').read_text())
+        for i, row in enumerate(rows):
+            if suite in MATCHING:
+                add_evidence(row, i)
+            elif suite == 'missing_facts':
+                validate_groups(row)
+                row['expected'] = partition(row['expected'])
+        path = output/f'{suite}.json'
+        write(path, rows)
+        hashes[suite] = digest(path)
+    from eval_answer_memory import cases
+    cases(output, 'heldout', 'all')
+    write(output/'manifest.json', dict(public_sha256=digest(PUBLIC/'manifest.json'), hashes=hashes))
+
+
 def generate(output, source):
     templates = json.loads((output / 'paraphrase_templates.json').read_text())
     rng = random.Random(0)
@@ -248,6 +298,10 @@ def generate(output, source):
             cases = []
             for index in range(sizes[partition]):
                 case = scenario(templates, suite, split, index)
+                if suite in MATCHING:
+                    add_evidence(case, index)
+                elif suite == 'missing_facts':
+                    validate_groups(case)
                 identity = fingerprint([suite,case])
                 if identity in seen:
                     raise ValueError(f'Duplicate scenario {suite}/{index}')
@@ -270,10 +324,10 @@ def generate(output, source):
         membership[split] = files
     write(output / 'splits.json', membership)
 
-    from eval_answer_memory import cases, run_worker
+    from eval_answer_memory import cases as load_cases, run_worker
     from tempfile import TemporaryDirectory
     for split in ('train','dev'):
-        rows = cases(output/split, split, 'all')
+        rows = load_cases(output/split, split, 'all')
         with TemporaryDirectory() as tmp:
             outputs = run_worker('baseline', rows, Path(tmp))
         write(output/'baselines'/f'{split}.json',
@@ -295,6 +349,12 @@ def pin(output, source):
 
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['heldout']:
+        parser.add_argument('source', type=Path)
+        parser.add_argument('output', type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        heldout(args.source, args.output)
+        sys.exit(0)
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('--sha256', required=True)
     parser.add_argument('--private', type=Path, required=True)
