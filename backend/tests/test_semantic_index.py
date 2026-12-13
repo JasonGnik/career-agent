@@ -40,3 +40,30 @@ def test_equivalent_and_nearby_assertions(original, other, unsafe, kind):
     assert saved.reusable
     assert key(other, kind).question_key == saved.question_key
     assert key(unsafe, kind).question_key != saved.question_key
+
+
+@pytest.mark.parametrize('label', [
+    'Does your experience include using Kubernetes?',
+    'Is Kubernetes something you have used before?',
+    'Have you ever had occasion to work with Kubernetes?',
+])
+def test_named_tool_is_not_confused_with_surrounding_request(label):
+    spec = key(label, 'boolean')
+    assert spec.question_key == key('Have you used Kubernetes?', 'boolean').question_key
+    assert spec.slots == {'skill': 'kubernetes'}
+
+
+def test_phone_country_is_never_residence_on_refresh():
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.deck_answers import ApplyProfile, refresh_profile_answers
+
+    phone = FormField(id='phone', name='phone', raw_type='phone_country', type='single_select',
+                      label='Phone country', required=True)
+    job = {'company': 'Example', 'country': 'Canada'}
+    assert not classify(phone, job).reusable
+    form = ApplicationForm(ats='greenhouse', board='example', job_id='1', title='Analyst',
+                           apply_url='https://example.org/apply', source_url='', fields=[phone])
+    answers = {'phone': {'source': 'answer memory', 'value': 'Canada'}}
+    profile = {'country': 'Canada', 'phone_country': 'United States'}
+    refresh_profile_answers(form, job, answers, lambda: (profile, ApplyProfile(), {}))
+    assert answers['phone']['value'] == 'United States'

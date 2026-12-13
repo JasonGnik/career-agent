@@ -59,7 +59,10 @@
     "what do you like to be called",
     "name you go by",
     "how would you like us to refer to you",
-    "what should we call you"
+    "what should we call you",
+    "what should we call you during the hiring process",
+    "how do you want to be addressed",
+    "which name should we use in correspondence"
   ],
   "employment.current_company": [
     "what is your current company",
@@ -88,7 +91,9 @@
     "have you been an employee here in the past",
     "prior employment with our company",
     "did you ever work here",
-    "has our company employed you before"
+    "has our company employed you before",
+    "has our company been your employer",
+    "does your work history include employment at our company"
   ],
   "availability.travel": [
     "are you willing to travel up to 25%",
@@ -104,7 +109,9 @@
     "professional time spent working with Python in years",
     "number of years using Python at work",
     "state the length of your Python experience in years",
-    "years spent on the job using Python"
+    "years spent on the job using Python",
+    "how long in years have you been working with Python",
+    "how many years of Python do you bring professionally"
   ],
   "experience.skill": [
     "do you have experience using python",
@@ -118,7 +125,13 @@
     "any background with Python",
     "do you have firsthand Python experience",
     "have you done any work in Python",
-    "have you had exposure to Python"
+    "have you had exposure to Python",
+    "have you ever done work with Python",
+    "does your experience include Python",
+    "is Python something you have worked with",
+    "have you used Python in previous projects",
+    "have you used Python hands on",
+    "have you ever made use of Python"
   ],
   "eligibility.work_authorized": [
     "are you authorized to work in the united states",

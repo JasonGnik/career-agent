@@ -9,7 +9,7 @@ from .ats_consent import human_only
 from .ats_locations import label_country
 from .posting_guard import clean_posting
 from .profile_projection import country_name
-from .semantic_questions import OTHER_SUBJECT, semantic_frame, skill_frame, tool_assertion
+from .semantic_questions import OTHER_SUBJECT, semantic_frame, skill_frame
 from .question_concepts import (clearance_concept, common_label, legal_concept, personal_concept,
                                 prior_employment, technical_experience, travel_concept)
 
@@ -138,7 +138,7 @@ def legal_assertion(q):
             r'|can you (?:legally|lawfully) work|do you (?:currently )?have (?:the )?(?:legal )?'
             r'(?:right to work|authori[sz]ation to work|work authori[sz]ation)) '
             rf'(?:(?:legally|lawfully|currently) )?{region}', q):
-        return 'work_authorized', m[1], 'now'
+        return 'work_authorized', re.sub(r' (?:today|currently|right now|now|at present)$', '', m[1]), 'now'
     period = r'now or (?:at any (?:point|time) )?in the future|now or later|currently or in the future|now|currently|today|in the future|at present'
     request = re.fullmatch(
         rf'(?:(?P<front>{period}) )?(?:will|do) you (?:(?P<early>{period}|(?:currently|now) or will you in the future) )?'
@@ -231,12 +231,12 @@ def classify(field, job, *, country=''):
         return spec('employment.previous', scope='employer:' + company, employer=company)
     if policy := travel(q) or travel_concept(q):
         return spec('availability.travel', **policy)
-    skill = tool_assertion(q, field.type) or experience(q)
-    if not skill or ' ' in skill[1]['skill']:
-        skill = skill_frame(q, field.type) or skill or technical_experience(q)
+    skill = skill_frame(q, field.type) or experience(q)
+    if not skill and field.type not in ('text', 'textarea'):
+        skill = technical_experience(q)
     if skill:
         return spec(skill[0], **skill[1])
-    if assertion := legal_assertion(q) or legal_concept(q, country):
+    if assertion := legal_concept(q, country) or legal_assertion(q):
         family, name, timing = assertion
         region = country_name(name).casefold()
         if not region or label_country(name).casefold() != region:
