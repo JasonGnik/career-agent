@@ -547,7 +547,8 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   let unprepared = 1;
   let releasePrep!:() => void;
   const holdPrep = new Promise<void>(resolve => {releasePrep = resolve;});
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards, counts:{}, found_jobs:[{id:8, title:'An old job', company:'Example Studio', status:'skipped'}], unprepared,
+  await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:searchStatus}}));
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{version:searchStatus, cards, counts:{}, found_jobs:[{id:8, title:'An old job', company:'Example Studio', status:'skipped'}], unprepared,
     finder_run:searchStatus ? {id:'search', status:searchStatus} : null, submit_enabled:false, cost_usd:0}}));
   await page.route('**/api/apply-deck/prepare', async r => {
     expect(r.request().method()).toBe('POST');
@@ -583,7 +584,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await page.getByRole('button',{name:'Review tools'}).click();
   await expect(yes).toHaveCount(0);
   const find = page.getByRole('button', {name:'Find with saved criteria'});
-  await find.click();
+  await Promise.all([page.waitForResponse('**/api/apply-deck'), find.click()]);
   await expect(find).toBeDisabled();
   await expect(page.getByText('Searching with your saved criteria…')).toBeVisible();
   searchStatus = 'completed';
