@@ -316,3 +316,41 @@ test('a populated suggestion needs explicit confirmation before entering saved a
   await expect(page.getByText('Saved in your profile (1)')).toBeVisible();
   expect(payloads).toEqual([{ question_id: 'city', answer: 'Denver' }]);
 });
+
+test('a tools question saves only explicit choices and leaves skipped tools open', async ({ page }) => {
+  await setup(page);
+  const items = ['Copper', 'Slate', 'Jade'].map((tool, i) => ({
+    finder_id: i + 1, version: 1, field_id: 'tool', label: 'Have you used ' + tool + '?',
+    required: true, companies: ['Studio ' + i], count: 1, can_dictate: false,
+    drafts: [], options: ['Yes', 'No'], occurrences: [{ finder_id: i + 1, field_id: 'tool' }],
+  }));
+  const question = {
+    ...items[0], label: 'Which tools and platforms have you used?', items, count: 3,
+    occurrences: items.flatMap(item => item.occurrences),
+  };
+  const writes: unknown[] = [];
+  await page.route('**/api/apply-deck/missing-facts', route => route.fulfill({
+    json: writes.length ? { facts: items.slice(2) } : { facts: items, interview: [question] },
+  }));
+  await page.route('**/api/apply-deck/missing-facts/choices', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { saved: 2 } });
+  });
+  await page.goto('about:blank');
+  await page.goto('/interview#missing');
+  await expect(page.getByText('Across 3 applications')).toBeVisible();
+  const save = page.getByRole('button', { name: 'Save choices' });
+  await expect(save).toBeDisabled();
+  const select = (i: number, name: string) =>
+    page.getByRole('group', { name: items[i].label, exact: true }).getByRole('button', { name }).click();
+  await select(0, 'Yes');
+  await select(1, 'No');
+  await select(2, 'Yes');
+  await select(2, 'Yes');
+  await save.click();
+  await expect(page.getByRole('group', { name: items[2].label })).toBeVisible();
+  expect(writes).toEqual([{ answers: [
+    { finder_id: 1, version: 1, field_id: 'tool', choice: 'Yes' },
+    { finder_id: 2, version: 1, field_id: 'tool', choice: 'No' },
+  ] }]);
+});

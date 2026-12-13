@@ -7,7 +7,7 @@ from typing import Literal, NamedTuple
 
 from pydantic import Field
 
-from .application_judgment import normalize
+from .application_judgment import normalize, question_category
 from .applications import _write
 from .apply_deck import (KIND, _card, app_id, can_write_drafts, missing, prepared_review_form,
                          review_profile, transition, web_fill_supported)
@@ -91,8 +91,11 @@ class OpenField(NamedTuple):
     drafts: list[str]
 
 
-def open_fields(store, scope, finder_id=None):
-    cards = store.all(scope, KIND) if finder_id is None else [store.get(scope, KIND, app_id(finder_id))]
+def open_fields(store, scope, finder_id=None, *, selected_ids=None):
+    if finder_id is not None:
+        selected_ids = [finder_id]
+    cards = (store.all(scope, KIND) if selected_ids is None
+             else [store.get(scope, KIND, app_id(i)) for i in selected_ids])
 
     @cache
     def candidate():
@@ -162,6 +165,57 @@ def missing_facts(store, scope, finder_id=None):
                                                        not group['can_dictate']))
 
 
+MAX_CHOICES = 6
+
+
+def _topic(label, options, description, state):
+    # This groups presentation only. Each item keeps its original wording, choices and evidence key.
+    if state != 'ask' or description or not {'Yes', 'No'} <= set(options) <= {'Yes', 'No', 'Not sure'}:
+        return None
+    q = normalize(label)
+    if question_category(q) != 'qualification':
+        return None
+    if re.search(r'\b(?:currently employed|current employer)\b', q) and re.search(
+            r'\b(?:clients?|partners?|competitors?|affiliates?)\b', q):
+        return 'Which business relationships apply to your current employer?'
+    if re.search(r'\b(?:experience|lead|interactions|worked|working|built|managed)\b', q):
+        if re.search(r'\b(?:industry|industries|sector|fintech|healthcare|manufacturing|payments|retail|'
+                     r'financial services|banking|education technology|hospitality|telecom|insurance)\b', q):
+            return 'Which industries have you worked in?'
+        if re.search(r'\b(?:customers?|clients?|sales engineering)\b', q):
+            return 'What customer-facing work have you done?'
+    if re.search(r'\b(?:years?|roles?|management|managing|leadership|leading|people|teams?|hiring)\b', q):
+        return None
+    if re.match(r'^(?:have you (?:ever )?used|do you have (?:any )?experience (?:using|with|working (?:with|on))) ', q):
+        return 'Which tools and platforms have you used?'
+    return None
+
+
+def interview_questions(facts):
+    """Bundle compatible choice controls into one prompt without merging their meanings."""
+    groups = {}
+    questions = []
+    for fact in facts:
+        topic = _topic(fact['label'], fact['options'], fact['description'], fact['resolution'])
+        if not topic:
+            questions.append(fact)
+            continue
+        key = topic, fact['required']
+        if key not in groups or len(groups[key]['items']) == MAX_CHOICES:
+            groups[key] = {**fact, 'label': topic, 'options': [], 'items': [], 'occurrences': [],
+                           'companies': [], 'count': 0}
+            questions.append(groups[key])
+        group = groups[key]
+        group['items'].append(fact)
+        group['occurrences'].extend(fact['occurrences'])
+        group['companies'] = list(dict.fromkeys(group['companies'] + fact['companies']))
+        group['count'] += fact['count']
+    result = [q['items'][0] if len(q.get('items', [])) == 1 else q for q in questions]
+    if len(result) == len(facts):
+        return facts
+    return sorted(result, key=lambda q: (not q['required'], -len({o['finder_id'] for o in q['occurrences']})))
+
+
 class Condensation(StrictModel):
     finder_id: int
     version: int
@@ -216,24 +270,73 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
         card['cost_usd'] = card.get('cost_usd', 0) + store.run_cost(scope, run_id)['estimated_usd']
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
-        current = _card(db, scope, finder_id)
-        if current['version'] != version or not can_write_drafts(db, scope, current, include_offline=True):
-            raise FactError('This card changed. Reload your applications.')
-        active = {r[0] for r in db.execute("SELECT id FROM profile_facts WHERE scope=? AND key=? AND status='active'",
-                                           (scope, key))}
-        prior = card['answers'][field_id].get('memory') or {}
-        if active and (prior.get('state') != 'confirm' or active != set(prior['evidence_ids'])):
-            raise FactError('You’ve already answered this question. Reload your applications.')
+        _validate_current(db, scope, match)
         if proposal:
             _write(db, scope, 'answer_condensation', run_id, proposal.model_dump(), now())
             # Only whitespace, an initial filler and a final period can change without approval.
             spoken = re.sub(r'^(?:um|uh), +', '', ' '.join(quote.split()), flags=re.I)
             if text not in (spoken, spoken + '.'):
                 return {'suggested_answer': text, 'confirmation_id': run_id}
-        fact = _replace(db, scope, dict(category='application', key=key, value=text, quote=quote,
-                                       source_kind='interview', source_ref=field.label, confidence=1.0), now())
-        _write(db, scope, 'response_context', fact['id'], asdict(classify(field, card['job'], country=eligibility_country(form, card['job']))), now())
-        card['answers'][field_id] = response_draft(field, fact).model_dump()
-        blanks = missing(form, card['answers'])
-        transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
+        _record_response(db, scope, match, text, quote)
+        _update_card(db, scope, card, form)
     return {'answer': text}
+
+
+def _validate_current(db, scope, match):
+    card, _, field, key, _, _ = match
+    finder_id, version, field_id = card['finder_id'], card['version'], field.id
+    current = _card(db, scope, finder_id)
+    if current['version'] != version or not can_write_drafts(db, scope, current, include_offline=True):
+        raise FactError('This card changed. Reload your applications.')
+    active = {r[0] for r in db.execute("SELECT id FROM profile_facts WHERE scope=? AND key=? AND status='active'",
+                                       (scope, key))}
+    prior = card['answers'][field_id].get('memory') or {}
+    if active and (prior.get('state') != 'confirm' or active != set(prior['evidence_ids'])):
+        raise FactError('You’ve already answered this question. Reload your applications.')
+
+
+def _record_response(db, scope, match, text, quote):
+    card, form, field, key, _, _ = match
+    fact = _replace(db, scope, dict(category='application', key=key, value=text, quote=quote,
+                                   source_kind='interview', source_ref=field.label, confidence=1.0), now())
+    _write(db, scope, 'response_context', fact['id'], asdict(classify(field, card['job'], country=eligibility_country(form, card['job']))), now())
+    card['answers'][field.id] = response_draft(field, fact).model_dump()
+
+
+def _update_card(db, scope, card, form):
+    blanks = missing(form, card['answers'])
+    transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
+
+
+def save_choices(store, scope, answers):
+    """Save explicit Interview choices together or reject the whole stale request."""
+    requested = {(a['finder_id'], a['version'], a['field_id']): a['choice'] for a in answers}
+    if not requested or len(requested) != len(answers) or len(requested) > MAX_CHOICES:
+        raise FactError('Select an answer once per item.')
+    selected = {}
+    topic = None
+    cards = {}
+    selected_ids = sorted({a['finder_id'] for a in answers})
+    for row in open_fields(store, scope, selected_ids=selected_ids):
+        card, form, field, key, options, _ = row
+        identity = card['finder_id'], card['version'], field.id
+        if identity not in requested:
+            continue
+        choice = requested[identity]
+        state = (card['answers'][field.id].get('memory') or {}).get('state', 'ask')
+        group = _topic(field.label, options, field.description, state)
+        if (not group or topic and topic != group or choice not in options or key in selected):
+            raise FactError('Choose an offered answer once for each item in this question.')
+        topic = group
+        selected[key] = row, choice
+        cards[card['finder_id']] = card, form
+    if len(selected) != len(requested):
+        raise FactError('A question changed. Reload your applications.')
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        for row, choice in selected.values():
+            _validate_current(db, scope, row)
+            _record_response(db, scope, row, choice, choice)
+        for card, form in cards.values():
+            _update_card(db, scope, card, form)
+    return {'saved': len(selected)}

@@ -1,0 +1,206 @@
+{
+  "identity.city": [
+    "city of residence",
+    "city",
+    "current city",
+    "municipality where you live",
+    "in which town are you based today",
+    "your home address city",
+    "home town where you are based now"
+  ],
+  "identity.state": [
+    "what is your current state",
+    "current state",
+    "state of residence",
+    "in which state do you live",
+    "state or province for your home address"
+  ],
+  "identity.country": [
+    "please select the country where you currently reside",
+    "current country",
+    "country of residence",
+    "in what nation are you based",
+    "country you live in today"
+  ],
+  "identity.postal_code": [
+    "home zip code",
+    "home postal code",
+    "residential zip or postal code",
+    "postcode for your current address",
+    "provide the zip for where you live"
+  ],
+  "identity.first_name": [
+    "given name",
+    "first name",
+    "what is your legal first name",
+    "forename on your identification",
+    "given name as it appears on official documents",
+    "personal name on your birth certificate"
+  ],
+  "identity.last_name": [
+    "last name",
+    "surname",
+    "legal family name",
+    "your surname on official documentation",
+    "what is your last name"
+  ],
+  "identity.legal_name": [
+    "legal name",
+    "legal first and last name",
+    "full legal name",
+    "how is your full name printed on your passport",
+    "name on your id card",
+    "official complete name"
+  ],
+  "identity.preferred_name": [
+    "preferred name or nickname",
+    "preferred name (if applicable)",
+    "how should we address you",
+    "what do you like to be called",
+    "name you go by",
+    "how would you like us to refer to you",
+    "what should we call you"
+  ],
+  "employment.current_company": [
+    "what is your current company",
+    "who is your current employer",
+    "who employs you today",
+    "name of the organization you work for now",
+    "current employer",
+    "who do you work for",
+    "which organization is employing you at present",
+    "employer at this time"
+  ],
+  "employment.current_title": [
+    "what is your current position",
+    "current position",
+    "job title at your current employer",
+    "professional title you hold today",
+    "what is your role now",
+    "what position do you occupy",
+    "your job designation",
+    "what is your occupation today"
+  ],
+  "employment.previous": [
+    "have you ever worked for our company",
+    "have you previously been employed by our company",
+    "were you ever on our payroll",
+    "have you been an employee here in the past",
+    "prior employment with our company",
+    "did you ever work here",
+    "has our company employed you before"
+  ],
+  "availability.travel": [
+    "are you willing to travel up to 25%",
+    "are you willing to travel up to 25 percent",
+    "willingness to travel up to 25% of the time",
+    "can you commit to a maximum of 25 percent travel",
+    "are you able and willing to travel up to 25 percent"
+  ],
+  "experience.skill_duration": [
+    "how many years of professional experience do you have using python",
+    "years of professional experience with python",
+    "how many years have you used Python professionally",
+    "professional time spent working with Python in years",
+    "number of years using Python at work",
+    "state the length of your Python experience in years",
+    "years spent on the job using Python"
+  ],
+  "experience.skill": [
+    "do you have experience using python",
+    "have you used python",
+    "have you worked with Python before",
+    "is Python a technology you have used",
+    "any hands-on use of Python",
+    "have you used this tool in practice",
+    "is Python part of your toolkit",
+    "have you put Python to practical use",
+    "any background with Python",
+    "do you have firsthand Python experience",
+    "have you done any work in Python",
+    "have you had exposure to Python"
+  ],
+  "eligibility.work_authorized": [
+    "are you authorized to work in the united states",
+    "are you lawfully authorized to work in the us",
+    "do you hold the legal right to employment in Canada",
+    "are you permitted to work in this country",
+    "can you lawfully accept employment here",
+    "does the law allow you to take a job in this country",
+    "can you legally be employed here"
+  ],
+  "eligibility.sponsorship": [
+    "do you now require sponsorship to work in the united states",
+    "do you now need sponsorship to work in the us",
+    "in the future will you need sponsorship to work in the united states",
+    "in the future will you require sponsorship to work in the us",
+    "do you now or will you in the future need sponsorship to work in the united states",
+    "do you now or will you in the future require sponsorship to work in the us",
+    "do you need an employer to sponsor your work visa",
+    "will you require visa sponsorship now or later",
+    "is sponsorship needed for you to work in Canada",
+    "would you need immigration assistance from an employer to work here",
+    "will your work visa require a sponsor"
+  ],
+  "eligibility.clearance_held": [
+    "do you currently hold a security clearance",
+    "do you currently have a security clearance",
+    "is your security clearance active",
+    "are you a current security clearance holder"
+  ],
+  "eligibility.clearance_eligible": [
+    "are you eligible for security clearance",
+    "are you eligible to get security clearance",
+    "can you obtain a security clearance",
+    "do you qualify for security clearance"
+  ],
+  "identity.name_pronunciation": [
+    "how is your name pronounced",
+    "phonetic spelling of your name"
+  ],
+  "behavioral.improvement": [
+    "tell us about a process you improved",
+    "describe a time when you made a workflow more efficient"
+  ],
+  "behavioral.leadership": [
+    "describe an occasion when you led a team",
+    "share an example of team leadership"
+  ],
+  "behavioral.conflict": [
+    "how did you resolve a conflict",
+    "describe a disagreement you settled"
+  ],
+  "experience.project": [
+    "describe a project you built",
+    "tell us about something you created"
+  ],
+  "application.contextual": [
+    "why are you interested in our company",
+    "how did you hear about us",
+    "describe why you want this job"
+  ],
+  "sensitive.personal": [
+    "where are you a citizen",
+    "where would you move for this job",
+    "name of your reference",
+    "your manager's name",
+    "where were you born",
+    "salary expectations",
+    "how old are you",
+    "when can you start",
+    "name of another person",
+    "city you grew up in",
+    "name of a colleague",
+    "where is your office located",
+    "your employer contact details",
+    "state where you intend to work",
+    "the country you are originally from"
+  ],
+  "experience.qualified": [
+    "have you managed a team using Python",
+    "are you proficient in Python",
+    "are you interested in learning Python",
+    "do you teach Python",
+    "have you used Python in production"
+  ]
+}

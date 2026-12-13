@@ -9,6 +9,7 @@ from .ats_consent import human_only
 from .ats_locations import label_country
 from .posting_guard import clean_posting
 from .profile_projection import country_name
+from .semantic_questions import OTHER_SUBJECT, semantic_frame, skill_frame
 from .question_concepts import (clearance_concept, common_label, legal_concept, personal_concept,
                                 prior_employment, technical_experience, travel_concept)
 
@@ -183,6 +184,8 @@ def classify(field, job, *, country=''):
     def restricted(family='application.contextual'):
         return spec(family, scope=requisition, reusable=False, label=q, country=country)
 
+    if OTHER_SUBJECT.search(context[0]) or OTHER_SUBJECT.search(q):
+        return restricted()
     if (screen := screening_key(field, company)) and screen.startswith(FULL_TIME_DEGREE_ENROLLMENT + '\n'):
         context[1] = screen.partition('\n')[2]
         return spec('education.enrollment', attendance='full-time', degree='current')
@@ -228,7 +231,10 @@ def classify(field, job, *, country=''):
         return spec('employment.previous', scope='employer:' + company, employer=company)
     if policy := travel(q) or travel_concept(q):
         return spec('availability.travel', **policy)
-    if skill := experience(q) or technical_experience(q):
+    skill = experience(q)
+    if not skill or ' ' in skill[1]['skill']:
+        skill = skill_frame(q, field.type) or skill or technical_experience(q)
+    if skill:
         return spec(skill[0], **skill[1])
     if assertion := legal_assertion(q) or legal_concept(q, country):
         family, name, timing = assertion
@@ -243,6 +249,20 @@ def classify(field, job, *, country=''):
         return spec('eligibility.clearance_held', scope=country or requisition, clearance='security', status='active')
     if clearance == 'eligible':
         return spec('eligibility.clearance_eligible', scope=country or requisition, clearance='security')
+    if frame := semantic_frame(q, company, country, field.type):
+        family = frame[0]
+        if family == 'employment.previous':
+            return spec(family, scope='employer:' + company, employer=company)
+        if family.startswith('eligibility.clearance_'):
+            slots = {'status': 'active'} if family.endswith('_held') else {}
+            return spec(family, scope=frame[1], clearance='security', **slots)
+        if family.startswith('eligibility.'):
+            _, region, timing = frame
+            fact = 'application.work_authorization.' + region if family == 'eligibility.work_authorized' else (
+                'application.visa_sponsorship.' + region if timing == 'both' else '')
+            return spec(family, scope=region, country=region, timing=timing, fact=fact)
+        slots = {'meaning': 'residence'} if family in ('identity.city', 'identity.state', 'identity.country') else {}
+        return spec(family, fact=family.replace('employment.', 'application.'), **slots)
     if re.search(r'\bclearance\b', q):
         return restricted('eligibility.clearance_context')
     label = re.sub(r'^(?:give|share|provide|describe|tell us about) (?:us )?an (?:example|instance) (?:of )?', 'describe ', q)

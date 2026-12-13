@@ -309,9 +309,10 @@ export default function InterviewPage() {
           {showingFacts && (factsError ? <>
             <p role="alert">{factsError}</p><button onClick={refreshFacts}>Try again</button>
           </> : !facts ? 'Checking your deck…' : fact ? <>
-            <p>{fact.companies.join(' · ')} · {affectedCards > 1
+            {fact.items ? <p>Across {affectedCards} {affectedCards === 1 ? 'application' : 'applications'}</p>
+              : <p>{fact.companies.join(' · ')} · {affectedCards > 1
               ? `Answer once for ${affectedCards} applications.`
-              : 'Saved answers carry over to matching questions.'}</p>
+              : 'Saved answers carry over to matching questions.'}</p>}
             <MissingFact key={fact.finder_id + '/' + fact.field_id} fact={fact} disabled={busy} onBusy={setBusy}
               onSaved={async answer => {
                 setTurns(current => [...current, { prompt: fact.label, reply: answer, confirmation: 'Saved to your profile and answers.' }]);

@@ -312,3 +312,73 @@ def test_numeric_gap_reuses_only_the_stated_duration(client):
     assert client.post(FACTS, json={**BODY, 'raw_thoughts': 'several'}).status_code == 409
     assert client.post(FACTS, json={**BODY, 'raw_thoughts': '2.5'}).is_success
     assert {c['finder_id'] for c in details(client) if c['status'] == 'ready'} == {1, 2}
+
+
+def test_interview_choices_reuse_only_explicit_answers_and_keep_sources(client, monkeypatch):
+    calls = stub_provider(monkeypatch)
+    store = client.app.state.store
+    labels = ['Have you used Copper?', 'Do you have experience with Slate?', 'Have you ever used Jade?']
+    for i, label in enumerate(labels + [labels[0]], start=1):
+        add_card(store, i, label, 'single_select', options=[
+            dict(label='Yes', value=f'y{i}'), dict(label='No', value=f'n{i}')])
+    result = client.get(FACTS).json()
+    assert len(result['facts']) == 3
+    question, = result['interview']
+    assert question['label'] == 'Which tools and platforms have you used?'
+    assert question['count'] == 4
+    assert 'interview' not in client.get(FACTS, params={'finder_id': 1}).json()
+    selections = {labels[0]: 'Yes', labels[1]: 'No'}
+    answers = [dict(finder_id=f['finder_id'], version=f['version'], field_id=f['field_id'], choice=selections[f['label']])
+               for f in question['items'] if f['label'] in selections]
+    assert client.post(FACTS + '/choices', json={'answers': answers}).json() == {'saved': 2}
+    remaining, = client.get(FACTS).json()['facts']
+    assert remaining['label'] == labels[2]
+    cards = {c['finder_id']: c for c in details(client)}
+    for i, expected in ((1, 'y1'), (2, 'n2'), (4, 'y4')):
+        assert cards[i]['status'] == 'ready'
+        assert cards[i]['answers']['story']['value'] == expected
+    assert cards[3]['status'] == 'needs_you' and not cards[3]['answers']['story']['value']
+    facts = client.get('/profile').json()['facts']
+    assert {f['source_ref']: f['value'] for f in facts if f['source_kind'] == 'interview'} == selections
+    assert calls == []
+    assert not store.all(LOCAL_SCOPE, 'apply_answer')
+    assert not store.all(LOCAL_SCOPE, 'submission_attempt')
+
+
+def test_interview_choices_one_version_per_card_and_atomic_validation(client):
+    store = client.app.state.store
+    add_card(store, 1, 'Have you used Copper?', 'boolean')
+    card = store.get(LOCAL_SCOPE, 'apply_card', 'finder-1')
+    card['form']['fields'].append({**card['form']['fields'][0], 'id': 'second', 'name': 'second',
+                                   'label': 'Have you used Slate?'})
+    card['answers']['second'] = Answer().model_dump()
+    store.put(LOCAL_SCOPE, 'apply_card', 'finder-1', card)
+    first, second = {**BODY, 'choice': 'No'}, {**BODY, 'field_id': 'second', 'choice': 'Yes'}
+    before = client.get('/profile').json()
+    for invalid in (first, {**second, 'choice': 'Not sure'}, {**second, 'version': 3}):
+        assert client.post(FACTS + '/choices', json={'answers': [first, invalid]}).status_code == 409
+        assert client.get('/profile').json() == before
+    request = {'answers': [first, second]}
+    assert client.post(FACTS + '/choices', json=request).status_code == 200
+    updated, = details(client)
+    assert updated['version'] == 2 and updated['status'] == 'ready'
+    assert client.post(FACTS + '/choices', json=request).status_code == 409
+
+
+def test_interview_groups_distinct_experience_topics_without_sharing_their_answers(client):
+    store = client.app.state.store
+    labels = ['Do you have experience with retail?', 'Do you have experience within fintech?',
+              'Do you have experience as a customer support lead?', 'Do you actively lead client meetings?',
+              'Have you used Copper?', 'Have you used Slate?']
+    for i, label in enumerate(labels, start=1):
+        add_card(store, i, label, 'boolean')
+    groups = client.get(FACTS).json()['interview']
+    assert {q['label']: {item['label'] for item in q['items']} for q in groups} == {
+        'Which industries have you worked in?': set(labels[:2]),
+        'What customer-facing work have you done?': set(labels[2:4]),
+        'Which tools and platforms have you used?': set(labels[4:]),
+    }
+    response = client.post(FACTS + '/choices', json={'answers': [
+        {**BODY, 'choice': 'Yes'}, {**BODY, 'finder_id': 6, 'choice': 'Yes'}]})
+    assert response.status_code == 409
+    assert len(client.get(FACTS).json()['facts']) == 6

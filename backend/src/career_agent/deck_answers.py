@@ -21,7 +21,7 @@ from .ats_schema import ApplicationForm
 from .deck_greenhouse import hosted_answer
 from .deck_choices import CHOICE_PROPOSAL
 from .deck_defaults import default_file
-from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, experience_proposal,
+from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, evidence_rows, experience_proposal,
                                    experience_range_proposal,
                                    reconcile_ashby_education, resume_screening_proposal, search_preference_answer,
                                    start_date_answer)
@@ -30,7 +30,9 @@ from .finder.salary import AMOUNT, amount
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_facts import profile_facts
+from .work_evidence import employment_answer, experience_support, work_facts
 from .profile_projection import CONTACT_FIELDS, country_name, project_application, usable, with_availability
+from .semantic_questions import OTHER_SUBJECT
 
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
@@ -285,7 +287,37 @@ def requisition_answer_key(field, company, requisition):
     return label_key(f'{normalize(company)}\n{requisition}\n{q}\n{question_context(field)}')
 
 
+def authorization_scope(label, company):
+    q = normalize(label).replace(',', '').rstrip('?.: ')
+    if re.search(r'\bfull (?:right|(?:work )?authorization)\b', q):
+        return 'full-' + answer_key(q + '\n' + normalize(company))
+    if re.search(r'\bfor any (?:u\.?s\.? )?employer\b', q):
+        return 'any-employer'
+    if ' for ' in q and not q.endswith('applying for this role'):
+        employer = q.rsplit(' for ', 1)[1]
+        if employer in ('our company', 'this employer', 'the company'):
+            employer = normalize(company)
+        return 'employer-' + answer_key(employer)
+    return ''
+
+
 def eligibility_key(field, company, country):
+    key = _eligibility_key(field, company, country)
+    return None if eligibility_mismatch(field, key, country) else key
+
+
+def eligibility_mismatch(field, key, country):
+    if not key:
+        return None
+    if country and key.split(':')[1].casefold() != country_name(country).casefold():
+        return 'The question and posting countries differ.'
+    section = normalize(field.section)
+    if OTHER_SUBJECT.search(section) or re.search(r'\b(?:dependents|references|manager|children|parents|relatives)\b', section):
+        return 'Confirm whose work eligibility this section asks about.'
+    return None
+
+
+def _eligibility_key(field, company, country):
     if (field.type not in ('boolean', 'single_select', 'text', 'textarea') or field.survey
             or field.file_upload or question_context(field) or human_only(field)):
         return None
@@ -303,6 +335,8 @@ def eligibility_key(field, company, country):
             return None
         region = label_country(named) if named else country
         if region and (not named or region.casefold() == country_name(named).casefold()):
+            if fact == 'work_authorization' and (qualifier := authorization_scope(q, company)):
+                return f'{fact}:{region}:{qualifier}'
             return f'{fact}:{region}' + (':both' if fact == 'visa_sponsorship' else '')
     return None
 
@@ -596,10 +630,20 @@ def approval_keys(row, card):
 
 
 def eligibility_profile_value(profile, key):
-    fact, region, *timing = key.split(':')
-    if answer := _country_answer(profile or {}, fact, region):
-        if not timing or timing[0] == 'both' or answer[1] == 'No':
+    fact, region, *qualifiers = key.split(':')
+    answer = _country_answer(profile or {}, fact, region)
+    if not answer:
+        return None
+    if fact == 'work_authorization':
+        if not qualifiers or qualifiers[0].startswith('employer-'):
             return answer[1]
+        if qualifiers == ['any-employer']:
+            sponsorship = _country_answer(profile or {}, 'visa_sponsorship', region)
+            if sponsorship and sponsorship[1] == 'No':
+                return answer[1]
+        return None
+    if not qualifiers or qualifiers == ['both'] or answer[1] == 'No':
+        return answer[1]
     return None
 
 
@@ -609,7 +653,9 @@ def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country='
     selected = value if isinstance(value, list) else [value]
     text = '\n'.join(labels.get(choice, choice) for choice in selected)
     legal_field = contextual_eligibility(field, profile or {})
-    legal_key = eligibility_key(legal_field, company, country)
+    legal_key = _eligibility_key(legal_field, company, country)
+    if eligibility_mismatch(legal_field, legal_key, country):
+        return
     if legal_key and legal_key.endswith(':limited'):
         legal_key = None
     binary = None
@@ -719,13 +765,19 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
     q = normalize(field.label).rstrip('?.: ')
     if not key and human_only(field):
         return None
+    legal_key = _eligibility_key(field, company, country)
+    if mismatch := eligibility_mismatch(field, legal_key, country):
+        return Answer(source='answer memory', reason=mismatch)
     explicit_rules = cfg.standard_answers[:cfg._private_rule_count] if cfg else ()
     explicit = configured_answer(field, q, explicit_rules, ats=ats, source_url=job.get('url'))
     workplace = workplace_answer(field, q, job, profile or {}, cfg) if cfg and ats != 'workday' else None
     if explicit and not workplace and (explicit.value or explicit.reason != 'Needs your answer: no unique matching option.'):
         return explicit
-    legal_key = eligibility_key(field, company, country)
     memory = memories.get(answer_key(legal_key)) if legal_key else None
+    qualified = legal_key and legal_key.startswith('work_authorization:') and legal_key.count(':') > 1
+    if (memory and legal_key.startswith('work_authorization:') and not qualified
+            and authorization_scope(memory['question'], company)):
+        memory = None
     sponsorship = legal_key and legal_key.startswith('visa_sponsorship:')
     if sponsorship:
         if ats == 'workday' and legal_key.split(':')[1] != country:
@@ -777,7 +829,7 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
                 return standard(value, 'Matched your work eligibility profile.', 'profile.' + legal_key.replace(':', '.'))
         return None
     # Country-specific legal answers use the dedicated timing and conflict checks above.
-    if ((not legal_key or not eligibility_profile_value(profile or {}, legal_key))
+    if (not qualified and (not legal_key or not eligibility_profile_value(profile or {}, legal_key))
             and (not key or key.startswith(('travel:', 'previous-employment:', FULL_TIME_DEGREE_ENROLLMENT + '\n')))
             and not human_only(field) and not job.get('posting_flag')):
         if resolved := memory_answer(field, job, memories, country):
@@ -809,6 +861,8 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
     if legal_key and (text := eligibility_profile_value(profile or {}, legal_key)):
         if (value := eligibility_choice(field, legal_key, text)) is not None:
             return standard(value, 'Matched your work eligibility profile.', 'profile.' + legal_key.replace(':', '.'))
+    if profile and qualified:
+        return Answer(source='answer memory', reason='Confirm the scope of your work authorization.')
     configured = explicit or (configured_answer(field, q, cfg.standard_answers, ats=ats, source_url=job.get('url')) if cfg else None)
     requires_review = EXPORT_QUESTION.fullmatch(q) or (key and key.startswith(
         ('cjis-requirement:', 'verify-identity-')))
@@ -817,10 +871,6 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
                       source='requirement proposal', needs_review=True)
     if configured is not None:
         return configured
-    if key and key.startswith('previous-employment:') and cfg:
-        if normalize(company) in {normalize(name) for name in cfg.previous_employers}:
-            return standard(remembered_choice(field, 'Yes'), 'Previous employer listed in profile.',
-                            'profile.previous_employers')
     requirement = requires_review or re.fullmatch(
         r'(?:(?:do|can|could|will|would) you (?:be able to )?(?:meet|satisfy|fulfill) '
         r'(?:all )?(?:the )?(?:[a-z-]+ ){0,4}requirements?(?: for (?:this|the) (?:role|job|position))?'
@@ -1001,6 +1051,7 @@ def response_draft(field, fact):
 
 def deck_evidence(rows, profile, store=None, scope=None):
     evidence = draft_evidence(rows, profile)
+    evidence['work_facts'] = work_facts(rows)
     evidence['responses'] = {r['key']: r for r in rows if r['key'].startswith('application.response.')
                              and r['source_kind'] in ('interview', 'user_edit') and usable(r)}
     evidence['experience'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
@@ -1130,11 +1181,37 @@ def salary_answer(f, q, job, cfg, *, approved=False):
     return a
 
 
+def work_answer(field, job, cfg, evidence):
+    if (field.type not in ('boolean', 'single_select') or field.survey or field.alternative_group
+            or question_context(field) or human_only(field) or clean_posting(field.label)[1]):
+        return None
+    section = normalize(field.section)
+    if OTHER_SUBJECT.search(section) or re.search(r'\b(?:dependents|references|manager|children|parents|relatives|family)\b', section):
+        return None
+    q = normalize(field.label).rstrip('?.: ')
+    company = normalize(job.get('company') or '')
+    prior = (field.name.removeprefix('formField-') != 'candidateIsPreviousWorker'
+             and previous_employment_question(field, q, company))
+    if result := employment_answer(q, company, prior, cfg, evidence):
+        yes, rows, reason = result
+        source = 'profile.previous_employers'
+    elif support := experience_support(q, evidence):
+        yes, rows, reason = True, [support], 'Direct experience in your profile.'
+        source = 'profile.work_evidence'
+    else:
+        return None
+    if (value := remembered_choice(field, 'Yes' if yes else 'No')) is not None:
+        return Answer(value=value, source=source, reason=reason, evidence=evidence_rows(rows), needs_review=True)
+    return None
+
+
 def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country, *, authorized=False):
     q = normalize(field.label).rstrip('?.: ')
     responses = evidence.get('responses')
     if responses and 'clearance' not in q and (row := responses.get(response_key(field, job))) and (draft := response_draft(field, row)):
         return draft
+    if answer := work_answer(field, job, cfg, evidence):
+        return answer
     if (country == 'United States' and country_name(profile.get('country') or '') == 'United States'
             and (state := normalize(profile.get('state') or '')) and state not in ('mt', 'montana')
             and 'work and reside from one of' in q and 'approved locations' in q
@@ -1437,11 +1514,11 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                     continue
                 if source == 'survey decline':
                     answers[field.id] = stored = Answer(reason='No unique decline option.').model_dump()
-            if source == 'profile.previous_employers' or (source == 'answer memory' and
+            if source in ('profile.previous_employers', 'profile.work_evidence') or (source == 'answer memory' and
                     (screen or '').startswith('previous-employment:')):
-                # Older cards treated absence from the profile list as a confirmed No.
+                # Recompute both polarities against the current work history.
                 stored = answers[field.id] = Answer(
-                    reason='Your profile does not confirm your work history with this employer.').model_dump()
+                    reason='Your current work history does not establish this answer.').model_dump()
             contact = source.removeprefix('profile.')
             refresh_contact = source.startswith('profile.') and (
                 contact in CONTACT_FIELDS and (profile.get(contact) or contact in getattr(memories, 'contact_history', ()))
