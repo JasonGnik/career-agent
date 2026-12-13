@@ -67,3 +67,11 @@ def test_phone_country_is_never_residence_on_refresh():
     profile = {'country': 'Canada', 'phone_country': 'United States'}
     refresh_profile_answers(form, job, answers, lambda: (profile, ApplyProfile(), {}))
     assert answers['phone']['value'] == 'United States'
+
+
+def test_project_context_is_retained_when_grouping_skill_questions():
+    job = key('Have you used Rust in projects?', 'boolean')
+    assert job.reusable
+    assert key('Have you used Rust on a project?', 'boolean').question_key == job.question_key
+    assert key('Have you used Rust?', 'boolean').question_key != job.question_key
+    assert key('Have you used Rust in production projects?', 'boolean').question_key != job.question_key

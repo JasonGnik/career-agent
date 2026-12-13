@@ -216,7 +216,7 @@ def _tool_pattern():
 
 _PRACTICE = frozenset("""
     experience experiences experienced background hands-on used use using worked work working
-    utilize utilized utilizing utilising utilised applied practice practiced done worked
+    utilize utilized utilizing utilising utilised applied practice practiced done usage utilised practiced practising
 """.split())
 _PROFESSIONAL = frozenset("""
     professional professionally workplace employment employed career occupations job jobs
@@ -234,6 +234,11 @@ _FRAME = _REQUEST | _PRACTICE | _PROFESSIONAL | _DURATION | frozenset("""
     tool technology software language skill skills capacity setting settings across gained
     environment environments context contexts answer whether toolkit day-to-day basis
     task tasks made make making carried out doing brought project projects
+    actually practically real-world applying
+    point specifically history already
+    toolset technologies tools including actively
+    built building delivered completed performed involve acquired
+    regularly situations codebase coding
 """.split())
 _WORD = re.compile(r'\.?[\w+#-]+(?:\.[\w+#-]+)*')
 
@@ -260,8 +265,15 @@ def skill_frame(q, kind, hint=''):
                         'prefer','can','could','may','typically','usually','only','normally'}):
         return None
     years = bool(terms & {'year','years','yrs'})
-    if terms & {'projects','project','task','tasks','day-to-day'}:
-        return None
+    qualifiers = {}
+    contexts = {
+        'project': {'project', 'projects'}, 'task': {'task', 'tasks'}, 'daily': {'day-to-day'},
+        'regular': {'regularly'}, 'coding': {'coding', 'codebase'},
+        'building': {'built','building'}, 'delivery': {'delivered','completed'},
+    }
+    for context, words in contexts.items():
+        if terms & words:
+            qualifiers[context] = 'required'
     if years and kind in ('boolean','single_select'):
         return None
     if not years and (kind not in ('boolean','single_select') or terms & _DURATION):
@@ -271,7 +283,7 @@ def skill_frame(q, kind, hint=''):
     if hint != family and dict(neighbors(masked)[:2]).get(family, 0.) < .50:
         return None
     professional = bool(terms & _PROFESSIONAL or re.search(r'\bat work\b|\bwork experience\b', rest))
-    slots = {'skill': SKILL_NAMES.get(item[0], item[0])}
+    slots = {'skill': SKILL_NAMES.get(item[0], item[0]), **qualifiers}
     if years:
         slots.update(unit='years', context='professional' if professional else 'general')
     elif professional:

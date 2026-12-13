@@ -161,3 +161,21 @@ def test_absence_requires_dated_roles():
     assert answer(question, employer, start) is None
     assert answer(question, employer, start, fact('experience.a.end', '2019')) is None
     assert answer(question, employer, start, fact('experience.a.end', '2024')).needs_review
+
+
+@pytest.mark.parametrize('prompt', [
+    'Has Acme ever employed you?',
+    'Were you previously on the payroll of Acme?',
+    'Did you work at Acme in the past?',
+    'At any point, were you an employee of Acme?',
+])
+def test_same_employer_binding_for_review_and_approval(prompt):
+    from career_agent.question_families import classify
+
+    job = {'company': 'Acme'}
+    standard = classify(field('Have you ever worked at Acme?'), job)
+    assert classify(field(prompt), job).question_key == standard.question_key
+    assert answer(prompt, company='Acme', previous=['Acme']).value == 'Yes'
+    absent = answer(prompt, company='Acme', previous=['Northwind'])
+    assert absent.value == 'No' and absent.needs_review and absent.evidence
+    assert answer(prompt, company='Acme Labs', previous=['Northwind']) is None

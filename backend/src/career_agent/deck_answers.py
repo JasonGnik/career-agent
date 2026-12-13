@@ -1193,8 +1193,10 @@ def work_answer(field, job, cfg, evidence):
         return None
     q = normalize(field.label).rstrip('?.: ')
     company = normalize(job.get('company') or '')
+    from .question_families import classify
+
     prior = (field.name.removeprefix('formField-') != 'candidateIsPreviousWorker'
-             and previous_employment_question(field, q, company))
+             and classify(field, job).family == 'employment.previous')
     if result := employment_answer(q, company, prior, cfg, evidence):
         yes, rows, reason = result
         source = 'profile.previous_employers'

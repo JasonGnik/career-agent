@@ -139,19 +139,33 @@ def legal_concept(q, country):
 
 
 def prior_employment(q, company):
-    if not company or re.search(r'\b(?:another|previous|prior|former) employer\b', q):
+    """Bind the employer before parsing tense. Unknown role qualifiers stay scoped."""
+    if not company or re.search(r'\b(?:worked?|working) with\b', q):
         return False
-    if 'worked with' in q or 'work with' in q:
+    target = r'(?<!\w)' + re.escape(company) + r"(?!\w)"
+    phrase, count = re.subn(target, 'organization', q)
+    if not count:
+        phrase, count = re.subn(r'\b(?:our company|this company|this employer|our organization|here|us)$',
+                                'organization', phrase)
+    if count != 1 or re.search(r'\d|[&;/]', phrase):
         return False
-    q = re.sub(r'(?<!\w)' + re.escape(company) + r'(?!\w)', 'employer', q)
-    terms = words(q)
-    if not terms & {'employer', 'here', 'us'} or not terms & {
-            'ever', 'prior', 'previously', 'former', 'before', 'previous', 'past'}:
+    terms = words(phrase.replace("'s", ''))
+    if terms - words(
+            'have has had you your been were was did do are a an the employee employees employer employers '
+            'employment employed employ worked work staff payroll member job position role held hold organization '
+            'at by with for of us here our company ever in before prior previously former formerly previous past '
+            'time any point once earlier as part on to now joining from this during career history '
+            'please tell indicate confirm whether there one list include included'):
         return False
-    return bool(terms & {'employed', 'worked', 'employee', 'work', 'employment'} and not terms - words(
-        'have has had you your been were did do are a an the employee employment employer employed worked work '
-        'at by with for of us here our company ever in before prior previously former previous past time any point '
-        'please tell indicate confirm whether'))
+    if not terms & {'employee','employees','employment','employed','employ','worked','work','staff','payroll',
+                    'job','position','role','employer','employers'}:
+        return False
+    if not terms & {'ever','prior','previously','former','formerly','before','previous','past','once','earlier',
+                    'worked','was','were','did','had','held','history'} and 'been' not in terms:
+        return False
+    if terms & {'now','joining'}:
+        return False
+    return True
 
 
 def clearance_concept(q):
