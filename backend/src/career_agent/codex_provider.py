@@ -1,15 +1,64 @@
 """Adapt subscription CLI responses to the existing model message boundary."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .config import CLI_SETUP, readiness
-from .providers import BudgetStop, ModelReply, forces_tool
+from .providers import BudgetStop, ModelReply, ProviderLimit, forces_tool
 from .store import ident
+
+
+class SubscriptionLimit(ProviderLimit):
+    """The CLI reported a limit. Keep raw diagnostics out of the run trace."""
+
+
+def retry_delay(message):
+    relative = re.search(r'(?:retry[-_ ]after(?:_seconds)?|try again in|resets? in)[" :=]*'
+                         r'(\d+(?:\.\d+)?)\s*(ms|h|m|s)?', message, re.I)
+    if relative:
+        return float(relative[1]) * {'h': 3600, 'm': 60, 'ms': .001}.get((relative[2] or '').lower(), 1)
+    epoch = re.search(r'resets?[_ ]?at[" :=]+(\d{10})\b', message, re.I)
+    if epoch:
+        return max(1, int(epoch[1]) - time.time())
+    # Codex prints local time and adds an ordinal date for later days.
+    # Claude Code prints a clock followed by the user's IANA time zone.
+    clock = re.search(r'(?:try again at|resets?(?: at)?) (?:(\w{3} \d{1,2})(?:st|nd|rd|th)?(?:, (\d{4})| at) )?'
+                      r'(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?', message, re.I)
+    if clock:
+        try:
+            now = datetime.now(ZoneInfo(clock[6]) if clock[6] else None)
+            date = now.date()
+            if clock[1]:
+                date = datetime.strptime(f'{clock[1]} {clock[2] or now.year}', '%b %d %Y').date()
+                if not clock[2] and date < now.date():
+                    date = date.replace(year=now.year + 1)
+            hour = int(clock[3]) % 12 + (12 if clock[5].lower() == 'pm' else 0)
+            reset = datetime(date.year, date.month, date.day, hour, int(clock[4] or 0), tzinfo=now.tzinfo)
+            if not clock[1] and reset + timedelta(minutes=1) < now:
+                reset += timedelta(days=1)
+            return max(1, reset.timestamp() - now.timestamp())
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+    if re.search(r'weekly|week[-_ ]?limit', message, re.I):
+        return 7 * 86400
+    if re.search(r'usage[-_ ]?(?:limit|exhausted)|session limit|hit your limit|out of credits|quota', message, re.I):
+        return 5 * 3600
+    return None
+
+
+def cli_failure(message):
+    if re.search(r'rate[-_ ]?limit|usage[-_ ]?(?:limit|exhausted)|(?:weekly|session) limit|hit your limit|'
+                 r'out of credits|quota[-_ ]?(?:exhausted|exceeded)|too many requests|'
+                 r'(?:^|\bhttp|\berror|\bmessage|\bstatus(?:_code)?)[" :=]*429\b', message, re.I | re.M):
+        raise SubscriptionLimit(retry_delay(message))
+    raise ValueError('CLI generation failed')
 
 
 def codex_env():
@@ -97,7 +146,7 @@ class SubscriptionProvider:
             self.check_configuration()
             self.store.event(self.scope, self.run_id, 'model_request', {**meta, 'tools': names})
             try:
-                reply = self.invoke(prompt, schema, options)
+                reply, usage = self.invoke(prompt, schema, options)
                 tool, content = reply['tool'], reply['content']
                 if tool not in choices or not isinstance(content, str):
                     raise ValueError()
@@ -108,6 +157,10 @@ class SubscriptionProvider:
                     blocks = [dict(type='tool_use', id=ident(), name=tool, input=args)]
                 else:
                     blocks = [dict(type='text', text=content)]
+            except SubscriptionLimit as exc:
+                self.store.event(self.scope, self.run_id, 'request_error',
+                                 {**meta, 'error_type': 'SubscriptionLimit', 'retry_after': exc.retry_after})
+                raise
             except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
                 self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'error_type': type(exc).__name__})
                 raise RuntimeError(f'{self.model} could not return a valid response. Check CLI setup and plan limits.') from None
@@ -118,10 +171,17 @@ class SubscriptionProvider:
         else:
             response_trace = {'blocks': blocks}
         self.store.event(self.scope, self.run_id, 'model_response', {**meta, **response_trace, 'stop_reason': stop_reason})
-        self.store.event(self.scope, self.run_id, 'usage', {**meta, 'estimated_usd': 0,
-                         'pricing_basis': f'{self.model} subscription (token usage unavailable)',
+        if not isinstance(usage, dict):
+            usage = {}
+        tokens = {k: usage[k] for k in ('input_tokens', 'output_tokens', 'cache_creation_input_tokens',
+                                         'cache_read_input_tokens') if type(usage.get(k)) is int and usage[k] >= 0}
+        cached = usage.get('cached_input_tokens')
+        if type(cached) is int and 0 <= cached <= tokens.get('input_tokens', 0):
+            meta['cached_input_tokens'] = cached
+        self.store.event(self.scope, self.run_id, 'usage', {**meta, **tokens, 'estimated_usd': 0,
+                         'pricing_basis': f'{self.model} subscription' + ('' if tokens else ' (token usage unavailable)'),
                          'latency_ms': round((time.monotonic() - started) * 1000)})
-        return ModelReply(blocks, stop_reason=stop_reason, call_id=call_id)
+        return ModelReply(blocks, stop_reason=stop_reason, call_id=call_id, **tokens)
 
 
 class CodexProvider(SubscriptionProvider):
@@ -135,17 +195,30 @@ class CodexProvider(SubscriptionProvider):
         schema_path = Path(workdir) / 'schema.json'
         output = Path(workdir) / 'reply.json'
         schema_path.write_text(json.dumps(schema), encoding='utf-8')
-        subprocess.run([
-                self.executable, 'exec', '--ignore-user-config', '--ignore-rules',
+        result = subprocess.run([
+                self.executable, 'exec', '--json', '--ignore-user-config', '--ignore-rules',
                 '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check',
                 '-c', 'approval_policy="never"', '-c', 'forced_login_method="chatgpt"',
                 '-c', 'cli_auth_credentials_store="auto"',
                 '-c', 'web_search="disabled"', '--disable', 'shell_tool', '--disable', 'shell_snapshot',
                 '--disable', 'hooks', '--disable', 'plugins', '--disable', 'multi_agent_v2',
                 '--output-schema', str(schema_path), '-o', str(output), '-',
-            ], input=prompt, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                check=True, timeout=120, **options)
-        return json.loads(output.read_text(encoding='utf-8'))
+            ], input=prompt, capture_output=True, timeout=120, **options)
+        usage = {}
+        for line in (result.stdout or '').splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get('type') == 'turn.completed':
+                usage = event.get('usage') or {}
+            elif event.get('type') == 'turn.failed':
+                cli_failure(line + '\n' + (result.stderr or ''))
+        if result.returncode or not output.exists():
+            cli_failure((result.stderr or '') + '\n' + (result.stdout or ''))
+        return json.loads(output.read_text(encoding='utf-8')), usage
 
 
 class ClaudeProvider(SubscriptionProvider):
@@ -159,8 +232,10 @@ class ClaudeProvider(SubscriptionProvider):
             self.executable, '-p', '--tools', '', '--strict-mcp-config', '--disallowedTools', 'mcp__*',
             '--setting-sources', '',
             '--no-session-persistence', '--output-format', 'json', '--json-schema', json.dumps(schema),
-        ], input=prompt, capture_output=True, check=True, timeout=120, **options)
+        ], input=prompt, capture_output=True, timeout=120, **options)
+        if result.returncode:
+            cli_failure((result.stderr or '') + '\n' + (result.stdout or ''))
         response = json.loads(result.stdout)
         if response['is_error']:
-            raise ValueError()
-        return response['structured_output']
+            cli_failure(result.stdout)
+        return response['structured_output'], response.get('usage') or {}

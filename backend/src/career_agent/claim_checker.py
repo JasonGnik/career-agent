@@ -1,5 +1,7 @@
 """Shared semantic qualification checks. Only the caller selects admissible profile facts."""
 import re
+import json
+import hashlib
 from collections import defaultdict
 from copy import deepcopy
 from functools import lru_cache
@@ -56,7 +58,7 @@ def response_issue(exc):
 _tool_schema = lru_cache(maxsize=64)(transform_schema)
 
 
-def metered_calls(store, scope, run_id, *, job_id=None):
+def metered_calls(store, scope, run_id, *, job_id=None, replies=None):
     providers = {}
 
     def call(step, context):
@@ -79,8 +81,16 @@ def metered_calls(store, scope, run_id, *, job_id=None):
                         'wording change within the following rules. ')
         system = boundary + step.prompt
         try:
-            raw = structured_result(store, scope, run_id, providers[key], tool, context, system,
-                                    step.stage, step.limit)
+            if replies is not None:
+                signature = json.dumps([tool, system, context, key], sort_keys=True)
+                digest = hashlib.sha256(signature.encode()).hexdigest()
+            if replies is not None and digest in replies:
+                raw = replies[digest]
+            else:
+                raw = structured_result(store, scope, run_id, providers[key], tool, context, system,
+                                        step.stage, step.limit)
+                if replies is not None:
+                    replies[digest] = raw
             # Batch rows are validated independently below so an invalid sibling cannot
             # force a second generation for rows that already passed.
             if step.schema in BATCH_ROWS or step.schema is StrictReview:

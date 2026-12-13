@@ -7,13 +7,14 @@ from threading import Condition, Event
 import httpx
 
 from ..job_identity import canonical_posting
-from ..providers import BudgetStop
+from ..providers import BudgetStop, ProviderLimit
+from ..config import CLI_SETUP
 from ..posting_guard import clean_posting
 from .backlog import Backlog, SEEN, company_key
 from .job_key import job_key
 from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
-from .criteria import matches_title, rejection, rule_checks, title_patterns
+from .criteria import JobRecord, matches_title, rejection, rule_checks, title_patterns
 from .model import judge, rewrite
 from .outcome import feed_warning, finished_outcome
 from .preferences import eligibility, load_preferences
@@ -216,6 +217,10 @@ class Branch:
                 stats.good_saved += 1
                 stats.above_threshold += int(verdict.scores.overall >= g.criteria.apply_threshold)
                 self.event('save', **identity, job_id=saved, position=g.backlog.save_position(g.run_id, saved))
+        except ProviderLimit as exc:
+            with g.admissions.lock:
+                g.admissions.halt('provider_limit')
+                g.refused.append((exc, asdict(job)))
         except BudgetStop:
             g.admissions.halt('budget_stop')
             raise
@@ -256,6 +261,7 @@ class Finder:
         self.store, self.scope, self.run_id = store, scope, run_id
         self.criteria, self.provider, self.sources = criteria, provider, sources
         self.check_link = check_link
+        self.refused = []
         self.preferences = load_preferences(store, scope)
         self.today = datetime.now(timezone.utc)
         if criteria.local_workplace is None:  # Legacy criteria use UTC calendar days.
@@ -283,22 +289,39 @@ class Finder:
             else:
                 active.append(source)
         branches, rewrite_cost = [], 0
+        remaining = []
         if active:
             try:
-                self.event('rewrite_started')
-                reply = rewrite(self.provider, c)
-                rewrite_cost = reply.cost
-                titles = reply.value.titles if reply.value else (c.seed_titles or c.target_roles)
+                pending = self.store.get(self.scope, 'finder_retry', self.run_id)
+                if pending:
+                    titles = pending['titles']
+                    routes = {r: Stats(**stats) for r, stats in pending['routes'].items()}
+                    self.admissions.saved = sum(stats.good_saved for stats in routes.values())
+                elif getattr(self.provider, 'name', None) in CLI_SETUP:
+                    titles = list(dict.fromkeys(c.seed_titles + c.target_roles))
+                else:
+                    self.event('rewrite_started')
+                    reply = rewrite(self.provider, c)
+                    rewrite_cost = reply.cost
+                    titles = reply.value.titles if reply.value else (c.seed_titles or c.target_roles)
+                    self.event('rewrite', titles=titles, fallback=reply.value is None, reason=reply.error,
+                               stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
                 self.patterns = title_patterns(c, titles)
-                self.event('rewrite', titles=titles, fallback=reply.value is None, reason=reply.error,
-                           stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
                 # Interleave routes so direct searches can start alongside the board searches.
                 queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
                            for source in active]
                 branches = [Branch(self, query, source) for group in zip_longest(*queries)
                             for source, query in zip(active, group) if query is not None]
                 self.backlog.archive_expired(c, self.today)
-                self.fan_out(branches)
+                if pending:
+                    remaining = pending['jobs']
+                    while remaining and not self.admissions.stop.is_set():
+                        job = JobRecord(**remaining.pop(0))
+                        branch = Branch(self, job.title, self.sources[job.route])
+                        branch.stats = routes[job.route]
+                        branch.consider(job)
+                if not self.admissions.stop.is_set():
+                    self.fan_out(branches)
             except BudgetStop as exc:
                 self.admissions.halt('budget_stop')
                 self.event('budget_stop', reason=str(exc))
@@ -307,6 +330,13 @@ class Finder:
                 self.event('rewrite_error', error_type=type(exc).__name__)
         for branch in branches:
             routes[branch.source.route].add(branch.stats)
+        if self.refused:
+            jobs = [row for _, row in self.refused]
+            jobs.extend(remaining)
+            self.store.put(self.scope, 'finder_retry', self.run_id, dict(titles=titles, jobs=jobs,
+                           routes={r: asdict(stats) for r, stats in routes.items()}))
+            raise max((exc for exc, _ in self.refused), key=lambda e: e.retry_after or 0)
+        self.store.remove(self.scope, 'finder_retry', self.run_id)
         self.event('rank_started')
         ranked, trimmed = self.backlog.rank(c, self.today)
         self.event('rank', ranked=[{'id': r['id'], 'score': r['overall']} for r in ranked], trimmed=trimmed)

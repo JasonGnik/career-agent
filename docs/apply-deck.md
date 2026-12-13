@@ -33,7 +33,9 @@ The file overlays the existing application profile for deck preparation. Missing
 
 ## Review and cost
 
-Each card shows job details on the left and the outstanding questions together on the right. The worker fills the original employer fields from your profile and saved answers. New proposals appear in the answer box with their source. **Yes** confirms the answers and authorizes submission when live mode is enabled. **No** skips the application. **Y** and **N** make the same decisions as the buttons. **E** opens and focuses the cover letter. Open **Tracker** from the review bar to see confirmed submissions and applications still in progress.
+The worker fills known employer fields from your profile and saved answers. Opening a card or a manual row makes no model request. In Finder, **Yes** moves preparation and any needed answer drafting ahead of background work. A Yes on the labeling screen only records a label.
+
+For a card with unanswered prose questions, **Yes, draft answers** starts writing and checking immediately. Review the result and fill any gaps. You can also enter your own answers. **Yes — Apply** authorizes the reviewed application and moves it ahead of background work. Submission requires separate permission. **No** skips the application. **Y** and **N** match the buttons. **E** opens the cover letter. Open **Tracker** to see submitted and in-progress applications.
 
 After the cards, open a row under **Needs attention / manual** to see the worker’s reason, missing field labels, and any screenshot or readback. Workday cards use the public posting. The questions appear after Yes opens the employer form. If a question needs you, it returns at the end of the review stack. Choose **Continue application** to use your answer on the open tab, or **Answer later** to move it to the end again. Closing the application or restarting the worker requires manual follow-up.
 
@@ -47,7 +49,7 @@ To record answers you already confirmed without approving a prepared card, use `
 
 Fresh preparation uses the bundled `backend/letter-template.example.md` as the fallback. Use **Your application answers** to edit the template saved at `$CAREER_DATA_DIR/letter-template.md`. The approved letter fills `{role}` and `{company}` from the posting using string substitution. Custom templates can also use `{name}`. An older private template with `{reason}` or `{proof}` falls back to the bundled letter and shows a note on the card. Update the private template to use it again.
 
-The deck proposes the rendered letter for job-specific free-text prompts such as “Why this company?” and “Anything else?” Review each proposal in its own field. Letter and answer preparation make zero model calls. Previously prepared cards retain their reviewed drafts. Edit an old draft on its card or refresh an eligible dry-run card with the CLI to pick up the latest template and intake.
+The deck proposes the rendered letter for job-specific free-text prompts such as “Why this company?” and “Anything else?” Review each proposal in its own field. Template rendering and profile lookups make zero model calls. Previously prepared cards retain their reviewed drafts. Edit an old draft on its card or refresh an eligible dry-run card with the CLI to pick up the latest template and intake.
 
 ## Browser execution
 
@@ -106,9 +108,17 @@ Open **Your application answers** on `/apply` to edit contact details, reusable 
 
 On `/apply` and `/tracker`, each **Needs attention / manual** row names the board (or the posting’s hostname) and gives the next step. Open the row for the posting link and your proposed materials. **Copy proposed answers** copies the full list. Choose a question under **Answers to copy** to copy just its value, or use **Copy proposed cover letter** for the letter. For an aggregator listing, follow its application link to the employer. Complete Workday email verification when the employer requests it. A completed dry run stays in the dry-run group, and a dry run with required gaps appears in manual follow-up.
 
-### Optional Codex model provider
+### Subscription providers and retries
 
-Anthropic is the default. To use your own ChatGPT plan for model calls, install
+Anthropic remains the default. In **Settings** or **Career interview → Model and search**, select **Codex CLI** or **Claude Code CLI**, test the connection and save. Enable live mode to allow model calls. For Claude Code, sign in with `claude auth login` using your Claude subscription. The server environment equivalent is `CAREER_MODEL_PROVIDER=claude`. CLI sign-in checks do not estimate remaining usage. Token counts appear in usage events when available. There is no automatic switch to a paid API.
+
+Subscription Finder searches use your configured titles. Title, location, pay, experience and duplicate checks run before judging. A provider rate or usage error puts the affected Finder search or answer draft back in the worker queue. The worker honors a reported retry delay or reset time. Without a hint, rate errors start at five seconds and double up to fifteen minutes. Exhausted CLI usage defaults to a five-hour retry, or seven days for an explicit weekly limit. No delay applies before an error. Other work can continue. Keep the worker running or restart it to pick up queued retries.
+
+The worker retries refused postings before resuming discovery. Discovery may repeat searches, including paid search if configured. Draft retries reuse completed steps for unchanged inputs under the same spending cap. Switching providers stops automatic replay under the new provider. These retries cover the app queue. Standalone model commands and explicit bulk backfills run outside it.
+
+### Codex setup
+
+To use your own ChatGPT plan for model calls, install
 the [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode) and put
 `codex` on the backend user's PATH. Sign in with `codex login` on a machine with
 a browser or `codex login --device-auth` on a headless machine. In the backend

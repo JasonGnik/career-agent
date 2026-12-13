@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, Check, FileUp, Linkedin } from 'lucide-react';
 import { api } from '../api';
 import { CommandBar } from '../shell';
+import { Gmail } from '../settings/gmail';
 import { ProviderForm, useSettings } from '../settings/provider';
 import type { InterviewQuestion } from '../types';
 import { MissingFact, loadFacts, type Fact } from './missing-fact';
@@ -229,7 +230,10 @@ export default function InterviewPage() {
         </select>
       </header>
       {topic === 'provider' ? <>
-        {settings ? <ProviderForm settings={settings} onSettings={setSettings} />
+        {settings ? <>
+          <ProviderForm settings={settings} onSettings={setSettings} />
+          <Gmail settings={settings} />
+        </>
           : <p role={settingsError ? 'alert' : 'status'}>{settingsError || 'Loading settings…'}</p>}
         <button className="interview-link" onClick={() => navigate('documents')}>Back to résumé <ArrowRight size={16} /></button>
       </> : <section className="conversation" aria-label="Interview conversation" aria-busy={busy}>

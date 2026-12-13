@@ -13,6 +13,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from urllib.parse import parse_qs, urlsplit
 
+from .composio_gmail import ComposioGmail
 from .private_handoff import consume
 
 DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
@@ -130,6 +131,17 @@ def _words(text):
     return ' ' + ' '.join(words) + ' '
 
 
+class DirectMessages:
+    def __init__(self, service):
+        self.api = service.users().messages()
+
+    def search(self, query, limit):
+        return self.api.list(userId='me', q=query, maxResults=limit, includeSpamTrash=False).execute()
+
+    def message(self, message_id):
+        return self.api.get(userId='me', id=message_id, format='full').execute()
+
+
 class GoogleTools:
     def __init__(self, data_dir, *, store=None, scope=None, run_id=None, service_factory=None):
         self.home = Path(data_dir) / 'google'
@@ -175,7 +187,23 @@ class GoogleTools:
         if self.store and self.scope and self.run_id:
             self.store.event(self.scope, self.run_id, 'google_tool', {'tool': tool, **payload})
 
+    def gmail_settings(self):
+        path = self.home / 'gmail.json'
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def save_gmail(self, **updates):
+        private_write(self.home / 'gmail.json', json.dumps({**self.gmail_settings(), **updates}))
+
+    def messages(self):
+        state = self.gmail_settings()
+        if state.get('provider') == 'composio':
+            return ComposioGmail(state.get('account'))
+        return DirectMessages(self.service('gmail', 'v1'))
+
     def status(self, *, refresh=True):
+        state = self.gmail_settings()
+        if state.get('provider') == 'composio':
+            return {'connected': ComposioGmail(state.get('account')).connected}
         if not (self.home / 'token.json').exists(): return {'connected': False, 'reason': 'Sign-in required'}
         try:
             creds = self.credentials(refresh=refresh)
@@ -235,12 +263,12 @@ class GoogleTools:
         since = min(stamp for _, stamp, _, _ in applications)
         candidates = [(key, stamp, _words(company), _words(role))
                       for key, stamp, company, role in applications]
-        api = self.service('gmail', 'v1').users().messages()
+        api = self.messages()
         query = f'after:{since // 1000 - 1} -in:sent -in:drafts {{application interview applying candidacy}}'
-        rows = api.list(userId='me', q=query, maxResults=50, includeSpamTrash=False).execute()
+        rows = api.search(query, 50)
         updates = []
         for item in rows.get('messages', []):
-            message = api.get(userId='me', id=item['id'], format='full').execute()
+            message = api.message(item['id'])
             content = _application_content(message)
             words = _words(content)
             received = int(message.get('internalDate') or 0)
@@ -258,11 +286,11 @@ class GoogleTools:
             raise ValueError('Expected sender email or domain')
         if type(after_epoch) is not int or after_epoch <= 0 or not 1 <= limit <= 10:
             raise ValueError('Expected positive timestamp and limit 1–10')
-        api = self.service('gmail', 'v1').users().messages()
-        rows = api.list(userId='me', q=f'from:({sender}) after:{after_epoch}', maxResults=limit, includeSpamTrash=False).execute()
+        api = self.messages()
+        rows = api.search(f'from:({sender}) after:{after_epoch}', limit)
         result = []
         for item in rows.get('messages', []):
-            message = api.get(userId='me', id=item['id'], format='full').execute()
+            message = api.message(item['id'])
             content = _application_content(message)
             result.append({'id': message['id'], 'received_ms': message.get('internalDate'),
                            'classification': classify_application_message(content)})

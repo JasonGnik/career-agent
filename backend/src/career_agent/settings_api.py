@@ -15,9 +15,11 @@ from starlette.concurrency import run_in_threadpool
 from .config import HAIKU, MODEL_RATES, environment_settings, provider_settings, readiness, resolve_settings, settings
 from .deck_browser import submit_enabled
 from .provider_health import Connection, check_connection
+from .composio_gmail import ComposioGmail
 from .google_tools import GoogleTools, connect, private_write
 from .models import StrictModel
 
+GmailProvider = Literal['direct', 'composio']
 Provider = Literal['anthropic', 'codex', 'openai', 'claude']
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 FIELDS = {
@@ -64,6 +66,8 @@ class PublicSettings(StrictModel):
     submit_enabled: bool
     gmail_connected: bool
     gmail_configured: bool
+    gmail_provider: GmailProvider
+    composio_configured: bool
 
 
 def locked_fields():
@@ -149,9 +153,15 @@ def settings_router(store):
             read_only=len(locked) == len(FIELDS),
             live_enabled=values['CAREER_ALLOW_LIVE'] == '1',
             submit_enabled=submit_enabled(),
+            gmail_provider=google.gmail_settings().get('provider', 'direct'),
+            composio_configured=ComposioGmail().configured,
             gmail_connected=google.status(refresh=False)['connected'],
             gmail_configured=(google.home / 'client_secret.json').is_file(),
         )
+
+    @router.get('/cli')
+    def cli_status():
+        return {name: check_connection({'CAREER_MODEL_PROVIDER': name}).code for name in ('codex', 'claude')}
 
     @router.post('/test')
     async def test_connection(request: Request) -> Connection:
@@ -195,8 +205,15 @@ def settings_router(store):
                 pending = None
 
     @router.post('/gmail/connect')
-    def start():
+    def start(provider: GmailProvider = 'direct'):
         nonlocal pending
+        if provider == 'composio':
+            try:
+                url, account = ComposioGmail().link()
+                google.save_gmail(pending=account)
+                return {'url': url}
+            except Exception:
+                raise HTTPException(409, 'Could not start Composio sign-in. Check your project key and Gmail auth config.') from None
         if not (google.home / 'client_secret.json').is_file():
             raise HTTPException(409, 'Add a Google Desktop OAuth client at google/client_secret.json in your data folder.')
         with lock:
@@ -213,9 +230,18 @@ def settings_router(store):
         return {'url': url}
 
     @router.post('/gmail/check')
-    def check():
+    def check(provider: GmailProvider = 'direct'):
         try:
-            google.check_connection()
+            state = google.gmail_settings()
+            if provider == 'composio':
+                account = state.get('pending') or state.get('account')
+                if not ComposioGmail(account).email():
+                    raise ValueError('Gmail did not return a mailbox.')
+                google.save_gmail(provider=provider, account=account, pending=None)
+            else:
+                google.check_connection()
+                if state:
+                    google.save_gmail(provider=provider, pending=None)
         except Exception:
             raise HTTPException(409, 'Gmail could not be verified. Finish sign-in or reconnect.') from None
         return {'connected': True}

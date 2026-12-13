@@ -131,3 +131,44 @@ test('new providers show CLI login instructions and save OpenAI settings without
   await expect(page.getByRole('radio', { name: 'OpenAI' })).toBeChecked();
   await expect(key).toHaveAttribute('placeholder', 'Set');
 });
+
+test('active provider and local CLI login state remain distinct from an unsaved selection', async ({page}) => {
+  await page.route('**/api/settings', r => r.fulfill({json:{
+    model_provider:'anthropic', locked:[], read_only:false, live_enabled:false, codex_available:true,
+    run_cap_usd:1, total_cap_usd:10, input_rate:1, output_rate:5,
+  }}));
+  await page.route('**/api/settings/cli', r => r.fulfill({json:{codex:'ok', claude:'missing_cli'}}));
+  await page.goto('/settings');
+  await page.getByRole('radio', {name:'Codex CLI'}).check();
+  await expect(page.getByText('Active provider · Anthropic')).toBeVisible();
+  await expect(page.getByText('Codex CLI · Signed in')).toBeVisible();
+  await expect(page.getByText('Claude Code CLI · Not installed')).toBeVisible();
+});
+
+test('Gmail can switch to Composio during onboarding and retain it in Settings', async ({page}) => {
+  const settings = {
+    model_provider: 'anthropic', locked: [], read_only: false, live_enabled: false,
+    gmail_provider: 'direct', gmail_connected: true, composio_configured: true, gmail_configured: true,
+  };
+  await page.route('**/api/**', r => r.abort());
+  await page.route('**/api/profile/onboarding', r => r.fulfill({json: {questions: [], documents: []}}));
+  await page.route('**/api/settings', r => r.fulfill({json: settings}));
+  await page.route('**/api/settings/gmail/connect?provider=composio', r =>
+    r.fulfill({json: {url: 'https://connect.composio.dev/link/ln_fixture'}}));
+  await page.route('**/api/settings/gmail/check?provider=composio', r => {
+    settings.gmail_provider = 'composio';
+    return r.fulfill({json: {connected: true}});
+  });
+  await page.goto('/interview#provider');
+  const composio = page.getByRole('radio', {name: 'Composio'});
+  await composio.check();
+  await expect(page.getByText(/Direct OAuth stays active/)).toBeVisible();
+  await page.getByRole('button', {name: 'Connect Gmail'}).click();
+  await expect(page.getByRole('link', {name: 'Continue to Composio'}))
+    .toHaveAttribute('href', 'https://connect.composio.dev/link/ln_fixture');
+  await page.getByRole('button', {name: 'Check connection'}).click();
+  await expect(page.getByRole('button', {name: 'Reconnect'})).toBeVisible();
+  await page.goto('/settings');
+  await expect(composio).toBeChecked();
+  await expect(page.getByText(/Messages and codes pass through Composio/)).toBeVisible();
+});
