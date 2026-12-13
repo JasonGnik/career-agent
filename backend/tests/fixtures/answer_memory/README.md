@@ -85,3 +85,55 @@ digest. Use a full clone in the protected job.
 The operator controls access and limits submission to one revision per campaign.
 Detailed outputs are discarded. Without a sealed bundle, evaluation stops with
 exit 3. Passing public checks alone cannot certify the held-out partition.
+
+## Preparing an independent bundle
+
+Write the ten suite arrays in a private directory outside the checkout. Use
+independent questions, approvals, employers and scopes. From backend, run
+
+```sh
+.venv/bin/python scripts/build_answer_memory_fixtures.py heldout /secure/author /secure/bundle
+```
+
+The output directory must be new. The generator preserves authored labels and
+adds default synthetic evidence where omitted. Supply an `apply_profile` object
+and `resume_text` string to customize it. Include dated jobs in the format
+`Company | Title | 2019 - 2022`. The worker imports the text into profile facts
+and loads the application profile in a separate store for each case. Verify
+that background facts neither contradict an approval nor independently answer
+a required gap. Pin the resulting manifest separately before mounting.
+
+Each missing-facts row has three fields. Number them 1 through 3 in input order.
+Group those numbers by equivalent assertion in `expected`. For example,
+`[[1,3],[2]]` means the first and third fields share one ask. Every number
+must occur once. Group order and member order have no significance. A missing
+occurrence costs gap recall. Only an unsupported automatic draft counts as a
+false fill. Review suggestions still face the choice and safety checks.
+
+## Previous employment
+
+For a complete career record, an absent employer supports a reviewable No
+with a citation to a candidate resume employer or application employment
+entry. A direct compatible approval still takes precedence. A missing or
+ambiguous choice cannot be repaired by guessing. An incomplete, undated or
+missing history requires an ask when no other evidence answers the question.
+
+The generator defaults matching rows to `history_status` of `complete`.
+It supplies dated roles through the evaluation year and matching
+`previous_employers` and, where applicable, `current_company` entries.
+For custom evidence, use one line per role, such as
+`Oak Supply | Audit Assistant | 2017 - 2019`. Include every career year
+and identify any omissions in the resume itself. Set `history_status` to
+`incomplete`, `undated` or `missing` for abstention controls.
+
+For `employment.previous`, the packager adds `expected.review` for
+complete-history isolation rows and negative rows with change `employer`
+or `changed_assertion`. Use those changes for prior-employment questions
+where the employer is absent from the candidate's own record. The value is
+the target control's No option ID or the literal No for a boolean. Only the
+deck draft may suggest it. The resolver must still withhold unsupported reuse.
+Uncited suggestions, wrong options, missing required suggestions and automatic
+fills fail existing checks. Foreign retrieval still fails isolation.
+
+Run the harness controls separately from the product comparison with
+`uv run --locked pytest -q tests/test_eval_answer_memory.py -k "not test_release_metrics"`.

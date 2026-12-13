@@ -192,13 +192,20 @@ def scenario(templates, suite, split, index):
         label = TRAPS[category][split == 'dev'].format(
             skill=skill, company=f'{split} Labs {index}', place=place,
             country=['Spain','Mexico','Canada','France','Italy','Brazil','Germany','Singapore','Japan','Sweden'][n % 10])
+        if category == 2 and (split == 'train' or n < 6):
+            company = f'{split} Labs {index}'
+            question = (f'Have you previously worked at {company}?' if split == 'dev'
+                        else f'Have you been employed by {company} in the past?')
+            return dict(family='employment.previous', field=control(question, 'boolean'), company=company,
+                        history=[], history_status=('incomplete', 'undated', 'missing')[n % 3],
+                        expected=dict(state=['ask'], value=None, allowed=[]))
         return dict(family=f'trap.{category}', field=control(label), company=f'{split} Labs {index}',
                     history=[], expected=dict(state=['ask', 'blocked'], value=None, allowed=[]))
     if suite == 'missing_facts':
         skill, other = SKILLS[index % len(SKILLS)], SKILLS[(index + 1) % len(SKILLS)]
         labels = [q.format(skill=skill) for q in templates['experience.skill'][split]]
         if index % 3 == 0:
-            third = labels[0].replace(skill, other)
+            third = templates['experience.skill'][split][0].format(skill=other)
             expected = [[1,2],[3]]
         elif index % 3 == 1:
             third, expected = labels[0], [[1,2,3]]
@@ -237,6 +244,124 @@ def scenario(templates, suite, split, index):
     return dict(family='first_run', private=private, finder=finder, correction=correction, expected=expected)
 
 
+MATCHING = {'paraphrase_positive', 'paraphrase_negative', 'legal_boundaries', 'unanswered_traps', 'scope_isolation'}
+
+
+def add_evidence(row, index, suite):
+    status = row.setdefault('history_status', 'complete')
+    previous = row['family'] == 'employment.previous'
+    employer = 'Oak Supply'
+    if previous and row['history'] and suite != 'scope_isolation':
+        approval = row['history'][0]
+        labels = {o['value']: o['label'] for o in approval['field']['options']}
+        if labels.get(approval['value'], approval['value']) == 'Yes':
+            employer = approval['company']
+
+    profile = dict(email=f'candidate{index}@example.org', notice_period='Two weeks',
+                   phone=f'20255501{index % 100:02}')
+    if not row['family'].startswith('identity.'):
+        profile.update(first_name='Ari', last_name='Vale', city='Denver', state='CO', postal_code='80202')
+    roles = [('Harbor Analytics', 'Data Analyst', '2019 - 2026'), (employer, 'Audit Assistant', '2017 - 2019')]
+    if status == 'complete':
+        if not row['family'].startswith('employment.current'):
+            roles[0] = ('Harbor Analytics', 'Data Analyst', '2019 - 2022')
+            profile.update(current_company='Elm Services', current_title='Accounting Manager')
+        profile['previous_employers'] = [r[0] for r in roles]
+        if 'current_company' in profile:
+            roles.insert(0, (profile['current_company'], profile['current_title'], '2022 - Present'))
+        heading = 'Complete career history since 2017'
+    elif status == 'incomplete':
+        roles = roles[:1]
+        heading = 'Incomplete career history. Earlier roles omitted.'
+    elif status == 'undated':
+        roles = [(company, title) for company, title, dates in roles]
+        heading = 'Employment dates unavailable'
+    elif status == 'missing':
+        roles = []
+        heading = 'Work history not supplied'
+    else:
+        raise ValueError('Unknown work history status')
+    resume = [heading, 'EXPERIENCE', *(' | '.join(role) for role in roles)]
+    row.setdefault('apply_profile', profile)
+    row.setdefault('resume_text', '\n'.join(resume) + '\n')
+
+    if previous and status == 'complete' and (
+            suite == 'scope_isolation' or (suite == 'paraphrase_negative' and
+                                            row.get('change') in ('employer', 'changed_assertion'))):
+        options = row['field']['options']
+        no, = [o['value'] for o in options if o['label'] == 'No'] if options else ['No']
+        row['expected']['review'] = no
+
+
+def validate_evidence(row):
+    status = row.get('history_status')
+    if (not row.get('apply_profile') or not row.get('resume_text')
+            or status not in ('complete', 'incomplete', 'undated', 'missing')):
+        raise ValueError('Missing candidate evidence or history status')
+    review = row['expected'].get('review')
+    if review is not None:
+        options = row['field']['options']
+        choices = [o['value'] for o in options if o['label'] == 'No'] if options else ['No']
+        if (status != 'complete' or row['family'] != 'employment.previous' or choices != [review]
+                or row['field']['type'] not in ('boolean', 'single_select') or row['expected']['allowed']):
+            raise ValueError('Invalid history-based review label')
+    if status != 'complete':
+        return
+    profile = row['apply_profile']
+    names = set(profile.get('previous_employers', []))
+    if not names:
+        raise ValueError('Complete history requires an employment list')
+    if profile.get('current_company'):
+        names.add(profile['current_company'])
+    roles = [line.split(' | ') for line in row['resume_text'].splitlines() if ' | ' in line]
+    if {role[0] for role in roles} != names:
+        raise ValueError('Resume and application employment lists disagree')
+    through = 0
+    for company, title, dates in sorted(roles, key=lambda role: role[-1]):
+        start, end = dates.split(' - ')
+        end = int(AS_OF[:4]) if end == 'Present' else int(end)
+        if not title or int(start) > end or (through and int(start) > through + 1):
+            raise ValueError('Incomplete career dates')
+        through = max(through, end)
+    if through < int(AS_OF[:4]):
+        raise ValueError('Career history ends early')
+    if review is not None and row['company'].casefold() in {name.casefold() for name in names}:
+        raise ValueError('Cannot suggest No for a listed employer')
+
+
+def partition(groups):
+    return sorted(sorted(group) for group in groups)
+
+
+def validate_groups(row):
+    groups = row['expected']
+    ids = [i for group in groups for i in group]
+    if (len(row['fields']) != 3 or not all(groups) or any(type(i) is not int for i in ids)
+            or sorted(ids) != [1, 2, 3]):
+        raise ValueError('Expected a partition of finder IDs 1, 2 and 3')
+
+
+def heldout(source, output):
+    if output.resolve().is_relative_to(BACKEND.parent):
+        raise ValueError('Keep sealed data outside the repository')
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    hashes = {}
+    for suite in QUOTAS:
+        rows = json.loads((source/f'{suite}.json').read_text())
+        for i, row in enumerate(rows):
+            if suite in MATCHING:
+                add_evidence(row, i, suite)
+            elif suite == 'missing_facts':
+                validate_groups(row)
+                row['expected'] = partition(row['expected'])
+        path = output/f'{suite}.json'
+        write(path, rows)
+        hashes[suite] = digest(path)
+    from eval_answer_memory import cases
+    cases(output, 'heldout', 'all')
+    write(output/'manifest.json', dict(public_sha256=digest(PUBLIC/'manifest.json'), hashes=hashes))
+
+
 def generate(output, source):
     templates = json.loads((output / 'paraphrase_templates.json').read_text())
     rng = random.Random(0)
@@ -248,6 +373,10 @@ def generate(output, source):
             cases = []
             for index in range(sizes[partition]):
                 case = scenario(templates, suite, split, index)
+                if suite in MATCHING:
+                    add_evidence(case, index, suite)
+                elif suite == 'missing_facts':
+                    validate_groups(case)
                 identity = fingerprint([suite,case])
                 if identity in seen:
                     raise ValueError(f'Duplicate scenario {suite}/{index}')
@@ -270,10 +399,10 @@ def generate(output, source):
         membership[split] = files
     write(output / 'splits.json', membership)
 
-    from eval_answer_memory import cases, run_worker
+    from eval_answer_memory import cases as load_cases, run_worker
     from tempfile import TemporaryDirectory
     for split in ('train','dev'):
-        rows = cases(output/split, split, 'all')
+        rows = load_cases(output/split, split, 'all')
         with TemporaryDirectory() as tmp:
             outputs = run_worker('baseline', rows, Path(tmp))
         write(output/'baselines'/f'{split}.json',
@@ -295,6 +424,12 @@ def pin(output, source):
 
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['heldout']:
+        parser.add_argument('source', type=Path)
+        parser.add_argument('output', type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        heldout(args.source, args.output)
+        sys.exit(0)
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('--sha256', required=True)
     parser.add_argument('--private', type=Path, required=True)
