@@ -39,7 +39,7 @@ jobs:
         working-directory: supabase
         timeout-minutes: 3
         run: |
-          npm install --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.3
+          npm install --prefix "$PWD" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.3
           node test-rls.mjs
       - run: npm ci
       - run: npm run typecheck
