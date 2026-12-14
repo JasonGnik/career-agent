@@ -115,8 +115,9 @@ class ApplyProfile(ApplicationProfile):
         return value.strip() if isinstance(value, str) else value
 
 
-def profile_filename(scope):
-    if scope == 'local-candidate':
+def profile_filename(store, scope):
+    owner = store.get('', 'workspace', 'private_profile')
+    if scope == (owner['scope'] if owner else 'local-candidate'):
         return 'apply-profile.json'
     return 'apply-profile.' + hashlib.sha256(scope.encode()).hexdigest() + '.json'
 
@@ -129,7 +130,7 @@ def private_profile(path):
 
 def load_profile(store, scope, today=None):
     root = store.app_path.parent.resolve()
-    path = root / profile_filename(scope)
+    path = root / profile_filename(store, scope)
     private = private_profile(path)
     defaults = (ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text())
                 if private.use_example_answers else ApplyProfile())
@@ -994,7 +995,7 @@ def deck_evidence(rows, profile, store=None, scope=None):
         if row['key'].startswith('skills.') and row['key'] not in blocked and usable(row):
             evidence.setdefault('profile.skill.' + normalize(row['value']), []).append(row)
     if store:
-        filename = profile_filename(scope)
+        filename = profile_filename(store, scope)
         private = private_profile(store.app_path.parent / filename)
         for path, citations in private_evidence(private, profile, rows, filename).items():
             evidence.setdefault(path, citations)

@@ -113,7 +113,7 @@ def template_path(store):
 
 
 def profile_path(store, scope):
-    return private_apply_path(store, profile_filename(scope))
+    return private_apply_path(store, profile_filename(store, scope))
 
 
 def intake(store, scope):

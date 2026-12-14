@@ -28,7 +28,7 @@ class DeckViews:
     def version(self):
         with self.store.db() as db:
             row = db.execute('SELECT revision FROM deck_versions WHERE scope=?', (self.scope,)).fetchone()
-        profile = self.store.app_path.parent / profile_filename(self.scope)
+        profile = self.store.app_path.parent / profile_filename(self.store, self.scope)
         try:
             private = profile.read_bytes()
         except OSError:

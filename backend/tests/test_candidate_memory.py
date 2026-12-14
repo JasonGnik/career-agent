@@ -183,3 +183,18 @@ def test_private_intake_is_per_scope(tmp_path):
         save_intake(store, scope, 'email', scope + '@example.org')
     for scope, name in [(LOCAL_SCOPE, 'local'), ('one', 'one'), ('two', 'two')]:
         assert new_answer(store, scope, form_for('Email')).value == name + '@example.org'
+
+
+def test_seeded_private_file_has_one_persistent_owner(tmp_path):
+    from career_agent.deck_offline import seed
+    from career_agent.finder.backlog import Backlog
+
+    root = tmp_path / 'deck-offline'
+    store = Store(root)
+    Backlog(store, 'demo')
+    seed(store, 'demo')
+    seed(store, 'another')
+    reopened = Store(root)
+    assert load_profile(reopened, 'demo')[0]['email'] == 'candidate@example.invalid'
+    for other in ('another', LOCAL_SCOPE):
+        assert not load_profile(reopened, other)[0]['email']

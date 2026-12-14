@@ -102,7 +102,7 @@ def interview_facts(store, scope):
 
     add('Finder', _finder_answers(store.get(scope, 'settings', 'finder_criteria')))
     root = store.app_path.parent
-    add('Apply profile', _apply_answers(root / profile_filename(scope)))
+    add('Apply profile', _apply_answers(root / profile_filename(store, scope)))
     if scope == 'local-candidate' and (root / 'finder-preferences.json').is_file():
         try:
             us = load_preferences(store, scope).work_authorization.get('united states')
