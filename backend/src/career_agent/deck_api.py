@@ -110,7 +110,7 @@ def deck_router(store, scope, views):
 
     @router.post('/prepare', status_code=202)
     def batch():
-        return {'queued': queue_found_jobs(store, scope)}
+        return {'queued': len(queue_found_jobs(store, scope)['picked'])}
 
     @router.post('/{job_id}/draft-answers')
     def draft_answers(job_id: int):

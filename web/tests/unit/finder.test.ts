@@ -111,9 +111,10 @@ test('a historical route is ignored in current chips and preserved in historical
 
 test('search criteria links to Apply with a compact count and hides run details by default', () => {
   const run = { id: 'r', status: 'completed' as const, target_count: 5, routes: [], message: '',
+    preparation: {found: 104, picked: 100},
     outcome: { scanned: 6, judged: 4, saved: 1, cost_usd: .12, feeds: 1, failed_feeds: 0, top_reasons: [] } };
   const html = renderToStaticMarkup(createElement(SearchSummary, {run, view: emptyProgress()}));
-  assert.match(html, /Last search · 1 job saved/);
+  assert.match(html, /Last search · 1 job saved · 104 found across searches · 100 picked for preparation/);
   assert.match(html, /href="\/apply">Review jobs/);
   assert.doesNotMatch(html, /<details open|<button|<article/);
 });

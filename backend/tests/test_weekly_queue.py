@@ -1,0 +1,222 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+from threading import Barrier
+
+import httpx
+import pytest
+
+from career_agent.apply_deck import queue_weekly_jobs
+from career_agent.finder.backlog import Backlog
+from career_agent.store import Store, now
+
+SCOPE = 'local-candidate'
+SUNDAY = date(2026, 12, 13)
+
+
+@pytest.fixture
+def store(tmp_path):
+    store = Store(tmp_path)
+    Backlog(store, SCOPE)
+    return store
+
+
+def add(db, job_id, *, day=SUNDAY, score=None, run='old', status='new', verified=False):
+    url = f'https://job-boards.greenhouse.io/acme/jobs/{job_id}'
+    job = dict(company='Acme', url=url, title='Engineer', posted_at=day.isoformat(), detail_verified=verified)
+    db.execute("""INSERT INTO finder_jobs
+        (id,scope,run_id,canonical_url,employer_key,company_key,route,posting,overall,created_at,status)
+        VALUES (?,?,?,?,?,'acme','public',?,?,?,?)""",
+        (job_id, SCOPE, run, url, url, json.dumps(job), score, now(), status))
+
+
+def test_across_runs_before_checks_and_cap(store):
+    with store.db() as db:
+        add(db, 1, day=SUNDAY - timedelta(days=1), score=100, status='saved')
+        add(db, 2, score=30, run='latest')
+        add(db, 3, score=80)
+        add(db, 4, score=90)
+        add(db, 5, score=99, status='skipped')
+        add(db, 6, score=97)
+        add(db, 7, score=98)
+        add(db, 8)
+        add(db, 9)
+        db.execute('UPDATE finder_jobs SET employer_key=(SELECT employer_key FROM finder_jobs WHERE id=8) WHERE id=9')
+        add(db, 10, score=95)
+    store.put(SCOPE, 'eval_label', '6', dict(job_id=6, label='no'))
+    prepared = store.put(SCOPE, 'apply_card', 'finder-7', dict(finder_id=7, status='ready', answers={'q':'kept'}))
+    checked = []
+
+    def verify(job_id):
+        checked.append(job_id)
+        if job_id == 10:
+            raise TimeoutError
+        return {4: None, 3: False}.get(job_id, True)
+
+    result = queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=verify)
+    assert result == {'total': 6, 'picked': [2, 8, 1]}
+    assert checked == [10, 4, 3, 2, 8, 1]
+    assert store.get(SCOPE, 'apply_card', 'finder-7')['answers'] == prepared['answers']
+    assert [store.claim()['payload']['finder_id'] for _ in range(3)] == [2, 8, 1]
+    assert store.claim() is None
+
+
+def test_concurrent_cap_persists_until_monday(store, tmp_path):
+    with store.db() as db:
+        for i in range(1, 105):
+            add(db, i, run=str(i % 2))
+    start = Barrier(2, timeout=5)
+
+    def compete(other):
+        def verify(job_id):
+            if job_id == 1:
+                start.wait()
+            return True
+        return queue_weekly_jobs(other, SCOPE, as_of=SUNDAY, verify_live=verify)
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(compete, [store, Store(tmp_path)]))
+    assert sorted(i for result in results for i in result['picked']) == list(range(1, 101))
+    assert len(store.runs(SCOPE)) == 100
+    restarted = Store(tmp_path)
+    assert queue_weekly_jobs(restarted, SCOPE, as_of=SUNDAY, verify_live=lambda _: pytest.fail()) == {
+        'total': 4, 'picked': []}
+    assert queue_weekly_jobs(restarted, SCOPE, as_of=SUNDAY + timedelta(days=1), verify_live=lambda _: True) == {
+        'total': 4, 'picked': [101, 102, 103, 104]}
+
+
+def test_finder_and_deck_share_capacity_and_require_open_backlog(store, monkeypatch):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+    from career_agent.finder import queue
+    from career_agent.finder.criteria import Criteria
+    from career_agent import apply_deck
+
+    class ChicagoSunday(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 14, 2, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(apply_deck, 'datetime', ChicagoSunday)
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    with store.db() as db:
+        for i in range(1, 102):
+            add(db, i, verified=True)
+        payload = dict(agent='finder', criteria=Criteria(enabled_routes=[]).model_dump(), summary='')
+        db.execute("INSERT INTO runs VALUES ('current',?,'queued',?,?)", (SCOPE, json.dumps(payload), now()))
+
+    def discover(store, scope, run_id, criteria):
+        with store.db() as db:
+            add(db, 102, run=run_id, verified=True, score=95)
+        return [], {'stop_reason': 'target_reached'}
+
+    open_ids = {1}
+    checked = []
+
+    def send(client, request, **kwargs):
+        job_id = int(request.url.path.split('/')[-1])
+        checked.append(job_id)
+        code = 200 if job_id in open_ids else 404 if job_id == 2 else 503
+        return httpx.Response(code, json={'id': job_id, 'title':'Engineer'}, request=request)
+
+    monkeypatch.setattr(queue, 'run_live', discover)
+    monkeypatch.setattr(httpx.Client, 'send', send)
+    queue.execute_finder(store, store.claim())
+    assert store.get_run(SCOPE, 'current')['preparation'] == {'found': 102, 'picked': 2}
+    assert checked == list(range(1, 102))
+    client = TestClient(create_app(store.app_path.parent))
+    assert client.get('/apply-deck').json()['weekly'] == {
+        'found': 102, 'picked': 2, 'limit': 100, 'monday': '2026-12-07'}
+    open_ids.update(range(3, 102))
+    assert client.post('/apply-deck/prepare').json() == {'queued': 98}
+    assert client.post('/apply-deck/prepare').json() == {'queued': 0}
+    deck = client.get('/apply-deck').json()
+    assert deck['weekly']['picked'] == 100 and deck['unprepared'] == 2
+    assert {card['finder_id'] for card in deck['cards']} == {1, 102, *range(3, 101)}
+    assert client.post('/finder/jobs/101/feedback', json={'feedback': 'yes'}).json()['status'] == 'saved'
+    assert len(client.get('/apply-deck').json()['cards']) == 100
+
+
+def legacy_run(db, job_id, stamp='2026-12-07T06:00:00+00:00', *, scope=SCOPE, **extra):
+    payload = {'agent': 'apply_deck', 'stage': 'prepare', 'finder_id': job_id, 'offline': False, **extra}
+    db.execute("INSERT INTO runs VALUES (hex(randomblob(16)),?,'completed',?,?)",
+               (scope, json.dumps(payload), stamp))
+
+
+def test_adopt_overflow_on_open_without_rewriting_history(store, tmp_path, monkeypatch):
+    from career_agent import apply_deck
+
+    monkeypatch.setattr(apply_deck, 'chicago_today', lambda: SUNDAY)
+    with store.db() as db:
+        for job_id in range(1, 1082):
+            legacy_run(db, job_id)
+        legacy_run(db, 1)
+        db.execute("INSERT INTO weekly_picks VALUES (?, '2026-12-07', 1)", (SCOPE,))
+        for job_id in range(1082, 1105):
+            add(db, job_id, status='saved')
+    answers = {'intro': {'value': 'Keep this edit'}}
+    store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='preparing',
+                     answers=answers, job=dict(company='Acme', title='Engineer', url='https://example.org')))
+    card = store.get(SCOPE, 'apply_card', 'finder-1')
+    restarted = Store(tmp_path)
+    assert apply_deck.deck(restarted, SCOPE)['weekly'] == {
+        'monday': '2026-12-07', 'found': 1104, 'picked': 100, 'limit': 100}
+    assert queue_weekly_jobs(restarted, SCOPE, as_of=SUNDAY, verify_live=lambda _: pytest.fail()) == {
+        'total': 23, 'picked': []}
+    assert restarted.get(SCOPE, 'apply_card', 'finder-1') == card
+    assert restarted.claim() is None
+
+
+def test_first_online_prepare_only_in_chicago_week(store):
+    with store.db() as db:
+        for job_id in range(1, 99):
+            legacy_run(db, job_id)
+        legacy_run(db, 99, '2026-12-14T05:59:59Z')
+        legacy_run(db, 99)
+        legacy_run(db, 100, '2026-12-07T05:59:59Z')
+        legacy_run(db, 100)
+        legacy_run(db, 101, '2026-12-14T06:00:00Z')
+        legacy_run(db, 102, offline=True)
+        legacy_run(db, 103, scope='other')
+        legacy_run(db, 104, stage='fill')
+        legacy_run(db, 105, agent='draft_answers')
+        add(db, 106)
+        add(db, 107)
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [106]
+
+
+def test_manual_yes_cannot_jump_queue_or_redraft(store, monkeypatch):
+    from career_agent import apply_deck, deck_freshness
+
+    monkeypatch.setattr(apply_deck, 'chicago_today', lambda: SUNDAY)
+    monkeypatch.setattr(apply_deck, 'can_draft', lambda: True)
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    with store.db() as db:
+        for job_id in range(1, 100):
+            legacy_run(db, job_id)
+        add(db, 100, verified=True, score=95)
+        add(db, 101, score=80)
+        add(db, 102, day=SUNDAY - timedelta(days=1), verified=True)
+        add(db, 103)
+        add(db, 99)
+    store.put(SCOPE, 'apply_card', 'finder-99', dict(finder_id=99, status='preparing', prep_run_id='legacy'))
+    store.put(SCOPE, 'apply_card', 'finder-103', dict(finder_id=103, status='ready', answers={'q': 'edited'}))
+    checked = []
+
+    def verify(client, url):
+        checked.append(int(url.split('/')[-1]))
+        return checked[-1] != 100
+
+    monkeypatch.setattr(deck_freshness, 'posting_live', verify)
+    backlog = Backlog(store, SCOPE)
+    apply_deck.save_finder_job(backlog, 102, 'Save for later')
+    apply_deck.save_finder_job(backlog, 103, None)
+    apply_deck.save_finder_job(backlog, 99, None)
+    assert checked == [100, 101]
+    assert store.claim()['payload']['finder_id'] == 101
+    assert store.claim() is None
+    assert store.get(SCOPE, 'apply_card', 'finder-102') is None
+    assert store.get(SCOPE, 'apply_card', 'finder-103')['answers'] == {'q': 'edited'}
+    with store.db() as db:
+        assert tuple(db.execute('SELECT status,note FROM finder_jobs WHERE id=102').fetchone()) == (
+            'saved', 'Save for later')

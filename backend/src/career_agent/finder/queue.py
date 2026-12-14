@@ -105,13 +105,16 @@ def execute_finder(store, run):
         # Keep the shared daemon available for the next job. Raw transport errors may be private.
         status, message = 'failed', f'Finder stopped ({type(exc).__name__})'
     # Already-discovered jobs can survive even a partial search. Prepare them independently of the browser.
+    updates = {}
     from ..apply_deck import queue_found_jobs
     try:
-        queue_found_jobs(store, scope, run_id=run_id)
+        selection = queue_found_jobs(store, scope, run_id=run_id)
+        if selection:
+            updates['preparation'] = dict(found=selection['total'], picked=len(selection['picked']))
     except Exception:
         # Keep the search outcome and the daemon. Application review can queue any remaining rows.
         if status == 'completed':
             status = 'partial'
         message += ' Open Application review to retry preparation.'
     if status != 'queued':
-        store.finish(scope, run_id, status, {'summary': message})
+        store.finish(scope, run_id, status, {'summary': message, **updates})

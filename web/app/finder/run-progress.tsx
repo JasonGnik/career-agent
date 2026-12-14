@@ -20,7 +20,9 @@ export function SearchSummary({ run, view }: RunView) {
     queued: 'Search queued', running: 'Finding jobs', completed: 'Last search',
     partial: 'Partial results', failed: 'Search failed', interrupted: 'Search interrupted',
   }[run.status];
-  const summary = <span aria-live="polite">{label}{count != null && ` · ${count} ${count === 1 ? 'job' : 'jobs'} saved`}</span>;
+  const summary = <span aria-live="polite">{label}{count != null && ` · ${count} ${count === 1 ? 'job' : 'jobs'} saved`}
+    {!running && run.preparation && ` · ${run.preparation.found} found across searches · ${run.preparation.picked} picked for preparation`}
+  </span>;
   const warning = !running && (run.status !== 'completed' || !!run.outcome?.failed_feeds) && run.message;
   return <>
     <div className="finder-summary">

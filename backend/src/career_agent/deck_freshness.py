@@ -10,7 +10,7 @@ from .ats_forms import PostingClosed, normalize_form, posting_payload
 from .ats_schema import parse_deck_posting
 
 
-def public_form(client, posting, reviewed):
+def public_payload(client, posting):
     if posting.ats == 'workday':
         response = client.get(posting.source_url)
         if response.status_code in (404, 410):
@@ -20,8 +20,24 @@ def public_form(client, posting, reviewed):
             raise PostingClosed()
         if not info.get('title'):
             raise ValueError('Incomplete Workday response')
+        return info
+    return posting_payload(posting, client)
+
+
+def posting_live(client, url):
+    posting = parse_deck_posting(url)
+    if not posting:
+        return False
+    payload = public_payload(client, posting)
+    if posting.ats == 'workday':
+        return payload.get('canApply') is True or payload.get('isExpired') is False
+    return str(payload['id']) == posting.job_id and bool(payload.get('title') or payload.get('text'))
+
+
+def public_form(client, posting, reviewed):
+    payload = public_payload(client, posting)
+    if posting.ats == 'workday':
         return None
-    payload = posting_payload(posting, client)
     if posting.ats == 'lever':
         # Lever only publishes controls on the hosted form, checked again on Yes.
         return None
