@@ -1,6 +1,7 @@
 """Apply-profile overlay, conservative cross-job answer memory and field policies."""
 import hashlib
 import html
+from dataclasses import astuple
 import re
 from datetime import date, timedelta
 from pathlib import Path
@@ -13,10 +14,11 @@ from .applications import ApplicationProfile, get_application_profile, _original
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only, pronouns_decline_text)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
-                           draft_evidence, draft_form, profile_label, required_hispanic_disclosure, sponsorship_scope)
+                           draft_evidence, draft_form, memory_question, profile_label, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
+from .confirmed_memory import question_family
 from .deck_greenhouse import hosted_answer
 from .deck_choices import CHOICE_PROPOSAL
 from .deck_defaults import default_file
@@ -26,11 +28,13 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
                                    start_date_answer)
 from .deck_writing import prohibits_writing
 from .finder.salary import AMOUNT, amount
+from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_facts import profile_facts
 from .profile_projection import country_name, usable
 
+CONFIRMED_MEMORY_VERSION = 5
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
 FULL_TIME_DEGREE_ENROLLMENT = 'current-full-time-degree-enrollment'
@@ -136,6 +140,9 @@ def load_profile(store, scope, today=None):
     cfg._private_salary_floor = 'salary_floor' in private.model_fields_set
     profile = get_application_profile(store, scope)
     supplied = cfg.model_dump(exclude_unset=True, include=set(ApplicationProfile.model_fields))
+    supplied['answers'] = {
+        **maintained_answers(store, scope), **supplied.get('answers', {}), **profile.get('answers', {}),
+    }
     location = supplied.pop('location', ...)
     profile.update({k: '' if v is None else v for k, v in supplied.items()})
     if location is not ...:
@@ -934,7 +941,7 @@ def motivation_question(field, company):
         r'|which .+ value resonates\b', q))
 
 
-def response_key(field, job):
+def response_key(field, job, *, legacy=False):
     """Share a profile response only within the deck's existing reuse boundaries."""
     if (field.type not in ('text', 'textarea', 'boolean', 'single_select') or field.alternative_group
             or human_only(field) or question_category(field.label) in ('consent', 'legal', 'salary', 'demographic')):
@@ -946,6 +953,11 @@ def response_key(field, job):
     key = memory_key(field, job['company'], requisition_key(job), reuse_eligibility=False)
     if not key or job.get('posting_flag') or clean_posting(field.label + ' ' + field.description)[1]:
         return None
+    if (not legacy and not field.description and not field.section and key == label_key(label)
+            and (fact := question_family(label)) and fact.topic in {
+                'notice', 'preferred name', 'GRE', 'education', 'degree', 'license', 'driving',
+                'car', 'vehicle', 'transportation', 'offers', 'offer deadline'}):
+        key = answer_key('confirmed-v1\n' + '\n'.join(astuple(fact)))
     if field.type in ('boolean', 'single_select'):
         options = ['yes', 'no'] if field.type == 'boolean' else [normalize(o.label) for o in field.options if o.value]
         key = answer_key(key + '\n' + '\n'.join(sorted(options)))
@@ -959,12 +971,22 @@ def response_key(field, job):
 
 def response_draft(field, fact):
     if value := remembered_choice(field, fact['value']):
+        citation = {k: fact[k] for k in ('id', 'source_kind', 'source_ref', 'key')}
+        if fact['source_kind'] == 'interview':
+            citation['original_question'] = fact['source_ref']
         return Answer(value=value, source='profile.response', reason='From your saved interview answer.',
-                      evidence=[{'id': fact['id'], 'source_kind': fact['source_kind']}])
+                      evidence=[citation])
 
 
 def deck_evidence(rows, profile, store=None, scope=None):
     evidence = draft_evidence(rows, profile)
+    if store:
+        for path, sources in maintained_evidence(store, scope, facts=rows).items():
+            if profile.get('answers', {}).get(path.removeprefix('profile.answers.')) == sources[0]['value']:
+                evidence.setdefault(path, sources)
+    # project_reviews fingerprints this mapping before deciding to skip refresh.
+    if profile.get('answers'):
+        evidence['confirmed_memory_version'] = CONFIRMED_MEMORY_VERSION
     evidence['responses'] = {r['key']: r for r in rows if r['key'].startswith('application.response.') and usable(r)}
     evidence['experience'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
                               and '.bullet.' in row['key'] and isinstance(row['value'], str)]
@@ -1096,8 +1118,10 @@ def salary_answer(f, q, job, cfg, *, approved=False):
 def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country, *, authorized=False):
     q = normalize(field.label).rstrip('?.: ')
     responses = evidence.get('responses')
-    if responses and (row := responses.get(response_key(field, job))) and (draft := response_draft(field, row)):
-        return draft
+    if responses:
+        row = responses.get(response_key(field, job, legacy=True)) or responses.get(response_key(field, job))
+        if row and (draft := response_draft(field, row)):
+            return draft
     if (country == 'United States' and country_name(profile.get('country') or '') == 'United States'
             and (state := normalize(profile.get('state') or '')) and state not in ('mt', 'montana')
             and 'work and reside from one of' in q and 'approved locations' in q
@@ -1385,6 +1409,14 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            if candidate and source in ('saved_answer', 'memory conflict'):
+                answers[field.id] = Answer().model_dump()
+                pending.append(field)
+                continue
+            if ((not stored.get('value') or source in ('profile.full_name', CHOICE_PROPOSAL, 'workplace proposal'))
+                    and memory_question(field, profile.get('answers', {}))):
+                pending.append(field)
+                continue
             if (source == 'profile.response'
                     or field.type in ('text', 'textarea') and source == 'experience draft'
                     or field.type in ('text', 'textarea') and source == 'workplace proposal'
@@ -1448,7 +1480,11 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         drafted = profile_draft(form, job, profile, {}, evidence, use_drafted_country=False).answers
         for field in pending:
             answer = drafted[field.id]
-            if answer.value and (answer.source.startswith('profile.') or answer.source in ('saved_answer', 'confirmed_equivalent')):
+            if answers.get(field.id, {}).get('value') and answer.source != 'saved_answer':
+                continue
+            if answer.source == 'memory conflict':
+                answers[field.id] = answer.model_dump()
+            elif answer.value and (answer.source.startswith('profile.') or answer.source in ('saved_answer', 'confirmed_equivalent')):
                 answers[field.id] = answer.model_dump()
     if form.ats != 'workday':
         resolve_selected_sponsorship(form, job, answers, profile, memories, prior_countries=prior_countries)
@@ -1491,6 +1527,8 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         if (f.survey or (category == 'demographic' and not eligibility_age)
                 or (form.ats != 'workday' and hispanic_or_latino_question(f.label))):
             a = survey_answer(f, profile, ats=form.ats, cfg=cfg)
+        elif a.source in ('saved_answer', 'memory conflict'):
+            continue
         elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg, country=country,
                                                    profile=profile)) is not None:
             a = resolved

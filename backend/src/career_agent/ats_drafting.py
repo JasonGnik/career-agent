@@ -10,6 +10,7 @@ from .application_judgment import confirmed_equivalent, normalize, question_cate
 from .ats_consent import hispanic_or_latino_question, human_only, restrictive_agreement_answer
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
+from .confirmed_memory import question_family, confirmed_question, family_matches
 from .profile_import import STATE_ABBREVIATIONS
 from .profile_projection import application_evidence, country_name
 from .writing import check_numbers
@@ -291,6 +292,63 @@ def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] |
     return 'profile.salary_expectation', amount if unit else f'{amount} {currency}'
 
 
+_OTHER_PERSON = re.compile(
+    r"\b(?:references?|manager|supervisor|emergency contact|referrer|spouse|dependents?|guardian|"
+    r"parents?|partner|relatives?|family|referee|employers?|work history|employment history|children?)\b", re.I)
+_APPLICANT_SECTION = re.compile(
+    r"questions|location_questions|application|application questions|submit your application|"
+    r"(?:basic|personal|contact|applicant|candidate|your|general) (?:information|details|info)|"
+    r"personal contact information|about you|my information|your profile|profile", re.I)
+
+
+def outside_applicant_section(field):
+    section = field.section.strip()
+    if not section or _APPLICANT_SECTION.fullmatch(section):
+        return False
+    family = question_family(field.label)
+    if family and family.topic in ('contact', 'linkedin', 'legal name', 'middle name', 'preferred name'):
+        return True
+    return bool(_OTHER_PERSON.search(section))
+
+
+_CONFLICT = 'Your saved answers disagree. Review the conflicting facts in your profile.'
+
+
+def conflicting_answers(label, profile):
+    answers = profile.get('answers', {})
+    matches = family_matches(label, answers)
+    if not matches:
+        return False
+    values = {answers[key].strip() for key in matches}
+    fact = question_family(label)
+    if fact:
+        field = {'linkedin': 'linkedin_url', 'notice': 'notice_period'}.get(fact.topic)
+        if fact.topic == 'contact':
+            field = 'phone' if fact.intent == 'mobile' else fact.intent
+            if field == 'full' and profile.get('first_name') and profile.get('last_name'):
+                values.add(f"{profile['first_name']} {profile['last_name']}")
+        if field and not fact.unit and profile.get(field):
+            values.add(profile[field].strip())
+    return len(values) > 1
+
+
+def memory_question(field: FormField, answers: dict[str, str]) -> str | None:
+    if not answers or field.description or field.survey or field.alternative_group or outside_applicant_section(field):
+        return None
+    if field.type not in ('text', 'textarea', 'url', 'email', 'phone', 'number', 'date', 'single_select', 'boolean'):
+        return None
+    # Legacy Greenhouse question IDs and Lever card UUIDs identify a specific control.
+    if (answers.get(field.id, '').strip() and re.fullmatch(
+            r'question_[0-9]+|cards\[[a-f0-9-]{36}\]\[field[0-9]+\]', field.id)):
+        return field.id
+    original = confirmed_question(field.label, answers)
+    if original and field.type == 'single_select':
+        # An opaque option ID is local to its form. Only the displayed answer transfers.
+        if not any(normalize(o.label) == normalize(answers[original]) for o in field.options):
+            return None
+    return original
+
+
 def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
           reference: str | None, employer: str, *, ats: str = '') -> tuple[str, str] | None:
     q = normalize(field.label).rstrip('?.: ')
@@ -323,9 +381,9 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     agreement = restrictive_agreement_answer(field.label, profile.get('has_restrictive_agreement'), employer)
     if agreement is not None:
         return 'profile.has_restrictive_agreement', agreement
-    for label, value in profile.get('answers', {}).items():
-        if value.strip() and (label == field.id or field.label and normalize(label) == normalize(field.label)):
-            return 'saved_answer', value.strip()
+    answers = profile.get('answers', {})
+    if original := memory_question(field, answers):
+        return 'saved_answer.' + original, answers[original]
     # Generic HTML names such as 'email' are also used for references and managers.
     if q == 'github (username only)':
         try:
@@ -363,10 +421,14 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     matched = _salary(q, field, profile)
     if matched:
         return matched
-    equivalent = confirmed_equivalent(profile, field.label, job)
-    if equivalent and (equivalent[0] in profile.get('answers', {}) or
-                       equivalent[0] == 'Confirmed US work authorization and no sponsorship requirement'):
-        return 'confirmed_equivalent', equivalent[1]
+    # Require US posting context for the separate authorization allowlist.
+    region = job.get('country', job.get('location')) or ''
+    if (answers and country_name(region) == 'United States' and not field.description
+            and not field.alternative_group and not profile.get('work_authorization')
+            and re.search(r'\b(?:authorized|eligible)\b', q)):
+        equivalent = confirmed_equivalent(profile, field.label, job)
+        if equivalent and equivalent[0] in answers:
+            return 'confirmed_equivalent.' + equivalent[0], equivalent[1]
     return None
 
 
@@ -531,6 +593,10 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
                 answer = Answer(value=role, source='document', reason=files[role], needs_review=False)
         elif (not f.label or labels[normalize(f.label)] > 1 or normalize(f.label) in ('yes','no','other')) and f.id not in profile.get('answers', {}):
             answer = Answer(reason='No unique question label. A field-specific answer is needed.')
+        elif outside_applicant_section(f) and question_family(f.label):
+            answer = Answer(reason='This section needs its own answer.')
+        elif conflicting_answers(f.label, profile):
+            answer = Answer(source='memory conflict', reason=_CONFLICT)
         elif fact := _fact(f, profile, job, prior_country, reference, employer, ats=form.ats):
             source, text = fact
             value = _profile_choice(f, text, source, fact_evidence or {}, profile)
@@ -542,11 +608,19 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
               and question_category(f.label) in ('qualification', 'motivation')
               and re.search(r'\b(why|describe|tell us|what interests|what is something)\b', f.label, re.I)):
             prose.append(f)
-        if answer.value is not None and fact_evidence:
+        if answer.source.startswith(('saved_answer.', 'confirmed_equivalent.')):
+            source, _, original = answer.source.partition('.')
+            path = 'profile.answers.' + original
+            answer.source = source
+        else:
             path = 'document.' + str(answer.value) if answer.source == 'document' else answer.source
+        if answer.value is not None and fact_evidence:
             answer.evidence = list(fact_evidence.get(path, []))
             if prior_country and reference and answer.source.startswith('profile.' + reference + '.'):
                 answer.evidence.extend(fact_evidence.get('profile.work_countries', []))
+        if answer.source in ('saved_answer', 'confirmed_equivalent') and path.startswith('profile.answers.'):
+            answer.evidence = [dict(row, original_question=original) for row in answer.evidence or [
+                dict(source_kind='confirmed_answer', key='application.answers.' + original, quote=text)]]
         if use_drafted_country and answer.source == 'profile.work_countries' and len(profile['work_countries']) == 1:
             prior_country = profile['work_countries'][0]
         answers[f.id] = answer

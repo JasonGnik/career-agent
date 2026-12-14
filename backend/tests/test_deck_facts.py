@@ -199,3 +199,23 @@ def test_no_ai_postings_do_not_reuse_dictation(client, monkeypatch):
     assert not client.get(FACTS).json()['facts']
     second = next(c for c in details(client) if c['finder_id'] == 2)
     assert second['answers']['story']['value'] is None
+
+
+def test_one_open_question_across_paraphrases_and_correction(client):
+    store = client.app.state.store
+    for i, label in enumerate(('Have you taken the GRE?', 'Did you sit the GRE?'), 1):
+        add_card(store, i, label, 'single_select', options=[
+            dict(label='Yes', value=f'y{i}'), dict(label='No', value=f'n{i}')])
+    fact, = client.get(FACTS).json()['facts']
+    assert fact['count'] == 2
+    assert client.post(FACTS, json={**BODY, 'choice': 'Yes'}).is_success
+    assert not client.get(FACTS).json()['facts']
+    cards = details(client)
+    for card in cards:
+        answer = card['answers']['story']
+        assert answer['value'] == f"y{card['finder_id']}"
+        assert answer['evidence'][0]['original_question'] == 'Have you taken the GRE?'
+    fact_id = cards[0]['answers']['story']['evidence'][0]['id']
+    assert client.patch('/profile/facts/' + fact_id, json={'answer': 'No'}).is_success
+    for card in details(client):
+        assert card['answers']['story']['value'] == f"n{card['finder_id']}"

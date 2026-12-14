@@ -3,7 +3,7 @@ from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime
 import re
-from typing import Literal, TypedDict, get_args
+from typing import Literal, NotRequired, TypedDict, get_args
 
 from .applications import ApplicationProfile
 from .profile_import import has_skill_name
@@ -31,6 +31,7 @@ def country_name(value):
 class CandidateProfile(TypedDict):
     facts: list[dict]
     conflicts: dict[str, list[str]]
+    memory_flags: NotRequired[list[dict]]
     values: dict
     application_profile: dict
 
