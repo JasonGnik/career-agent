@@ -20,6 +20,10 @@ PERSONAL_FACT = re.compile(
     r'worked (?:at|for|with|here|in)|previously worked|work(?:ing)? (?:at|for) (?:us|this company)|'
     r'(?:previous|prior|former|current|recent|last) (?:worker|company|position|role)|job title|'
     r'eligible|eligibility|(?:right|permission|permitted|allowed|entitled|legally able) to work|'
+    r'underage|old enough|(?:are you|you are) a minor|'
+    r'(?:permission|permitted|allowed|entitled|right|legally able) to '
+    r'(?:be hired|(?:accept|take|start) (?:a|this|the) (?:job|position|role))|'
+    r'work (?:permission|legally|lawfully)|lawfully work|(?:legally|lawfully) (?:be hired|hire you)|'
     r'legally work|nationality|permanent residen(?:t|cy)|green card|h ?1b|e verify|'
     r'legal status|legal restrictions?|clearance|export (?:control|license)|itar|criminal|'
     r'convict(?:ed|ions?)|felon(?:y|ies)|'
@@ -35,11 +39,25 @@ def sensitive_question(field):
         return True
     parts = (field.label, field.section, field.description, field.name, field.id, field.control_id,
              field.data_qa, *(option.label for option in field.options))
+    years = (r'(?:[1-9]\d|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|'
+             r'twenty(?: (?:one|two|three|four|five|six|seven|eight|nine))?)')
     for part in filter(None, parts):
         text = re.sub(r'<[^>]+>', ' ', html.unescape(part))
         text = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', text)
         q = normalize(re.sub(r'[_‐‑–—-]', ' ', text))
         if question_category(q) in ('legal', 'salary', 'demographic', 'consent') or PERSONAL_FACT.search(q):
+            return True
+        # Split compact form identifiers such as isOver18 and age18Plus.
+        age = re.sub(r'(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])', ' ', q)
+        if re.search(r'\bage\b', age) or re.search(
+                rf'\b{years} (?:(?:years?|yrs?) old|(?:years? )?(?:or|and) (?:older|younger|over|above|under))\b'
+                rf'|^{years}(?:\s*\+| plus)[?.:]?$', age):
+            return True
+        # A bare threshold can describe the applicant. A duration or quantity cannot.
+        if re.search(
+                rf'(?:^(?=[a-z])|\b(?:are you|you are|will you be|must be|turn(?:ed|ing)?|reached|is) )'
+                rf'(?:at least |over |under |above |below |older than |younger than )?{years}\b'
+                rf'(?:\s*\+| plus)?(?=\s*(?:$|[?.,!:;)]|\b(?:by|on|when|at|as of|before|to work)\b))', age):
             return True
         if re.search(r'\bact\b', q) and (q.rstrip('?:.') == 'act' or re.search(
                 r'\b(?:scores?|percentile|composite|verbal|math|reading|writing)\b', q)):

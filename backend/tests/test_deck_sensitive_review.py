@@ -289,3 +289,72 @@ def test_ordinary_blank_override_after_sensitive_decisions(store):
     accepted = decide(store, SCOPE, 1, **payload)
     assert accepted['status'] == 'filling'
     assert accepted['missing'] == [[city.id]]
+
+
+AGE = field('Are you at least 18 years old?', 'boolean')
+
+
+@pytest.mark.parametrize('question', [
+    AGE,
+    field('Will you be sixteen by your start date?', 'boolean'),
+    field('Are you twenty-one or older?', 'boolean'),
+    field('Are you under 18?', 'boolean'),
+    field('Are you 18+?', 'boolean'),
+    field('Are you 18 years or older?', 'boolean'),
+    field('Choose', 'boolean', control_id='18Plus'),
+    field('Have you reached the age of majority?', 'boolean'),
+    field('Are you old enough to work here?', 'boolean'),
+    field('Can you legally be hired in this location?', 'boolean'),
+    field('Do you have legal permission to take this job?', 'boolean'),
+    field('Please confirm', 'boolean', section='Minimum working age'),
+    field('Please confirm', 'boolean', description='<p>Applicants must be at least eighteen.</p>'),
+    field('Choose', 'boolean').model_copy(update={'name': 'isOver18'}),
+    field('Choose', 'boolean', data_qa='minimumAgeRequirement'),
+])
+def test_age_requires_a_personal_decision(store, question):
+    card = prepare(store, URL, question)
+    payload = review(card)
+    with pytest.raises(ValueError):
+        decide(store, SCOPE, 1, action='accept', anyway=True, **payload)
+    assert payload['reviewed_answers'] == {question.id: None}
+    assert card['missing'] == [[question.id]]
+    current, = deck(store, SCOPE)['cards']
+    assert current['status'] == 'needs_you'
+    assert not store.claim()
+    assert not store.all(SCOPE, 'apply_answer')
+
+
+@pytest.mark.parametrize('value', ['Yes', 'No'])
+def test_human_can_answer_age(store, value):
+    card = prepare(store, URL, AGE)
+    accepted = decide(store, SCOPE, 1, action='accept', edits={AGE.id: value}, **review(card))
+    assert accepted['answers'][AGE.id]['value'] == value
+    assert store.claim()
+
+
+def test_age_proposal_requires_confirmation(store):
+    proposal = Answer(source='choice proposal', value='No')
+    card = prepare(store, URL, AGE, answers={AGE.id: proposal})
+    payload = review(card)
+    assert payload['reviewed_answers'] == {AGE.id: 'No'}
+    payload['edits'] = {AGE.id: 'No'}
+    with pytest.raises(ValueError):
+        decide(store, SCOPE, 1, action='accept', anyway=True, **payload)
+    assert not store.claim()
+    assert not store.all(SCOPE, 'apply_answer')
+    decide(store, SCOPE, 1, action='accept', confirmed_fields=[AGE.id], **payload)
+    assert store.claim()
+
+
+@pytest.mark.parametrize('label', [
+    'Have you used Python for at least 18 years?',
+    'Do you have 18+ years building software?',
+    'Are you available at least 18 hours per week?',
+    'Have you managed teams of over 18?',
+    'Have you used automated test tools?',
+])
+def test_ordinary_choice_needs_only_card_review(store, label):
+    card = prepare(store, URL, field(label, 'boolean'))
+    assert review(card)['reviewed_answers'] == {label: 'No'}
+    decide(store, SCOPE, 1, action='accept', **review(card))
+    assert store.claim()
