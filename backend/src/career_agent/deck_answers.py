@@ -29,6 +29,7 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
                                    start_date_answer)
 from .deck_writing import prohibits_writing
 from .finder.salary import AMOUNT, amount
+from .intake_claims import intake_key, valid_value
 from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
@@ -951,6 +952,11 @@ def motivation_question(field, company):
 
 def response_key(field, job, *, legacy=False):
     """Share a profile response only within the deck's existing reuse boundaries."""
+    if field.type in ('number', 'date') and not legacy:
+        base = response_key(field.model_copy(update={'type': 'text'}), job)
+        if base:
+            return 'application.response.' + field.type + '-' + answer_key(base)
+        return None
     if (field.type not in ('text', 'textarea', 'boolean', 'single_select') or field.alternative_group
             or human_only(field) or question_category(field.label) in ('consent', 'legal', 'salary', 'demographic')):
         return None
@@ -1137,7 +1143,11 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     q = normalize(field.label).rstrip('?.: ')
     responses = evidence.get('responses')
     if responses:
-        row = responses.get(response_key(field, job, legacy=True)) or responses.get(response_key(field, job))
+        key = response_key(field, job)
+        row = responses.get(intake_key(field, job, key))
+        if row and valid_value(field, row['value']) and (draft := response_draft(field, row)):
+            return draft
+        row = responses.get(response_key(field, job, legacy=True)) or responses.get(key)
         if row and (draft := response_draft(field, row)):
             return draft
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
@@ -1429,6 +1439,12 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            if source == 'profile.response' and candidate:
+                key = intake_key(field, job, response_key(field, job))
+                row = evidence.get('responses', {}).get(key)
+                if row and valid_value(field, row['value']) and (draft := response_draft(field, row)):
+                    answers[field.id] = draft.model_dump()
+                    continue
             if candidate and source == 'candidate memory':
                 stored = answers[field.id] = Answer().model_dump()
             if candidate and source in ('saved_answer', 'memory conflict'):

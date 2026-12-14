@@ -2,14 +2,16 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, FileUp, Linkedin } from 'lucide-react';
 import { api } from '../api';
 import { CommandBar } from '../shell';
 import { Gmail } from '../settings/gmail';
 import { ProviderForm, useSettings } from '../settings/provider';
 import type { InterviewQuestion } from '../types';
-import { MissingFact, loadFacts, type Fact } from './missing-fact';
+import { MissingFact, type Fact } from './missing-fact';
+import { RepeatedConfirmations } from './repeated-confirmations';
+import { RankedFact, impact, type Question, type Impact, type Entry } from './ranked-fact';
 import { displayAnswer, profileQueue } from './queue';
 import { items, Reply, workplaces, type Field } from './reply';
 import '../settings/settings.css';
@@ -43,7 +45,10 @@ type Setup = {
 };
 type Story = { id: string; label: string; answer: string };
 type Optional = { pending: InterviewQuestion[]; saved: Story[] };
-type Turn = { prompt: string; reply: string; confirmation: string };
+type Turn = { prompt: string; reply: string; confirmation: string; fields?: number };
+type DeckQuestions = { facts: (Fact | Question)[]; company_drafts_pending?: boolean; repeated_confirmations?: Question[] };
+const roundSize = 20;
+const factsPath = '/apply-deck/missing-facts';
 
 async function profile(inferWorkplace = true) {
   const data = await api<Setup>('/profile/onboarding');
@@ -89,7 +94,12 @@ export default function InterviewPage() {
   const [optional, setOptional] = useState<Optional>();
   const [editing, setEditing] = useState<Story>();
   const [revising, setRevising] = useState<Field>();
-  const [facts, setFacts] = useState<Fact[]>();
+  const [facts, setFacts] = useState<DeckQuestions['facts']>();
+  const [repeated, setRepeated] = useState<Question[]>([]);
+  const [draftsPending, setDraftsPending] = useState(false);
+  const [roundEnd, setRoundEnd] = useState(roundSize);
+  const [deferred, setDeferred] = useState(false);
+  const requestId = useRef(0);
   const [factsError, setFactsError] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [notes, setNotes] = useState<{ prompt: string; answer: string }[]>([]);
@@ -108,13 +118,19 @@ export default function InterviewPage() {
   }
 
   async function refreshFacts() {
+    const id = ++requestId.current;
+    setFacts(undefined);
     setFactsError('');
     try {
-      const loaded = await loadFacts();
+      const { facts: loaded, company_drafts_pending, repeated_confirmations } = await api<DeckQuestions>(factsPath);
+      if (id !== requestId.current) return;
+      setRepeated(repeated_confirmations ?? []);
+      setDraftsPending(!!company_drafts_pending);
+      setDeferred(false);
       setFacts(loaded);
       return loaded;
     } catch (reason) {
-      setFacts(undefined);
+      if (id !== requestId.current) return;
       setFactsError(reason instanceof Error ? reason.message : 'Could not load missing facts.');
     }
   }
@@ -124,6 +140,7 @@ export default function InterviewPage() {
     setTopic(next);
     setRevising(undefined);
     setIndex(position);
+    setRoundEnd(roundSize);
     setError('');
     setNotice('');
     setEditing(undefined);
@@ -136,11 +153,12 @@ export default function InterviewPage() {
   }
 
   async function start() {
-    const [data, deck] = await Promise.all([profile(), refreshFacts()]);
+    const data = await profile();
+    const deck = refreshFacts();
     setSetup(data);
     const hash = location.hash.slice(1);
     if (Object.hasOwn(topics, hash)) navigate(hash as Topic);
-    else if (deck?.length || data.documents.length || profileQueue(data.questions).saved.length) navigate('remaining');
+    else if (data.documents.length || profileQueue(data.questions).saved.length || (await deck)?.length) navigate('remaining');
   }
 
   useEffect(() => {
@@ -153,7 +171,9 @@ export default function InterviewPage() {
   const field = remaining ? revising ?? queue.pending[index] : setup?.questions.find(q => q.id === ids?.[index]);
   const showingFacts = topic === 'missing' || (remaining && !field);
   const factIndex = remaining && showingFacts ? index - queue.pending.length : index;
-  const fact = facts?.[factIndex];
+  const fact = facts?.slice(0, roundEnd)[factIndex];
+  const questionsLeft = Math.min(roundEnd, facts?.length ?? 0) - factIndex;
+  const filled = turns.reduce((total, turn) => total + (turn.fields ?? 0), 0);
   const profileLeft = queue.pending.length - index;
   const pending = optional?.pending[index];
   const story = editing ?? (pending && { id: pending.id, label: pending.prompt, answer: '' });
@@ -212,6 +232,28 @@ export default function InterviewPage() {
     });
   }
 
+  function answerQuestion(question: Question, entries: Entry[]) {
+    void run(async () => {
+      const result = await api<Impact>(factsPath, { method: 'POST', body: JSON.stringify({ entries }) });
+      setTurns(current => [...current, {
+        prompt: question.label, reply: result.answer, fields: result.fields,
+        confirmation: `Filled ${impact(result.fields, result.cards)}. Saved to your profile.`,
+      }]);
+      if (question.parts && entries.length < question.parts.length) setDeferred(true);
+      setFacts(current => current?.filter(item => item !== question));
+      setRoundEnd(end => end - 1);
+    });
+  }
+
+  function companyDrafts() {
+    void run(async () => {
+      const { fields } = await api<{ fields: number }>('/apply-deck/company-drafts', { method: 'POST' });
+      setDraftsPending(false);
+      setNotice(fields ? `Drafted ${fields} company ${fields === 1 ? 'answer' : 'answers'}. Check them in application review.`
+        : 'No new drafts. Check individual applications for company questions.');
+    });
+  }
+
   function answerStory(answer: string) {
     if (!story) return;
     void run(async () => {
@@ -257,7 +299,10 @@ export default function InterviewPage() {
             {ids && <span>{topics[topic]} · {index + 1} of {ids.length}</span>}
             {remaining && field && <span>{revising ? 'Edit profile' :
               profileLeft + (profileLeft === 1 ? ' profile question left' : ' profile questions left')}</span>}
-            {showingFacts && fact && <span>Missing facts · {facts!.length - factIndex} left</span>}
+            {showingFacts && facts && <span>
+              {filled > 0 && `${filled} ${filled === 1 ? 'field' : 'fields'} filled · `}
+              {Math.max(0, questionsLeft)} left{facts.length > roundEnd && ' this round'}
+            </span>}
           </div>
           {error && <p role="alert">{error}</p>}
           {notice && <p role="status">{notice}</p>}
@@ -312,7 +357,9 @@ export default function InterviewPage() {
           </>}
           {showingFacts && (factsError ? <>
             <p role="alert">{factsError}</p><button onClick={refreshFacts}>Try again</button>
-          </> : !facts ? 'Checking your deck…' : fact ? <>
+          </> : !facts ? 'Checking your deck…' : fact && 'token' in fact ?
+            <RankedFact key={fact.token} question={fact} busy={busy} save={entries => answerQuestion(fact, entries)} />
+            : fact ? <>
             <p>{fact.companies.join(' · ')} · Saved answers carry over to matching questions.</p>
             <MissingFact key={fact.finder_id + '/' + fact.field_id} fact={fact} disabled={busy} onBusy={setBusy}
               onSaved={async answer => {
@@ -320,11 +367,24 @@ export default function InterviewPage() {
                 await refreshFacts();
               }} />
           </> : <>
-            {remaining && <h2>{index ? 'You can revisit skipped questions anytime.' : 'You’re all caught up.'}</h2>}
-            <p>{facts.length ? 'That’s the last question for now.' :
-              'No shared questions left. Check individual applications for uploads and acknowledgements.'} <Link href="/apply">Open review</Link></p>
-            {remaining && index > 0 && <button className="interview-link" onClick={() => navigate('remaining')}>Review skipped questions</button>}
+            {facts.length > roundEnd ? <>
+              <h2>Round complete.</h2>
+              <p>You can <Link href="/apply">review your applications</Link> or keep going.</p>
+              <button className="primary-button" disabled={busy}
+                onClick={() => setRoundEnd(end => end + roundSize)}>Continue interview</button>
+            </> : <>
+              <h2>{index || deferred ? 'You can revisit skipped questions anytime.' : 'You’re all caught up.'}</h2>
+              <p>{facts.length || deferred ? 'That’s the last question for now.' :
+                'No shared questions left. Check individual applications for uploads and acknowledgements.'} <Link href="/apply">Open review</Link></p>
+            </>}
+            {(index > 0 || deferred) && <button className="interview-link" disabled={busy} onClick={() => {
+              setIndex(0);
+              setRoundEnd(roundSize);
+              if (deferred) void run(async () => { await refreshFacts(); });
+            }}>Review skipped questions</button>}
           </>)}
+          {showingFacts && <RepeatedConfirmations disabled={busy} queue={repeated}
+            onSaved={item => setRepeated(current => current.filter(q => q.token !== item.token))} />}
           {topic === 'later' && optional && <>
             {story ? <>
               <h2>{story.label}</h2>
@@ -346,9 +406,16 @@ export default function InterviewPage() {
           {field && !revising && index > 0 && <button disabled={busy} onClick={() => navigate(topic, index - 1)}>Previous</button>}
           {field && <button disabled={busy} onClick={() => { voice.end(); advance(); }}>{revising ? 'Cancel edit' : 'Skip question'}</button>}
           {((showingFacts && fact) || (topic === 'later' && story)) && <button disabled={busy}
-            onClick={() => editing ? setEditing(undefined) : setIndex(index + 1)}>{editing ? 'Cancel edit' : 'Skip question'}</button>}
+            onClick={() => {
+              setError('');
+              setNotice('');
+              if (editing) setEditing(undefined);
+              else setIndex(index + 1);
+            }}>{editing ? 'Cancel edit' : 'Skip question'}</button>}
+          {showingFacts && draftsPending && <button type="button" disabled={busy}
+            onClick={companyDrafts}>Draft company answers for review</button>}
           {!showingFacts && <button disabled={busy} onClick={() => navigate('missing')}>
-            Missing facts {facts && '· ' + facts.length}</button>}
+            Missing facts {facts && '· ' + (facts.length > roundSize ? 'Top ' + roundSize : facts.length)}</button>}
           {topic !== 'later' && <button disabled={busy} onClick={() => navigate('later')}>Optional stories</button>}
           <button disabled={busy} onClick={() => navigate('provider')}>Model and search</button>
         </footer>

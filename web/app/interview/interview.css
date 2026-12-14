@@ -169,3 +169,20 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
 .voice-panel .interview-bubble, .interview-transcript .name-preview { margin: 10px 0 0; }
 .saved-profile strong { white-space: pre-wrap; }
 .name-preview strong { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ranked-fact .reply { margin-bottom: 18px; }
+.ranked-fact legend { padding: 0; margin-bottom: 8px; font-weight: 500; }
+.ranked-fact small { color: var(--color-muted); font-weight: 400; }
+.ranked-fact .reply-compose { margin-top: 8px; }
+.ranked-fact :is(input, select) { max-width: 100%; padding: 8px 12px; }
+.ranked-fact .reply-pills button { text-align: left; }
+.interview-transcript .primary-button + .interview-link { display: flex; margin-top: 14px; }
+.repeated {
+  width: min(720px, 100% - 32px);
+  max-height: 85dvh;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border: 1px solid var(--color-control-border);
+}
+.repeated::backdrop { background: rgb(0 0 0 / 65%); }
+.repeated ul { font-size: 14px; padding-left: 20px; }
+.review-confirmations { display: flex; margin-top: 16px; font-size: 14px; }

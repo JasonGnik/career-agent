@@ -8,7 +8,9 @@ from .apply_deck import (KIND, app_id, attachment, decide, enqueue_prep,
                          legacy_workday_draft, queue_found_jobs, save_weekly_target)
 from .deck_views import summary
 from .deck_freshness import check_queue
-from .deck_facts import FactError, missing_facts, save_fact
+from .company_intake import draft_companies, is_company_prompt
+from .deck_facts import FactError, missing_facts, open_fields, save_fact
+from .intake import confirm_jobs, ranked, repeated_confirmations, save_entries
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .provider_retry import draft
@@ -40,6 +42,15 @@ class FactAnswer(StrictModel):
     field_id: str = Field(min_length=1, max_length=1000)
     raw_thoughts: str | None = Field(default=None, max_length=4000)
     choice: str | None = Field(default=None, max_length=4000)
+
+
+class Entry(StrictModel):
+    token: str = Field(min_length=1, max_length=16000, pattern=r'^[0-9a-f]{64}:[0-9]{1,12}(,[0-9]{1,12})*$')
+    value: str = Field(min_length=1, max_length=4000, pattern=r'\S')
+
+
+class InterviewAnswers(StrictModel):
+    entries: list[Entry] = Field(min_length=1, max_length=6)
 
 
 class IntakeEdit(StrictModel):
@@ -74,11 +85,34 @@ def deck_router(store, scope, views):
 
     @router.get('/missing-facts')
     def outstanding(finder_id: int | None = None):
-        return {'facts': missing_facts(store, scope, finder_id)}
+        if finder_id is not None:
+            return {'facts': missing_facts(store, scope, finder_id)}
+        personal = []
+        rows = list(open_fields(store, scope, confirmations=personal))
+        result = {'facts': ranked(rows)}
+        repeated = [q for q, _ in repeated_confirmations(personal)]
+        if repeated:
+            result['repeated_confirmations'] = sorted(repeated, key=lambda q: -q['cards'])
+        if any(r.field.required and is_company_prompt(r.field, r.card['job']['company']) for r in rows):
+            result['company_drafts_pending'] = True
+        return result
+
+    @router.post('/repeated-confirmations')
+    def confirm(body: Entry):
+        try:
+            return confirm_jobs(store, scope, body.token, body.value)
+        except FactError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post('/company-drafts')
+    def company_drafts():
+        return draft_companies(store, scope)
 
     @router.post('/missing-facts')
-    def answer(body: FactAnswer):
+    def answer(body: FactAnswer | InterviewAnswers):
         try:
+            if isinstance(body, InterviewAnswers):
+                return save_entries(store, scope, **body.model_dump())
             return save_fact(store, scope, **body.model_dump())
         except FactError as exc:
             raise HTTPException(409, str(exc)) from exc

@@ -136,15 +136,11 @@ def test_personal_decisions_stay_with_the_employer_form(client, label):
     assert client.post(FACTS, json={**BODY, 'choice': 'Yes'}).status_code == 409
 
 
-def test_motivations_are_not_shared_across_employers(client, monkeypatch):
-    store = client.app.state.store
+def test_motivations_stay_out_of_interview_and_card_prompts(client):
     for i in (1, 2):
-        add_card(store, i, 'Why this role?')
-    assert len(client.get(FACTS).json()['facts']) == 2
-    stub_provider(monkeypatch)
-    assert client.post(FACTS, json={**BODY, 'raw_thoughts': NOTES}).status_code == 200
-    fact, = client.get(FACTS).json()['facts']
-    assert fact['finder_id'] == 2
+        add_card(client.app.state.store, i, 'Why this role?')
+    assert client.get(FACTS).json() == {'facts': [], 'company_drafts_pending': True}
+    assert client.get(FACTS, params={'finder_id': 2}).json() == {'facts': []}
 
 
 @pytest.mark.parametrize('failure', ['unsupported', 'invented-number', 'race', 'submitted'])
@@ -232,3 +228,108 @@ def test_optional_only_questions_remain_available_on_their_card(client):
     add_card(store, 2)
     shared, = client.get(FACTS).json()['facts']
     assert shared['required'] and shared['count'] == 2
+
+
+def save_entries(client, *pairs):
+    return client.post(FACTS, json={'entries': [dict(token=p['token'], value=v) for p, v in pairs]})
+
+
+def test_interview_options_use_local_ids_and_cite_one_ledger_fact(client):
+    store = client.app.state.store
+    for i in (1, 2):
+        add_card(store, i, 'Preferred contact method', 'single_select',
+                 options=[dict(label='Email ', value=f'e{i}'), dict(label='Phone', value=f'p{i}')])
+    question, = client.get(FACTS).json()['facts']
+    assert question['cards'] == question['required_count'] == 2
+    assert save_entries(client, (question, 'e1')).status_code == 409
+    saved = save_entries(client, (question, 'Email')).json()
+    assert saved['fields'] == saved['cards'] == 2
+    assert save_entries(client, (question, 'Phone')).status_code == 409
+    ids = set()
+    for card in details(client):
+        answer = card['answers']['story']
+        assert answer['value'] == f"e{card['finder_id']}"
+        ids.add(answer['evidence'][0]['id'])
+    fact_id, = ids
+    fact = next(f for f in client.get('/profile').json()['facts'] if f['id'] == fact_id)
+    assert fact['source_kind'] == 'interview' and fact['quote'] == 'Email'
+    assert client.patch('/profile/facts/' + fact_id, json={'answer': 'Phone'}).is_success
+    assert {c['answers']['story']['value'] for c in details(client)} == {'p1', 'p2'}
+
+
+def test_interview_history_distinguishes_positions_and_school(client):
+    store = client.app.state.store
+    for i, (section, name) in enumerate([('Employment', 'end-date-month-0'), ('Employment', 'end-date-month-1'),
+                                         ('Education', 'end-month--0'), ('Employment', 'end-date-month-0')], 1):
+        add_card(store, i, 'End date month', 'text')
+        card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+        card['form']['fields'][0].update(name=name, section=section)
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    first, *others = client.get(FACTS).json()['facts']
+    assert first['required_count'] == 2 and len(others) == 2
+    assert save_entries(client, (first, '13')).status_code == 409
+    assert save_entries(client, (first, '08')).is_success
+    assert {c['finder_id']: c['answers']['story']['value'] for c in details(client)} == {
+        1: '08', 2: None, 3: None, 4: '08'}
+
+
+def test_numeric_skills_partial_save_and_stale_schema(client):
+    store = client.app.state.store
+    for i, skill in enumerate(['Python', 'SQL', 'SQL'], 1):
+        add_card(store, i, f'How many years of experience do you have with {skill}?', 'number')
+    bundle, = client.get(FACTS).json()['facts']
+    sql, python = bundle['parts']
+    assert sql['format'] == python['format'] == 'years'
+    assert save_entries(client, (sql, '4'), (python, '-1')).status_code == 409
+    assert all(not c['answers']['story']['value'] for c in details(client))
+    assert save_entries(client, (sql, '4')).json()['fields'] == 2
+    assert [q['label'] for q in client.get(FACTS).json()['facts']] == [python['label']]
+    add_card(store, 1, 'How many years of experience do you have with Java?', 'number', version=2)
+    assert save_entries(client, (python, '4')).status_code == 409
+
+
+def test_calendar_date_requires_valid_iso_date(client):
+    add_card(client.app.state.store, 1, 'When did you finish the course?', 'date')
+    q, = client.get(FACTS).json()['facts']
+    assert save_entries(client, (q, '2024-02-30')).status_code == 409
+    assert save_entries(client, (q, '2024-02-29')).is_success
+    assert details(client)[0]['answers']['story']['value'] == '2024-02-29'
+
+
+def test_repeated_confirmations_only_change_named_jobs(client):
+    store = client.app.state.store
+    for i in (1, 2, 3, 4):
+        add_card(store, i, 'I consent to recording', 'single_select',
+                 options=[dict(label='Yes', value=f'y{i}'), dict(label='No', value=f'n{i}')])
+        card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+        if i != 3:
+            card['job']['company'] = 'Studio'
+        if i == 4:
+            card['form']['fields'][0]['description'] = 'Recordings may be retained indefinitely.'
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    before = client.get('/profile').json()['facts']
+    result = client.get(FACTS).json()
+    assert result['facts'] == []
+    q, = result['repeated_confirmations']
+    assert q['cards'] == 2 and q['confirm'] and len(q['jobs']) == 2
+    assert save_entries(client, (q, 'Yes')).status_code == 409
+    endpoint = '/apply-deck/repeated-confirmations'
+    body = dict(token=q['token'], value='No')
+    assert client.post(endpoint, json=body).json()['cards'] == 2
+    assert client.post(endpoint, json=body).status_code == 409
+    assert client.get('/profile').json()['facts'] == before
+    assert not store.all(LOCAL_SCOPE, 'apply_answer')
+    assert not store.all(LOCAL_SCOPE, 'submission_attempt')
+    assert {c['finder_id']: c['answers']['story']['value'] for c in details(client)} == {
+        1: 'n1', 2: 'n2', 3: None, 4: None}
+
+
+@pytest.mark.parametrize('label', ['Agreement to Arbitrate', 'I certify this application is complete.'])
+def test_incomplete_terms_and_document_certifications_stay_on_card(client, label):
+    store = client.app.state.store
+    for i in (1, 2):
+        add_card(store, i, label, 'boolean')
+        card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+        card['job']['company'] = 'Studio'
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    assert client.get(FACTS).json() == {'facts': []}
