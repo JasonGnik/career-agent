@@ -1,7 +1,10 @@
 """Offline replicas of the Parloa, Together AI and Lever readbacks."""
+from unittest.mock import MagicMock
+
 import pytest
 
 from career_agent import deck_browser
+from career_agent.apply_deck import reconcile_form
 from career_agent.ats_drafting import Draft
 from career_agent.ats_filler import equivalent
 from career_agent.ats_schema import ApplicationForm, FormField, coverage
@@ -81,3 +84,49 @@ def test_blank_survey_never_waives_a_required_field(dry_run, required):
     assert result['status'] == ('needs_manual' if required else 'dry_run_filled')
     assert [row['status'] for row in result['readback']] == [
         'intentionally blank', 'filled', 'blank' if required else 'intentionally blank']
+
+
+@pytest.mark.parametrize('required', [True, False])
+def test_reconcile_preserves_approved_uploads_only(required):
+    name = FormField(id='name', name='name', label='Name', type='text', raw_type='text', required=True)
+    form = ApplicationForm(ats='lever', board='example', job_id='1', title='Engineer',
+                           apply_url='https://example.invalid/apply', source_url='',
+                           fields=[name, RESUME.model_copy(update={'required': required})])
+    answers = {'name': {'value': 'Sam'}, 'resume': {'value': 'resume'}}
+    fresh = form.model_copy(update={'fields': [name]})
+    assert reconcile_form(form, fresh, answers) is None
+    assert reconcile_form(form, form, answers) == (form, answers, False)
+    upload_only = form.model_copy(update={'fields': form.fields[1:]})
+    assert reconcile_form(form, upload_only, answers) == (upload_only, {'resume': answers['resume']}, False)
+    answers['resume']['value'] = None
+    assert reconcile_form(form, fresh, answers) == (fresh, {'name': answers['name']}, False)
+
+
+def test_late_upload_removal_blocks_click(tmp_path, monkeypatch):
+    form = ApplicationForm(ats='greenhouse', board='example', job_id='1', title='Engineer',
+                           apply_url='https://example.invalid/apply', source_url='', fields=[RESUME])
+    draft = Draft(answers={'resume': {'value': 'resume'}}, **coverage(form.fields, {'resume'}))
+    context = MagicMock()
+    page = context.new_page.return_value
+    page.url = form.apply_url
+    page.goto.return_value.status = 200
+    page.evaluate.return_value = False
+    button = MagicMock()
+    button.count.return_value = 1
+    other = MagicMock()
+    other.count.return_value = 0
+    other.inner_text.return_value = ''
+    page.locator.side_effect = lambda selector: button if selector.startswith('form button') else other
+    rows = [dict(id='resume', raw_value=['resume.pdf'], sha256='digest')]
+    page.wait_for_timeout.side_effect = lambda ms: rows.clear()
+    monkeypatch.setattr(deck_browser, 'sync_playwright', MagicMock())
+    monkeypatch.setattr(deck_browser, 'open_browser', lambda *a, **kw: (None, context))
+    monkeypatch.setattr(deck_browser, 'submit_enabled', lambda: True)
+    monkeypatch.setattr(deck_browser, 'fill_fields', lambda *a, **kw: {'verified_values': {'resume': ['resume.pdf']}})
+    monkeypatch.setattr(deck_browser, 'readback', lambda *a: rows)
+    monkeypatch.setattr(deck_browser, 'has_invalid_controls', lambda *a: False)
+    button.click.side_effect = lambda **kw: pytest.fail('Clicked after upload disappeared')
+    result = deck_browser.fill_approved(form, draft, {}, {'resume': 'digest'}, 'Example',
+                                        tmp_path/'proof.png', authorized=True)
+    assert result['status'] == 'needs_manual' and not result['submit_clicked']
+    assert 'upload' in result['reason']

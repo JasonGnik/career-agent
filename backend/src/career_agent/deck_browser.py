@@ -397,6 +397,12 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     page.wait_for_timeout(600)
                     if before_submit:
                         before_submit()
+                    if uploads:
+                        attachments = form.model_copy(update={'fields': [f for f in form.fields if f.id in uploads]})
+                        final = {row['id']: row for row in readback(page, attachments)}
+                        failure = upload_error(page, form, live=can_submit)
+                        if uploads != verified_fields(attachments, draft, final, report['verified_values'], hashes, failure):
+                            raise ValueError(failure or 'An approved upload could not be verified before submission.')
                     armed = True
                     page.evaluate('window.__careerSubmitOnce=true')
                     result['readback_to_click_s'] = round(monotonic() - readback_at, 2)

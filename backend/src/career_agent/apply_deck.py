@@ -315,6 +315,9 @@ def reconcile_form(form, fresh, answers):
     bound = reviewed_form(form, normalize_deck_form(fresh), keep_preceding=keep_preceding, allow_new_required=True)
     if bound is None:
         return None
+    retained = {f.id for f in bound.fields if f.file_upload}
+    if any(f.file_upload and answers[f.id]['value'] and f.id not in retained for f in form.fields):
+        return None
     prior = {f.id: f for f in form.fields}
     values = {}
     added_required = False
