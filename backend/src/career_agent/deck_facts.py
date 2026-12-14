@@ -11,8 +11,10 @@ from .apply_deck import (KIND, _card, app_id, can_write_drafts, missing, prepare
                          review_profile, transition, web_fill_supported)
 from .ats_schema import ApplicationForm, FormField
 from .claim_checker import Step, check_document, sentence_texts
+from .company_intake import is_company_prompt
+from .intake_claims import intake_key, valid_value
 from .deck_answers import answer_memory, remembered_choice, response_draft, response_key, review_question_ids
-from .deck_choices import CHOICE_PROPOSAL
+from .deck_choices import CHOICE_PROPOSAL, needs_confirmation
 from .finder.profile import profile_summary
 from .grounded_writing import grounded_run
 from .models import StrictModel
@@ -88,8 +90,11 @@ class OpenField(NamedTuple):
     drafts: list[str]
 
 
-def open_fields(store, scope, finder_id=None):
-    cards = store.all(scope, KIND) if finder_id is None else [store.get(scope, KIND, app_id(finder_id))]
+def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=None):
+    if finder_id is not None:
+        finder_ids = {finder_id}
+    cards = (store.all(scope, KIND) if finder_ids is None else
+             (store.get(scope, KIND, app_id(fid)) for fid in sorted(finder_ids)))
 
     @cache
     def candidate():
@@ -119,7 +124,10 @@ def open_fields(store, scope, finder_id=None):
                         or answer.get('value') and answer['source'] != CHOICE_PROPOSAL):
                     continue
                 key = response_key(field, job)
-                if not key:
+                personal = (confirmations is not None and not key and field.required
+                            and field.type in ('boolean', 'single_select') and not field.alternative_group
+                            and not field.file_upload and form.ats != 'workday' and needs_confirmation(field, answer))
+                if not key and not personal:
                     continue
                 options, drafts = [], []
                 if field.type in ('boolean', 'single_select'):
@@ -129,13 +137,19 @@ def open_fields(store, scope, finder_id=None):
                         continue
                 else:
                     drafts = examples(field.label, facts())
-                yield OpenField(card, form, field, key, options, drafts)
+                row = OpenField(card, form, field, key, options, drafts)
+                if personal:
+                    confirmations.append(row)
+                else:
+                    yield row
 
 
 def missing_facts(store, scope, finder_id=None):
     groups = {}
     for card, _, field, key, options, drafts in open_fields(store, scope, finder_id):
-        group = groups.setdefault(key, dict(
+        if is_company_prompt(field, card['job']['company']):
+            continue
+        group = groups.setdefault(intake_key(field, card['job'], key), dict(
             required=field.required,
             finder_id=card['finder_id'], version=card['version'], field_id=field.id,
             label=clean_posting(field.label)[0], description=clean_posting(field.description)[0],
@@ -158,6 +172,9 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
     if not match:
         raise FactError('This question changed. Reload your applications.')
     card, form, field, key, options, drafts = match
+    if is_company_prompt(field, card['job']['company']):
+        raise FactError('Review this company question on the application.')
+    key = intake_key(field, card['job'], key)
     if choice is not None:
         if raw_thoughts is not None or choice not in [*drafts, *options]:
             raise FactError('Pick one of the offered answers.')
@@ -174,6 +191,8 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
             raise FactError('Could not draft and check this answer. Check your provider in Settings and retry.') from exc
         card['answer_draft_run_id'] = run_id
         card['cost_usd'] = card.get('cost_usd', 0) + store.run_cost(scope, run_id)['estimated_usd']
+    if not valid_value(field, text):
+        raise FactError('Check the answer format in the interview.')
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         current = _card(db, scope, finder_id)

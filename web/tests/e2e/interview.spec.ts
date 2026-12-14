@@ -288,3 +288,129 @@ test('saved Finder workplace wins over an inferred city preference', async ({ pa
   await expect(page.getByRole('button', { name: 'Onsite', pressed: false })).toBeVisible();
   expect(writes).toEqual([]);
 });
+
+test('ranked answers show actual impact, keep skipped facts open and require explicit confirmation', async ({ page }) => {
+  await setup(page);
+  const question = {
+    finder_id: 7, version: 1, field_id: 'work', label: 'Tell me about your last role.', token: 'work',
+    companies: ['Apples', 'Oranges'], count: 6, required_count: 5, cards: 2, can_dictate: true, options: [], drafts: [],
+  };
+  const skipped = { ...question, label: 'Years using SQL', token: 'sql', format: 'years' };
+  const parts = [
+    { ...question, token: 'title', label: 'Job title', required_count: 2 },
+    { ...question, token: 'start', label: 'Start date', format: 'date', required_count: 2 },
+    { ...question, token: 'end', label: 'End date', format: 'date', required_count: 1, cards: 1 },
+  ];
+  const consent = { ...question, token: 'consent', label: 'Do you agree?', confirm: true,
+    description: 'The interview may be recorded.', options: ['Yes', 'No'],
+    links: ['https://studio.example/policy', 'http://unsafe.example', 'https://user@unsafe.example'] };
+  const posts: unknown[] = [];
+  await page.route('**/api/apply-deck/missing-facts', route => {
+    if (route.request().method() === 'GET') {
+      const facts = posts.length ? [skipped, parts[2]] : [skipped, { ...question, parts }, consent];
+      return route.fulfill({ json: { facts, company_drafts_pending: true } });
+    }
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { answer: posts.length === 1 ? 'Designer' : 'No', fields: 4, groups: 3, cards: 2 } });
+  });
+  await page.route('**/api/apply-deck/company-drafts', route => route.fulfill({ json: { fields: 2 } }));
+  await page.goto('about:blank');
+  await page.goto('/interview#missing');
+  await click(page, 'Draft company answers for review');
+  await expect(page.getByText(/Drafted 2 company answers/)).toBeVisible();
+  await click(page, 'Skip question');
+  await expect(page.getByText('5 fields across 2 jobs')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Job title' }).fill(' Designer ');
+  await page.getByRole('group', { name: 'Start date' }).locator('input').fill('2024-03-04');
+  await click(page, 'Save answers');
+  expect(posts).toEqual([{ entries: [{ token: 'title', value: 'Designer' }, { token: 'start', value: '2024-03-04' }] }]);
+  await expect(page.getByText(/Filled 4 fields across 2 jobs/)).toBeVisible();
+  await expect(page.getByText('The interview may be recorded.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'https://studio.example/policy' })).toHaveAttribute('rel', 'noreferrer');
+  await expect(page.getByRole('link', { name: /unsafe.example/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Confirm answer' })).toBeDisabled();
+  await click(page, 'No');
+  expect(posts).toHaveLength(1);
+  await click(page, 'Confirm answer');
+  await expect(page.getByText(/8 fields filled/)).toBeVisible();
+  expect(posts[1]).toEqual({ entries: [{ token: 'consent', value: 'No' }] });
+  await click(page, 'Review skipped questions');
+  await expect(page.getByRole('spinbutton', { name: 'Years using SQL' })).toBeVisible();
+  await click(page, 'Skip question');
+  await expect(page.getByRole('heading', { name: 'End date' })).toBeVisible();
+});
+
+test('a short round pauses after twenty prompts and dictation needs a save', async ({ page }) => {
+  await page.addInitScript(() => {
+    class Speech {
+      onresult!: (event: unknown) => void;
+      onend!: () => void;
+      start() { this.onresult({ results: [[{ transcript: 'Available' }]] }); }
+      stop() { this.onend(); }
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: Speech });
+  });
+  await setup(page);
+  const facts = Array.from({ length: 21 }, (_, i) => ({
+    token: 'time' + i, label: 'Schedule ' + i, cards: 1, required_count: 1, companies: ['Studio'],
+    title: 'Designer', options: [], drafts: [], can_dictate: true,
+  }));
+  const posts: unknown[] = [];
+  await page.route('**/api/apply-deck/missing-facts', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { facts } });
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { answer: 'Available', fields: 1, groups: 1, cards: 1 } });
+  });
+  await page.goto('about:blank');
+  await page.goto('/interview#missing');
+  await expect(page.getByText(/20 left this round/)).toBeVisible();
+  await click(page, 'Skip question');
+  await click(page, 'Dictate');
+  await expect(page.getByRole('button', { name: 'Save answer' })).toBeDisabled();
+  await click(page, 'Stop dictation');
+  expect(posts).toEqual([]);
+  await click(page, 'Save answer');
+  await expect(page.getByText(/1 field filled · 18 left/)).toBeVisible();
+  for (let i = 0; i < 18; i++) await click(page, 'Skip question');
+  await click(page, 'Continue interview');
+  await expect(page.getByRole('heading', { name: 'Schedule 20' })).toBeVisible();
+  await click(page, 'Skip question');
+  await click(page, 'Review skipped questions');
+  await expect(page.getByRole('heading', { name: 'Schedule 0' })).toBeVisible();
+  expect(posts).toEqual([{ entries: [{ token: 'time1', value: 'Available' }] }]);
+});
+
+test('repeated confirmations list every job and preserve the unsaved interview reply', async ({ page }) => {
+  await setup(page);
+  const fact = { cards: 2, required_count: 2, token: 'travel', label: 'Travel time', options: [],
+    companies: ['Studio'], drafts: [], can_dictate: true };
+  const policy = { ...fact, confirm: true, jobs: ['Studio · QA', 'Studio · Designer'], options: ['Yes', 'No'] };
+  await page.route('**/api/apply-deck/missing-facts', route =>
+    route.fulfill({ json: { facts: [fact], repeated_confirmations: [
+      { ...policy, label: 'Do you agree?', token: 'policy' },
+      { ...policy, label: 'Have you read the notice?', token: 'notice' },
+    ] } }));
+  const posts: unknown[] = [];
+  await page.route('**/api/apply-deck/repeated-confirmations', route => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { answer: 'One card changed', fields: 1, cards: 1, groups: 1 } });
+  });
+  await page.goto('about:blank');
+  await page.goto('/interview#missing');
+  const input = page.getByRole('textbox', { name: 'Travel time' });
+  await input.fill('One hour');
+  await click(page, 'Review repeated confirmations');
+  const dialog = page.getByRole('dialog', { name: 'Repeated confirmations' });
+  await expect(dialog.getByRole('listitem')).toHaveText(policy.jobs);
+  await click(page, 'Yes');
+  await click(page, 'Skip confirmation');
+  await expect(dialog.getByRole('button', { name: 'Confirm for 2 jobs' })).toBeDisabled();
+  await click(page, 'No');
+  expect(posts).toEqual([]);
+  await click(page, 'Confirm for 2 jobs');
+  await expect(dialog.getByRole('status')).toContainText('One card changed · Filled 1 field across 1 job');
+  await click(page, 'Back to interview');
+  await expect(input).toHaveValue('One hour');
+  expect(posts).toEqual([{ token: 'notice', value: 'No' }]);
+});
