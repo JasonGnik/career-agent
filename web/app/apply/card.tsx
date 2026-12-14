@@ -5,7 +5,7 @@ import { CardFacts } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
 import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
-import { fieldSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
+import { reviewSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
 export function AnswerInput({field, value, change, upload, filename}: {
   field: Field; value: Value; change: (v: Value) => void; upload: (file: File) => void; filename?: string
@@ -93,6 +93,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const [openedLetter, setOpenedLetter] = useState(false);
   const article = useRef<HTMLElement>(null);
   const [edits, setEdits] = useState<Record<string,Value>>({});
+  const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const [names, setNames] = useState<Record<string,string>>({});
   const [letter, setLetter] = useState(card.letter ?? '');
   const [skipping, setSkipping] = useState(false);
@@ -127,7 +128,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       }
     }
   }
-  const summary = fieldSummary(fields, values);
+  const confirmations = new Set(card.confirmation_ids);
+  const {pending, summary, sensitiveMissing} = reviewSummary(fields, values, card, confirmed);
   const reviewIds = new Set(card.review_question_ids);
   const questions = fields.filter(f => reviewIds.has(f.id));
   async function perform(fn:()=>Promise<void>) {
@@ -141,7 +143,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       const approving = action === 'accept' || waiting && action === 'save';
       const reviewed_answers = approving && card.review_question_ids
         ? Object.fromEntries(questions.map(f => [f.id, card.answers?.[f.id]?.value ?? null])) : undefined;
+      const confirmed_fields = [...confirmed];
       await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember:false, reviewed_answers,
+        confirmed_fields:confirmed_fields.length ? confirmed_fields : undefined,
         reviewed_snapshot:approving ? card.review_snapshot : undefined});
     });
   }
@@ -171,7 +175,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       return;
     }
     if (summary.missing.length) {
-      setPanel(dirty || waiting ? 'answers' : 'missing');
+      setIsLetter(false);
+      setPanel(dirty || waiting || sensitiveMissing ? 'answers' : 'missing');
       return;
     }
     if (live && showLetter && card.letter_needs_review && !openedLetter) {
@@ -216,7 +221,15 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   });
-  function change(id: string, value: Value) {
+  function change(id: string, value: Value, confirm = false) {
+    if (confirmations.has(id)) {
+      setConfirmed(prev => {
+        const next = new Set(prev);
+        if (confirm) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    }
     setEdits(prev => ({...prev, [id]:value}));
   }
   return <article tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}>
@@ -265,6 +278,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
                 const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(field.id)}`,{method:'POST',body:data});
                 change(field.id, result.token); setNames(prev => ({...prev,[field.id]:file.name}));
               })}/>
+              {pending.has(field.id) && values[field.id] &&
+                <button type="button" onClick={() => change(field.id, values[field.id], true)}>Confirm this answer</button>}
             </fieldset>
             <AnswerNotes answer={card.answers?.[field.id]} changed={Object.hasOwn(edits, field.id)}/>
           </div>)}
@@ -280,7 +295,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {isLetter && <button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-            {!waiting && !live && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
+            {!waiting && !live && !sensitiveMissing && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
             <button disabled={busy || skipping} onClick={() => setSkipping(true)}>Skip with reason</button>
           </div>
       </section>}
