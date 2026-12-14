@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { api } from '../api';
 import { type Deck, type SearchRun } from './state';
 
@@ -43,10 +43,13 @@ export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
       preparing.current = false;
     }
   }, [refresh]);
-  const hasRoom = !deck.weekly || deck.weekly.picked < deck.weekly.limit;
+  // Check the latest capacity without making a target edit trigger preparation.
+  const prepareIfRoom = useEffectEvent(() => {
+    if (!deck.weekly || deck.weekly.picked < deck.weekly.limit) void prepare();
+  });
   useEffect(() => {
-    if (hasRoom && deck.unprepared > 0 && !searching) void prepare();
-  }, [hasRoom, deck.weekly?.monday, deck.unprepared, searching, prepare]);
+    if (deck.unprepared > 0 && !searching) prepareIfRoom();
+  }, [deck.weekly?.monday, deck.unprepared, searching]);
 
   async function find() {
     setStarting(true);
