@@ -126,7 +126,7 @@ def _infer(title, description, source_years):
 
 
 def required_band(description, source_years=None):
-    rows = experience_evidence({'description': description}, include_ranges=True)
+    rows = experience_evidence({'description': description}, for_finder=True)
     bands = [(r['years'], r['upper']) for r in rows if not r.get('uncertain')]
     if bands:
         return max(bands, key=lambda band: band[1])

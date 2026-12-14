@@ -11,10 +11,10 @@ _YEARS = re.compile(
     rf'(?<![\w.])({NUMBER})(?:\s*\(\d+\))?\s*\+?\s*(?:(?:[-–—]|to)\s*({NUMBER})\s*)?'
     r'(?:or more|plus|\+)?\s*(?:years?|yrs?)\b\.?', re.I)
 _CONTEXT = re.compile(
-    r"^[)'’]?\s*(?:[^.;\n]{0,100}?\bexperience\b|(?:of |in[ ,]|as |with |working |building |selling |"
+    r"^(?:['’]\s+\w|[)'’]?\s*(?:[^.;\n]{0,100}?\bexperience\b|of |in[ ,]|as |with |working |building |selling |"
     r"leading |managing |delivering |implementing |driving |supporting |developing |configuring[ ,]|"
     r"executing |shipping |engineering |architecting |"
-    r"designing |running |owning |required\b|minimum\b))", re.I)
+    r"designing |running |owning |or (?:an? )?equivalent\b|required\b|minimum\b))", re.I)
 _PREFIX = re.compile(r'(?:minimum(?: of)?|at least|requires?|required|experience|you have|you bring)[: ]*$', re.I)
 
 
@@ -23,7 +23,7 @@ def year_bands(part):
         before, after = part[:match.start()].strip(), part[match.end():].strip()
         if re.search(r'\b(?:after(?: every)?|for (?:nearly|over)|past|last|next|over the|celebrating(?: over)?|ago|in business for)\s*$', before, re.I):
             continue
-        if re.match(r'(?:of age|in business(?! development)|of (?:service|employment|data|history)(?! \w))\b', after, re.I):
+        if re.match(r'(?:degree|of age|in business(?! development)|of (?:service|employment|data|history)(?! \w))\b', after, re.I):
             continue
         if re.search(r'\b(?:on|with|over|than)\s*$', before, re.I) and re.match(
                 r'of .{0,30}\b(?:growth|data|results|expertise)\b(?!.*\bexperience\b)', after, re.I):
@@ -41,25 +41,34 @@ def year_bands(part):
 _DEGREE = re.compile(r"(?i)\b(?:bachelor(?:['’]s)?|master(?:['’]s)?|doctorate|doctoral|ph\.?d\.?|associate(?:['’]s)?\s+degree|high school diploma)\b")
 OPTIONAL = re.compile(r'(?i)\b(?:prefer(?:red|ably)?|ideally|bonus|nice[ -]to[ -]have|desired|a plus)\b')
 _COMPANY = re.compile(r'(?i)\b(?:our (?:company|team|firm|organization)|we (?:have|bring|offer)|founded|been in business|industry leader with)\b')
-_HEADING = re.compile(r'(?i)^(?:(?:additional|other)\s+)?(preferred|desired|nice[ -]to[ -]have|required|minimum|basic)(?:\s+(?:qualifications|requirements|skills|experience))?\s*:?(.*)$')
-_OR = re.compile(r'(?i)\s+or\s+(?=(?:a |an )?(?:bachelor|master|doctor|ph\.?d|associate|high school|equivalent|\d))')
+_HEADING = re.compile(
+    r'^(?:(?:additional|other)\s+)?(preferred|desired|nice[ -]to[ -]have|bonus|required|minimum|basic|necessary)\b'
+    r'(?:\s+(?:qualifications|requirements|skills|experience))?\s*:?(.*)$', re.I)
+_SPECIALTY = re.compile(
+    r"\b(?:years?|yrs?)[’']?\s+(?:of )?experience in [^.;()]+(?<! is)(?<! are)(?<! highly) preferred[.!]?$", re.I)
+_ROUTE = r'bachelor|master|doctor|ph\.?d|associate|high school|\d'
+_CREDENTIAL_OR = re.compile(rf'\s+or\s+(?=(?:an? )?(?:{_ROUTE}|equivalent))', re.I)
+_LEVEL_OR = re.compile(rf'\s+or\s+(?=(?:an? )?(?:equivalent )?(?:{_ROUTE}))', re.I)
 
 
 def _clean(line):
     return re.sub(r'^\s*(?:#{1,6}\s*|[-*•]\s+|\d+[.)]\s+)', '', line).replace('*', '').strip()
 
 
-def experience_evidence(job, *, include_ranges=False):
+def experience_evidence(job, *, for_finder=False):
+    """Finder measures the seniority band even if equivalent credentials can satisfy it."""
     text = job.get('posting_text') or job.get('description', '')
     if not isinstance(text, str): return []
     rows, prior_group = [], []
-    preferred_section = prior_degree = pending_or = False
+    alternatives = _LEVEL_OR if for_finder else _CREDENTIAL_OR
+    section = None
+    prior_degree = pending_or = False
     for raw in text.splitlines():
         quote, clean = raw.strip(), _clean(raw)
         if not clean: continue
         heading = _HEADING.match(clean)
         if heading and (not heading[2].strip() or ':' in clean):
-            preferred_section = heading[1].lower() in ('preferred', 'desired', 'nice to have', 'nice-to-have')
+            section = 'required' if heading[1].lower() in ('required', 'minimum', 'basic', 'necessary') else 'preferred'
             clean = heading[2].lstrip(':').strip()
             prior_group, prior_degree, pending_or = [], False, False
             if not clean: continue
@@ -76,12 +85,14 @@ def experience_evidence(job, *, include_ranges=False):
             clause = re.split(r'[,—–(-]\s*(?:ideally|preferably|bonus points)\b|'
                               r'(?:, |\bwith )[^,;\d]{0,65}(?:experience|certification|degree) (?:strongly )?(?:preferred|a plus)', clause, flags=re.I)[0]
             clause = re.sub(r'\((?!preferred|strongly preferred|a plus)[^()]{2,80}\b(?:preferred|a plus)\)', '', clause, flags=re.I)
-            for index, part in enumerate(_OR.split(clause)):
+            for index, part in enumerate(alternatives.split(clause)):
                 part = part.strip()
                 continuation = bool(index or pending_or or re.match(r'(?i)^OR\b', part))
                 part = re.sub(r'(?i)^OR\s+', '', part)
                 pending_or = False
-                if preferred_section or OPTIONAL.search(part):
+                if for_finder and section == 'required' and _SPECIALTY.search(part):
+                    part = re.sub(r' preferred[.!]?$', '', part, flags=re.I)
+                if section == 'preferred' or OPTIONAL.search(part):
                     prior_group, prior_degree = [], False
                     continue
                 degree = bool(_DEGREE.search(part))
@@ -89,7 +100,7 @@ def experience_evidence(job, *, include_ranges=False):
                 if not _COMPANY.search(part):
                     for low, high in year_bands(part):
                         item = {'years': low, 'quote': quote}
-                        if include_ranges:
+                        if for_finder:
                             item['upper'] = high
                         group.append(item)
                 if continuation and prior_group:
@@ -100,7 +111,7 @@ def experience_evidence(job, *, include_ranges=False):
                         rows.append(selected)
                         prior_group, prior_degree = [selected], True
                         continue
-                    if re.search(r'(?i)\bequivalent\b', part) or group:
+                    if group or (not for_finder and re.search(r'(?i)\bequivalent\b', part)):
                         for row in prior_group + group: row['uncertain'] = True
                 rows.extend(group)
                 prior_group = group if group else ([] if not continuation else prior_group)
