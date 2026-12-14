@@ -177,7 +177,7 @@ def derive(s: Selections) -> Criteria:
         excluded = [term for i, (level, (_, terms)) in enumerate(LEVELS.items())
                     if i > highest or (level == 'Internship' and level not in s.experience_levels) for term in terms]
         if highest <= list(LEVELS).index('Associate'):
-            excluded.extend(['lead', 'engineering manager', 'manager of managers'])
+            excluded.append('lead')
     if s.salary_min:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
     return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,

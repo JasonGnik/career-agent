@@ -159,7 +159,7 @@ def test_default_routes_cap_and_large_target_migration():
 
 @pytest.mark.parametrize('title', [
     'Senior Project Manager', 'Sr. Project Manager', 'Staff Project Manager', 'Lead Project Manager',
-    'Principal Project Manager', 'Director of Project Management', 'Engineering Manager', 'Manager of Managers',
+    'Principal Project Manager', 'Director of Project Management',
     'Head of Programs', 'VP of Programs', 'Chief of Programs', 'Project Manager Intern', 'Project Manager Internship',
 ])
 def test_above_associate_or_intern_title_is_excluded_without_years(title):
@@ -167,7 +167,7 @@ def test_above_associate_or_intern_title_is_excluded_without_years(title):
     assert rejection(posting(title=title), engine, NOW).startswith('excluded title term:')
 
 
-@pytest.mark.parametrize('title', ['Project Manager', 'Technical Project Manager', 'Implementation Manager',
+@pytest.mark.parametrize('title', ['Engineering Manager', 'Manager of Managers', 'Project Manager', 'Technical Project Manager', 'Implementation Manager',
                                    'Program Manager', 'Leadership Program Manager', 'Internal Project Manager'])
 def test_associate_manager_titles_pass(title):
     engine = derive(selection(custom_roles=[title]))

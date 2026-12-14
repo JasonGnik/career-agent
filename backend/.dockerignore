@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!uv.lock
+!onboarding_questions.json
+!letter-template.example.md
+!apply-profile.example.json
+!src/
+**/__pycache__/

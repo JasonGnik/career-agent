@@ -12,14 +12,15 @@ from .apply_deck import (KIND, _card, app_id, can_write_drafts, missing, prepare
 from .ats_schema import ApplicationForm, FormField
 from .claim_checker import Step, check_document, sentence_texts
 from .company_intake import is_company_prompt
-from .intake_claims import intake_key, valid_value
-from .deck_answers import answer_memory, remembered_choice, response_draft, response_key, review_question_ids
+from .intake_claims import intake_key, shared_key, valid_value
+from .deck_answers import (answer_memory, eligibility_country, memory_key, remembered_choice, requisition_key,
+                           response_draft, response_key, review_question_ids)
 from .deck_choices import CHOICE_PROPOSAL, needs_confirmation
 from .finder.profile import profile_summary
 from .grounded_writing import grounded_run
 from .models import StrictModel
 from .posting_guard import clean_posting
-from .profile_facts import _replace
+from .profile_facts import _replace, profile_facts
 from .store import ident, now
 
 
@@ -108,6 +109,14 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
     def facts():
         return profile_summary(store, scope)['facts']
 
+    @cache
+    def known_answers():
+        saved = [f for f in profile_facts(store, scope) if f['key'].startswith('application.response.')
+                 and f['status'] in ('active', 'conflict')]
+        labels = {normalize(row['question']).rstrip('?.: ') for row in memories().values()}
+        labels.update(normalize(f['source_ref']).rstrip('?.: ') for f in saved if f['source_kind'] == 'interview')
+        return {f['key'] for f in saved}, labels
+
     with store.db() as db:
         for card in cards:
             if not card or card['status'] not in ('needs_you', 'ready') or not card.get('form'):
@@ -118,6 +127,7 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
                 continue
             form = prepared_review_form(card, job, candidate, memories)
             review = review_question_ids(card['form']['fields'], card['answers'])
+            country = eligibility_country(form, job)
             for field in form.fields:
                 answer = card['answers'][field.id]
                 if (field.id not in review or answer['source'] == 'job_answer'
@@ -129,6 +139,17 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
                             and not field.file_upload and form.ats != 'workday' and needs_confirmation(field, answer))
                 if not key and not personal:
                     continue
+                if finder_id is None:
+                    # An incompatible menu or job-specific context needs card review.
+                    # Never promote an answer to a broader scope to make it fit.
+                    saved, labels = known_answers()
+                    identity = memory_key(field, job['company'], requisition_key(job), country=country)
+                    label = normalize(field.label).rstrip('?.: ')
+                    if (answer['source'] in ('answer memory', 'profile.previous_employers') or identity in memories()
+                            or shared_key(field, job, key) in saved or intake_key(field, job, key) in saved or key in saved
+                            or (field.type in ('boolean', 'single_select') and label in labels
+                                and not re.search(r'\binterviewed\b', label))):
+                        continue
                 options, drafts = [], []
                 if field.type in ('boolean', 'single_select'):
                     options = (['Yes', 'No'] if field.type == 'boolean' else

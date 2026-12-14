@@ -1,5 +1,15 @@
 # Current decisions
 
+## Hosted accounts with a portable workspace
+
+People need independent logins from their own computers. Use Vercel for Next.js and Supabase for identity, a private snapshot bucket and a row-secured manifest per user. One Render service owns the active SQLite workspaces, queues and Chromium. Each verified user ID selects a private directory, API socket and worker. Local installation costs $0 in hosting but requires each person to manage a computer and backups. Keep it for development and offline use.
+
+Budget about $25/month for [Render Standard](https://render.com/pricing) plus [disk](https://render.com/docs/disks), traffic and model calls. A 512 MB budget leaves little room for an API, worker and Chromium. Start with 2 GB and measure before increasing concurrency. [Vercel Hobby](https://vercel.com/pricing) for eligible personal projects and [Supabase Free](https://supabase.com/pricing) start at $0. Free Supabase can pause after a week of inactivity. Allow $70/month before disk and usage for one $20 Vercel Pro seat, $25 Supabase Pro and $25 compute.
+
+One writer avoids reconciling two live job queues. A disk loss can lose edits since the last successful checkpoint. Keys and employer cookies stay on Render. A remote browser cannot inherit a Mac login or handle interactive challenges unattended. Hosted submission stays disabled. See the [deployment guide](deploy.md).
+
+## Earlier workspace decisions
+
 Current policy uses public web discovery and Greenhouse boards. The browser is reserved for employer forms. Historical LinkedIn browser experiments below are retired.
 
 - Personal project under `/Users/jasonking/Projects/career-agent`.

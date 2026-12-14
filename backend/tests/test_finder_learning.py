@@ -102,3 +102,140 @@ def test_expired_unread_jobs_do_not_start_preparation_or_displace_current_cards(
     result = deck(store, LOCAL_SCOPE)
     assert result['unprepared'] == 0
     assert [c['finder_id'] for c in result['cards']] == [3, 2]
+
+
+@pytest.mark.parametrize('score', [70, None])
+@pytest.mark.parametrize('reason, match', [
+    ("I don't want manager roles", 'Manager, Customer Operations'),
+    ('No software engineering roles', 'Senior Software Engineer'),
+])
+def test_role_preferences_reorder_only_and_rejections_stay_in_history(store, reason, match, score):
+    from career_agent.apply_deck import saved_ids, week_start, chicago_today
+    from career_agent.profile_facts import profile_facts
+
+    for i, title in enumerate(['First vacancy', match, 'Researcher'], 1):
+        job = add(store, i, title=title, company='One Company', score=score)
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', dict(finder_id=i, status='ready', version=1, job=job))
+    with store.db() as db:
+        db.executemany('INSERT INTO weekly_picks VALUES (?,?,?)', [
+            (LOCAL_SCOPE, week_start(chicago_today()), i) for i in range(1, 4)])
+    assert deck(store, LOCAL_SCOPE)['weekly_review_ids'] == [1, 2, 3]
+    decide(store, LOCAL_SCOPE, 1, action='reject', note=reason, version=1)
+    fact, = profile_facts(store, LOCAL_SCOPE)
+    assert fact['source_kind'] == 'card_rejection' and fact['source_ref'] == 'finder-1'
+    assert fact['quote'] == reason and fact['value']['title'] == 'First vacancy'
+
+    snapshot = deck(store, LOCAL_SCOPE)
+    assert [c['finder_id'] for c in snapshot['cards']] == snapshot['weekly_review_ids'] == [3, 2]
+    assert [p['finder_id'] for p in snapshot['pipeline'] if p['status'] == 'rejected_by_user'] == [1]
+    assert snapshot['cards'][1]['job']['overall'] == score
+    assert 'roles' in snapshot['cards'][1]['job']['rank_reason']
+
+    add(store, 4, title=match, score=score)
+    add(store, 5, title='Unrelated', score=score)
+    assert saved_ids(store, LOCAL_SCOPE, include_new=True) == [5, 4]
+    for i, title in enumerate([match, 'Other'], 6):
+        add(store, i, title=title, score=score, scope='other')
+    assert saved_ids(store, 'other', include_new=True) == [6, 7]
+    assert not profile_facts(store, 'other')
+
+
+def test_unexplained_skip_excludes_same_vacancy_under_alternate_listing(store):
+    from career_agent.apply_deck import saved_ids
+    from career_agent.job_identity import canonical_posting
+    from career_agent.profile_facts import profile_facts
+
+    original = add(store, 1)
+    add(store, 2, company=original['company'])
+    add(store, 3, company=original['company'])
+    key = canonical_posting(original['url'])
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET employer_key=? WHERE id IN (1,2)", (key,))
+    backlog = Backlog(store, LOCAL_SCOPE)
+    for _ in range(2):
+        backlog.mark(1, 'no', None, 'skipped', backlog_only=True)
+    fact, = profile_facts(store, LOCAL_SCOPE)
+    assert fact['value']['employer_key'] == key and fact['value']['deprioritize'] == []
+    assert fact['source_kind'] == 'finder_skip'
+    assert backlog.duplicate_reason(key, original['company']) == 'previously skipped this posting'
+    with pytest.raises(ValueError):
+        backlog.mark(1, 'yes', '', 'saved')
+    assert saved_ids(store, LOCAL_SCOPE, include_new=True) == [3]
+    rows, _ = backlog.rank(Criteria(enabled_routes=[]), datetime.now(timezone.utc).date())
+    assert [row['id'] for row in rows] == [3]
+
+
+def test_different_manager_jobs_teach_one_reversible_pattern_without_cutting(store, tmp_path):
+    from career_agent.finder.ranking import preferences_view
+    from career_agent.profile_facts import profile_facts
+
+    for i, title in enumerate(['Partnerships Manager', 'Regional Manager', 'Manager, Retention'], 1):
+        add(store, i, title)
+    add(store, 4, 'Customer Success Manager', 75)
+    add(store, 5, 'Analyst', 72)
+    add(store, 6, 'Sales Manager', scope='other')
+    add(store, 7, 'Customer Success Manager')
+    client = TestClient(create_app(tmp_path))
+
+    def order():
+        return [(r['id'], r['rank_score'] or r['overall']) for r in client.get('/finder/backlog').json()
+                if r['id'] in (4, 5)]
+
+    assert order() == [(4, 75), (5, 72)]
+    for i, reason in enumerate([None, 'Other · Team size', 'Too many meetings'], 1):
+        client.post(f'/finder/jobs/{i}/feedback', json={'feedback': 'no', 'note': reason}).raise_for_status()
+    assert order() == [(5, 72), (4, 69)]
+    client.post('/finder/jobs/7/feedback', json={'feedback': 'yes'}).raise_for_status()
+    assert order() == [(5, 72), (4, 71)]
+    assert any(f['key'] == 'preferences.approval.7' and f['source_kind'] == 'finder_save'
+               for f in profile_facts(store, LOCAL_SCOPE))
+    signals = client.get('/finder/preferences').json()['signals']
+    assert {s['id'] for s in signals} == {1, 2, 3, 7}
+    assert all(s['enabled'] and s['features'] == ['similar roles'] for s in signals)
+    assert any(s['note'] == 'Too many meetings' and s['feedback'] == 'no' for s in signals)
+    for i in (1, 2, 3, 7):
+        client.put(f'/finder/preferences/signals/{i}', json={'enabled': False}).raise_for_status()
+    assert order() == [(4, 75), (5, 72)]
+    assert not any(s['enabled'] for s in client.get('/finder/preferences').json()['signals'])
+    client.put('/finder/preferences/signals/7', json={'enabled': True}).raise_for_status()
+    assert order() == [(4, 77), (5, 72)]
+    assert all(r['id'] not in (1, 2, 3) for r in client.get('/finder/backlog').json())
+    assert not preferences_view(store, 'other')['signals']
+    Backlog(store, 'other').mark(6, 'yes', '')
+    assert client.put('/finder/preferences/signals/6', json={'enabled': False}).status_code == 404
+    assert preferences_view(store, 'other')['signals'][0]['enabled']
+
+
+@pytest.mark.parametrize('phrase', ['print technician', 'manager', 'software engineer'])
+def test_reason_is_a_personal_reversible_fact(store, tmp_path, phrase):
+    from career_agent.profile_facts import profile_facts
+
+    client = TestClient(create_app(tmp_path))
+    for n, scope in enumerate([LOCAL_SCOPE, 'other']):
+        for i, (title, score) in enumerate([(phrase, 77), (f'Senior {phrase}', 75), ('Analyst', 72)], 1):
+            add(store, 10 * n + i, title, score, scope)
+
+    def ranked(scope):
+        jobs, _ = Backlog(store, scope).rank(Criteria(enabled_routes=[]), datetime.now(timezone.utc))
+        return [(j['title'], j.get('rank_score', j['overall'])) for j in jobs if j['title'] != phrase]
+
+    from career_agent.finder.ranking import prioritize_titles, signals
+
+    def search(scope):
+        with store.db() as db:
+            return prioritize_titles([phrase, "Analyst"], signals(db, scope, datetime.now(timezone.utc)))
+
+    assert search(LOCAL_SCOPE) == search("other") == [phrase, "Analyst"]
+    original = ranked('other')
+    assert ranked(LOCAL_SCOPE) == original
+    reason = "I'm not a " + phrase
+    client.post('/finder/jobs/1/feedback', json={'feedback': 'no', 'note': reason}).raise_for_status()
+    fact, = profile_facts(store, LOCAL_SCOPE)
+    assert fact['value']['deprioritize'] == [phrase + ' roles']
+    assert fact['quote'] == reason and fact['source_ref'] == 'finder-1'
+    assert ranked(LOCAL_SCOPE) == [('Analyst', 72), (f'Senior {phrase}', 67)]
+    assert search(LOCAL_SCOPE) == ["Analyst", phrase] and search("other") == [phrase, "Analyst"]
+    assert ranked('other') == original and not profile_facts(store, 'other')
+    client.put('/finder/preferences/signals/1', json={'enabled': False}).raise_for_status()
+    assert ranked(LOCAL_SCOPE) == ranked('other') == original
+    assert search(LOCAL_SCOPE) == search("other") == [phrase, "Analyst"]

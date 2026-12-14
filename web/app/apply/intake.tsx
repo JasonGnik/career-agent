@@ -37,7 +37,12 @@ function EditableAnswer({ row, multiline = false }: { row: Row; multiline?: bool
     <div className="intake-controls">
       {multiline
         ? <textarea id={inputId} rows={9} value={value} disabled={busy} onChange={e => setValue(e.target.value)} />
-        : <input id={inputId} value={value} disabled={busy} onChange={e => setValue(e.target.value)} />}
+        : row.id === 'confirm_policy_reading'
+          ? <select id={inputId} value={value} disabled={busy} onChange={e => setValue(e.target.value)}>
+              <option>Yes</option>
+              <option>No</option>
+            </select>
+          : <input id={inputId} value={value} disabled={busy} onChange={e => setValue(e.target.value)} />}
       <button type="submit" className="finder-new" aria-label={'Save ' + row.label} disabled={busy || value === saved}>Save</button>
     </div>
     {note && <small>{note}</small>}
@@ -58,7 +63,7 @@ export function ApplicationIntake() {
   }, []);
   return <section className="apply-overview" aria-labelledby="application-answers">
     <h2 id="application-answers">Your application answers</h2>
-    <p>Saved edits apply to jobs prepared after the save. Existing review cards keep their prepared answers.</p>
+    <p>Policy preferences update pending cards. Answers you edited on a card take priority.</p>
     {error ? <p role="alert">{error}</p> : !data ? <p role="status">Loading application answers…</p> :
       <details open>
         <summary>Edit reusable answers and cover letter</summary>

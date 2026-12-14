@@ -13,12 +13,17 @@ EDUCATION_PROMPTS = {
     'degree_held': r'do you have (?:a college|a bachelor.s) degree|did you graduate from a 4.year university',
     'school': (r'undergraduate institution|university or school attended|(?:school|college|university)(?: name)?'
                r'|what institution\(s\) did you graduate from|where did you attend and graduate from your undergraduate studies'
-               r'|if you did graduate from a 4.year university, which one did you earn your degree'),
-    'degree': r'(?:highest )?(?:education level|degree(?: type)?)|what (?:college )?degree did you earn',
+               r'|if you did graduate from a 4.year university, which one did you earn your degree'
+               r'|what school do you attend \(or most recently attended\)'),
+    'degree': (r'(?:highest )?(?:education level|degree(?: type)?)|what (?:college )?degree did you earn'
+               r'|(?:(?:what is|what.s) (?:your|the) )?highest level of education'
+               r'(?: (?:that )?(?:you(?: have|.ve) )?(?:achieved|completed))?(?:\? did you receive a degree)?'
+               r'|what degree and major are you pursuing \(or did you complete\)'),
     'major': r'(?:undergraduate )?major|field of study|discipline|what was your undergraduate major',
     'minor': r'(?:academic )?minor',
     'major_minor': r'what was your major/minor',
-    'graduation': r'date of graduation|graduation date|graduation month and year',
+    'graduation': (r'date of graduation|graduation date|graduation month and year'
+                   r'|when do you graduate \(or when did you graduate\)\? month and year'),
     'year': r'graduation year|year of graduation',
     'education': r'education|educational background',
 }
@@ -164,7 +169,7 @@ def education_answer(field, question, rows):
                 aliases += ['Bachelor of Science', 'BS', 'B.S.']
             elif re.match(r'bachelor of arts\b', normalize(degree)):
                 aliases += ['Bachelor of Arts', 'BA', 'B.A.']
-            aliases += ["Bachelor's Degree", 'Bachelors']
+            aliases += ["Bachelor's Degree", 'Bachelors', "Bachelor's", 'BS/BA', "Bachelor's degree, or equivalent"]
         matches = [o.value for o in field.options if o.value and words(o.label) in {words(alias) for alias in aliases}]
         if len(matches) == 1:
             picked = matches if field.type == 'multi_select' else matches[0]
@@ -178,7 +183,10 @@ def education_answer(field, question, rows):
 def start_date_answer(field, question, profile):
     if not re.fullmatch(r'how quickly are you looking to start a new role|'
                         r'when (?:is the earliest you can start(?: full time)?|can you start(?: working)?|are you available to start)|'
-                        r'(?:earliest |available )?start date', question):
+                        r'(?:(?:what(?:.s| is)|when is) your )?(?:earliest )?(?:potential |available )?start date|'
+                        r'when would you be available to start(?: work)?|'
+                        r'(?:what is your |please outline your )?(?:current )?notice period or earliest '
+                        r'(?:possible |available )?start date', question):
         return None
     if not (value := profile.get('start_date')):
         return None

@@ -1,5 +1,7 @@
 'use client';
 
+import { Button } from '@ui-sdk/react/button';
+import { Textarea } from '@ui-sdk/react/textarea';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
@@ -47,24 +49,24 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
     <legend>{fact.required && 'Required · '}{fact.label}</legend>
     {fact.description && <details><summary>Question details</summary>{fact.description}</details>}
     {fact.drafts.length > 0 && <div className="fact-drafts">
-      {fact.drafts.map((text, index) => <button type="button" key={text} disabled={recording}
-        onClick={() => save({ choice: text })}><b>Draft {index ? 'B' : 'A'}</b>{text}</button>)}
+      {fact.drafts.map((text, index) => <Button type="button" key={text} disabled={recording}
+        onClick={() => save({ choice: text })}><b>Draft {index ? 'B' : 'A'}</b>{text}</Button>)}
     </div>}
     {fact.options.length > 0 && <div className="fact-options">
-      {fact.options.map(option => <button type="button" key={option} disabled={recording}
-        onClick={() => save({ choice: option })}>{option}</button>)}
+      {fact.options.map(option => <Button type="button" key={option} disabled={recording}
+        onClick={() => save({ choice: option })}>{option}</Button>)}
     </div>}
     {fact.can_dictate && <>
       <div className="fact-actions">
         {mic('Dictate raw thoughts', () => setWriting(true))}
-        {!writing && <button type="button" className="fact-type" onClick={() => setWriting(true)}>Type instead</button>}
+        {!writing && <Button type="button" className="fact-type" onClick={() => setWriting(true)}>Type instead</Button>}
         <span>→ One short paragraph</span>
       </div>
       {writing && <div className="fact-compose">
-        <textarea aria-label="Raw thoughts" placeholder="What happened? A few details are enough." rows={2}
-          maxLength={4000} value={thoughts} readOnly={recording} onChange={e => setThoughts(e.target.value)} />
-        <button type="button" disabled={recording || !thoughts.trim() || thoughts.length > 4000}
-          onClick={() => save({ raw_thoughts: thoughts.trim() })}>Draft &amp; save</button>
+        <Textarea aria-label="Raw thoughts" placeholder="What happened? A few details are enough." rows={2}
+          maxLength={4000} value={thoughts} readOnly={recording} onValueChange={setThoughts} />
+        <Button type="button" disabled={recording || !thoughts.trim() || thoughts.length > 4000}
+          onClick={() => save({ raw_thoughts: thoughts.trim() })}>Draft &amp; save</Button>
       </div>}
     </>}
     {thoughts.length > 4000 && <p role="alert">Please shorten your thoughts to 4,000 characters.</p>}
@@ -100,7 +102,7 @@ export function CardFacts({ finderId, version, refresh, disabled, openAnswers, o
           await refresh();
         }} /> : <p>Check Answers for files and questions specific to this application.</p>}
     <div className="fact-links">
-      <button type="button" disabled={disabled} onClick={openAnswers}>Review answers</button>
+      <Button type="button" disabled={disabled} onClick={openAnswers}>Review answers</Button>
       <Link href="/interview#missing">Answer across jobs in Interview →</Link>
     </div>
   </div>;

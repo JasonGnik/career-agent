@@ -103,6 +103,8 @@ async def parse_changes(request):
         changes = Changes.model_validate_json(await request.body() or b'{}')
     except ValidationError:
         raise HTTPException(422, 'Check the provider, API keys and positive dollar amounts.') from None
+    if os.getenv('CAREER_ISOLATED_PROFILE') == '1' and changes.model_provider in ('codex', 'claude'):
+        raise HTTPException(422, 'Use an account-specific API provider.')
     if changes.live_enabled and not changes.confirm_live:
         raise HTTPException(422, 'Confirm live calls before enabling them.')
     locked = locked_fields()
@@ -161,6 +163,8 @@ def settings_router(store):
 
     @router.get('/cli')
     def cli_status():
+        if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+            return {}
         return {name: check_connection({'CAREER_MODEL_PROVIDER': name}).code for name in ('codex', 'claude')}
 
     @router.post('/test')

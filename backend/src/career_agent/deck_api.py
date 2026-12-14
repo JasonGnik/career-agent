@@ -1,3 +1,5 @@
+from functools import lru_cache
+from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
@@ -83,10 +85,10 @@ def deck_router(store, scope, views):
                 return card
         raise HTTPException(404, 'Apply card not found.')
 
-    @router.get('/missing-facts')
-    def outstanding(finder_id: int | None = None):
-        if finder_id is not None:
-            return {'facts': missing_facts(store, scope, finder_id)}
+    interview_lock = Lock()
+
+    @lru_cache(maxsize=1)
+    def interview_for_revision(revision):
         personal = []
         rows = list(open_fields(store, scope, confirmations=personal))
         result = {'facts': ranked(rows)}
@@ -96,6 +98,13 @@ def deck_router(store, scope, views):
         if any(r.field.required and is_company_prompt(r.field, r.card['job']['company']) for r in rows):
             result['company_drafts_pending'] = True
         return result
+
+    @router.get('/missing-facts')
+    def outstanding(finder_id: int | None = None):
+        if finder_id is not None:
+            return {'facts': missing_facts(store, scope, finder_id)}
+        with interview_lock:
+            return interview_for_revision(views.version())
 
     @router.post('/repeated-confirmations')
     def confirm(body: Entry):
@@ -166,7 +175,6 @@ def deck_router(store, scope, views):
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
         try:
-            # Saving an unapproved web draft only edits this application.
             card = decide(store, scope, job_id, **body.model_dump(exclude={'remember'}))
             return {'status': card['status']}
         except ValueError as exc:

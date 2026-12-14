@@ -11,7 +11,7 @@ from ..store import now
 from .criteria import CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, within_window
 from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
-from .ranking import review_score, review_sort_key, signals
+from .ranking import record_feedback, review_score, review_sort_key, signals
 from .model import Scores, verdict_band
 
 SEEN = 'already considered in this run'
@@ -35,6 +35,17 @@ def company_key(name):
     return company_slug(name)
 
 
+def rejected_ids(db, scope):
+    """A prior user rejection covers alternate listings of the same requisition."""
+    return {row[0] for row in db.execute("""
+        SELECT f.id FROM finder_jobs rejected JOIN finder_jobs f
+          ON f.scope=rejected.scope AND (f.id=rejected.id OR
+             f.canonical_url=rejected.employer_key OR f.employer_key=rejected.canonical_url OR
+             f.employer_key=nullif(rejected.employer_key,''))
+        WHERE rejected.scope=? AND rejected.status='skipped' AND rejected.feedback='no'""", (scope,))}
+
+
+
 def visible_job_ids(db, scope, *, include_history=False):
     """Keep one reviewable row per resolved requisition without deleting feedback or tracker history."""
     seen, ids = set(), set()
@@ -51,7 +62,7 @@ def visible_job_ids(db, scope, *, include_history=False):
         seen.add(key)
         if include_history or row['status'] != 'applied':
             ids.add(row['id'])
-    return ids
+    return ids if include_history else ids - rejected_ids(db, scope)
 
 
 def outside_review(posting, criteria, today):
@@ -158,7 +169,8 @@ class Backlog:
     def known(self, db, key, company, identity=None):
         match = db.execute("""SELECT status FROM finder_jobs
             WHERE scope=? AND (canonical_url=? OR employer_key=? OR job_key=?)
-            ORDER BY status='applied' DESC, status='skipped' LIMIT 1""", (self.scope, key, key, identity)).fetchone()
+            ORDER BY status='applied' DESC, (status='skipped' AND feedback IS 'no') DESC, status='skipped'
+            LIMIT 1""", (self.scope, key, key, identity)).fetchone()
         if match and match['status'] == 'applied':
             return APPLIED
         # A prepared application or an approval is not evidence of submission.
@@ -304,13 +316,21 @@ class Backlog:
         return results
 
     def mark(self, job_id, feedback, note, status=None, *, backlog_only=False):
+        if feedback == 'no' and status is None:
+            status = 'skipped'
         with self.store.db() as db:
             row = db.execute("""UPDATE finder_jobs SET feedback_at=CASE WHEN feedback IS ? THEN feedback_at ELSE ? END,
                                 feedback=?,note=COALESCE(?,note),status=COALESCE(?,status)
-                                WHERE scope=? AND id=? AND (?=0 OR status='new' OR status=?)""",
-                             (feedback, now(), feedback, note, status, self.scope, job_id, backlog_only, status))
+                                WHERE scope=? AND id=? AND (?=0 OR status='new' OR status=?)
+                                  AND (status!='skipped' OR feedback IS NOT 'no' OR ?)""",
+                             (feedback, now(), feedback, note, status, self.scope, job_id, backlog_only, status,
+                              status == 'skipped' and feedback == 'no'))
             if not row.rowcount:
                 raise ValueError('Unknown Finder job ID in this candidate scope')
+            if status == 'skipped' and feedback == 'no':
+                record_feedback(db, self.scope, job_id, 'finder_skip')
+            elif feedback == 'yes':
+                record_feedback(db, self.scope, job_id, 'finder_save')
 
     def agreement(self):
         with self.store.db() as db:

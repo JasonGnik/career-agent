@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, screenshotUrl } from '../api';
 import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, postingLink, supportsFill, type PipelineItem } from './state';
 
 type Materials = {letter: string; answers: Record<string, string>};
@@ -114,7 +114,7 @@ function PipelineRow({item, status, manual, retry, review}: {
     {retry && id != null && item.status === 'needs_manual' && !item.accepted_at
       && (supportsFill(item.job) || (boardName(item.job) === 'Job aggregator' && !item.job.ats))
       && <button className="finder-new" onClick={() => void retry(id)}>Retry preparation</button>}
-    {item.screenshot && <p><a href={'/api' + item.screenshot} target="_blank" rel="noreferrer">Screenshot</a></p>}
+    {item.screenshot && <p><a href={screenshotUrl(item.screenshot)} target="_blank" rel="noreferrer">Screenshot</a></p>}
     {failed && <p role="alert">Could not load field verification.</p>}
     {readback?.map(field => <p key={field.id}>{field.label} · {field.status} · {
       Array.isArray(field.value) ? field.value.join(', ') : field.value}</p>)}

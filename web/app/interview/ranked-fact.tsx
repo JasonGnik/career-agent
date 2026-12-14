@@ -1,3 +1,6 @@
+import { Button } from '@ui-sdk/react/button';
+import { Input } from '@ui-sdk/react/input';
+import { Textarea } from '@ui-sdk/react/textarea';
 import { useEffect, useState } from 'react';
 import { useDictation } from './dictate';
 import type { Fact } from './missing-fact';
@@ -12,7 +15,7 @@ type Part = Fact & {
   format?: 'choice' | 'date' | 'number' | 'years' | 'month' | 'year' | 'text';
   confirm?: boolean;
 };
-export type Question = Part & { parts?: Part[]; jobs?: string[] };
+export type Question = Part & { job_specific?: boolean; parts?: Part[]; jobs?: string[] };
 export type Entry = { token: string; value: string };
 export type Impact = { fields: number; cards: number; groups: number; answer: string };
 
@@ -27,33 +30,31 @@ function AnswerInput({ part, value, change, setRecording }: {
   useEffect(() => setRecording(recording ? part.token : undefined), [recording, part.token, setRecording]);
   const props = {
     'aria-label': part.label, value, readOnly: recording,
-    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
-      change(event.target.value),
   };
-  if (part.options.length > 6) return <select {...props}>
+  if (part.options.length > 6) return <select {...props} data-career-choice={part.token} onChange={e => change(e.target.value)}>
     <option value="">Choose an answer…</option>
     {part.options.map(option => <option key={option}>{option}</option>)}
   </select>;
   if (part.options.length) return <div className="reply-pills">
-    {part.options.map(option => <button key={option} type="button" aria-pressed={value === option}
-      onClick={() => change(value === option ? '' : option)}>{option}</button>)}
+    {part.options.map(option => <Button key={option} type="button" aria-pressed={value === option}
+      onClick={() => change(value === option ? '' : option)}>{option}</Button>)}
   </div>;
-  if (part.format === 'date') return <input {...props} type="date" />;
-  if (part.format === 'month') return <select {...props}>
+  if (part.format === 'date') return <Input {...props} onValueChange={change} type="date" />;
+  if (part.format === 'month') return <select {...props} data-career-choice={part.token} onChange={e => change(e.target.value)}>
     <option value="">Month</option>
     {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map(month =>
       <option key={month}>{month}</option>)}
   </select>;
-  if (part.format === 'year') return <input {...props} type="text" inputMode="numeric" pattern="[0-9]{4}" placeholder="YYYY" />;
-  if (part.format === 'years' || part.format === 'number') return <input {...props} type="number" min="0"
+  if (part.format === 'year') return <Input {...props} onValueChange={change} type="text" inputMode="numeric" pattern="[0-9]{4}" placeholder="YYYY" />;
+  if (part.format === 'years' || part.format === 'number') return <Input {...props} onValueChange={change} type="number" min="0"
     step="any" max={part.format === 'years' ? 100 : undefined} placeholder={part.format === 'years' ? 'Years' : 'Number'} />;
   return <>
     {!part.confirm && part.drafts.length > 0 && <div className="fact-drafts">
-      {part.drafts.map((draft, index) => <button type="button" key={draft} disabled={recording}
-        onClick={() => change(draft)}><b>Draft {index ? 'B' : 'A'}</b>{draft}</button>)}
+      {part.drafts.map((draft, index) => <Button type="button" key={draft} disabled={recording}
+        onClick={() => change(draft)}><b>Draft {index ? 'B' : 'A'}</b>{draft}</Button>)}
     </div>}
     <div className="reply-compose">
-      <textarea {...props} rows={2} maxLength={4000} placeholder="Type your answer…" />
+      <Textarea {...props} onValueChange={change} rows={2} maxLength={4000} placeholder="Type your answer…" />
       {part.can_dictate && <div className="reply-send">{mic()}</div>}
     </div>
     {value.length > 4000 && <p role="alert">Please shorten your answer to 4,000 characters.</p>}
@@ -106,9 +107,9 @@ export function RankedFact({ question, busy, save }: {
       <AnswerInput part={part} value={answers[part.token] ?? ''} setRecording={setRecording}
         change={value => setAnswers(current => ({ ...current, [part.token]: value }))} />
     </fieldset>)}
-    <button className="primary-button" type="submit" disabled={!canSave}>
+    <Button className="primary-button" type="submit" disabled={!canSave} data-agent-confirm={confirm || question.jobs ? "Confirm employer answers" : undefined}>
       {busy ? 'Saving…' : question.jobs ? `Confirm for ${question.cards} jobs`
         : (confirm ? 'Confirm ' : 'Save ') + (entries.length > 1 ? 'answers' : 'answer')}
-    </button>
+    </Button>
   </form>;
 }

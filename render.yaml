@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: career-gateway
+    runtime: docker
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    plan: standard
+    numInstances: 1
+    autoDeployTrigger: off
+    healthCheckPath: /health
+    disk:
+      name: workspaces
+      mountPath: /var/data
+      sizeGB: 10
+    envVars:
+      - key: CAREER_ACCOUNTS_DIR
+        value: /var/data/accounts
+      - key: CAREER_WEB_ORIGIN
+        sync: false
+      - key: CAREER_PUBLIC_API
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false

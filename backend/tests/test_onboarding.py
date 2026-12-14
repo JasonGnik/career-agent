@@ -160,3 +160,37 @@ def test_interview_uses_only_explicit_choices_and_supports_legacy_criteria(tmp_p
     assert legacy['workplace_types']['answer'] == 'Onsite'
     assert legacy['locations']['answer'] == 'Boston'
     assert legacy['salary_floor']['answer'] == '71234'
+
+
+def test_interview_respects_approved_eligibility_and_explicit_private_policies(tmp_path):
+    from career_agent.deck_answers import answer_key
+
+    client = TestClient(create_app(tmp_path))
+    store = client.app.state.store
+    for key, answer in [('work_authorization:United States', 'Yes'), ('visa_sponsorship:United States:both', 'No')]:
+        store.put(LOCAL_SCOPE, 'apply_answer', answer_key(key),
+                  dict(question='Eligibility', answer=answer, finder_id=1, approved_at=now()))
+    fields = setup_answers(client)
+    assert fields['work_authorization']['answer'] == 'yes'
+    assert fields['sponsorship']['answer'] == 'no'
+    assert fields['sponsorship']['source'] == 'Answer memory'
+    def next_ids():
+        return {q['id'] for q in client.get('/profile/interview/next?limit=100').json()}
+
+    resolved = {'application.eeo.gender', 'application.eeo.ethnicity', 'criteria.travel_limit',
+                'application.salary_expectation'}
+    assert resolved <= next_ids()
+    (tmp_path / 'apply-profile.json').write_text(json.dumps(dict(
+        eeo_policy='decline', salary_policy='posting_range',
+        standard_answers=[dict(match=['percent of travel'], answer='Up to 20%')],
+    )))
+    assert not resolved & next_ids()
+    assert client.get('/profile').json()['facts'] == []
+
+
+def test_remote_only_and_no_preference_are_saved_answers(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    assert client.put('/finder/criteria', json=dict(role_categories=['Data Analyst'], workplace=['Remote'])).is_success
+    assert setup_answers(client)['locations']['answer'] == 'Remote'
+    assert client.post('/profile/onboarding/answers', json={'question_id': 'locations', 'answer': 'any'}).is_success
+    assert setup_answers(client)['locations']['answer'] == 'No preference'

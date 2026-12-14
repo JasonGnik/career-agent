@@ -54,3 +54,11 @@ button:disabled { cursor: default; }
   .command-bar { padding-inline: 14px; gap: 6px 12px; }
   .command-bar nav { width: 100%; justify-content: space-between; font-size: 12px; gap: 5px; flex-wrap: wrap; }
 }
+
+.account-form { display: grid; width: min(360px, 100%); gap: 18px; }
+.account-form h1 { margin-top: 16px; font-size: 40px; letter-spacing: -.04em; }
+.account-form input { width: 100%; display: block; margin-top: 6px; padding: 10px; }
+.account-form p { color: var(--color-muted); }
+.account-form [role=alert] { color: var(--color-danger); }
+.account-menu, .account-form button[type=button] { background: none; border: none; color: var(--color-copy); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.account-menu { margin-left: auto; }
