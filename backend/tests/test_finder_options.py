@@ -379,3 +379,39 @@ def test_management_setting_does_not_block_senior_contributors():
 def test_a_preferred_specialty_does_not_make_the_experience_optional():
     job = posting(description='5 years of experience in operations (retail experience is a plus).')
     assert rejection(job, derive(selection()), NOW)
+
+
+@pytest.mark.parametrize('description, band', [
+    ("Minimum Qualifications\n5+ years' project management, operations management or equivalent "
+     "combination of education and related experience", '5'),
+    ('4+ years of relevant product management experience or equivalent, preferably in retail.', '4'),
+    ('At least 3-5 years of project management experience or equivalent combination of education and work.', '3–5'),
+    ('**Necessary Qualifications:**\n* 5+ years of experience in logistics, manufacturing, or retail preferred', '5'),
+    ('Requires 4 years of experience\nOR equivalent experience.', '4'),
+    ('Requirements:\n2–5 years of experience as a consultant or equivalent.', '2–5'),
+    ('Minimum Qualifications:\n5+ years or equivalent education.', '5'),
+])
+def test_equivalent_experience_and_preferred_specialties_preserve_the_required_band(description, band):
+    job = posting(title='Implementation Manager', description=description)
+    assert rejection(job, derive(selection()), NOW) == f'Mid-Senior: {band} years required'
+    for level in ('Mid-Senior', 'Director'):
+        assert rejection(job, derive(selection(experience_levels=[level])), NOW) is None
+
+
+@pytest.mark.parametrize('description', [
+    'Preferred Qualifications:\n5+ years of experience in logistics or equivalent',
+    'Bonus Qualifications\n5+ years of experience in retail',
+    'Necessary Qualifications:\n5+ years of experience preferred',
+    'Necessary Qualifications:\n5 years of experience in retail is preferred.',
+    'Necessary Qualifications:\n5+ years of experience in retail (preferred)',
+    'Necessary Qualifications:\nPreferred Qualifications:\n5 years of experience in logistics or retail preferred',
+    '5 years of experience preferred or equivalent.',
+    '5 years of experience or equivalent preferred.',
+    '5+ years of experience OR 2 years of hands-on training.',
+    '4 years of experience or an equivalent 2 years in operations.',
+    'A 4 year degree or equivalent work experience required.',
+    '3 years of operations experience or equivalent',
+    'Experience with scheduling or equivalent training.',
+])
+def test_preferred_years_and_lower_alternatives_stay_eligible(description):
+    assert rejection(posting(description=description), derive(selection()), NOW) is None
