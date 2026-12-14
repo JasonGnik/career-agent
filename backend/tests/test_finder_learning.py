@@ -79,6 +79,50 @@ def test_repeat_feedback_is_capped_and_automatic_skips_are_neutral(store):
     assert rows[0]['rank_score'] == 62
 
 
+def test_too_senior_uses_posting_text_and_only_changes_this_users_search_and_order(store, tmp_path):
+    from career_agent.finder.ranking import prioritize_titles, signals
+    from career_agent.profile_facts import profile_facts
+
+    client = TestClient(create_app(tmp_path))
+    add(store, 1, 'Project Manager', description='Requires 5-7 years of experience.')
+    add(store, 2, 'Data Analyst', description='Manage a team of five analysts.')
+    add(store, 3, 'Director of Operations')
+    add(store, 4, 'Project Manager', description='Document project plans.')
+    add(store, 5, 'Data Analyst', description='1 year of experience required.')
+    titles = ['Senior Analyst', 'Analyst']
+
+    def search(scope):
+        with store.db() as db:
+            return prioritize_titles(titles, signals(db, scope, datetime.now(timezone.utc)))
+
+    reason = 'Too senior · I need a smaller project.'
+    client.post('/finder/jobs/1/feedback', json={'feedback': 'no', 'note': reason}).raise_for_status()
+    fact, = profile_facts(store, LOCAL_SCOPE)
+    assert fact['source_kind'] == 'finder_skip' and fact['source_ref'] == 'finder-1' and fact['quote'] == reason
+    assert fact['value']['deprioritize_from_level'] == 'Mid-Senior'
+    assert '7' in fact['value']['level_evidence']
+    assert search(LOCAL_SCOPE) == titles[::-1] and search('other') == titles
+    rows = client.get('/finder/backlog').json()
+    assert [r['id'] for r in rows] == [4, 5, 2, 3]
+    assert all(r['overall'] == 70 for r in rows)
+    assert all('seniority' in r['rank_reason'] for r in rows[2:])
+    client.put('/finder/preferences/signals/1', json={'enabled': False}).raise_for_status()
+    assert search(LOCAL_SCOPE) == titles
+    assert [r['id'] for r in client.get('/finder/backlog').json()] == [2, 3, 4, 5]
+
+
+def test_too_senior_on_unknown_level_does_not_downgrade_all_unknowns(store, tmp_path):
+    client = TestClient(create_app(tmp_path))
+    add(store, 1, 'Program Manager')
+    add(store, 2, 'Program Manager')
+    add(store, 3, 'Program Manager', description='1 year of experience required.')
+    add(store, 4, 'Account Manager')
+    client.post('/finder/jobs/1/feedback', json={'feedback': 'no', 'note': 'too senior'}).raise_for_status()
+    rows = client.get('/finder/backlog').json()
+    assert [r['id'] for r in rows] == [3, 4, 2]
+    assert [r['rank_score'] for r in rows] == [None, None, 67]
+
+
 def test_decaying_preference_changes_order_without_archiving(store):
     backlog = Backlog(store, LOCAL_SCOPE)
     add(store, 1)

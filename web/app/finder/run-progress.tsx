@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { levelLabel } from '../posting-level';
 import { ReasonCounts, RunOutcome } from './run-outcome';
 import type { FinderCounts, FinderRun } from '../types';
 import { active, type Progress, routes, routeTotals, stages, recentBranches } from './progress';
@@ -31,6 +32,9 @@ export function SearchSummary({ run, view }: RunView) {
         <summary>{summary}</summary>
         {running ? <RunProgress run={run} view={view} /> : <RunOutcome run={run} />}
       </details> : summary}
+      {!running && run.preview && <p className="finder-run-summary">
+        {run.preview.company} · <strong>{run.preview.title}</strong> · {levelLabel(run.preview.posting_level)}
+      </p>}
     </div>
     {warning && <p role="alert" className="rv-message">{warning}</p>}
   </>;

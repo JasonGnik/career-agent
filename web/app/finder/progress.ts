@@ -1,4 +1,5 @@
 import type { FinderCounts, FinderEvent, FinderRun } from '../types';
+import { levelLabel } from '../posting-level';
 
 export const routes: Record<string, string> = {
   greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby', freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest',
@@ -28,7 +29,8 @@ function activity(e: FinderEvent) {
     filter_reject: 'filtered', judge: 'scored', judge_started: 'checking',
     judge_invalid: 'unreadable judgment for' };
   if (e.kind === 'dedupe_skip') return branch + ' — ' + (e.reason || 'already considered') + (job ? ' · ' + job : '');
-  if (action[e.kind] && job) return branch + ' — ' + action[e.kind] + ' ' + job;
+  if (action[e.kind] && job) return branch + ' — ' + action[e.kind] + ' ' + job
+    + (e.posting_level ? ' · ' + levelLabel(e.posting_level) : '');
   if (e.kind === 'search' || e.kind === 'branch_start') return branch + ' — searching';
   if (e.kind === 'feed_fetch') return branch + ' — reading employer listings';
   if (e.kind === 'rewrite_started') return 'Rewriting search titles.';

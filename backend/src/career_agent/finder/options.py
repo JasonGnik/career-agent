@@ -2,6 +2,7 @@
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from ..tavily_search import BASIC_CREDIT_USD
+from .levels import LEVELS, highest
 from .criteria import NOTE_LIMIT, Criteria, Term
 
 ROLES = {
@@ -45,15 +46,6 @@ DEFAULT_ROUTES = ('freehire_search',)
 DEFAULT_CITIES = ('Chicago, IL', 'San Francisco Bay Area', 'New York, NY')
 DEFAULT_POSTED_WITHIN_DAYS = 30
 
-# Maximum required years and title terms for each experience level.
-LEVELS = {
-    'Internship': (1, ['intern', 'internship']),
-    'Entry': (3, ['junior', 'entry level']),
-    'Associate': (4, ['associate']),
-    'Mid-Senior': (12, ['senior', 'sr', 'staff', 'principal']),
-    'Director': (None, ['director']),
-    'Executive': (None, ['vice president', 'vp', 'head of', 'chief']),
-}
 UI_LIMITS = dict(per_branch_search_budget=3, backlog_cap=120, recency_bonus=5, tavily_credit_usd=BASIC_CREDIT_USD)
 RETIRED_CONTROLS = {'preferences', 'note', *UI_LIMITS}
 
@@ -84,6 +76,7 @@ class Selections(BaseModel):
     cities: list[Term] = Field(default_factory=list)
     workplace: list[Term] = Field(default_factory=lambda: list(WORKPLACE))
     remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
+    individual_contributor_only: bool = False
     experience_levels: list[Term] = Field(default_factory=list)
     auto_apply_only: bool = True
     prefer_startups: bool = False
@@ -166,23 +159,18 @@ def derive(s: Selections) -> Criteria:
     guidance = ['Roles: ' + ', '.join([*s.role_categories, *s.custom_roles])] if roles else []
     if arrangements:
         guidance.append('Workplace: ' + ' or '.join(arrangements))
-    excluded, maximum = [], None
+    maximum = LEVELS.get(highest(s.experience_levels))
     if s.experience_levels:
-        highest = max(list(LEVELS).index(level) for level in s.experience_levels)
-        maximum, _ = list(LEVELS.values())[highest]
         label = 'Experience level: ' + ', '.join(s.experience_levels)
         if maximum is not None:
             label += f' (maximum {maximum} years required)'
         guidance.append(label)
-        excluded = [term for i, (level, (_, terms)) in enumerate(LEVELS.items())
-                    if i > highest or (level == 'Internship' and level not in s.experience_levels) for term in terms]
-        if highest <= list(LEVELS).index('Associate'):
-            excluded.append('lead')
     if s.salary_min:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
     return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
                     auto_apply_only=s.auto_apply_only, remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
-                    excluded_title_terms=unique([*excluded, *s.excluded_title_terms]), salary_min=s.salary_min or None,
+                    individual_contributor_only=s.individual_contributor_only,
+                    excluded_title_terms=s.excluded_title_terms, salary_min=s.salary_min or None,
                     excluded_companies=s.excluded_companies, preferred_companies=s.preferred_companies, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
                     posted_within_days=s.posted_within_days, preferred_posting_days=s.preferred_posting_days,
@@ -219,7 +207,7 @@ def migrate(c: Criteria) -> Selections:
     levels = []
     if c.max_years_required is not None:
         # Use the nearest finite ceiling. At a tie, keep openings the old maximum admitted.
-        bounded = {level: limit for level, (limit, _) in LEVELS.items() if limit is not None}
+        bounded = {level: limit for level, limit in LEVELS.items() if limit is not None}
         if c.max_years_required <= max(bounded.values()):
             nearest = min(bounded, key=lambda level: (abs(bounded[level] - c.max_years_required), -bounded[level]))
             levels = [nearest]
@@ -227,7 +215,8 @@ def migrate(c: Criteria) -> Selections:
     local = c.local_workplace if c.local_workplace is not None else ['On-site', 'Hybrid']
     return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=[*local, *(['Remote'] if c.remote_ok else [])],
-                      remote_regions=unique(c.remote_regions), experience_levels=levels,
+                      remote_regions=unique(c.remote_regions), experience_levels=c.experience_levels or levels,
+                      individual_contributor_only=c.individual_contributor_only,
                       excluded_title_terms=unique(c.excluded_title_terms), excluded_companies=unique(c.excluded_companies),
                       preferred_companies=unique(c.preferred_companies),
                       auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,

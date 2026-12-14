@@ -1,4 +1,5 @@
 """Human yes/no labels for Finder evals. This path never queues or submits an application."""
+from dataclasses import asdict
 import csv
 import json
 import random
@@ -6,6 +7,7 @@ from pathlib import Path
 
 from ..store import now
 from .criteria import display_location
+from .levels import posting_level
 from .snapshot import build_snapshot
 
 LABEL_KIND = 'eval_label'
@@ -115,6 +117,7 @@ def _posting(store, scope, job_id):
         'id': row['id'], 'company': posting.get('company') or '', 'title': posting.get('title') or '',
         'location': display_location(posting.get('location') or ''),
         'location_source': posting.get('location') or '',
+        'experience_years_min': posting.get('experience_years_min'),
         'salary': posting.get('salary'), 'url': posting.get('employer_url') or posting.get('apply_url') or posting.get('url') or '',
         'posted_at': posting.get('posted_at'), 'employment_type': posting.get('employment_type'),
         'remote_status': posting.get('remote_status') or 'unknown',
@@ -127,6 +130,7 @@ def public_job(posting):
     """Job card for the labeling deck: employer facts only, no Finder score."""
     card = {k: v for k, v in posting.items() if k not in HIDDEN and k != 'overall'}
     snapshot_source = {**posting, 'location': posting.get('location_source') or posting.get('location')}
+    card['posting_level'] = asdict(posting_level(posting))
     card['snapshot'] = build_snapshot(snapshot_source)
     card.pop('location_source', None)
     # The snapshot is built from the full posting; do not send a clipped wall of text.

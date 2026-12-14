@@ -2540,3 +2540,22 @@ def test_slim_deck_reuses_prepared_detail_across_restarts_and_tracks_edits(store
                                                     edits={'first': 'Edited'})).raise_for_status()
     assert client.get('/apply-deck/version').json()['version'] != snapshot['version']
     assert client.get('/apply-deck/1/detail').json()['answers']['first']['value'] == 'Edited'
+
+
+def test_changing_levels_hides_and_restores_prepared_finder_card(store):
+    client = TestClient(create_app(store.app_path.parent))
+    with store.db() as db:
+        db.execute("""UPDATE finder_jobs SET status='new', feedback=NULL,
+                      posting=json_set(posting,'$.description','Requires 5–7 years of experience.')""")
+    assert client.post('/apply-deck/prepare').json()['queued'] == 1
+    execute_deck(store, store.claim(), reader=fixture_schema)
+    settings = client.get('/finder/criteria?view=selections').json()
+    for levels, visible in [(['Entry', 'Associate'], False), (['Mid-Senior'], True)]:
+        assert client.put('/finder/criteria', json={**settings, 'experience_levels': levels}).is_success
+        view = client.get('/apply-deck').json()
+        assert bool(view['cards']) == visible
+        assert bool(view['pipeline']) == visible
+        assert view['found_jobs'][0]['excluded'] != visible
+    assessment = view['cards'][0]['job']['posting_level']
+    assert assessment['evidence'] == '5–7 years required'
+    assert client.get('/apply-deck/1/detail').json()['job']['posting_level'] == assessment

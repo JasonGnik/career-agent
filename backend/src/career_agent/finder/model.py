@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, OnErrorOmit, ValidationError,
 
 from ..postings import requirement_excerpt
 from .criteria import CriterionCheck, Term
+from .levels import posting_level
 from .preferences import FinderPreferences
 
 
@@ -285,14 +286,19 @@ def structured[T: StrictReply](provider, schema: type[T], name, prompt, context,
 
 
 def rewrite(provider, criteria):
-    return structured(provider, Titles, REWRITE_TOOL, 'Generate 8 to 10 distinct, closely related job titles for ATS searches.',
-                      {'target_roles': criteria.target_roles, 'seed_titles': criteria.seed_titles}, 'finder_rewrite', 600)
+    prompt = ('Generate 8 to 10 distinct, closely related job titles for ATS searches. '
+              'Favor titles at the selected candidate_level and include level-neutral variants.')
+    return structured(provider, Titles, REWRITE_TOOL, prompt, {
+        'target_roles': criteria.target_roles, 'seed_titles': criteria.seed_titles,
+        'candidate_level': ', '.join(criteria.experience_levels)}, 'finder_rewrite', 600)
 
 
 def judge(provider, job, criteria, facts, preferences=None):
     preferences = preferences or FinderPreferences()
     prompt = RUBRIC + """
 Score each dimension independently from the cleaned posting, candidate qualifications and supplied preferences.
+Compare posting_level to candidate_level, when selected, as a ranking preference for Experience Match only.
+It does not establish qualifications or eligibility. Do not penalize an unknown posting level.
 For career and culture, use career_goals and behavioral_preferences when supplied. Otherwise use relevant
 profile evidence, falling back to observable resume/posting overlap. State uncertainty about missing evidence.
 Use relevant fact IDs when citing resume evidence in the checklist.
@@ -307,10 +313,10 @@ Give a one-sentence summary of the work under 25 words. For each requested_check
 exactly, assess the posting against the goal and keep each note under 15 words. Use null when evidence is insufficient.
 Full-time, part-time, contract and temporary jobs are equally eligible. Do not lower scores for contract length or employment type.
 For salary and employment_type copy the stated wording or return null. Never infer pay."""
-    posting = {**asdict(job), 'description': requirement_excerpt(job.description)}
+    posting = {**asdict(job), 'description': requirement_excerpt(job.description), 'posting_level': asdict(posting_level(job))}
     expected = ['Role match', *criteria.must_have_keywords, *criteria.preference_checks]
     if criteria.selection_guidance:
-        prompt += '\nApply the selected levels, workplace and salary guidance in selection_guidance.'
+        prompt += '\nApply the workplace and salary guidance in selection_guidance.'
     if criteria.preference_checks:
         prompt += '\nTreat explicit conflicts with mandatory preferences as incompatible. For each preference check cite posting evidence or mark it unknown when unstated.'
     if criteria.candidate_notes:
@@ -323,6 +329,7 @@ For salary and employment_type copy the stated wording or return null. Never inf
         expected.append(f'Minimum annual salary USD {criteria.salary_min:,}')
         prompt += '\nFor the salary check compare stated annual USD base pay to salary_min. Mark false if the entire range is below it, true if the minimum meets it, and null for overlapping ranges, missing pay or incomparable units. Explain the stated pay in the note. Overlapping, missing or incomparable pay must not lower the scores.'
     reply = structured(provider, Judgment, JUDGE_TOOL, prompt, {'profile_facts': facts, 'posting': posting,
+        'candidate_level': ', '.join(criteria.experience_levels),
         'criteria': criteria.model_dump(exclude={'preferred_companies', 'excluded_companies'}),
         'career_goals': preferences.career_goals,
         'behavioral_preferences': preferences.behavioral_preferences, 'requested_checks': expected}, f'finder_judge/{job.route}',

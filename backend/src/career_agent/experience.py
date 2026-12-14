@@ -5,23 +5,51 @@ numeric screening thresholds or promote them into numeric user preferences.
 """
 import re
 
-_YEARS = re.compile(r'(?i)\b(\d{1,2})(?:\s*[-–—]\s*\d{1,2})?(?:\s+or\s+more)?\s*\+?\s*years?\s+(?:(?:of\s+)?[^.;\n]{0,100}?experience\b|(?:of\s+)?(?:professional |hands-on )?(?:Python|Java|SQL|programming|development|software development)\b|in\s+(?:technical\s+)?(?:program management|project management|implementation|integration engineering|solutions consulting|process improvement|business analysis|customer success|software engineering)\b|(?:delivering|implementing|managing|leading|building)\s+(?:business|enterprise|customer|software|technical)\b)')
-# A compact requirements bullet or a labeled minimum may omit the word "experience".
-_BARE_YEARS = re.compile(
-    r'(?i)^(?:(?:experience|minimum(?: experience)?|required(?: experience)?|requires?)\s*:?\s*)?'
-    r'(\d{1,2})(?:\s*[-–—]\s*\d{1,2})?\s*\+?\s*years?(?:\s+(?:required|minimum))?[.!]?$')
+NUMBERS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen'.split()
+NUMBER = r'(?:\d{1,2}|' + '|'.join(NUMBERS) + ')'
+_YEARS = re.compile(
+    rf'(?<![\w.])({NUMBER})(?:\s*\(\d+\))?\s*\+?\s*(?:(?:[-–—]|to)\s*({NUMBER})\s*)?'
+    r'(?:or more|plus|\+)?\s*(?:years?|yrs?)\b\.?', re.I)
+_CONTEXT = re.compile(
+    r"^[)'’]?\s*(?:[^.;\n]{0,100}?\bexperience\b|(?:of |in[ ,]|as |with |working |building |selling |"
+    r"leading |managing |delivering |implementing |driving |supporting |developing |configuring[ ,]|"
+    r"executing |shipping |engineering |architecting |"
+    r"designing |running |owning |required\b|minimum\b))", re.I)
+_PREFIX = re.compile(r'(?:minimum(?: of)?|at least|requires?|required|experience|you have|you bring)[: ]*$', re.I)
+
+
+def year_bands(part):
+    for match in _YEARS.finditer(part):
+        before, after = part[:match.start()].strip(), part[match.end():].strip()
+        if re.search(r'\b(?:after(?: every)?|for (?:nearly|over)|past|last|next|over the|celebrating(?: over)?|ago|in business for)\s*$', before, re.I):
+            continue
+        if re.match(r'(?:of age|in business(?! development)|of (?:service|employment|data|history)(?! \w))\b', after, re.I):
+            continue
+        if re.search(r'\b(?:on|with|over|than)\s*$', before, re.I) and re.match(
+                r'of .{0,30}\b(?:growth|data|results|expertise)\b(?!.*\bexperience\b)', after, re.I):
+            continue
+        if re.search(r'\breport(?:s|ing)? to\b', before, re.I):
+            continue
+        if not (_CONTEXT.match(after) or _PREFIX.search(before) or not (before or after)
+                or re.search(r'worked .+ for$', before, re.I)):
+            continue
+        low, high = (int(n) if n.isdigit() else NUMBERS.index(n.lower())
+                     for n in (match[1], match[2] or match[1]))
+        yield low, high
+
+
 _DEGREE = re.compile(r"(?i)\b(?:bachelor(?:['’]s)?|master(?:['’]s)?|doctorate|doctoral|ph\.?d\.?|associate(?:['’]s)?\s+degree|high school diploma)\b")
-_OPTIONAL = re.compile(r'(?i)\b(?:preferred|ideally|nice[ -]to[ -]have|desired|a plus)\b')
+OPTIONAL = re.compile(r'(?i)\b(?:prefer(?:red|ably)?|ideally|bonus|nice[ -]to[ -]have|desired|a plus)\b')
 _COMPANY = re.compile(r'(?i)\b(?:our (?:company|team|firm|organization)|we (?:have|bring|offer)|founded|been in business|industry leader with)\b')
 _HEADING = re.compile(r'(?i)^(?:(?:additional|other)\s+)?(preferred|desired|nice[ -]to[ -]have|required|minimum|basic)(?:\s+(?:qualifications|requirements|skills|experience))?\s*:?(.*)$')
 _OR = re.compile(r'(?i)\s+or\s+(?=(?:a |an )?(?:bachelor|master|doctor|ph\.?d|associate|high school|equivalent|\d))')
 
 
 def _clean(line):
-    return re.sub(r'^\s*(?:#{1,6}\s*|[-*•]\s+|\d+[.)]\s+)', '', line).replace('**', '').strip()
+    return re.sub(r'^\s*(?:#{1,6}\s*|[-*•]\s+|\d+[.)]\s+)', '', line).replace('*', '').strip()
 
 
-def experience_evidence(job):
+def experience_evidence(job, *, include_ranges=False):
     text = job.get('posting_text') or job.get('description', '')
     if not isinstance(text, str): return []
     rows, prior_group = [], []
@@ -38,21 +66,32 @@ def experience_evidence(job):
         if clean.upper() == 'OR':
             pending_or = True
             continue
+        if not re.search(r'\b(?:years?|yrs?|or)\b', clean, re.I):
+            prior_group, prior_degree, pending_or = [], False, False
+            continue
+        clean = re.sub(r'(?<=\d)\s+[-–—]\s+(?=\d+\+?\s*(?:yrs?|years?))', '-', clean)
         # Preference qualifiers belong to their clause, not the whole line.
-        for clause in re.split(r';|(?<=[a-z)])\.\s+(?=[A-Z])|\s+[—–-]\s+(?!(?:preferred|desired|a plus|ideally)\b)', clean, flags=re.I):
+        clean = re.sub(r'\byears of experience:\s*(\d+\+?)(?=\s*$)', r'\1 years of experience', clean, flags=re.I)
+        for clause in re.split(r';|(?<!yrs)(?<!yr)\.\s+(?=[A-Z])|\s+[—–-]\s+(?!(?:preferred|desired|a plus)\b)', clean, flags=re.I):
+            clause = re.split(r'[,—–(-]\s*(?:ideally|preferably|bonus points)\b|'
+                              r'(?:, |\bwith )[^,;\d]{0,65}(?:experience|certification|degree) (?:strongly )?(?:preferred|a plus)', clause, flags=re.I)[0]
+            clause = re.sub(r'\((?!preferred|strongly preferred|a plus)[^()]{2,80}\b(?:preferred|a plus)\)', '', clause, flags=re.I)
             for index, part in enumerate(_OR.split(clause)):
                 part = part.strip()
                 continuation = bool(index or pending_or or re.match(r'(?i)^OR\b', part))
                 part = re.sub(r'(?i)^OR\s+', '', part)
                 pending_or = False
-                if preferred_section or _OPTIONAL.search(part):
+                if preferred_section or OPTIONAL.search(part):
                     prior_group, prior_degree = [], False
                     continue
                 degree = bool(_DEGREE.search(part))
-                matches = [] if _COMPANY.search(part) else list(_YEARS.finditer(part))
-                if not matches and (bare := _BARE_YEARS.fullmatch(part)):
-                    matches = [bare]
-                group = [{'years': int(match[1]), 'quote': quote} for match in matches]
+                group = []
+                if not _COMPANY.search(part):
+                    for low, high in year_bands(part):
+                        item = {'years': low, 'quote': quote}
+                        if include_ranges:
+                            item['upper'] = high
+                        group.append(item)
                 if continuation and prior_group:
                     if degree and prior_degree and len(group) == 1 and len(prior_group) == 1:
                         old = prior_group[0]
@@ -68,7 +107,7 @@ def experience_evidence(job):
                 prior_degree = degree if group else (prior_degree if continuation else False)
     result, seen = [], set()
     for row in rows:
-        key = (row['years'], row['quote'], row.get('uncertain', False))
+        key = (row['years'], row.get('upper'), row['quote'], row.get('uncertain', False))
         if key not in seen:
             seen.add(key)
             result.append(row)

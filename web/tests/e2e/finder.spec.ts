@@ -7,10 +7,11 @@ async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvaila
   const state = { backlogRequests: 0, started: false, finish: false, showSkip: false, feedbackRequests: 0, criteria: null as FinderCriteria | null };
   const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.routes };
   const counts = { ...zero(), good_saved: 1, jobs_found: 3, unique: 2, passed_filter: 2 };
+  const posting_level = {level: 'Associate', evidence: '2-3 years required', people_manager: false};
   const events: FinderEvent[] = [
     { id: 1, kind: 'rewrite', titles: ['Engineer'] },
     { id: 2, kind: 'save', route: opening.route, title_variant: 'Engineer', company: opening.company,
-      job_title: opening.title, progress: counts },
+      job_title: opening.title, posting_level, progress: counts },
     { id: 3, kind: 'dedupe_skip', route: opening.route, title_variant: 'Engineer', company: opening.company,
       job_title: opening.title, reason: 'already considered in this run', progress: counts },
     { id: 4, kind: 'rank_started' }, { id: 5, kind: 'summary', overall: counts, routes: { [opening.route]: counts } },
@@ -57,6 +58,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvaila
     if (pathname.endsWith('/events')) {
       if (state.finish) {
         run.status = 'completed';
+        run.preview = {company: opening.company, title: opening.title, posting_level};
         run.outcome = { scanned: 5, title_matched: 3, reason_counts: {'title outside selected roles': 2}, judged: 0, saved: 2, cost_usd: .03, feeds: 3, failed_feeds: 0, top_reasons: ['title outside selected roles'] };
       }
       return route.fulfill({ json: { run, events: events.filter(e => e.id > Number(searchParams.get('after'))
@@ -112,6 +114,7 @@ test('search progress is compact and job decisions stay in Apply, including afte
   await page.getByText('Finding jobs · 1 job saved').click();
   await expect(page.getByText('Freehire · 1',{exact:true})).toBeVisible();
   await expect(page.getByRole('status').filter({hasText: /Sample Co/})).toContainText('saved Sample Co, Forward Deployed Engineer');
+  await expect(page.getByRole('status').filter({hasText: /Sample Co/})).toContainText('Associate · 2-3 years required');
   const branches = page.getByRole('list', {name: 'Recent search branches'});
   await expect(branches).toContainText('Freehire · Engineer');
   await expect(branches).toContainText('saved +1');
@@ -127,6 +130,7 @@ test('search progress is compact and job decisions stay in Apply, including afte
   await expect(page.getByText(/Scanned 5 jobs · 3 title-matched · 0 judged · 2 saved/)).toBeVisible();
   await page.reload();
   await expect(summary).toBeVisible();
+  await expect(page.getByText('Sample Co · Forward Deployed Engineer · Associate · 2-3 years required')).toBeVisible();
   await expect(page.getByText(/Scanned 5 jobs/)).toBeHidden();
   await expect(page.getByRole('group', {name: 'Target roles'})).toBeVisible();
   await expect(page.getByRole('link', {name: 'Review jobs'})).toHaveAttribute('href', '/apply');
@@ -214,6 +218,13 @@ test('custom roles and suggested cities use the keyboard listbox and persist wit
   await city.press('Enter');
   await page.getByRole('button', {name:'Entry', exact:true}).click();
   await page.getByRole('button', {name:'Associate', exact:true}).click();
+  const icOnly = page.getByRole('checkbox', {name:'Individual contributor only'});
+  await expect(icOnly).not.toBeChecked();
+  await icOnly.click();
+  await expect(icOnly).toBeChecked();
+  await page.reload();
+  await page.locator('summary').filter({hasText: 'Search settings'}).click();
+  await expect(icOnly).toBeChecked();
   await page.getByRole('combobox', {name:'Posted within'}).selectOption({label:'Past week'});
   await page.getByRole('button', {name: 'Custom', exact: true}).click();
   const salary = page.getByRole('slider', {name:'Minimum base salary'});
@@ -225,7 +236,7 @@ test('custom roles and suggested cities use the keyboard listbox and persist wit
   await page.getByRole('button',{name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
   expect(state.criteria).toMatchObject({role_categories: [], role_list: ['Data Analyst', 'Field Enablement Lead'],
-    custom_roles: ['Field Enablement Lead'], cities: ['New York, NY'],
+    custom_roles: ['Field Enablement Lead'], cities: ['New York, NY'], individual_contributor_only: true,
     routes: [...criteria.routes, 'linkedin_guest_search'], salary_min: 1000, experience_levels: ['Entry','Associate'], posted_within_days: 7});
 });
 

@@ -27,6 +27,7 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await page.goto('/apply');
   const posting = page.getByRole('article');
   await expect(posting.getByRole('heading', {name: 'Data Analyst'})).toBeVisible();
+  await expect(posting.getByText('Level unknown')).toBeVisible();
   await page.getByRole('button', {name: 'No', exact: true}).click();
   await expect(posting.getByRole('heading', {name: 'Designer'})).toBeVisible();
   await page.getByRole('button', {name: 'Next card'}).click();
@@ -34,6 +35,23 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await page.keyboard.press('j');
   await expect(posting).toContainText('77/100 · Overall 79/100');
   await expect(posting).toContainText('−2 points for similar roles you skipped');
+});
+
+test('the review card explains its level and sends Too senior with No', async ({page}) => {
+  const card: Card = {finder_id: 5, version: 1, status: 'ready', reason: '',
+    form: {fields: [{id: 'city', type: 'text', label: 'City', required: false, options: []}]},
+    job: {company: 'Studio', title: 'Group Product Manager', location: 'Remote', url: 'https://jobs.lever.co/studio/5',
+      posting_level: {level: 'Mid-Senior', evidence: 'title says Group', people_manager: true}}};
+  await page.route('**/api/apply-deck', route => route.fulfill({json: {
+    cards: [card], counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false,
+  }}));
+  await page.route('**/api/apply-deck/5/decision', route => route.fulfill({json: {}}));
+  await page.goto('/apply');
+  await expect(page.getByText('Mid-Senior · title says Group')).toBeVisible();
+  await page.getByRole('button', {name: 'Too senior'}).click();
+  const decision = page.waitForRequest('**/api/apply-deck/5/decision');
+  await page.getByRole('button', {name: 'No', exact: true}).click();
+  expect((await decision).postDataJSON()).toMatchObject({action: 'reject', note: 'Too senior'});
 });
 
 test('posting drawer shows only the three posting sections on a compact screen', async ({page}) => {

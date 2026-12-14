@@ -128,6 +128,7 @@ def test_queue_handoff_judges_with_scoped_facts_and_reuses_decisions(tmp_path, m
     def structured(store, scope, rid, provider, tool, context, system, stage, limit):
         calls.append(context['posting']['title'])
         assert context['exclude_levels'] == []
+        assert context['candidate_level'] == 'entry, associate'
         if calls[-1].startswith('Senior'):
             sql = next(f for f in context['facts'] if f['key'] == 'skills.sql')
             return dict(tier='stretch', score=1, reason='SQL implementation overlap.', stretch_evidence=[sql['id']],
@@ -139,7 +140,9 @@ def test_queue_handoff_judges_with_scoped_facts_and_reuses_decisions(tmp_path, m
         return dict(tier='fit', score=2, reason='Realistic implementation duties.')
     monkeypatch.setattr(providers, 'AnthropicProvider', provider)
     monkeypatch.setattr(writing_structured, 'structured_result', structured)
-    context = {'prefs': row['preferences_snapshot']['preferences'], 'queue_id': row['id']}
+    prefs = {**row['preferences_snapshot']['preferences'], 'experience_levels': ['entry', 'associate'],
+             'candidate_level': 'legacy text'}
+    context = {'prefs': prefs, 'queue_id': row['id']}
     batch = queue_candidates(store, SCOPE, 'discovery', jobs, **context)
     assert [j['id'] for j in batch] == ['1', '0']
     assert queue_candidates(store, SCOPE, 'discovery', jobs[:3], **context) == batch and calls == roles

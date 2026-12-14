@@ -16,7 +16,7 @@
 .finder-steps li[data-lit=true] { border-color: var(--color-ink); color: var(--color-ink); }
 .finder-route-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .finder-route-chips small { padding: 3px 8px; background: var(--color-subtle); border-radius: var(--radius-full); font: 600 var(--text-xs)/var(--leading-sm) var(--font-body); }
-.finder-ticker { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finder-ticker, .finder-run-summary { overflow-wrap: anywhere; }
 .finder-details { margin-top: 20px; }
 .finder-details p { margin: 12px 0 6px; }
 .finder-table { overflow: auto; }

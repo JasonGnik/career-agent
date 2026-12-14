@@ -60,7 +60,7 @@ class ScriptedModel:
         with self.lock:
             self.calls.append((stage, context))
         if stage == 'finder_rewrite':
-            assert set(context) == {'target_roles', 'seed_titles'}
+            assert set(context) == {'target_roles', 'seed_titles', 'candidate_level'}
             return ModelReply([{'type': 'text', 'text': json.dumps({'titles': self.titles})}], cost=.01)
         result = self.decide(context) if self.decide else scoring()
         result = {**result, 'summary': 'Build data reports.', 'salary': None, 'employment_type': None,
@@ -84,6 +84,16 @@ def graph(path, rows=(), model=None, registry=None, config=None, **options):
                     registry or {'one': Source('one', lambda title: rows)}, **options)
     runner.today = TODAY
     return runner
+
+
+def test_chosen_levels_inform_search_and_grading_even_when_a_zero_score_stays(tmp_path):
+    config = criteria(experience_levels=['Entry', 'Associate'])
+    model = ScriptedModel(decide=lambda _: scoring(0))
+    rows, _ = graph(tmp_path, [job()], model=model, config=config).run()
+    assert [(stage, context['candidate_level']) for stage, context in model.calls] == [
+        ('finder_rewrite', 'Entry, Associate'), ('finder_judge/one', 'Entry, Associate')]
+    assert model.calls[1][1]['posting']['posting_level']['level'] == 'Entry'
+    assert [r['overall'] for r in rows] == [0]
 
 
 def test_freehire_alone_reaches_twenty_using_later_pages_and_all_rewritten_titles(tmp_path):

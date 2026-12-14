@@ -15,8 +15,8 @@ TIERS = ('fit', 'stretch', 'out')
 QUEUE_TIERS = ('fit', 'stretch')
 Gap = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 
-RUBRIC = """Assess this opening against the requested roles, geography, candidate_level and supplied
-qualification facts. Distinguish mandatory requirements from preferences, alternative qualification
+RUBRIC = """Assess this opening against the requested roles, geography and supplied qualification facts.
+Use candidate_level as a preference for the numeric score only. It cannot change eligibility or tier. Distinguish mandatory requirements from preferences, alternative qualification
 paths, and the titles or tenure of colleagues. Read the duties as well as the title.
 Compare mandatory graduation windows (including "Expected Graduation" for entry-level cohorts) with
 the candidate's dated education facts before assessing skills. Use out when the dates rule them out
@@ -114,7 +114,7 @@ def queue_candidates(store, scope, run_id, jobs, *, prefs, queue_id):
     facts = qualifications(profile_facts(store, scope))
     fact_ids = {f['id'] for f in facts}
     targets = {'roles': prefs['target_roles'].split(', '), 'locations': preferred_locations(prefs),
-               'candidate_level': prefs.get('candidate_level') or ', '.join(prefs.get('experience_levels', [])),
+               'candidate_level': ', '.join(prefs.get('experience_levels', [])) or prefs.get('candidate_level', ''),
                'exclude_levels': prefs.get('exclude_levels', [])}
     eligible = []
     for job in jobs:

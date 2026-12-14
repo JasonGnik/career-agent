@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import re
-from .criteria import OPTIONAL, stated_minimum_years
+from ..experience import OPTIONAL
+from .levels import posting_level
 from .salary import amount as _amount
 
 def parse_amount(value):
@@ -42,12 +43,6 @@ STORED_PAY = re.compile(
     rf'(?:\s+(?P<period>year|yearly|annual|annually|yr|hour|hourly|hr|month|monthly|mo|week|weekly))?$',
     re.I,
 )
-LEVEL = re.compile(
-    r'\b(new[- ]grad(?:uate)?s?|early[- ]career|entry[- ]level|entry level|junior|'
-    r'mid[- ]level|mid level|associate|senior|staff|principal)\b',
-    re.I,
-)
-REPORT_LINE = re.compile(r'\breport(?:s|ing)?\s+to\b', re.I)
 DEGREE = re.compile(
     r"\b((?:an?\s+)?(?:bachelor(?:['’]?s)?|master(?:['’]?s)?|associate(?:['’]?s)?|"
     r"doctoral|ph\.?d\.?|mba|b\.?\s*s\.?|b\.?\s*a\.?|m\.?\s*s\.?|m\.?\s*a\.?)"
@@ -96,14 +91,13 @@ def build_snapshot(posting: dict) -> dict:
     description = posting.get('description') or ''
     salary = posting.get('salary')
     location = posting.get('location') or ''
-    title = posting.get('title') or ''
     pay_text, pay_note = display_pay(salary, description, location)
     return {
         'company_about': next((body for _, heading, body in split_sections(description)
                                if body and re.match(r'^about (?:us|the company|the business)\b', heading, re.I)), None),
         'pay': pay_text,
         'pay_note': pay_note,
-        'experience': experience_required(description, title, posting.get('experience_years_min')),
+        'experience': posting_level(posting).evidence or 'Experience not listed',
         'duties': duties(description),
         'required': requirement_bullets(description, 'required'),
         'preferred': requirement_bullets(description, 'preferred'),
@@ -307,53 +301,6 @@ def format_pay(low, high, period, currency='USD', qualifier=None):
     return prefix + band + unit + suffix
 
 
-def experience_required(description, title='', experience_years_min=None):
-    text = re.sub(r'\byrs?\.?(?=\s|$)', 'years', description or '', flags=re.I)
-    years = stated_minimum_years(text)
-    if years is None and experience_years_min is not None:
-        if not any(OPTIONAL.search(line) for line in re.split(r'\n|(?<=[.;!?])\s+', text)
-                   if re.search(r'\byears?\b', line, re.I)):
-            years = experience_years_min
-    level = level_word(title, text)
-    if years is None and not level:
-        return 'Experience not listed'
-    parts = []
-    if years is not None:
-        parts.append(f'At least {years} year' + ('' if years == 1 else 's'))
-    if level:
-        parts.append(level)
-    return ' · '.join(parts)
-
-
-def level_word(title, description):
-    def normalize(word):
-        word = re.sub(r'[-_]', ' ', word.lower())
-        word = re.sub(r'\s+', ' ', word).strip()
-        aliases = {'new grads': 'new grad', 'new graduate': 'new grad', 'new graduates': 'new grad',
-                   'entry level': 'entry-level', 'mid level': 'mid-level', 'early career': 'early career'}
-        return aliases.get(word, word)
-
-    if match := LEVEL.search(title or ''):
-        return normalize(match.group(1))
-    for match in LEVEL.finditer(description or ''):
-        line_start = description.rfind('\n', 0, match.start()) + 1
-        line_end = description.find('\n', match.end())
-        line = description[line_start:line_end if line_end != -1 else None]
-        if REPORT_LINE.search(line) or OPTIONAL.search(line):
-            continue
-        word = normalize(match.group(1))
-        # "Staff our booth" or "help staff use AI" is not a seniority level.
-        after = (description[match.end():match.end() + 16] or '')
-        before = (description[max(0, match.start() - 16):match.start()] or '')
-        if word in {'staff', 'senior', 'principal', 'associate'} and not re.search(
-                r'^(?:[-\s]+)?(?:level|role|position|engineer|manager|consultant|analyst|coordinator)\b',
-                after, re.I):
-            if not re.search(r'\b(?:an?|the|this)\s+$', before, re.I):
-                continue
-        return word
-    return None
-
-
 def duties(description):
     sections = split_sections(description)
     blocks = [body for kind, _, body in sections if kind == 'duties']
@@ -503,8 +450,3 @@ def shorten(text, limit):
         return text
     clipped = text[:limit].rsplit(' ', 1)[0].rstrip(',;: ')
     return clipped + '…'
-
-
-def years_for_job(job):
-    """Helper for tests that already have a job-shaped record."""
-    return experience_required(job.description, getattr(job, 'title', ''), getattr(job, 'experience_years_min', None))
