@@ -4,8 +4,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import TypedDict
 
-from .career_interview import PROMPTS as INTERVIEW_PROMPTS, _answer_fact, _money, _question_identity, next_questions
-from .deck_answers import private_profile, profile_filename
+from .career_interview import DECLINE, PROMPTS as INTERVIEW_PROMPTS, _answer_fact, _money, _question_identity, next_questions
+from .deck_answers import answer_key, answer_memory, matching_rule, private_profile, profile_filename
 from .finder.options import ROLES, Selections, migrate, unique
 from .finder.preferences import load_preferences
 from .finder.queue import parse_settings, stored_settings
@@ -58,7 +58,7 @@ def _finder_answers(saved):
         cities, workplace = criteria.locations, migrate(criteria).workplace
     return {
         'criteria.target_roles': roles,
-        'criteria.locations': cities,
+        'criteria.locations': ['Remote'] if not cities and workplace == ['Remote'] else cities,
         'criteria.remote': [mode.lower().replace('-', '') for mode in workplace],
         'criteria.salary_floor': {'amount': criteria.salary_min, 'currency': 'USD'} if criteria.salary_min is not None else None,
     }
@@ -82,6 +82,15 @@ def _apply_answers(path):
         values['application.work_authorization.United States'] = private.work_authorized_us
     if private.needs_sponsorship is not None:
         values['application.visa_sponsorship.United States'] = private.needs_sponsorship
+    if 'eeo_policy' in private.model_fields_set:
+        for key in INTERVIEW_PROMPTS:
+            if key.startswith('application.eeo.'):
+                values.setdefault(key, DECLINE)
+    if 'salary_policy' in private.model_fields_set:
+        values.setdefault('application.salary_expectation', private.salary_policy)
+    travel = matching_rule('what percent of travel are you available for', private.standard_answers)
+    if travel and travel.answer and not travel.flag:
+        values['criteria.travel_limit'] = _answer_fact([], 'criteria.travel_limit', travel.answer, 'interview')['value']
     return {key: value for key, value in values.items() if key in FACT_KEYS or key in INTERVIEW_PROMPTS
             or key.startswith(('application.work_authorization.', 'application.visa_sponsorship.'))}
 
@@ -111,10 +120,19 @@ def interview_facts(store, scope):
         if us:
             add('Finder', {'application.work_authorization.United States': us.authorized,
                            'application.visa_sponsorship.United States': us.needs_sponsorship})
+    eligibility = {'application.work_authorization.United States': 'work_authorization:United States',
+                   'application.visa_sponsorship.United States': 'visa_sponsorship:United States:both'}
+    if any(_question_identity(key) not in known for key in eligibility):
+        memories = answer_memory(store, scope)
+        for key, identity in eligibility.items():
+            if row := memories.get(answer_key(identity)):
+                add('Answer memory', {key: {'yes': True, 'no': False}.get(row['answer'].strip().casefold())})
     return facts
 
 
 def _display(key, value):
+    if value == []:
+        return 'No preference'
     if key == 'criteria.remote':
         return '; '.join(item.title() for item in value)
     if isinstance(value, bool):

@@ -12,7 +12,7 @@ type Part = Fact & {
   format?: 'choice' | 'date' | 'number' | 'years' | 'month' | 'year' | 'text';
   confirm?: boolean;
 };
-export type Question = Part & { parts?: Part[]; jobs?: string[] };
+export type Question = Part & { job_specific?: boolean; parts?: Part[]; jobs?: string[] };
 export type Entry = { token: string; value: string };
 export type Impact = { fields: number; cards: number; groups: number; answer: string };
 

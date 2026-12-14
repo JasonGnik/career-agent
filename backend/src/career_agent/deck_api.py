@@ -166,7 +166,6 @@ def deck_router(store, scope, views):
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision):
         try:
-            # Saving an unapproved web draft only edits this application.
             card = decide(store, scope, job_id, **body.model_dump(exclude={'remember'}))
             return {'status': card['status']}
         except ValueError as exc:

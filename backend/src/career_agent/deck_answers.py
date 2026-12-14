@@ -12,7 +12,7 @@ from pydantic import Field, PrivateAttr, ValidationError, field_validator
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
-                         hispanic_or_latino_question, human_only, pronouns_decline_text)
+                         hispanic_or_latino_question, human_only, policy_read_confirmation, pronouns_decline_text)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
                            draft_evidence, draft_form, memory_question, profile_label, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
@@ -28,12 +28,13 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
                                    reconcile_ashby_education, resume_screening_proposal, search_preference_answer,
                                    start_date_answer)
 from .deck_writing import prohibits_writing
+from .employment_history import previous_employer_answer
 from .finder.salary import AMOUNT, amount
-from .intake_claims import intake_key, valid_value
+from .intake_claims import OFFICE_KEY, intake_key, shared_key, valid_value
 from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
-from .profile_facts import profile_facts
+from .profile_facts import _replace, profile_facts
 from .profile_projection import country_name, usable
 
 CONFIRMED_MEMORY_VERSION = 6
@@ -94,6 +95,7 @@ class ApplyProfile(ApplicationProfile):
     salary_policy: Literal['posting_range'] = 'posting_range'
     fallback_salary_text: str = ''
     eeo_policy: Literal['decline'] = 'decline'
+    confirm_policy_reading: bool = Field(default=True, strict=True)
     workday_disclosure_consents: list[str] = Field(default_factory=list)
     # Employers the candidate has worked for; answers Workday's "previously worked here" question.
     previous_employers: list[str] = Field(default_factory=list, max_length=50)
@@ -236,6 +238,9 @@ def screening_key(field, company):
             and description.rstrip('.') == "like a bachelor's, master's, or phd program"):
         key = FULL_TIME_DEGREE_ENROLLMENT
         description = description.rstrip('.')
+    elif employer and re.fullmatch(
+            rf'have you (?:ever |previously )?interviewed (?:at|with|for) (?:{re.escape(employer)}|us|our company)(?: before)?', q):
+        key = 'previous-interview:' + employer
     elif employer and previous_employment_question(field, q, employer):
         key = 'previous-employment:' + employer
     elif employer and re.fullmatch(
@@ -591,7 +596,7 @@ def answer_memory(store, scope):
             company = job['company']
             requisition = requisition_key(job)
             if (requisition and (screen := screening_key(field, company))
-                    and screen.startswith(FULL_TIME_DEGREE_ENROLLMENT + '\n')
+                    and screen.startswith((FULL_TIME_DEGREE_ENROLLMENT + '\n', 'previous-interview:'))
                     and row['id'] == requisition_answer_key(field, company, requisition)):
                 legacy.setdefault(answer_key(screen), []).append(row)
                 continue
@@ -770,7 +775,7 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
         return None
     memory = memories.get(memory_key(field, company, requisition_key(job), reuse_eligibility=False))
     if not memory and key:
-        if key.startswith(FULL_TIME_DEGREE_ENROLLMENT + '\n') and (requisition := requisition_key(job)):
+        if key.startswith((FULL_TIME_DEGREE_ENROLLMENT + '\n', 'previous-interview:')) and (requisition := requisition_key(job)):
             memory = memories.get(requisition_answer_key(field, company, requisition))
         elif key == CONTRACTUAL_OBLIGATIONS + ':' + normalize(company):
             general = memories.get(answer_key(CONTRACTUAL_OBLIGATIONS))
@@ -801,10 +806,6 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
                       source='requirement proposal', needs_review=True)
     if configured is not None:
         return configured
-    if key and key.startswith('previous-employment:') and cfg:
-        if normalize(company) in {normalize(name) for name in cfg.previous_employers}:
-            return standard(remembered_choice(field, 'Yes'), 'Previous employer listed in profile.',
-                            'profile.previous_employers')
     requirement = requires_review or re.fullmatch(
         r'(?:(?:do|can|could|will|would) you (?:be able to )?(?:meet|satisfy|fulfill) '
         r'(?:all )?(?:the )?(?:[a-z-]+ ){0,4}requirements?(?: for (?:this|the) (?:role|job|position))?'
@@ -983,12 +984,34 @@ def response_key(field, job, *, legacy=False):
     return 'application.response.text-' + key
 
 
+def record_card_edit(db, scope, card, field, value, stamp):
+    if field.file_upload or field.type == 'file' or cover_field(field):
+        return
+    labels = {option.value: option.label for option in field.options}
+    choices = value if isinstance(value, list) else [value]
+    text = '\n'.join(labels.get(item, item) for item in choices if item)
+    job = card['job']
+    reference = f"finder-{card['finder_id']}/{field.id}"
+    key = intake_key(field, job, response_key(field, job))
+    if not key or text and not valid_value(field, text):
+        record = dict(finder_id=card['finder_id'], field_id=field.id, question=field.label,
+                      source_kind='card_edit', source_ref=reference, quote=text, value=value)
+        _write(db, scope, 'card_answer', f"{reference}/{card['version']}", record, stamp)
+        return
+    _replace(db, scope, dict(category='application', key=key, value=text or None,
+                             source_kind='card_edit', source_ref=reference, quote=text,
+                             status='active' if text else 'declined', confidence=1.0), stamp)
+
+
 def response_draft(field, fact):
+    if fact['key'] == OFFICE_KEY and fact['value'] != 'Yes':
+        return None
     if value := remembered_choice(field, fact['value']):
         citation = {k: fact[k] for k in ('id', 'source_kind', 'source_ref', 'key')}
         if fact['source_kind'] == 'interview':
             citation['original_question'] = fact['source_ref']
-        return Answer(value=value, source='profile.response', reason='From your saved interview answer.',
+        reason = 'From your saved card edit.' if fact['source_kind'] == 'card_edit' else 'From your saved interview answer.'
+        return Answer(value=value, source='profile.response', needs_review=fact['key'] != OFFICE_KEY, reason=reason,
                       evidence=[citation])
 
 
@@ -1062,6 +1085,15 @@ def field_proposal(field, job, evidence):
     return (search_preference_answer(field, q, evidence.get('criteria'), job)
             or resume_screening_proposal(field, q, [*rows, *evidence.get('work_history', [])])
             or experience_proposal(field, q, rows))
+
+
+def policy_answer(field, cfg):
+    if cfg and (value := policy_read_confirmation(field)):
+        if not cfg.confirm_policy_reading:
+            return Answer(source='personal decision', reason='Policy confirmations are off in your application settings.')
+        return Answer(value=value, source='profile.confirm_policy_reading', needs_review=False,
+                      reason='Your standing preference confirms reading and understanding policies.',
+                      evidence=[dict(source_kind='standing_preference', source_ref='confirm_policy_reading', value=True)])
 
 
 def acknowledgement_proposal(field):
@@ -1139,17 +1171,26 @@ def salary_answer(f, q, job, cfg, *, approved=False):
     return a
 
 
+def interview_draft(field, job, evidence, memories):
+    responses = evidence.get('responses')
+    if not responses or not (key := response_key(field, job)):
+        return None
+    row = (responses.get(intake_key(field, job, key)) or responses.get(key)
+           or responses.get(response_key(field, job, legacy=True)) or responses.get(shared_key(field, job, key)))
+    if row and valid_value(field, row['value']):
+        if memories:
+            prior = memories.get(memory_key(field, job['company'], requisition_key(job)))
+            if prior and (row['source_kind'] != 'card_edit' or row['updated_at'] <= prior['approved_at']):
+                return None
+        return response_draft(field, row)
+
+
 def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country, *, authorized=False):
     q = normalize(field.label).rstrip('?.: ')
-    responses = evidence.get('responses')
-    if responses:
-        key = response_key(field, job)
-        row = responses.get(intake_key(field, job, key))
-        if row and valid_value(field, row['value']) and (draft := response_draft(field, row)):
-            return draft
-        row = responses.get(response_key(field, job, legacy=True)) or responses.get(key)
-        if row and (draft := response_draft(field, row)):
-            return draft
+    if saved := interview_draft(field, job, evidence, memories):
+        return saved
+    if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
+        return prior
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
         return answer
     if (country == 'United States' and country_name(profile.get('country') or '') == 'United States'
@@ -1430,6 +1471,9 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                       if human_only(field) else survey_answer(field, {}, ats=form.ats))
             answers[field.id] = answer.model_dump()
         elif field.type not in ('hidden', 'unsupported', 'file') and not field.alternative_group:
+            if policy := policy_answer(field, cfg):
+                answers[field.id] = policy.model_dump()
+                continue
             screen = screening_key(field, job['company'])
             if not screen and human_only(field):
                 if proposal := salary_alignment_proposal(field, cfg) or acknowledgement_proposal(field):
@@ -1439,12 +1483,11 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
-            if source == 'profile.response' and candidate:
-                key = intake_key(field, job, response_key(field, job))
-                row = evidence.get('responses', {}).get(key)
-                if row and valid_value(field, row['value']) and (draft := response_draft(field, row)):
-                    answers[field.id] = draft.model_dump()
-                    continue
+            if (candidate and evidence.get('responses')
+                    and (source in ('profile.response', 'workplace proposal', 'answer memory') or not stored.get('value'))
+                    and (saved := interview_draft(field, job, evidence, memories))):
+                answers[field.id] = saved.model_dump()
+                continue
             if candidate and source == 'candidate memory':
                 stored = answers[field.id] = Answer().model_dump()
             if candidate and source in ('saved_answer', 'memory conflict'):
@@ -1547,6 +1590,9 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         category = question_category(q)
         if f.type in ('unsupported', 'hidden'):
             continue
+        if policy := policy_answer(f, cfg):
+            draft.answers[f.id] = policy
+            continue
         if human_only(f) and not screening_key(f, job['company']):
             if not authorized and (proposal := salary_alignment_proposal(f, cfg)):
                 draft.answers[f.id] = proposal
@@ -1569,9 +1615,11 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             continue
         elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg, country=country,
                                                    profile=profile)) is not None:
+            if resolved.source == 'answer memory' and resolved.value:
+                resolved = interview_draft(f, job, facts, memories) or resolved
             a = resolved
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
-            a = hosted_answer(f, profile, education)
+            a = interview_draft(f, job, facts, memories) or hosted_answer(f, profile, education)
         elif (answer := from_candidate_facts(f, job, profile, cfg, facts, memories, form.ats,
                                             country, authorized=authorized)) is not None:
             a = answer

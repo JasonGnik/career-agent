@@ -29,7 +29,8 @@ from .pick_order import review_ids
 from .providers import ProviderLimit
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
                            load_profile, model_question, motivation_question, posting_salary,
-                           project_outcome_parent, refresh_profile_answers, remember_answer, resolve_follow_ups, resolve_selected_sponsorship,
+                           project_outcome_parent, record_card_edit, refresh_profile_answers, remember_answer,
+                           resolve_follow_ups, resolve_selected_sponsorship,
                            review_question_ids, screening_key, selected_sponsorship_country, selected_sponsorship_fields,
                            standard, visa_details_follow_up, writable_letter)
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
@@ -49,8 +50,8 @@ from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
-from .finder.backlog import Backlog, company_key, outside_review, visible_job_ids
-from .finder.ranking import review_score, review_sort_key, signals
+from .finder.backlog import Backlog, company_key, outside_review, rejected_ids, visible_job_ids
+from .finder.ranking import record_rejection, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.queue import engine_criteria, latest_run, saved_settings
@@ -239,7 +240,7 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         # only positive feedback when upgrading it. A user skip remains a skip.
         restore = (upgrade and row and row['status'] == 'skipped' and row['feedback'] == 'yes'
                    and current['status'] == 'dry_run_filled')
-        if not row or (row['status'] not in ('new', 'saved') and not restore):
+        if not row or (row['status'] not in ('new', 'saved') and not restore) or job_id in rejected_ids(db, scope):
             raise ValueError('Choose an active Finder job.')
         if from_review or not existing:
             require_review_label(db, scope, job_id)
@@ -751,6 +752,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if action == 'reject':
             db.execute("UPDATE finder_jobs SET status='skipped',feedback='no',feedback_at=?,note=? WHERE scope=? AND id=?",
                        (now(), note, scope, job_id))
+            record_rejection(db, scope, job_id, 'card_rejection')
             transition(db, scope, card, 'rejected_by_user', reason=note)
             return card
         if action not in ('accept','save') or card['status'] == 'unsupported':
@@ -861,6 +863,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             resolve_selected_sponsorship(form, card['job'], answers, profile, memories, edits=edits)
             reconcile_ashby_education(form, answers, evidence.get('education', []), edits=edits, previous_school=school_before)
             resolve_follow_ups(form, answers, job=card['job'], cfg=cfg)
+        for field_id, value in edits.items():
+            record_card_edit(db, scope, card, fields[field_id], value, now())
         approving = action == 'accept' or waiting
         pending = {f.id for f in form.fields if needs_confirmation(f, answers[f.id])}
         blanks = missing(form, answers)
@@ -885,7 +889,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         for f in form.fields:
             answer = answers[f.id]
             value = answer['value']
-            if not value or answer['source'] == 'answer memory':
+            if not value or answer['source'] in ('answer memory', 'profile.previous_employers', 'profile.confirm_policy_reading'):
                 continue
             if approving:
                 if (f.id not in review_ids and answer['source'] != 'job_answer'
@@ -1151,7 +1155,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-v2', profile, supplied, memories(), criteria.locations, drafting)
+        return digest('review-v5', profile, supplied, memories(), criteria.locations, drafting)
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
@@ -1247,6 +1251,7 @@ def deck(store, scope):
         used = weekly_ids(db, scope, monday)
         target = weekly_target(db, scope)
         visible = visible_job_ids(db, scope, include_history=True)
+        rejected = rejected_ids(db, scope)
         rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall,feedback FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
         assessments = {}
         found_jobs, outside = [], set()
@@ -1255,7 +1260,7 @@ def deck(store, scope):
             if job_id in by_id and overall is not None:
                 by_id[job_id].update(overall=overall, band=verdict_band(overall))
             assessments[job_id] = (assessment, strengths, gaps)
-            if job_id not in visible:
+            if job_id not in visible or job_id in rejected:
                 continue
             job = json.loads(posting)
             if status == 'new' and outside_review(job, criteria, today):
@@ -1270,6 +1275,7 @@ def deck(store, scope):
         return job_id in outside, review_sort_key({**card['job'], **scores[job_id]}, job_id)
 
     cards.sort(key=priority)
+    skipped.update(rejected)
     skipped.update(job_id for job_id, label in labels.items() if label.get('label') == 'no')
     skipped_cards = [dict(card, status='skipped') for card in cards
                      if card['status'] in PENDING_REVIEW and card['finder_id'] in skipped]
@@ -1302,6 +1308,7 @@ def deck(store, scope):
         elif card['status'] == 'needs_manual' and card.get('draft_pending'):
             item['draft_pending'] = True
         pipeline.append(item)
+    cards = [card for card in cards if card['status'] != 'rejected_by_user']
     ranked_picks = (card['finder_id'] for card in cards if card['finder_id'] in used)
     weekly_review_ids = review_ids(ranked_picks, pipeline)
     card_ids = {card['id'] for card in pipeline}

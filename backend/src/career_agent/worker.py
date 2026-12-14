@@ -43,7 +43,9 @@ def tick(store, *, recover=False, keep_tabs=False):
             run = store.claim()
         if not run:
             from .apply_deck import auto_accept_next
-            return (False if paused else auto_accept_next(store)), True
+            if paused or os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+                return False, True
+            return auto_accept_next(store), True
         agent = run['payload'].get('agent', 'opportunity')
         if agent == 'opportunity':
             execute(store, run)

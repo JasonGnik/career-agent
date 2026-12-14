@@ -50,7 +50,12 @@ def intake_key(field, job, response):
     company = normalize(job['company'])
     section = field.section
     scope = response
-    if slot := history_slot(field):
+    if (company and not field.description and field.type in ('boolean', 'single_select')
+            and re.fullmatch(rf'have you (?:ever |previously )?interviewed (?:at|with|for) '
+                             rf'(?:{re.escape(company)}|us|our company)(?: before)?', q)):
+        scope = ('previous-interview', company)
+        section = ''
+    elif slot := history_slot(field):
         scope = ('employment', slot[0], q)
     elif re.fullmatch(r'(?:sat|act|gre) score|gpa \((?:undergraduate|graduate|doctorate)\)', q):
         scope = ('education', q)
@@ -74,3 +79,45 @@ def intake_key(field, job, response):
                 sorted(normalize(o.label) for o in field.options if o.value) if field.options else
                 ['no', 'yes'] if field.type == 'boolean' else []]
     return 'application.response.intake-' + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+OFFICE_KEY = 'application.response.relocation-and-office'
+OFFICE_QUESTION = 'Are you willing to relocate to the job location and work in the office at any cadence, including hybrid?'
+OFFICE_REVIEW = 'Decide separately for each job'
+
+
+def office_preference(field):
+    if field.type not in ('boolean', 'single_select', 'text', 'textarea') or field.survey or field.file_upload:
+        return False
+    if field.type == 'single_select' and sorted(normalize(o.label) for o in field.options if o.value) != ['no', 'yes']:
+        return False
+    label = normalize(field.label)
+    if not re.search(r'\b(?:offices?|on[ -]?site|in[ -]person|hybrid|relocat\w*|commut\w*)\b', label):
+        return False
+    if field.description or label.count('?') > 1 or re.search(
+            r'\b(?:travel|trips?|customer|client|own expense|cost|reimbursement|assistance|package|'
+            r'weekends?|saturdays?|sundays?|nights?|overtime|shifts?|hours?|availability|license|clearance|'
+            r'sponsorship|visa|authori\w+|eligible|legal\w*|residen\w*|tax|within|immediately|before|'
+            r'previous|interview|currently work|without|not|no|never|unable|unwilling|remote only|'
+            r'elected|public office|political|how|where|which|what|why|describe|explain|experience|years?|months?|'
+            r'preferred|preferences?|if so|if yes|personal vehicle|own car|drive|valid|passport|drug|background|'
+            r'vaccin\w*|security|accommodations?|reasonable|essential functions|and also|additionally|excited)\b', label):
+        return False
+    if (re.search(r'\b(?:local|currently|located|based in|reside|live in|living)\b', label)
+            and re.search(r'\b(?:are you|do you|candidates?)\b.{0,30}\b(?:local|located|based|reside|live|living)\b', label)
+            and not re.search(r'\bor (?:are you )?(?:willing|open|able) to relocate\b', label)):
+        return False
+    return bool(re.search(
+        r'\b(?:are you|would you be|will you be|can you|could you|does this|is this) '
+        r'(?:willing|open|comfortable|ok|able|work|come|meet|commute|commit|align|fit|acceptable)\b|'
+        r'\bor (?:are you )?(?:willing|open|able) to relocate\b', label))
+
+
+def shared_key(field, job, response):
+    if response and office_preference(field):
+        return OFFICE_KEY
+    if (response and field.section == 'Education' and not field.description
+            and field.type in ('number', 'text') and re.fullmatch(r'(start|end)-(month|year)--0', field.name)
+            and answer_format(field) in ('month', 'year')):
+        return 'application.response.education-' + field.name
+    return intake_key(field, job, response)

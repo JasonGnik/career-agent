@@ -95,7 +95,8 @@ def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         refresh_imports(store, LOCAL_SCOPE)
-        views.read()
+        if os.getenv('CAREER_ISOLATED_PROFILE') != '1':
+            views.read()
         yield
 
     app = FastAPI(title="Career Agent — local development", version="0.1.0", lifespan=lifespan)

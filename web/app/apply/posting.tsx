@@ -19,6 +19,7 @@ export function Posting({card}: {card: Card}) {
         {job.overall != null && <span className="graphite-detail"> · Overall {job.overall}/100</span>}
         {job.rank_reason && <p className="graphite-detail">{job.rank_reason}</p>}
       </dd></div>}
+      {job.rank_score == null && job.rank_reason && <div><dt>Ranking</dt><dd>{job.rank_reason}</dd></div>}
     </dl>
     <div className="graphite-brief">
       {postingBrief(job).map(section => <section key={section.heading}>

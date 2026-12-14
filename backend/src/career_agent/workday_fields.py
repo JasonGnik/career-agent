@@ -14,9 +14,9 @@ from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, DECLINE_OPTIONS, Draft, _choice
 from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
-from .deck_answers import draft_answers, standard, writable_letter
+from .deck_answers import draft_answers, policy_answer, standard, writable_letter
 from .deck_browser import dry_run_attachments
-from .finder.job_key import company_slug
+from .employment_history import previous_employer_answer
 from .workday_dom import SCAN
 
 
@@ -82,82 +82,18 @@ def self_identify_metadata(field, profile, today=None):
     return None
 
 
-EMPLOYMENT_CLAUSE = re.compile(
-    r'(?:'
-    r'have you (?:(?:ever|previously|formerly|currently) )*(?:worked|been (?:(?:previously|formerly) )?employed|'
-    r'been an? (?:employee|contractor))|'
-    r'(?:are|were) you (?:(?:currently|previously|formerly) )*(?:employed|'
-    r'an? (?:(?:current|former|previous) )?(?:employee|worker|(?:independent )?contractor))|'
-    r'previously employed)'
-    r'(?: as an? (?:employee|worker|(?:independent )?contractor))?'
-    r'(?: (?:by|at|for|of|with) (?P<target>.+?)| (?P<here>here))?'
-    r'(?: as an? (?:employee|worker|(?:independent )?contractor))?'
-)
-RELATED_EMPLOYERS = (
-    r'(?:subsidiar(?:y|ies)|affiliates?|parent (?:compan(?:y|ies)|organi[sz]ations?))'
-)
-THIS_EMPLOYER = {
-    'us', 'here', 'our company', 'our organization', 'our organisation', 'this company', 'this employer',
-    'this organization', 'this organisation',
-}
-
-
-def previous_employer_answer(field, profile, cfg, facts):
-    if field.type not in ('boolean', 'single_select') or field.survey:
-        return None
-    question, _, follow_up = normalize(field.label).partition('?')
-    if follow_up.strip() and not re.match(r'\s*if yes\b', follow_up):
-        return None
-    question = question.rstrip('. ').removesuffix(' before')
-    question = re.sub(r'^are you (?:currently|now) or have you ', 'have you ', question)
-    question = re.sub(r'^are you (?:currently|now) or (?:were you )?', 'are you ', question)
-    targets = []
-    for clause in re.split(r' or (?=(?:are|were|have) you )', question):
-        if not (match := EMPLOYMENT_CLAUSE.fullmatch(clause)):
-            return None
-        if target := match['target'] or match['here']:
-            targets.append(target)
-    company = profile.get('_employer', '')
-    names = []
-    for target in targets or ['here']:
-        # The question can refer to the posting employer or name the parent on its own.
-        target = re.split(rf'(?:,?\s+(?:or|and)\s+|,\s*)(?:(?:any|one) of\s+)?'
-                          rf'(?:its|our|their|the)\s+{RELATED_EMPLOYERS}\b', target, maxsplit=1)[0]
-        if target in THIS_EMPLOYER or re.fullmatch(
-                rf'(?:(?:any|one) of )?(?:our|its|the) {RELATED_EMPLOYERS}(?: or {RELATED_EMPLOYERS})?', target):
-            target = company
-        for name in re.split(r'\s+(?:or|and/or)\s+', target):
-            if related := re.fullmatch(rf'(?:(?:an?|any) )?{RELATED_EMPLOYERS} (?:of|to) (.+)', name):
-                name = related[1]
-            names.append(name)
-    employers = [*cfg.previous_employers, *(row['value'] for row in facts
-                 if row['key'].startswith('experience.') and row['key'].endswith('.company')
-                 and isinstance(row['value'], str))]
-    slugs = {slug for name in employers for part in re.split(r'[()]', name)
-             if (slug := company_slug(part))}
-    source = 'profile.work_history'
-    target_slugs = {company_slug(name) for name in names}
-    if '' in target_slugs or any(re.match(r'(?:a|an|any|other)\s', name) for name in names):
-        return Answer(source=source, reason='Confirm which employment this Workday question covers.')
-    matches = bool(target_slugs & slugs)
-    reply = 'Yes' if matches else 'No'
-    if (value := _choice(field, reply)) is not None:
-        reason = ('Employer appears in your saved work history.' if matches
-                  else 'Employer is absent from your saved work history.')
-        return standard(value, reason, source)
-    return Answer(source=source, reason=f'No unique matching {reply} option.')
-
-
 def field_answer(f, answer, step, profile, cfg, facts, *, authorized=True):
     key = f.name.removeprefix('formField-')
     disclosure = normalize(step) == 'voluntary disclosures'
     # An answer the candidate just gave on this card may fill an acknowledgement.
     if answer.source == 'job_answer' and answer.value:
         return answer
-    if prior := previous_employer_answer(f, profile, cfg, facts):
-        return prior
-    if answer.source in ('answer memory', 'requirement proposal') and answer.value:
+    if answer.source in ('answer memory', 'requirement proposal', 'saved_answer', 'profile.response') and answer.value:
         return answer
+    if policy := policy_answer(f, cfg):
+        return policy
+    if prior := previous_employer_answer(f, profile.get('_employer', ''), profile, cfg, facts):
+        return prior
     if f.type == 'boolean' and f.required and (
             (disclosure and any(normalize(f.label) == normalize(label)
                                 for label in cfg.workday_disclosure_consents))
@@ -726,7 +662,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         control = page.locator(_attr('data-career-field', f.id))
         value = observed(control, f)
         matches = value == expected or f.type == 'boolean' and expected == 'No' and value is None
-        if (not human_only(f) and not f.file_upload and not expected and answer.source != 'profile.work_history'
+        if (not human_only(f) and not f.file_upload and not expected and answer.source not in ('profile.previous_employers', 'personal decision')
                 and isinstance(value, str) and value.strip() and value.strip() != 'Select One'):
             expected, matches = value, True
             answer = standard(value, 'Workday prefilled this control.', 'prefilled')

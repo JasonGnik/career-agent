@@ -48,11 +48,11 @@ def configure(store, **changes):
     ('Example', 'Have you ever been employed by Example?', 'no'),
     ('Example', 'Have you previously been employed by Northwind Inc.?', 'yes'),
     ('Northwind', 'Have you previously worked for us?', 'yes'),
-    ('Example', 'Have you previously been employed by Example or any of its subsidiaries or affiliates?', 'no'),
+    ('Example', 'Have you previously been employed by Example or any of its subsidiaries or affiliates?', None),
     ('Example', 'Are you a current contractor or were you previously employed at Parent Labs?', 'no'),
     ('Example', 'Are you currently or have you previously been employed by Northwind or its subsidiaries?', 'yes'),
     ('Example', 'Have you ever worked as a contractor for this company?', 'no'),
-    ('Example', 'Have you worked for any of our affiliates?', 'no'),
+    ('Example', 'Have you worked for any of our affiliates?', None),
     ('Example', 'Are you currently or previously employed by this organization?', 'no'),
     ('Example', 'If yes, what was your former employee ID?', None),
 ])
@@ -70,6 +70,8 @@ def test_workday_prior_employment_from_saved_history(company, label, expected):
     answer = field_answer(field, Answer(), 'Application Questions 1', {'_employer': company},
                           ApplyProfile(), facts)
     assert answer.value == expected
+    if expected != 'no':
+        assert answer.needs_review
 
 
 @pytest.mark.parametrize('posting,expected', [

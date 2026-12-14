@@ -333,3 +333,137 @@ def test_incomplete_terms_and_document_certifications_stay_on_card(client, label
         card['job']['company'] = 'Studio'
         store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
     assert client.get(FACTS).json() == {'facts': []}
+
+
+def test_ambiguous_saved_answers_stay_in_card_review_not_the_interview(client):
+    from career_agent.deck_answers import answer_key
+    from career_agent.store import now
+
+    store = client.app.state.store
+    question = 'Are you legally authorized to work in the United States?'
+    for i in (1, 2):
+        add_card(store, i, question, 'single_select', options=[
+            dict(label='Authorized for any employer', value='any'),
+            dict(label='Authorized for my current employer only', value='current')])
+        card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+        card["job"].update(company="Studio", location="United States")
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    assert len(client.get(FACTS).json()['repeated_confirmations']) == 1
+    store.put(LOCAL_SCOPE, 'apply_answer', answer_key('work_authorization:United States'),
+              dict(question='Are you authorized to work in the US?', answer='Yes', finder_id=3, approved_at=now()))
+    assert client.get(FACTS).json() == {'facts': []}
+    for card in details(client):
+        assert not card['answers']['story']['value']
+        assert card['status'] == 'needs_you'
+
+
+@pytest.mark.parametrize('prior', [None, 'Older answer'])
+def test_saved_card_edits_are_cited_in_future_drafts_and_retain_corrections(client, prior):
+    from career_agent.deck_answers import draft_answers, load_profile, memory_key
+    from career_agent.ats_schema import ApplicationForm
+
+    store = client.app.state.store
+    add_card(store, 2)
+    second = store.get(LOCAL_SCOPE, 'apply_card', 'finder-2')
+    profile, files, settings = load_profile(store, LOCAL_SCOPE)
+
+    def draft():
+        answers, _ = draft_answers(store, LOCAL_SCOPE, ApplicationForm.model_validate(second['form']),
+                                   second['job'], profile, files, settings)
+        return answers['story']
+
+    if prior:
+        field = ApplicationForm.model_validate(second['form']).fields[0]
+        key = memory_key(field, second['job']['company'])
+        store.put(LOCAL_SCOPE, 'apply_answer', key, dict(question=QUESTION, answer=prior, finder_id=3,
+                                                       approved_at='2020-01-01T00:00:00+00:00'))
+    assert draft().value == prior
+    for version, text in enumerate(['I built a prototype.', 'I tested two prototypes.'], 1):
+        client.post('/apply-deck/1/decision', json={
+            'action': 'save', 'edits': {'story': text}, 'version': version}).raise_for_status()
+        result = draft()
+        assert result.value == text and result.needs_review
+        citation, = result.evidence
+        assert citation['source_ref'] == 'finder-1/story' and citation['source_kind'] == 'card_edit'
+        assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] == text
+        assert not client.get(FACTS).json()['facts']
+    facts = [f for f in client.get('/profile').json()['facts'] if f['source_kind'] == 'card_edit']
+    assert [f['status'] for f in facts] == ['superseded', 'active']
+    assert [r['answer'] for r in store.all(LOCAL_SCOPE, 'apply_answer')] == ([prior] if prior else [])
+
+
+def test_relocation_and_office_preference_spans_jobs_and_future_cards(client):
+    from career_agent.intake_claims import OFFICE_KEY, OFFICE_QUESTION
+
+    store = client.app.state.store
+    add_card(store, 1, 'Are you willing to relocate to Austin?', 'boolean')
+    add_card(store, 2, 'Can you come into the office 3 days a week?', 'single_select',
+             options=[dict(label='Yes', value='a2'), dict(label='No', value='b2')])
+    q, = client.get(FACTS).json()['facts']
+    assert q['label'] == OFFICE_QUESTION and q['required_count'] == 2
+    assert save_entries(client, (q, 'No')).status_code == 409
+    assert save_entries(client, (q, 'Yes')).json()['fields'] == 2
+    add_card(store, 3, 'Are you comfortable with a hybrid schedule in Chicago?', 'boolean')
+    assert client.get(FACTS).json()['facts'] == []
+    fact, = [f for f in client.get('/profile').json()['facts'] if f['key'] == OFFICE_KEY]
+    assert fact['source_ref'] == OFFICE_QUESTION and fact['quote'] == 'Yes'
+    answers = {c['finder_id']: c['answers']['story'] for c in details(client)}
+    assert {i: a['value'] for i, a in answers.items()} == {1: 'Yes', 2: 'a2', 3: 'Yes'}
+    assert {a['evidence'][0]['id'] for a in answers.values()} == {fact['id']}
+
+
+def test_job_specific_workplace_decisions_are_never_promoted(client):
+    from career_agent.intake_claims import OFFICE_REVIEW
+
+    store = client.app.state.store
+    add_card(store, 1, 'Are you willing to relocate to Austin?', 'boolean')
+    q, = client.get(FACTS).json()['facts']
+    assert save_entries(client, (q, OFFICE_REVIEW)).json()['fields'] == 0
+    add_card(store, 2, 'Are you comfortable working in person five days a week?', 'boolean')
+    assert not client.get(FACTS).json()['facts']
+    assert all(not a['answers']['story']['value'] for a in store.all(LOCAL_SCOPE, 'apply_card'))
+    assert client.get(FACTS, params={'finder_id': 1}).json()['facts']
+
+
+@pytest.mark.parametrize('label', [
+    'Are you able to travel to our office every weekend?',
+    'Are you authorized to work in our office without visa sponsorship?',
+    'Are you currently located in Austin and willing to work in office?',
+    'Are you willing to relocate to the office at your own expense?',
+    'Are you willing to work in the office without relocation assistance?',
+    'Are you able to work on site and attend night shifts?',
+])
+def test_workplace_preference_does_not_cover_other_requirements(label):
+    from career_agent.intake_claims import office_preference
+    field = FormField(id='q', name='q', label=label, type='boolean', raw_type='boolean', required=True)
+    assert not office_preference(field)
+
+
+def test_interviewed_before_is_one_fact_per_employer(client):
+    store = client.app.state.store
+    for i, label in enumerate(('Have you ever interviewed at Studio before?', 'Have you interviewed with us?',
+                                'Have you interviewed with us?'), 1):
+        add_card(store, i, label, 'boolean')
+        if i < 3:
+            card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+            card['job']['company'] = 'Studio'
+            store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    q, = client.get(FACTS).json()['facts']
+    combined, individual = q['parts']
+    assert combined['count'] == 2 and individual['count'] == 1
+    assert save_entries(client, (combined, 'No')).json()['fields'] == 2
+    remaining, = client.get(FACTS).json()['facts']
+    assert remaining['companies'] == ['Studio 3']
+
+
+def test_first_education_start_year_is_asked_once(client):
+    store = client.app.state.store
+    for i in (1, 2):
+        add_card(store, i, 'Start date year', 'number')
+        card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+        card['form']['fields'][0].update(name='start-year--0', section='Education')
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    question, = client.get(FACTS).json()['facts']
+    assert question['count'] == 2 and 'job_specific' not in question
+    assert save_entries(client, (question, '2020')).json()['fields'] == 2
+    assert all(c['answers']['story']['value'] == '2020' for c in details(client))

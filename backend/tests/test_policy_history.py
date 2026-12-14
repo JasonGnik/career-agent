@@ -1,0 +1,188 @@
+"""Reusable answers on fresh and previously cached cards."""
+import pytest
+
+from career_agent.apply_deck import deck
+from career_agent.ats_consent import policy_read_confirmation
+from career_agent.ats_drafting import Answer
+from career_agent.ats_schema import FormField, parse_posting
+from career_agent.deck_answers import (
+    ApplyProfile,
+    answer_memory,
+    draft_answers,
+    load_profile,
+    refresh_profile_answers,
+    remember_answer,
+)
+from career_agent.deck_intake import intake, save_intake
+from career_agent.deck_offline import fixture_schema
+from career_agent.employment_history import previous_employer_answer
+from career_agent.finder.backlog import Backlog
+from career_agent.store import Store, now
+
+URL = 'https://job-boards.greenhouse.io/example/jobs/1'
+JOB = {'company': 'Northwind', 'title': 'Analyst', 'url': URL, 'employer_url': URL, 'ats': 'greenhouse', 'location': 'United States'}
+RESUME = {'key': 'experience.first.company', 'value': 'Northwind', 'quote': 'Engineer at Northwind',
+              'id': 'source-row', 'source_kind': 'resume', 'source_ref': 'first-document'}
+
+
+def question(label, *options, description='', multiple=False):
+    kind = ('multi_select' if multiple else 'single_select') if options else 'boolean'
+    return FormField(id='test', name='question', label=label, raw_type=kind, type=kind, required=True,
+                     options=[{'label': o, 'value': str(i)} for i, o in enumerate(options)], description=description)
+
+
+def form(field):
+    return fixture_schema(parse_posting(URL)).model_copy(update={'fields': [field]})
+
+
+@pytest.mark.parametrize('label,expected', [
+    ('Have you worked here before?', 'Yes'),
+    ('Have you been employed by Northwind Inc.?', 'Yes'),
+    ('Have you ever worked at or consulted for Coast?', 'No'),
+    ('Have you ever worked as a contractor for Coast?', 'No'),
+    ('Have you ever been an intern at Coast?', 'No'),
+    ('Have you previously been employed by Coast or any of its affiliates?', None),
+    ('Have you previously worked for Northwind Labs?', None),
+    ('Have you ever worked for River (formerly Sun)?', None),
+])
+def test_infer_history(label, expected):
+    answer = previous_employer_answer(question(label), 'Northwind', {}, ApplyProfile(), [RESUME])
+    assert answer.value == expected
+    assert answer.needs_review == (expected != 'No')
+    assert answer.evidence == [{key: RESUME[key] for key in ('id', 'quote', 'source_kind', 'source_ref')}]
+
+
+@pytest.mark.parametrize('label', [
+    'Have you ever interviewed at Coast?', 'Have you ever worked for nonprofits?',
+    'Have you worked for or interviewed with Coast?', 'Have you ever applied or worked here?',
+    'Have you worked at a large startup?', 'Have you worked with this company?',
+])
+def test_never_invent_unknown_facts(label):
+    assert previous_employer_answer(question(label), 'Northwind', {}, ApplyProfile(), [RESUME]) is None
+
+
+def test_no_whole_history_inference_from_one_current_position():
+    field = question('Have you worked for Northwind?')
+    assert previous_employer_answer(field, 'Northwind', {}, ApplyProfile(), []) is None
+    assert previous_employer_answer(field, 'Northwind', {'current_company': 'Other'}, ApplyProfile(), []) is None
+
+
+@pytest.mark.parametrize('target,prior', [('Twitter', 'X Corp.'), ('X', 'Twitter'),
+                                          ('Pine Group', 'Pine Healthcare')])
+def test_ambiguous_names_need_review(target, prior):
+    answer = previous_employer_answer(question(f'Have you worked at {target}?'), target, {},
+                                      ApplyProfile(previous_employers=[prior]), [])
+    assert answer.value is None and answer.needs_review
+
+
+@pytest.mark.parametrize('multiple', [True, False])
+def test_multiple_employers_with_specific_choices(multiple):
+    field = question('Comet & Galaxy Employment History', 'I have never worked for Comet, Galaxy, X, or Twitter',
+                     'Current employee', 'Former employee', 'Contractor or intern', multiple=multiple)
+    answer = previous_employer_answer(field, 'Comet', {}, ApplyProfile(), [RESUME])
+    assert not answer.needs_review and answer.value == (['0'] if multiple else '0')
+    answer = previous_employer_answer(field, 'Comet', {}, ApplyProfile(previous_employers=['Twitter']), [])
+    assert answer.needs_review and answer.value is None
+
+
+def test_named_company_is_not_a_generic_category():
+    field = question('Have you ever been employed by Pine Companies, LLC?', 'Never worked there', 'Yes')
+    answer = previous_employer_answer(field, 'Pine Companies', {}, ApplyProfile(), [RESUME])
+    assert answer.value == '0' and not answer.needs_review
+
+
+def test_remember_interview_history_per_employer(tmp_path):
+    store = Store(tmp_path)
+    field = question('Have you interviewed at Northwind before?')
+    profile, files, cfg = load_profile(store, 'one')
+    cfg.previous_employers = ['Northwind']
+    questions = form(field)
+    first, _ = draft_answers(store, 'one', questions, JOB, profile, files, cfg)
+    assert first[field.id].value is None
+    with store.db() as db:
+        remember_answer(db, 'one', field, JOB, 'No', finder_id=4, stamp=now())
+    later = question('Have you ever interviewed with us?', 'Yes', 'No')
+    second, _ = draft_answers(store, 'one', form(later), {**JOB, 'url': URL + '2', 'employer_url': URL + '2'},
+                              profile, files, cfg)
+    assert second[later.id].value == '1' and second[later.id].evidence[0]['finder_id'] == 4
+    other, _ = draft_answers(store, 'one', form(later), {**JOB, 'company': 'Other'}, profile, files, cfg)
+    assert other[later.id].value is None
+    assert answer_memory(store, 'two') == {}
+
+
+@pytest.mark.parametrize('extra', [
+    'I agree to binding arbitration.', 'I consent to contact.', 'Share my data with other companies.',
+    'I also certify that everything is accurate.', 'I will comply with additional terms.',
+    'I have not read it.', 'Transfer my data overseas.',
+])
+def test_read_confirmation_excludes_new_commitments(extra):
+    field = question('I have read the privacy policy.', description=extra)
+    assert policy_read_confirmation(field) is None
+
+
+@pytest.mark.parametrize('field,expected', [
+    (question('Have you read and understood our guidelines?'), 'Yes'),
+    (question('Privacy notice', 'I acknowledge', multiple=True), ['0']),
+    (question('AI policy', 'No', 'Yes', description='Confirm your understanding of our <b>AI partnership</b> guidelines.'), '1'),
+])
+def test_policy_default_off_switch_and_explicit_edits(tmp_path, field, expected):
+    store = Store(tmp_path)
+    for scope in ['first', 'second']:
+        profile, files, cfg = load_profile(store, scope)
+        answers, _ = draft_answers(store, scope, form(field), JOB, profile, files, cfg)
+        answer = answers[field.id]
+        assert answer.value == expected and not answer.needs_review
+        assert answer.evidence[0]['source_kind'] == 'standing_preference'
+        assert answer.evidence[0]['source_ref'] == 'confirm_policy_reading'
+        if scope == 'first':
+            save_intake(store, scope, 'confirm_policy_reading', 'No')
+    profile, files, cfg = load_profile(store, 'first')
+    answers, _ = draft_answers(store, 'first', form(field), JOB, profile, files, cfg)
+    assert answers[field.id].value is None and answers[field.id].needs_review
+    changed = {field.id: Answer(value='No', source='job_answer', needs_review=False).model_dump()}
+    refresh_profile_answers(form(field), JOB, changed, lambda: (profile, ApplyProfile(), {}))
+    assert changed[field.id]['value'] == 'No'
+
+
+def test_policy_edits_invalidate_cached_reviews(tmp_path):
+    store = Store(tmp_path)
+    scope = 'local-candidate'
+    Backlog(store, scope)
+    field = question('Have you read the privacy notice?')
+    store.put(scope, 'apply_card', 'finder-1', {
+        'finder_id': 1, 'job': JOB, 'status': 'needs_you', 'version': 1, 'form': form(field).model_dump(),
+        'answers': {field.id: Answer().model_dump()}, 'files': {}, 'hashes': {}, 'letter': ''})
+    for index, (saved, expected) in enumerate([('Yes', 'Yes'), ('No', None), ('Yes', 'Yes')]):
+        if index:
+            save_intake(store, scope, 'confirm_policy_reading', saved)
+        assert next(item for item in intake(store, scope)['answers']
+                    if item['id'] == 'confirm_policy_reading')['value'] == saved
+        card, = deck(store, scope)['cards']
+        assert card['answers'][field.id]['value'] == expected
+        assert (field.id in card['review_question_ids']) == (expected is None)
+
+
+def test_drafting_and_cached_review_use_the_same_resume_evidence(tmp_path):
+    scope = 'local-candidate'
+    store = Store(tmp_path)
+    Backlog(store, scope)
+    field = question('Have you ever worked for Northwind?', 'Yes', 'No')
+    store.put(scope, 'apply_card', 'finder-1', {
+        'finder_id': 1, 'job': JOB, 'status': 'needs_you', 'version': 1, 'form': form(field).model_dump(),
+        'answers': {field.id: Answer().model_dump()}, 'files': {}, 'hashes': {}, 'letter': ''})
+    card, = deck(store, scope)['cards']
+    assert card['answers'][field.id]['value'] is None
+    for company, expected in [('Coast', '1'), ('Northwind', '0')]:
+        with store.db() as db:
+            db.execute("""INSERT INTO profile_facts
+                VALUES (?,?, 'experience',?,json_quote(?),'resume','fixture',?,1,'active',?,?)""",
+                       (company, scope, f'experience.{company}.company', company, company, now(), now()))
+        profile, files, cfg = load_profile(store, scope)
+        draft, _ = draft_answers(store, scope, form(field), JOB, profile, files, cfg)
+        card, = deck(store, scope)['cards']
+        projected = card['answers'][field.id]
+        assert draft[field.id].model_dump() == projected
+        assert projected['value'] == expected
+        assert projected['evidence'][0]['source_ref'] == 'fixture'
+        assert (field.id in card['confirmation_ids']) == (expected == '0')
+        assert not answer_memory(store, scope)

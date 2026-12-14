@@ -45,6 +45,7 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
     {!labeling && job.rank_score != null && <p className="finder-cap">
       <strong>Rank score {job.rank_score}/100</strong>{job.rank_reason && <span className="finder-muted"> · {job.rank_reason}</span>}
     </p>}
+    {!labeling && job.rank_score == null && job.rank_reason && <p className="finder-muted">{job.rank_reason}</p>}
     {!labeling && job.summary && <p className="rv-why" title={job.summary} aria-label="Model summary">{job.summary}</p>}
     {labeling && snapshot && <Snapshot snapshot={snapshot} />}
     {!labeling && (scores ? <section aria-label="Model assessment">

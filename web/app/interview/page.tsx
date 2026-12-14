@@ -20,7 +20,7 @@ import { useVoiceInterview } from './voice-interview';
 
 const topics = {
   remaining: 'What’s left', documents: 'Your résumé', contact: 'Contact details', search: 'Job preferences', eligibility: 'Work eligibility',
-  automation: 'Application controls', missing: 'Missing facts', later: 'Optional stories', provider: 'Model and search',
+  automation: 'Application controls', missing: 'Missing facts', individual: 'Job-specific questions', later: 'Optional stories', provider: 'Model and search',
 };
 type Topic = keyof typeof topics;
 const sections: Partial<Record<Topic, string[]>> = {
@@ -54,10 +54,10 @@ async function profile(inferWorkplace = true) {
   const data = await api<Setup>('/profile/onboarding');
   const locations = data.questions.find(q => q.id === 'locations');
   const workplace = data.questions.find(q => q.id === 'workplace_types');
-  if (locations?.answer && workplace) {
+  if (locations?.answer && locations.answer !== 'No preference' && workplace) {
     const places = items(locations.answer);
     const cities = places.filter(city => city.toLowerCase() !== 'remote');
-    locations.answer = cities.join('; ');
+    if (cities.length) locations.answer = cities.join('; ');
     if (!workplace.answer && inferWorkplace) {
       const remote = cities.length !== places.length;
       workplace.answer = workplaces.filter(mode => mode === 'Remote' ? remote : cities.length > 0).join('; ');
@@ -94,7 +94,7 @@ export default function InterviewPage() {
   const [optional, setOptional] = useState<Optional>();
   const [editing, setEditing] = useState<Story>();
   const [revising, setRevising] = useState<Field>();
-  const [facts, setFacts] = useState<DeckQuestions['facts']>();
+  const [allFacts, setFacts] = useState<DeckQuestions['facts']>();
   const [repeated, setRepeated] = useState<Question[]>([]);
   const [draftsPending, setDraftsPending] = useState(false);
   const [roundEnd, setRoundEnd] = useState(roundSize);
@@ -169,7 +169,11 @@ export default function InterviewPage() {
   const remaining = topic === 'remaining';
   const ids = sections[topic];
   const field = remaining ? revising ?? queue.pending[index] : setup?.questions.find(q => q.id === ids?.[index]);
-  const showingFacts = topic === 'missing' || (remaining && !field);
+  const individual = topic === 'individual';
+  const showingFacts = individual || topic === 'missing' || (remaining && !field);
+  const individualFacts = allFacts?.filter(item => 'job_specific' in item && item.job_specific);
+  const sharedFacts = allFacts?.filter(item => !('job_specific' in item && item.job_specific));
+  const facts = individual ? individualFacts : sharedFacts;
   const factIndex = remaining && showingFacts ? index - queue.pending.length : index;
   const fact = facts?.slice(0, roundEnd)[factIndex];
   const questionsLeft = Math.min(roundEnd, facts?.length ?? 0) - factIndex;
@@ -329,7 +333,7 @@ export default function InterviewPage() {
                   }} />
               </label>;
             })}
-            <button className="primary-button" disabled={busy} onClick={() => navigate(queue.saved.length || facts?.length ? 'remaining' : 'contact')}>Continue <ArrowRight size={16} aria-hidden /></button>
+            <button className="primary-button" disabled={busy} onClick={() => navigate(queue.saved.length || allFacts?.length ? 'remaining' : 'contact')}>Continue <ArrowRight size={16} aria-hidden /></button>
           </>}
           {field && setup && <>
             <h2>{label(field)}</h2>
@@ -373,9 +377,11 @@ export default function InterviewPage() {
               <button className="primary-button" disabled={busy}
                 onClick={() => setRoundEnd(end => end + roundSize)}>Continue interview</button>
             </> : <>
-              <h2>{index || deferred ? 'You can revisit skipped questions anytime.' : 'You’re all caught up.'}</h2>
+              <h2>{index || deferred ? 'You can revisit skipped questions anytime.' :
+                !individual && individualFacts?.length ? 'Your shared questions are complete.' : 'You’re all caught up.'}</h2>
               <p>{facts.length || deferred ? 'That’s the last question for now.' :
-                'No shared questions left. Check individual applications for uploads and acknowledgements.'} <Link href="/apply">Open review</Link></p>
+                individual ? 'No job-specific questions left.' :
+                  'No shared questions left. Check individual applications for uploads and acknowledgements.'} <Link href="/apply">Open review</Link></p>
             </>}
             {(index > 0 || deferred) && <button className="interview-link" disabled={busy} onClick={() => {
               setIndex(0);
@@ -383,7 +389,7 @@ export default function InterviewPage() {
               if (deferred) void run(async () => { await refreshFacts(); });
             }}>Review skipped questions</button>}
           </>)}
-          {showingFacts && <RepeatedConfirmations disabled={busy} queue={repeated}
+          {showingFacts && !individual && <RepeatedConfirmations disabled={busy} queue={repeated}
             onSaved={item => setRepeated(current => current.filter(q => q.token !== item.token))} />}
           {topic === 'later' && optional && <>
             {story ? <>
@@ -414,8 +420,10 @@ export default function InterviewPage() {
             }}>{editing ? 'Cancel edit' : 'Skip question'}</button>}
           {showingFacts && draftsPending && <button type="button" disabled={busy}
             onClick={companyDrafts}>Draft company answers for review</button>}
-          {!showingFacts && <button disabled={busy} onClick={() => navigate('missing')}>
-            Missing facts {facts && '· ' + (facts.length > roundSize ? 'Top ' + roundSize : facts.length)}</button>}
+          {(!showingFacts || individual) && <button disabled={busy} onClick={() => navigate('missing')}>
+            Missing facts {sharedFacts && '· ' + (sharedFacts.length > roundSize ? 'Top ' + roundSize : sharedFacts.length)}</button>}
+          {!individual && !!individualFacts?.length && <button disabled={busy} onClick={() => navigate('individual')}>
+            Job-specific questions · {individualFacts.length}</button>}
           {topic !== 'later' && <button disabled={busy} onClick={() => navigate('later')}>Optional stories</button>}
           <button disabled={busy} onClick={() => navigate('provider')}>Model and search</button>
         </footer>

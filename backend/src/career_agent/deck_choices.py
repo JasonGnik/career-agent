@@ -107,7 +107,8 @@ def needs_confirmation(field, answer):
     if source == 'standard answer' and answer.get('reason', '').startswith((
             'Used the advertised pay range', 'Used your saved fallback salary range')):
         return True
-    if source in SENSITIVE_PROPOSALS or (source == 'profile.experience_years' and answer.get('needs_review')):
+    if source in SENSITIVE_PROPOSALS or (source in ('profile.experience_years', 'profile.previous_employers', REVIEW_REQUIRED)
+                                         and answer.get('needs_review')):
         return True
     if answer.get('value') and not answer.get('needs_review') and (
             source.startswith('profile.') or source in {
@@ -126,7 +127,7 @@ def choice_proposal(field, answer, evidence):
     if (field.type not in CHOICE_TYPES or answer.get('source') == 'job_answer'
             or not (field.required or answer.get('needs_review'))):
         return None
-    if answer.get('value'):
+    if answer.get('value') or answer.get('source') == 'profile.previous_employers':
         return None
     if needs_confirmation(field, answer):
         source = answer.get('source')

@@ -192,3 +192,30 @@ def acknowledgement_yes(field: FormField) -> str | list[str] | None:
         choice = next(iter(labels.values()))
         return [choice] if field.type == 'multi_select' else choice
     return None
+
+
+def policy_read_confirmation(field: FormField) -> str | list[str] | None:
+    """Find the affirmative choice for a read-only policy acknowledgement."""
+    if field.survey or field.type not in ('boolean', 'single_select', 'multi_select'):
+        return None
+    text = _field_text(field)
+    if not re.search(r'\b(?:polic(?:y|ies)|guidelines?|privacy (?:notice|acknowledgement|disclosure|statement))\b', text):
+        return None
+    if (_CERTIFICATION.search(text) or _MARKETING_OR_LEGAL_EXTRA.search(text)
+            or re.search(r'\b(?:agre\w*|accept\w*|consent\w*|authori[zs]\w*|certif\w*|affirm\w*|attest\w*|'
+                         r'comply|terms|waiv\w*|permit|pledge|promise|recording|not|never|haven.t|don.t|'
+                         r'shar(?:e|ing)|sell|opt out|contact (?:me|you)|sign|subscribe|transfer(?:red)?|'
+                         r'collect (?:my|your)|allow|grant|under penalty|will (?:follow|abide)|abide by|ever|violat\w*)\b', text)):
+        return None
+    if not re.search(r'\b(?:read|reviewed|understood|understand(?:ing)?|acknowledg(?:e|ed|ement|ment))\b', text):
+        return None
+    if field.type == 'boolean' and not field.options:
+        return 'Yes'
+    affirmative = [o.value for o in field.options if o.value and re.fullmatch(
+        r'(?:yes|(?:i )?(?:acknowledge(?:/confirm)?|confirm)|(?:yes,? )?i (?:have (?:read|reviewed)|acknowledge receipt of) .+)',
+        _plain(o.label).rstrip('.'))]
+    if len(affirmative) == 1:
+        if field.type == 'boolean':
+            return 'Yes'
+        return affirmative if field.type == 'multi_select' else affirmative[0]
+    return None

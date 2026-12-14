@@ -20,6 +20,7 @@ CONTACT = {
 OPTIONAL = {'street_address': 'Street address', 'postal_code': 'Postal code', 'current_company': 'Current company'}
 SETTINGS = {'salary_estimate_low': 'Desired salary range minimum', 'salary_estimate_high': 'Desired salary range maximum',
             'salary_floor': 'Salary floor', 'needs_sponsorship': 'Do you require US visa sponsorship?',
+            'confirm_policy_reading': 'Confirm reading and understanding policies and guidelines by default?',
             'has_restrictive_agreement': 'Do you have a non-compete or restrictive agreement?'}
 QUESTIONS = {
     'preferred_name': 'Preferred first name',
@@ -164,7 +165,7 @@ def save_intake(store, scope, key, value):
             ]
         elif key.startswith('location.'):
             data['location'] = {**cfg.location.model_dump(), key.split('.')[1]: value}
-        elif key in ('needs_sponsorship', 'has_restrictive_agreement'):
+        elif key in ('needs_sponsorship', 'has_restrictive_agreement', 'confirm_policy_reading'):
             if value.casefold() not in ('yes', 'no'):
                 raise ValueError('Enter Yes or No.')
             data[key] = value.casefold() == 'yes'

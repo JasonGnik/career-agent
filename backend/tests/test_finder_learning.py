@@ -102,3 +102,62 @@ def test_expired_unread_jobs_do_not_start_preparation_or_displace_current_cards(
     result = deck(store, LOCAL_SCOPE)
     assert result['unprepared'] == 0
     assert [c['finder_id'] for c in result['cards']] == [3, 2]
+
+
+@pytest.mark.parametrize('score', [70, None])
+@pytest.mark.parametrize('reason, match', [
+    ("I don't want manager roles", 'Manager, Customer Operations'),
+    ('No software engineering roles', 'Senior Software Engineer'),
+])
+def test_role_preferences_reorder_only_and_rejections_stay_in_history(store, reason, match, score):
+    from career_agent.apply_deck import saved_ids, week_start, chicago_today
+    from career_agent.profile_facts import profile_facts
+
+    for i, title in enumerate(['First vacancy', match, 'Researcher'], 1):
+        job = add(store, i, title=title, company='One Company', score=score)
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', dict(finder_id=i, status='ready', version=1, job=job))
+    with store.db() as db:
+        db.executemany('INSERT INTO weekly_picks VALUES (?,?,?)', [
+            (LOCAL_SCOPE, week_start(chicago_today()), i) for i in range(1, 4)])
+    assert deck(store, LOCAL_SCOPE)['weekly_review_ids'] == [1, 2, 3]
+    decide(store, LOCAL_SCOPE, 1, action='reject', note=reason, version=1)
+    fact, = profile_facts(store, LOCAL_SCOPE)
+    assert fact['source_kind'] == 'card_rejection' and fact['source_ref'] == 'finder-1'
+    assert fact['quote'] == reason and fact['value']['title'] == 'First vacancy'
+
+    snapshot = deck(store, LOCAL_SCOPE)
+    assert [c['finder_id'] for c in snapshot['cards']] == snapshot['weekly_review_ids'] == [3, 2]
+    assert [p['finder_id'] for p in snapshot['pipeline'] if p['status'] == 'rejected_by_user'] == [1]
+    assert snapshot['cards'][1]['job']['overall'] == score
+    assert 'roles' in snapshot['cards'][1]['job']['rank_reason']
+
+    add(store, 4, title=match, score=score)
+    add(store, 5, title='Unrelated', score=score)
+    assert saved_ids(store, LOCAL_SCOPE, include_new=True) == [5, 4]
+    for i, title in enumerate([match, 'Other'], 6):
+        add(store, i, title=title, score=score, scope='other')
+    assert saved_ids(store, 'other', include_new=True) == [6, 7]
+    assert not profile_facts(store, 'other')
+
+
+def test_unexplained_skip_excludes_same_vacancy_under_alternate_listing(store):
+    from career_agent.apply_deck import saved_ids
+    from career_agent.job_identity import canonical_posting
+    from career_agent.profile_facts import profile_facts
+
+    original = add(store, 1)
+    add(store, 2, company=original['company'])
+    add(store, 3, company=original['company'])
+    key = canonical_posting(original['url'])
+    with store.db() as db:
+        db.execute("UPDATE finder_jobs SET employer_key=? WHERE id IN (1,2)", (key,))
+    backlog = Backlog(store, LOCAL_SCOPE)
+    for _ in range(2):
+        backlog.mark(1, 'no', None, 'skipped', backlog_only=True)
+    fact, = profile_facts(store, LOCAL_SCOPE)
+    assert fact['value']['employer_key'] == key and fact['value']['deprioritize'] == []
+    assert fact['source_kind'] == 'finder_skip'
+    assert backlog.duplicate_reason(key, original['company'])
+    assert saved_ids(store, LOCAL_SCOPE, include_new=True) == [3]
+    rows, _ = backlog.rank(Criteria(enabled_routes=[]), datetime.now(timezone.utc).date())
+    assert [row['id'] for row in rows] == [3]

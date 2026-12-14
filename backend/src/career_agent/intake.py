@@ -11,7 +11,7 @@ from .company_intake import is_company_prompt
 from .deck_answers import eligibility_country, remembered_choice, response_draft
 from .deck_choices import sensitive_question
 from .deck_facts import FactError, open_fields
-from .intake_claims import answer_format, history_slot, intake_key, valid_value
+from .intake_claims import OFFICE_KEY, OFFICE_QUESTION, OFFICE_REVIEW, answer_format, history_slot, shared_key, valid_value
 from .posting_guard import clean_posting
 from .profile_facts import _replace
 from .store import now
@@ -80,7 +80,7 @@ def claims(rows):
         job = row.card['job']
         if not is_company_prompt(row.field, job['company']) and not re.search(
                 r'\b(?:random number|captcha|attention check|prove you are human)\b', row.field.label, re.I):
-            groups[intake_key(row.field, job, row.key)].append(row)
+            groups[shared_key(row.field, job, row.key)].append(row)
     return {key: group for key, group in groups.items() if any(r.field.required for r in group)}
 
 
@@ -129,7 +129,7 @@ def summarize(group, key):
     if re.fullmatch(r'(start|end)-(month|year)--\d+', field.name):
         context = 'Education'
     links = re.findall(r"""<a\s+[^>]*?\bhref=["'](https://[^"'<>\s]+)["']""", field.description, re.I)
-    return dict(token=token(key, group), links=[unescape(link) for link in links], required=True, finder_id=card['finder_id'],
+    result = dict(token=token(key, group), links=[unescape(link) for link in links], required=True, finder_id=card['finder_id'],
                 field_id=field.id, context=context, version=card['version'], title=card['job']['title'],
                 label=clean_posting(field.label)[0], description=clean_posting(field.description)[0],
                 options=[v.strip() for v in options], drafts=drafts, can_dictate=not options, format=answer_format(field),
@@ -137,6 +137,23 @@ def summarize(group, key):
                 count=len(group), required_count=len(required), cards=len({r.card['finder_id'] for r in required}),
                 companies=sorted({r.card['job']['company'] for r in group}),
                 occurrences=[dict(finder_id=r.card['finder_id'], field_id=r.field.id) for r in group])
+
+    if key == OFFICE_KEY:
+        result.update(label=OFFICE_QUESTION, description='', context='Work preferences', links=[],
+                      options=['Yes', OFFICE_REVIEW], drafts=[], format='choice', can_dictate=False)
+    return result
+
+
+def individual_question(group):
+    if len(group) > 1:
+        return False
+    field = group[0].field
+    return not (history_slot(field) or answer_format(field) == 'years' or field.section in ('Education', 'Employment', 'Experience')
+                or re.search(r'\b(?:education|university|college|degree|academic|major|graduate|gpa|sat|act|gre|'
+                             r'employ\w*|interview\w*|worked|contractor|eligible|eligibility|sponsor\w*|'
+                             r'citizen\w*|visa|legal\w*|authori[sz]\w*|policy|privacy|clearance|'
+                             r'phone|e-?mail|name|address|start date|notice period|reside|residence)\b',
+                             field.label, re.I))
 
 
 def ranked(rows):
@@ -147,7 +164,8 @@ def ranked(rows):
             fid = r.card['finder_id']
             if fid not in blockers:
                 blockers[fid] = missing(r.form, r.card['answers'])
-        buckets[topic(group[0])].append((key, group))
+        heading = None if key == OFFICE_KEY else topic(group[0])
+        buckets[heading, key != OFFICE_KEY and individual_question(group)].append((key, group))
 
     def priority(item, answers=1):
         key, group = item
@@ -160,7 +178,7 @@ def ranked(rows):
         return (-(fields + len(ids) + 2 * finishes) / answers, -fields, key)
 
     questions = []
-    for heading, items in buckets.items():
+    for (heading, individual), items in buckets.items():
         items.sort(key=priority)
         if history_slot(items[0][1][0].field):
             order = ['company-name', 'title', 'start-date-month', 'start-date-year', 'end-date-month', 'end-date-year', 'duties', 'responsibilities']
@@ -178,6 +196,8 @@ def ranked(rows):
                 question = summarize(members, heading)
                 question.update(label=heading, description='', links=[], parts=parts, options=[], drafts=[], can_dictate=False,
                                 confirm=any(p['confirm'] for p in parts))
+            if individual:
+                question['job_specific'] = True
             questions.append((priority((batch[0][0], members), len(parts)), question))
     return [q for _, q in sorted(questions, key=lambda pair: pair[0])]
 
@@ -204,9 +224,14 @@ def save_entries(store, scope, entries, *, rows=None):
             if db.execute("SELECT 1 FROM profile_facts WHERE scope=? AND key=? AND status IN ('active','conflict')",
                           (scope, key)).fetchone():
                 raise FactError('Review the existing answer in your profile.')
+            if key == OFFICE_KEY and value not in ('Yes', OFFICE_REVIEW):
+                raise FactError('Choose a work preference.')
+            prompt = OFFICE_QUESTION if key == OFFICE_KEY else group[0].field.label
             fact = _replace(db, scope, dict(category='application', key=key, value=value, quote=value,
-                                           source_kind='interview', source_ref=group[0].field.label,
+                                           source_kind='interview', source_ref=prompt,
                                            confidence=1.0), now())
+            if key == OFFICE_KEY and value == OFFICE_REVIEW:
+                continue
             for row in group:
                 if not valid_value(row.field, value) or row.options and normalize(value) not in {normalize(o) for o in row.options}:
                     raise FactError('Check the format or select an offered answer.')
