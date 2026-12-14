@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { ArrowUp, X } from 'lucide-react';
+import { NamePreview, type useVoiceInterview } from './voice-interview';
+import { splitName } from './voice';
 import { useDictation } from './dictate';
 
 export type Field = { id: string; question: string; type: string; answer: string; fact_id: string | null; source?: string | null };
@@ -32,8 +34,8 @@ function choices(id: string, type: string): Preset[] {
   return [];
 }
 
-export function Reply({ field, busy, send }: {
-  field: Field; busy: boolean; send: (value: string) => void;
+export function Reply({ field, busy, send, voice }: {
+  voice?: ReturnType<typeof useVoiceInterview>; field: Field; busy: boolean; send: (value: string) => void;
 }) {
   const { id, question, answer, type } = field;
   const options = multi[id];
@@ -43,20 +45,25 @@ export function Reply({ field, busy, send }: {
   const { recording, mic } = useDictation(text, setText);
   const unique = (value: string) => !selected.some(item => item.toLowerCase() === value.toLowerCase());
   const values = [...selected, ...items(text).filter(unique)];
-  const reply = options ? values.join('; ') || (answer ? 'none' : '') : text.trim();
+  const isName = id === 'legal_name';
+  const reply = isName ? text : options ? values.join('; ') || (answer ? 'none' : '') : text.trim();
+  const valid = isName ? !!splitName(reply) : !!reply && reply.length <= 4000;
+  const canSend = !voice?.active && !busy && !recording && valid;
   const number = type === 'number' || type === 'salary';
   const inputType = number ? 'number' : type === 'phone' ? 'tel' : type === 'list' ? 'text' : type;
-  const voice = !number && type !== 'date';
+  const dictate = !voice?.active && (type === 'story' ||
+    ['city', 'target_roles', 'locations', 'workplace_types'].includes(id));
   const props = {
-    'aria-label': 'Your answer', value: text, maxLength: 4000, readOnly: recording,
+    'aria-label': 'Your answer', value: text, maxLength: isName ? undefined : 4000, readOnly: recording,
     placeholder: options ? 'Add another…' : 'Type your answer…',
-    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText(event.target.value),
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { voice?.end(); setText(event.target.value); },
   };
 
   return <form onSubmit={event => {
     event.preventDefault();
-    if (!busy && !recording && reply && reply.length <= 4000) send(reply);
+    if (canSend) send(reply);
   }}>
+    {!recording && voice?.controls}
     <fieldset className="reply" disabled={busy} aria-label={question}>
       {options && <div className="reply-pills">
         {[...selected, ...options.filter(unique)].map(value => {
@@ -72,16 +79,22 @@ export function Reply({ field, busy, send }: {
           aria-pressed={text === value} onClick={() => send(value)}>{label}</button>)}
       </div>}
       {type !== 'yes_no' && <div className="reply-compose">
-        {type === 'story' ? <textarea {...props} rows={3} />
+        {isName ? <textarea {...props} rows={1} onKeyDown={event => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }} /> : type === 'story' ? <textarea {...props} rows={3} />
           : <input {...props} type={inputType} min={number ? 0 : undefined} max={type === 'salary' ? 300000 : undefined} />}
         <div className="reply-send">
-          {voice && mic()}
-          <button type="submit" disabled={recording || !reply || reply.length > 4000}>
+          {dictate && mic()}
+          <button type="submit" disabled={!canSend}>
             {busy ? 'Saving…' : 'Send answer'} <ArrowUp size={15} aria-hidden />
           </button>
         </div>
       </div>}
-      {reply.length > 4000 && <p role="alert">Please shorten your answer to 4,000 characters.</p>}
+      {isName && !voice?.active && <NamePreview answer={reply} />}
+      {!isName && reply.length > 4000 && <p role="alert">Please shorten your answer to 4,000 characters.</p>}
     </fieldset>
   </form>;
 }
