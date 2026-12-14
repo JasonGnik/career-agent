@@ -18,7 +18,6 @@ from pydantic import ValidationError
 
 from .application_judgment import normalize
 from .applications import _write
-from .ats_consent import acknowledgement_yes, accept_authorized_acknowledgement
 from .ats_drafting import Answer, Draft
 from .ats_education import ashby_education_fields, ashby_education_part, prepare_education
 from .deck_greenhouse import normalize_hosted_form, read_deck_form
@@ -34,7 +33,7 @@ from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_
                            standard, visa_details_follow_up, writable_letter)
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
-from .deck_choices import CHOICE_PROPOSAL, choice_proposal
+from .deck_choices import CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal, needs_confirmation
 from .deck_defaults import default_file
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
@@ -285,7 +284,7 @@ def save_pdf(store, content):
 
 
 def missing(form, answers):
-    present = {key for key, a in answers.items() if a['value']}
+    present = {f.id for f in form.fields if answers[f.id]['value'] and not needs_confirmation(f, answers[f.id])}
     return [sorted(g) for g in required_groups(form.fields) if not g & present]
 
 
@@ -361,6 +360,8 @@ def propose_review_choices(form, answers, candidate):
     filled = {field.alternative_group for field in form.fields
               if field.alternative_group and answers[field.id].get('value')}
     for field in form.fields:
+        if needs_confirmation(field, answers[field.id]) and answers[field.id].get('value'):
+            answers[field.id]['needs_review'] = True
         if field.alternative_group in filled and not answers[field.id].get('value'):
             continue
         if (proposal := choice_proposal(field, answers[field.id], evidence)) is not None:
@@ -569,7 +570,7 @@ def draft_questions(form, card):
     answers, job = card['answers'], card['job']
     questions = []
     for index, field in enumerate(form.fields):
-        if not model_question(field, job, answers[field.id]):
+        if needs_confirmation(field, answers[field.id]) or not model_question(field, job, answers[field.id]):
             continue
         if normalize(field.label) == PROJECT_OUTCOME_QUESTION:
             if project_outcome_parent(form, index) not in questions:
@@ -713,7 +714,7 @@ def auto_accept_next(store):
 
 
 def decide(store, scope, job_id, *, action, version, edits=None, letter=None, anyway=False, note='', live=False,
-           remember=False, reviewed_answers=None, reviewed_snapshot=None, automatic=False):
+           remember=False, reviewed_answers=None, reviewed_snapshot=None, confirmed_fields=(), automatic=False):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         card = _card(db, scope, job_id)
@@ -791,7 +792,9 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 value = ('cover_letter' if f.file_upload else card['letter']) if card['letter'] else None
                 answers[f.id] = standard(value, 'Reviewed letter.', 'job_answer').model_dump()
         school_before = next((answers[f.id]['value'] for f in form.fields if ashby_education_part(f) == 'school'), None)
-        for key, value in (edits or {}).items():
+        requested_edits = edits or {}
+        edits = {}
+        for key, value in requested_edits.items():
             f = fields.get(key)
             if not f or f.type in ('hidden','unsupported'):
                 raise ValueError('Unknown or unsupported form control.')
@@ -816,33 +819,42 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if value and f.type in ('single_select','multi_select') and not (form.ats == 'workday' and f.raw_type == 'prompt'):
                 if not set(value if isinstance(value, list) else [value]) <= {o.value for o in f.options}:
                     raise ValueError('Choose an offered option.')
-            answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
+            prior = answers[key]
+            if value and needs_confirmation(f, prior) and prior['value']:
+                if isinstance(value, list):
+                    same = set(value) == set(prior['value'])
+                elif f.type == 'single_select':
+                    same = value == prior['value']
+                else:
+                    same = normalize(value) == normalize(prior['value'])
+                if same and key not in confirmed_fields:
+                    continue
+            edits[key] = value
+            if not value and prior['source'] in SENSITIVE_PROPOSALS:
+                answers[key] = Answer(source=prior['source'], reason='Choose your own answer for this question.').model_dump()
+            else:
+                answers[key] = standard(value or None, 'Explicit answer for this job.', 'job_answer').model_dump()
         if edits and form.ats != 'workday':
             profile, cfg, evidence = candidate or ({}, None, {})
             resolve_selected_sponsorship(form, card['job'], answers, profile, memories, edits=edits)
             reconcile_ashby_education(form, answers, evidence.get('education', []), edits=edits, previous_school=school_before)
             resolve_follow_ups(form, answers, job=card['job'], cfg=cfg)
-        if action == 'accept':
-            # Accepting the card is the candidate's approval to check these boxes on this job.
-            for f in form.fields:
-                if f.id in (edits or {}) or (answers.get(f.id) or {}).get('value'):
-                    continue
-                if accept_authorized_acknowledgement(f) and (value := acknowledgement_yes(f)):
-                    kind = accept_authorized_acknowledgement(f)
-                    reason = {
-                        'certification': 'Application certification authorized by Accepting this card.',
-                        'data_processing': 'Data-processing / terms consent authorized by Accepting this card.',
-                        'privacy': 'Privacy policy acknowledgement authorized by Accepting this card.',
-                    }[kind]
-                    answers[f.id] = standard(value, reason, 'accept authorization').model_dump()
+        approving = action == 'accept' or waiting
+        pending = {f.id for f in form.fields if needs_confirmation(f, answers[f.id])}
         blanks = missing(form, answers)
+        if approving:
+            blocked = {key for group in blanks for key in group if key in pending}
+            if any(answers[key]['source'] == 'profile.experience_years' for key in blocked):
+                raise ValueError('Confirm the proposed experience range or enter your own answer before approving.')
+            if blocked:
+                raise ValueError('Complete required fields by choosing or confirming each sensitive answer.')
+            for key in pending:
+                if answers[key]['value']:
+                    answers[key] = Answer(reason='No explicit answer provided.').model_dump()
         if action == 'accept' and blanks and (live or draft_only or not anyway):
             raise ValueError('Complete required fields or explicitly accept anyway.')
-        approving = action == 'accept' or waiting
         if approving and (reviewed_snapshot is None or reviewed_answers is None):
             sources = {answer['source'] for answer in answers.values() if answer['value'] and answer['needs_review']}
-            if 'profile.experience_years' in sources:
-                raise ValueError('Review the proposed experience range or enter your own answer before approving.')
             if sources.intersection({'model draft', 'profile.response', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
                 raise ValueError('Review the proposed answers or enter your own answers before approving.')
         company = card['job']['company']
@@ -857,7 +869,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 if (f.id not in review_ids and answer['source'] != 'job_answer'
                         and not screening_key(f, company)):
                     continue
-            elif not remember or f.id not in (edits or {}):
+            elif not remember or f.id not in edits:
                 continue
             answer_country = country
             if country_field := country_fields.get(f.id):
@@ -1116,7 +1128,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-v1', profile, supplied, memories(), criteria.locations, drafting)
+        return digest('review-v2', profile, supplied, memories(), criteria.locations, drafting)
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
@@ -1161,6 +1173,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             form_to_review = card['form']
             answers = card['answers']
             propose_review_choices(form, answers, candidate())
+            card['confirmation_ids'] = [f.id for f in form.fields if needs_confirmation(f, answers[f.id])]
             card['missing'] = missing(form, answers)
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'

@@ -195,6 +195,8 @@ def test_approval_requires_confirmation_of_an_experience_range_proposal(store, m
         payload['edits'] = {question.id: 'mid'}
     else:
         payload.update(reviewed_answers={question.id: 'early'}, reviewed_snapshot=card['review_snapshot'])
+        assert client.post('/apply-deck/1/decision', json=payload).status_code == 409
+        payload.update(edits={question.id: 'early'}, confirmed_fields=[question.id])
     assert client.post('/apply-deck/1/decision', json=payload).json() == {'status': 'filling'}
     assert store.get(SCOPE, 'apply_card', 'finder-1')['authorized_submit'] == live
 
@@ -217,6 +219,8 @@ def test_resuming_workday_requires_confirmation_of_an_experience_range_proposal(
     assert store.get(SCOPE, 'apply_card', 'finder-1')['status'] == 'awaiting_answer'
     card = client.get('/apply-deck/1/detail').json()
     payload.update(reviewed_answers={question.id: 'early'}, reviewed_snapshot=card['review_snapshot'])
+    assert client.post('/apply-deck/1/decision', json=payload).status_code == 409
+    payload.update(edits={question.id: 'early'}, confirmed_fields=[question.id])
     assert client.post('/apply-deck/1/decision', json=payload).json() == {'status': 'filling'}
 
 
@@ -306,7 +310,7 @@ def test_existing_greenhouse_card_only_lists_questions_that_need_a_candidate(sto
     with TestClient(create_app(root)) as client:
         card = client.get('/apply-deck/1/detail').json()
         assert card['review_question_ids'] == [f.id for f in (unknown[0], *unknown[2:])]
-        assert card['missing_labels'] == [[f.label] for f in (unknown[0], unknown[2])]
+        assert card['missing_labels'] == [[f.label] for f in (unknown[0], *unknown[2:])]
         assert [card['answers'][f.id]['value'] for f in known] == ['Chicago', 'Chicago', '1', '0', 'Yes']
         assert card['answers'][unknown[1].id]['value'] == '1'
         assert card['answers'][unknown[3].id]['source'] == 'requirement proposal'
@@ -1006,9 +1010,11 @@ def test_confirming_a_saved_eligibility_answer_resolves_a_profile_conflict(store
     outstanding = client.get('/apply-deck/1/detail').json()
     assert outstanding['review_question_ids'] == [sponsor.id]
     assert outstanding['answers'][sponsor.id]['value'] == 'No'
-    accepted = client.post('/apply-deck/1/decision', json=dict(
-        action='accept', version=card['version'], reviewed_snapshot=outstanding['review_snapshot'],
-        reviewed_answers={sponsor.id: 'No'}))
+    decision = dict(action='accept', version=card['version'], reviewed_snapshot=outstanding['review_snapshot'],
+                    reviewed_answers={sponsor.id: 'No'}, edits={sponsor.id: 'No'})
+    assert client.post('/apply-deck/1/decision', json=decision).status_code == 409
+    assert not store.claim()
+    accepted = client.post('/apply-deck/1/decision', json={**decision, 'confirmed_fields': [sponsor.id]})
     assert accepted.json() == {'status': 'filling'}
     profile, files, cfg = load_profile(store, SCOPE)
     drafted, _ = draft_answers(store, SCOPE, form, {**job, 'company': 'Different Company'}, profile, files, cfg)
@@ -2325,7 +2331,12 @@ def test_axon_answer_replay_and_cross_employer_reuse(store, action):
     assert 't131u' in card['answers']['q0']['reason']
     assert 'q0' not in card['review_question_ids']
 
-    saved = decide(store, SCOPE, 1, action=action, version=1, edits=confirmed, remember=action == 'save')
+    with pytest.raises(ValueError, match='Complete required fields'):
+        decide(store, SCOPE, 1, action='accept', version=1, edits=confirmed, anyway=True)
+    assert not store.claim()
+    assert not store.all(SCOPE, 'apply_answer')
+    saved = decide(store, SCOPE, 1, action=action, version=1, edits=confirmed,
+                   confirmed_fields=['q1', 'q2', 'q4'], remember=action == 'save')
     assert saved['status'] == ('ready' if action == 'save' else 'filling')
     assert bool(store.claim()) == (action == 'accept')
     assert {f.id: saved['answers'][f.id]['value'] for f in questions} == confirmed

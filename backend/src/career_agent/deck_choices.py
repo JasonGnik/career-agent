@@ -1,28 +1,83 @@
 """Reviewable defaults for choices left unanswered by the profile matcher."""
+import html
 import re
 
 from .application_judgment import normalize, question_category
 from .ats_consent import human_only
-from .ats_drafting import DECLINE_OPTIONS, Answer, _choice
+from .ats_drafting import Answer
 
 CHOICE_TYPES = ('boolean', 'single_select', 'multi_select')
 REVIEW_REQUIRED = 'personal decision'
 CHOICE_PROPOSAL = 'choice proposal'
+
+SENSITIVE_PROPOSALS = {
+    'eligibility proposal', 'export status proposal', 'export follow-up proposal',
+    'work history proposal', 'experience draft', 'salary proposal', 'acknowledgement proposal',
+}
+PERSONAL_FACT = re.compile(
+    r'\b(?:employment|employer|employers|employed|employees?|contractors?|'
+    r'(?:work|job|career|professional|industry) (?:history|experience)|years? of experience|'
+    r'worked (?:at|for|with|here|in)|previously worked|work(?:ing)? (?:at|for) (?:us|this company)|'
+    r'(?:previous|prior|former|current|recent|last) (?:worker|company|position|role)|job title|'
+    r'eligible|eligibility|(?:right|permission|permitted|allowed|entitled|legally able) to work|'
+    r'legally work|nationality|permanent residen(?:t|cy)|green card|h ?1b|e verify|'
+    r'legal status|legal restrictions?|clearance|export (?:control|license)|itar|criminal|'
+    r'convict(?:ed|ions?)|felon(?:y|ies)|'
+    r'non ?compet(?:e|ition)|non ?solicitation|contractual obligations?|conflict of interest|'
+    r'pay|wages?|remuneration|earnings|hourly rate|base comp|'
+    r'eeo|demographics?|self identification|hispanic|latino|'
+    r'(?:test|exam|examination) (?:scores?|results?)|sat|gre|gmat|lsat|mcat|toefl|ielts)\b'
+)
+
+
+def sensitive_question(field):
+    if field.survey or human_only(field) or normalize(field.section) == 'experience':
+        return True
+    parts = (field.label, field.section, field.description, field.name, field.id, field.control_id,
+             field.data_qa, *(option.label for option in field.options))
+    for part in filter(None, parts):
+        text = re.sub(r'<[^>]+>', ' ', html.unescape(part))
+        text = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', text)
+        q = normalize(re.sub(r'[_‐‑–—-]', ' ', text))
+        if question_category(q) in ('legal', 'salary', 'demographic', 'consent') or PERSONAL_FACT.search(q):
+            return True
+        if re.search(r'\bact\b', q) and (q.rstrip('?:.') == 'act' or re.search(
+                r'\b(?:scores?|percentile|composite|verbal|math|reading|writing)\b', q)):
+            return True
+    return False
+
+
+def needs_confirmation(field, answer):
+    if field.type == 'hidden':
+        return False
+    source = answer.get('source', '')
+    # Drafting reuses confirmed source names for automatic declines and pay estimates.
+    if source == 'job_answer' and answer.get('value'):
+        return answer.get('reason') == 'Required survey decline option.'
+    if source == 'standard answer' and answer.get('reason', '').startswith((
+            'Used the advertised pay range', 'Used your saved fallback salary range')):
+        return True
+    if source in SENSITIVE_PROPOSALS or (source == 'profile.experience_years' and answer.get('needs_review')):
+        return True
+    if answer.get('value') and not answer.get('needs_review') and (
+            source.startswith('profile.') or source in {
+                'standard answer', 'answer memory', 'saved_answer', 'confirmed_equivalent',
+                'derived follow-up', 'survey decline', 'document',
+            }):
+        return False
+    return sensitive_question(field)
 
 
 def choice_proposal(field, answer, evidence):
     if (field.type not in CHOICE_TYPES or answer.get('source') == 'job_answer'
             or not (field.required or answer.get('needs_review'))):
         return None
-    if human_only(field) or re.search(r'\bbackground checks?\b', normalize(field.label)):
-        if answer.get('value'):
-            return None
-        if re.search(r'\b(?:future job openings|communications consent)\b', normalize(field.label)):
-            if (value := _choice(field, 'No')) is not None:
-                return Answer(value=value, source=CHOICE_PROPOSAL, reason='No opt-in is recorded. Confirm your preference.')
-        return Answer(source=REVIEW_REQUIRED, reason='Review this request and make your own selection.')
     if answer.get('value'):
         return None
+    if needs_confirmation(field, answer):
+        source = answer.get('source')
+        return Answer(source=source if source in SENSITIVE_PROPOSALS else REVIEW_REQUIRED,
+                      reason='Choose your own answer for this question.')
 
     q = normalize(field.label)
     options = {normalize(o.label): o.value for o in field.options if o.value and o.label.strip()}
@@ -35,14 +90,6 @@ def choice_proposal(field, answer, evidence):
             value = selected if field.type == 'multi_select' else selected[0]
             return Answer(value=value, source=CHOICE_PROPOSAL, reason=reason)
         return None
-
-    if field.survey or question_category(q) == 'demographic':
-        if proposal := propose([label for label in options if label in DECLINE_OPTIONS][:1],
-                               'The form offers an option to decline. Confirm your preference.'):
-            return proposal
-        if 'pronoun' in q and (proposal := propose(['they/them'], 'Suggested neutral pronouns. Choose how you want to be addressed.')):
-            return proposal
-        return Answer(source=REVIEW_REQUIRED, reason='Choose how to identify yourself. No decline option is offered.')
 
     criteria = evidence.get('criteria') or {}
     if field.section == 'Education' and q.endswith('start month'):
@@ -63,11 +110,6 @@ def choice_proposal(field, answer, evidence):
     if q.startswith('what company size') and 'headcount' in q and criteria.get('prefer_startups'):
         sizes = [label for label in options if re.match(r'(?:1|11|51)\s*[-–]', label)]
         if proposal := propose(sizes, 'Your Finder criteria favor startups. Confirm which team sizes you want.'):
-            return proposal
-    if q == 'which of these fields have you worked in?' and any(
-            re.search(r'\bconsult(?:ant|ing)\b', str(row['value']), re.I)
-            for row in evidence.get('work_history', []) if row['key'].endswith('.title')):
-        if proposal := propose(['consulting'], 'The résumé lists a consulting title. Confirm that it matches this category.'):
             return proposal
     if not options:
         return Answer(source=REVIEW_REQUIRED, reason='The employer form supplied no selectable options.')
