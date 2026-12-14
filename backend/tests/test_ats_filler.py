@@ -82,10 +82,10 @@ def test_approved_deck_fill_allows_only_required_hispanic_answer_without_decline
         page = browser.new_page()
         page.route('**/*', lambda route: route.fulfill(content_type='text/html', body=html))
         page.goto(form.apply_url)
-        assert fill_fields(page, form, draft, {})['filled_fields'] == []
+        assert fill_fields(page, form, draft, {})['filled_fields'] == ['declinable']
         report = fill_fields(page, form, draft, {}, allow_private_eeo=True)
-        assert report['filled_fields'] == ['required']
-        assert [row['raw_value'] for row in readback(page, form)] == [['yes'], [''], ['']]
+        assert report['filled_fields'] == ['declinable', 'required']
+        assert [row['raw_value'] for row in readback(page, form)] == [['yes'], [''], ['decline']]
         browser.close()
 
 

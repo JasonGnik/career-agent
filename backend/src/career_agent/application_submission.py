@@ -35,6 +35,9 @@ def review_submit_target(observation,job,profile,original,steps,application_url=
     if any(c['required'] and not c['filled'] and c['type'] not in ('file','radio') for c in controls):
         raise ValueError('Required field is missing')
     field_values=validated_field_values(field_values or [],profile,steps)
+    if urlsplit(application_url).hostname in GREENHOUSE:
+        from .greenhouse_guard import check_disclosures
+        check_disclosures(field_values, profile.get('answers', {}))
     compact=lambda v:re.sub(r'\s+',' ',v).strip().rstrip('* ').casefold()
     ashby = urlsplit(application_url).hostname == 'jobs.ashbyhq.com'
     rippling = urlsplit(application_url).hostname == 'ats.rippling.com'

@@ -130,3 +130,20 @@ def test_late_upload_removal_blocks_click(tmp_path, monkeypatch):
                                         tmp_path/'proof.png', authorized=True)
     assert result['status'] == 'needs_manual' and not result['submit_clicked']
     assert 'upload' in result['reason']
+
+
+def test_greenhouse_renders_ethnicity_before_conditional_race(dry_run):
+    race = FormField(id='race', name='race', label='Race', type='single_select', survey=True,
+                     required=False, raw_type='select', options=[dict(value='3', label='Decline To Self Identify')])
+    markup = """
+        <input type="file" id="resume">
+        <input id="hispanic_ethnicity" role="combobox" aria-controls="choices" readonly value="Yes">
+        <div id="choices" role="listbox">
+          <div role="option" onclick="document.getElementById('hispanic_ethnicity').value=this.textContent">Decline To Self Identify</div>
+        </div>
+    """
+    result = dry_run('greenhouse', markup, [RESUME, race], {'resume': 'resume'})
+    assert result['status'] == 'dry_run_filled'
+    rows = {r['id']: r for r in result['readback']}
+    assert rows['hispanic_ethnicity']['value'] == 'Decline To Self Identify'
+    assert rows['race']['status'] == 'intentionally blank'
