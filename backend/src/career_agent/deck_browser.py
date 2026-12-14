@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
+from . import greenhouse_guard
 from .autonomy import PolicyBlocked
 from .application_submission import confirmation, verification_required
 from .verification_inbox import VerificationInbox
@@ -150,8 +151,16 @@ def verified_fields(form, draft, observed, expected, hashes, upload_failure):
         row = observed.get(field.id, {})
         if field.id not in expected or not equivalent(field, row.get('raw_value'), expected[field.id]):
             continue
+        if form.ats == 'greenhouse' and greenhouse_guard.survey(field):
+            approved = greenhouse_guard.survey_value(field, draft.answers[field.id])
+            if not equivalent(field, row['raw_value'], approved):
+                continue
         if field.file_upload:
-            if upload_failure or not row.get('sha256') or row['sha256'] != hashes.get(draft.answers[field.id].value):
+            role = draft.answers[field.id].value
+            if form.ats == 'greenhouse' and (not greenhouse_guard.attachment_slot(field, role)
+                                              or len(row['raw_value']) != 1):
+                continue
+            if upload_failure or not row.get('sha256') or row['sha256'] != hashes.get(role):
                 continue
         good.add(field.id)
     return good
@@ -175,8 +184,13 @@ def wait_for_captcha(page, result, event):
     headed = result['browser']['headed']
     if event:
         event('needs_captcha', reason='' if headed else HEADLESS_CHALLENGE)
+    timeout = 0 if headed else CHALLENGE_WAIT_S * 1000
+    if headed and 'CAREER_CAPTCHA_WAIT_MS' in os.environ:
+        timeout = int(os.environ['CAREER_CAPTCHA_WAIT_MS'])
+        if not 0 < timeout <= 2_147_483_647:
+            raise ValueError('CAREER_CAPTCHA_WAIT_MS must be a positive 32-bit integer.')
     try:
-        page.wait_for_function(f'() => !({CAPTCHA})()', timeout=0 if headed else CHALLENGE_WAIT_S * 1000)
+        page.wait_for_function(f'() => !({CAPTCHA})()', timeout=timeout)
     except PlaywrightTimeout:
         raise ValueError('Complete the CAPTCHA on the employer site. For future live runs, use CAREER_BROWSER_HEADED=1 on a desktop.') from None
     result['captcha'] = 'image_challenge_cleared'
@@ -327,6 +341,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     /no longer accepting|has been filled|sign in|log in/i.test(document.body.innerText)""")
                 if reason := blocker(page):
                     raise ValueError(reason)
+                if form.ats == 'greenhouse':
+                    form, draft = greenhouse_guard.hosted_surveys(page, form, draft)
                 alternate_text = {f.id for f in form.fields if f.type == 'textarea' and f.alternative_group and
                                   draft.answers[f.id].reason in LETTER_REASONS}
                 report = fill_fields(page, form, draft, files, file_hashes=hashes, alternate_text=alternate_text,
@@ -349,11 +365,19 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     row = observed.get(field.id, {})
                     raw = row.get('raw_value')
                     blank = not (any(raw) if isinstance(raw, list) else raw)
-                    if field.id in good:
+                    if (form.ats == 'greenhouse' and field.name == 'race' and not row
+                            and not field.required and 'hispanic_ethnicity' in good
+                            and not page.locator('#race, [name="race"]').count()):
+                        state = 'intentionally blank'
+                    elif field.id in good:
                         state = 'filled'
                     elif field.id in uploads:
                         state = 'upload unverified'
                         upload_failure = upload_failure or f'The employer did not confirm the upload for {field.label or field.name}.'
+                    elif (form.ats == 'greenhouse' and greenhouse_guard.survey(field)
+                          and ((not row and field.options) or greenhouse_guard.survey_value(field, draft.answers[field.id]))):
+                        state = 'mismatch'
+                        mismatch = True
                     elif blank and (answer is None or field.id in report['unused_alternatives']):
                         alternative = field.type == 'textarea' and field.alternative_group in attached
                         state = 'intentionally blank' if alternative or (field.survey and not field.required) else 'blank'
@@ -397,11 +421,17 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     page.wait_for_timeout(600)
                     if before_submit:
                         before_submit()
-                    if uploads:
-                        attachments = form.model_copy(update={'fields': [f for f in form.fields if f.id in uploads]})
-                        final = {row['id']: row for row in readback(page, attachments)}
-                        failure = upload_error(page, form, live=can_submit)
-                        if uploads != verified_fields(attachments, draft, final, report['verified_values'], hashes, failure):
+                    surveys = {f.id for f in form.fields if form.ats == 'greenhouse'
+                               and f.type != 'hidden' and greenhouse_guard.survey(f)}
+                    recheck = uploads | surveys
+                    if recheck:
+                        checks = form.model_copy(update={'fields': [f for f in form.fields if f.id in recheck]})
+                        final = {row['id']: row for row in readback(page, checks)}
+                        if any(final.get(k, {}).get('raw_value') != observed.get(k, {}).get('raw_value') for k in surveys):
+                            raise ValueError('A survey answer changed before submission.')
+                        failure = upload_error(page, form, live=can_submit) if uploads else ''
+                        verified = verified_fields(checks, draft, final, report['verified_values'], hashes, failure)
+                        if verified != (uploads | (surveys & good)):
                             raise ValueError(failure or 'An approved upload could not be verified before submission.')
                     armed = True
                     page.evaluate('window.__careerSubmitOnce=true')

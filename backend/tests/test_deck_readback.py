@@ -130,3 +130,31 @@ def test_late_upload_removal_blocks_click(tmp_path, monkeypatch):
                                         tmp_path/'proof.png', authorized=True)
     assert result['status'] == 'needs_manual' and not result['submit_clicked']
     assert 'upload' in result['reason']
+
+
+def test_greenhouse_renders_ethnicity_before_conditional_race(dry_run):
+    race = FormField(id='race', name='race', label='Race', type='single_select', survey=True,
+                     required=False, raw_type='select', options=[dict(value='3', label='Decline To Self Identify')])
+    markup = """
+        <input type="file" id="resume">
+        <input id="hispanic_ethnicity" role="combobox" aria-controls="choices" readonly value="Yes">
+        <div id="choices" role="listbox">
+          <div role="option" onclick="document.getElementById('hispanic_ethnicity').value=this.textContent">Decline To Self Identify</div>
+        </div>
+    """
+    result = dry_run('greenhouse', markup, [RESUME, race], {'resume': 'resume'})
+    assert result['status'] == 'dry_run_filled'
+    rows = {r['id']: r for r in result['readback']}
+    assert rows['hispanic_ethnicity']['value'] == 'Decline To Self Identify'
+    assert rows['race']['status'] == 'intentionally blank'
+
+
+@pytest.mark.parametrize('value', ['1', ''])
+def test_greenhouse_changed_decline_label_blocks_review(dry_run, value):
+    gender = FormField(id='gender', name='gender', label='Gender', type='single_select',
+                       raw_type='multi_value_single_select', required=False, survey=True,
+                       options=[dict(value='1', label='Decline to self-identify')] if value else [])
+    markup = f'<select name="gender"><option value="{value}" selected>Male</option></select>'
+    result = dry_run('greenhouse', markup, [gender], {})
+    assert result['status'] == 'needs_manual'
+    assert result['readback'][0]['status'] != 'filled'

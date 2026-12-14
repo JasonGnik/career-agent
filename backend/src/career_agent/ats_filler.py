@@ -9,6 +9,7 @@ import re
 
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route
 
+from . import greenhouse_guard
 from .ats_consent import pronouns_decline_text
 from .ats_drafting import Draft, required_hispanic_disclosure
 from .ats_education import ASHBY_EDUCATION, ashby_education_part, education_list, select_ashby_school, select_education
@@ -308,12 +309,22 @@ def _read(controls: Locator, kind: str, field=None):
     if field and education_list(field):
         return controls.evaluate("""e=>e.closest('.select__control,[class*="-control"]')
             ?.querySelector('.select__single-value')?.textContent?.trim() || ''""")
-    if kind in ('radio', 'checkbox', 'choice'):
-        return [o['key'] for o in _options(controls) if o['checked']]
+    if kind in ('radio', 'checkbox', 'choice') or kind.startswith('select-'):
+        if kind.startswith('select-'):
+            selected = controls.evaluate("e=>Array.from(e.selectedOptions, o=>({key:o.value,label:o.label}))")
+        else:
+            selected = [o for o in _options(controls) if o['checked']]
+        if field and greenhouse_guard.survey(field):
+            for item in selected:
+                labels = [o.label for o in field.options if o.value == item['key']]
+                label = item['label'].strip()
+                if not item['key'] and label.casefold().rstrip('.…') in ('', 'select', 'choose', 'please select'):
+                    continue
+                if not item['key'] or labels != [label]:
+                    return ['__unverified_survey__']
+        return [o['key'] for o in selected]
     if kind == 'file':
         return controls.evaluate("e=>Array.from(e.files, f=>f.name)")
-    if kind.startswith('select-'):
-        return controls.evaluate("e=>Array.from(e.selectedOptions, o=>o.value)")
     return controls.evaluate("""e=>{
         const parent=e.closest('.select__control,[class*="-control"]');
         const flag=parent?.querySelector('.select__single-value .iti__flag');
@@ -361,7 +372,8 @@ def _choices(options: list[dict], kind: str, field: FormField, values: list[str]
     return selected
 
 
-def _upload(page: Page, control: Locator, field: FormField, path: Path, expected_sha: str | None) -> list[str]:
+def _upload(page: Page, control: Locator, field: FormField, path: Path, expected_sha: str | None,
+            *, greenhouse_role: str | None = None) -> list[str]:
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 5_000_000:
         raise ValueError('Selected attachment is unavailable.')
     data = path.read_bytes()
@@ -381,7 +393,7 @@ def _upload(page: Page, control: Locator, field: FormField, path: Path, expected
         page.wait_for_function("""()=>performance.getEntriesByType('resource').some(r=>
             new URL(r.name).pathname.endsWith('/uncacheable_attributes/presigned_fields') && r.responseEnd>0)""",
             timeout=18000)
-    control.evaluate("""(input, proof)=>{
+    control.evaluate(r"""(input, proof)=>{
         const group=input.closest('.ashby-application-form-field-entry,.application-question,[role=group],.file-upload')
             ||input.parentElement;
         const chip=()=>[...group.querySelectorAll(proof.hosted ? '.file-upload__filename,.file-upload__filename *' : '.file-upload__filename,.filename,span,a')]
@@ -389,10 +401,20 @@ def _upload(page: Page, control: Locator, field: FormField, path: Path, expected
         const visible=selector=>[...group.querySelectorAll(selector)].some(e=>e.getClientRects().length);
         const error=()=>visible('.helper-text--error,[id$="-error"]:not(:empty),[role=alert]:not(:empty),.upload-label--error');
         const busy=()=>visible('[role=progressbar]');
-        const state={...proof,group,chip,error,busy,previous:chip(),changes:0};
+        const slot=/(?:^|\[|job_application_)(resume|cover_letter)\]?(?:\[\])?$/;
+        const wrongSlot=()=>proof.role && [input.id,input.name].some(key=>{
+            const role=key.match(slot)?.[1];
+            return role && role!==proof.role;
+        });
+        if(wrongSlot())throw Error('Attachment does not match the Greenhouse upload slot.');
+        const state={...proof,input,group,chip,error,busy,wrongSlot,previous:chip(),changes:0};
         (window.__careerAttachments ??= new Map()).set(proof.id,state);
-        group.addEventListener('change',e=>{if(e.target.type==='file')state.changes++},true);
-    }""", {'id':field.id, 'name':path.name, 'sha256':digest, 'hosted':hosted_widget})
+        group.addEventListener('change',e=>{
+            if(e.target===input)state.file=input.files[0];
+            if(e.target.type==='file' && (!proof.role || e.target===input))state.changes++;
+        },true);
+    }""", {'id':field.id, 'name':path.name, 'sha256':digest, 'hosted':hosted_widget,
+           'role':greenhouse_role})
     control.set_input_files({'name':path.name, 'mimeType':mime, 'buffer':data}, timeout=5000)
     page.wait_for_function("""id=>{
         const s=window.__careerAttachments.get(id), node=s.chip();
@@ -502,10 +524,13 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
     unused_alternatives = []
     for field in sorted(form.fields, key=lambda f: (not f.file_upload, f.raw_type != 'phone_country')):
         answer = draft.answers[field.id]
+        guarded = form.ats == 'greenhouse' and greenhouse_guard.survey(field)
         value = answer.value
-        if value is None or field.type in ('hidden', 'unsupported'):
+        if field.type in ('hidden', 'unsupported') or (value is None and not guarded):
             continue
-        if field.survey and answer.source != 'job_answer':
+        if guarded:
+            value = greenhouse_guard.survey_value(field, answer, allow_private_eeo=allow_private_eeo)
+        elif field.survey and answer.source != 'job_answer':
             offered_decline = answer.source == 'survey decline' and value == pronouns_decline_text(field)
             private_eeo = (allow_private_eeo and answer.source == 'profile.eeo.hispanic_or_latino'
                            and required_hispanic_disclosure(field))
@@ -527,8 +552,17 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
                 unused_alternatives.append(field.id)
                 continue
             kind = _kind(controls)
+            if value is None:
+                raw = _read(controls, kind, field)
+                if any(raw if isinstance(raw, list) else [raw]):
+                    raise ValueError('Unapproved survey answer is already selected.')
+                continue
             if field.file_upload and kind == 'file' and isinstance(value, str):
-                verified_values[field.id] = _upload(page, controls, field, files[value], (file_hashes or {}).get(value))
+                greenhouse = form.ats == 'greenhouse'
+                if greenhouse and not greenhouse_guard.attachment_slot(field, value):
+                    raise ValueError('Attachment does not match the Greenhouse upload slot.')
+                verified_values[field.id] = _upload(page, controls, field, files[value], (file_hashes or {}).get(value),
+                                                    greenhouse_role=value if greenhouse else None)
                 if field.alternative_group and value == 'cover_letter':
                     attached_groups.add(field.alternative_group)
             else:
@@ -546,7 +580,7 @@ def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str
 
 def readback(page: Page, form: ApplicationForm) -> list[dict]:
     """Capture stable control identity, selected values and actual attached file bytes for approval."""
-    fields = []
+    fields: list[dict] = []
     for f in form.fields:
         if f.type == 'hidden':
             continue
@@ -555,9 +589,11 @@ def readback(page: Page, form: ApplicationForm) -> list[dict]:
         try:
             controls = _controls(page, form, f)
             kind = _kind(controls)
-            raw = _read(controls, kind, f)
-            if kind == 'file' and not receipt and controls.evaluate("e=>!!e.closest('.file-upload[data-allow-s3]')"):
-                raw = []
+            if kind == 'file' and not receipt:
+                raw = controls.evaluate("""e=>e.closest('.file-upload[data-allow-s3]')
+                    ? [] : Array.from(e.files, f=>f.name)""")
+            else:
+                raw = _read(controls, kind, f)
         except SelectorMissing:
             if not receipt:
                 continue
@@ -570,9 +606,14 @@ def readback(page: Page, form: ApplicationForm) -> list[dict]:
             elif receipt:
                 raw, proof = [receipt['name']], receipt['sha256']
         labels = {o.value: o.label for o in f.options}
-        display = ', '.join(labels.get(v, v) for v in raw) if isinstance(raw, list) else raw
+        display = ', '.join(labels.get(v, v) or "" for v in raw) if isinstance(raw, list) else raw
         fields.append(dict(index=len(fields), id=f.id, name=f.name, label=f.label or f.id, type=f.type,
                            required=f.required, raw_value=raw, value=display, sha256=proof))
+    if form.ats == 'greenhouse' and any(f.file_upload for f in form.fields):
+        if not greenhouse_guard.attachments_match(page, fields):
+            for row in fields:
+                if row['type'] == 'file':
+                    row['sha256'] = None
     return fields
 
 
