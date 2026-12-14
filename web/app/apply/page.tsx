@@ -61,8 +61,9 @@ export default function ApplyPage() {
     }, 4000);
     return () => {clearInterval(timer); generation.current++;};
   },[refresh]);
-  function targetSaved(limit: number) {
-    setData(current => current?.weekly ? {...current, weekly: {...current.weekly, limit}} : current);
+  function targetSaved(target: {limit: number; revision: number}) {
+    setData(current => current?.weekly && current.weekly.revision < target.revision
+      ? {...current, weekly: {...current.weekly, ...target}} : current);
     void refresh();
   }
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];
@@ -144,7 +145,7 @@ export default function ApplyPage() {
               : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : 'You’re through the review deck.'}</p>}</section>}
         {data && <div className="review-hint">
           <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
-          {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved}/>}
+          {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved} onConflict={refresh}/>}
           {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
           {card && <span>N no · Y apply · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}

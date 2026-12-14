@@ -160,7 +160,7 @@ def test_finder_and_deck_share_capacity_and_require_open_backlog(store, monkeypa
     assert store.get_run(SCOPE, 'current')['preparation'] == {'found': 102, 'picked': initial}
     assert checked == ([] if target == 1 else list(range(1, 102)))
     assert client.get('/apply-deck').json()['weekly'] == {
-        'found': 102, 'picked': initial, 'limit': target, 'monday': '2026-12-07'}
+        'found': 102, 'picked': initial, 'limit': target, 'revision': 1 if target != 100 else 0, 'monday': '2026-12-07'}
     open_ids.update(range(3, 102))
     if final != target:
         assert client.put('/apply-deck/weekly-target', json={'limit': final}).is_success
@@ -196,7 +196,7 @@ def test_adopt_overflow_on_open_without_rewriting_history(store, tmp_path, monke
     card = store.get(SCOPE, 'apply_card', 'finder-1')
     restarted = Store(tmp_path)
     assert apply_deck.deck(restarted, SCOPE)['weekly'] == {
-        'monday': '2026-12-07', 'found': 1104, 'picked': 1081, 'limit': 100}
+        'monday': '2026-12-07', 'found': 1104, 'picked': 1081, 'limit': 100, 'revision': 0}
     assert queue_weekly_jobs(restarted, SCOPE, as_of=SUNDAY, verify_live=lambda _: pytest.fail()) == {
         'total': 23, 'picked': []}
     assert restarted.get(SCOPE, 'apply_card', 'finder-1') == card
@@ -287,6 +287,7 @@ def test_weekly_target_is_strict_scoped_and_independent(store, client, tmp_path)
     assert client.get('/apply-deck').json()['weekly']['limit'] == 501
     assert TestClient(create_app(tmp_path)).get('/apply-deck').json()['weekly']['limit'] == 501
     assert apply_deck.deck(store, 'other')['weekly']['limit'] == 100
+    assert apply_deck.deck(store, 'other')['weekly']['revision'] == 0
     for record in settings:
         assert store.get(SCOPE, 'settings', record['id']) == record
 
@@ -309,7 +310,7 @@ def test_lower_then_raise_shares_remaining_capacity(store, client, monkeypatch):
     runs = store.runs(SCOPE)
     assert client.put(url, json={'limit': 5}).is_success
     assert client.get('/apply-deck').json()['weekly'] == {
-        'found': 12, 'picked': 8, 'limit': 5, 'monday': '2026-12-07'}
+        'found': 12, 'picked': 8, 'limit': 5, 'revision': 2, 'monday': '2026-12-07'}
     assert client.post('/apply-deck/prepare').json() == {'queued': 0}
     assert client.post('/finder/jobs/9/feedback', json={'feedback': 'yes'}).is_success
     with pytest.raises(apply_deck.WeeklyLimit):
@@ -322,7 +323,7 @@ def test_lower_then_raise_shares_remaining_capacity(store, client, monkeypatch):
     assert client.get('/apply-deck').json()['weekly']['picked'] == 10
     day += timedelta(days=1)
     assert client.get('/apply-deck').json()['weekly'] == {
-        'found': 3, 'picked': 0, 'limit': 10, 'monday': '2026-12-14'}
+        'found': 3, 'picked': 0, 'limit': 10, 'revision': 3, 'monday': '2026-12-14'}
 
 
 def test_save_during_verification_changes_admission(store, client):
@@ -353,3 +354,46 @@ def test_save_during_verification_changes_admission(store, client):
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(compete, range(2))) == [[], [1]]
     assert len(store.runs(SCOPE)) == 2
+
+
+def test_stale_target_cannot_raise_queue_capacity(store, client):
+    with store.db() as db:
+        for job_id in range(1, 5):
+            add(db, job_id)
+    url = '/apply-deck/weekly-target'
+    initial = client.get('/apply-deck').json()['weekly']
+    assert initial['limit'] == 100 and initial['revision'] == 0
+    assert client.put(url, json={'limit': 1, 'revision': 0}).json() == {'limit': 1, 'revision': 1}
+    assert client.put(url, json={'limit': 4, 'revision': 0}).status_code == 409
+    assert client.get('/apply-deck').json()['weekly'] == dict(initial, limit=1, revision=1)
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [1]
+    assert client.put(url, json={'limit': 4, 'revision': 1}).json() == {'limit': 4, 'revision': 2}
+
+
+def test_legacy_target_writes_invalidate_editors_even_after_aba(store, client):
+    store.put(SCOPE, 'settings', 'weekly_target', {'limit': 7})
+    url = '/apply-deck/weekly-target'
+    assert client.get('/apply-deck').json()['weekly']['revision'] == 0
+    for revision, limit in enumerate([1, 7, 7], start=1):
+        assert client.put(url, json={'limit': limit}).json() == {'limit': limit}
+        assert client.get('/apply-deck').json()['weekly']['revision'] == revision
+    assert client.put(url, json={'limit': 4, 'revision': 0}).status_code == 409
+    for invalid in [None, True, -1, 3.0, '3']:
+        assert client.put(url, json={'limit': 4, 'revision': invalid}).status_code == 422
+    weekly = client.get('/apply-deck').json()['weekly']
+    assert weekly['limit'] == 7 and weekly['revision'] == 3
+
+
+def test_concurrent_target_edits_have_one_winner(client):
+    start = Barrier(2, timeout=5)
+
+    def save(limit):
+        start.wait()
+        return client.put('/apply-deck/weekly-target', json={'limit': limit, 'revision': 0})
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(save, [1, 4]))
+    assert sorted(result.status_code for result in results) == [200, 409]
+    weekly = client.get('/apply-deck').json()['weekly']
+    assert weekly['limit'] == (1 if results[0].is_success else 4)
+    assert weekly['revision'] == 1

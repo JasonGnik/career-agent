@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .apply_deck import (KIND, app_id, attachment, decide, enqueue_prep,
-                         legacy_workday_draft, queue_found_jobs)
+                         legacy_workday_draft, queue_found_jobs, save_weekly_target)
 from .deck_views import summary
 from .deck_freshness import check_queue
 from .deck_facts import FactError, missing_facts, save_fact
@@ -17,6 +17,7 @@ from .applications import tracker_summary
 
 class WeeklyTarget(StrictModel):
     limit: int = Field(strict=True, gt=0)
+    revision: int = Field(default=0, strict=True, ge=0)
 
 
 class Decision(StrictModel):
@@ -54,8 +55,10 @@ def deck_router(store, scope, views):
 
     @router.put('/weekly-target')
     def set_weekly_target(body: WeeklyTarget):
-        store.put(scope, 'settings', 'weekly_target', body.model_dump())
-        return body
+        saved = save_weekly_target(store, scope, **body.model_dump(exclude_unset=True))
+        if saved is None:
+            raise HTTPException(409, 'Weekly target changed. Reopen the editor and try again.')
+        return saved if 'revision' in body.model_fields_set else {'limit': saved['limit']}
 
     @router.get('/version')
     def version():

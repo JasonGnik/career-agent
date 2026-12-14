@@ -793,7 +793,7 @@ test('Y requests the draft immediately and keeps it for review before applying',
 for (const width of [1280, 390]) {
   test(`weekly target preserves picks, handles failed saves and fits at ${width}px`, async ({page}) => {
     await page.setViewportSize({width, height: 844});
-    const weekly = {monday:'2026-12-07', found:1104, picked:1081, limit:100};
+    const weekly = {monday:'2026-12-07', found:1104, picked:1081, limit:100, revision:7};
     let attempts = 0;
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
@@ -803,12 +803,13 @@ for (const width of [1280, 390]) {
     }}));
     await page.route('**/api/apply-deck/weekly-target', async route => {
       expect(route.request().method()).toBe('PUT');
-      expect(route.request().postDataJSON()).toEqual({limit:5});
+      expect(route.request().postDataJSON()).toEqual({limit:5, revision:7});
       if (++attempts === 1) return route.fulfill({status:500, json:{}});
       await pending;
       weekly.limit = 5;
+      weekly.revision++;
       weekly.picked++;
-      return route.fulfill({json:{limit:5}});
+      return route.fulfill({json:{limit:5, revision:weekly.revision}});
     });
     async function fits() {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -845,3 +846,55 @@ for (const width of [1280, 390]) {
     expect(attempts).toBe(2);
   });
 }
+
+test('weekly target rejects a stale tab after polling and requires reopening to retry', async ({page, context}) => {
+  const second = await context.newPage();
+  const weekly = {monday:'2026-12-07', found:4, picked:0, limit:100, revision:0};
+  const writes: unknown[] = [];
+  await context.route('**/api/apply-deck/version', route =>
+    route.fulfill({json:{version:String(weekly.revision)}}));
+  await context.route('**/api/apply-deck', route => route.fulfill({json:{
+    cards:[], counts:{}, unprepared:4, cost_usd:0, submit_enabled:false, weekly, version:String(weekly.revision),
+  }}));
+  await context.route('**/api/apply-deck/weekly-target', route => {
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    if (body.revision !== weekly.revision) return route.fulfill({status:409, json:{detail:'Target changed'}});
+    weekly.limit = body.limit;
+    weekly.revision++;
+    return route.fulfill({json:{limit:weekly.limit, revision:weekly.revision}});
+  });
+  await second.route('**/api/apply-deck/missing-facts*', r => r.fulfill({json:{facts:[]}}));
+  await second.route('**/api/state', r => r.fulfill({json:{applications:[]}}));
+  await second.route('**/api/apply-deck/intake', r => r.fulfill({json:{answers:[], template:''}}));
+
+  for (const tab of [page, second]) {
+    await tab.goto('/apply');
+    await tab.getByRole('button', {name:'Edit weekly target'}).click();
+    await expect(tab.getByRole('spinbutton', {name:'Weekly target'})).toHaveValue('100');
+  }
+  const input = second.getByRole('spinbutton', {name:'Weekly target'});
+  const save = second.getByRole('button', {name:'Save', exact:true});
+  const edit = second.getByRole('button', {name:'Edit weekly target'});
+  await input.fill('4');
+  await page.getByRole('spinbutton', {name:'Weekly target'}).fill('1');
+  await page.getByRole('button', {name:'Save', exact:true}).click();
+  await expect(second.getByText('4 found · 0 of 1 picked this week')).toBeVisible();
+  await expect(input).toHaveValue('4');
+  const refreshed = second.waitForResponse(response => response.url().endsWith('/api/apply-deck'));
+  await save.click();
+  await expect(second.locator('.weekly-target').getByRole('alert')).toContainText(/changed.*reopen/i);
+  await refreshed;
+  await expect(input).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  expect(writes).toEqual([{limit:1, revision:0}, {limit:4, revision:0}]);
+  expect(weekly.limit).toBe(1);
+  await edit.click();
+  await expect(input).toHaveValue('1');
+  await input.fill('4');
+  await save.click();
+  await expect(second.getByText('4 found · 0 of 4 picked this week')).toBeVisible();
+  expect(writes[2]).toEqual({limit:4, revision:1});
+  await page.reload();
+  await expect(page.getByText('4 found · 0 of 4 picked this week')).toBeVisible();
+});
