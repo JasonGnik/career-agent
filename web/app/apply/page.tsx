@@ -135,9 +135,11 @@ export default function ApplyPage() {
             <p>Choose All to review the full deck.</p></section> :
           <section className="graphite-empty"><h1>{data ? 'No cards to review.' : 'Loading apply deck…'}</h1>
             {data && !pauses.length && <p>{data.counts.preparing || pipeline.some(item => item.status === 'preparing') ? 'Preparing Finder jobs.' : data.counts.filling ? 'Approved applications are being filled.'
-              : data.unprepared ? 'Waiting for preparation.' : 'You’re through the review deck.'}</p>}</section>}
+              : data.weekly && data.weekly.picked >= data.weekly.limit ? 'Weekly limit reached. Preparation resumes Monday.'
+              : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : 'You’re through the review deck.'}</p>}</section>}
         {data && <div className="review-hint">
           <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
+          {data.weekly && <strong>{data.weekly.found} found · {data.weekly.picked} of {data.weekly.limit} picked this week</strong>}
           {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
           {card && <span>N no · Y apply · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}

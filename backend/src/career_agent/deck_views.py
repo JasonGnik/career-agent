@@ -3,7 +3,7 @@ import hashlib
 from datetime import date, datetime, timezone
 from threading import Lock
 
-from .apply_deck import (can_draft, deck, digest, dry_run_placeholder_files, submit_enabled,
+from .apply_deck import (can_draft, chicago_today, deck, digest, dry_run_placeholder_files, submit_enabled,
                          workday_draft_only_enabled)
 
 
@@ -32,7 +32,7 @@ class DeckViews:
             private = profile.read_bytes()
         except OSError:
             private = b''
-        return digest(row[0] if row else 0, hashlib.sha256(private).hexdigest(), date.today(),
+        return digest(row[0] if row else 0, hashlib.sha256(private).hexdigest(), date.today(), chicago_today(),
                       datetime.now(timezone.utc).date(), can_draft(), submit_enabled(),
                       dry_run_placeholder_files(), workday_draft_only_enabled())
 

@@ -71,7 +71,7 @@ def test_label_yes_does_not_queue_an_application_or_change_status(workspace):
     assert exported[0]['id'] == '7' and exported[0]['label'] == 'yes' and exported[0]['finder_score'] == '81.0'
 
 
-def test_load_shuffles_stably_imports_prefilled_and_eval_reports_disagreements(workspace):
+def test_load_shuffles_stably_imports_prefilled_and_eval_reports_disagreements(workspace, monkeypatch):
     client, store = workspace
     for job_id, score, company in ((1, 80, 'HighYes'), (2, 82, 'HighNo'), (3, 40, 'LowYes'), (4, 30, 'LowNo')):
         seed_job(store, job_id, overall=score, company=company, title=company + ' role')
@@ -85,7 +85,9 @@ def test_load_shuffles_stably_imports_prefilled_and_eval_reports_disagreements(w
     second = load_batch(store, LOCAL_SCOPE, store.app_path.parent / 'evals' / 'label-set.csv', seed=146)
     assert first['jobs'] == second['jobs'] and first['labeled'] == 1 and first['remaining'] == 3
     assert all('overall' not in job for job in first['jobs'])
-    # Regular Finder yes still queues an application for a new job.
+    # Only the selected posting is still open.
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    monkeypatch.setattr('career_agent.deck_freshness.posting_live', lambda client, url: url.endswith('/2'))
     ready = client.post('/finder/jobs/2/feedback', json={'feedback': 'yes'}).json()
     assert ready['status'] == 'saved'
     with store.db() as db:

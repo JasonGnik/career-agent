@@ -43,9 +43,10 @@ export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
       preparing.current = false;
     }
   }, [refresh]);
+  const hasRoom = !deck.weekly || deck.weekly.picked < deck.weekly.limit;
   useEffect(() => {
-    if (deck.unprepared > 0 && !searching) void prepare();
-  }, [deck.unprepared, searching, prepare]);
+    if (hasRoom && deck.unprepared > 0 && !searching) void prepare();
+  }, [hasRoom, deck.weekly?.monday, deck.unprepared, searching, prepare]);
 
   async function find() {
     setStarting(true);

@@ -8,9 +8,10 @@ import re
 from time import sleep
 from collections import Counter
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 from pydantic import ValidationError
@@ -24,7 +25,7 @@ from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_forms import PostingClosed
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
 from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
-from .config import readiness
+from .config import readiness, settings
 from .providers import ProviderLimit
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
                            load_profile, model_question, motivation_question, posting_salary,
@@ -168,13 +169,53 @@ def check_prior_attempt(db, scope, card):
             raise ValueError('This application already has a submission or an unresolved attempt.')
 
 
-def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note=None, refresh=False, from_review=False):
+WEEKLY_LIMIT = 100
+CHICAGO = ZoneInfo('America/Chicago')
+
+
+def chicago_today():
+    return datetime.now(CHICAGO).date()
+
+
+def weekly_ids(db, scope, monday):
+    # Old workspaces have prepare runs but no picks. A refresh in a later week
+    # belongs to the original preparation, even if the card has since changed.
+    start = datetime.fromisoformat(monday).replace(tzinfo=CHICAGO)
+    end = start + timedelta(days=7)
+    rows = db.execute("""
+        SELECT finder_id FROM weekly_picks WHERE scope=? AND monday=?
+        UNION
+        SELECT json_extract(payload,'$.finder_id') AS finder_id FROM runs
+        WHERE scope=? AND json_extract(payload,'$.agent')='apply_deck'
+          AND json_extract(payload,'$.stage')='prepare'
+          AND coalesce(json_extract(payload,'$.offline'),0)=0
+          AND json_type(payload,'$.finder_id')='integer'
+          AND json_extract(payload,'$.finder_id') NOT IN (
+              SELECT finder_id FROM weekly_picks WHERE scope=?)
+        GROUP BY finder_id
+        HAVING min(unixepoch(created_at)) >= ? AND min(unixepoch(created_at)) < ?
+        """, (scope, monday, scope, scope, start.timestamp(), end.timestamp()))
+    return {row[0] for row in rows}
+
+
+def week_start(day):
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
+class WeeklyLimit(ValueError):
+    pass
+
+
+def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note=None, refresh=False,
+                 from_review=False, monday=None, clock=None):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM finder_jobs WHERE scope=? AND id=?', (scope, job_id)).fetchone()
         existing = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
                               (scope, KIND, app_id(job_id))).fetchone()
         current = json.loads(existing[0]) if existing else None
+        if monday is not None and (existing or not row or row['feedback'] == 'no'):
+            raise ValueError('Job already prepared or unavailable.')
         upgrade = bool(from_review and current and legacy_workday_draft(current))
         # Finder's backlog cap can archive a previously approved dry run. Restore
         # only positive feedback when upgrading it. A user skip remains a skip.
@@ -182,7 +223,7 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
                    and current['status'] == 'dry_run_filled')
         if not row or (row['status'] not in ('new', 'saved') and not restore):
             raise ValueError('Choose an active Finder job.')
-        if from_review:
+        if from_review or not existing:
             require_review_label(db, scope, job_id)
         if restore or not from_review:
             db.execute("UPDATE finder_jobs SET status='saved',feedback='yes',feedback_at=coalesce(feedback_at,?),note=coalesce(?,note) WHERE scope=? AND id=?",
@@ -210,6 +251,17 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         assessment = json.loads(row['assessment'] or '{}')
         job.update({k: assessment[k] for k in ('salary','employment_type') if not job.get(k) and assessment.get(k)})
         job.update(overall=row['overall'], band=verdict_band(row['overall']) if row['overall'] is not None else None)
+        if not existing and not offline:
+            current_week = week_start((clock or chicago_today)())
+            if monday is not None and monday != current_week:
+                raise WeeklyLimit('Preparation week changed.')
+            monday = current_week
+            used = weekly_ids(db, scope, monday)
+            if job_id in used:
+                raise ValueError('Preparation already queued.')
+            if len(used) >= WEEKLY_LIMIT:
+                raise WeeklyLimit('Weekly preparation limit reached.')
+            db.execute('INSERT INTO weekly_picks VALUES (?,?,?)', (scope, monday, job_id))
         rid = queue(db, scope, job_id, 'prepare', offline, priority=not from_review)
         card = current if existing else {}
         if existing and upgrade:
@@ -937,14 +989,14 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
     return current
 
 
-def saved_ids(store, scope, *, include_new=False, run_id=None):
+def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None):
     labels = labels_for(store, scope)
     criteria = engine_criteria(saved_settings(store, scope))
-    today = datetime.now(timezone.utc).date()
+    today = as_of or datetime.now(timezone.utc).date()
     with store.db() as db:
         visible = visible_job_ids(db, scope)
         rows = db.execute("""SELECT id, posting, overall, status FROM finder_jobs f
-            WHERE scope=? AND (status='saved' OR (? AND status='new')) AND (? IS NULL OR run_id=?)
+            WHERE scope=? AND feedback IS NOT 'no' AND (status='saved' OR (? AND status='new')) AND (? IS NULL OR run_id=?)
             AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind=? AND r.id='finder-'||f.id)
             """, (scope, include_new, run_id, run_id, KIND))
         history = signals(db, scope, today)
@@ -960,19 +1012,85 @@ def saved_ids(store, scope, *, include_new=False, run_id=None):
     return [job_id for job_id, _ in jobs]
 
 
-def queue_found_jobs(store, scope, *, run_id=None):
-    queued = 0
-    ids = saved_ids(store, scope, include_new=True, run_id=run_id)
-    if run_id is None:
-        ids.extend(c['finder_id'] for c in store.all(scope, KIND) if legacy_workday_draft(c))
+def queue_weekly_jobs(store, scope, *, as_of: date, verify_live):
+    return _queue_weekly_jobs(store, scope, as_of, lambda: as_of, verify_live)
+
+
+def _queue_weekly_jobs(store, scope, today, clock, verify_live):
+    monday = week_start(clock())
+    ids = saved_ids(store, scope, include_new=True, as_of=today)
+    with store.db() as db:
+        used = weekly_ids(db, scope, monday)
+    ids = [job_id for job_id in ids if job_id not in used]
+    remaining = WEEKLY_LIMIT - len(used)
+    picked = []
     for job_id in ids:
+        if len(picked) >= remaining:
+            break
         try:
-            enqueue_prep(store, scope, job_id, from_finder=True, from_review=True)
+            if verify_live(job_id) is not True:
+                continue
+        except Exception:
+            # Unavailable verification is not evidence of an open posting.
+            continue
+        try:
+            enqueue_prep(store, scope, job_id, from_finder=True, from_review=True, monday=monday, clock=clock)
+        except WeeklyLimit:
+            break
         except ValueError:
             # Another request can prepare, skip or label this job after the snapshot.
             continue
-        queued += 1
-    return queued
+        picked.append(job_id)
+    return {'total': len(ids), 'picked': picked}
+
+
+def queue_found_jobs(store, scope, *, run_id=None):
+    from .deck_freshness import posting_live
+
+    enabled = settings()['CAREER_ALLOW_LIVE'] == '1'
+    with httpx.Client(timeout=6, follow_redirects=False) as client:
+        def verify_live(job_id):
+            with store.db() as db:
+                row = db.execute('SELECT run_id,route,posting FROM finder_jobs WHERE scope=? AND id=?',
+                                 (scope, job_id)).fetchone()
+            job = json.loads(row['posting'])
+            if row['route'] == 'fixture':
+                return run_id is None or row['run_id'] == run_id
+            if run_id is not None and row['run_id'] == run_id and (job.get('detail_verified') is True or
+                    (row['route'] in ('greenhouse_site_search', 'ashby_site_search') and job.get('discovery_url'))):
+                return True
+            return enabled and posting_live(client, job.get('employer_url') or job['url'])
+
+        # Finder evaluates posting windows in UTC. Only the weekly quota rolls over in Chicago.
+        return _queue_weekly_jobs(store, scope, datetime.now(timezone.utc).date(), chicago_today, verify_live)
+
+
+def save_finder_job(backlog, job_id, note):
+    from .provider_retry import request_after_prep
+
+    store, scope = backlog.store, backlog.scope
+    backlog.mark(job_id, 'yes', note, 'saved', backlog_only=True)
+    card = store.get(scope, KIND, app_id(job_id))
+    if not card:
+        if job_id not in queue_found_jobs(store, scope)['picked']:
+            return
+        card = store.get(scope, KIND, app_id(job_id))
+    if not card or card['status'] != 'preparing' or card.get('answers') or card.get('offline'):
+        return
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        # Historical runs consume capacity but do not authorize a new draft.
+        if not db.execute("SELECT 1 FROM weekly_picks WHERE scope=? AND monday=? AND finder_id=?",
+                          (scope, week_start(chicago_today()), job_id)).fetchone():
+            return
+        # Keep the relative order of queued preparations when promoting a Yes.
+        db.execute("""UPDATE runs SET payload=json_set(payload,'$.priority',1)
+                      WHERE scope=? AND id=? AND status='queued' AND id=(
+                          SELECT id FROM runs WHERE scope=? AND status='queued'
+                          AND json_extract(payload,'$.agent')='apply_deck'
+                          AND json_extract(payload,'$.stage')='prepare'
+                          ORDER BY created_at,id LIMIT 1)""", (scope, card['prep_run_id'], scope))
+    request_after_prep(store, scope, card)
 
 
 def digest(*inputs):
@@ -1089,12 +1207,14 @@ def deck(store, scope):
     with store.db() as db:
         history = signals(db, scope, today)
         run = latest_run(db, scope)
+        monday = week_start(chicago_today())
+        used = weekly_ids(db, scope, monday)
         visible = visible_job_ids(db, scope, include_history=True)
-        rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
+        rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall,feedback FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
         assessments = {}
         found_jobs, outside = [], set()
         by_id = {card['finder_id']: card['job'] for card in cards}
-        for job_id, status, posting, assessment, strengths, gaps, overall in rows:
+        for job_id, status, posting, assessment, strengths, gaps, overall, feedback in rows:
             if job_id in by_id and overall is not None:
                 by_id[job_id].update(overall=overall, band=verdict_band(overall))
             assessments[job_id] = (assessment, strengths, gaps)
@@ -1104,7 +1224,7 @@ def deck(store, scope):
             if status == 'new' and outside_review(job, criteria, today):
                 outside.add(job_id)
             found_jobs.append(dict(id=job_id, status=status, title=job.get('title'), company=job.get('company'),
-                                   excluded=job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
+                                   excluded=feedback == 'no' or job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
     scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history) for c in cards}
 
@@ -1156,11 +1276,12 @@ def deck(store, scope):
             employer_url=job.get('employer_url'), url=record.get('url') or job.get('url'))
         posting['web_fill_supported'] = web_fill_supported(posting)
         pipeline.append(dict(id=record['id'], status=status, job=posting))
-    prepared_ids = {card['finder_id'] for card in cards + skipped_cards if not card.get('can_prepare_workday')}
+    prepared_ids = used | {card['finder_id'] for card in cards + skipped_cards}
     unprepared = sum(job['status'] in ('new', 'saved') and not job['excluded'] and job['id'] not in prepared_ids
                      for job in found_jobs)
     counts = Counter(c['status'] for c in cards)
     return dict(cards=cards, pipeline=pipeline, found_jobs=found_jobs, finder_run=dict(run) if run else None,
+                weekly=dict(monday=monday, found=unprepared + len(used), picked=min(len(used), WEEKLY_LIMIT), limit=WEEKLY_LIMIT),
                 counts=counts, unprepared=unprepared, submit_enabled=submit_enabled(),
                 workday_draft_only=workday_draft_only_enabled(),
                 placeholder_files=dry_run_placeholder_files(), cost_usd=sum(c.get('cost_usd',0) for c in cards))

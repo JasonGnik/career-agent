@@ -80,6 +80,7 @@ export type FinderOutcome = {
   feeds: number; failed_feeds: number; top_reasons: string[];
 };
 export type FinderRun = {
+  preparation?: {found:number; picked:number} | null;
   outcome?: FinderOutcome | null;
   id: string; status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'interrupted';
   message: string; target_count: number; target_roles?: string[]; routes: string[];

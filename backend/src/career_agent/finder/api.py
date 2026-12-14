@@ -53,6 +53,7 @@ def run_view(store, scope, row):
         if outcome and (notice := feed_warning(outcome)) and notice not in message:
             message = notice if row['status'] == 'completed' else ' '.join(filter(None, (message, notice)))
     return {'id': row['id'], 'status': row['status'], 'message': message, 'outcome': outcome,
+            'preparation': row.get('preparation'),
             'target_count': row['criteria']['target_count'], 'target_roles': row['criteria']['target_roles'],
             'routes': row['criteria']['enabled_routes']}
 
@@ -176,10 +177,8 @@ def finder_router(store, scope):
         status = 'saved' if body.feedback == 'yes' else 'skipped'
         try:
             if body.feedback == 'yes':
-                from ..apply_deck import enqueue_prep
-                from ..provider_retry import request_after_prep
-                card = enqueue_prep(store, scope, job_id, from_finder=True, note=body.note)
-                request_after_prep(store, scope, card)
+                from ..apply_deck import save_finder_job
+                save_finder_job(backlog, job_id, body.note)
             else:
                 backlog.mark(job_id, body.feedback, body.note, status, backlog_only=True)
         except ValueError as exc:

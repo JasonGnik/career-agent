@@ -34,6 +34,9 @@ class Store:
               scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
               payload TEXT NOT NULL, created_at TEXT NOT NULL,
               PRIMARY KEY(scope,kind,id));
+            CREATE TABLE IF NOT EXISTS weekly_picks (
+              scope TEXT NOT NULL, monday TEXT NOT NULL, finder_id INTEGER NOT NULL,
+              PRIMARY KEY(scope, monday, finder_id));
             CREATE TABLE IF NOT EXISTS deck_reviews (
               scope TEXT NOT NULL, finder_id INTEGER NOT NULL, fingerprint TEXT NOT NULL,
               payload TEXT NOT NULL, PRIMARY KEY(scope,finder_id));
