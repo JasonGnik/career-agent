@@ -19,7 +19,7 @@ PERSONAL_FACT = re.compile(
     r'(?:work|job|career|professional|industry) (?:history|experience)|years? of experience|'
     r'(?:(?:you|i) (?:have )?|^have |ever |previously )'
     r'(?:(?:ever|previously|already|personally|recently|before|also) )*'
-    r'(?:used|managed|worked|been working|led|built|developed|designed|implemented|operated|supported|held)|'
+    r'(?:used|managed|worked|been working|led|developed|designed|implemented|operated|supported|held)|'
     r'(?:used|worked) (?:before|in the past)|'
     r'did you (?:ever |previously )?(?:use|work|manage|lead|build|develop|design|implement|operate|support|hold)|'
     r'(?:prior|previous|past) use of|'
@@ -42,7 +42,14 @@ PERSONAL_FACT = re.compile(
 )
 
 
-def sensitive_question(field):
+PAST_ACTION = re.compile(
+    r"\b(?:you|i|we)(?:['’]ve| have| had)? (?:previously |once |recently )?"
+    r"(?!interested\b|excited\b|need\b|wanted\b)"
+    r"(?:\w+ed|taught|ran|wrote|made|took|gave|won|drove|grew|built|led|done|been)\b"
+)
+
+
+def sensitive_question(field, *, model_draft=False):
     if field.survey or human_only(field) or normalize(field.section) == 'experience':
         return True
     parts = (field.label, field.section, field.description, field.name, field.id, field.control_id,
@@ -53,6 +60,13 @@ def sensitive_question(field):
         text = re.sub(r'<[^>]+>', ' ', html.unescape(part))
         text = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', text)
         q = normalize(re.sub(r'[_‐‑–—-]', ' ', text))
+        if (field.type in CHOICE_TYPES or model_draft) and (PAST_ACTION.search(q) or re.search(
+                r'\b(?:(?:have|had|did|were) you|(?:has|have|had|did|was|were) your)\b', q)):
+            return True
+        if model_draft and re.search(
+                r"\b(?:(?:a|the|one) time (?:when |where )?you|"
+                r"(?:past|prior|previous|former|last) (?:jobs?|projects?|teams?|work))\b", q):
+            return True
         # Category detection treats any standalone "age" as demographic.
         q = re.sub(r'\b(?:children|kids|students|clients|patients|people|customers|adults|youth) (?:of )?age\b'
                    r'|\bage of (?:your |the )?(?:equipment|computer|laptop|device|vehicle)\b', 'subject', q)
@@ -101,7 +115,11 @@ def needs_confirmation(field, answer):
                 'derived follow-up', 'survey decline', 'document',
             }):
         return False
-    return sensitive_question(field)
+    value = answer.get('value')
+    model_draft = source == 'model draft' and isinstance(value, str) and bool(value)
+    if model_draft and PAST_ACTION.search(normalize(value)):
+        return True
+    return sensitive_question(field, model_draft=model_draft)
 
 
 def choice_proposal(field, answer, evidence):

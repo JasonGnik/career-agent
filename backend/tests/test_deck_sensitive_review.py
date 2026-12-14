@@ -417,3 +417,17 @@ def test_ordinary_choice_needs_only_card_review(store, label):
     assert review(card)['reviewed_answers'] == {label: 'No'}
     decide(store, SCOPE, 1, action='accept', **review(card))
     assert store.claim()
+
+
+def test_workflow_draft_requires_personal_confirmation(store):
+    question = field('Describe a workflow you built.', 'textarea')
+    draft = Answer(source='model draft', value='I built a reporting workflow.')
+    card = prepare(store, URL, question, answers={question.id: draft})
+    assert card['confirmation_ids'] == [question.id]
+    payload = review(card)
+    with pytest.raises(ValueError):
+        decide(store, SCOPE, 1, action='accept', edits=payload['reviewed_answers'], **payload)
+    assert not store.claim()
+    decide(store, SCOPE, 1, action='accept', edits=payload['reviewed_answers'],
+           confirmed_fields=[question.id], **payload)
+    assert store.claim()

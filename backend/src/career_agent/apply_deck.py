@@ -847,7 +847,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             if any(answers[key]['source'] == 'profile.experience_years' for key in blocked):
                 raise ValueError('Confirm the proposed experience range or enter your own answer before approving.')
             if blocked:
-                raise ValueError('Complete required fields by choosing or confirming each sensitive answer.')
+                raise ValueError('Review the proposed answers. Complete required fields by choosing or confirming each sensitive answer.')
             for key in pending:
                 if answers[key]['value']:
                     answers[key] = Answer(reason='No explicit answer provided.').model_dump()
