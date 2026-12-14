@@ -29,7 +29,7 @@ const sections: Partial<Record<Topic, string[]>> = {
 const modes = [
   ['approve_every', 'Approve every job', 'Review each card and choose Yes or No.'],
   ['auto_ready', 'Auto-apply to ready cards', 'Only when there are no open questions.'],
-  ['auto_threshold', 'Auto-apply above a threshold', 'Only ready cards above your Finder threshold.'],
+  ['auto_threshold', 'Auto-apply with a minimum score', 'Lower scores and unscored jobs stay in review.'],
 ];
 
 type Setup = {
@@ -292,10 +292,10 @@ export default function InterviewPage() {
             }}>
               {modes.map(([value, title, note]) => <label className="interview-mode" key={value}>
                 <input type="radio" name="mode" value={value} defaultChecked={field.answer === value} disabled={busy} />
-                <span>{title}<small>{note}</small></span>
+                <span>{title}{value === 'auto_threshold' && ` of ${setup.threshold}/100`}<small>{note}</small></span>
               </label>)}
               <p><strong>{setup.submit_enabled ? 'Live submission is enabled.' : 'Draft only. Live submission is disabled.'}</strong>{' '}
-                Up to {cap ?? setup.policy.daily_apply_cap} per day. Finder threshold {setup.threshold}/100.
+                Up to {cap ?? setup.policy.daily_apply_cap} per day.
                 Automatic applications pause for questions, CAPTCHAs, email codes and missing accounts.</p>
               <button disabled={busy} className="primary-button">Save and open review <ArrowRight size={16} aria-hidden /></button>
             </form> : <Reply key={field.id} field={field} send={answerField} busy={busy} />}

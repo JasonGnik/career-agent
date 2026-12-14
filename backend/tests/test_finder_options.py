@@ -97,7 +97,7 @@ def test_migration_preserves_custom_titles_and_drops_retired_controls():
     saved = migrate(old)
     assert saved.role_categories == ['Data Analyst'] and saved.custom_roles == ['Insights Partner']
     assert saved.cities == ['Chicago, IL', 'Reno'] and saved.remote_regions == ['Brazil']
-    assert (saved.salary_min, saved.target_count, saved.posted_within_days) == (130000, 5, 9)
+    assert (saved.salary_min, saved.target_count, saved.posted_within_days) == (130000, 2, 9)
     assert 'Insights Partner' in saved.role_list
     assert not {'note', 'preferences'} & saved.model_dump().keys()
 
@@ -115,7 +115,7 @@ def test_catalog_and_validation_and_cli_yaml(tmp_path):
     for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
         with pytest.raises(ValidationError):
             Selections(**{field: ['unknown']})
-    for invalid in [{'target_count': 4}, {'salary_min': 300001}, {'custom_roles': ['FDE', 'fde']}]:
+    for invalid in [{'target_count': -1}, {'salary_min': 300001}, {'custom_roles': ['FDE', 'fde']}]:
         with pytest.raises(ValidationError):
             Selections(**invalid)
     path = tmp_path / 'criteria.yaml'
@@ -133,7 +133,7 @@ def test_structured_cli_dry_run_offers_hybrid_jobs_with_no_external_transports(t
     path = tmp_path / 'criteria.yaml'
     path.write_text('role_categories: [Solutions Engineer]\ncities: ["Chicago, IL"]\nworkplace: [Hybrid]\ntarget_count: 5\n')
     assert main(['run', '--dry-run', '--criteria', str(path)]) == 0
-    assert '5/5 new jobs saved' in capsys.readouterr().out
+    assert '20 new jobs saved, 5 judged' in capsys.readouterr().out
 
 
 def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
@@ -152,9 +152,9 @@ def test_default_routes_cap_and_large_target_migration():
     full = derive(Selections(target_count=100, prefer_startups=True))
     assert full.backlog_cap == 120 and full.target_count == 100
     assert migrate(full).target_count == 100 and migrate(full).prefer_startups
-    assert migrate(full.model_copy(update={'target_count': 101})).target_count == 100
+    assert migrate(full.model_copy(update={'target_count': 101})).target_count == 101
     with pytest.raises(ValidationError):
-        Selections(target_count=101)
+        Selections(target_count=-1)
 
 
 @pytest.mark.parametrize('title', [

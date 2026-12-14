@@ -55,7 +55,7 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
         <h3>{field === 'strengths' ? 'Strengths' : 'Gaps'}</h3>
         <ul>{job[field].map((item, index) => <li key={index}>{item}</li>)}</ul>
       </div>)}
-    </section> : <p className="finder-muted">Reviewed before rubric scoring.</p>)}
+    </section> : <p className="finder-muted">Unscored</p>)}
     {!labeling && job.mismatch_flag && <p className="rv-flag"><span aria-hidden>!</span>{job.mismatch_flag}</p>}
     <section className="rv-job" aria-label="Employer posting"><div className="rv-panel-head">
       <h2 className="rv-kicker">Job details</h2><a href={job.employer_url || job.url} target="_blank" rel="noopener noreferrer">

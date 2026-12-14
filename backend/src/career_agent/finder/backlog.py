@@ -1,17 +1,17 @@
 """Candidate-scoped backlog, guarded against concurrent writers by SQLite."""
 import json
 import time
+from dataclasses import asdict
+from datetime import datetime, timezone
 
 import httpx
-
-from .employer_url import demo_board, destination
-from dataclasses import asdict
 
 from ..job_identity import canonical_posting
 from ..store import now
 from .criteria import CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, within_window
+from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
-from .ranking import review_score, signals
+from .ranking import review_score, review_sort_key, signals
 from .model import Scores, verdict_band
 
 SEEN = 'already considered in this run'
@@ -92,8 +92,6 @@ class Backlog:
                 for name in ('assessment', 'job_key', 'normalized_company'):
                     if name not in columns:
                         db.execute(f'ALTER TABLE finder_jobs ADD COLUMN {name} TEXT')
-            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS finder_active_company ON finder_jobs(scope,company_key)
-                          WHERE status IN ('new','saved','applied')""")
             db.execute('CREATE INDEX IF NOT EXISTS finder_job_key ON finder_jobs(scope,job_key)')
             db.execute('CREATE INDEX IF NOT EXISTS finder_normalized_company ON finder_jobs(scope,normalized_company)')
             if 'employer_key' not in columns or migrate:
@@ -106,12 +104,42 @@ class Backlog:
             if 'feedback_at' not in columns:
                 db.execute('ALTER TABLE finder_jobs ADD COLUMN feedback_at TEXT')
             if migrate or 'feedback_at' not in columns or 'job_key' not in columns or 'normalized_company' not in columns:
-                # Old active rows can share the new identity. Preserve their unique legacy company keys.
                 for row in db.execute('SELECT id, posting FROM finder_jobs'):
                     job = json.loads(row['posting'])
                     identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''))
                     db.execute('UPDATE finder_jobs SET job_key=?,normalized_company=? WHERE id=?',
                                (identity, company_key(job['company']), row['id']))
+
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='finder_active_company'").fetchone():
+                db.execute('DROP INDEX finder_active_company')
+                self.restore_trimmed(db, datetime.now(timezone.utc))
+
+    def restore_trimmed(self, db, today):
+        """Only undo score-based overflow documented by the old worker, in the same migration transaction."""
+        from ..ats_schema import parse_deck_posting
+        from .criteria import rejection
+        from .preferences import eligibility, load_preferences
+        from .queue import engine_criteria, saved_settings
+
+        rows = db.execute("""SELECT DISTINCT f.scope,f.id,f.posting FROM events e, json_each(e.payload,'$.trimmed') t
+            JOIN finder_jobs f ON f.scope=e.scope AND f.id=t.value
+            WHERE e.kind='finder_rank' AND f.status='skipped' AND f.feedback IS NULL AND f.note=''
+            AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind='eval_label'
+                AND r.id=cast(f.id AS TEXT) AND json_extract(r.payload,'$.label')='no')""").fetchall()
+        settings = {}
+        for scope, job_id, raw in rows:
+            posting = json.loads(raw)
+            if not within_window(posting.get('posted_at'), 30, today):
+                continue
+            if scope not in settings:
+                settings[scope] = engine_criteria(saved_settings(self.store, scope)), load_preferences(self.store, scope)
+            criteria, preferences = settings[scope]
+            job = JobRecord(**{k: v for k, v in posting.items() if k in JobRecord.__dataclass_fields__})
+            if (criteria.target_roles and rejection(job, criteria, today)) or eligibility(job, preferences)[0]:
+                continue
+            if criteria.auto_apply_only and not parse_deck_posting(posting.get('employer_url') or job.url):
+                continue
+            db.execute("UPDATE finder_jobs SET status='new' WHERE id=?", (job_id,))
 
     def archive_expired(self, criteria, today):
         days = criteria.posted_within_days
@@ -128,16 +156,11 @@ class Backlog:
                            expired)
 
     def known(self, db, key, company, identity=None):
-        rows = db.execute("""SELECT status, (canonical_url=? OR employer_key=? OR job_key=?) AS same_post FROM finder_jobs
-            WHERE scope=? AND (canonical_url=? OR employer_key=? OR job_key=? OR (normalized_company=? AND status!='skipped'))
-            ORDER BY (status='applied') DESC, same_post DESC, (status='skipped')""",
-                          (key,key,identity,self.scope,key,key,identity,company)).fetchall()
-        applied_company = False
-        for r in rows:
-            if r['status'] == 'applied':
-                if r['same_post']:
-                    return APPLIED
-                applied_company = True
+        match = db.execute("""SELECT status FROM finder_jobs
+            WHERE scope=? AND (canonical_url=? OR employer_key=? OR job_key=?)
+            ORDER BY status='applied' DESC, status='skipped' LIMIT 1""", (self.scope, key, key, identity)).fetchone()
+        if match and match['status'] == 'applied':
+            return APPLIED
         # A prepared application or an approval is not evidence of submission.
         applied = db.execute("""SELECT payload FROM records WHERE scope=? AND kind='application' AND
             (nullif(json_extract(payload,'$.submitted_at'),'') IS NOT NULL OR
@@ -152,13 +175,8 @@ class Backlog:
             if company_key(job.get('company') or '') == company:
                 if identity and job.get('title') and job_key(job['company'], job['title'], job.get('url')) == identity:
                     return APPLIED
-                applied_company = True
-        if applied_company:
-            return COMPANY_APPLIED
-        if rows:
-            if rows[0]['same_post']:
-                return SKIPPED if rows[0]['status'] == 'skipped' else LISTED
-            return COMPANY_LISTED
+        if match:
+            return SKIPPED if match['status'] == 'skipped' else LISTED
         return None
 
     def contains(self, key, company):
@@ -168,7 +186,7 @@ class Backlog:
         with self.store.db() as db:
             return self.known(db, key, company, identity)
 
-    def save(self, run_id, job, judgment, key, company, rules=(), *, eligibility_unverified=True, employer=None,
+    def save(self, run_id, job, key, company, rules=(), *, eligibility_unverified=True, employer=None,
              identity=None):
         identity = identity or job_key(job.company, job.title, job.url, job.provider_id)
         employer_key = canonical_posting((employer or {}).get('employer_url') or job.url)
@@ -177,20 +195,30 @@ class Backlog:
             if self.known(db, key, company, identity) or (employer_key and employer_key != key and
                     self.known(db, employer_key, company, identity)):
                 return None
-            assessment = judgment.assessment(job, rules)
-            assessment['eligibility_unverified'] = eligibility_unverified
-            scores = judgment.scores
-            cursor = db.execute("""INSERT INTO finder_jobs
+            assessment = dict(criteria_checks=[check.model_dump() for check in rules],
+                              eligibility_unverified=eligibility_unverified)
+            row = db.execute("""INSERT INTO finder_jobs
                 (scope,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,created_at,assessment,
-                 technical,experience,behavioral,career,overall,strengths,gaps,employer_key,score,tier)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
-                (self.scope, run_id, key, company, company, identity, job.route, json.dumps({**asdict(job), **(employer or {})}), now(),
-                 json.dumps(assessment), scores.technical, scores.experience, scores.behavioral, scores.career,
-                 scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps), employer_key,
-                 # Legacy columns: older readers look at score/tier, so mirror the rubric result there.
-                 round(scores.overall), verdict_band(scores.overall)))
-            row = cursor.fetchone()
+                 employer_key) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                (self.scope, run_id, key, company, company, identity, job.route,
+                 json.dumps({**asdict(job), **(employer or {})}), now(), json.dumps(assessment), employer_key)).fetchone()
             return row[0] if row else None
+
+    def score(self, job_id, job, judgment):
+        from .criteria import CriterionCheck
+
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT assessment FROM finder_jobs WHERE scope=? AND id=?', (self.scope, job_id)).fetchone()
+            assessment = json.loads(row['assessment'])
+            rules = [CriterionCheck(**check) for check in assessment['criteria_checks']]
+            assessment.update(judgment.assessment(job, rules))
+            scores = judgment.scores
+            db.execute("""UPDATE finder_jobs SET assessment=?, technical=?, experience=?, behavioral=?, career=?,
+                overall=?, strengths=?, gaps=?, score=?, tier=? WHERE scope=? AND id=?""",
+                (json.dumps(assessment), scores.technical, scores.experience, scores.behavioral, scores.career,
+                 scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps), round(scores.overall),
+                 verdict_band(scores.overall), self.scope, job_id))
 
     def resolve(self, job_id, *, transport=None):
         with self.store.db() as db:
@@ -218,8 +246,6 @@ class Backlog:
 
     def rank(self, criteria, today, *, trim=True):
         with self.store.db() as db:
-            if trim:
-                db.execute('BEGIN IMMEDIATE')
             rows = []
             visible = visible_job_ids(db, self.scope)
             history = signals(db, self.scope, today)
@@ -240,22 +266,17 @@ class Backlog:
                 row['location'] = display_location(row['location'])
                 row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
                 row['band'] = verdict_band(row['overall']) if row['scores'] else None
-                row['apply_ready'] = bool(row['scores']) and row['overall'] >= criteria.apply_threshold
                 for field in ('strengths', 'gaps'):
                     row[field] = json.loads(row[field]) if row[field] else []
                 row['startup'] = (row['company_type'] == 'startup' if row.get('company_type')
                                   else bool(row.get('startup_evidence')))
                 rows.append(row)
-            rows.sort(key=lambda r: (r['overall'] is None, -(r['overall'] if r['scores'] else r['score'] or 0),
-                                     not criteria.prefers(r['company']),
-                                     not (criteria.prefer_startups and r['startup']), r['canonical_url']))
-            overflow = [(r['id'],) for r in rows[criteria.backlog_cap:]]
-            if trim:
-                db.executemany("UPDATE finder_jobs SET status='skipped' WHERE id=?", overflow)
-        retained = rows[:criteria.backlog_cap]
-        if history:
-            retained.sort(key=lambda r: r.get('rank_score', r['overall']) if r['scores'] else -1, reverse=True)
-        return retained, [row[0] for row in overflow]
+        def priority(row):
+            tie = (not criteria.prefers(row['company']), not (criteria.prefer_startups and row['startup']), row['id'])
+            return review_sort_key(row, tie)
+
+        rows.sort(key=priority)
+        return rows, []
 
     def recheck(self, criteria, today, *, apply=False):
         """Re-run today's hard rules on unreviewed rows. With apply, rows that now fail move from new to skipped."""

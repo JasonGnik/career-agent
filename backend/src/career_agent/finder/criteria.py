@@ -45,7 +45,7 @@ class Criteria(BaseModel):
     # Optional. Entry/Associate searches can veto a pay band that *starts* at or above this.
     # Off by default: a high floor is not treated as senior on its own.
     associate_pay_ceiling: int | None = Field(default=None, ge=0)
-    # Overall rubric score (0-100) at which a saved job counts as worth applying to ("Good Fit" band).
+    # Applies only to consent for automatic submission, never to review.
     apply_threshold: float = Field(default=60, ge=0, le=100)
     # Freehire's own seniority tags hide most US listings (7 vs 158 rule-passing jobs in one week).
     # Off by default: Finder's year, title and pay vetoes do the levelling instead.
@@ -54,11 +54,12 @@ class Criteria(BaseModel):
     seed_boards: list[Term] = Field(default_factory=list)
     must_have_keywords: list[Term] = Field(default_factory=list)
     dealbreakers: list[Term] = Field(default_factory=list)
-    target_count: int = Field(default=20, gt=0)
+    # Limits model judgments per run. Discovery and saving continue after this many.
+    target_count: int = Field(default=20, ge=0)
     per_branch_search_budget: int = Field(default=1, ge=0)
     posted_within_days: int | None = Field(default=None, ge=0)
     preferred_posting_days: int | None = Field(default=None, ge=1)
-    backlog_cap: int = Field(default=120, gt=0)
+    backlog_cap: int = Field(default=120, gt=0)  # Accepted for legacy settings only.
     recency_bonus: float = Field(default=5, ge=0)
     tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
     enabled_routes: list[Term]
@@ -119,7 +120,7 @@ class JobRecord:
     direct_apply: bool = False
 
 
-def age_days(posted_at, today: date):
+def posting_day(posted_at):
     if not posted_at:
         return None
     try:
@@ -128,8 +129,13 @@ def age_days(posted_at, today: date):
         return None
     if value.tzinfo:
         value = value.astimezone(timezone.utc)
+    return value.date()
+
+
+def age_days(posted_at, today: date):
+    published = posting_day(posted_at)
     day = today.date() if isinstance(today, datetime) else today
-    return (day - value.date()).days
+    return (day - published).days if published else None
 
 
 def within_window(posted_at, days, reference):
@@ -282,15 +288,6 @@ def matches_company(company, names):
         return False
     key = company_slug(company) or company.casefold()
     return any((company_slug(name) or name.casefold()) == key for name in names)
-
-
-def review_priority(job, criteria, today):
-    location = words(job.get('location') or '')
-    place = next((i for i, candidate in enumerate(criteria.locations) if words(candidate) <= location),
-                 len(criteria.locations))
-    days = criteria.preferred_posting_days
-    age = age_days(job.get('posted_at'), today) if days else None
-    return place, days is not None and (age is None or not 0 <= age <= days), not criteria.prefers(job.get('company', ''))
 
 
 def site_named(location):

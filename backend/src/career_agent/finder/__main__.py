@@ -21,18 +21,18 @@ def table(headers, rows):
 
 def report(ranked, summary):
     print(f"Run {summary['run_id']}  {summary['stop_reason']}  "
-          f"{summary['overall']['good_saved']}/{summary['target_count']} new jobs saved, "
-          f"{summary['overall'].get('above_threshold', 0)} at or above the apply threshold")
+          f"{summary['overall']['good_saved']} new jobs saved, "
+          f"{summary['overall']['judged']} judged")
     if summary.get('warning'):
         print(summary['warning'])
     for route, reason in summary['disabled_routes'].items():
         print(f'{route}: {reason}')
     print('\nRanked backlog')
-    columns = ('id', 'company', 'title', 'location', 'posted_at', 'route', 'overall', 'band', 'apply_ready',
+    columns = ('id', 'company', 'title', 'location', 'posted_at', 'route', 'overall', 'band',
                'status', 'feedback', 'note', 'url')
     table(columns, [[row[key] for key in columns] for row in ranked])
     print('\nRoute comparison (USD; overall includes the shared title rewrite)')
-    columns = ('scanned', 'jobs_found', 'unique', 'passed_filter', 'judged', 'judge_invalid', 'good_saved', 'above_threshold',
+    columns = ('scanned', 'jobs_found', 'unique', 'passed_filter', 'judged', 'judge_invalid', 'good_saved',
                'llm_usd', 'search_usd', 'held_usd', 'cost_per_good_job')
     rows = []
     for route, stats in [*summary['routes'].items(), ('overall', summary['overall'])]:
@@ -72,9 +72,7 @@ def main(argv=None):
         failing = [r for r in results if r['reason']]
         table(('id', 'status', 'company', 'title', 'overall', 'reason'),
               [[r[k] for k in ('id', 'status', 'company', 'title', 'overall', 'reason')] for r in failing])
-        ready = [r for r in results if not r['reason'] and (r['overall'] or 0) >= criteria.apply_threshold]
-        print(f"\n{len(results)} rechecked · {len(failing)} fail a rule · {len(results) - len(failing)} pass · "
-              f"{len(ready)} pass and score >= {criteria.apply_threshold:g}"
+        print(f"\n{len(results)} rechecked · {len(failing)} fail a rule · {len(results) - len(failing)} pass"
               + (' · failing new jobs moved to skipped' if args.apply else ' · nothing changed (use --apply)'))
         return 0
     if args.command == 'label-load':

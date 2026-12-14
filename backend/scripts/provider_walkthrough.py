@@ -81,7 +81,7 @@ def find(page, store):
             (SCOPE, now(), now()))
     page.goto(BASE + '/finder')
     page.locator('summary').filter(has_text='Search settings').click()
-    page.get_by_role('slider', name='Number of jobs').press('Home')
+    page.get_by_role('slider', name='Max jobs to score').press('Home')
     page.get_by_role('button', name='Find new jobs').click()
     progress = page.get_by_text(re.compile(r'^(Search queued|Finding jobs)'))
     expect(progress).to_be_visible()

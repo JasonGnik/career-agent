@@ -68,7 +68,7 @@ def test_dry_run_supports_both_board_routes(tmp_path):
     criteria = Criteria(enabled_routes=['public_boards', 'ats_board_seed'], auto_apply_only=False,
                         target_roles=['Data Analyst'], locations=['Chicago'], target_count=1)
     rows, summary = run_finder(Store(tmp_path), 'demo', 'test', criteria, dry_run=True)
-    assert len(rows) == 1
+    assert len(rows) == 10 and summary['overall']['judged'] == 1
     assert set(summary['routes']) == set(criteria.enabled_routes)
 
 

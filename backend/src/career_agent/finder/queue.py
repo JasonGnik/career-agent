@@ -98,7 +98,7 @@ def execute_finder(store, run):
                 message += ' ' + warning
     except ProviderLimit as exc:
         retry(store, scope, run_id, payload, exc, provider)
-        return
+        status, message = 'queued', ''
     except ValueError as exc:
         status, message = 'failed', str(exc)
     except Exception as exc:
@@ -113,4 +113,5 @@ def execute_finder(store, run):
         if status == 'completed':
             status = 'partial'
         message += ' Open Application review to retry preparation.'
-    store.finish(scope, run_id, status, {'summary': message})
+    if status != 'queued':
+        store.finish(scope, run_id, status, {'summary': message})

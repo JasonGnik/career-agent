@@ -8,7 +8,7 @@ export type Answer = {value: Value; source: string; reason: string; needs_review
 export type Card = {has_form?: boolean; finder_id: number; version: number; deferred_at?:string; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
   job: Ranking & {brief?: string; required_skills?: Skill[]; preferred_skills?: Skill[];
     company_type?: string | null; company_size?: string | null; title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
-    salary?: string; overall?: number; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};
+    salary?: string; overall?: number | null; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};
     description?: string | null; posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
@@ -124,8 +124,7 @@ export const reviewable = (card: Card) => card.status === 'awaiting_answer' ||
     (boardName(card.job) === 'Workday' ? !!card.form || card.has_form !== undefined : card.has_form ?? !!card.form?.fields.length));
 
 export function reviewStack(cards: Card[]) {
-  const fit = (card: Card) => card.job.rank_score ?? card.job.overall ?? -1;
-  const ready = cards.filter(reviewable).sort((a,b) => fit(b) - fit(a));
+  const ready = cards.filter(reviewable);
   const waiting = ready.filter(card => card.status === 'awaiting_answer')
     .sort((a,b) => (a.deferred_at ?? '').localeCompare(b.deferred_at ?? ''));
   return [...ready.filter(card => card.status !== 'awaiting_answer'), ...waiting];

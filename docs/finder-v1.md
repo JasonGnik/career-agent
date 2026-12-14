@@ -1,6 +1,6 @@
 # Finder v1
 
-Finder searches for a target number of new jobs using the criteria you enter in the web form or a private CLI settings file. Finder reads company boards and direct public search results, checks each opening against your rules, and asks a model to judge only the survivors. A passing job reaches SQLite while its search branch is still running. At the end you see the ranked backlog and what each route cost.
+Finder searches for new jobs using the criteria you enter in the web form or a private CLI settings file. Finder reads company boards and direct public search results, checks each opening against your rules, and asks a model to judge only the survivors. A passing job reaches SQLite while its search branch is still running. At the end you see the ranked backlog and what each route cost.
 
 ## Try it offline
 
@@ -75,15 +75,16 @@ flowchart TD
     DIRECT --> M
     E --> M["Match role, seed or rewritten title"]
     M -->|match| J["Normalize the job and clean the posting text"]
-    J --> D["Check identity and reserve a target slot"]
+    J --> D["Check posting identity"]
     D --> R["Check criteria and optional link"]
-    R --> L["Score four dimensions"]
+    R --> A["Save immediately with unique keys"]
+    A --> L["Score four dimensions if budget allows"]
     UPL["Resume file or pasted text"] --> EXT["Extract cited resume facts"]
     EXT --> P["Scoped SQLite profile facts"]
     P --> L
-    L -->|valid scores| A["Save immediately with unique keys"]
+    L -->|valid scores| Q
     A --> Q["SQLite backlog"]
-    Q --> K["Rank and cap"]
+    Q --> K["Rank by posting day and fit"]
     K --> T["Ranked table and route comparison"]
     T --> H["Run summary in SQLite"]
     Q --> U["User yes/no and note"]
@@ -107,42 +108,11 @@ flowchart TD
 | Immediate save, rank, labels and agreement | `finder/backlog.py` owns the Finder table. `store.py` supplies the existing scoped database, event log and spending ledger. |
 | Reports and demo | `finder/graph.py` builds the route summary. `finder/__main__.py` prints both tables and handles commands. `finder/demo.py` supplies the offline responses. |
 
-### How the branches share one target
+### How the branches share a scoring budget
 
-In `backend/src/career_agent/finder/graph.py:272`, Finder interleaves the source queries. Greenhouse, Ashby and LinkedIn guest each take one title per branch. Freehire can search five alternatives together. Eight rewritten titles produce two Freehire branches by default.
+Up to 12 workers search in parallel. Workers check posting URLs, then apply the hard rules and check requisitions, company/title keys and long-form mirrors. SQLite checks identity again under a write lock. Multiple openings at the same employer can coexist.
 
-```python
-                queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
-                           for source in active]
-                branches = [Branch(self, query, source) for group in zip_longest(*queries)
-                            for source, query in zip(active, group) if query is not None]
-                self.fan_out(branches)
-```
-
-The dispatcher in `backend/src/career_agent/finder/graph.py:317` runs these lines.
-
-```python
-        with ThreadPoolExecutor(max_workers=min(12, len(branches))) as pool:
-            # Submit each title/source pair once. Any branch can fill every remaining slot.
-            futures = [pool.submit(branch.run) for branch in branches]
-            # Wait for all workers (including in-flight requests) before totaling costs and ranking.
-            for future in futures:
-                future.result()
-```
-
-| Line in `backend/src/career_agent/finder/graph.py` | What happens |
-| --- | --- |
-| 317 | Open a pool of up to 12 worker threads. Other workers can search while one waits for an employer feed. |
-| 319 | Submit every branch once. Each worker follows its own search results and can keep finding jobs while another source is empty or slow. |
-| 321–322 | Wait for every submitted branch to finish so ranking and cost totals include completed work from all routes. |
-
-For a target of ten, one branch can supply all ten jobs. The workers coordinate through three steps.
-
-1. **Reserve before judging.** Under the lock at `backend/src/career_agent/finder/graph.py:75`, a worker checks the canonical posting URL, normalized company and remaining capacity. Line 85 reserves one slot for that company. A slot is available only while saves plus reservations are below the target.
-2. **Release or count the save.** At `backend/src/career_agent/finder/graph.py:99`, the worker releases the reservation. A rejection frees the slot for another job. A successful SQLite insert counts as one save, regardless of the overall score. While every remaining slot is reserved, line 69 makes workers wait before starting another search.
-3. **Stop together.** At `backend/src/career_agent/finder/graph.py:101`, the final save signals the global stop. Line 63 sets the event and line 64 wakes waiting workers. The branch loop at line 210 checks before taking its next opening. A spending cap also signals a stop. If every branch uses up its searches or runs out of supply first, Finder ranks the jobs it already has and reports how many it saved.
-
-SQLite performs a second check in a write transaction. A unique canonical URL and a unique active-company index protect the backlog across simultaneous CLI processes. The pre-judge reservation belongs to one run, so two independent processes could both pay for a judgment while only one saves the job. Finder also checks submitted applications in the existing local tracker. Skipping a job keeps its posting identity in history and frees the company for another opening.
+Finder saves each surviving posting before asking the model for a score. The workers share a limit of `target_count` postings to judge. Once they reach it, they keep saving matches without scores. Each source still has its search budget. Provider and spending limits can interrupt a run.
 
 ## Edit the criteria
 
@@ -160,16 +130,16 @@ The web card starts with 13 unselected role chips and an empty city list. The ba
 | Minimum base salary | `salary_min` → `salary_min` | Annual USD in $10,000 steps up to $300,000. Zero becomes no floor (`null`). Before judging, Finder rejects comparable annual USD base pay when its stated maximum is below the floor. A range reaching the floor stays eligible. A lower bound alone, missing pay, unknown units and non-USD pay also stay eligible. |
 | Prefer startups | `prefer_startups` | Off by default. An evidenced startup wins an exact overall-score tie. Freehire’s company type takes priority. When it is absent, the judge can cite a short phrase in the posting identifying the employer as a startup. |
 | Posted within | `posted_within_days` | Any time, 24 hours, 3, 7, 14 or 30 days. Structured runs use elapsed time from the run start. A date without a time uses midnight UTC. With a limit, undated and future postings are excluded. |
-| Number of jobs | `target_count` | Seek 5–100 new matches. Default 20. |
+| Max jobs to score | `target_count` | Default 20. Use zero to skip judging. |
 | Sources | `routes` → `enabled_routes` | Freehire defaults on. Greenhouse, Ashby and LinkedIn guest default off. At least one must be enabled. |
 
 **Experience levels.** The highest selected level sets the maximum required years. Internship allows 1 year, Entry 3, Associate 4, and Mid-Senior 12. Director and Executive have an open ceiling.
 
 With **Entry + Associate**, the maximum is four years. A requirement of five years or more fails the filter. Finder uses Freehire’s stated experience minimum when the description omits years. Senior (including Sr.), staff, lead, principal, director, VP, vice president, chief, head of and engineering management titles are excluded. Project, technical project, implementation and program managers remain eligible. Internship titles require selecting Internship when a level filter is active. For nonconsecutive selections, the judge assesses the listed bands individually.
 
-Web searches allow up to three Tavily searches per title and board source, keep up to 120 active backlog jobs, and estimate each Tavily credit at $0.008. A branch can exhaust its distinct search queries before it reaches three. The default run spending cap is $1.
+Web searches allow up to three Tavily searches per title and board source and estimate each Tavily credit at $0.008. A branch can exhaust its distinct search queries before it reaches three. The default run spending cap is $1.
 
-**Existing settings and CLI files.** Previously selected roles and cities reappear on the new card, including custom titles. Older notes, preferences and advanced settings are ignored for web searches. An older experience ceiling uses the nearest finite band when possible. Remote regions and posting ages outside the presets remain selected dropdown options. Counts are bounded to 5–100. Salary floors round up to the next $10,000, to a maximum of $300,000. Explicit options in private CLI files still apply to CLI searches.
+**Existing settings and CLI files.** Previously selected roles and cities reappear on the new card, including custom titles. Older notes, preferences and advanced settings are ignored for web searches. An older experience ceiling uses the nearest finite band when possible. Remote regions and posting ages outside the presets remain selected dropdown options. Salary floors round up to the next $10,000, to a maximum of $300,000. Explicit options in private CLI files still apply to CLI searches.
 
 The existing `criteria.example.yaml` and legacy CLI files keep their original rule semantics, including hard keyword checks and UTC calendar-day recency. The CLI also accepts flat structured YAML. This example sets the same choices as the UI.
 
@@ -196,7 +166,7 @@ routes: [freehire_search]
 
 Freehire’s search results can carry employer type and salary currency, period and bounds in the posting enrichment. [Freehire API reference](https://freehire.me/docs/api)
 
-Direct searches use no Tavily credits. Every job still goes through the same rules, fit judge and shared run budget. Search requests carry titles and search facets. Each model call requests one named tool with a validated schema. Finder disables Haiku 5.5 thinking for these calls. Only the judge receives candidate qualification facts, identified by their local fact IDs. The judge scores the cleaned posting excerpt against the candidate's qualifications and preferences. The posting, discovery URL and board remain inspectable alongside the separate model assessment.
+Direct searches use no Tavily credits. Every job still goes through the same rules and shared run budget. Search requests carry titles and search facets. Each model call requests one named tool with a validated schema. Finder disables Haiku 5.5 thinking for these calls. Only the judge receives candidate qualification facts, identified by their local fact IDs. The judge scores the cleaned posting excerpt against the candidate's qualifications and preferences. The posting, discovery URL and board remain inspectable alongside the separate model assessment.
 
 ### Scoring and eligibility
 
@@ -209,7 +179,7 @@ The scoring dimensions follow the ai-job-search rubric. Each is an integer from 
 | Behavioral / culture | 15% | Evidence in the posting about the candidate’s preferred work environment |
 | Career alignment | 30% | Tasks, career direction and potential for growth |
 
-The derived bands are **Strong Fit** at 75+, **Good Fit** at 60 to below 75, **Moderate Fit** at 45 to below 60, **Weak Fit** at 30 to below 45, and **Poor Fit** below 30. Every valid score is eligible for saving. The judge supplies one to three plain-text strengths and gaps each, grounded in the cleaned posting and candidate evidence. Links and posting markup invalidate the bullets.
+The derived bands are **Strong Fit** at 75+, **Good Fit** at 60 to below 75, **Moderate Fit** at 45 to below 60, **Weak Fit** at 30 to below 45, and **Poor Fit** below 30. Only the four scores must validate. Finder shortens display fields and omits malformed items. The judge supplies one to three plain-text strengths and gaps each, grounded in the cleaned posting and candidate evidence. Links and posting markup invalidate the bullets.
 
 Before paying for a judgment, Finder checks title and seniority exclusions, required years, location, comparable salary floor, aggregator employers, missing descriptions, dealbreakers, required keywords and posting dates. It also checks explicit clearance and citizenship requirements, work authorization and statements that the employer cannot sponsor a visa. Known conflicts each have a distinct rejection reason. For example, a candidate authorized to work in the US who needs no sponsorship passes a US work-authorization requirement. A strict US citizenship condition is checked separately against the citizenship field. A country-only location such as `United States; United States` with unknown workplace qualifies for a matching remote region. A local city search still requires city evidence.
 
@@ -241,9 +211,9 @@ Without the file, Finder reads usable facts in the candidate scope. It reads cou
 
 ### Ranking and history
 
-Finder sorts by descending overall score. With **Prefer startups** enabled, a verified startup wins a tie. Canonical URL provides stable ordering for remaining ties. Posting age still controls the date filter. The legacy `recency_bonus` setting is accepted for compatibility and has no effect on rank. Historical jobs keep their original evidence, review status and IDs. They follow rubric-scored jobs, ordered by their legacy numeric score, and their cards identify the missing rubric assessment.
+Review starts with the newest UTC posting day. Within a day, Finder orders jobs by feedback-adjusted score, highest first, then unscored jobs. Undated postings come last when the search allows them. The automatic submission minimum applies only when the candidate chooses that policy.
 
-Ranking uses the whole active backlog, so it can include jobs saved by previous criteria. New discovery uses the current file. When the cap is exceeded the lowest-ranked records become `skipped` and keep their judgments and feedback for evaluation. `new` and `saved` appear in the ranked table. A locally marked `applied` job continues to block new openings at its company.
+The backlog has no size limit. Older settings can still contain `backlog_cap`. On upgrade, Finder checks the job IDs recorded as trimmed in previous ranking events. It restores eligible postings from the last 30 days with no feedback, note or negative evaluation label. It preserves explicit decisions.
 
 ## Read the route comparison
 
@@ -265,17 +235,16 @@ The finished card reads `finder_summary.outcome` in SQLite. It shows scanned, ti
 | --- | --- |
 | already considered in this run | The same posting URL was encountered again or a matching job key already reached this run’s judge. |
 | already in your list | The canonical URL or company/title key matches a recorded active posting. |
-| already have a role at this company in your list | A different opening at that company has status new or saved. |
 | previously skipped this posting | The posting itself was skipped. Another role at that employer remains eligible. |
-| already applied to this posting / already applied at this company | Finder status is applied, or the application tracker has submission evidence. |
+| already applied to this posting | Finder status is applied, or the application tracker has submission evidence. |
 
 Finder uses the supplied employer display name when available and separates recognizable words in board slugs. If only a known job board such as Energy Jobline ZR is named as the employer, the posting gets a dedicated aggregator rejection. Location rules use the full source string, including LinkedIn metro labels. A US-remote selection admits US remote work alongside the selected local cities. Location rejection events include the source label. Review cards collapse repeated locations and show a count for longer lists.
 
-The additional job key matches variations in employer spacing and common attached legal suffixes, including `Invenergy` and `invenergyllc`. A separate trailing AI, ML or Labs qualifier is stripped. For example, `Giga AI` and `Giga` share an identity while `OpenAI` stays intact. It folds punctuation and accents, distinguishes C++ from C#, and adds a hash when a long key is shortened. When a name or title cannot be represented faithfully in ASCII, the key uses the source ID or canonical URL. Existing rows are backfilled without merging historical records. The write transaction checks both identities and the one-active-role-per-company rule.
+The additional job key matches variations in employer spacing and common attached legal suffixes, including `Invenergy` and `invenergyllc`. A separate trailing AI, ML or Labs qualifier is stripped. For example, `Giga AI` and `Giga` share an identity while `OpenAI` stays intact. It folds punctuation and accents, distinguishes C++ from C#, and adds a hash when a long key is shortened. When a name or title cannot be represented faithfully in ASCII, the key uses the source ID or canonical URL. Existing rows are backfilled without merging historical records. The write transaction checks both identities.
 
 The posting guard removes hidden Unicode and concealed HTML text. Visible instructions such as “ignore previous instructions” also raise a flag. The judge receives the cleaned excerpt and can still score the opening. A flagged job displays **This posting contains unusual instructions** in its employer details. Its decision events store a flag without copying the description.
 
-**Scanned** counts all rows in each feed read. **Found** counts rows with matching titles, including matches left unprocessed when another branch fills the target. The same board can appear in more than one branch. **Unique** counts rows admitted after identity and company checks. **Passed filter** counts the survivors of the deterministic rules and any requested link check. **Judged** counts postings evaluated, including final invalid results. Finder retries an invalid or truncated structured answer once, within the run budget. Both attempts are metered. **Invalid** counts postings still unreadable after the retry. An isolated failure appears in the reason counts and the search continues. An unreadable-judgment warning and partial outcome require more than half of judged postings to fail, including the case where every judgment failed. Feed errors and budget stops retain their own reporting. Valid overlong summaries and checklist notes are shortened and traced with `truncated: true`. **Saved** counts successful inserts. These are counts for this run. The ranked backlog can have a different size.
+**Scanned** counts all rows in each feed read. **Found** counts rows with matching titles. The same board can appear in more than one branch. **Unique** counts rows admitted after identity checks. **Passed filter** counts the survivors of the deterministic rules and any requested link check. **Judged** counts postings evaluated, including final invalid results. Finder retries an invalid or truncated structured answer once, within the run budget. Both attempts are metered. **Invalid** counts postings still unreadable after the retry. A failed judgment leaves the saved job unscored. An unreadable-judgment warning and partial outcome require more than half of judged postings to fail, including the case where every judgment failed. Feed errors and budget stops retain their own reporting. Valid overlong summaries and checklist notes are shortened and traced with `truncated: true`. **Saved** counts successful inserts. These are counts for this run. The ranked backlog can have a different size.
 
 Cost per saved job divides settled LLM and estimated search costs by new jobs saved. For example, $0.02 of judging and one $0.008 credit for one save gives $0.028 per saved job. A route with zero saves displays a dash. The overall row includes the shared rewrite once. A held reservation indicates uncertain billing and is shown separately. The paid provider's usage trace is the place to inspect an interrupted request.
 

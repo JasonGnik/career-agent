@@ -77,7 +77,7 @@ Under **Daily apply cap and automation**, choose how the worker handles ready ca
 
 - **Ask me every time** defaults to manual approval.
 - **Apply to ready cards** requires zero open questions.
-- **Apply above my Finder threshold** also requires a score at or above the saved threshold.
+- **Auto-apply with a minimum score** requires a score at or above the saved threshold for automatic submission. Lower scores and unscored jobs remain in review.
 
 The worker checks existing and new cards. It pauses for a missing account, CAPTCHA,
 or email code. Automatic approval uses the same checks as **Yes**. Without live

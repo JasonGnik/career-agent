@@ -82,7 +82,7 @@ test('résumé prefill, quick choices and threshold policy save the profile with
   await click('20');
   await expect(page.getByRole('radio', { name: /Approve every/ })).toBeChecked();
   await expect(page.getByText(/Draft only/)).toBeVisible();
-  await page.getByText('Auto-apply above a threshold').click();
+  await page.getByRole('radio', { name: /Auto-apply with a minimum score of 80\/100/ }).click();
   await page.getByRole('button', { name: /Save and open/ }).click();
   await expect(page).toHaveURL(/\/apply$/);
   expect(writes.slice(0, 2)).toEqual(['POST profile/import/resume', 'PATCH profile/facts/email-id']);
@@ -100,7 +100,7 @@ test('résumé prefill, quick choices and threshold policy save the profile with
   await page.goto('/interview#automation');
   await expect(page.getByRole('button', { name: '20', pressed: true })).toBeVisible();
   await click('20');
-  await expect(page.getByRole('radio', { name: /above a threshold/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /minimum score/ })).toBeChecked();
   await topic(page, 'contact');
   await click('Skip question');
   await expect(reply).toHaveValue('edited@example.test');

@@ -57,7 +57,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvaila
     if (pathname.endsWith('/events')) {
       if (state.finish) {
         run.status = 'completed';
-        run.outcome = { scanned: 5, title_matched: 3, reason_counts: {'title outside selected roles': 2}, judged: 2, saved: 2, cost_usd: .03, feeds: 3, failed_feeds: 0, top_reasons: ['title outside selected roles'] };
+        run.outcome = { scanned: 5, title_matched: 3, reason_counts: {'title outside selected roles': 2}, judged: 0, saved: 2, cost_usd: .03, feeds: 3, failed_feeds: 0, top_reasons: ['title outside selected roles'] };
       }
       return route.fulfill({ json: { run, events: events.filter(e => e.id > Number(searchParams.get('after'))
         && (state.finish || e.id <= (state.showSkip ? 3 : 2))), has_more: false } });
@@ -79,7 +79,7 @@ test('application search stays editable after a run and links to the review deck
   await expect(page.getByRole('heading', {name:'Search criteria'})).toBeVisible();
   await expect(page.getByText('Last search · 2 jobs saved')).toBeVisible();
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
-  const count = page.getByRole('slider', {name:'Number of jobs'});
+  const count = page.getByRole('slider', {name:'Max jobs to score'});
   await count.press('Home');
   await count.press('ArrowRight');
   const saved = page.waitForResponse(response =>
@@ -89,10 +89,10 @@ test('application search stays editable after a run and links to the review deck
   state.started = state.finish = false;
   await page.reload();
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
-  await expect(count).toHaveValue('6');
+  await expect(count).toHaveValue('1');
   await page.getByRole('button', {name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
-  expect(state.criteria?.target_count).toBe(6);
+  expect(state.criteria?.target_count).toBe(1);
   state.finish = true;
   await expect(page.getByText('Last search · 2 jobs saved')).toBeVisible();
   await expect(page.getByRole('link', {name:'Review jobs'})).toHaveAttribute('href', '/apply');
@@ -103,10 +103,10 @@ test('search progress is compact and job decisions stay in Apply, including afte
   await page.goto('/finder');
   await expect(page.getByText('Spend cap $0.75 per run')).toBeVisible();
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
-  await page.getByRole('slider', {name: 'Number of jobs'}).press('Home');
+  await page.getByRole('slider', {name: 'Max jobs to score'}).press('Home');
   await page.getByRole('button',{name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
-  expect(state.criteria).toEqual({ ...criteria, target_count: 5 });
+  expect(state.criteria).toEqual({ ...criteria, target_count: 0 });
   await expect(page.getByRole('button', {name:'Find new jobs'})).toBeDisabled();
   await expect(page.getByText('Freehire · 1',{exact:true})).toBeHidden();
   await page.getByText('Finding jobs · 1 job saved').click();
@@ -124,7 +124,7 @@ test('search progress is compact and job decisions stay in Apply, including afte
   state.finish = true;
   const summary = page.getByText('Last search · 2 jobs saved');
   await expect(summary).toBeVisible();
-  await expect(page.getByText(/Scanned 5 jobs · 3 title-matched · 2 judged · 2 saved/)).toBeVisible();
+  await expect(page.getByText(/Scanned 5 jobs · 3 title-matched · 0 judged · 2 saved/)).toBeVisible();
   await page.reload();
   await expect(summary).toBeVisible();
   await expect(page.getByText(/Scanned 5 jobs/)).toBeHidden();
@@ -164,7 +164,7 @@ test('switching to Freehire alone unlocks Find new jobs without Tavily', async (
   await expect(find).toBeDisabled();
   await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
   await expect(find).toBeEnabled();
-  await page.getByRole('slider', {name: 'Number of jobs'}).press('End');
+  await page.getByRole('slider', {name: 'Max jobs to score'}).press('End');
   const startup = page.getByRole('button', {name: 'Prefer startups'});
   await expect(startup).toHaveAttribute('aria-pressed', 'false');
   await startup.click();

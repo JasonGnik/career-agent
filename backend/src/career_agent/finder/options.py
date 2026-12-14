@@ -93,7 +93,7 @@ class Selections(BaseModel):
     salary_min: int = Field(default=0, ge=0, le=300000)
     posted_within_days: int | None = Field(default=None, ge=0)
     preferred_posting_days: int | None = Field(default=None, ge=1)
-    target_count: int = Field(default=20, ge=5, le=100)
+    target_count: int = Field(default=20, ge=0)
     routes: list[Term] = Field(default_factory=lambda: list(DEFAULT_ROUTES))
 
     @model_validator(mode='before')
@@ -232,4 +232,4 @@ def migrate(c: Criteria) -> Selections:
                       preferred_companies=unique(c.preferred_companies),
                       auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,
                       posted_within_days=c.posted_within_days, preferred_posting_days=c.preferred_posting_days,
-                      target_count=max(5, min(100, c.target_count)), routes=[r for r in c.enabled_routes if r in ROUTES])
+                      target_count=c.target_count, routes=[r for r in c.enabled_routes if r in ROUTES])
