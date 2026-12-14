@@ -1,6 +1,7 @@
 """Draft from explicit facts and saved answers. Keep the evidence decision for each field."""
 from collections import Counter
 from collections.abc import Callable
+from datetime import date
 import re
 from urllib.parse import urlsplit
 
@@ -10,7 +11,7 @@ from .application_judgment import confirmed_equivalent, normalize, question_cate
 from .ats_consent import hispanic_or_latino_question, human_only, restrictive_agreement_answer
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
-from .confirmed_memory import question_family, confirmed_question, family_matches
+from .confirmed_memory import RESIDENCE_COMPONENTS, question_family, confirmed_question, family_matches
 from .profile_import import STATE_ABBREVIATIONS
 from .profile_projection import application_evidence, country_name
 from .writing import check_numbers
@@ -306,7 +307,7 @@ def outside_applicant_section(field):
     if not section or _APPLICANT_SECTION.fullmatch(section):
         return False
     family = question_family(field.label)
-    if family and family.topic in ('contact', 'linkedin', 'legal name', 'middle name', 'preferred name'):
+    if family and family.topic in ('employment', 'familiarity', 'contact', 'linkedin', 'legal name', 'middle name', 'preferred name'):
         return True
     return bool(_OTHER_PERSON.search(section))
 
@@ -314,22 +315,61 @@ def outside_applicant_section(field):
 _CONFLICT = 'Your saved answers disagree. Review the conflicting facts in your profile.'
 
 
+def residence_conflict(parts, profile):
+    values = {part: {normalize(profile[part])} if profile.get(part) else set() for part in parts}
+    for label, text in profile.get('answers', {}).items():
+        fact = question_family(label)
+        if not fact or fact.topic != 'contact' or not text.strip():
+            continue
+        fields = RESIDENCE_COMPONENTS.get(fact.intent, (fact.intent,))
+        if not values.keys() & set(fields):
+            continue
+        components = text.split(',') if len(fields) > 1 else [text]
+        if len(components) != len(fields):
+            return True
+        for key, component in zip(fields, components):
+            if key in values:
+                values[key].add(normalize(component))
+    return any(len(group) > 1 for group in values.values())
+
+
 def conflicting_answers(label, profile):
     answers = profile.get('answers', {})
-    matches = family_matches(label, answers)
-    if not matches:
+    if not answers:
         return False
-    values = {answers[key].strip() for key in matches}
+    values = {answers[key].strip() for key in family_matches(label, answers)}
     fact = question_family(label)
+    if fact and fact.topic == 'contact':
+        parts = RESIDENCE_COMPONENTS.get(fact.intent, (fact.intent,))
+        if any(part in ('city', 'state', 'country') for part in parts) and residence_conflict(parts, profile):
+            return True
     if fact:
         field = {'linkedin': 'linkedin_url', 'notice': 'notice_period'}.get(fact.topic)
-        if fact.topic == 'contact':
+        if fact.topic in ('contact', 'employment'):
             field = 'phone' if fact.intent == 'mobile' else fact.intent
             if field == 'full' and profile.get('first_name') and profile.get('last_name'):
                 values.add(f"{profile['first_name']} {profile['last_name']}")
         if field and not fact.unit and profile.get(field):
             values.add(profile[field].strip())
     return len(values) > 1
+
+
+def compatible_answer(kind, text):
+    value = text.strip()
+    if kind == 'number':
+        return bool(re.fullmatch(r'[+-]?(?:\d+\.?\d*|\.\d+)', value))
+    if kind == 'date':
+        try:
+            return date.fromisoformat(value).isoformat() == value
+        except ValueError:
+            return False
+    if kind == 'email':
+        return bool(re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value))
+    if kind == 'phone':
+        return bool(re.fullmatch(r'\+?[\d ().-]+', value) and sum(c.isdigit() for c in value) >= 7)
+    if kind == 'url':
+        return bool(re.fullmatch(r'(?:https?://)?[\w.-]+\.[a-zA-Z]{2,}(?:/\S*)?', value))
+    return True
 
 
 def memory_question(field: FormField, answers: dict[str, str]) -> str | None:
@@ -342,6 +382,8 @@ def memory_question(field: FormField, answers: dict[str, str]) -> str | None:
             r'question_[0-9]+|cards\[[a-f0-9-]{36}\]\[field[0-9]+\]', field.id)):
         return field.id
     original = confirmed_question(field.label, answers)
+    if original and not compatible_answer(field.type, answers[original]):
+        return None
     if original and field.type == 'single_select':
         # An opaque option ID is local to its form. Only the displayed answer transfers.
         if not any(normalize(o.label) == normalize(answers[original]) for o in field.options):

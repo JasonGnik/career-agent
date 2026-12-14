@@ -51,6 +51,8 @@ finder-preferences.json
 
 # Private Apply deck inputs and browser evidence.
 apply-profile.json
+apply-profile.*.json
+!apply-profile.example.json
 provider.json
 letter-template.md
 apply-documents/

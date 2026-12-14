@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from .career_interview import PROMPTS as INTERVIEW_PROMPTS, _answer_fact, _money, _question_identity, next_questions
-from .deck_answers import private_profile
+from .deck_answers import private_profile, profile_filename
 from .finder.options import ROLES, Selections, migrate, unique
 from .finder.preferences import load_preferences
 from .finder.queue import parse_settings, stored_settings
@@ -102,8 +102,8 @@ def interview_facts(store, scope):
 
     add('Finder', _finder_answers(store.get(scope, 'settings', 'finder_criteria')))
     root = store.app_path.parent
-    add('Apply profile', _apply_answers(root / 'apply-profile.json'))
-    if (root / 'finder-preferences.json').is_file():
+    add('Apply profile', _apply_answers(root / profile_filename(store, scope)))
+    if scope == 'local-candidate' and (root / 'finder-preferences.json').is_file():
         try:
             us = load_preferences(store, scope).work_authorization.get('united states')
         except (ValueError, OSError):

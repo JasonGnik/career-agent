@@ -8,7 +8,7 @@ from .ats_consent import human_only
 from .ats_drafting import LABELS, _fact
 from .ats_schema import FormField
 from .deck_answers import (ApplyProfile, configured_answer, estimated_salary, load_profile, matching_rule,
-                           private_profile, writable_letter)
+                           private_profile, profile_filename, writable_letter)
 from .file_io import atomic_write
 from .deck_defaults import default_file
 from .deck_template import LEGACY_SLOTS, template_letter
@@ -112,12 +112,12 @@ def template_path(store):
     return private_apply_path(store, 'letter-template.md')
 
 
-def profile_path(store):
-    return private_apply_path(store, 'apply-profile.json')
+def profile_path(store, scope):
+    return private_apply_path(store, profile_filename(store, scope))
 
 
 def intake(store, scope):
-    private = private_profile(profile_path(store))
+    private = private_profile(profile_path(store, scope))
     profile, _, cfg = load_profile(store, scope)
     path = template_path(store)
     template = (path if path.is_file() else default_file('letter-template.md')).read_text(encoding='utf-8')
@@ -134,7 +134,7 @@ def save_intake(store, scope, key, value):
         atomic_write(template_path(store), value + '\n')
         return {'value': value}
 
-    path = profile_path(store)
+    path = profile_path(store, scope)
     with private_apply_path(store, 'apply-profile.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         private = private_profile(path)
@@ -181,7 +181,7 @@ def save_intake(store, scope, key, value):
 
 
 def manual_materials(store, scope, card):
-    private = private_profile(profile_path(store))
+    private = private_profile(profile_path(store, scope))
     profile, _, cfg = load_profile(store, scope)
     rows = answer_rows(store, scope, profile, cfg, private)
     answers = {r['label']: r['value'] for r in rows if r['value'] and not r['id'].startswith(('salary_', 'bank:'))}
