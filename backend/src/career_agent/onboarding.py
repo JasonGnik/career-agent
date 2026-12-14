@@ -9,6 +9,7 @@ from .deck_answers import answer_key, answer_memory, matching_rule, private_prof
 from .finder.options import ROLES, Selections, migrate, unique
 from .finder.preferences import load_preferences
 from .finder.queue import parse_settings, stored_settings
+from .intake_claims import OFFICE_KEY
 from .profile_facts import profile_facts
 from .profile_import import location_parts
 from .profile_projection import flatten_application, usable
@@ -109,6 +110,8 @@ def interview_facts(store, scope):
             facts.append(dict(id=None, key=key, value=value, source_kind=source, category=key.split('.')[0],
                               confidence=1, status='active'))
 
+    if any(f['key'] == OFFICE_KEY and usable(f) and f['value'] == 'Yes' for f in facts):
+        add('Work preferences', {'application.willing_to_relocate': True})
     add('Finder', _finder_answers(store.get(scope, 'settings', 'finder_criteria')))
     root = store.app_path.parent
     add('Apply profile', _apply_answers(root / profile_filename(store, scope)))

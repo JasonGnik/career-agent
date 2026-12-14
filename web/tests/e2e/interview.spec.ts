@@ -426,3 +426,23 @@ test('returning remote-only candidates keep their location answer', async ({ pag
   await expect(page.getByRole('heading', { name: 'You’re all caught up.' })).toBeVisible();
   expect(writes).toEqual([]);
 });
+
+test('single-job follow-ups stay available outside the shared interview', async ({ page }) => {
+  await setup(page);
+  const question = {
+    token: 'a', cards: 1, required_count: 1, finder_id: 1, version: 1, field_id: 'example',
+    companies: ['Test Studio'], count: 1, options: ['Yes', 'No'], drafts: [],
+    can_dictate: false, occurrences: [{ finder_id: 1, field_id: 'example' }],
+  };
+  await page.route('**/api/apply-deck/missing-facts', route => route.fulfill({ json: { facts: [
+    { ...question, job_specific: true, label: 'Can you work the schedule for this opening?' },
+    { ...question, token: 'b', label: 'Which degree have you completed?' },
+  ] } }));
+  await page.goto('about:blank');
+  await page.goto('/interview#missing');
+  await expect(page.getByRole('heading', { name: 'Which degree have you completed?' })).toBeVisible();
+  await click(page, 'Job-specific questions · 1');
+  await expect(page.getByRole('heading', { name: 'Can you work the schedule for this opening?' })).toBeVisible();
+  await click(page, 'Missing facts · 1');
+  await expect(page.getByRole('heading', { name: 'Which degree have you completed?' })).toBeVisible();
+});

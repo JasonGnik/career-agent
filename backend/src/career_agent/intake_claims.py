@@ -42,7 +42,7 @@ def history_slot(field):
                         r'end-date-month|end-date-year)-(\d+)', field.name)
 
 
-def intake_key(field, job, response):
+def intake_key(field, job, response, *, canonical_interview=False):
     """Refine existing reuse boundaries. Share exact employer history and policy across its openings."""
     if not response:
         return None
@@ -50,7 +50,7 @@ def intake_key(field, job, response):
     company = normalize(job['company'])
     section = field.section
     scope = response
-    if (company and not field.description and field.type in ('boolean', 'single_select')
+    if (canonical_interview and company and not field.description and field.type in ('boolean', 'single_select')
             and re.fullmatch(rf'have you (?:ever |previously )?interviewed (?:at|with|for) '
                              rf'(?:{re.escape(company)}|us|our company)(?: before)?', q)):
         scope = ('previous-interview', company)
@@ -120,4 +120,4 @@ def shared_key(field, job, response):
             and field.type in ('number', 'text') and re.fullmatch(r'(start|end)-(month|year)--0', field.name)
             and answer_format(field) in ('month', 'year')):
         return 'application.response.education-' + field.name
-    return intake_key(field, job, response)
+    return intake_key(field, job, response, canonical_interview=True)

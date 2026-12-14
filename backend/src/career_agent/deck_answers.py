@@ -21,7 +21,7 @@ from .ats_schema import ApplicationForm
 from .candidate_memory import candidate_answer, private_evidence
 from .confirmed_memory import question_family
 from .deck_greenhouse import hosted_answer
-from .deck_choices import CHOICE_PROPOSAL
+from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED
 from .deck_defaults import default_file
 from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, experience_proposal,
                                    experience_range_proposal,
@@ -30,7 +30,7 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
 from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
 from .finder.salary import AMOUNT, amount
-from .intake_claims import OFFICE_KEY, intake_key, shared_key, valid_value
+from .intake_claims import OFFICE_KEY, intake_key, office_preference, shared_key, valid_value
 from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
@@ -1005,7 +1005,7 @@ def record_card_edit(db, scope, card, field, value, stamp):
 
 def response_draft(field, fact):
     if fact['key'] == OFFICE_KEY and fact['value'] != 'Yes':
-        return None
+        return Answer(source=REVIEW_REQUIRED, reason='Your work preference is to decide separately for each job.')
     if value := remembered_choice(field, fact['value']):
         citation = {k: fact[k] for k in ('id', 'source_kind', 'source_ref', 'key')}
         if fact['source_kind'] == 'interview':
@@ -1615,7 +1615,9 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
             continue
         elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg, country=country,
                                                    profile=profile)) is not None:
-            if resolved.source == 'answer memory' and resolved.value:
+            if (resolved.source == 'answer memory' and resolved.value
+                    or resolved.source in ('workplace proposal', 'standard answer')
+                    and OFFICE_KEY in facts.get('responses', {}) and office_preference(f)):
                 resolved = interview_draft(f, job, facts, memories) or resolved
             a = resolved
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):

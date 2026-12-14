@@ -318,6 +318,8 @@ def test_repeated_confirmations_only_change_named_jobs(client):
     assert client.post(endpoint, json=body).json()['cards'] == 2
     assert client.post(endpoint, json=body).status_code == 409
     assert client.get('/profile').json()['facts'] == before
+    private = store.all(LOCAL_SCOPE, 'card_answer')
+    assert {(r['source_ref'], r['quote']) for r in private} == {('finder-1/story', 'No'), ('finder-2/story', 'No')}
     assert not store.all(LOCAL_SCOPE, 'apply_answer')
     assert not store.all(LOCAL_SCOPE, 'submission_attempt')
     assert {c['finder_id']: c['answers']['story']['value'] for c in details(client)} == {
@@ -421,7 +423,7 @@ def test_job_specific_workplace_decisions_are_never_promoted(client):
     assert save_entries(client, (q, OFFICE_REVIEW)).json()['fields'] == 0
     add_card(store, 2, 'Are you comfortable working in person five days a week?', 'boolean')
     assert not client.get(FACTS).json()['facts']
-    assert all(not a['answers']['story']['value'] for a in store.all(LOCAL_SCOPE, 'apply_card'))
+    assert all(not c['answers']['story']['value'] for c in details(client))
     assert client.get(FACTS, params={'finder_id': 1}).json()['facts']
 
 

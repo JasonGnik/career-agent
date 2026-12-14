@@ -157,7 +157,9 @@ def test_unexplained_skip_excludes_same_vacancy_under_alternate_listing(store):
     fact, = profile_facts(store, LOCAL_SCOPE)
     assert fact['value']['employer_key'] == key and fact['value']['deprioritize'] == []
     assert fact['source_kind'] == 'finder_skip'
-    assert backlog.duplicate_reason(key, original['company'])
+    assert backlog.duplicate_reason(key, original['company']) == 'previously skipped this posting'
+    with pytest.raises(ValueError):
+        backlog.mark(1, 'yes', '', 'saved')
     assert saved_ids(store, LOCAL_SCOPE, include_new=True) == [3]
     rows, _ = backlog.rank(Criteria(enabled_routes=[]), datetime.now(timezone.utc).date())
     assert [row['id'] for row in rows] == [3]

@@ -168,7 +168,8 @@ class Backlog:
     def known(self, db, key, company, identity=None):
         match = db.execute("""SELECT status FROM finder_jobs
             WHERE scope=? AND (canonical_url=? OR employer_key=? OR job_key=?)
-            ORDER BY status='applied' DESC, status='skipped' LIMIT 1""", (self.scope, key, key, identity)).fetchone()
+            ORDER BY status='applied' DESC, (status='skipped' AND feedback IS 'no') DESC, status='skipped'
+            LIMIT 1""", (self.scope, key, key, identity)).fetchone()
         if match and match['status'] == 'applied':
             return APPLIED
         # A prepared application or an approval is not evidence of submission.
@@ -314,11 +315,15 @@ class Backlog:
         return results
 
     def mark(self, job_id, feedback, note, status=None, *, backlog_only=False):
+        if feedback == 'no' and status is None:
+            status = 'skipped'
         with self.store.db() as db:
             row = db.execute("""UPDATE finder_jobs SET feedback_at=CASE WHEN feedback IS ? THEN feedback_at ELSE ? END,
                                 feedback=?,note=COALESCE(?,note),status=COALESCE(?,status)
-                                WHERE scope=? AND id=? AND (?=0 OR status='new' OR status=?)""",
-                             (feedback, now(), feedback, note, status, self.scope, job_id, backlog_only, status))
+                                WHERE scope=? AND id=? AND (?=0 OR status='new' OR status=?)
+                                  AND (status!='skipped' OR feedback IS NOT 'no' OR ?)""",
+                             (feedback, now(), feedback, note, status, self.scope, job_id, backlog_only, status,
+                              status == 'skipped' and feedback == 'no'))
             if not row.rowcount:
                 raise ValueError('Unknown Finder job ID in this candidate scope')
             if status == 'skipped' and feedback == 'no':

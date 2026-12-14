@@ -82,7 +82,7 @@ def signals(db, scope, today):
             continue
         job = json.loads(row['posting'])
         yes = row['feedback'] == 'yes'
-        reason = '' if yes else row['note'].partition(' · ')[0]
+        reason = '' if yes else (row['note'] or '').partition(' · ')[0]
         if reason == 'Other':
             continue
         feature = FEATURES.get(reason, 'similar roles')
@@ -123,9 +123,10 @@ def review_score(job, job_id, history):
     if not delta:
         return {}
     reasons = ', '.join(key for key, amount in changes.items() if amount)
+    reason = f'{delta:+g} points from your feedback on {reasons}'
     if base is None:
-        return dict(rank_adjustment=delta, rank_reason=f'{delta:+g} points from your feedback on {reasons}')
-    return dict(rank_score=round(base + delta, 2), rank_reason=f'{delta:+g} points from your feedback on {reasons}')
+        return dict(rank_adjustment=delta, rank_reason=reason)
+    return dict(rank_score=round(base + delta, 2), rank_reason=reason)
 
 
 def review_sort_key(job, tie_breaker):
