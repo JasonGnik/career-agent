@@ -106,16 +106,17 @@ def test_prohibited_drafting_spends_nothing(letter):
 
 
 def test_minimal_profile_never_inherits_example_attestations(tmp_path):
+    from career_agent.api import LOCAL_SCOPE
     from career_agent.deck_answers import load_profile
     from career_agent.deck_intake import intake, save_intake
     from career_agent.store import Store
 
     store = Store(tmp_path)
     (tmp_path / 'apply-profile.json').write_text('{"first_name":"Morgan"}')
-    save_intake(store, 'candidate', 'email', 'morgan@example.invalid')
-    profile, _, cfg = load_profile(store, 'candidate')
+    save_intake(store, LOCAL_SCOPE, 'email', 'morgan@example.invalid')
+    profile, _, cfg = load_profile(store, LOCAL_SCOPE)
     assert profile['first_name'] == 'Morgan' and profile['email'] == 'morgan@example.invalid'
     assert not cfg.previous_employers and not cfg.current_company and not cfg.standard_answers
     assert cfg.needs_sponsorship is None and cfg.work_authorized_us is None
-    rows = {row['id']: row['value'] for row in intake(store, 'candidate')['answers']}
+    rows = {row['id']: row['value'] for row in intake(store, LOCAL_SCOPE)['answers']}
     assert not rows['rule:clearance_eligible'] and not rows['rule:travel_amount']

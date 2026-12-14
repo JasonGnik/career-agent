@@ -18,6 +18,7 @@ from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _countr
 from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
+from .candidate_memory import candidate_answer, private_evidence
 from .confirmed_memory import question_family
 from .deck_greenhouse import hosted_answer
 from .deck_choices import CHOICE_PROPOSAL
@@ -34,7 +35,7 @@ from .posting_guard import clean_posting
 from .profile_facts import profile_facts
 from .profile_projection import country_name, usable
 
-CONFIRMED_MEMORY_VERSION = 5
+CONFIRMED_MEMORY_VERSION = 6
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
 EXPORT_ELIGIBILITY = 'deemed-export-license-eligibility'
 FULL_TIME_DEGREE_ENROLLMENT = 'current-full-time-degree-enrollment'
@@ -114,6 +115,12 @@ class ApplyProfile(ApplicationProfile):
         return value.strip() if isinstance(value, str) else value
 
 
+def profile_filename(scope):
+    if scope == 'local-candidate':
+        return 'apply-profile.json'
+    return 'apply-profile.' + hashlib.sha256(scope.encode()).hexdigest() + '.json'
+
+
 def private_profile(path):
     if not path.is_file():
         return ApplyProfile(use_example_answers=False)
@@ -122,7 +129,7 @@ def private_profile(path):
 
 def load_profile(store, scope, today=None):
     root = store.app_path.parent.resolve()
-    path = root / 'apply-profile.json'
+    path = root / profile_filename(scope)
     private = private_profile(path)
     defaults = (ApplyProfile.model_validate_json(default_file('apply-profile.json').read_text())
                 if private.use_example_answers else ApplyProfile())
@@ -956,7 +963,7 @@ def response_key(field, job, *, legacy=False):
     if (not legacy and not field.description and not field.section and key == label_key(label)
             and (fact := question_family(label)) and fact.topic in {
                 'notice', 'preferred name', 'GRE', 'education', 'degree', 'license', 'driving',
-                'car', 'vehicle', 'transportation', 'offers', 'offer deadline'}):
+                'car', 'vehicle', 'transportation', 'offers', 'offer deadline', 'GPA', 'employment', 'familiarity'}):
         key = answer_key('confirmed-v1\n' + '\n'.join(astuple(fact)))
     if field.type in ('boolean', 'single_select'):
         options = ['yes', 'no'] if field.type == 'boolean' else [normalize(o.label) for o in field.options if o.value]
@@ -979,8 +986,18 @@ def response_draft(field, fact):
 
 
 def deck_evidence(rows, profile, store=None, scope=None):
-    evidence = draft_evidence(rows, profile)
     if store:
+        rows = [row for row in rows if row['scope'] == scope]
+    evidence = draft_evidence(rows, profile)
+    blocked = {row['key'] for row in rows if row['status'] in ('conflict', 'declined')}
+    for row in rows:
+        if row['key'].startswith('skills.') and row['key'] not in blocked and usable(row):
+            evidence.setdefault('profile.skill.' + normalize(row['value']), []).append(row)
+    if store:
+        filename = profile_filename(scope)
+        private = private_profile(store.app_path.parent / filename)
+        for path, citations in private_evidence(private, profile, rows, filename).items():
+            evidence.setdefault(path, citations)
         for path, sources in maintained_evidence(store, scope, facts=rows).items():
             if profile.get('answers', {}).get(path.removeprefix('profile.answers.')) == sources[0]['value']:
                 evidence.setdefault(path, sources)
@@ -1122,6 +1139,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         row = responses.get(response_key(field, job, legacy=True)) or responses.get(response_key(field, job))
         if row and (draft := response_draft(field, row)):
             return draft
+    if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
+        return answer
     if (country == 'United States' and country_name(profile.get('country') or '') == 'United States'
             and (state := normalize(profile.get('state') or '')) and state not in ('mt', 'montana')
             and 'work and reside from one of' in q and 'approved locations' in q
@@ -1409,6 +1428,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            if candidate and source == 'candidate memory':
+                stored = answers[field.id] = Answer().model_dump()
             if candidate and source in ('saved_answer', 'memory conflict'):
                 answers[field.id] = Answer().model_dump()
                 pending.append(field)

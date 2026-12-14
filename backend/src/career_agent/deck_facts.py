@@ -146,7 +146,9 @@ def missing_facts(store, scope, finder_id=None):
         group['required'] |= field.required
         group['count'] += 1
         group['occurrences'].append(dict(finder_id=card['finder_id'], field_id=field.id))
-    return sorted(groups.values(), key=lambda group: (not group['required'], -group['count'],
+    # The global interview asks only about blockers. Card review still offers optional fields.
+    visible = (group for group in groups.values() if finder_id is not None or group['required'])
+    return sorted(visible, key=lambda group: (not group['required'], -group['count'],
                                                        not group['can_dictate']))
 
 

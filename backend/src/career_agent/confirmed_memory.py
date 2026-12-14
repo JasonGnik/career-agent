@@ -38,7 +38,7 @@ _PREFIXES = {
         "we'd appreciate it if you could", 'could you take a moment to', 'please take a moment to',
     ),
     'request': (
-        'provide', 'provide us with', 'providing', 'enter', 'state', 'share', 'share with us',
+        'insert', 'provide', 'provide us with', 'providing', 'enter', 'state', 'share', 'share with us',
         'sharing', 'add', 'paste', 'specify', 'list', 'indicate', 'indicating', 'confirm',
         'confirming', 'confirm for us', 'give us', 'give', 'tell us', 'telling us', 'tell me',
         'let us know', 'letting us know', 'let me know', 'type', 'type in', 'fill in', 'fill out',
@@ -64,6 +64,8 @@ def _unwrap(q: str) -> str:
             kind = _PREFIX.get(words[offset:offset + size])
             if kind:
                 break
+        if words[offset:offset + 2] == ('state', 'of'):
+            break
         if not kind or (kind == 'question' and (modal or requested)):
             break
         offset += size
@@ -111,6 +113,12 @@ def _wording(label: str) -> str:
         q = re.sub(rf"[, ]+\(?(?:{_OPTIONAL}|please|here|below|with us|in the (?:field|box|space) "
                    r"(?:provided|below)|thank you)\)?$", "", q).rstrip('?.:! ')
     q = _unwrap(q)
+    q = re.sub(r"^(?:what|which) (?:is|would be) (?:your |the )?", "", q) if 'offer' not in q else q
+    q = re.sub(r"^(?:what|which) (.+?) (?:do you|would you) prefer to be (?:called|addressed) by$", r"preferred \1", q)
+    q = re.sub(r"^how (?:may|can|should|would) (?:we|you like us to) (?:refer to|address|call) you$", "preferred name", q)
+    q = re.sub(r"^(?:are you|you are) (?:currently )?in possession of ", "have ", q)
+    q = re.sub(r"^is it (?:the case|true) that ", "", q)
+    q = re.sub(r"^you have (?:ever )?(?=taken|sat |completed|written)", "have you ", q)
     q = re.sub(r"^currently,? ", "", q)
     q = re.sub(r" currently$", "", q)
     q = re.sub(r"^whether ", "", q)
@@ -137,6 +145,11 @@ def _wording(label: str) -> str:
 
 
 def _name(q: str) -> Fact | None:
+    if re.fullmatch(r"if you have a middle name,? what is it|have a middle name\? if so,? (?:please )?"
+                    r"(?:provide|enter|share) it", q):
+        return Fact('middle name')
+    q = re.sub(r"^(?:what|which) (?:first )?name (?:would you (?:like|prefer) to go by|"
+               r"(?:can|should|may) we use (?:when|in) addressing you)$", "preferred name", q)
     q = re.sub(r"\b(?:entire|complete)\b", "full", q)
     q = re.sub(r"\b(?:given|first) name that you prefer\b", "preferred name", q)
     q = re.sub(r"^(?:full )?(?:legal )?middle name(?: in full| spelled out)$", "middle name", q)
@@ -147,14 +160,16 @@ def _name(q: str) -> Fact | None:
     q = re.sub(r"\bnickname\b", "name", q)
     q = re.sub(r"\bexactly as ", "as ", q)
     q = re.sub(r"\bas it is ", "as ", q)
-    q = re.sub(r"\bon (?:your )?(?:passport|official documents|government documents|legal documents)$", "on id", q)
+    q = re.sub(r"\bon (?:your )?(?:passport|official documents|government documents|legal documents|government issued identification)$", "on id", q)
     q = re.sub(r"\bname\(s\)", "names", q)
     if re.fullmatch(r"(?:full )?(?:legal middle|middle legal|middle) names?", q):
         return Fact('middle name')
     if q == 'middle initial':
         return Fact(q)
+    q = re.sub(r"^name in full as ", "full name as ", q)
+    q = re.sub(r"^(?:full )?legal name (?:as (?:it )?appears )?on id$", "full legal name", q)
     original = q
-    q = re.sub(r"[, ]+\(?(?:(?:including|include|with|inclusive of) (?:your )?middle names?(?: if applicable)?|"
+    q = re.sub(r"[, ]+\(?(?:(?:including|include|with|inclusive of) (?:(?:your|any) )?middle names?(?: if applicable)?|"
                r"first,? middle,? (?:and |& )?(?:last|family)(?: names?)?)\)?$", "", q)
     q, official = re.subn(r"[, ]+\(?as (?:it )?(?:appears|appearing|shown|listed|printed|stated|written|found) on "
                           r"(?:your )?(?:government(?: issued)? |official )?(?:photo )?(?:id|identification)\)?$", "", q)
@@ -182,6 +197,12 @@ def _name(q: str) -> Fact | None:
 
 
 def _notice(q: str) -> Fact | None:
+    q = re.sub(r"\b(?:would|will) you be (?:contractually )?(?:required|obliged) to ", "must you ", q)
+    q = re.sub(r"\bare you contractually required to ", "must you ", q)
+    q = re.sub(r"^how much notice do you owe ", "notice required by ", q)
+    q = re.sub(r"^(?:how much|what) notice (?:is|would be) required (?:of|from) you$", "notice period", q)
+    q = re.sub(r"^(?:length|duration) of (?:your |the )?(?:current )?notice period$", "notice period", q)
+    q = re.sub(r"^(?:what|how long) (?:is|would be) (?:your |the )?", "", q)
     q = re.sub(r" (?:before (?:you )?(?:leave|leaving|resign|resigning)(?: (?:your )?(?:current )?job)?)$", "", q)
     q = re.sub(r"\b(?:advance warning|advance notice|prior notice|notification period)\b", "notice", q)
     q = re.sub(r"\b(?:notice time|notice duration|period of notice)\b", "notice period", q)
@@ -221,12 +242,16 @@ _INTENTS = {
 
 
 def _mobility(q: str) -> Fact | None:
+    q = re.sub(r"^(?:willing|open) to (?:working|work) ", "willing to work ", q)
+    q = re.sub(r"^(?:able|available) to (?:attend|work out of) (?:the |our )?office", "able to work onsite", q)
+    q = re.sub(r" (?:on )?([1-7]) days? (?:out of )?every week$", r" \1 days weekly", q)
     q = re.sub(r"^(?:would you|you would) (?:be happy to|be willing to|consider) ", "consider ", q)
     q = re.sub(r"^would you (?:relocate|move)\b", "willing to relocate", q)
     q = re.sub(r"^is (?:a )?(?:move|relocation) (?:an option|something you are open to)(?: for you)?$", "open to relocation", q)
     q = re.sub(r"^(?:have the ability to|in a position to) ", "able to ", q)
     q = re.sub(r"^(?:have the flexibility to|free to) work ", "available to work ", q)
     q = re.sub(r"^(?:willing|open) to (?:a )?change of location$", "willing to relocate", q)
+    q = re.sub(r"^(willing|open) to (?:move|relocate|moving|relocating) to a new location$", r"\1 to relocate", q)
     q = re.sub(r"\b(?:move|moving|relocating)\b", "relocation", q)
     q = re.sub(r"\b(?:relocation aid|aid with relocation|help with relocation)\b", "relocation help", q)
     q = re.sub(r"\b(?:assistance|support|help) relocation$", "relocation help", q)
@@ -281,6 +306,9 @@ def _mobility(q: str) -> Fact | None:
 
 
 def _offers(q: str) -> Fact | None:
+    q = re.sub(r"\boffers? of employment\b", "job offers", q)
+    q = re.sub(r"^in receipt of ", "have ", q)
+    q = re.sub(r"\bdates? (?:by|before) which you (?:must|need to|have to) respond to ", "deadlines for ", q)
     q = re.sub(r"\b(?:other|competing|pending) (?:job )?offer(?:s)? (?:that )?(?:require|requiring) (?:a|your) (?:decision|response)$", "offer", q)
     q = re.sub(r"\b(?:time limits?|deadlines?) (?:associated with|related to|attached to|tied to) ", "deadline for ", q)
     if 'deadline' not in q and re.search(r"\b(?:upcoming|coming up)\b", q):
@@ -323,6 +351,9 @@ def _offers(q: str) -> Fact | None:
 
 
 def _transport(q: str) -> Fact | None:
+    q = re.sub(r"\bvalid licen[cs]e to drive$", "valid driving license", q)
+    q = re.sub(r"\b(?:that|which) is currently valid$", "that is valid", q)
+    q = re.sub(r"^there a car (?:that )?you own$|^own your own car$", "own a car", q)
     q = re.sub(r"^have (?:any )?access to (?:the use of )?a car$", "have access to a car", q)
     q = re.sub(r"^is there a car (?:that )?you can use$", "have access to a car", q)
     q = re.sub(r"^have (?:your )?own car$", "own a car", q)
@@ -371,7 +402,7 @@ def _gre(q: str) -> Fact | None:
     q = re.sub(r"\b(?:the |your )?gre(?: exam| test)?\b", "gre", q)
     q = re.sub(r"^has gre (ever )?been (\w+) by you$", r"\1\2 gre", q)
     if re.fullmatch(r"(?:have you |have )?(?:ever )?(?:taken|sat(?: for)?|written|completed) gre|"
-                    r"did you (?:take|sit(?: for)?|complete|write) gre|gre (?:taken|completed)", q):
+                    r"did you (?:ever )?(?:take|sit(?: for)?|complete|write) gre|gre (?:taken|completed)", q):
         return Fact('GRE', 'taken')
     q = re.sub(r"^what (?:was|were) (?:your |the )?", "", q)
     q = re.sub(r"\b(?:total|overall|combined) ", "", q)
@@ -382,12 +413,15 @@ def _gre(q: str) -> Fact | None:
     if m := re.fullmatch(r"gre (verbal|quantitative|analytical writing)(?: reasoning)? score", q):
         return Fact('GRE', m[1])
     q = re.sub(r"^(?:what score did you (?:get|receive|earn|achieve|obtain)|"
-               r"(?:what|how) did you (?:score|get)|score (?:received|earned|obtained)) ", "score ", q)
+               r"(?:what|how) did you (?:score|get|earn)|score (?:received|earned|obtained)) ", "score ", q)
     if q in ('gre score', 'score on gre', 'score for gre'):
         return Fact('GRE', 'score')
 
 
 def _education(q: str) -> Fact | None:
+    q = re.sub(r" (?:on a full time basis|as a full time student)$", " full time", q)
+    q = re.sub(r"^(?:what|which) is (?:your |the )?highest ", "highest ", q)
+    q = re.sub(r"^highest (.+?) (?:that )?(?:you have|you) (?:successfully )?(?:earned|completed|attained|received|obtained)$", r"highest \1", q)
     q = re.sub(r"^highest (?:level of )?(?:formal )?education (?:you have |you )?(?:successfully )?finished$", "highest education", q)
     q = re.sub(r"\b(?:highest completed level|highest level completed) of ", "highest level of ", q)
     q = re.sub(r"\b(?:level of educational attainment|level of formal schooling)\b", "level of education", q)
@@ -426,6 +460,8 @@ def _enrollment(q: str) -> Fact | None:
 
 
 def _adjustments(q: str) -> Fact | None:
+    q = re.sub(r"\b(?:to attend|to participate in) an interview$", " for the interview", q)
+    q = re.sub(r" (?:to (?:enable|allow) you to|in order to|to) (?:participate|take part) in ", " during ", q)
     q = re.sub(r"\b(?:accessibility|access) (?:related )?(?:adjustments?|accommodations?)\b", "adjustment", q)
     q = re.sub(r"\b(?:accessibility|access) (?:support|assistance|needs?|requirements?|arrangements?)\b", "adjustment", q)
     q = re.sub(r"\b(?:reasonable |accessibility |special )?(?:adjustments?|accommodations?)\b", "adjustment", q)
@@ -450,6 +486,67 @@ def _adjustments(q: str) -> Fact | None:
     q = re.sub(r" (?:(?:be )?(?:needed|required|necessary)|(?:that )?you (?:need|require))$", "", q)
     if re.fullmatch(r"(?:(?:need|have) (?:us to make )?)?(?:any |an? |some )?adjustment", q):
         return Fact('adjustments', stage=stage[1] if stage else '')
+
+
+RESIDENCE_COMPONENTS = {
+    'city_state': ('city', 'state'),
+    'city_country': ('city', 'country'),
+    'city_state_country': ('city', 'state', 'country'),
+}
+
+_RESIDENCE = {
+    'city': 'city', 'state': 'state', 'country': 'country',
+    'city and state': 'city_state', 'city, state': 'city_state',
+    'city and country': 'city_country', 'city, country': 'city_country',
+    'city, state and country': 'city_state_country', 'city, state, country': 'city_state_country',
+    'city, state, and country': 'city_state_country',
+}
+
+
+def _residence(q: str) -> Fact | None:
+    q = re.sub(r"\s*&\s*", " and ", q)
+    q = re.sub(r"^(?:what|which|in what|in which) (.+?) (?:do you (?:currently )?(?:live|reside)|"
+               r"are you (?:currently )?(?:living|residing|based|located))(?: in)?$", r"current \1", q)
+    q = re.sub(r"^(?:where (?:are you (?:currently )?(?:based|located|living|residing)|"
+               r"do you (?:currently )?(?:live|reside))|(?:current )?location)\??[, ]+\((.+)\)$", r"current \1", q)
+    q = re.sub(r"^(.+) (?:of (?:current )?residence|(?:where |in which |that )?you (?:currently )?"
+               r"(?:live|reside)(?: in)?)$", r"current \1", q)
+    if q.startswith('current ') or ',' in q or q == 'city and state':
+        if key := _RESIDENCE.get(q.removeprefix('current ')):
+            return Fact('contact', key)
+    if re.fullmatch(r"where (?:do you (?:currently )?(?:live|reside)|"
+                    r"are you (?:currently )?(?:living|residing|located|based))", q):
+        return Fact('contact', 'location')
+
+
+def _personal(q: str) -> Fact | None:
+    if match := re.fullmatch(r"(?:a )?(?:(?:link|url|hyperlink) (?:to|for|of) (?:your )?)?"
+                             r"(github|linkedin|portfolio|personal website)(?: profile| page)?"
+                             r"(?: \(?(?:profile )?(?:link|url)\)?)?", q):
+        if match[1] == 'linkedin':
+            return Fact('linkedin')
+        return Fact('contact', {'github': 'github_url', 'portfolio': 'portfolio_url',
+                                'personal website': 'website'}[match[1]])
+    if re.fullmatch(r"(?:what is )?(?:the )?(?:earliest|soonest|first available) (?:possible )?"
+                    r"(?:start date|date (?:on which |that )?you (?:can|could|would be able to|are available to) "
+                    r"(?:start|begin)(?: work| working| a new role)?)|"
+                    r"when (?:can you |could you |(?:would you be|are you) (?:able|available) to )"
+                    r"(?:start|begin)(?: work| working| a new role)?", q):
+        return Fact('contact', 'start_date')
+    if re.fullmatch(r"(?:name of (?:your )?)?current (?:employer|company)|"
+                    r"who (?:is your current employer|do you (?:currently )?work for)", q):
+        return Fact('employment', 'current_company')
+    if re.fullmatch(r"current (?:job |position )?title|title at your current (?:company|employer)", q):
+        return Fact('employment', 'current_title')
+    if match := re.fullmatch(r"(?:familiar with|have familiarity with) "
+                             r"([a-z][a-z0-9+#.]*(?: [a-z0-9+#.]+){0,3})", q):
+        if not re.search(r"\b(?:not|and|or|without|never|only|other|their|our|your|this|that)\b", match[1]):
+            return Fact('familiarity', match[1])
+    if match := re.fullmatch(r"(?:what (?:is|was) (?:your )?)?(?:(overall|cumulative|unweighted|weighted) )?"
+                             r"(undergraduate|graduate|high school|college) (?:gpa|grade point average)"
+                             r"(?: (?:on a |\()([0-9.]+) scale\)?)?", q):
+        return Fact('GPA', match[1] or '', stage=match[2], unit=match[3] or '')
+    return _residence(q)
 
 
 def _parse(q: str) -> Fact | None:
@@ -521,9 +618,7 @@ def question_family(label: str) -> Fact | None:
     if re.search(r"\b(?:accommodations?|adjustments?)\b", q) and re.search(
             r"\byou (?:please )?(?:provide|make|offer)\b", normalize(label)):
         return None
-    if 'offer' not in q:
-        q = re.sub(r"^(?:what|which) (?:would be|is) (?:your |the )?", "", q)
-    return _CONTACT_KEYS.get(q) or _parse(q)
+    return _CONTACT_KEYS.get(q) or _personal(q) or _parse(q)
 
 
 def family_matches(question: str, answers: Mapping[str, str]) -> list[str]:

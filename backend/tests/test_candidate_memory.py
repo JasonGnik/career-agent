@@ -1,0 +1,185 @@
+import json
+
+import pytest
+
+from career_agent.api import LOCAL_SCOPE
+from career_agent.applications import save_application_profile
+from career_agent.apply_deck import review_profile
+from career_agent.ats_drafting import Answer, draft_form
+from career_agent.ats_schema import ApplicationForm, FormField, Option
+from career_agent.deck_answers import draft_answers, load_profile, refresh_profile_answers
+from career_agent.memory_maintenance import maintain_due, maintained_answers
+from career_agent.profile_facts import candidate_profile, edit_fact, profile_facts
+from career_agent.store import Store
+
+JOB = dict(company='Example Studio', url='https://example.org/jobs/1')
+
+
+def form_for(label, kind='text', **kwargs):
+    field = FormField(id='q', name='q', label=label, type=kind, raw_type=kind, required=True, **kwargs)
+    return ApplicationForm(ats='greenhouse', board='fixture', job_id='1', title='Engineer',
+                           apply_url=JOB['url'], source_url='', fields=[field])
+
+
+def new_answer(store, scope, form):
+    profile, files, cfg = load_profile(store, scope)
+    return draft_answers(store, scope, form, JOB, profile, files, cfg)[0]['q']
+
+
+def test_scoped_compound_residence_tracks_pending_and_future_edits(tmp_path):
+    store = Store(tmp_path)
+    form = form_for('In which city and country do you currently reside?')
+    pending = {'q': Answer().model_dump()}
+
+    def refresh(scope):
+        refresh_profile_answers(form, JOB, pending, lambda: review_profile(store, scope))
+        return pending['q']['value']
+
+    for scope, city in [('one', 'Toronto'), ('two', 'Montréal')]:
+        save_application_profile(store, scope, dict(city=city, country='Canada'))
+    assert refresh('one') == 'Toronto, Canada'
+    old = next(r for r in profile_facts(store, 'one') if r['key'] == 'identity.city')
+    updated = edit_fact(store, 'one', old['id'], 'Ottawa')
+    assert refresh('one') == 'Ottawa, Canada'
+    assert new_answer(store, 'one', form).value == 'Ottawa, Canada'
+    assert refresh('two') == 'Montréal, Canada'
+    assert refresh('one') == 'Ottawa, Canada'
+    city, country = pending['q']['evidence']
+    assert city['id'] == updated['id'] and country['key'] == 'identity.country'
+    assert any(r['value'] == 'Toronto' and r['status'] == 'superseded' for r in profile_facts(store, 'one'))
+    edit_fact(store, 'one', updated['id'])
+    assert refresh('one') is None
+    assert refresh('two') == 'Montréal, Canada'
+
+
+def test_private_setting_version_and_displayed_options(tmp_path):
+    store = Store(tmp_path)
+    path = tmp_path / 'apply-profile.json'
+    form = form_for('Which city are you currently based in?', 'single_select', options=[
+        Option(label='Oslo', value='Tokyo'), Option(label='Tokyo', value='jp')])
+    versions = set()
+    for city, expected in [('Tokyo', 'jp'), ('Oslo', 'Tokyo')]:
+        path.write_text(json.dumps({'location': {'city': city}}))
+        answer = new_answer(store, LOCAL_SCOPE, form)
+        assert answer.value == expected
+        citation, = answer.evidence
+        assert citation['source_ref'] == 'apply-profile.json#location.city'
+        versions.add(citation['id'])
+    assert len(versions) == 2
+    assert new_answer(store, 'other', form).value is None
+    form.fields[0].options.append(Option(label='Oslo', value='duplicate'))
+    assert new_answer(store, LOCAL_SCOPE, form).value is None
+
+
+@pytest.mark.parametrize('label,kind,extra', [
+    ('Which city are you currently based in?', 'text', {'section': 'References'}),
+    ('Which city are you currently based in?', 'text', {'description': 'Answer for your manager'}),
+    ('Which city will you be based in?', 'text', {}),
+    ('What city and state is your employer based in?', 'text', {}),
+    ('Which city are you currently based in?', 'number', {}),
+    ('Do you live in Canada?', 'boolean', {}),
+    ('Will you relocate to the United States?', 'boolean', {}),
+    ('Are you currently located in the US or Canada?', 'boolean', {}),
+    ('What was your last job title?', 'text', {}),
+])
+def test_unproven_dimensions_stay_blank(tmp_path, label, kind, extra):
+    store = Store(tmp_path)
+    save_application_profile(store, 'candidate', dict(city='Boston', state='MA', country='US', current_title='Writer'))
+    assert new_answer(store, 'candidate', form_for(label, kind, **extra)).value is None
+
+
+def test_daily_maintenance_and_conflicting_confirmation(tmp_path):
+    store = Store(tmp_path)
+    profile = dict(github_url='https://github.com/example', postal_code='12345')
+    save_application_profile(store, 'a', profile)
+    forms = [form_for('Please insert a link to your GitHub profile'), form_for('Your postal code')]
+
+    def replay():
+        return [draft_form(form, {'answers': maintained_answers(store, 'a')}, {}).answers['q'].value
+                for form in forms]
+
+    assert replay() == [None, None]
+    maintain_due(store)
+    assert replay() == list(profile.values())
+    assert not maintained_answers(store, 'b')
+    save_application_profile(store, 'a', dict(**profile, answers={'Zip code': '67890'}))
+    assert candidate_profile(store, 'a')['conflicts']
+    assert not maintained_answers(store, 'a')
+    assert new_answer(store, 'a', form_for('Postal code')).source == 'memory conflict'
+
+
+@pytest.mark.parametrize('original,target', [
+    ('What is your undergraduate GPA?', 'Undergraduate grade point average'),
+    ('Current employer', 'Who do you currently work for?'),
+    ('What is your current job title?', 'Title at your current employer'),
+    ('Are you familiar with C++?', 'Do you have familiarity with C++?'),
+    ('What is the duration of your notice period?', 'Notice period'),
+    ('Current city and state', 'In what city and state are you currently living?'),
+])
+def test_direct_equivalence(original, target):
+    saved = 'Boston, MA' if original == 'Current city and state' else 'Confirmed'
+    answer = draft_form(form_for(target), {'answers': {original: saved}}, {}).answers['q']
+    assert answer.value == saved
+    assert answer.evidence[0]['original_question'] == original
+
+
+@pytest.mark.parametrize('original,target,kind', [
+    ('Undergraduate GPA', 'Graduate GPA', 'text'),
+    ('Undergraduate GPA', 'Undergraduate GPA on a 4.0 scale', 'text'),
+    ('Current job title', 'Most recent job title', 'text'),
+    ('Are you familiar with C++?', 'Are you familiar with C#?', 'boolean'),
+    ('Notice period', 'Length of notice required', 'number'),
+    ('Preferred name', 'Which name do you go by?', 'url'),
+    ('Current city and state', 'In what city and country do you reside?', 'text'),
+])
+def test_distinct_claims_or_incompatible_types(original, target, kind):
+    answer = draft_form(form_for(target, kind), {'answers': {original: 'Yes'}}, {}).answers['q']
+    assert answer.value is None
+
+
+def test_skill_inventory_supports_familiarity_only(tmp_path):
+    from career_agent.profile_facts import _replace
+    from career_agent.store import now
+
+    store = Store(tmp_path)
+    with store.db() as db:
+        source = _replace(db, 'one', dict(category='skills', key='skills.python', value='Python',
+                          quote='Skills: Python', source_kind='resume', source_ref='resume-1', confidence=1.0), now())
+    form = form_for('Are you familiar with Python?', 'boolean')
+    answer = new_answer(store, 'one', form)
+    assert answer.value == 'Yes' and answer.evidence[0]['id'] == source['id']
+    assert new_answer(store, 'two', form).value is None
+    for question in ('Are you familiar with Python and Rust?', 'Do you have three years of Python experience?',
+                     'Have you used Python professionally?', 'Are you familiar with Python 2?'):
+        assert new_answer(store, 'one', form_for(question, 'boolean')).value is None
+    edit_fact(store, 'one', source['id'])
+    assert new_answer(store, 'one', form).value is None
+
+
+@pytest.mark.parametrize('label,value', [('Current city', 'Berlin'), ('Current city and country', 'Berlin, Germany')])
+def test_aggregate_cannot_bypass_conflict(tmp_path, label, value):
+    store = Store(tmp_path)
+    save_application_profile(store, 'one', dict(city='Boston', country='US', answers={label: value}))
+    form = form_for('In which city and country do you currently reside?')
+    answer = new_answer(store, 'one', form)
+    assert not answer.value and answer.source == 'memory conflict'
+    assert new_answer(store, 'one', form_for('City')).source == 'memory conflict'
+    pending = {'q': Answer(value='Boston, US', source='candidate memory').model_dump()}
+    refresh_profile_answers(form, JOB, pending, lambda: review_profile(store, 'one'))
+    assert pending['q']['value'] is None
+
+
+def test_private_intake_is_per_scope(tmp_path):
+    from career_agent.deck_intake import save_intake
+
+    store = Store(tmp_path)
+    path = tmp_path / 'apply-profile.json'
+    path.write_text(json.dumps({'answers': {'Current employer': 'Example'}, 'email': 'local@example.org'}))
+    form = form_for('Who do you currently work for?')
+    assert new_answer(store, LOCAL_SCOPE, form).value == 'Example'
+    for scope in ('one', 'two'):
+        assert not new_answer(store, scope, form).value
+        assert not new_answer(store, scope, form_for('Email')).value
+        save_intake(store, scope, 'email', scope + '@example.org')
+    for scope, name in [(LOCAL_SCOPE, 'local'), ('one', 'one'), ('two', 'two')]:
+        assert new_answer(store, scope, form_for('Email')).value == name + '@example.org'

@@ -10,6 +10,13 @@ from .confirmed_memory import question_family
 from .profile_projection import usable
 
 _QUESTIONS = {
+    'identity.github_url': 'GitHub profile URL',
+    'identity.portfolio_url': 'Portfolio URL',
+    'identity.website': 'Personal website',
+    'identity.postal_code': 'Postal code',
+    'identity.city': 'City of residence',
+    'identity.state': 'State of residence',
+    'identity.country': 'Country of residence',
     'identity.linkedin_url': 'LinkedIn profile URL',
     'application.notice_period': 'Notice period',
 }
