@@ -292,11 +292,32 @@ def test_ordinary_blank_override_after_sensitive_decisions(store):
 
 
 TOOLS = field('Have you used automated test tools?', 'boolean')
+CURRENT_AGE = field('Are you currently 18 years old or older?', 'boolean')
+REMOTE = field('Have you worked remotely before?', 'boolean')
 AGE = field('Are you at least 18 years old?', 'boolean')
 
 
 @pytest.mark.parametrize('question', [
     TOOLS,
+    CURRENT_AGE,
+    REMOTE,
+    field('Are you now at least eighteen years old?', 'boolean'),
+    field('Will you be at least 21 years old by your start date?', 'boolean'),
+    field('Will you be 18 or older on your first day?', 'boolean'),
+    field('Can you confirm that you are currently over 18?', 'boolean'),
+    field('Are you, as of today, at least 18 years old?', 'boolean'),
+    field('Will you, on your start date, be 18 years old?', 'boolean'),
+    field('Are you already 18?', 'boolean'),
+    field('Are you aged 18 or above?', 'boolean'),
+    field('Have you already turned 18?', 'boolean'),
+    field('Are you currently a minor?', 'boolean'),
+    field('Have you ever worked remotely?', 'boolean'),
+    field('Did you work nights in your last job?', 'boolean'),
+    field('Have you been working remotely?', 'boolean'),
+    field('Do you have prior remote experience?', 'boolean'),
+    field('Do you have experience working remotely?', 'boolean'),
+    field('Have you led distributed teams?', 'boolean'),
+    field('Choose', 'boolean', control_id='haveYouWorkedRemotely'),
     field('Have you used Python for at least 18 years?', 'boolean'),
     field('Do you have 18+ years building software?', 'boolean'),
     field('Have you managed teams of over 18?', 'boolean'),
@@ -348,7 +369,7 @@ def test_age_or_work_history_requires_a_personal_decision(store, question):
 
 
 @pytest.mark.parametrize('value', ['Yes', 'No'])
-@pytest.mark.parametrize('question', [AGE, TOOLS])
+@pytest.mark.parametrize('question', [AGE, TOOLS, CURRENT_AGE, REMOTE])
 def test_human_can_answer_age_or_work_history(store, value, question):
     card = prepare(store, URL, question)
     accepted = decide(store, SCOPE, 1, action='accept', edits={question.id: value}, **review(card))
@@ -357,7 +378,7 @@ def test_human_can_answer_age_or_work_history(store, value, question):
 
 
 @pytest.mark.parametrize('value', ['Yes', 'No'])
-@pytest.mark.parametrize('question', [TOOLS, AGE, field('Are you 18+ years old?', 'boolean')])
+@pytest.mark.parametrize('question', [TOOLS, AGE, CURRENT_AGE, REMOTE, field('Are you 18+ years old?', 'boolean')])
 def test_age_or_work_history_proposal_requires_confirmation(store, value, question):
     proposal = Answer(source='choice proposal', value=value)
     card = prepare(store, URL, question, answers={question.id: proposal})
@@ -378,6 +399,13 @@ def test_age_or_work_history_proposal_requires_confirmation(store, value, questi
 
 @pytest.mark.parametrize('label', [
     'Would you use automated test tools?',
+    'Would you prefer to work remotely?',
+    'Are you currently willing to work with children under 18?',
+    'Are you comfortable working with children age 18 or younger?',
+    'Are you willing to work with children under 18 years of age?',
+    'Is your equipment currently 18 years old or older?',
+    'Are you currently available for 18 months?',
+    'Are you willing to commit to at least 18 years?',
     'Is Python used by your team?',
     'Are you available at least 18 hours per week?',
     'Is your computer 18 years old?',

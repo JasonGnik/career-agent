@@ -17,14 +17,18 @@ SENSITIVE_PROPOSALS = {
 PERSONAL_FACT = re.compile(
     r'\b(?:employment|employer|employers|employed|employees?|contractors?|'
     r'(?:work|job|career|professional|industry) (?:history|experience)|years? of experience|'
-    r'(?:(?:you|i) (?:have )?|^have )(?:(?:ever|previously|already|personally) )*(?:used|managed)|'
-    r'(?:ever|previously) used|used (?:before|in the past)|'
-    r'did you (?:ever |previously )?use|(?:prior|previous|past) use of|'
+    r'(?:(?:you|i) (?:have )?|^have |ever |previously )'
+    r'(?:(?:ever|previously|already|personally|recently|before|also) )*'
+    r'(?:used|managed|worked|been working|led|built|developed|designed|implemented|operated|supported|held)|'
+    r'(?:used|worked) (?:before|in the past)|'
+    r'did you (?:ever |previously )?(?:use|work|manage|lead|build|develop|design|implement|operate|support|hold)|'
+    r'(?:prior|previous|past) use of|'
+    r'(?:you have|your|prior|previous|past) (?:\w+ ){0,4}experience|experience \w+ing|'
     r'experience (?:with|using|in)|years? (?:of )?\w+ing|'
-    r'worked (?:at|for|with|here|in)|previously worked|work(?:ing)? (?:at|for) (?:us|this company)|'
+    r'worked (?:at|for|with|here|in)|work(?:ing)? (?:at|for) (?:us|this company)|'
     r'(?:previous|prior|former|current|recent|last) (?:worker|company|position|role)|job title|'
     r'eligible|eligibility|(?:right|permission|permitted|allowed|entitled|legally able) to work|'
-    r'underage|old enough|(?:are you|you are) a minor|'
+    r'underage|old enough|(?:are you|you are) (?:(?:currently|still|now) )?a minor|'
     r'(?:permission|permitted|allowed|entitled|right|legally able) to '
     r'(?:be hired|(?:accept|take|start) (?:a|this|the) (?:job|position|role))|'
     r'work (?:permission|legally|lawfully)|lawfully work|(?:legally|lawfully) (?:be hired|hire you)|'
@@ -49,20 +53,28 @@ def sensitive_question(field):
         text = re.sub(r'<[^>]+>', ' ', html.unescape(part))
         text = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', text)
         q = normalize(re.sub(r'[_‐‑–—-]', ' ', text))
+        # Category detection treats any standalone "age" as demographic.
+        q = re.sub(r'\b(?:children|kids|students|clients|patients|people|customers|adults|youth) (?:of )?age\b'
+                   r'|\bage of (?:your |the )?(?:equipment|computer|laptop|device|vehicle)\b', 'subject', q)
+        q = re.sub(r'\b(children|kids|students|clients|patients|people|adults) '
+                   r'((?:(?:under|over|above|below) )?\w+ years?) of age\b', r'\1 \2 old', q)
         if question_category(q) in ('legal', 'salary', 'demographic', 'consent') or PERSONAL_FACT.search(q):
             return True
         # Split compact form identifiers such as isOver18 and age18Plus.
         age = re.sub(r'(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])', ' ', q)
         if age.isdecimal():
             continue  # A numeric field ID alone is not an age prompt.
-        age = normalize(age.replace('+', ' plus '))
+        age = normalize(age.replace('+', ' plus ').replace(',', ' '))
         # Bind thresholds to the applicant or a standalone prompt. Other people
         # and equipment can also be described as "18 years old".
         if re.search(r'\bage\b', age) or re.search(
-                rf'(?:^|\b(?:are you|you are|will you be|must be|turn(?:ed|ing)?|reached)\b\s*|^is )'
-                rf'(?:at least |over |under |above |below |older than |younger than |[<>≥≤]\s*=?\s*)?'
+                r'(?:^|\b(?:are you|you are|you will be|will you|must be|i am|'
+                r'am i|turn(?:ed|ing)?|reached|applicants? (?:is|are))\b\s*|^is )'
+                r'(?:(?:currently|now|already|presently|today|still|at present|as of today|'
+                r'at this time|at the moment|on your start date|going to be|aged|be) )*'
+                r'(?:at least |over |under |above |below |older than |younger than |no less than |[<>≥≤]\s*=?\s*)?'
                 rf'{years}\b(?: plus)?(?: (?:years?|yrs?\.?))?'
-                rf'(?: (?:old|y/o|yo|(?:or|and) (?:older|younger|over|above|under))\b'
+                rf'(?: (?:old|y/o|yo|(?:or|and) (?:older|younger|over|above|under|more))\b'
                 rf'|(?=\s*(?:$|[?.,!:;)]|\b(?:by|on|when|at|as of|before|to work)\b)))', age):
             return True
         if re.search(r'\bact\b', q) and (q.rstrip('?:.') == 'act' or re.search(
