@@ -789,3 +789,59 @@ test('Y requests the draft immediately and keeps it for review before applying',
   expect(drafts).toBe(1);
   expect(decisions).toBe(0);
 });
+
+for (const width of [1280, 390]) {
+  test(`weekly target preserves picks, handles failed saves and fits at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width, height: 844});
+    const weekly = {monday:'2026-12-07', found:1104, picked:1081, limit:100};
+    let attempts = 0;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:'a'}}));
+    await page.route('**/api/apply-deck', route => route.fulfill({json:{
+      cards:[], counts:{}, unprepared:23, cost_usd:0, submit_enabled:false, weekly, version:'a',
+    }}));
+    await page.route('**/api/apply-deck/weekly-target', async route => {
+      expect(route.request().method()).toBe('PUT');
+      expect(route.request().postDataJSON()).toEqual({limit:5});
+      if (++attempts === 1) return route.fulfill({status:500, json:{}});
+      await pending;
+      weekly.limit = 5;
+      weekly.picked++;
+      return route.fulfill({json:{limit:5}});
+    });
+    async function fits() {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+    await page.goto('/apply');
+    const edit = page.getByRole('button', {name:'Edit weekly target'});
+    const input = page.getByRole('spinbutton', {name:'Weekly target', exact:true});
+    const save = page.getByRole('button', {name:'Save', exact:true});
+    const cancel = page.getByRole('button', {name:'Cancel', exact:true});
+    await expect(page.getByText('1104 found · 1081 of 100 picked this week')).toBeVisible();
+    await fits();
+    await edit.click();
+    await expect(input).toHaveAttribute('inputmode', 'numeric');
+    await input.fill('0');
+    await save.click();
+    await expect(page.locator('.weekly-target').getByRole('alert')).toContainText('positive whole number');
+    await cancel.click();
+    await edit.click();
+    await expect(input).toHaveValue('100');
+    await input.fill('5');
+    await save.click();
+    await expect(page.locator('.weekly-target').getByRole('alert')).toContainText('Could not save');
+    await fits();
+    await save.click();
+    await expect(input).toBeDisabled();
+    await expect(cancel).toBeDisabled();
+    await expect(page.getByRole('button', {name:/Saving/})).toBeDisabled();
+    await fits();
+    release();
+    const result = page.getByText('1104 found · 1082 of 5 picked this week');
+    await expect(result).toBeVisible();
+    await page.reload();
+    await expect(result).toBeVisible();
+    expect(attempts).toBe(2);
+  });
+}

@@ -169,12 +169,18 @@ def check_prior_attempt(db, scope, card):
             raise ValueError('This application already has a submission or an unresolved attempt.')
 
 
-WEEKLY_LIMIT = 100
+DEFAULT_WEEKLY_LIMIT = 100
 CHICAGO = ZoneInfo('America/Chicago')
 
 
 def chicago_today():
     return datetime.now(CHICAGO).date()
+
+
+def weekly_limit(db, scope):
+    row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='settings' AND id='weekly_target'",
+                     (scope,)).fetchone()
+    return json.loads(row[0])['limit'] if row else DEFAULT_WEEKLY_LIMIT
 
 
 def weekly_ids(db, scope, monday):
@@ -259,7 +265,7 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
             used = weekly_ids(db, scope, monday)
             if job_id in used:
                 raise ValueError('Preparation already queued.')
-            if len(used) >= WEEKLY_LIMIT:
+            if len(used) >= weekly_limit(db, scope):
                 raise WeeklyLimit('Weekly preparation limit reached.')
             db.execute('INSERT INTO weekly_picks VALUES (?,?,?)', (scope, monday, job_id))
         rid = queue(db, scope, job_id, 'prepare', offline, priority=not from_review)
@@ -1022,11 +1028,12 @@ def _queue_weekly_jobs(store, scope, today, clock, verify_live):
     with store.db() as db:
         used = weekly_ids(db, scope, monday)
     ids = [job_id for job_id in ids if job_id not in used]
-    remaining = WEEKLY_LIMIT - len(used)
     picked = []
     for job_id in ids:
-        if len(picked) >= remaining:
-            break
+        # Avoid checking more postings once full. enqueue_prep rechecks under the write lock.
+        with store.db() as db:
+            if len(used) + len(picked) >= weekly_limit(db, scope):
+                break
         try:
             if verify_live(job_id) is not True:
                 continue
@@ -1209,6 +1216,7 @@ def deck(store, scope):
         run = latest_run(db, scope)
         monday = week_start(chicago_today())
         used = weekly_ids(db, scope, monday)
+        limit = weekly_limit(db, scope)
         visible = visible_job_ids(db, scope, include_history=True)
         rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall,feedback FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
         assessments = {}
@@ -1281,7 +1289,7 @@ def deck(store, scope):
                      for job in found_jobs)
     counts = Counter(c['status'] for c in cards)
     return dict(cards=cards, pipeline=pipeline, found_jobs=found_jobs, finder_run=dict(run) if run else None,
-                weekly=dict(monday=monday, found=unprepared + len(used), picked=min(len(used), WEEKLY_LIMIT), limit=WEEKLY_LIMIT),
+                weekly=dict(monday=monday, found=unprepared + len(used), picked=len(used), limit=limit),
                 counts=counts, unprepared=unprepared, submit_enabled=submit_enabled(),
                 workday_draft_only=workday_draft_only_enabled(),
                 placeholder_files=dry_run_placeholder_files(), cost_usd=sum(c.get('cost_usd',0) for c in cards))

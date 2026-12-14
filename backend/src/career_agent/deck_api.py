@@ -15,6 +15,10 @@ from .provider_retry import draft
 from .applications import tracker_summary
 
 
+class WeeklyTarget(StrictModel):
+    limit: int = Field(strict=True, gt=0)
+
+
 class Decision(StrictModel):
     action: Literal['accept','reject','save','later']
     version: int
@@ -47,6 +51,11 @@ def deck_router(store, scope, views):
     @router.get('')
     def snapshot():
         return summary(views.read())
+
+    @router.put('/weekly-target')
+    def set_weekly_target(body: WeeklyTarget):
+        store.put(scope, 'settings', 'weekly_target', body.model_dump())
+        return body
 
     @router.get('/version')
     def version():

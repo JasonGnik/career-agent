@@ -116,7 +116,8 @@ def test_sunday_verification_cannot_queue_after_monday_request(store, monkeypatc
     assert store.get(SCOPE, 'apply_card', 'finder-101') is None
 
 
-def test_finder_and_deck_share_capacity_and_require_open_backlog(store, monkeypatch):
+@pytest.mark.parametrize('target, initial, final', [(1, 1, 101), (100, 2, 100)])
+def test_finder_and_deck_share_capacity_and_require_open_backlog(store, monkeypatch, target, initial, final):
     from fastapi.testclient import TestClient
     from career_agent.api import create_app
     from career_agent.finder import queue
@@ -152,20 +153,24 @@ def test_finder_and_deck_share_capacity_and_require_open_backlog(store, monkeypa
 
     monkeypatch.setattr(queue, 'run_live', discover)
     monkeypatch.setattr(httpx.Client, 'send', send)
-    queue.execute_finder(store, store.claim())
-    assert store.get_run(SCOPE, 'current')['preparation'] == {'found': 102, 'picked': 2}
-    assert checked == list(range(1, 102))
     client = TestClient(create_app(store.app_path.parent))
+    if target != 100:
+        assert client.put('/apply-deck/weekly-target', json={'limit': target}).is_success
+    queue.execute_finder(store, store.claim())
+    assert store.get_run(SCOPE, 'current')['preparation'] == {'found': 102, 'picked': initial}
+    assert checked == ([] if target == 1 else list(range(1, 102)))
     assert client.get('/apply-deck').json()['weekly'] == {
-        'found': 102, 'picked': 2, 'limit': 100, 'monday': '2026-12-07'}
+        'found': 102, 'picked': initial, 'limit': target, 'monday': '2026-12-07'}
     open_ids.update(range(3, 102))
-    assert client.post('/apply-deck/prepare').json() == {'queued': 98}
+    if final != target:
+        assert client.put('/apply-deck/weekly-target', json={'limit': final}).is_success
+    assert client.post('/apply-deck/prepare').json() == {'queued': final - initial}
     assert client.post('/apply-deck/prepare').json() == {'queued': 0}
     deck = client.get('/apply-deck').json()
-    assert deck['weekly']['picked'] == 100 and deck['unprepared'] == 2
-    assert {card['finder_id'] for card in deck['cards']} == {1, 102, *range(3, 101)}
+    assert deck['weekly']['picked'] == final and deck['unprepared'] == 102 - final
+    assert {card['finder_id'] for card in deck['cards']} == {1, 102, *range(3, final + 1)}
     assert client.post('/finder/jobs/101/feedback', json={'feedback': 'yes'}).json()['status'] == 'saved'
-    assert len(client.get('/apply-deck').json()['cards']) == 100
+    assert len(client.get('/apply-deck').json()['cards']) == final
 
 
 def legacy_run(db, job_id, stamp='2026-12-07T06:00:00+00:00', *, scope=SCOPE, **extra):
@@ -191,7 +196,7 @@ def test_adopt_overflow_on_open_without_rewriting_history(store, tmp_path, monke
     card = store.get(SCOPE, 'apply_card', 'finder-1')
     restarted = Store(tmp_path)
     assert apply_deck.deck(restarted, SCOPE)['weekly'] == {
-        'monday': '2026-12-07', 'found': 1104, 'picked': 100, 'limit': 100}
+        'monday': '2026-12-07', 'found': 1104, 'picked': 1081, 'limit': 100}
     assert queue_weekly_jobs(restarted, SCOPE, as_of=SUNDAY, verify_live=lambda _: pytest.fail()) == {
         'total': 23, 'picked': []}
     assert restarted.get(SCOPE, 'apply_card', 'finder-1') == card
@@ -253,3 +258,98 @@ def test_manual_yes_cannot_jump_queue_or_redraft(store, monkeypatch):
     with store.db() as db:
         assert tuple(db.execute('SELECT status,note FROM finder_jobs WHERE id=102').fetchone()) == (
             'saved', 'Save for later')
+
+
+@pytest.fixture
+def client(store):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    return TestClient(create_app(store.app_path.parent))
+
+
+def test_weekly_target_is_strict_scoped_and_independent(store, client, tmp_path):
+    from career_agent import apply_deck
+    from career_agent.api import create_app
+    from career_agent.finder.queue import saved_settings, stored_settings
+    from fastapi.testclient import TestClient
+
+    store.put(SCOPE, 'settings', 'finder_criteria', stored_settings(saved_settings(store, SCOPE)))
+    store.put(SCOPE, 'settings', 'apply_policy', dict(daily_apply_cap=4, autonomy_level='approve_every'))
+    settings = store.all(SCOPE, 'settings')
+    before = client.get('/apply-deck').json()
+    assert before['weekly']['limit'] == 100
+    url = '/apply-deck/weekly-target'
+    assert client.put(url, json={'limit': 501}).json() == {'limit': 501}
+    assert client.get('/apply-deck/version').json()['version'] != before['version']
+    for body in [{}, {'limit': 1, 'scope': 'other'}, *({'limit': x} for x in (0, -1, True, 1.0, 1.5, '1', None))]:
+        assert client.put(url, json=body).status_code == 422
+    assert client.get('/apply-deck').json()['weekly']['limit'] == 501
+    assert TestClient(create_app(tmp_path)).get('/apply-deck').json()['weekly']['limit'] == 501
+    assert apply_deck.deck(store, 'other')['weekly']['limit'] == 100
+    for record in settings:
+        assert store.get(SCOPE, 'settings', record['id']) == record
+
+
+def test_lower_then_raise_shares_remaining_capacity(store, client, monkeypatch):
+    from career_agent import apply_deck
+
+    day = SUNDAY
+    monkeypatch.setattr(apply_deck, 'chicago_today', lambda: day)
+    monkeypatch.setattr("career_agent.deck_views.chicago_today", lambda: day)
+    with store.db() as db:
+        for i in range(1, 13):
+            add(db, i, status='saved')
+        db.execute("UPDATE finder_jobs SET route='fixture'")
+        legacy_run(db, 1)
+    url = '/apply-deck/weekly-target'
+    assert client.put(url, json={'limit': 8}).is_success
+    assert client.post('/apply-deck/prepare').json() == {'queued': 7}
+    before = client.get('/apply-deck').json()
+    runs = store.runs(SCOPE)
+    assert client.put(url, json={'limit': 5}).is_success
+    assert client.get('/apply-deck').json()['weekly'] == {
+        'found': 12, 'picked': 8, 'limit': 5, 'monday': '2026-12-07'}
+    assert client.post('/apply-deck/prepare').json() == {'queued': 0}
+    assert client.post('/finder/jobs/9/feedback', json={'feedback': 'yes'}).is_success
+    with pytest.raises(apply_deck.WeeklyLimit):
+        apply_deck.enqueue_prep(store, SCOPE, 9)
+    assert client.get('/apply-deck').json()['cards'] == before['cards']
+    assert store.runs(SCOPE) == runs
+    assert client.put(url, json={'limit': 10}).is_success
+    assert store.runs(SCOPE) == runs
+    assert client.post('/apply-deck/prepare').json() == {'queued': 2}
+    assert client.get('/apply-deck').json()['weekly']['picked'] == 10
+    day += timedelta(days=1)
+    assert client.get('/apply-deck').json()['weekly'] == {
+        'found': 3, 'picked': 0, 'limit': 10, 'monday': '2026-12-14'}
+
+
+def test_save_during_verification_changes_admission(store, client):
+    from career_agent.apply_deck import enqueue_prep
+
+    with store.db() as db:
+        for i in range(1, 5):
+            add(db, i)
+    url = '/apply-deck/weekly-target'
+
+    def verify(job_id):
+        assert client.put(url, json={'limit': 1}).is_success
+        enqueue_prep(store, SCOPE, 4, clock=lambda: SUNDAY)
+        return True
+
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=verify)['picked'] == []
+    assert len(store.runs(SCOPE)) == 1
+    assert client.put(url, json={'limit': 2}).is_success
+    start = Barrier(2, timeout=5)
+
+    def compete(_):
+        def check(job_id):
+            if job_id == 1:
+                start.wait()
+            return True
+        return queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=check)['picked']
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(compete, range(2))) == [[], [1]]
+    assert len(store.runs(SCOPE)) == 2

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { DeckSearch } from './deck-search';
+import { WeeklyTarget } from './weekly-target';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
 import { ApplicationIntake } from './intake';
@@ -60,6 +61,10 @@ export default function ApplyPage() {
     }, 4000);
     return () => {clearInterval(timer); generation.current++;};
   },[refresh]);
+  function targetSaved(limit: number) {
+    setData(current => current?.weekly ? {...current, weekly: {...current.weekly, limit}} : current);
+    void refresh();
+  }
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];
   const pauses = pipeline.filter(item => ['captcha_pending', 'awaiting_verification'].includes(item.status));
   const receipts = pipeline.filter(item => item.status === 'verification_pending');
@@ -139,7 +144,7 @@ export default function ApplyPage() {
               : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : 'You’re through the review deck.'}</p>}</section>}
         {data && <div className="review-hint">
           <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
-          {data.weekly && <strong>{data.weekly.found} found · {data.weekly.picked} of {data.weekly.limit} picked this week</strong>}
+          {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved}/>}
           {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
           {card && <span>N no · Y apply · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}
