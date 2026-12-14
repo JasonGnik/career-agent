@@ -149,11 +149,12 @@ def test_greenhouse_renders_ethnicity_before_conditional_race(dry_run):
     assert rows['race']['status'] == 'intentionally blank'
 
 
-def test_greenhouse_changed_decline_label_blocks_review(dry_run):
+@pytest.mark.parametrize('value', ['1', ''])
+def test_greenhouse_changed_decline_label_blocks_review(dry_run, value):
     gender = FormField(id='gender', name='gender', label='Gender', type='single_select',
                        raw_type='multi_value_single_select', required=False, survey=True,
-                       options=[dict(value='1', label='Decline to self-identify')])
-    markup = '<select name="gender"><option value="1" selected>Male</option></select>'
+                       options=[dict(value='1', label='Decline to self-identify')] if value else [])
+    markup = f'<select name="gender"><option value="{value}" selected>Male</option></select>'
     result = dry_run('greenhouse', markup, [gender], {})
     assert result['status'] == 'needs_manual'
     assert result['readback'][0]['status'] != 'filled'

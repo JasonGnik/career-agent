@@ -317,7 +317,10 @@ def _read(controls: Locator, kind: str, field=None):
         if field and greenhouse_guard.survey(field):
             for item in selected:
                 labels = [o.label for o in field.options if o.value == item['key']]
-                if item['key'] and labels != [item['label'].strip()]:
+                label = item['label'].strip()
+                if not item['key'] and label.casefold().rstrip('.…') in ('', 'select', 'please select'):
+                    continue
+                if not item['key'] or labels != [label]:
                     return ['__unverified_survey__']
         return [o['key'] for o in selected]
     if kind == 'file':
