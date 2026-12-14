@@ -16,6 +16,7 @@ from .harness import execute
 from .research import execute_research
 from .writing import execute_writing
 from .campaigns import advance_campaigns
+from .memory_maintenance import maintain_due
 
 
 def tick(store, *, recover=False, keep_tabs=False):
@@ -93,10 +94,14 @@ def main():
             raise SystemExit('A local worker is already running')
         print('Shared agent worker ready', flush=True)
         recovery_pending = True
+        next_maintenance_check = 0
         while True:
             executed, recovered = tick(store, recover=recovery_pending, keep_tabs=True)
             recovery_pending = not recovered
             if not executed:
+                if time.monotonic() >= next_maintenance_check:
+                    maintain_due(store)
+                    next_maintenance_check = time.monotonic() + 300
                 time.sleep(0.5)
 
 

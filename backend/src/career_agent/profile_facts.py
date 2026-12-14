@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .applications import ApplicationProfile, _write
+from .memory_maintenance import answer_groups, conflicts, maintenance_status
 from .profile_import import BULLET_MARKER, document_skills
 from .profile_projection import (CandidateProfile, application_evidence, country_name, flatten_application, project_application,
                                  project_candidate, usable)
@@ -46,7 +47,13 @@ def resume_fact_snapshot(store, scope, resume_id=None):
 
 
 def candidate_profile(store, scope) -> CandidateProfile:
-    return project_candidate(profile_facts(store, scope))
+    facts = profile_facts(store, scope)
+    profile = project_candidate(facts)
+    for group in answer_groups(facts).values():
+        if conflicts(group):
+            profile['conflicts'][group[0][1]['key']] = [row['id'] for _, row in group]
+    profile['memory_flags'] = maintenance_status(store, scope, facts=facts)['flags']
+    return profile
 
 
 def _insert(db, scope, fact, stamp):
@@ -532,6 +539,14 @@ def edit_fact(store, scope, fact_id, answer=None):
             if replacement is None:
                 replacement = {**_manual_fact(key, answer.strip()), 'quote': answer}
         replacement.update(source_kind='user_edit', source_ref=fact_id)
+        if key.startswith('application.answers.'):
+            # One explicit correction replaces prior confirmations of this same fact.
+            for group in answer_groups(facts).values():
+                if any(row['id'] == fact_id for _, row in group):
+                    for _, row in group:
+                        if row['key'] != key and row['key'].startswith('application.answers.'):
+                            db.execute("UPDATE profile_facts SET status='superseded', updated_at=? "
+                                       "WHERE scope=? AND id=?", (now(), scope, row['id']))
         stamp = now()
         row = _save_correction(db, scope, facts, replacement, stamp)
         profile = project_application(_rows(db, scope))
