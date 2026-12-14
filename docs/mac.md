@@ -1,0 +1,34 @@
+# Run Career Agent on a Mac
+
+Install Git and [Homebrew](https://brew.sh) if needed. Follow Homebrew's instructions to add it to your PATH. Setup installs missing uv and Node with Homebrew. It uses uv for Python 3.12, installs the locked dependencies and Chromium, then starts the local app.
+
+## Create an account or bring one over
+
+Copy your private archive to Downloads over a secure channel. Only restore archives you trust. **Anyone with this file can read your profile.**
+
+```sh
+git clone https://github.com/JasonGnik/career-agent.git
+cd career-agent
+bash scripts/setup-mac.sh --profile personal "$HOME/Downloads/personal.careerprofile"
+```
+
+Use your archive's actual filename. Choose a password of at least 12 characters when prompted. Save it in your password manager. Open <http://127.0.0.1:3000> and sign in as `personal`. Choose **Start the interview** to see remaining questions.
+
+For an empty installation or any subsequent launch, run `bash scripts/setup-mac.sh`. Choose **Create account** for each new person. Usernames start with a lowercase ASCII letter or digit and can also contain hyphens and underscores. To switch accounts, sign out and sign back in. Separate browser profiles can stay signed in at the same time.
+
+Each account has its own directory under `~/.career-agent/accounts`. Sessions expire after 12 hours or a server restart. Keep this loopback installation on a trusted computer. Use separate OS users for people who should have no access to each other's files. The OS user who runs the server can read all its data. There is no password recovery service.
+
+In **Settings**, connect your model provider and review rates and spending limits before enabling live calls. Freehire needs no Tavily key. Greenhouse and Ashby discovery use Tavily. Reconnect [Gmail](gmail.md) if needed and sign back into employer accounts. The launcher ignores shared provider settings from the environment and keeps submissions disabled.
+
+## Transfer one account
+
+Finish pending runs and press Control-C in the launch terminal. Keep the app stopped during transfers. Each command asks for the account password.
+
+```sh
+bash scripts/setup-mac.sh --profile personal --export "$HOME/personal-copy.careerprofile"
+bash scripts/setup-mac.sh --profile restored "$HOME/personal-copy.careerprofile"
+```
+
+A repeat import of the same archive preserves later edits. A different archive needs a fresh account. The offline [profile commands](portable.md) also work with an older single-user data directory.
+
+Set `CAREER_WEB_PORT` and `CAREER_API_PORT` to override ports 3000 and 8000. To choose a different accounts directory set `CAREER_ACCOUNTS_DIR` to an absolute path. Use Node 20.9 or newer with npm. The Linux smoke test covers the common installation path. The macOS Homebrew branch received shell checks only.

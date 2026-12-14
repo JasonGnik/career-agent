@@ -1,5 +1,17 @@
 # Current decisions
 
+## Local accounts and portable profiles
+
+Run on the user's computer. One login server routes each signed-in account to its own API and worker over private Unix sockets. The account owns both SQLite stores, documents, browser profile and provider configuration. The existing candidate scope alone cannot separate filesystem data or process-wide settings. A second person can register locally or run another installation on their Mac.
+
+The incremental hosting bill is $0 per month. Each active workspace costs local RAM and CPU. The Mac must be awake for background work. Model and search usage cost extra in either design. One offline archive moves an account without moving its login or live sessions.
+
+[Vercel Hobby](https://vercel.com/pricing) and [Supabase Free](https://supabase.com/pricing) start at $0, but free Supabase projects pause after a week of inactivity. [Render compute](https://render.com/articles/set-up-self-hosted-github-actions-runners-on-render) starts at $7 per month for 512 MB. Budget $25 for a 2 GB worker before storage or traffic. That is a sizing estimate, not a capacity test. With Vercel Pro at $20 and Supabase Pro at $25, that example totals $70 per month before overages.
+
+Remote access would also require tenant authorization on every row and file, a durable task queue, isolated browser storage, secret management and an interactive handoff for logins and challenges. A remote browser starts without the person's local sessions and can face a different network challenge. Revisit hosting when shared remote access or unattended runs justify those costs. This release has no hosted component.
+
+## Earlier workspace decisions
+
 Current policy uses public web discovery and Greenhouse boards. The browser is reserved for employer forms. Historical LinkedIn browser experiments below are retired.
 
 - Personal project under `/Users/jasonking/Projects/career-agent`.

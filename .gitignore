@@ -58,3 +58,10 @@ letter-template.md
 apply-documents/
 apply-uploads/
 apply-screenshots/
+
+# Local profile archives and private source material
+exports/
+*.[cC][aA][rR][eE][eE][rR][pP][rR][oO][fF][iI][lL][eE]
+private/
+.career-agent/
+**/credential

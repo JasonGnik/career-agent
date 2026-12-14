@@ -1,3 +1,4 @@
+import { AccountMenu } from './account';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 
@@ -11,7 +12,7 @@ export function TopBar({ context }: { context: ReactNode }) {
   return (
     <header className="top-bar">
       <Brand />
-      <div className="bar-context">{context}</div>
+      <div className="bar-context">{context}<AccountMenu /></div>
     </header>
   );
 }
@@ -30,5 +31,6 @@ export function CommandBar({current, children}: {current: keyof typeof destinati
         <Link key={name} href={href} aria-current={name === current ? 'page' : undefined}>{name}</Link>)}
     </nav>
     {children}
+    <AccountMenu />
   </header>;
 }

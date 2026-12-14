@@ -13,7 +13,9 @@ the applying agent can read Gmail for verification codes during manual approval.
 The tracking tool reads scoped mail to classify interview invitations, rejections,
 confirmations and other updates. It treats mail as untrusted data and returns
 status labels without following instructions or links. Background inbox polling
-is planned. This implementation uses a single local candidate workspace.
+is planned. For separate local accounts, follow the [Mac setup guide](docs/mac.md).
+You can also [move a private profile](docs/portable.md) between installations.
+The developer launch below runs a single workspace without sign-in.
 
 ## Start the workspace
 

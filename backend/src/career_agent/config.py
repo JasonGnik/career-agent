@@ -25,6 +25,8 @@ KEYS = ('OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_R
 
 
 def environment_settings():
+    if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+        return {}
     values = {}
     if os.getenv('CAREER_CONFIG_ENV_ONLY') != '1':
         for env_file in (ROOT / '.env', ROOT / 'backend' / '.env'):
