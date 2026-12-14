@@ -50,6 +50,7 @@ def require_capacity(store, db, scope, *, reserved_id=None):
         return stamp and datetime.fromisoformat(stamp).astimezone(tz).date() == today
 
     occupied = set()
+    pending = set()
     rows = db.execute("""SELECT id, kind, json_extract(payload,'$.status') AS status,
         json_extract(payload,'$.submitted_at') AS submitted,
         json_extract(payload,'$.authorized_submit') AS authorized,
@@ -58,15 +59,20 @@ def require_capacity(store, db, scope, *, reserved_id=None):
     for row in rows:
         status = row['status']
         if row['kind'] == 'submission_attempt':
-            counts = status != 'confirmed' and is_today(row['stamp'])
+            counts = status not in ('confirmed', 'verification_pending') and is_today(row['stamp'])
         elif row['submitted']:
             counts = is_today(row['submitted'])
+        elif status == 'verification_pending':
+            # The application supersedes any earlier claim for the same dispatch.
+            pending.add(row['id'])
+            continue
         elif status in ACTIVE_FILL:
             counts = row['authorized']
         else:
-            counts = status in ('submitted', 'applied', 'submission_unconfirmed', 'verification_pending') and is_today(row['stamp'])
+            counts = status in ('submitted', 'applied', 'submission_unconfirmed') and is_today(row['stamp'])
         if counts:
             occupied.add(row['id'])
+    occupied.difference_update(pending)
     occupied.discard(reserved_id)
     if len(occupied) >= cap:
         raise DailyLimit('Daily application cap reached. Check your settings or wait until tomorrow.')
