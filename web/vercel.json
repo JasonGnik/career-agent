@@ -1,0 +1,6 @@
+{
+  "framework": "nextjs",
+  "headers": [
+    { "source": "/api/(.*)", "headers": [{ "key": "Cache-Control", "value": "private, no-store" }] }
+  ]
+}

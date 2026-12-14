@@ -74,8 +74,8 @@ class Workspace:
     async def start(self, worker):
         async with self.lock:
             env = dict(os.environ, CAREER_DATA_DIR=str(self.account / 'data'), CAREER_ISOLATED_PROFILE='1',
-                       CODEX_HOME=str(self.account / 'codex'), CLAUDE_CONFIG_DIR=str(self.account / 'claude'))
-            for key in ('CAREER_ALLOW_SUBMIT', 'CAREER_CONFIG_ENV_ONLY',
+                       PYTHONDONTWRITEBYTECODE='1')
+            for key in ('SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'CAREER_ALLOW_SUBMIT', 'CAREER_CONFIG_ENV_ONLY',
                         'COMPOSIO_API_KEY', 'COMPOSIO_USER_ID', 'COMPOSIO_GMAIL_AUTH_CONFIG_ID',
                         'CAREER_WORKDAY_LINK_FILE', 'CAREER_SECURITY_CODE_FILE'):
                 env.pop(key, None)
@@ -99,6 +99,16 @@ class Workspace:
                     else:
                         await self.close()
                         raise HTTPException(503, 'Workspace startup timed out.')
+
+    async def forward(self, request, worker):
+        await self.start(worker)
+        transport = httpx.AsyncHTTPTransport(uds=str(self.socket), retries=2)
+        headers = {k: v for k, v in request.headers.items() if k in ('content-type', 'accept', 'if-match')}
+        async with httpx.AsyncClient(transport=transport, timeout=600, trust_env=False) as client:
+            url = httpx.URL('http://localhost').copy_with(raw_path=request.scope['raw_path']).copy_with(query=request.scope['query_string'])
+            result = await client.request(request.method, url, headers=headers, content=await request.body())
+        return Response(result.content, result.status_code, headers={
+            k: v for k, v in result.headers.items() if k in ('content-type', 'content-disposition', 'etag')})
 
     async def close(self):
         for process in self.processes.values():
@@ -196,14 +206,7 @@ def gateway(root, *, worker=True):
         if session.name not in workspaces:
             workspaces[session.name] = Workspace(account_path(root, session.name), app.state.sockets)
         workspace = workspaces[session.name]
-        await workspace.start(worker)
-        transport = httpx.AsyncHTTPTransport(uds=str(workspace.socket), retries=2)
-        headers = {k: v for k, v in request.headers.items() if k in ('content-type', 'accept', 'if-match')}
-        async with httpx.AsyncClient(transport=transport, timeout=600, trust_env=False) as client:
-            url = httpx.URL('http://localhost').copy_with(raw_path=request.scope['raw_path']).copy_with(query=request.scope['query_string'])
-            result = await client.request(request.method, url, headers=headers, content=await request.body())
-        return Response(result.content, result.status_code, headers={
-            k: v for k, v in result.headers.items() if k in ('content-type', 'content-disposition', 'etag')})
+        return await workspace.forward(request, worker)
 
     return app
 

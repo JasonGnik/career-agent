@@ -1,3 +1,4 @@
+import { Button } from '@ui-sdk/react/button';
 import { useRef, useState } from 'react';
 import { api } from '../api';
 import { impact, RankedFact, type Entry, type Impact, type Question } from './ranked-fact';
@@ -38,8 +39,8 @@ export function RepeatedConfirmations({ disabled, queue, onSaved }: {
   }
 
   return <>
-    {queue.length > 0 && <button type="button" className="interview-link review-confirmations" disabled={disabled}
-      onClick={() => { setOpen(true); dialog.current?.showModal(); }}>Review repeated confirmations</button>}
+    {queue.length > 0 && <Button type="button" className="interview-link review-confirmations" disabled={disabled}
+      onClick={() => { setOpen(true); dialog.current?.showModal(); }}>Review repeated confirmations</Button>}
     <dialog className="repeated interview-transcript" ref={dialog} aria-label="Repeated confirmations"
       onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => { setOpen(false); advance(0); }}>
       <div className="interview-speaker">Repeated confirmations · {queue.length - index} left</div>
@@ -48,8 +49,8 @@ export function RepeatedConfirmations({ disabled, queue, onSaved }: {
       {open && current ? <RankedFact key={current.token} question={current} busy={busy} save={save} />
         : <p>End of this round. Skipped questions stay open.</p>}
       <div className="fact-links">
-        {current && <button type="button" disabled={busy} onClick={() => advance(index + 1)}>Skip confirmation</button>}
-        <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Back to interview</button>
+        {current && <Button type="button" disabled={busy} onClick={() => advance(index + 1)}>Skip confirmation</Button>}
+        <Button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Back to interview</Button>
       </div>
     </dialog>
   </>;

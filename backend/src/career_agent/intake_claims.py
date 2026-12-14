@@ -84,6 +84,7 @@ def intake_key(field, job, response, *, canonical_interview=False):
 OFFICE_KEY = 'application.response.relocation-and-office'
 OFFICE_QUESTION = 'Are you willing to relocate to the job location and work in the office at any cadence, including hybrid?'
 OFFICE_REVIEW = 'Decide separately for each job'
+WORKPLACE = re.compile(r'\b(?:offices?|on[ -]?site|in[ -]person|hybrid|relocat\w*|commut\w*)\b')
 
 
 def office_preference(field):
@@ -92,12 +93,14 @@ def office_preference(field):
     if field.type == 'single_select' and sorted(normalize(o.label) for o in field.options if o.value) != ['no', 'yes']:
         return False
     label = normalize(field.label)
-    if not re.search(r'\b(?:offices?|on[ -]?site|in[ -]person|hybrid|relocat\w*|commut\w*)\b', label):
+    if not WORKPLACE.search(label):
         return False
     if field.description or label.count('?') > 1 or re.search(
             r'\b(?:travel|trips?|customer|client|own expense|cost|reimbursement|assistance|package|'
             r'weekends?|saturdays?|sundays?|nights?|overtime|shifts?|hours?|availability|license|clearance|'
             r'sponsorship|visa|authori\w+|eligible|legal\w*|residen\w*|tax|within|immediately|before|'
+            r'citizen\w*|proof|non[ -]?compet\w*|sign\w*|contract\w*|agreement\w*|certif\w*|disclos\w*|'
+            r'and (?:are|can|have|do|will|would) you|and (?:provide|submit|accept|confirm)|'
             r'previous|interview|currently work|without|not|no|never|unable|unwilling|remote only|'
             r'elected|public office|political|how|where|which|what|why|describe|explain|experience|years?|months?|'
             r'preferred|preferences?|if so|if yes|personal vehicle|own car|drive|valid|passport|drug|background|'
@@ -107,10 +110,16 @@ def office_preference(field):
             and re.search(r'\b(?:are you|do you|candidates?)\b.{0,30}\b(?:local|located|based|reside|live|living)\b', label)
             and not re.search(r'\bor (?:are you )?(?:willing|open|able) to relocate\b', label)):
         return False
-    return bool(re.search(
+    intent = re.search(
         r'\b(?:are you|would you be|will you be|can you|could you|does this|is this) '
         r'(?:willing|open|comfortable|ok|able|work|come|meet|commute|commit|align|fit|acceptable)\b|'
-        r'\bor (?:are you )?(?:willing|open|able) to relocate\b', label))
+        r'\bor (?:are you )?(?:willing|open|able) to relocate\b', label)
+    if not intent:
+        return False
+    # A workplace mentioned in the preamble does not determine what the applicant is agreeing to.
+    return bool(WORKPLACE.search(label, intent.start())
+                or re.fullmatch(r'(?:(?: with| to)? (?:this|that)(?: (?:arrangement|schedule|requirement))?|'
+                                r' (?:for you|your schedule))?\??', label[intent.end():]))
 
 
 def shared_key(field, job, response):

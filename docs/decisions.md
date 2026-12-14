@@ -1,14 +1,12 @@
 # Current decisions
 
-## Local accounts and portable profiles
+## Hosted accounts with a portable workspace
 
-Run on the user's computer. One login server routes each signed-in account to its own API and worker over private Unix sockets. The account owns both SQLite stores, documents, browser profile and provider configuration. The existing candidate scope alone cannot separate filesystem data or process-wide settings. A second person can register locally or run another installation on their Mac.
+People need independent logins from their own computers. Use Vercel for Next.js and Supabase for identity, a private snapshot bucket and a row-secured manifest per user. One Render service owns the active SQLite workspaces, queues and Chromium. Each verified user ID selects a private directory, API socket and worker. Local installation costs $0 in hosting but requires each person to manage a computer and backups. Keep it for development and offline use.
 
-The incremental hosting bill is $0 per month. Each active workspace costs local RAM and CPU. The Mac must be awake for background work. Model and search usage cost extra in either design. One offline archive moves an account without moving its login or live sessions.
+Budget about $25/month for [Render Standard](https://render.com/pricing) plus [disk](https://render.com/docs/disks), traffic and model calls. A 512 MB budget leaves little room for an API, worker and Chromium. Start with 2 GB and measure before increasing concurrency. [Vercel Hobby](https://vercel.com/pricing) for eligible personal projects and [Supabase Free](https://supabase.com/pricing) start at $0. Free Supabase can pause after a week of inactivity. Allow $70/month before disk and usage for one $20 Vercel Pro seat, $25 Supabase Pro and $25 compute.
 
-[Vercel Hobby](https://vercel.com/pricing) and [Supabase Free](https://supabase.com/pricing) start at $0, but free Supabase projects pause after a week of inactivity. [Render compute](https://render.com/articles/set-up-self-hosted-github-actions-runners-on-render) starts at $7 per month for 512 MB. Budget $25 for a 2 GB worker before storage or traffic. That is a sizing estimate, not a capacity test. With Vercel Pro at $20 and Supabase Pro at $25, that example totals $70 per month before overages.
-
-Remote access would also require tenant authorization on every row and file, a durable task queue, isolated browser storage, secret management and an interactive handoff for logins and challenges. A remote browser starts without the person's local sessions and can face a different network challenge. Revisit hosting when shared remote access or unattended runs justify those costs. This release has no hosted component.
+One writer avoids reconciling two live job queues. A disk loss can lose edits since the last successful checkpoint. Keys and employer cookies stay on Render. A remote browser cannot inherit a Mac login or handle interactive challenges unattended. Hosted submission stays disabled. See the [deployment guide](deploy.md).
 
 ## Earlier workspace decisions
 

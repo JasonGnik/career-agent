@@ -1,3 +1,6 @@
+import { Button } from '@ui-sdk/react/button';
+import { Input } from '@ui-sdk/react/input';
+import { Textarea } from '@ui-sdk/react/textarea';
 import { useState } from 'react';
 import { ArrowUp, X } from 'lucide-react';
 import { NamePreview, type useVoiceInterview } from './voice-interview';
@@ -56,7 +59,7 @@ export function Reply({ field, busy, send, voice }: {
   const props = {
     'aria-label': 'Your answer', value: text, maxLength: isName ? undefined : 4000, readOnly: recording,
     placeholder: options ? 'Add another…' : 'Type your answer…',
-    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { voice?.end(); setText(event.target.value); },
+    onValueChange: (value: string) => { voice?.end(); setText(value); },
   };
 
   return <form onSubmit={event => {
@@ -68,29 +71,29 @@ export function Reply({ field, busy, send, voice }: {
       {options && <div className="reply-pills">
         {[...selected, ...options.filter(unique)].map(value => {
           const active = selected.includes(value);
-          return <button type="button" key={value} aria-pressed={active}
+          return <Button type="button" key={value} aria-pressed={active}
             onClick={() => setSelected(active ? selected.filter(item => item !== value) : [...selected, value])}>
             {value}{active && <X size={13} aria-hidden />}
-          </button>;
+          </Button>;
         })}
       </div>}
       {presets.length > 0 && <div className="reply-pills">
-        {presets.map(([label, value]) => <button type="button" key={value}
-          aria-pressed={text === value} onClick={() => send(value)}>{label}</button>)}
+        {presets.map(([label, value]) => <Button type="button" key={value}
+          aria-pressed={text === value} onClick={() => send(value)}>{label}</Button>)}
       </div>}
       {type !== 'yes_no' && <div className="reply-compose">
-        {isName ? <textarea {...props} rows={1} onKeyDown={event => {
+        {isName ? <Textarea {...props} rows={1} onKeyDown={event => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
           }
-        }} /> : type === 'story' ? <textarea {...props} rows={3} />
-          : <input {...props} type={inputType} min={number ? 0 : undefined} max={type === 'salary' ? 300000 : undefined} />}
+        }} /> : type === 'story' ? <Textarea {...props} rows={3} />
+          : <Input {...props} type={inputType} min={number ? 0 : undefined} max={type === 'salary' ? 300000 : undefined} />}
         <div className="reply-send">
           {dictate && mic()}
-          <button type="submit" disabled={!canSend}>
+          <Button type="submit" disabled={!canSend}>
             {busy ? 'Saving…' : 'Send answer'} <ArrowUp size={15} aria-hidden />
-          </button>
+          </Button>
         </div>
       </div>}
       {isName && !voice?.active && <NamePreview answer={reply} />}

@@ -28,9 +28,11 @@ def allowed(name):
         return False
     if name in FILES:
         return True
-    if len(path.parts) < 2 or any(p.startswith('.') or '.pre-' in p or '.bak' in p
+    if any(p.startswith('.') or '.pre-' in p or '.bak' in p
                                   or 'backup' in p.lower() for p in path.parts):
         return False
+    if len(path.parts) == 1:
+        return path.suffix.lower() == '.pdf'
     folder = path.parts[0]
     if folder == 'uploads':
         return len(path.parts) == 2 and path.suffix.lower() in MEDIA_TYPES
@@ -62,7 +64,7 @@ def normalize_record(record, counts, relocate):
         counts['submissions'] += payload['status'] == 'submitted'
     elif kind == 'application_profile':
         counts['profile_answers'] += len(payload.get('answers', {}))
-    elif kind == 'document' and payload.get('original_file'):
+    elif kind in ('document', 'profile_document') and payload.get('original_file'):
         original = payload['original_file']
         relocate('uploads/' + original['storage_key'], original['sha256'])
     elif kind == 'settings':
@@ -180,7 +182,7 @@ def export_profile(root, archive):
     return report['counts']
 
 
-def import_profile(archive, root, replace=False):
+def import_profile(archive, root, replace=False, *, validate=None, max_bytes=LIMIT):
     if root.is_symlink() or archive.resolve().is_relative_to(root.resolve()):
         raise ValueError('Use a separate data directory.')
     root = root.resolve()
@@ -206,7 +208,7 @@ def import_profile(archive, root, replace=False):
             files = manifest['files']
             if (not isinstance(files, dict) or sorted(bundle.namelist()) != sorted([*files, 'manifest.json'])
                     or not all(map(allowed, files))
-                    or sum(info.file_size for info in bundle.infolist()) > LIMIT + 16 * 1024**2):
+                    or sum(info.file_size for info in bundle.infolist()) > max_bytes + 16 * 1024**2):
                 raise ValueError('Invalid profile contents.')
             for name, expected in files.items():
                 target = stage / name
@@ -216,6 +218,8 @@ def import_profile(archive, root, replace=False):
                 target.chmod(0o600)
                 if digest(target) != expected:
                     raise ValueError('Profile checksum mismatch.')
+        if validate:
+            validate(stage)
         inventory(stage, root)
         report = inventory(stage)
         if report != {key: manifest[key] for key in report}:

@@ -17,6 +17,7 @@ from career_agent.deck_intake import intake, save_intake
 from career_agent.deck_offline import fixture_schema
 from career_agent.employment_history import previous_employer_answer
 from career_agent.finder.backlog import Backlog
+from career_agent.intake_claims import office_preference
 from career_agent.store import Store, now
 
 URL = 'https://job-boards.greenhouse.io/example/jobs/1'
@@ -56,9 +57,26 @@ def test_infer_history(label, expected):
     'Have you ever interviewed at Coast?', 'Have you ever worked for nonprofits?',
     'Have you worked for or interviewed with Coast?', 'Have you ever applied or worked here?',
     'Have you worked at a large startup?', 'Have you worked with this company?',
+    'Have you worked at scale?', 'Have you worked for free?', 'Have you worked at night?',
+    'Have you worked for more than two clients?', 'Have you worked for Coast and signed an NDA?',
 ])
 def test_never_invent_unknown_facts(label):
     assert previous_employer_answer(question(label), 'Northwind', {}, ApplyProfile(), [RESUME]) is None
+
+
+@pytest.mark.parametrize('label', [
+    'This is a hybrid role. Are you willing to sign a non-compete?',
+    'Are you willing to work in the office and provide proof of citizenship?',
+    'This role is hybrid. Can you commit to a two-year contract?',
+    'Are you willing to work in-office and are you over 18?',
+    'The team works on-site. Are you comfortable using Python?',
+])
+def test_office_preference_is_only_for_work_arrangements(label):
+    assert not office_preference(question(label))
+
+
+def test_office_preference_can_refer_to_the_described_arrangement():
+    assert office_preference(question('The team works on-site. Are you comfortable with this arrangement?'))
 
 
 def test_no_whole_history_inference_from_one_current_position():
@@ -114,14 +132,20 @@ def test_remember_interview_history_per_employer(tmp_path):
     'I agree to binding arbitration.', 'I consent to contact.', 'Share my data with other companies.',
     'I also certify that everything is accurate.', 'I will comply with additional terms.',
     'I have not read it.', 'Transfer my data overseas.',
+    'Are you a US citizen?', 'Can you work here?', 'I am eligible to work.',
 ])
 def test_read_confirmation_excludes_new_commitments(extra):
     field = question('I have read the privacy policy.', description=extra)
     assert policy_read_confirmation(field) is None
 
 
+def test_read_confirmation_excludes_mixed_questions():
+    assert policy_read_confirmation(question('Have you read the policy and are you a US citizen?')) is None
+
+
 @pytest.mark.parametrize('field,expected', [
     (question('Have you read and understood our guidelines?'), 'Yes'),
+    (question('Can you confirm you have read our privacy policy?'), 'Yes'),
     (question('Privacy notice', 'I acknowledge', multiple=True), ['0']),
     (question('AI policy', 'No', 'Yes', description='Confirm your understanding of our <b>AI partnership</b> guidelines.'), '1'),
 ])

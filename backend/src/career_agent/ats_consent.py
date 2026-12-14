@@ -202,6 +202,10 @@ def policy_read_confirmation(field: FormField) -> str | list[str] | None:
     if not re.search(r'\b(?:polic(?:y|ies)|guidelines?|privacy (?:notice|acknowledgement|disclosure|statement))\b', text):
         return None
     if (_CERTIFICATION.search(text) or _MARKETING_OR_LEGAL_EXTRA.search(text)
+            or re.search(r'\b(?:citizen\w*|eligib\w*|sponsor\w*|visa\w*|residen\w*|non ?compet\w*|'
+                         r'are you|(?:can|will|would|could|must) you(?! (?:confirm|acknowledge)\b)|'
+                         r'i (?:am|will|can)|you (?:are|will|must)|'
+                         r'and (?:have|do) you|and (?:provide|submit|disclose)|contract\w*|proof)\b', text)
             or re.search(r'\b(?:agre\w*|accept\w*|consent\w*|authori[zs]\w*|certif\w*|affirm\w*|attest\w*|'
                          r'comply|terms|waiv\w*|permit|pledge|promise|recording|not|never|haven.t|don.t|'
                          r'shar(?:e|ing)|sell|opt out|contact (?:me|you)|sign|subscribe|transfer(?:red)?|'

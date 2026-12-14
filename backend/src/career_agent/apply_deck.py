@@ -51,7 +51,7 @@ from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
 from .finder.backlog import Backlog, company_key, outside_review, rejected_ids, visible_job_ids
-from .finder.ranking import record_rejection, review_score, review_sort_key, signals
+from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.queue import engine_criteria, latest_run, saved_settings
@@ -752,14 +752,14 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if action == 'reject':
             db.execute("UPDATE finder_jobs SET status='skipped',feedback='no',feedback_at=?,note=? WHERE scope=? AND id=?",
                        (now(), note, scope, job_id))
-            record_rejection(db, scope, job_id, 'card_rejection')
+            record_feedback(db, scope, job_id, 'card_rejection')
             transition(db, scope, card, 'rejected_by_user', reason=note)
             return card
         if action not in ('accept','save') or card['status'] == 'unsupported':
             raise ValueError('This card requires a manual application.')
-        if action == 'accept' and not db.execute(
+        if action == 'accept' and (job_id in rejected_ids(db, scope) or not db.execute(
                 "SELECT 1 FROM finder_jobs WHERE scope=? AND id=? AND status IN ('new','saved')",
-                (scope, job_id)).fetchone():
+                (scope, job_id)).fetchone()):
             raise ValueError('This Finder job is no longer active.')
         draft_only = (action == 'accept' and (card.get('form') or {}).get('ats') == 'workday' and
                       not card.get('offline') and workday_draft_only_enabled())
@@ -922,6 +922,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             card['hashes']['cover_letter'] = hashlib.sha256(data).hexdigest()
         db.execute("UPDATE finder_jobs SET status='saved',feedback=?,feedback_at=? WHERE scope=? AND id=? AND status='new'",
                    (None if automatic else 'yes', None if automatic else now(), scope, job_id))
+        if not automatic:
+            record_feedback(db, scope, job_id, 'card_accept')
         rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
         if draft_only:
             card.update(workday_step=None, screenshot=None, readback=[], submit_clicked=False)

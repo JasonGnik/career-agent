@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 
+const accounts = !!process.env.NEXT_PUBLIC_CAREER_ACCOUNTS;
 const providers = { anthropic: 'Anthropic', openai: 'OpenAI', codex: 'Codex CLI', claude: 'Claude Code CLI' };
 
 export type Settings = {
@@ -124,12 +125,13 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
   return <form className="settings-panel" onSubmit={submit} onChange={resetFeedback}>
     <h2>Model and search</h2>
     {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
-    <CliStatus key={settings.model_provider} />
+    {!accounts && <CliStatus key={settings.model_provider} />}
     {settings.locked.length > 0 && <p>Disabled fields are managed by your environment.</p>}
     <fieldset className="settings-fields" disabled={!!busy}>
       <fieldset className="provider" disabled={locked('model_provider')}>
         <legend>Model provider</legend>
-        {(Object.keys(providers) as (keyof typeof providers)[]).map(value => (
+        {(Object.keys(providers) as (keyof typeof providers)[]).filter(value =>
+          !accounts || value === 'anthropic' || value === 'openai').map(value => (
           <label key={value}>
             <input type="radio" name="model_provider" required value={value}
               checked={provider === value} onChange={() => setProvider(value)} />
@@ -139,7 +141,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
       </fieldset>
       {!provider && <p>Unsupported provider</p>}
       <p>
-        {settings.codex_available ? 'Codex CLI detected.' : 'Codex CLI not found.'}{' '}
+        {!accounts && (settings.codex_available ? 'Codex CLI detected.' : 'Codex CLI not found.')}{' '}
         {provider === 'codex' ? <>
           {!settings.codex_available && <>Install with <code>npm install -g @openai/codex</code>. </>}
           If needed, sign in with <code>codex login --device-auth</code>.

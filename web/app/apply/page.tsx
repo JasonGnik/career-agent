@@ -46,7 +46,7 @@ export default function ApplyPage() {
   const refresh = useCallback(() => load(), [load]);
   useEffect(() => {
     setSelectedId(Number(new URLSearchParams(location.search).get('card')) || undefined);
-    void refresh();
+    const initial = setTimeout(() => void refresh(), 0);
     const timer = setInterval(async () => {
       if (deciding.current) return;
       const start = generation.current;
@@ -59,7 +59,7 @@ export default function ApplyPage() {
         if (start === generation.current) setError('Could not check for queue updates.');
       }
     }, 4000);
-    return () => {clearInterval(timer); generation.current++;};
+    return () => {clearTimeout(initial); clearInterval(timer); generation.current++;};
   },[refresh]);
   function targetSaved(target: {limit: number; revision: number}) {
     setData(current => current?.weekly && current.weekly.revision < target.revision

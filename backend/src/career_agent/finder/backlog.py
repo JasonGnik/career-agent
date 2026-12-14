@@ -11,7 +11,7 @@ from ..store import now
 from .criteria import CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, within_window
 from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
-from .ranking import record_rejection, review_score, review_sort_key, signals
+from .ranking import record_feedback, review_score, review_sort_key, signals
 from .model import Scores, verdict_band
 
 SEEN = 'already considered in this run'
@@ -43,6 +43,7 @@ def rejected_ids(db, scope):
              f.canonical_url=rejected.employer_key OR f.employer_key=rejected.canonical_url OR
              f.employer_key=nullif(rejected.employer_key,''))
         WHERE rejected.scope=? AND rejected.status='skipped' AND rejected.feedback='no'""", (scope,))}
+
 
 
 def visible_job_ids(db, scope, *, include_history=False):
@@ -327,7 +328,9 @@ class Backlog:
             if not row.rowcount:
                 raise ValueError('Unknown Finder job ID in this candidate scope')
             if status == 'skipped' and feedback == 'no':
-                record_rejection(db, self.scope, job_id, 'finder_skip')
+                record_feedback(db, self.scope, job_id, 'finder_skip')
+            elif feedback == 'yes':
+                record_feedback(db, self.scope, job_id, 'finder_save')
 
     def agreement(self):
         with self.store.db() as db:

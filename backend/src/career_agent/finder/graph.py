@@ -22,6 +22,7 @@ from .overlap import overlap_key
 from .outcome import feed_warning, finished_outcome
 from .preferences import eligibility, load_preferences
 from .profile import profile_summary
+from .ranking import prioritize_titles, signals
 from .sources import BranchBudget
 
 
@@ -315,6 +316,8 @@ class Finder:
                     titles = reply.value.titles if reply.value else (c.seed_titles or c.target_roles)
                     self.event('rewrite', titles=titles, fallback=reply.value is None, reason=reply.error,
                                stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
+                with self.store.db() as db:
+                    titles = prioritize_titles(titles, signals(db, self.scope, self.today))
                 self.patterns = title_patterns(c, titles)
                 # Interleave routes so direct searches can start alongside the board searches.
                 queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles

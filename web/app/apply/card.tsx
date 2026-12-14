@@ -1,4 +1,5 @@
 'use client';
+import { Button } from '@ui-sdk/react/button';
 import { Fragment, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { api } from '../api';
 import { CardFacts } from '../interview/missing-fact';
@@ -232,7 +233,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     }
     setEdits(prev => ({...prev, [id]:value}));
   }
-  return <article tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}>
+  return <article data-career-screen tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}>
     <DossierHeader job={card.job}/>
     {drafting && <p className="review-note" role="status">Drafting answers from your profile and résumé…</p>}
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
@@ -242,9 +243,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       <div aria-hidden={!!panel} inert={!!panel}><Dossier job={card.job}/></div>
       {panel && <div className="dossier-panel" key={panel}>
         <header className="g-label">
-          <button autoFocus disabled={factBusy} onClick={() => {toggle(panel); article.current?.focus();}}>
+          <Button autoFocus disabled={factBusy} onClick={() => {toggle(panel); article.current?.focus();}}>
             ← Back to job <kbd>Esc</kbd>
-          </button>
+          </Button>
           <span className={panel}>{panel === 'answers' ? answerLabel : panel === 'missing' ? '! ' + missingLabel : 'Full posting'}</span>
         </header>
         {panel === 'posting' ? <Posting card={card}/> : panel === 'missing' ?
@@ -293,35 +294,35 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         </aside>
           <div className="graphite-extra-actions">
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
-            {isLetter && <button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</button>}
+            {isLetter && <Button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</Button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
             {!waiting && !live && !sensitiveMissing && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
-            <button disabled={busy || skipping} onClick={() => setSkipping(true)}>Skip with reason</button>
+            <Button disabled={busy || skipping} onClick={() => setSkipping(true)}>Skip with reason</Button>
           </div>
       </section>}
       </div>}
     </div>
     <div className="dossier-util">
-      <button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
-        <i/>{answerLabel} <b>✓</b><kbd>A</kbd></button>
-      <button aria-pressed={panel === 'missing'} onClick={() => toggle('missing')}>
-        <i/>{missingLabel}<kbd>M</kbd></button>
-      <button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Full posting ↗ <kbd>J</kbd></button>
+      <Button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
+        <i/>{answerLabel} <b>✓</b><kbd>A</kbd></Button>
+      <Button aria-pressed={panel === 'missing'} onClick={() => toggle('missing')}>
+        <i/>{missingLabel}<kbd>M</kbd></Button>
+      <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Full posting ↗ <kbd>J</kbd></Button>
     </div>
     <footer className="graphite-decision">
       {error && <p role="alert">{error}</p>}
       {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
         <div className="graphite-buttons">
-          <button disabled={busy} onClick={() => decide('reject',false,reason)}>No <kbd aria-hidden="true">N</kbd></button>
+          <Button disabled={busy} onClick={() => decide('reject',false,reason)}>No <kbd aria-hidden="true">N</kbd></Button>
           <div className="decision-reasons" role="group" aria-label="Skip reason">
             <span>Skip reason:</span>
             {Object.entries({Comp:'Salary', Location:'Location', Scope:'Not interested in role', 'Not a fit':'Bad fit'}).map(([label,note]) =>
-              <button key={label} disabled={busy} aria-pressed={reason === note}
-                onClick={() => setReason(reason === note ? '' : note)}>{label}</button>)}
+              <Button key={label} disabled={busy} aria-pressed={reason === note}
+                onClick={() => setReason(reason === note ? '' : note)}>{label}</Button>)}
           </div>
           {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
-          <button className="graphite-yes" disabled={busy || requiresLive || (!needsDraft && !!panel && !!summary.missing.length)} onClick={approve}>
-            {needsDraft ? 'Yes, draft answers' : waiting ? 'Continue application' : 'Yes — Apply'} <kbd aria-hidden="true">Y</kbd></button>
+          <Button className="graphite-yes" disabled={busy || requiresLive || (!needsDraft && !!panel && !!summary.missing.length)} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
+            {needsDraft ? 'Yes, draft answers' : waiting ? 'Continue application' : 'Yes — Apply'} <kbd aria-hidden="true">Y</kbd></Button>
         </div>}
     </footer>
   </article>;

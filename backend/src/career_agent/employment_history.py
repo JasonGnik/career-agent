@@ -30,10 +30,20 @@ def company_name(name):
     return ' '.join(words)
 
 
+def named_employer(target, label):
+    # "At" and "for" introduce adverbial phrases too. Require evidence of a proper
+    # name when the target isn't the company posting the job.
+    if target in ('scale', 'free', 'night', 'home'):
+        return False
+    original = re.search(r'\b' + re.escape(target), label, re.I)
+    return original is not None and any(c.isupper() for c in original.group())
+
+
 def employment_targets(field, company, negative):
     question, _, tail = normalize(field.label).partition('?')
     if re.search(r'\b(?:interview\w*|applied|applying|relatives?|family|government|years?|experience|'
-                 r'clearance|authori[sz]ation|sponsorship|citizen|work visa|noncompete|conflict of interest)\b',
+                 r'clearance|authori[sz]ation|sponsorship|citizen\w*|work visa|non[ -]?compete|conflict of interest|'
+                 r'sign(?:ed|ing)?|nda|and (?:have|can|are|do|will|would) you)\b',
                  question + ' ' + normalize(field.description)):
         return set()
     if question in ('are you a former employee', 'are you a previous worker'):
@@ -60,7 +70,8 @@ def employment_targets(field, company, negative):
         if target in THIS_EMPLOYER:
             target = company
         elif company_name(target) != company_name(company) and not RELATED.search(target) and (
-                re.match(r'^(?:an?|any|other|the following|one of) ', target)
+                not named_employer(target, field.label)
+                or re.match(r'^(?:an?|any|other|the following|one of|least) ', target)
                 or re.search(r'\b(?:startups?|companies|clients?|customers?|competitors?|nonprofits?|'
                              r'organizations?|employers?|industry|public sector|have you|are you|do you)\b', target)):
             return set()

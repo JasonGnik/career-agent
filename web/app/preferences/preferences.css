@@ -1,0 +1,7 @@
+.job-preferences { display: grid; gap: 18px; max-width: 800px; }
+.job-preferences h1 { margin-bottom: 4px; }
+.job-preferences article { display: flex; align-items: center; justify-content: space-between; gap: 18px; border-top: 1px solid var(--color-border); padding-top: 16px; overflow-wrap: anywhere; }
+.job-preferences h3 { font-size: 16px; margin-bottom: 4px; }
+.job-preferences label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.job-preferences article label { flex: none; }
+.job-preferences input[type="checkbox"] { width: 18px; height: 18px; flex: none; accent-color: var(--color-primary); }

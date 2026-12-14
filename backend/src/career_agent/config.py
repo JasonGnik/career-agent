@@ -78,7 +78,9 @@ def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY
             if not v.get(key, '').strip():
                 missing.append(label)
     elif provider in CLI_SETUP:
-        if not shutil.which(provider):
+        if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
+            missing.append('Use an account-specific Anthropic or OpenAI API key.')
+        elif not shutil.which(provider):
             missing.append(CLI_SETUP[provider][1])
     else:
         missing.append('Unsupported model provider')

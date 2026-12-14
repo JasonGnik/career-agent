@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from ..models import StrictModel
 from .backlog import Backlog, skip_label
@@ -15,8 +15,14 @@ from .profile import NO_PROFILE, profile_summary
 from .options import ROUTES, Selections, migrate, options
 from .queue import engine_criteria, enqueue, latest_run, saved_settings, stored_settings
 from .labels import batch_view, default_csv, load_batch, record_label
+from .ranking import preferences_view, toggle_signal
 from .runtime import live_status
 from .sources import MyGreenhouse
+
+
+
+class SignalSwitch(StrictModel):
+    enabled: StrictBool
 
 
 class StartRun(StrictModel):
@@ -66,6 +72,18 @@ def finder_router(store, scope):
 
     router = APIRouter(prefix='/finder', dependencies=[Depends(reject_legacy_mode)])
     backlog = Backlog(store, scope)
+
+    @router.get('/preferences')
+    def preferences():
+        return preferences_view(store, scope)
+
+    @router.put('/preferences/signals/{job_id}')
+    def update_signal(job_id: int, body: SignalSwitch):
+        try:
+            toggle_signal(store, scope, job_id, body.enabled)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return preferences_view(store, scope)
 
     @router.get('/status')
     def configuration():
