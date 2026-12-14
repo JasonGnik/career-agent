@@ -51,7 +51,7 @@ export function DossierHeader({job}: {job: Card['job']}) {
       <span><b>{pay}</b></span>
       {age && <span>{age}</span>}
     </div>
-    {score != null && <div className="dossier-fit" title={job.rank_reason ?? undefined}>
+    {score == null ? <div className="dossier-fit g-label">Unscored</div> : <div className="dossier-fit" title={job.rank_reason ?? undefined}>
       <span>{Math.round(score)}<sup>%</sup></span>
       <div className="g-label">{score >= 75 ? 'Strong fit' : score >= 60 ? 'Good fit' : score >= 45 ? 'Moderate fit' : score >= 30 ? 'Weak fit' : 'Poor fit'}
         <div aria-hidden="true">{Array.from({length:10}, (_, i) => <i key={i} className={i < Math.round(score / 10) ? 'on' : ''}/>)}</div>

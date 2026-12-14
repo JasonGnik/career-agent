@@ -54,22 +54,17 @@ def test_backlog_saves_the_arcadis_listing_once(tmp_path):
     from career_agent.finder.criteria import JobRecord
     from career_agent.job_identity import canonical_posting
     from career_agent.store import Store
-    from career_agent.finder.model import Judgment
     store = Store(tmp_path)
     backlog = Backlog(store, 'test')
     title = 'Digital EHS&S System Implementation Consultant'
-    verdict = Judgment(scores=dict(technical=70, experience=75, behavioral=60, career=80),
-                       strengths=['Implementation experience.'], gaps=['Domain expertise unclear.'], summary='Match.',
-                       brief='Implement solutions.', required_skills=[], preferred_skills=[],
-                       criteria_checks=[], employment_type=None, salary=None)
     first = JobRecord(company='Arcadis', title=title, location='Chicago, IL',
                       url='https://freehire.me/jobs/arcadis-one', posted_at='2026-11-16',
                       description='Implementation consultant role in Chicago.', route='freehire_search', board='freehire')
     second = JobRecord(company='arcadis.eightfold.ai/arcadis.com', title=title, location='Chicago, IL, United States',
                        url='https://freehire.me/jobs/arcadis-two', posted_at='2026-11-16',
                        description='Implementation consultant role in Chicago.', route='freehire_search', board='freehire')
-    assert backlog.save('r1', first, verdict, canonical_posting(first.url), company_key(first.company))
-    assert backlog.save('r1', second, verdict, canonical_posting(second.url), company_key(second.company)) is None
+    assert backlog.save('r1', first, canonical_posting(first.url), company_key(first.company))
+    assert backlog.save('r1', second, canonical_posting(second.url), company_key(second.company)) is None
 
 
 @pytest.mark.parametrize('text,flag,visible', json.loads((FIXTURES / 'posting-text.json').read_text()))

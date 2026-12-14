@@ -15,8 +15,9 @@ def finished_outcome(db, scope, run_id, overall):
         )""", (scope, run_id)).fetchone()
     found = overall['jobs_found']
     scanned = overall.get('scanned', found)  # Older runs counted every encountered row as found.
-    reasons = Counter({'title outside selected roles': max(0, scanned - found),
-                       'unreadable judgments': overall.get('judge_invalid', 0)})
+    reasons = Counter({'title outside selected roles': max(0, scanned - found)})
+    if 'above_threshold' in overall:  # Older workers discarded unreadable judgments.
+        reasons['unreadable judgments'] = overall.get('judge_invalid', 0)
     matched = found
     rows = db.execute("""
         SELECT kind, CASE WHEN kind='finder_judge' THEN json_extract(payload,'$.judgment.tier')

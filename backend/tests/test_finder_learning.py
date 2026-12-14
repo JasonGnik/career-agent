@@ -44,7 +44,7 @@ def test_no_reorders_close_matches_only_and_fades_without_changing_model_grade(s
     criteria = Criteria(enabled_routes=[])
     later = datetime.now(timezone.utc).date() + timedelta(days=60)
     ranked, _ = Backlog(store, LOCAL_SCOPE).rank(criteria, later)
-    assert ranked[0]['rank_score'] == 59 and ranked[0]['apply_ready']
+    assert ranked[0]['rank_score'] == 59 and ranked[0]['overall'] == 60
     assert 'rank_score' not in Backlog(store, 'other').rank(criteria, later)[0][0]
 
 
@@ -79,7 +79,7 @@ def test_repeat_feedback_is_capped_and_automatic_skips_are_neutral(store):
     assert rows[0]['rank_score'] == 62
 
 
-def test_decaying_preference_cannot_change_which_job_is_archived(store):
+def test_decaying_preference_changes_order_without_archiving(store):
     backlog = Backlog(store, LOCAL_SCOPE)
     add(store, 1)
     add(store, 2)
@@ -87,8 +87,8 @@ def test_decaying_preference_cannot_change_which_job_is_archived(store):
     backlog.mark(1, 'no', '', 'skipped')
     backlog.mark(2, 'yes', '', 'saved')
     rows, archived = backlog.rank(Criteria(enabled_routes=[], backlog_cap=1), datetime.now(timezone.utc))
-    assert archived == [3]
-    assert rows[0]['status'] == 'saved' and rows[0]['rank_score'] == 68
+    assert archived == [] and [row['id'] for row in rows] == [3, 2]
+    assert rows[1]['status'] == 'saved' and rows[1]['rank_score'] == 68
 
 
 def test_expired_unread_jobs_do_not_start_preparation_or_displace_current_cards(store):

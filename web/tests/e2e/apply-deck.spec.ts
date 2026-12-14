@@ -476,7 +476,8 @@ test('edit intake and copy a manual iCIMS proposal without submitting', async ({
   await page.getByRole('button',{name:'Review tools'}).click();
   await expect(page.getByLabel('Email', {exact:true})).toHaveValue('changed@example.invalid');
   await expect(page.getByLabel('Cover letter template', {exact:true})).toHaveValue('Hello {company}');
-  await page.goto('/tracker');
+  await page.getByRole('button', {name:'Close', exact:true}).click();
+  await page.getByRole('link', {name:/1 for manual review in Tracker/}).click();
   const row = page.locator('details').filter({has: page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true})});
   await expect(row.locator('summary')).toContainText('Open the posting on iCIMS and complete the form manually.');
   await expect(page.getByRole('heading',{name:'Submitted (0)',exact:true})).toBeVisible();
@@ -726,10 +727,11 @@ test('live approval shows review drafts even when the cover letter opened first'
   await expect.poll(() => decisions).toEqual([expect.objectContaining({action:'accept',reviewed_answers:{why:'I build scheduling tools.'}})]);
 });
 
-test('slim deck checks its version and keeps the same fit position after No and Yes', async ({page}) => {
-  const cards = [60, 70, 80, 90].map(score => ({
-    finder_id: score, version: 1, has_form: true, status: 'ready',
-    job: {company: 'Studio', title: 'Job ' + score, ats: 'lever', overall:score, web_fill_supported:true},
+test('slim deck preserves posting order and position after No and Yes, including unscored jobs', async ({page}) => {
+  const cards = [40, 0, null, 90].map((score, i) => ({
+    finder_id: i + 1, version: 1, has_form: true, status: 'ready',
+    job: {company: 'Studio', title: 'Job ' + (i + 1), ats: 'lever', overall:score, web_fill_supported:true,
+      posted_at: i === 3 ? '2026-12-12' : '2026-12-13'},
   }));
   let reads = 0;
   await page.route('**/api/apply-deck', route => {
@@ -743,19 +745,20 @@ test('slim deck checks its version and keeps the same fit position after No and 
   });
   await page.route('**/api/apply-deck/*/decision', route => {
     const id = Number(route.request().url().split('/').at(-2));
-    expect(route.request().postDataJSON()).toMatchObject({action:id === 80 ? 'reject' : 'accept', live:false});
+    expect(route.request().postDataJSON()).toMatchObject({action:id === 2 ? 'reject' : 'accept', live:false});
     cards.splice(cards.findIndex(c => c.finder_id === id), 1);
     return route.fulfill({json:{}});
   });
   await page.goto('/apply');
-  await expect(page.locator('article h1')).toHaveText('Job 90');
+  await expect(page.locator('article h1')).toHaveText('Job 1');
   await page.waitForResponse('**/api/apply-deck/version');
   await page.getByRole('button',{name:'Next card'}).click();
-  await expect(page.locator('article h1')).toHaveText('Job 80');
+  await expect(page.locator('article h1')).toHaveText('Job 2');
   expect(reads).toBe(1);
-  for (const [key,title] of [['n','Job 70'],['y','Job 60']]) {
+  for (const [key,title] of [['n','Job 3'],['y','Job 4']]) {
     await page.keyboard.press(key);
     await expect(page.locator('article h1')).toHaveText(title);
+    if (key === 'n') await expect(page.getByText('Unscored', {exact:true})).toBeVisible();
     await expect(page.locator('.graphite-queue')).toContainText('2 of');
   }
 });

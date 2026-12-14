@@ -117,7 +117,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
           {choices('preferred_companies', 'preferred company')}
         </Group>
         <details className="finder-more">
-          <summary>Search settings<span>{s.target_count} jobs · {s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>
+          <summary>Search settings<span>{s.target_count ? 'Score up to ' + s.target_count : 'Scoring off'} · {s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>
           <Group label="Experience level">{chips('experience_levels', options.experience_levels)}</Group>
           <Group label="Sources">{chips('routes', Object.keys(options.routes), options.routes)}
             <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only ?? true}
@@ -130,17 +130,11 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
                 {!Object.values(options.posted_within).includes(s.posted_within_days) &&
                   <option value={s.posted_within_days ?? ''}>Past {s.posted_within_days} days</option>}
               </select></label>
-            <label className="finder-inline">Prefer postings from
-              <select value={s.preferred_posting_days ?? ''} onChange={e => persist({...s, preferred_posting_days: e.target.value ? Number(e.target.value) : null})}>
-                <option value="">No preference</option>
-                {[...new Set([3, 7, 14, 30, ...(s.preferred_posting_days ? [s.preferred_posting_days] : [])])]
-                  .map(days => <option key={days} value={days}>Past {days} days</option>)}
-              </select>
-            </label>
           </Group>
           <div className="finder-count">
-            <Range label="Number of jobs" value={s.target_count} min={5} max={100} step={1} display={String(s.target_count)}
+            <Range label="Max jobs to score" value={s.target_count} min={0} max={Math.max(100, s.target_count)} step={1} display={String(s.target_count)}
               onChange={v => update('target_count', v)} />
+            <small className="finder-muted">Finder saves every match. Set this to 0 to skip scoring.</small>
           </div>
           {!showSetup && profileSection}
         </details>

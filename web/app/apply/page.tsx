@@ -6,7 +6,7 @@ import { DeckSearch } from './deck-search';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
 import { ApplicationIntake } from './intake';
-import { followUpStep, reviewStack, type Card, type Deck, type PipelineItem } from './state';
+import { followUpStep, pipelineStage, reviewStack, type Card, type Deck, type PipelineItem } from './state';
 import '../job-card.css';
 import '../finder/finder.css';
 import './style.css';
@@ -63,6 +63,8 @@ export default function ApplyPage() {
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];
   const pauses = pipeline.filter(item => ['captcha_pending', 'awaiting_verification'].includes(item.status));
   const receipts = pipeline.filter(item => item.status === 'verification_pending');
+  const manual = pipeline.filter(item => pipelineStage(item)?.group === 'Needs attention / manual' &&
+    !['verification_pending', 'captcha_pending', 'awaiting_verification'].includes(item.status)).length;
   const all = reviewStack(data?.cards ?? []);
   const questions = all.filter(item => item.status === 'needs_you' || item.status === 'awaiting_answer');
   const prepared = all.filter(item => item.status === 'ready').length;
@@ -136,6 +138,7 @@ export default function ApplyPage() {
               : data.unprepared ? 'Waiting for preparation.' : 'You’re through the review deck.'}</p>}</section>}
         {data && <div className="review-hint">
           <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
+          {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
           {card && <span>N no · Y apply · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}
         {!!receipts.length && <Link className="review-receipts" href="/tracker">{receipts.length} awaiting email verification ↗</Link>}

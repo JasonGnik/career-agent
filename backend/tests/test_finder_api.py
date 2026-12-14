@@ -35,7 +35,7 @@ def test_criteria_validate_and_survive_api_restart(workspace, tmp_path):
     changed = {**initial, 'seed_titles': ['Research Analyst'], 'target_count': 4, 'max_years_required': None,
                'excluded_title_terms': ['director'], 'salary_min': 70000}
     assert client.put('/finder/criteria', json=changed).json() == changed
-    for invalid in [{'target_count': 0}, {'remote_ok': 'yes'}, {'enabled_routes': ['typo']},
+    for invalid in [{'target_count': -1}, {'remote_ok': 'yes'}, {'enabled_routes': ['typo']},
                     {'salary_min': -1}, {'excluded_title_terms': [' ']}, {'surprise': 1}]:
         assert client.put('/finder/criteria', json={**changed, **invalid}).status_code == 422
     assert TestClient(create_app(tmp_path)).get('/finder/criteria').json() == changed
@@ -154,16 +154,19 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
         assert future.result() == (True, True)
     last = client.get(url, params={'after': cursor}).json()
     assert all(e['id'] > cursor for e in last['events'])
+    while last['has_more']:
+        last = client.get(url, params={'after': last['events'][-1]['id']}).json()
     assert last['run']['status'] == 'completed' and last['run']['target_count'] == 3
     final = last['events'][-1]
-    assert final['kind'] == 'summary' and final['overall']['good_saved'] == 3
+    assert final['kind'] == 'summary' and final['overall']['judged'] == 3
     assert final['routes']['greenhouse_site_search']['cost_usd'] == 0
     endpoint = '/finder/backlog'
     jobs = client.get(endpoint).json()
-    assert len(jobs) == 3 and jobs == sorted(jobs, key=lambda r: -r['overall'])
+    assert len(jobs) == final['overall']['good_saved'] > 3
+    assert jobs == sorted(jobs, key=lambda r: -(r['overall'] or 0))
     assert {'location', 'url', 'title', 'company', 'strengths', 'gaps', 'scores', 'band', 'posted_at', 'overall', 'route'} <= jobs[0].keys()
     deck = client.get('/apply-deck').json()
-    assert deck['counts'] == {'preparing': 3}
+    assert deck['counts'] == {'preparing': len(jobs)}
     assert {card['finder_id'] for card in deck['cards']} == {job['id'] for job in jobs}
     assert not deck['unprepared']
     first, second = [j['id'] for j in jobs[:2]]
@@ -275,11 +278,11 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     assert [e['overall_score'] for e in decisions if e['kind'] == 'judge'] == [68] * 2
     assert all((e['scanned'], e['title_matches']) == (3, 3) for e in events if e['kind'] == 'feed_fetch')
     saves = [e for e in decisions if e['kind'] == 'save']
-    assert [e['position'] for e in saves] == [1, 2] and len({e['job_id'] for e in saves}) == 2
+    assert [e['position'] for e in saves] == list(range(1, 16)) and len({e['job_id'] for e in saves}) == 15
     counts = next(e['progress'] for e in events if e['kind'] == 'branch_stop')
-    assert [counts[k] for k in ('jobs_found', 'dedupe_skips', 'filter_rejects', 'judged', 'good_saved')] == [6, 1, 2, 2, 2]
+    assert [counts[k] for k in ('jobs_found', 'dedupe_skips', 'filter_rejects', 'judged', 'good_saved')] == [45, 15, 15, 2, 15]
     assert [e['kind'] for e in events[-3:]] == ['rank_started', 'rank', 'summary']
-    assert events[-2]['ranked_count'] == 2
+    assert events[-2]['ranked_count'] == 15
     cursor = saves[0]['id']
     assert client.get(path, params={'after': cursor}).json()['events'] == [e for e in events if e['id'] > cursor]
     end = client.get(path, params={'after': events[-1]['id']}).json()
@@ -382,7 +385,7 @@ def test_retry_and_invalid_judgments_in_final_run(workspace, monkeypatch, offlin
     assert all(e['stop_reason'] == 'max_tokens' and e['reason'] == 'Output limit reached' for e in invalid)
     summary = batch['events'][-1]
     for counts in (summary['overall'], summary['routes']['greenhouse_site_search']):
-        assert (counts['judge_invalid'], counts['judged'], counts['good_saved']) == (invalid_jobs, 5, 5 - invalid_jobs)
+        assert (counts['judge_invalid'], counts['judged'], counts['good_saved']) == (invalid_jobs, 5, 5)
         assert counts['llm_usd'] == pytest.approx(.01 * bad_calls)
 
 
@@ -553,7 +556,7 @@ def test_structured_controls_round_trip_and_freeze_derived_rules_in_queued_run(w
     assert store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')['selections'] == selection
     engine = client.get('/finder/criteria').json()
     assert engine['max_years_required'] == 4 and engine['locations'] == ['Chicago']
-    for invalid in [{'role_categories': ['unlisted']}, {'target_count': 101}, {'role_list': []}]:
+    for invalid in [{'role_categories': ['unlisted']}, {'target_count': -1}, {'role_list': []}]:
         assert client.post('/finder/runs', json={'criteria': {**selection, **invalid}}).status_code == 422
     for incomplete in [{'workplace': []}, {'role_categories': [], 'custom_roles': []}, {'routes': []}]:
         assert client.post('/finder/runs', json={'criteria': {**selection, **incomplete}}).status_code == 409

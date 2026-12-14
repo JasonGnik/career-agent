@@ -69,6 +69,7 @@ test('Paper result card counts only supported criteria and distinguishes unknown
   assert.match(render({...opening, company_token: opening.company}), /Employer listed by board identifier/);
   const old = render({ ...opening, criteria_checks: [], mismatch_flag: null, salary: null, scores: null, overall: null, eligibility_unverified: null });
   assert.ok(old.includes('no recorded checklist'));
+  assert.ok(old.includes('Unscored'));
   assert.ok(!old.includes('rv-flag') && !old.includes('$165'));
 });
 
@@ -81,6 +82,7 @@ test('route details distinguish feed scans, title matches and unreadable judgmen
   const totals = routeTotals(view, [route]);
   assert.equal(totals.overall.scanned, 340);
   assert.equal(totals.routes[route].judge_invalid, 1);
+  assert.deepEqual(view.reasons, {});
   const html = renderToStaticMarkup(createElement(RunProgress, { run, view }));
   for (const text of ['Scanned', 'Title-matched', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable judgment for Acme'])
     assert.ok(html.includes(text), text);

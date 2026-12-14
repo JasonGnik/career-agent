@@ -1,9 +1,9 @@
-"""Candidate-specific review order. Application thresholds always use the original rubric."""
+"""Newest posting day first, then the candidate-specific fit score."""
 import json
 import re
 from dataclasses import dataclass
 
-from .criteria import age_days
+from .criteria import age_days, posting_day
 from .job_key import company_slug
 from .salary import stated_maximum
 
@@ -92,3 +92,9 @@ def review_score(job, job_id, history):
         return {}
     reasons = ', '.join(key for key, amount in changes.items() if amount)
     return dict(rank_score=round(base + delta, 2), rank_reason=f'{delta:+g} points from your feedback on {reasons}')
+
+
+def review_sort_key(job, tie_breaker):
+    day = posting_day(job.get('posted_at'))
+    score = job.get('rank_score', job.get('overall'))
+    return (-(day.toordinal() if day else 0), -(score if score is not None else -1), tie_breaker)

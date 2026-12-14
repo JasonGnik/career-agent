@@ -49,10 +49,9 @@ from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
 from .finder.backlog import Backlog, company_key, outside_review, visible_job_ids
-from .finder.ranking import review_score, signals
+from .finder.ranking import review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
-from .finder.criteria import review_priority
 from .finder.queue import engine_criteria, latest_run, saved_settings
 from .finder.profile import profile_summary
 from .store import Store, ident, now
@@ -938,12 +937,6 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
     return current
 
 
-def review_order(job, job_id, labels, criteria, today):
-    score = job.get('rank_score', job.get('overall'))
-    return (labels.get(job_id, {}).get('label') != 'yes', *review_priority(job, criteria, today),
-            -(score if score is not None else -1), job_id)
-
-
 def saved_ids(store, scope, *, include_new=False, run_id=None):
     labels = labels_for(store, scope)
     criteria = engine_criteria(saved_settings(store, scope))
@@ -963,7 +956,7 @@ def saved_ids(store, scope, *, include_new=False, run_id=None):
                     continue
                 job.update(review_score(job, job_id, history))
                 jobs.append((job_id, job))
-    jobs.sort(key=lambda row: review_order(row[1], row[0], labels, criteria, today))
+    jobs.sort(key=lambda row: review_sort_key(row[1], row[0]))
     return [job_id for job_id, _ in jobs]
 
 
@@ -1097,10 +1090,13 @@ def deck(store, scope):
         history = signals(db, scope, today)
         run = latest_run(db, scope)
         visible = visible_job_ids(db, scope, include_history=True)
-        rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
+        rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
         assessments = {}
         found_jobs, outside = [], set()
-        for job_id, status, posting, assessment, strengths, gaps in rows:
+        by_id = {card['finder_id']: card['job'] for card in cards}
+        for job_id, status, posting, assessment, strengths, gaps, overall in rows:
+            if job_id in by_id and overall is not None:
+                by_id[job_id].update(overall=overall, band=verdict_band(overall))
             assessments[job_id] = (assessment, strengths, gaps)
             if job_id not in visible:
                 continue
@@ -1114,9 +1110,7 @@ def deck(store, scope):
 
     def priority(card):
         job_id = card['finder_id']
-        job = card['job']
-        fit = scores[job_id].get('rank_score', job.get('overall'))
-        return (-(fit if fit is not None else -1), job_id in outside, review_order(job, job_id, labels, criteria, today))
+        return job_id in outside, review_sort_key({**card['job'], **scores[job_id]}, job_id)
 
     cards.sort(key=priority)
     skipped.update(job_id for job_id, label in labels.items() if label.get('label') == 'no')

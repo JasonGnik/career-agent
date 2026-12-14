@@ -18,7 +18,7 @@ class DemoSource:
         # Bind the branch title to its synthetic employer feed.
         if self.route not in DOMAINS:
             location = criteria.locations[0] if criteria.locations else 'Remote, US'
-            count = criteria.target_count if self.route == 'freehire_search' else 5
+            count = 20 if self.route == 'freehire_search' else 5
             return (JobRecord(f'Sample {self.route.split("_")[0]} {i}', query, location,
                               f'https://job-boards.greenhouse.io/synthetic-{self.route}/jobs/{i}', self.demo.posted_at,
                               'Synthetic job. ' + ' '.join(criteria.must_have_keywords), self.route, self.route,

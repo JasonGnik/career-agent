@@ -48,9 +48,8 @@ def replay(store, scope, today):
                   unread=len(ids), failures=failures, unread_scores=distribution(list(scores(unread).values())))
 
     # Hold supply fixed for scoring. Replay only human decisions, never automatic skips.
-    unrestricted = criteria.model_copy(update=dict(posted_within_days=None, backlog_cap=len(jobs)))
+    unrestricted = criteria.model_copy(update=dict(posted_within_days=None))
     with store.db() as db:
-        db.execute('DROP INDEX finder_active_company')
         db.execute("UPDATE finder_jobs SET status='saved',feedback=NULL WHERE scope=?", (scope,))
 
     def ranked():

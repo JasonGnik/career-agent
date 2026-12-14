@@ -2041,22 +2041,12 @@ def test_saved_intake_distinguishes_eligibility_from_current_clearance(store):
     assert [answers[label].value for label in labels] == ['No', *['Yes'] * 8]
 
 
-def test_fresh_finder_settings_prioritize_chicago_and_recent_jobs(store):
-    from career_agent.finder.criteria import review_priority
-    from career_agent.finder.queue import engine_criteria, saved_settings
+def test_fresh_finder_settings_include_default_cities_and_past_month(store):
+    from career_agent.finder.queue import saved_settings
 
     settings = saved_settings(store, SCOPE)
     assert settings.cities == ['Chicago, IL', 'San Francisco Bay Area', 'New York, NY']
     assert not settings.prefer_startups and settings.posted_within_days == 30
-    criteria = engine_criteria(settings)
-    today = date(2026, 12, 2)
-    jobs = [
-        {'location': 'New York, NY', 'posted_at': '2026-12-01'},
-        {'location': 'Chicago, IL', 'posted_at': '2026-11-10'},
-        {'location': 'San Francisco, CA', 'posted_at': '2026-12-01'},
-        {'location': 'Chicago, IL', 'posted_at': '2026-11-30'},
-    ]
-    assert sorted(jobs, key=lambda job: review_priority(job, criteria, today)) == [jobs[i] for i in (3, 1, 2, 0)]
 
 
 @pytest.mark.parametrize('private_answer,expected', [(None, 'Yes'), ('No', 'No')])
@@ -2137,7 +2127,7 @@ def test_intake_round_trip_and_manual_materials(store, monkeypatch):
     assert store.get(SCOPE, 'apply_card', 'finder-1') == original_card
 
 
-def test_review_deck_orders_eval_yes_first_and_omits_eval_no(store):
+def test_queue_and_deck_order_by_day_then_fit_and_omit_eval_no(store):
     from datetime import datetime, timedelta, timezone
     from career_agent.apply_deck import saved_ids
 
@@ -2153,15 +2143,19 @@ def test_review_deck_orders_eval_yes_first_and_omits_eval_no(store):
                 (id,scope,run_id,canonical_url,company_key,route,posting,created_at,status)
                 VALUES (?,?,'fixture',?,?,'fixture',?,?,'saved')""",
                        (job_id, SCOPE, job['url'], job['company'], json.dumps(job), today.isoformat()))
+        scores = {1: 0, 2: None, 3: 99, 4: 45, 5: 100}
+        db.executemany('UPDATE finder_jobs SET overall=? WHERE id=?', [(v, k) for k, v in scores.items()])
     for job_id, _, _, label in jobs:
         if label:
             store.put(SCOPE, 'eval_label', str(job_id), {'job_id': job_id, 'label': label})
-    assert saved_ids(store, SCOPE) == [4, 3, 2, 1]
+    assert saved_ids(store, SCOPE) == [4, 1, 2, 3]
     for job_id, location, posted, _ in jobs:
         store.put(SCOPE, 'apply_card', f'finder-{job_id}', dict(finder_id=job_id, status='ready', version=1,
-            job=dict(company=f'Example {job_id}', title='Engineer', location=location, posted_at=posted.isoformat())))
+            job=dict(company=f'Example {job_id}', title='Engineer', location=location, posted_at=posted.isoformat(),
+                     overall=None)))
     snapshot = deck(store, SCOPE)
-    assert [c['finder_id'] for c in snapshot['cards']] == [4, 3, 2, 1]
+    assert [c['finder_id'] for c in snapshot['cards']] == [4, 1, 2, 3]
+    assert [c['job']['overall'] for c in snapshot['cards']] == [45, 0, None, 99]
     assert next(c for c in snapshot['pipeline'] if c['finder_id'] == 5)['status'] == 'skipped'
     with pytest.raises(ValueError, match='No evaluation label'):
         decide(store, SCOPE, 5, action='accept', version=1)

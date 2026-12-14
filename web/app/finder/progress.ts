@@ -72,7 +72,6 @@ export function applyEvents(previous: Progress, events: FinderEvent[]): Progress
       let reason = '', n = 1;
       if (e.kind === 'feed_fetch') { reason = 'title outside selected roles'; n = (e.scanned ?? 0) - (e.title_matches ?? 0); }
       if (e.kind === 'filter_reject' || e.kind === 'dedupe_skip') reason = e.reason ?? 'unspecified reason';
-      if (e.kind === 'judge_invalid') reason = 'unreadable judgments';
       if (reason && n > 0) view.reasons[reason] = (view.reasons[reason] ?? 0) + n;
     }
     if (e.kind === 'rank_started' || e.kind === 'rank') view.stage = 'Ranking';

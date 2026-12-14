@@ -1,7 +1,6 @@
 # Finder: scoring, senior veto and supply (Dec 2026)
 
-Status: shipped as a proposal for review. Every rule below is a small switch, so each one can be
-changed or turned off.
+This historical proposal predates the removal of the score cutoff for review. See [current ranking and history](finder-v1.md#ranking-and-history).
 
 ## 1. "All 69 jobs have an empty score": what actually happened
 
