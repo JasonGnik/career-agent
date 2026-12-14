@@ -1,5 +1,6 @@
 import { useId, useRef, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
+import { levelLabel } from '../posting-level';
 import type { Skill } from '../types';
 import type { Card } from './state';
 
@@ -50,6 +51,7 @@ export function DossierHeader({job}: {job: Card['job']}) {
       </Detail> : <span>{locations[0] || 'Location unlisted'}{arrangement}</span>}
       <span><b>{pay}</b></span>
       {age && <span>{age}</span>}
+      <span>{levelLabel(job.posting_level)}</span>
     </div>
     {score == null ? <div className="dossier-fit g-label">Unscored</div> : <div className="dossier-fit" title={job.rank_reason ?? undefined}>
       <span>{Math.round(score)}<sup>%</sup></span>

@@ -161,7 +161,8 @@
 .graphite-buttons > button { height: 48px; padding: 0 18px; display: inline-flex; align-items: center; gap: 10px; font: 500 15px/1 var(--font-body); }
 .graphite-buttons kbd { opacity: .6; }
 .graphite-buttons .graphite-yes { margin-left: auto; background: var(--color-ink); border: none; color: var(--color-bg); padding: 0 22px; font-weight: 600; }
-.decision-reasons button { height: 28px; padding: 0 10px; border: var(--line); color: var(--color-muted); font: 500 12px/1 var(--font-mono),monospace; letter-spacing: .04em; }
+.decision-reasons { gap: 5px; }
+.decision-reasons button { height: 28px; padding: 0 6px; border: var(--line); color: var(--color-muted); font: 500 12px/1 var(--font-mono),monospace; letter-spacing: .04em; }
 .graphite-buttons button:not(.graphite-yes):is(:hover,[aria-pressed=true]) { border-color: var(--color-danger); color: var(--color-danger); }
 @media (max-width: 1300px) {
   .graphite-queue i { display: none; }
@@ -191,8 +192,8 @@
   .dossier-chips > span:not(.graphite-detail) { padding-inline: 6px; font-size: 12px; }
   .dossier-util button { font-size: 12px; padding: 4px; }
   .graphite-decision { padding: 10px; }
-  .decision-reasons { order: 1; width: 100%; justify-content: space-between; gap: 4px; }
-  .decision-reasons button { padding-inline: 6px; font-size: 11px; }
+  .decision-reasons { order: 1; width: 100%; }
+  .decision-reasons button { font-size: 11px; }
   .graphite-buttons > button { height: 38px; padding-inline: 12px; }
 }
 

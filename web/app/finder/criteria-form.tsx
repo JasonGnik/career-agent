@@ -118,7 +118,10 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
         </Group>
         <details className="finder-more">
           <summary>Search settings<span>{s.target_count ? 'Score up to ' + s.target_count : 'Scoring off'} · {s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>
-          <Group label="Experience level">{chips('experience_levels', options.experience_levels)}</Group>
+          <Group label="Experience level">{chips('experience_levels', options.experience_levels)}
+            <label className="finder-inline"><input type="checkbox" checked={s.individual_contributor_only ?? false}
+              onChange={e => void persist({...s, individual_contributor_only: e.target.checked})} /> Individual contributor only</label>
+          </Group>
           <Group label="Sources">{chips('routes', Object.keys(options.routes), options.routes)}
             <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only ?? true}
               onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs on supported application boards</label>

@@ -1,5 +1,6 @@
 """Local Finder settings, queue controls and a cursor over displayable Finder events."""
 import json
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -8,7 +9,8 @@ from pydantic import Field, StrictBool
 
 from ..models import StrictModel
 from .backlog import Backlog, skip_label
-from .criteria import Criteria
+from .criteria import Criteria, level_rejection
+from .levels import posting_level
 from .dossier import dossier
 from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
@@ -42,9 +44,15 @@ class EvalLabel(StrictModel):
 def run_view(store, scope, row):
     message = {'interrupted': 'The worker stopped before the run finished', 'running': 'Searching'}.get(
         row['status'], row['summary'])
-    outcome = None
+    outcome = preview = None
     if row['status'] not in ('queued', 'running'):
         with store.db() as db:
+            saved = db.execute("""SELECT posting FROM finder_jobs WHERE scope=? AND run_id=? AND status!='skipped'
+                                  ORDER BY id DESC LIMIT 1""", (scope, row['id'])).fetchone()
+            if saved:
+                job = json.loads(saved['posting'])
+                if not level_rejection(job, engine_criteria(saved_settings(store, scope))):
+                    preview = dict(title=job['title'], company=job['company'], posting_level=asdict(posting_level(job)))
             event = db.execute('''SELECT payload FROM events WHERE scope=? AND run_id=?
                 AND kind='finder_summary' ORDER BY id DESC LIMIT 1''', (scope, row['id'])).fetchone()
             if event:
@@ -59,7 +67,7 @@ def run_view(store, scope, row):
         if outcome and (notice := feed_warning(outcome)) and notice not in message:
             message = notice if row['status'] == 'completed' else ' '.join(filter(None, (message, notice)))
     return {'id': row['id'], 'status': row['status'], 'message': message, 'outcome': outcome,
-            'preparation': row.get('preparation'),
+            'preview': preview, 'preparation': row.get('preparation'),
             'target_count': row['criteria']['target_count'], 'target_roles': row['criteria']['target_roles'],
             'routes': row['criteria']['enabled_routes']}
 
@@ -162,7 +170,7 @@ def finder_router(store, scope):
             data = json.loads(event['payload'])
             keys = ('route', 'title_variant', 'progress', 'reason', 'error_type', 'titles', 'fallback',
                     'cost_usd', 'routes', 'overall', 'disabled_routes', 'stop_reason', 'company',
-                    'location', 'job_title', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated', 'posting_flag')
+                    'location', 'job_title', 'posting_level', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated', 'posting_flag')
             item = {'id': event['id'], 'kind': event['kind'].removeprefix('finder_'),
                     **{k: data[k] for k in keys if k in data}}
             if item['kind'] == 'dedupe_skip':
@@ -178,7 +186,7 @@ def finder_router(store, scope):
     def jobs():
         criteria, today = engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()
         rows, _ = backlog.rank(criteria, today, trim=False)
-        fields = ('id', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
+        fields = ('id', 'posting_level', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
                   'rank_score', 'rank_reason', 'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url')
         resolved_new = False

@@ -9,13 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from ..ats_locations import label_country
 from ..employer_boards import words
-from ..experience import experience_evidence
 from ..filters import contains_term
 from ..profile_import import US_CODES, US_STATES
 from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
 from .job_key import board_employer, company_slug
 from .employer_url import demo_board
+from .levels import LEVELS, RANK, highest, posting_level
 from .salary import annual_maximum, annual_minimum
 from .yaml_config import read_mapping
 
@@ -29,6 +29,7 @@ class Criteria(BaseModel):
     seed_titles: list[Term] = Field(default_factory=list)
     locations: list[Term] = Field(default_factory=list)
     local_workplace: list[Literal['On-site', 'Hybrid']] | None = None
+    individual_contributor_only: bool = False
     experience_levels: list[Term] = Field(default_factory=list)
     selection_guidance: list[str] = Field(default_factory=list)
     preference_checks: list[Term] = Field(default_factory=list)
@@ -296,76 +297,25 @@ def site_named(location):
                for p in parts)
 
 
-YEARS = re.compile(
-    r'(?:\b(?:at least|minimum(?: of)?|min\.?)\s+)?\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)'
-    r'\s*\+?\s*(?:(?:-|–|—|to)\s*\d{1,2}\s*\+?\s*)?(?:\+\s*)?years?\b(?P<tail>.{0,60})', re.I)
-NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
-OPTIONAL = re.compile(r'\b(?:prefer(?:red|ably)?|nice[- ]to[- ]have|bonus|ideal(?:ly)?|a plus|plus\b)', re.I)
-EXPERIENCE = re.compile(r'\b(?:experience|in (?:a|an|the)\b|of (?:professional|hands-on|relevant|work|industry)|'
-                        r'working|building|selling|leading|managing|as an?\b|in (?:solutions|sales|software|customer|technical|consulting|implementation|engineering|product|project))', re.I)
-NOT_ENTRY = re.compile(r'\bnot (?:an? )?(?:entry[- ]level|junior|new[- ]grad(?:uate)?)\b|'
-                       r'\bno (?:entry[- ]level|junior|new[- ]grad) (?:candidates|applicants)\b', re.I)
-
-
-def stated_minimum_years(description):
-    """Smallest years stated per requirement line; the largest required one wins. Optional lines are ignored."""
-    text = re.sub(r'[*_`]+', '', description)
-    found = []
-    for line in re.split(r'\n|(?<=[.;!?])\s+', text):
-        if OPTIONAL.search(line):
-            continue
-        for match in YEARS.finditer(line):
-            if not EXPERIENCE.search(match['tail']):
-                continue
-            raw = match[1].lower()
-            years = int(raw) if raw.isdigit() else NUMBER_WORDS.index(raw) + 1
-            if years <= 15:
-                found.append(years)
-    return max(found, default=None)
-
-
-EMPLOYER_ANNIVERSARY = re.compile(r'\bcelebrating (?:over |more than )?\d+\+? years? (?:of |in )', re.I)
-
-
-def required_years(job, criteria):
-    description = EMPLOYER_ANNIVERSARY.sub(' ', job.description)
-    description = re.sub(r'\byrs?\.?(?=\s|$)', 'years', description, flags=re.I)
-    description = re.sub(r'\b(six|seven|eight|nine|ten)(?=\s*\+?\s+years?\b)',
-                         lambda m: str(6 + ['six','seven','eight','nine','ten'].index(m[1].lower())), description, flags=re.I)
-    evidence = experience_evidence({'description': description})
-    parsed = max((item['years'] for item in evidence if not item.get('uncertain')), default=None)
-    stated = stated_minimum_years(description)
-    years = max((y for y in (parsed, stated) if y is not None), default=None)
-    # When the prose parsers find no requirement, the source's stated minimum fills in,
-    # unless the prose states years only as a preference ("5 yrs preferred"), which stays unknown.
-    if years is None and not any(OPTIONAL.search(line) for line in re.split(r'\n|(?<=[.;!?])\s+', description)
-                                 if re.search(r'\byears?\b', line, re.I)):
-        return job.experience_years_min
-    return years
-
-
 def years_limit(criteria):
-    """Entry/Associate searches never accept a stated minimum of SENIOR_YEARS or more."""
-    limit = criteria.max_years_required
-    if criteria.entry_or_associate_only:
-        limit = SENIOR_YEARS - 1 if limit is None else min(limit, SENIOR_YEARS - 1)
-    return limit
+    maximum = LEVELS.get(highest(criteria.experience_levels))
+    return min((n for n in (maximum, criteria.max_years_required) if n is not None), default=None)
 
 
-SENIOR_YEARS = 4
-
-
-def senior_reason(job, criteria):
-    """Hard veto for postings above Entry/Associate. Returns None when the posting may be junior enough."""
-    if not criteria.entry_or_associate_only:
+def level_rejection(job, criteria):
+    if not (criteria.individual_contributor_only or criteria.experience_levels or criteria.max_years_required is not None):
         return None
-    if NOT_ENTRY.search(job.description) or NOT_ENTRY.search(job.title):
-        return 'senior veto: posting says it is not entry-level'
-    ceiling = criteria.associate_pay_ceiling
-    if ceiling:
-        minimum = annual_minimum(job)
-        if minimum is not None and minimum >= ceiling:
-            return f'senior veto: pay starts at ${minimum:,.0f}, above the associate band (${ceiling:,})'
+    assessment = posting_level(job)
+    if criteria.individual_contributor_only and assessment.people_manager:
+        return 'people manager: ' + assessment.evidence
+    maximum = highest(criteria.experience_levels)
+    if maximum and assessment.level == 'Internship' and 'Internship' not in criteria.experience_levels:
+        return 'excluded employment type: internship'
+    if maximum and RANK.get(assessment.level, -1) > RANK[maximum]:
+        return f'{assessment.level}: {assessment.evidence}'
+    limit = years_limit(criteria)
+    if limit is not None and assessment.years is not None and assessment.years > limit:
+        return f'requires {assessment.years} years (maximum {limit})'
     return None
 
 
@@ -382,10 +332,10 @@ def rule_checks(job, criteria, today):
         known = job.location.strip().casefold() not in ('', 'unknown')
         add('Location and remote work', location_match(job, criteria) if known else None, display_location(job.location) or 'Location not stated')
     if (limit := years_limit(criteria)) is not None:
-        years = required_years(job, criteria)
+        years = posting_level(job).years
         add(f'Up to {limit} years required',
             None if years is None else years <= limit,
-            'No definite minimum stated' if years is None else f'{years} years required')
+            'No definite minimum stated' if years is None else f'{years} years at top of required band')
     text = f'{job.company} {job.location} {job.title} {job.description}'
     for term in criteria.dealbreakers:
         hit = contains_term(text, term)
@@ -449,13 +399,11 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
     for term in criteria.must_have_keywords:
         if not contains_term(text, term):
             return f'missing required keyword: {term}'
-    if (limit := years_limit(criteria)) is not None:
-        years = required_years(job, criteria)
-        if years is not None and years > limit:
-            return f'requires {years} years (maximum {limit})'
-    if reason := senior_reason(job, criteria):
-        return reason
-    return None
+    if criteria.entry_or_associate_only and (ceiling := criteria.associate_pay_ceiling):
+        minimum = annual_minimum(job)
+        if minimum is not None and minimum >= ceiling:
+            return f'senior veto: pay starts at ${minimum:,.0f}, above the associate band (${ceiling:,})'
+    return level_rejection(job, criteria)
 
 
 def display_location(location):

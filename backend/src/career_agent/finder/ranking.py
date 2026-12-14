@@ -9,12 +9,17 @@ from ..profile_facts import _replace
 from ..store import now
 from .criteria import age_days, posting_day
 from .job_key import company_slug
+from .levels import RANK, posting_level
 from .salary import stated_maximum
 
 
 HALF_LIFE_DAYS = 60
 MAX_ADJUSTMENT = 8
 FEATURES = {'Company': 'company', 'Location': 'location', 'Salary': 'salary', 'Too senior': 'seniority'}
+
+
+def skip_reason(note):
+    return (note or '').partition(' · ')[0].strip().capitalize()
 
 
 def stated_roles(note):
@@ -45,6 +50,9 @@ def record_feedback(db, scope, job_id, source):
         return
     value = dict(company=job['company'], title=job['title'], job_key=row['job_key'], employer_key=row['employer_key'],
                  deprioritize=preferences)
+    if rejected and skip_reason(quote) == 'Too senior':
+        inferred = posting_level(job)
+        value.update(deprioritize_from_level=inferred.level, level_evidence=inferred.evidence)
     _replace(db, scope, dict(category='preferences', key=key, value=value, source_kind=source,
                              source_ref=f'finder-{job_id}', quote=quote, confidence=1.0), now())
 
@@ -62,7 +70,7 @@ class Signal:
     weight: float
 
 
-def feature_value(job, feature):
+def feature_value(job, feature, *, remembered_level=None):
     if feature.endswith(' roles') and feature != 'similar roles':
         phrase = feature.removesuffix(' roles')
         if ' ' in phrase:
@@ -78,14 +86,15 @@ def feature_value(job, feature):
     if feature == 'salary':
         return stated_maximum(job.get('salary') or '', False)
     if feature == 'seniority':
-        match = re.search(r'\b(senior|sr|staff|principal|lead|director|vp|head)\b', job['title'].casefold())
-        return match and ('senior' if match[0] == 'sr' else match[0])
+        level = remembered_level or posting_level(job).level
+        return level if level in RANK else job['title'].casefold()
     return roles(job['title'])
 
 
 def feedback_rows(db, scope):
     rows = db.execute("""SELECT j.id,j.feedback,j.note,j.posting,coalesce(j.feedback_at,j.created_at) stamp,
-        m.id IS NULL enabled, json_extract(f.value,'$.deprioritize') preferences
+        m.id IS NULL enabled, json_extract(f.value,'$.deprioritize') preferences,
+        json_extract(f.value,'$.deprioritize_from_level') seniority
         FROM finder_jobs j
         LEFT JOIN records m ON m.scope=j.scope AND m.kind='muted_feedback' AND m.id=cast(j.id AS TEXT)
         LEFT JOIN profile_facts f ON f.scope=j.scope AND f.key='preferences.rejection.'||j.id
@@ -93,9 +102,9 @@ def feedback_rows(db, scope):
         WHERE j.scope=? AND j.feedback IS NOT NULL ORDER BY stamp DESC, j.id DESC""", (scope,))
     for row in rows:
         job = json.loads(row['posting'])
-        reason = '' if row['feedback'] == 'yes' else (row['note'] or '').partition(' · ')[0]
+        reason = '' if row['feedback'] == 'yes' else skip_reason(row['note'])
         feature = FEATURES.get(reason)
-        if not feature or not feature_value(job, feature):
+        if not feature or not feature_value(job, feature, remembered_level=row['seniority']):
             feature = 'similar roles'
         yield row, job, reason, feature, json.loads(row['preferences'] or '[]')
 
@@ -135,12 +144,13 @@ def signals(db, scope, today):
     for row, job, reason, feature, explicit in history:
         if explicit:
             preferences.update(explicit)
-            continue
+            if feature != 'seniority':
+                continue
         age = age_days(row['stamp'], today) or 0
         weight = 0.5 ** (max(0, age) / HALF_LIFE_DAYS)
         if weight < .01:
             continue
-        value = feature_value(job, feature)
+        value = feature_value(job, feature, remembered_level=row['seniority'])
         if value:
             points = 2 if row['feedback'] == 'yes' else -2
             if reason in FEATURES or reason in ('Not interested in role', 'Bad fit'):
@@ -174,6 +184,8 @@ def review_score(job, job_id, history):
                 continue
         elif feature == 'salary':
             match = candidate is not None and candidate <= value
+        elif feature == 'seniority' and value in RANK:
+            match = candidate in RANK and RANK[candidate] >= RANK[value]
         else:
             match = candidate == value
         if match:

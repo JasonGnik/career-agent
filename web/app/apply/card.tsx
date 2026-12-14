@@ -316,7 +316,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           <Button disabled={busy} onClick={() => decide('reject',false,reason)}>No <kbd aria-hidden="true">N</kbd></Button>
           <div className="decision-reasons" role="group" aria-label="Skip reason">
             <span>Skip reason:</span>
-            {Object.entries({Comp:'Salary', Location:'Location', Scope:'Not interested in role', 'Not a fit':'Bad fit'}).map(([label,note]) =>
+            {Object.entries({Comp:'Salary', Location:'Location', Scope:'Not interested in role', 'Too senior':'Too senior', 'Not a fit':'Bad fit'}).map(([label,note]) =>
               <Button key={label} disabled={busy} aria-pressed={reason === note}
                 onClick={() => setReason(reason === note ? '' : note)}>{label}</Button>)}
           </div>

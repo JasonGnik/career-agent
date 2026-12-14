@@ -16,6 +16,7 @@ from .job_key import job_key
 from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
 from .criteria import JobRecord, matches_title, rejection, rule_checks, title_patterns
+from .levels import posting_level
 from .model import judge, rewrite
 from .freehire import Freehire
 from .overlap import overlap_key
@@ -179,7 +180,8 @@ class Branch:
             return
         stats.passed_filter += 1
         stats.good_saved += 1
-        self.event('save', **identity, job_id=saved, position=g.backlog.save_position(g.run_id, saved))
+        self.event('save', **identity, job_id=saved, posting_level=asdict(posting_level(job)),
+                   position=g.backlog.save_position(g.run_id, saved))
         self.score(saved, job)
 
     def score(self, job_id, job):

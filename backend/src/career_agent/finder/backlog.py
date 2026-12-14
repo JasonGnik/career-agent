@@ -8,7 +8,8 @@ import httpx
 
 from ..job_identity import canonical_posting
 from ..store import now
-from .criteria import CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, within_window
+from .levels import posting_level
+from .criteria import level_rejection, CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, within_window
 from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
 from .ranking import record_feedback, review_score, review_sort_key, signals
@@ -267,9 +268,9 @@ class Backlog:
                     continue
                 row = dict(stored)
                 posting = json.loads(row.pop('posting'))
-                if row['status'] == 'new' and outside_review(posting, criteria, today):
+                if level_rejection(posting, criteria) or (row['status'] == 'new' and outside_review(posting, criteria, today)):
                     continue
-                row.update(posting)
+                row.update(posting, posting_level=asdict(posting_level(posting)))
                 assessment = row.pop('assessment')
                 row.update(json.loads(assessment) if assessment else {
                     'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,

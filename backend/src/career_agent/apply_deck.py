@@ -8,6 +8,7 @@ import re
 from time import sleep
 from collections import Counter
 from contextlib import nullcontext
+from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
@@ -39,6 +40,8 @@ from .deck_choices import CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal,
 from .deck_defaults import default_file
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
+from .finder.criteria import level_rejection
+from .finder.levels import posting_level
 from .finder.snapshot import apply_posting_details
 from .finder.dossier import dossier
 from .deck_writing import letter_pdf, write_materials
@@ -1044,7 +1047,7 @@ def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None):
         for job_id, posting, overall, status in rows:
             if job_id in visible and labels.get(job_id, {}).get('label') != 'no':
                 job = dict(json.loads(posting), overall=overall)
-                if status == 'new' and outside_review(job, criteria, today):
+                if level_rejection(job, criteria) or (status == 'new' and outside_review(job, criteria, today)):
                     continue
                 job.update(review_score(job, job_id, history))
                 jobs.append((job_id, job))
@@ -1157,7 +1160,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-v5', profile, supplied, memories(), criteria.locations, drafting)
+        return digest('review-v6', profile, supplied, memories(), criteria.locations, drafting)
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
@@ -1182,6 +1185,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             card['reason'] = EMAIL_VERIFICATION_REASON
         card['job'] = {k:job.get(k) for k in ('company','company_type','company_size','title','location','url','employer_url','ats',
                                                'overall','rank_score','rank_reason','band','employment_type','salary','remote_status','posted_at')}
+        card['job']['posting_level'] = asdict(posting_level(job))
         form_to_review = None
         if card['status'] == 'needs_manual' and eligible and drafting:
             form = prepared_review_form(card, job, candidate, memories)
@@ -1257,6 +1261,7 @@ def deck(store, scope):
         rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall,feedback FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
         assessments = {}
         found_jobs, outside = [], set()
+        above_level = set()
         by_id = {card['finder_id']: card['job'] for card in cards}
         for job_id, status, posting, assessment, strengths, gaps, overall, feedback in rows:
             if job_id in by_id and overall is not None:
@@ -1265,7 +1270,10 @@ def deck(store, scope):
             if job_id not in visible or job_id in rejected:
                 continue
             job = json.loads(posting)
-            if status == 'new' and outside_review(job, criteria, today):
+            if level_rejection(job, criteria) or (job_id in by_id and level_rejection(by_id[job_id], criteria)):
+                above_level.add(job_id)
+                outside.add(job_id)
+            elif status == 'new' and outside_review(job, criteria, today):
                 outside.add(job_id)
             found_jobs.append(dict(id=job_id, status=status, title=job.get('title'), company=job.get('company'),
                                    excluded=feedback == 'no' or job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
@@ -1283,7 +1291,7 @@ def deck(store, scope):
                      if card['status'] in PENDING_REVIEW and card['finder_id'] in skipped]
     cards = [card for card in cards
              if card['status'] not in PENDING_REVIEW
-             or card['finder_id'] not in skipped]
+             or (card['finder_id'] not in skipped and card['finder_id'] not in above_level)]
     applications = {app['id']: app for app in store.all(scope, 'application')}
     by_company = {}
     for app in applications.values():

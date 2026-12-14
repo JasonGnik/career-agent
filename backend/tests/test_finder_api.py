@@ -293,6 +293,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     assert end['events'] == [] and not end['has_more'] and end['run']['status'] == 'completed'
     card = client.get('/finder/backlog').json()[0]
     checks = {c['criterion']: c for c in card['criteria_checks']}
+    assert card['posting_level'] == saves[0]['posting_level'] == end['run']['preview']['posting_level']
     assert checks['Location and remote work']['source'] == 'rules'
     assert checks['Up to 4 years required']['met'] is None
     assert checks['Posted within 10 days']['met'] and 'Exclude overnight shift' not in checks
@@ -559,7 +560,7 @@ def test_structured_controls_round_trip_and_freeze_derived_rules_in_queued_run(w
     assert client.get('/finder/criteria?view=selections').json() == selection
     assert store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')['selections'] == selection
     engine = client.get('/finder/criteria').json()
-    assert engine['max_years_required'] == 4 and engine['locations'] == ['Chicago']
+    assert engine['max_years_required'] == 3 and engine['locations'] == ['Chicago']
     for invalid in [{'role_categories': ['unlisted']}, {'target_count': -1}, {'role_list': []}]:
         assert client.post('/finder/runs', json={'criteria': {**selection, **invalid}}).status_code == 422
     for incomplete in [{'workplace': []}, {'role_categories': [], 'custom_roles': []}, {'routes': []}]:

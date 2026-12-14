@@ -52,6 +52,7 @@ export default function PreferencesPage() {
         <section className="settings-panel">
           <h2>Ranking feedback</h2>
           <p>Yes raises similar jobs and No lowers them by up to eight points in total. Individual votes lose half their weight every 60 days. Stated role preferences last until turned off.</p>
+          <p>“Too senior” lowers jobs at that level or higher. For an unknown level, it only affects matching titles.</p>
           <p>Turn off a vote to stop using it in ranking. A job you rejected stays rejected.</p>
           {!data.signals.length && <p>Your first Yes or No will appear here.</p>}
           {data.signals.map(signal => <article key={signal.id}>

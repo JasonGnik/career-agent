@@ -63,6 +63,9 @@ test('Paper result card counts only supported criteria and distinguishes unknown
   const render = (job: typeof opening) => renderToStaticMarkup(createElement(JobCard,
     { job, counter: '1 of 2', busy: false, error: '', onDecide() {} }));
   const html = render(opening);
+  assert.match(html, /Level unknown/);
+  assert.match(render({...opening, posting_level: {level: 'Mid-Senior', evidence: '5-7 years required', people_manager: false}}),
+    /Mid-Senior · 5-7 years required/);
   for (const text of ['Overall 82/100', 'Strong Fit', 'Career alignment', 'Technical skills', 'Experience', 'Behavioral / culture',
     'Eligibility unverified', 'Strengths', 'Gaps', ...opening.strengths, ...opening.gaps,'1 of 3','rv-unknown','rv-miss','SQL · Only listed as optional.',
     'Posted Nov 8', '$165–185k','aria-keyshortcuts="Y"','aria-keyshortcuts="S"','1 of 2']) assert.ok(html.includes(text));

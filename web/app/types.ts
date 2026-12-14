@@ -29,6 +29,7 @@ export type InterviewQuestion = { id: string; category: string; prompt: string; 
 export type FinderCriteria = {
   role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
   remote_regions: string[]; experience_levels: string[];
+  individual_contributor_only?: boolean;
   excluded_title_terms?: string[]; excluded_companies?: string[]; preferred_companies?: string[];
   auto_apply_only?: boolean; prefer_startups: boolean; salary_min: number; posted_within_days: number | null; preferred_posting_days?: number | null; target_count: number; routes: string[];
 };
@@ -57,8 +58,10 @@ export type Ranking = {
   rank_score?: number | null;
   rank_reason?: string | null;
 };
+export type PostingLevel = { level: string; evidence: string; people_manager: boolean };
 export type Skill = { label: string; evidence: string; reason: string; status: 'matched' | 'gap' | 'neutral' };
 export type FinderJob = Ranking & {
+  posting_level?: PostingLevel;
   brief?: string; required_skills?: Skill[]; preferred_skills?: Skill[];
   ats?: string; employer_url?: string;
   company_token?: string | null;
@@ -80,6 +83,7 @@ export type FinderOutcome = {
   feeds: number; failed_feeds: number; top_reasons: string[];
 };
 export type FinderRun = {
+  preview?: Pick<FinderJob, 'company' | 'title' | 'posting_level'> | null;
   preparation?: {found:number; picked:number} | null;
   outcome?: FinderOutcome | null;
   id: string; status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'interrupted';
@@ -91,6 +95,7 @@ export type FinderCounts = {
   llm_usd: number; search_usd: number; held_usd: number;
 };
 export type FinderEvent = {
+  posting_level?: PostingLevel;
   posting_flag?: boolean; id: number; kind: string; route?: string; title_variant?: string; progress?: FinderCounts;
   board?: string; board_token?: string; http_status?: number | null;
   scanned?: number; title_matches?: number; company?: string; job_title?: string; job_id?: number; position?: number;
