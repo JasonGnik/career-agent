@@ -161,3 +161,11 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
 }
 .saved-profile .interview-link { flex: none; }
 .saved-profile strong { display: block; font-weight: 500; color: var(--color-ink); }
+.voice-panel { border-left: 3px solid var(--color-success); padding: 4px 14px; }
+.voice-panel small { display: block; color: var(--color-muted); line-height: 1.5; }
+.voice-panel [role=status] { font-size: 15px; }
+.voice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.voice-actions button { display: inline-flex; gap: 8px; align-items: center; padding: 9px 12px; font-size: 14px; }
+.voice-panel .interview-bubble, .interview-transcript .name-preview { margin: 10px 0 0; }
+.saved-profile strong { white-space: pre-wrap; }
+.name-preview strong { white-space: pre-wrap; overflow-wrap: anywhere; }

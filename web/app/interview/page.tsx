@@ -14,6 +14,7 @@ import { displayAnswer, profileQueue } from './queue';
 import { items, Reply, workplaces, type Field } from './reply';
 import '../settings/settings.css';
 import './interview.css';
+import { useVoiceInterview } from './voice-interview';
 
 const topics = {
   remaining: 'What’s left', documents: 'Your résumé', contact: 'Contact details', search: 'Job preferences', eligibility: 'Work eligibility',
@@ -91,6 +92,7 @@ export default function InterviewPage() {
   const [facts, setFacts] = useState<Fact[]>();
   const [factsError, setFactsError] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [notes, setNotes] = useState<{ prompt: string; answer: string }[]>([]);
   const [cap, setCap] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -118,6 +120,7 @@ export default function InterviewPage() {
   }
 
   function navigate(next: Topic, position = 0, keepHistory = false) {
+    voice.end();
     setTopic(next);
     setRevising(undefined);
     setIndex(position);
@@ -155,6 +158,8 @@ export default function InterviewPage() {
   const pending = optional?.pending[index];
   const story = editing ?? (pending && { id: pending.id, label: pending.prompt, answer: '' });
 
+  const voice = useVoiceInterview(field, busy, answer => answerField(answer, true));
+
   function upload(kind: string, file: File) {
     void run(async () => {
       if (file.size > 5_000_000) throw new Error('Choose a file up to 5 MB.');
@@ -180,18 +185,23 @@ export default function InterviewPage() {
     else navigate('automation', 0, true);
   }
 
-  function answerField(answer: string) {
+  function answerField(answer: string, spoken = false) {
     if (!field || !setup) return;
     void run(async () => {
       const policy = field.id === 'daily_apply_cap';
       if (policy) setCap(Number(answer));
-      else if (field.answer !== answer) {
+      else if (spoken || field.answer !== answer) {
         const workplace = setup.questions.find(q => q.id === 'workplace_types');
         if (field.id === 'locations' && workplace?.answer && !workplace.fact_id) {
           await saveField(workplace, workplace.answer);
         }
         await saveField(field, answer);
-        setSetup(await profile(field.id !== 'locations'));
+        if (spoken) setNotes(current => [...current, { prompt: label(field), answer }]);
+        try {
+          setSetup(await profile(field.id !== 'locations'));
+        } catch {
+          throw new Error('Your answer was saved. Reload the page to get the next question.');
+        }
       }
       setTurns(current => [...current, {
         prompt: label(field), reply: displayAnswer({ ...field, answer }),
@@ -298,7 +308,7 @@ export default function InterviewPage() {
                 Up to {cap ?? setup.policy.daily_apply_cap} per day.
                 Automatic applications pause for questions, CAPTCHAs, email codes and missing accounts.</p>
               <button disabled={busy} className="primary-button">Save and open review <ArrowRight size={16} aria-hidden /></button>
-            </form> : <Reply key={field.id} field={field} send={answerField} busy={busy} />}
+            </form> : <Reply key={field.id} field={field} send={answerField} busy={busy} voice={voice} />}
           </>}
           {showingFacts && (factsError ? <>
             <p role="alert">{factsError}</p><button onClick={refreshFacts}>Try again</button>
@@ -328,9 +338,13 @@ export default function InterviewPage() {
             </details>}
           </>}
         </div>
+        {notes.length > 0 && <details className="saved-profile">
+          <summary>Confirmed voice notes ({notes.length})</summary>
+          {notes.map(({ prompt, answer }, i) => <div key={i}><span>{prompt}<strong>{answer}</strong></span></div>)}
+        </details>}
         <footer>
           {field && !revising && index > 0 && <button disabled={busy} onClick={() => navigate(topic, index - 1)}>Previous</button>}
-          {field && <button disabled={busy} onClick={advance}>{revising ? 'Cancel edit' : 'Skip question'}</button>}
+          {field && <button disabled={busy} onClick={() => { voice.end(); advance(); }}>{revising ? 'Cancel edit' : 'Skip question'}</button>}
           {((showingFacts && fact) || (topic === 'later' && story)) && <button disabled={busy}
             onClick={() => editing ? setEditing(undefined) : setIndex(index + 1)}>{editing ? 'Cancel edit' : 'Skip question'}</button>}
           {!showingFacts && <button disabled={busy} onClick={() => navigate('missing')}>

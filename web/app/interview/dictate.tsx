@@ -12,7 +12,7 @@ type Speech = {
   stop: () => void;
   abort: () => void;
 };
-type SpeechWindow = Window & { SpeechRecognition?: new () => Speech; webkitSpeechRecognition?: new () => Speech };
+export type SpeechWindow = Window & { SpeechRecognition?: new () => Speech; webkitSpeechRecognition?: new () => Speech };
 
 export function useDictation(value: string, onChange: (value: string) => void) {
   const speech = useRef<Speech | null>(null);
