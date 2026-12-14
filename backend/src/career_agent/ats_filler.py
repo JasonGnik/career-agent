@@ -309,12 +309,19 @@ def _read(controls: Locator, kind: str, field=None):
     if field and education_list(field):
         return controls.evaluate("""e=>e.closest('.select__control,[class*="-control"]')
             ?.querySelector('.select__single-value')?.textContent?.trim() || ''""")
-    if kind in ('radio', 'checkbox', 'choice'):
-        return [o['key'] for o in _options(controls) if o['checked']]
+    if kind in ('radio', 'checkbox', 'choice') or kind.startswith('select-'):
+        if kind.startswith('select-'):
+            selected = controls.evaluate("e=>Array.from(e.selectedOptions, o=>({key:o.value,label:o.label}))")
+        else:
+            selected = [o for o in _options(controls) if o['checked']]
+        if field and greenhouse_guard.survey(field):
+            for item in selected:
+                labels = [o.label for o in field.options if o.value == item['key']]
+                if item['key'] and labels != [item['label'].strip()]:
+                    return ['__unverified_survey__']
+        return [o['key'] for o in selected]
     if kind == 'file':
         return controls.evaluate("e=>Array.from(e.files, f=>f.name)")
-    if kind.startswith('select-'):
-        return controls.evaluate("e=>Array.from(e.selectedOptions, o=>o.value)")
     return controls.evaluate("""e=>{
         const parent=e.closest('.select__control,[class*="-control"]');
         const flag=parent?.querySelector('.select__single-value .iti__flag');
@@ -579,9 +586,11 @@ def readback(page: Page, form: ApplicationForm) -> list[dict]:
         try:
             controls = _controls(page, form, f)
             kind = _kind(controls)
-            raw = _read(controls, kind, f)
-            if kind == 'file' and not receipt and controls.evaluate("e=>!!e.closest('.file-upload[data-allow-s3]')"):
-                raw = []
+            if kind == 'file' and not receipt:
+                raw = controls.evaluate("""e=>e.closest('.file-upload[data-allow-s3]')
+                    ? [] : Array.from(e.files, f=>f.name)""")
+            else:
+                raw = _read(controls, kind, f)
         except SelectorMissing:
             if not receipt:
                 continue

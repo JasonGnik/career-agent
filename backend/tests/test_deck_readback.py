@@ -147,3 +147,13 @@ def test_greenhouse_renders_ethnicity_before_conditional_race(dry_run):
     rows = {r['id']: r for r in result['readback']}
     assert rows['hispanic_ethnicity']['value'] == 'Decline To Self Identify'
     assert rows['race']['status'] == 'intentionally blank'
+
+
+def test_greenhouse_changed_decline_label_blocks_review(dry_run):
+    gender = FormField(id='gender', name='gender', label='Gender', type='single_select',
+                       raw_type='multi_value_single_select', required=False, survey=True,
+                       options=[dict(value='1', label='Decline to self-identify')])
+    markup = '<select name="gender"><option value="1" selected>Male</option></select>'
+    result = dry_run('greenhouse', markup, [gender], {})
+    assert result['status'] == 'needs_manual'
+    assert result['readback'][0]['status'] != 'filled'
