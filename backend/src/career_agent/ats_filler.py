@@ -318,7 +318,7 @@ def _read(controls: Locator, kind: str, field=None):
             for item in selected:
                 labels = [o.label for o in field.options if o.value == item['key']]
                 label = item['label'].strip()
-                if not item['key'] and label.casefold().rstrip('.…') in ('', 'select', 'please select'):
+                if not item['key'] and label.casefold().rstrip('.…') in ('', 'select', 'choose', 'please select'):
                     continue
                 if not item['key'] or labels != [label]:
                     return ['__unverified_survey__']
