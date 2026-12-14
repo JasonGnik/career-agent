@@ -28,6 +28,7 @@ class Decision(StrictModel):
     anyway: bool = False
     live: bool = False
     remember: bool = False
+    confirmed_fields: list[str] = Field(default_factory=list)
     reviewed_answers: dict[str, str | list[str] | None] | None = None
     reviewed_snapshot: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     note: str = Field(default='', max_length=2000)

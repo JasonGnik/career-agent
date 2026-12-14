@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ApplyCard } from '../../app/apply/card';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boardName, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
+import { reviewSummary, type Card, boardName, fieldSummary, followUpStep, formatManualAnswers, pipelineStage, reviewable, sourceLabel, type Field } from '../../app/apply/state';
 import { timeline } from '../../app/tracker/timeline';
 
 test('required alternatives count once when satisfied and whitespace stays blank', () => {
@@ -119,4 +119,18 @@ test('the decision stack requires prepared questions on a supported board', () =
   assert.ok(!reviewable({...ready, form:{fields:[]}}));
   assert.ok(!reviewable({...ready, status:'preparing'}));
   assert.ok(!reviewable({...ready, job:{...job, web_fill_supported:false}}));
+});
+
+test('a reverted history proposal still needs confirmation before an ordinary blank can be overridden', () => {
+  const fields = ['title', 'city'].map(id => ({id, label:id, type:'text', required:true, options:[]}));
+  const card: Card = {finder_id:1, version:1, reason:'', status:'needs_you',
+    job:{company:'Studio', title:'Engineer', location:'', url:''}, confirmation_ids:['title'],
+    answers:{title:{value:'Engineer', source:'work history proposal', reason:'', needs_review:true}}};
+  const review = (title:string, confirmed:string[] = []) =>
+    reviewSummary(fields, {title, city:null}, card, new Set(confirmed));
+  assert.equal(review(' Engineer ').sensitiveMissing, true);
+  assert.equal(review('Engineer', ['city']).sensitiveMissing, true);
+  assert.equal(review('', ['title']).sensitiveMissing, true);
+  assert.equal(review('Designer').sensitiveMissing, false);
+  assert.deepEqual(review('Engineer', ['title']).summary.missing, [fields[1]]);
 });

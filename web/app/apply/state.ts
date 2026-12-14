@@ -12,6 +12,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
     description?: string | null; posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
+  confirmation_ids?: string[];
   review_snapshot?: string;
   draft_pending?: boolean;
   letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
@@ -30,6 +31,25 @@ export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const missing = visible.filter(f => f.required && !groups.has(f.alternative_group || f.id));
   return {total:visible.length, filled:filled.length, missing};
 }
+export function reviewSummary(fields: Field[], values: Record<string,Value>, card: Card, confirmed: Set<string>) {
+  const confirmations = new Set(card.confirmation_ids);
+  const pending = new Set(fields.filter(field => {
+    const id = field.id;
+    if (!confirmations.has(id) || confirmed.has(id)) return false;
+    const prior = card.answers?.[id]?.value;
+    const value = values[id];
+    if (Array.isArray(value) && Array.isArray(prior)) {
+      return value.length === prior.length && value.every(item => prior.includes(item));
+    }
+    if (field.type === 'single_select') return value === prior;
+    const normalize = (v: Value | undefined) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    return normalize(value) === normalize(prior);
+  }).map(field => field.id));
+  const summary = fieldSummary(fields, {...values, ...Object.fromEntries([...pending].map(id => [id, null]))});
+  const sensitiveMissing = summary.missing.some(f => confirmations.has(f.id));
+  return {pending, summary, sensitiveMissing};
+}
+
 export function sourceLabel(a: Answer) {
   if (!a.value) return a.needs_review ? 'Needs you' : 'Skipped';
   if (a.source === 'profile.response') return 'Interview draft';
