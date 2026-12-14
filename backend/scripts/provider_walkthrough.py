@@ -85,11 +85,16 @@ def find(page, store):
     page.get_by_role('button', name='Find new jobs').click()
     progress = page.get_by_text(re.compile(r'^(Search queued|Finding jobs)'))
     expect(progress).to_be_visible()
-    with patch('career_agent.finder.queue.run_live', partial(run_finder, dry_run=True)):
+    with (patch('career_agent.finder.queue.run_live', partial(run_finder, dry_run=True)),
+          patch('career_agent.deck_freshness.posting_live', return_value=True)):
         assert tick(store)[0]
     expect(progress).not_to_be_visible()
     expect(page.get_by_role('link', name='Review jobs')).to_have_attribute('href', '/apply')
-    assert len(store.all(SCOPE, 'apply_card')) >= 2, page.locator('main').inner_text()[:500]
+    cards = len(store.all(SCOPE, 'apply_card'))
+    assert cards >= 2, page.locator('main').inner_text()[:500]
+    expect(page.get_by_text(re.compile(
+        rf' · {cards} found across searches · {cards} picked for preparation$'
+    ))).to_be_visible()
 
 
 def walkthrough(page, store, evidence):

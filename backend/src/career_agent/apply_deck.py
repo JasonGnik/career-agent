@@ -190,9 +190,11 @@ def weekly_ids(db, scope, monday):
           AND json_extract(payload,'$.stage')='prepare'
           AND coalesce(json_extract(payload,'$.offline'),0)=0
           AND json_type(payload,'$.finder_id')='integer'
+          AND json_extract(payload,'$.finder_id') NOT IN (
+              SELECT finder_id FROM weekly_picks WHERE scope=?)
         GROUP BY finder_id
         HAVING min(unixepoch(created_at)) >= ? AND min(unixepoch(created_at)) < ?
-        """, (scope, monday, scope, start.timestamp(), end.timestamp()))
+        """, (scope, monday, scope, scope, start.timestamp(), end.timestamp()))
     return {row[0] for row in rows}
 
 
@@ -205,7 +207,7 @@ class WeeklyLimit(ValueError):
 
 
 def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note=None, refresh=False,
-                 from_review=False, monday=None):
+                 from_review=False, monday=None, clock=None):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM finder_jobs WHERE scope=? AND id=?', (scope, job_id)).fetchone()
@@ -250,7 +252,10 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         job.update({k: assessment[k] for k in ('salary','employment_type') if not job.get(k) and assessment.get(k)})
         job.update(overall=row['overall'], band=verdict_band(row['overall']) if row['overall'] is not None else None)
         if not existing and not offline:
-            monday = monday or week_start(chicago_today())
+            current_week = week_start((clock or chicago_today)())
+            if monday is not None and monday != current_week:
+                raise WeeklyLimit('Preparation week changed.')
+            monday = current_week
             used = weekly_ids(db, scope, monday)
             if job_id in used:
                 raise ValueError('Preparation already queued.')
@@ -1008,10 +1013,12 @@ def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None):
 
 
 def queue_weekly_jobs(store, scope, *, as_of: date, verify_live):
-    # Finder evaluates posting windows in UTC. Only the weekly quota rolls over in Chicago.
-    today = datetime.now(timezone.utc).date() if as_of == chicago_today() else as_of
+    return _queue_weekly_jobs(store, scope, as_of, lambda: as_of, verify_live)
+
+
+def _queue_weekly_jobs(store, scope, today, clock, verify_live):
+    monday = week_start(clock())
     ids = saved_ids(store, scope, include_new=True, as_of=today)
-    monday = week_start(as_of)
     with store.db() as db:
         used = weekly_ids(db, scope, monday)
     ids = [job_id for job_id in ids if job_id not in used]
@@ -1027,7 +1034,7 @@ def queue_weekly_jobs(store, scope, *, as_of: date, verify_live):
             # Unavailable verification is not evidence of an open posting.
             continue
         try:
-            enqueue_prep(store, scope, job_id, from_finder=True, from_review=True, monday=monday)
+            enqueue_prep(store, scope, job_id, from_finder=True, from_review=True, monday=monday, clock=clock)
         except WeeklyLimit:
             break
         except ValueError:
@@ -1054,7 +1061,8 @@ def queue_found_jobs(store, scope, *, run_id=None):
                 return True
             return enabled and posting_live(client, job.get('employer_url') or job['url'])
 
-        return queue_weekly_jobs(store, scope, as_of=chicago_today(), verify_live=verify_live)
+        # Finder evaluates posting windows in UTC. Only the weekly quota rolls over in Chicago.
+        return _queue_weekly_jobs(store, scope, datetime.now(timezone.utc).date(), chicago_today, verify_live)
 
 
 def save_finder_job(backlog, job_id, note):

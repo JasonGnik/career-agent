@@ -85,6 +85,37 @@ def test_concurrent_cap_persists_until_monday(store, tmp_path):
         'total': 4, 'picked': [101, 102, 103, 104]}
 
 
+@pytest.mark.parametrize('count', [1, 100])
+def test_sunday_verification_cannot_queue_after_monday_request(store, monkeypatch, count):
+    from career_agent import apply_deck, deck_freshness
+
+    day = SUNDAY
+    monkeypatch.setattr(apply_deck, 'chicago_today', lambda: day)
+    monkeypatch.setattr(apply_deck, 'now', lambda: f'{day}T06:00:00Z')
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    with store.db() as db:
+        add(db, 101, status='saved')
+    monday_picks = []
+
+    def verify(client, url):
+        nonlocal day
+        if day != SUNDAY:
+            return False
+        day += timedelta(days=1)
+        with store.db() as db:
+            for i in range(1, count + 1):
+                add(db, i, status='saved', run='monday', verified=True)
+        monday_picks.extend(apply_deck.queue_found_jobs(store, SCOPE, run_id='monday')['picked'])
+        return True
+
+    monkeypatch.setattr(deck_freshness, 'posting_live', verify)
+    sunday = apply_deck.queue_found_jobs(store, SCOPE)
+    assert sorted(monday_picks) == list(range(1, count + 1))
+    assert sunday['picked'] == []
+    assert len(store.runs(SCOPE)) == count
+    assert store.get(SCOPE, 'apply_card', 'finder-101') is None
+
+
 def test_finder_and_deck_share_capacity_and_require_open_backlog(store, monkeypatch):
     from fastapi.testclient import TestClient
     from career_agent.api import create_app
@@ -180,6 +211,8 @@ def test_first_online_prepare_only_in_chicago_week(store):
         legacy_run(db, 103, scope='other')
         legacy_run(db, 104, stage='fill')
         legacy_run(db, 105, agent='draft_answers')
+        legacy_run(db, 108)
+        db.execute("INSERT INTO weekly_picks VALUES (?, '2026-11-30', 108)", (SCOPE,))
         add(db, 106)
         add(db, 107)
     assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [106]
