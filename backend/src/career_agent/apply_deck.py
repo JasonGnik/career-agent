@@ -25,6 +25,7 @@ from .ats_forms import PostingClosed
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
 from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
 from .config import readiness, settings
+from .pick_order import review_ids
 from .providers import ProviderLimit
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
                            load_profile, model_question, motivation_question, posting_salary,
@@ -1301,6 +1302,8 @@ def deck(store, scope):
         elif card['status'] == 'needs_manual' and card.get('draft_pending'):
             item['draft_pending'] = True
         pipeline.append(item)
+    ranked_picks = (card['finder_id'] for card in cards if card['finder_id'] in used)
+    weekly_review_ids = review_ids(ranked_picks, pipeline)
     card_ids = {card['id'] for card in pipeline}
     for record in applications.values():
         if record['id'] in card_ids or record['id'].startswith('finder-'):
@@ -1317,6 +1320,7 @@ def deck(store, scope):
                      for job in found_jobs)
     counts = Counter(c['status'] for c in cards)
     return dict(cards=cards, pipeline=pipeline, found_jobs=found_jobs, finder_run=dict(run) if run else None,
+                weekly_review_ids=weekly_review_ids,
                 weekly=dict(monday=monday, found=unprepared + len(used), picked=len(used), **target),
                 counts=counts, unprepared=unprepared, submit_enabled=submit_enabled(),
                 workday_draft_only=workday_draft_only_enabled(),

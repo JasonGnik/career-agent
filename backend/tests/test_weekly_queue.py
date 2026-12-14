@@ -397,3 +397,19 @@ def test_concurrent_target_edits_have_one_winner(client):
     weekly = client.get('/apply-deck').json()['weekly']
     assert weekly['limit'] == (1 if results[0].is_success else 4)
     assert weekly['revision'] == 1
+
+
+def test_weekly_review_includes_low_and_unscored_picks_in_deck_order(store, monkeypatch):
+    from career_agent import apply_deck
+
+    monkeypatch.setattr(apply_deck, 'chicago_today', lambda: SUNDAY)
+    for i, status, score in [(1, 'ready', 0), (2, 'needs_you', None), (3, 'ready', 100),
+                             (4, 'submitted', 80), (5, 'ready', 95)]:
+        if i != 5:
+            with store.db() as db:
+                legacy_run(db, i)
+        job = dict(company='Acme', title='Engineer', url=f'https://example.org/{i}',
+                   posted_at=SUNDAY.isoformat(), overall=score)
+        store.put(SCOPE, 'apply_card', f'finder-{i}', dict(finder_id=i, status=status, job=job))
+    snapshot = apply_deck.deck(store, SCOPE)
+    assert snapshot['weekly_review_ids'] == [3, 1, 2]
