@@ -38,3 +38,18 @@ The profile-only check supplies US sponsorship and unambiguous US authorization.
 | What should we report for voluntary disclosures? | Ask for the person's preferences. |
 
 The same limits apply to the additional Workday questions in `backend/onboarding_questions.json`. Address, postal code, prior employers, education dates, referral source, and disclosure choices need separate evidence.
+
+## Adversarial replay
+
+Use a private directory outside this repository. Put one UTF-8 file per speaker in `transcripts/*.txt`, one reply per line. In `keys/<same stem>.json`, put the explicitly supplied field values in `expected` and the names of corrected fields in `corrections`. Freeze both directories before comparing versions.
+
+```sh
+umask 077
+timeout 60 uv run --project backend --locked python scripts/adversarial_eval.py "$PRIVATE_DIR" --report "$PRIVATE_DIR/results.json"
+```
+
+Each speaker gets a new temporary workspace. The replay posts replies in order and reloads the intake before scoring. It reads keys only after all replays finish. Compare the printed SHA-256 across runs. Reports contain private values.
+
+Only extracted fields count. The score ignores profile metadata and free-form summaries, treats unordered selections as sets, preserves location tiers, and compares phone digits. A wrong value loses one point and a missing value earns zero. Extra fields lose one point each. A correction counts only when the final value matches and has no open issue.
+
+Turns count fixed user replies. Repetitions count reuse of the first unresolved field before a reply, even if the surrounding prompt changed. Neither metric measures time to completion. Check readiness separately. A speaker who skips a required answer should still have an incomplete profile.
