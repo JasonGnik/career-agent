@@ -121,3 +121,26 @@ def test_voice_key_alone_does_not_enable_other_providers(client, monkeypatch):
     result.raise_for_status()
     assert client.get('/profile/voice').json()['openai']
     assert not client.get('/state').json()['provider']['model_ready']
+
+
+def test_sensitive_answers_stay_on_review_when_resuming(client):
+    from career_agent.voice_call import instructions
+
+    sensitive = {'eeo_gender': 'Decline to answer', 'reference': 'First synthetic contact',
+                 'references.interview2.contact': 'Other synthetic contact'}
+    draft, status = record(client, sensitive)
+    assert set(status['private_saved']) == set(sensitive)
+    resumed = client.get('/profile/intake').json()
+    for key, value in sensitive.items():
+        assert resumed['values'][key] == value
+        assert value not in instructions(resumed)
+        assert value not in json.dumps(status)
+
+
+def test_job_requirement_is_a_ceiling_not_years_to_add(client):
+    draft, status = record(client, {'years.maximum': 5, 'years.experience': 2})
+    assert status['saved'] == {'years.experience': 2, 'years.stretch': 3}
+    draft, _ = record(client, {'years.maximum': 4.5})
+    assert draft['values']['years.stretch'] == 2.5
+    draft, _ = record(client, {'years.maximum': 1})
+    assert 'years.stretch' in draft['issues']

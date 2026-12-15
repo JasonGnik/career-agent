@@ -134,3 +134,18 @@ The renderer expands phone digits, email punctuation and salary shorthand. It ke
 | Speech | Round 3 | 362 | 10 | 49 | 0 | 21 | 0 |
 
 The five-speaker subset improved from 96 to 98 of 98 on text and from 84 to 89 on speech. Missing or substituted names, digits and email separators still require review. This measures field recovery on synthetic speech in quiet conditions. Browser microphone quality, background noise and human accents remain unmeasured.
+
+## Live voice checks
+
+These commands use paid APIs. Run them from the repository root with synthetic input only. They need `uv`, `espeak-ng`, and the selected provider's key in the shell. OpenAI also needs `ffmpeg`. No personal files are required.
+
+```sh
+uv run --project backend --with websockets python scripts/check_gemini_live.py
+uv run --project backend --with websockets python scripts/check_openai_live.py
+```
+
+The Gemini check mints a one-use credential, streams synthesized speech, checks the saved experience and stretch values, and waits for response audio.
+
+The OpenAI check sends four isolated spoken replies over WebSocket. It checks a range, a pay correction, a rambling reply, and an unfamiliar job title. It compares the recorded fields with known answers and the old intake parser. A separate text model compares the two follow-ups in random order without provider labels. The command reports mismatches and estimated charges from token usage. It exits unsuccessfully on a mismatch, tie, or loss.
+
+These focused checks do not measure completion time or preference across whole calls. The OpenAI probe sets explicit turn boundaries and omits captions. Test interruption, thinking pauses, and background noise separately with a microphone. The older text evaluations above exercise the legacy parser.

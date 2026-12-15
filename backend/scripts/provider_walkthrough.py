@@ -100,7 +100,7 @@ def simulated_call(socket):
         'legal_name': 'Taylor Placeholder', 'email': 'taylor@example.test', 'phone': '3125550123',
         'city': 'Chicago', 'experience_summary': 'QA Engineer', 'families.wanted': ['qa_test_engineer'],
         'levels.keep': ['associate', 'mid_senior_level'], 'employment_types': ['full_time'],
-        'years.experience': 2, 'years.stretch': 3, 'degree.held': 'bachelor',
+        'years.experience': 2, 'years.maximum': 5, 'degree.held': 'bachelor',
         'locations.tiers': [['chicago_il', 'remote_us']], 'work_modes': ['remote', 'hybrid', 'on_site'],
         'pay.minimum_annual_usd': 0, 'travel.cut_above': 't61_100', 'travel.rank_lower_above': 't11_25',
         'work_authorization.status': 'us_citizen', 'work_authorization.needs_sponsorship': False,

@@ -58,11 +58,18 @@ retrieval. Your uploaded resume and search preferences are preserved.
 
 ## Set up your profile and application controls
 
-Choose **Start the interview** to type, dictate or upload a résumé. The interview saves sent replies and questions in your workspace. Reload to resume, or select a saved detail to correct it. For several past jobs, describe each title, employer and date range in a separate sentence. Give the degree, subject, school and dates for each education entry. Say “my reference is” before each contact.
+1. Set `GEMINI_API_KEY` or `OPENAI_API_KEY` on the server and set `CAREER_ALLOW_LIVE=1`. You can also save a key and enable **Live mode** in **Settings**. Each isolated account needs its own key.
+2. Choose **Start the interview** on localhost or HTTPS. Select **Gemini 4 Live** (default) or **OpenAI Realtime** before uploading a PDF, DOCX, TXT, or Markdown résumé up to 5 MB.
+3. Choose **Start call** and allow microphone access. Speak naturally and correct details as you go. **Mute** keeps the call open. **Pause call** disconnects. **Resume call** starts a new session with your saved draft.
+4. Choose **End & review**. Check your details, defaults, and anything marked **Left for review**. After two unsuccessful attempts the interviewer leaves a field for manual entry. You can leave optional answers blank. **Confirm profile & open Apply** publishes the reviewed profile to Finder and Apply.
 
-Enable **Keep listening between replies**, then choose **Dictate**. Pause for two seconds after a final transcript or say “send answer” or “next”. Say “stop dictation” to edit before sending. **Talk to me** reads questions aloud before the microphone reopens. Browser recognition may send audio to a speech service. Review names, numbers and email addresses before confirming.
+The selected provider receives your résumé for extraction and your audio and profile context during the call. The browser uses a short-lived session credential. Career Agent saves the uploaded document and draft answers in your workspace. It does not store call recordings or live captions. Your provider's data and billing terms apply. **Interview audio and résumé extraction are billed outside the search spending limits.**
 
-Choose **Model and search** in the interview or open **Settings**. Anthropic remains the default. [Subscription setup and retry behavior](docs/apply-deck.md#subscription-providers-and-retries) cover Codex and Claude Code.
+Gemini uses `gemini-4-live` and `gemini-3.5-flash-lite` for extraction. OpenAI uses `gpt-realtime-2.1-mini`, `gpt-4o-mini-transcribe` for captions, and `gpt-5.4-mini` for extraction. [Run the synthetic checks](docs/interview-eval.md#live-voice-checks).
+
+### Configure search and drafting
+
+Open **Settings**. Anthropic remains the default. [Subscription setup and retry behavior](docs/apply-deck.md#subscription-providers-and-retries) cover Codex and Claude Code.
 
 1. Choose **Codex CLI** if you already use Codex with ChatGPT. Install it on the server machine and sign in with `codex login --device-auth` if prompted. For **Claude Code CLI**, run `claude auth login` with a Claude subscription. For **Anthropic** or **OpenAI**, paste your own API key.
 2. Click **Test connection**. This checks CLI sign-in or access to the selected API model without generating text or saving the key.
