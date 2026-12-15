@@ -1,0 +1,109 @@
+from career_agent.interview_schema import FIELDS
+from career_agent.interview_text import extract
+
+
+def test_one_message_can_answer_several_topics_out_of_order():
+    reply = ("I want QA engineer roles in Chicago or Austin, hybrid or remote. "
+             "I have five years of experience, a bachelor's degree and need at least $90k. "
+             "I can travel up to 25%, but prefer 10%.")
+    assert extract(reply, 'legal_name') == {
+        'families.wanted': ['qa_test_engineer'],
+        'locations.tiers': [['chicago_il', 'austin_tx']],
+        'work_modes': ['hybrid', 'remote'],
+        'years.experience': 5,
+        'degree.held': 'bachelor',
+        'pay.minimum_annual_usd': 90000,
+        'travel.cut_above': 't11_25',
+        'travel.rank_lower_above': 't0_10',
+    }
+
+
+def test_aliases_preserve_stance_ties_and_order():
+    reply = ("I want technical account manager roles, I'd consider customer success but don't want project management. "
+             "Locations Chicago and Seattle then NYC. Family limits customer success up to Associate. "
+             "Ranking order Higher pay first then Less travel first.")
+    assert extract(reply) == {
+        'families.wanted': ['technical_account_manager'],
+        'families.nearby': ['customer_success'],
+        'families.excluded': ['project_program_manager'],
+        'locations.tiers': [['chicago_il', 'seattle_wa'], ['new_york_ny']],
+        'levels.family_limits': [{'family': 'customer_success', 'max_level': 'associate'}],
+        'ranking.order': ['higher_pay', 'less_travel'],
+    }
+
+
+def test_explicit_application_facts_and_review_pace():
+    reply = ("My name is Sam Example, I live in Denver. sam@example.com. "
+             "I'm authorized to work in the US and do not need sponsorship, no clearance, "
+             "willing to get clearance. I can start 2030-03-14 with two weeks notice. "
+             "I won't relocate. One hundred jobs a week.")
+    assert extract(reply, 'legal_name') == {
+        'legal_name': 'Sam Example', 'email': 'sam@example.com', 'city': 'Denver',
+        'authorized': True, 'work_authorization.needs_sponsorship': False,
+        'clearance.held': 'none', 'clearance.will_obtain': True,
+        'start_date': '2030-03-14', 'notice_period': '2 weeks',
+        'willing_to_relocate': False, 'picks': 100, 'period': 'week',
+    }
+
+
+def test_uncertainty_conflicts_and_negation_are_not_yes():
+    assert extract("I'm not a US citizen, I might need sponsorship. I'm pursuing a master's.") == {}
+    assert extract("I need sponsorship. I don't need sponsorship.") == {}
+    assert extract('I am on OPT.') == {'work_authorization.status': 'student_visa_opt'}
+    assert extract("I can't relocate. I can't travel up to 40%.") == {'willing_to_relocate': False}
+    assert extract("I am not sure", 'work_authorization.needs_sponsorship') == {}
+
+
+def test_every_displayed_option_can_be_spoken_as_a_follow_up():
+    for key, field in FIELDS.items():
+        for value, title in field['options'].items():
+            expected = {'tiers': [[value]], 'multi': [value]}.get(field['kind'], value)
+            assert extract(title, key) == {key: expected}
+
+
+def test_focus_does_not_truncate_dictation_or_turn_unknowns_into_names():
+    assert extract('I want QA engineer roles in Chicago or Austin, hybrid or remote', 'families.wanted') == {
+        'families.wanted': ['qa_test_engineer'],
+        'locations.tiers': [['chicago_il', 'austin_tx']],
+        'work_modes': ['hybrid', 'remote'],
+    }
+    assert extract("I'm not a US citizen", 'legal_name') == {}
+    assert extract('casey at example dot com', 'email') == {'email': 'casey@example.com'}
+
+
+def test_conflicting_or_temporary_answers_do_not_fill_gaps():
+    assert extract("I need sponsorship, but I don't need sponsorship") == {}
+    assert extract("I do not need sponsorship now, but I will need it later") == {}
+    assert extract("I have a degree in marketing", 'families.wanted') == {}
+    assert extract("QA engineer", 'legal_name') == {}
+    assert extract("I have no clearance but I'm willing to obtain one") == {
+        'clearance.held': 'none', 'clearance.will_obtain': True,
+    }
+
+
+def test_list_and_daily_cadence_without_labels():
+    assert extract('I want QA engineer, data analyst and business analyst roles in Boston. 15 jobs daily.') == {
+        'families.wanted': ['qa_test_engineer', 'data_analyst', 'business_analyst'],
+        'locations.tiers': [['boston_ma']],
+        'picks': 15, 'period': 'day',
+    }
+
+
+def test_short_numeric_replies_use_the_prompt():
+    assert extract('5', 'years.experience') == {'years.experience': 5}
+    assert extract('90000', 'pay.minimum_annual_usd') == {'pay.minimum_annual_usd': 90000}
+    assert extract('2030-03-14', 'start_date') == {'start_date': '2030-03-14'}
+    assert extract('100', 'picks') == {'picks': 100}
+
+
+def test_eligibility_is_scoped_to_the_us_and_both_timeframes():
+    assert extract("I'm not authorized to work in Canada.") == {}
+    assert extract("I don't need sponsorship, but I will next year.") == {}
+    assert extract("I need sponsorship in Canada.") == {}
+    assert extract("I'm not authorized to work in the US.") == {'authorized': False}
+
+
+def test_employer_requirements_and_previous_roles_are_not_personal_preferences():
+    assert extract('My employer requires a masters degree and active secret clearance.', 'degree.held') == {}
+    assert extract('I worked as a full-time QA engineer in Seattle. I now want remote roles only.') == {
+        'work_modes': ['remote']}

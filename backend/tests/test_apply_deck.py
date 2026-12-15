@@ -2560,3 +2560,19 @@ def test_changing_years_hides_and_restores_prepared_finder_card(store):
     assessment = view['cards'][0]['job']['posting_level']
     assert assessment['evidence'] == '5–7 years required'
     assert client.get('/apply-deck/1/detail').json()['job']['posting_level'] == assessment
+
+
+def test_review_resume_upload_keeps_greenhouse_slot_and_hash(store):
+    client = TestClient(create_app(store.app_path.parent))
+    enqueue_prep(store, SCOPE, 1, offline=True)
+    assert tick(store)[0]
+    card = client.get('/apply-deck/1/detail').json()
+    pdf = Path(__file__).parent / 'fixtures/profile/resume.pdf'
+    upload = client.post('/apply-deck/1/attachment?field=resume', files={'file': ('sample.pdf', pdf.read_bytes())})
+    token = upload.raise_for_status().json()['token']
+    decision = dict(action='accept', version=card['version'], edits={'resume': token})
+    client.post('/apply-deck/1/decision', json=decision).raise_for_status()
+    assert tick(store)[0]
+    saved = store.get(SCOPE, 'apply_card', 'finder-1')
+    assert saved['hashes']['resume'] == hashlib.sha256(pdf.read_bytes()).hexdigest()
+    assert saved['status'] == 'dry_run_filled'

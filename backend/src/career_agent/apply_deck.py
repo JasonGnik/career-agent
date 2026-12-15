@@ -185,7 +185,27 @@ def weekly_target(db, scope):
     row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='settings' AND id='weekly_target'",
                      (scope,)).fetchone()
     target = json.loads(row[0]) if row else {'limit': DEFAULT_WEEKLY_LIMIT}
-    return {'limit': target['limit'], 'revision': target.get('revision', 0)}
+    result = {'limit': target['limit'], 'revision': target.get('revision', 0)}
+    if target.get('period') == 'day':
+        result['daily_limit'] = target['limit'] // 7
+    return result
+
+
+def daily_capacity_used(db, scope, target, today):
+    if 'daily_limit' not in target:
+        return False
+    start = datetime.combine(today, datetime.min.time(), CHICAGO)
+    end = start + timedelta(days=1)
+    # Only the first preparation counts. Refreshing a card on a later day is free.
+    used = db.execute("""SELECT count(*) FROM (
+        SELECT min(unixepoch(created_at)) AS first_prep FROM runs
+        WHERE scope=? AND json_extract(payload,'$.agent')='apply_deck'
+          AND json_extract(payload,'$.stage')='prepare'
+          AND coalesce(json_extract(payload,'$.offline'),0)=0
+        GROUP BY json_extract(payload,'$.finder_id')
+        HAVING first_prep >= ? AND first_prep < ?)""",
+        (scope, start.timestamp(), end.timestamp())).fetchone()[0]
+    return used >= target['daily_limit']
 
 
 def save_weekly_target(store, scope, limit, revision=None):
@@ -277,14 +297,18 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         job.update({k: assessment[k] for k in ('salary','employment_type') if not job.get(k) and assessment.get(k)})
         job.update(overall=row['overall'], band=verdict_band(row['overall']) if row['overall'] is not None else None)
         if not existing and not offline:
-            current_week = week_start((clock or chicago_today)())
+            today = (clock or chicago_today)()
+            current_week = week_start(today)
             if monday is not None and monday != current_week:
                 raise WeeklyLimit('Preparation week changed.')
             monday = current_week
             used = weekly_ids(db, scope, monday)
             if job_id in used:
                 raise ValueError('Preparation already queued.')
-            if len(used) >= weekly_target(db, scope)['limit']:
+            target = weekly_target(db, scope)
+            if daily_capacity_used(db, scope, target, today):
+                raise WeeklyLimit('Daily preparation limit reached.')
+            if len(used) >= target['limit']:
                 raise WeeklyLimit('Weekly preparation limit reached.')
             db.execute('INSERT INTO weekly_picks VALUES (?,?,?)', (scope, monday, job_id))
         rid = queue(db, scope, job_id, 'prepare', offline, priority=not from_review)
@@ -845,6 +869,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                 if not path.is_file():
                     raise ValueError('Selected upload is unavailable.')
                 role = 'upload-' + value
+                if form.ats == 'greenhouse' and f.name == 'resume' and f.id == 'resume':
+                    role = 'resume'
                 card['files'][role], card['hashes'][role], value = str(path), value, role
             if f.type == 'boolean' and value and value not in ('Yes','No'):
                 raise ValueError('Choose Yes or No.')
@@ -1076,7 +1102,9 @@ def _queue_weekly_jobs(store, scope, today, clock, verify_live):
         for job_id in ids:
             if job_id not in candidates or not weekly.refresh().isdisjoint(candidates[job_id]):
                 continue
-            if len(used) + len(picked) >= weekly_target(db, scope)['limit']:
+            target = weekly_target(db, scope)
+            if len(used) + len(picked) >= target['limit'] or (
+                    'daily_limit' in target and daily_capacity_used(db, scope, target, clock())):
                 break
             try:
                 if verify_live(job_id) is not True:

@@ -542,3 +542,18 @@ def test_weekly_workday_requisition_survives_locale_and_slug_changes_per_tenant(
         office(db, 3, title='Cook', url='https://other.wd1.myworkdayjobs.com' + path)
         db.execute("UPDATE finder_jobs SET status='applied' WHERE id=1")
     assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [3]
+
+
+def test_daily_pace_limits_repeat_searches_and_resets_at_chicago_midnight(store, monkeypatch):
+    from career_agent import apply_deck
+
+    today = SUNDAY - timedelta(days=1)
+    monkeypatch.setattr(apply_deck, 'now', lambda: f'{today}T06:01:00Z')
+    store.put(SCOPE, 'settings', 'weekly_target', {'limit': 7, 'period': 'day'})
+    with store.db() as db:
+        for i in range(1, 4):
+            add(db, i, day=today)
+    assert queue_weekly_jobs(store, SCOPE, as_of=today, verify_live=lambda _: True)['picked'] == [1]
+    assert not queue_weekly_jobs(store, SCOPE, as_of=today, verify_live=lambda _: pytest.fail())['picked']
+    today = SUNDAY
+    assert queue_weekly_jobs(store, SCOPE, as_of=today, verify_live=lambda _: True)['picked'] == [2]
