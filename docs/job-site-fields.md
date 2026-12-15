@@ -2,6 +2,10 @@
 
 Finder preserves the site's level wording in `JobRecord.site_seniority`. An empty string means there is no usable label. A site label describes what the site supplied and does not establish who assigned it. Finder keeps distinct, trimmed skill strings in source order in `skills`. Missing skills give an empty tuple.
 
+Freehire stores trimmed top-level `category` and `department` strings. Missing or malformed values stay empty. A team name alone does not establish a department.
+
+`source_location` keeps Freehire's trimmed location or joined cities before Finder appends countries. An empty string means neither supplied usable text. Older records and other sources default to `None`. `country_codes` keeps distinct ISO 3166-1 alpha-2 codes from `countries` in lowercase and source order, including codes from long lists. It defaults to an empty tuple. Display and filtering still use `location`.
+
 ## Source matrix
 
 | Source | Level and employment | Workplace and location | Pay and publication | Minimum years and skills |
@@ -27,7 +31,7 @@ Use a supplied level before inferring rank. This adapter change retains that evi
 
 - Freehire's search facet `seniority` and `enrichment.seniority` do not populate the site label. Enriched employment also stays out of the employment tag. Enriched years must be a nonnegative integer. Zero is meaningful. The existing salary fallback uses `enrichment.salary_min`, `salary_max`, `salary_currency` and `salary_period` together. The record has no separate pay provenance field.
 - SmartRecruiters detail fields take precedence only after the existing identity and visibility checks. Listing fields can fill omissions. Workable's public widget may omit fields documented for job detail. The adapter makes no extra requests to fill gaps.
-- A false remote flag cannot distinguish hybrid from on-site. Conflicting location modes without a job-wide mode stay unknown. Long Freehire country lists are omitted so broad coverage does not imply a particular local site.
+- A false remote flag cannot distinguish hybrid from on-site. Conflicting location modes without a job-wide mode stay unknown. Finder omits long Freehire country lists from `location` so broad coverage does not imply a particular local site.
 - Publication dates never fall back to edit or collection times. Pay keeps its stated currency and period. A lower bound alone gives no ceiling.
 - `BoardSource` receives normalized rows from `employer_boards.read_board`. It passes through `source_posted_at`, `employment_type`, `remote_status`, `location`, `salary` and optional `site_seniority`, `experience_years_min`, `skills`. The current Ashby and Greenhouse feeds omit those last three. Employer-defined metadata has no uniform level mapping.
 
