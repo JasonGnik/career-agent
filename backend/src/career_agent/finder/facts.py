@@ -305,7 +305,8 @@ def pay_ceiling(salary: str | None, text: str) -> float | None:
     for source, structured in ((salary or '', True), (text, False)):
         offers = []
         # A pay range heading often sits directly above the amounts.
-        source = re.sub(r'\n\s*(?=(?:US\$|USD|\$))', ' ', source, flags=re.I)
+        source = re.sub(r'\b((?:salary|pay|compensation)(?: range)?[ *:]*)\n\s*(?=US\$|USD|\$)',
+                        r'\1 ', source, flags=re.I)
         for line in re.split(r'\n|(?<=[.!?])\s+', source):
             if FOREIGN.search(line) or (not structured and not PAY.search(line)):
                 continue

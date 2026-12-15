@@ -40,3 +40,4 @@ def test_required_degree(text):
 
 def test_salary_followed_by_separate_benefits():
     assert pay_ceiling(None, 'Salary $70k and benefits') == 70000
+    assert pay_ceiling(None, 'Salary $70k\n$5k annual bonus') == 70000
