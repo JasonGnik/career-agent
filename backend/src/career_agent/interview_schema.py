@@ -124,6 +124,15 @@ def conflicts(values):
     preferred = values.get('travel.rank_lower_above')
     if preferred and maximum and buckets.index(preferred) > buckets.index(maximum):
         issues['travel.rank_lower_above'] = 'Preferred travel cannot exceed your maximum.'
+    if values.get('families.wanted') == [] and not values.get('families.nearby'):
+        issues['families.wanted'] = 'Choose at least one wanted or nearby role so Finder can search.'
+    if modes := values.get('work_modes'):
+        places = [p for tier in values.get('locations.tiers', []) for p in tier]
+        remote = [p.startswith('remote_') for p in places]
+        if places and 'remote' in modes and not any(remote):
+            issues['locations.tiers'] = 'Add Remote (US) or Remote (anywhere) to a tier, or remove Remote from work modes.'
+        elif places and 'remote' not in modes and any(remote):
+            issues['work_modes'] = 'Enable Remote or remove remote places from your tiers.'
     return issues
 
 

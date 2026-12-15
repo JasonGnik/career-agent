@@ -7,7 +7,8 @@ from pydantic import Field
 from . import onboarding
 from .applications import _write
 from .career_interview import _answer_fact, known_values
-from .interview_adapter import finder_settings, publish
+from .finder.rule_profile import PLACES, Profile
+from .interview_adapter import publish, search_terms
 from .interview_schema import DEFAULT_RULES, DEFAULTS, FIELDS, LABELS, VALIDATOR, build_profile, conflicts, criterion
 from .interview_text import extract
 from .models import StrictModel
@@ -113,7 +114,7 @@ def _validate(key, value):
 
 
 def _save(db, store, scope, values, profile, stamp):
-    settings = finder_settings(profile, values['picks'], store.get(scope, 'settings', 'finder_criteria'))
+    rules = Profile.model_validate(profile['criteria'])
     facts = profile_facts(store, scope, db=db)
     existing = known_values(facts)
     imported = _prefill(facts, None)
@@ -126,8 +127,10 @@ def _save(db, store, scope, values, profile, stamp):
             if existing.get(fact['key']) != fact['value']:
                 _save_correction(db, scope, facts, fact, stamp)
     search = {
-        'target_roles': settings.role_categories + settings.custom_roles,
-        'locations': settings.cities + (['Remote'] if 'Remote' in settings.workplace else []),
+        'target_roles': search_terms(rules),
+        'locations': list(dict.fromkeys(
+            'Remote' if place.startswith('remote_') else PLACES[place]['title']
+            for tier in rules.locations.tiers for place in tier)),
         'remote': [mode.replace('_', '') for mode in values['work_modes']],
         'salary_floor': dict(amount=values['pay.minimum_annual_usd'], currency='USD'),
         'travel_limit': int(values['travel.cut_above'].split('_')[1]),
@@ -138,7 +141,7 @@ def _save(db, store, scope, values, profile, stamp):
             _replace(db, scope, dict(category='criteria', key=path, value=value, source_kind='interview',
                                      source_ref=path, quote=str(value), confidence=1), stamp)
     project_application(profile_facts(store, scope, db=db))
-    publish(db, scope, profile, settings, values['period'], stamp)
+    publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'], stamp)
 
 
 def interview(store, scope, turn=None):
@@ -148,6 +151,16 @@ def interview(store, scope, turn=None):
         saved = store.get(scope, 'settings', 'interview') or {}
         edits = saved.get('edits', {})
         base = _prefill(onboarding.interview_facts(store, scope), store.get(scope, 'settings', 'weekly_target'))
+        finder = store.get(scope, 'settings', 'finder_criteria') or {}
+        rules = finder.get('selections', {}).get('rule_profile')
+        if rules:
+            for key in LABELS:
+                parent, dot, child = key.partition('.')
+                value = rules.get(parent)
+                if dot and value is not None:
+                    value = value.get(child)
+                if value is not None and VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
+                    base[key] = value
         invalid = saved.get('invalid', {})
         proposals = {}
         changed = {}
@@ -179,7 +192,7 @@ def interview(store, scope, turn=None):
                 changed[key] = value
                 edits[key] = value
         values = {**DEFAULTS, **base, **edits}
-        reasons = {k: rule[1] for k, rule in DEFAULT_RULES.items() if k not in edits}
+        reasons = {k: rule[1] for k, rule in DEFAULT_RULES.items() if k not in edits and k not in base}
         for key, source, size in [('display_name', 'legal_name', 80), ('summary', 'experience_summary', 300)]:
             if source in values and key not in values:
                 values[key] = values[source][:size]
@@ -209,12 +222,9 @@ def interview(store, scope, turn=None):
                     raise ValueError('Finish the missing answers and resolve any conflicts first.')
                 if not confirmed:
                     _save(db, store, scope, values, profile, stamp)
-                edits = {k: v for k, v in edits.items() if k not in APP_KEYS and k not in ('legal_name', 'picks', 'period')}
+                edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary')}
                 confirmed = True
             _write(db, scope, 'settings', 'interview', dict(edits=edits, invalid=invalid, confirmed=confirmed), stamp)
-        warnings = ['Finder currently uses basic filters. Your full preferences are saved for the new rules.']
-        if values.get('pay.minimum_annual_usd', 0) > 300000:
-            warnings.append('Finder currently caps the pay filter at $300,000. Review salaries manually.')
         fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in FIELDS.items()}
         return dict(fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
-                    confirmed=confirmed, changed=list(changed), profile=profile, warnings=warnings)
+                    confirmed=confirmed, changed=list(changed), profile=profile)

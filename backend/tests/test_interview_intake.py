@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from career_agent.api import LOCAL_SCOPE, create_app
 from career_agent.ats_schema import FormField
 from career_agent.deck_answers import deck_evidence, from_candidate_facts
-from career_agent.finder.queue import saved_settings
+from career_agent.finder.queue import engine_criteria, saved_settings
 from career_agent.interview_schema import VALIDATOR
 
 URL = '/profile/intake'
@@ -34,7 +34,7 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
     assert data['fields']['years.read_range_as']['reason']
     assert client.post(URL, json={'confirm': True}).status_code == 422
     for message in [
-        'I want QA engineer roles in Chicago or Austin, hybrid or remote. I have five years of experience and need at least $90k.',
+        'I want QA engineer roles. Locations Chicago and Austin then Remote (US). Work modes hybrid and remote. I have five years of experience and need at least $90k.',
         'I can travel up to 25%, but prefer 10%. Extra years two. Levels Associate. Employment types Full time.',
         'I am a US citizen. I do not need sponsorship. No clearance. Willing to get clearance yes.',
         'Start date 2030-06-12. Notice period two weeks. Willing to relocate no. 12 per day.',
@@ -51,8 +51,11 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
     assert saved['profile']['profile_version'] == '1.0.0'
     assert saved['values']['period'] == 'day' and saved['values']['picks'] == 12
     settings = saved_settings(store, LOCAL_SCOPE)
-    assert settings.salary_min == 90000 and settings.target_count == 12
-    assert settings.cities == ['Chicago, IL', 'Austin, TX']
+    assert settings.rule_profile.model_dump() == saved['profile']['criteria']
+    engine = engine_criteria(settings)
+    engine.validate_for_run()
+    assert engine.salary_min == 90000 and engine.remote_ok
+    assert engine.profile.locations.tiers == [['chicago_il', 'austin_tx'], ['remote_us']]
     app = client.get('/profile').json()['application_profile']
     assert app['work_authorization'] == {'United States': True}
     assert app['visa_sponsorship'] == {'United States': False}

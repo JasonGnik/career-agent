@@ -158,6 +158,10 @@ def complete_interview(profile, titles, validator, forms):
                 return False
             client.post('/profile/intake', json={'confirm': True}).raise_for_status()
             saved = client.get('/profile/intake').raise_for_status().json()
+            rules = client.get('/finder/criteria?view=selections').raise_for_status().json()['rule_profile']
+            if rules != saved['profile']['criteria']:
+                print('  Finder did not receive the confirmed criteria.')
+                return False
             application = client.get('/profile').raise_for_status().json()['application_profile']
     validator.validate(saved['profile'])
     actual = flatten(saved['profile']['criteria'])

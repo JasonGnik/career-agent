@@ -21,7 +21,6 @@ export type Intake = {
   issues: Record<string, string>;
   changed?: string[];
   edited?: string[];
-  warnings?: string[];
   confirmed: boolean;
 };
 

@@ -206,7 +206,6 @@ export function IntakeChat() {
                 <p>Optional answers still open</p>
                 <div className="intake-options">{optional.map(chip)}</div>
               </>}
-              {data.warnings?.map(warning => <p key={warning}>{warning}</p>)}
               <button className="primary-button" disabled={locked || !!answer.trim()} onClick={() => send({ confirm: true }, '')}>
                 Confirm profile and open Finder <ArrowRight size={16} />
               </button>
@@ -219,7 +218,7 @@ export function IntakeChat() {
             <textarea aria-label="Your answer" value={answer} readOnly={locked} rows={3}
               onChange={e => setAnswer(e.target.value)}
               placeholder={recording ? 'Listening…' : editing ? 'Dictate a correction…' : ready ? 'Make a correction or say “confirm profile”…' :
-                first ? 'I want QA engineer roles in Chicago or Austin, hybrid or remote. I have five years of experience and need at least $90k.' :
+                first ? 'I want hybrid QA engineer roles in Chicago or Austin. I have five years of experience and need at least $90k.' :
                 questions.length === 1 && focus !== 'picks' ? data.fields[focus].label + '…' : examples[group] ?? 'Answer as many as you like…'}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !locked) {
