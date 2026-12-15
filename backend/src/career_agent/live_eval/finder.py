@@ -1,37 +1,24 @@
-"""Run both discovery arms, preserve observations, then judge each verified identity once."""
-from itertools import groupby, product
+"""Scan employer boards, preserve observations and judge each verified identity once."""
+from itertools import groupby
 
-from .. import tavily_search
 from ..employer_boards import Board, SmartDetails, board_plan, discovered_boards, mark_scanned, matches, remember_boards
 from ..store import now
 from ..job_identity import canonical_posting
 from ..relevance import QUEUE_TIERS, RUBRIC, TIERS, Relevance, queue_rank, relevance_context, tier_fields
-from ..providers import create_provider, BudgetStop
+from ..providers import BudgetStop
 from . import SCOPE
 from .judgment import judge
-from .boards import BoardIndex, DEFAULT_TARGETS, DOMAINS
-
-ARMS = ('boards', 'tavily')
+from .boards import BoardIndex, DEFAULT_TARGETS
 
 
 def summarize(finder):
-    counts = {}
-    identities = {}
-    for arm in ARMS:
-        hits = finder['observations'][arm]
-        keys = {h['identity'] for h in hits}
-        identities[arm] = keys
-        open_keys = keys.intersection(finder['verified'])
-        judged = {k for k in open_keys if finder['judgments'].get(k, {}).get('tier') in TIERS}
-        counts[arm] = dict(found=len(hits), unique=len(keys), duplicates=len(hits)-len(keys),
-                           real_open=len(open_keys), judged=len(judged),
-                           relevant=sum(finder['judgments'][k].get('tier') in QUEUE_TIERS for k in judged))
-    finder['arms'] = counts
-    finder['overlap'] = sorted(identities['boards'] & identities['tavily'])
-    linkedin = [hit for hit in finder['observations']['tavily']
-                if canonical_posting(hit['observed']['url']).startswith('linkedin:')]
-    finder['linkedin'] = {'identified': len(linkedin),
-                          'resolved': sum(hit['identity'] in finder['verified'] for hit in linkedin)}
+    hits = finder['observations']['boards']
+    keys = {h['identity'] for h in hits}
+    open_keys = keys.intersection(finder['verified'])
+    judged = {k for k in open_keys if finder['judgments'].get(k, {}).get('tier') in TIERS}
+    finder['arms'] = {'boards': dict(found=len(hits), unique=len(keys), duplicates=len(hits)-len(keys),
+                                    real_open=len(open_keys), judged=len(judged),
+                                    relevant=sum(finder['judgments'][k].get('tier') in QUEUE_TIERS for k in judged))}
 
 
 def benchmark(store, targets, facts, result):
@@ -39,20 +26,9 @@ def benchmark(store, targets, facts, result):
     details = SmartDetails()
     started = now()
     configured = {Board(ats, name).key for ats, names in targets['boards'].items() for name in names}
-    result.update(observations={arm: [] for arm in ARMS}, verified={}, judgments={}, errors=index.failures,
-                  queries=[], boards=[], targets=targets, boards_auto_added=[], jobs_via_auto_added_boards=0)
+    result.update(observations={'boards': []}, verified={}, judgments={}, errors=index.failures,
+                  boards=[], targets=targets, boards_auto_added=[], jobs_via_auto_added_boards=0)
     rid = 'finder'
-
-    def record(arm, source, job, origin, listing, method):
-        identity = canonical_posting((listing or job)['url'])
-        if not identity:
-            result['errors'].append({'origin': origin, 'reason': 'Missing canonical identity'})
-            return
-        hit = dict(identity=identity, source=source, origin=origin, observed=job, verification=method)
-        result['observations'][arm].append(hit)
-        store.event(SCOPE, rid, 'finder_observation', {'arm': arm, **hit})
-        if listing:
-            result['verified'][identity] = listing
 
     try:
         learned_jobs = set()
@@ -67,54 +43,24 @@ def benchmark(store, targets, facts, result):
             store.event(SCOPE, rid, 'board_read', check)
             for job in matched:
                 details.populate(job)
-                record('boards', board.label, job, board.label, job, 'Listed in public board API')
-                if origin == 'discovered':
-                    learned_jobs.add(canonical_posting(job['url']))
-            result['jobs_via_auto_added_boards'] = len(learned_jobs)
-
-        known_jobs = set(result['verified'])
-        provider = create_provider(store, SCOPE, rid, model_key='CAREER_FINDER_MODEL')
-        for role, location in product(targets['roles'], targets['locations']):
-            query, domains = f'{role} jobs {location}', DOMAINS
-            source = 'Tavily ATS'
-            store.event(SCOPE, rid, 'eval_unit', {'stage': 'finder', 'sources': [source], 'arms': ['tavily']})
-            prefs = {'source_domains': domains, 'locations': targets['locations'], 'roles': targets['roles']}
-            result['queries'].append({'query': query, 'domains': domains})
-            try:
-                jobs, errors = tavily_search.web_jobs(provider, query, prefs, store, SCOPE, rid, known_jobs=known_jobs)
-            except BudgetStop:
-                raise
-            except ValueError:
-                result['errors'].append({'query': query, 'reason': 'Invalid or incomplete search extraction'})
-                continue
-            result['errors'].extend({'query': query, **error} for error in errors)
-            remember_boards(store, SCOPE, (j['url'] for j in jobs))
-            for job in jobs:
                 identity = canonical_posting(job['url'])
-                known_jobs.add(identity)
-                listing = result['verified'].get(identity)
-                if listing:
-                    method = 'Canonical identity already verified in this run'
-                else:
-                    listing, method = index.verify(job)
-                if listing:
-                    details.populate(listing)
-                record('tavily', source, job, query, listing, method)
+                if not identity:
+                    result['errors'].append({'origin': board.label, 'reason': 'Missing canonical identity'})
+                    continue
+                hit = dict(identity=identity, source=board.label, origin=board.label, observed=job,
+                           verification='Listed in public board API')
+                result['observations']['boards'].append(hit)
+                store.event(SCOPE, rid, 'finder_observation', {'arm': 'boards', **hit})
+                result['verified'][identity] = job
+                if origin == 'discovered':
+                    learned_jobs.add(identity)
+            result['jobs_via_auto_added_boards'] = len(learned_jobs)
 
         judge_missing(store, result, facts)
     finally:
         result['boards_auto_added'] = [r for r in discovered_boards(store, SCOPE, since=started)
                                       if Board(r['ats'], r['board'], bool(r['eu'])).key not in configured]
         summarize(result)
-
-
-def observation_source(arm, hit):
-    if 'source' in hit:
-        return hit['source']
-    # The first finder checkpoints recorded the board or query and observed URL.
-    if arm == 'boards':
-        return hit['origin']
-    return 'Tavily LinkedIn identify' if 'linkedin.com/' in hit['observed']['url'] else 'Tavily ATS'
 
 
 def judge_missing(store, result, facts):
@@ -124,10 +70,9 @@ def judge_missing(store, result, facts):
     for identity, job in result['verified'].items():
         if result['judgments'].get(identity, {}).get('tier'):
             continue
-        arms = [a for a in ARMS if any(x['identity'] == identity for x in result['observations'][a])]
-        sources = sorted({observation_source(a, hit) for a in arms for hit in result['observations'][a]
+        sources = sorted({hit.get('source') or hit['origin'] for hit in result['observations']['boards']
                           if hit['identity'] == identity})
-        store.event(SCOPE, rid, 'eval_unit', {'stage': 'finder', 'arms': arms, 'sources': sources, 'identity': identity})
+        store.event(SCOPE, rid, 'eval_unit', {'stage': 'finder', 'sources': sources, 'identity': identity})
         invalid = {'identity': identity, 'reason': 'Invalid relevance judgment'}
         try:
             decision = judge(store, rid, Relevance, 'rate_posting', RUBRIC,

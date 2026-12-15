@@ -21,7 +21,7 @@ Freehire stores trimmed top-level `category` and `department` strings. Missing o
 
 ## Which route owns a field
 
-The direct public board route reads SmartRecruiters and Workable. Seeded boards read Greenhouse, Lever and Ashby. Index searches locate employer boards and the board feed supplies the job fields. The separate MyGreenhouse adapter is disabled. Freehire can point to any of these sites, including a redirect or syndicator. Finder does not read additional job facts from the destination just because it recognizes the domain. The mapping above describes adapter output. Source coverage and the accuracy of supplied tags must be tested separately.
+The direct public board route reads SmartRecruiters and Workable. Seeded boards read Greenhouse, Lever and Ashby. Finder gets board names from explicit seeds, workspace history, and the bundled list. Each public feed supplies the job fields. The separate MyGreenhouse adapter is disabled. Freehire can point to any of these sites, including a redirect or syndicator. Finder does not read additional job facts from the destination just because it recognizes the domain. The mapping above describes adapter output. Source coverage and the accuracy of supplied tags must be tested separately.
 
 The title and employer come from the source listing. Lever uses `text`, `hostedUrl` and the board tenant. Freehire includes title, company, slug and application URL. The tenant, provider identifier, canonical URL, and normalized employer, title and location help identify repeat listings. Use explicit employer exclusions against the employer name. A board name alone is unreliable evidence about the employer.
 
@@ -33,7 +33,7 @@ Use a supplied level before inferring rank. This adapter change retains that evi
 - SmartRecruiters detail fields take precedence only after the existing identity and visibility checks. Listing fields can fill omissions. Workable's public widget may omit fields documented for job detail. The adapter makes no extra requests to fill gaps.
 - A false remote flag cannot distinguish hybrid from on-site. Conflicting location modes without a job-wide mode stay unknown. Finder omits long Freehire country lists from `location` so broad coverage does not imply a particular local site.
 - Publication dates never fall back to edit or collection times. Pay keeps its stated currency and period. A lower bound alone gives no ceiling.
-- `BoardSource` receives normalized rows from `employer_boards.read_board`. It passes through `source_posted_at`, `employment_type`, `remote_status`, `location`, `salary` and optional `site_seniority`, `experience_years_min`, `skills`. The current Ashby and Greenhouse feeds omit those last three. Employer-defined metadata has no uniform level mapping.
+- `SeedBoards` receives normalized rows from `employer_boards.read_board`. It passes through `source_posted_at`, `employment_type`, `remote_status`, `location`, `salary` and optional `site_seniority`, `experience_years_min`, `skills`. The current Ashby and Greenhouse feeds omit those last three. Employer-defined metadata has no uniform level mapping.
 
 ## Synthetic regressions
 

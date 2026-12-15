@@ -23,7 +23,7 @@ def search(tmp_path, *rows, **options):
             return rows
 
     criteria = Criteria(target_roles=['Data Analyst'], locations=['Chicago'], enabled_routes=['fixture'], **options)
-    return Finder(Store(tmp_path), 'candidate', ident(), criteria, Demo(criteria), {'fixture': Feed()})
+    return Finder(Store(tmp_path), 'candidate', ident(), criteria, {'fixture': Feed()})
 
 
 @pytest.mark.parametrize('other_title', ['Data Analyst II', 'Data Analyst - Remote Systems'])

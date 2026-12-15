@@ -64,7 +64,7 @@ def metered_calls(store, scope, run_id, *, job_id=None, replies=None):
     def call(step, context):
         key = (step.model, step.model_key)
         if key not in providers:
-            providers[key] = create_provider(store, scope, run_id, search_required=False,
+            providers[key] = create_provider(store, scope, run_id,
                                               model=step.model, model_key=step.model_key)
             providers[key].application_job_id = job_id
         cover = (step.model_key == 'CAREER_COVER_MODEL' or step.name == 'read_letter_instructions' or

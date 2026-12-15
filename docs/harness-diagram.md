@@ -69,7 +69,7 @@ With a ready provider, the benchmark runs these steps: `requirement_map` → `pr
 
 | | |
 |---|---|
-| Files | `backend/src/career_agent/harness.py` (`execute`), `discovery.py`, `tavily_search.py`, `employer_boards.py`, `worker.py` |
+| Files | `backend/src/career_agent/harness.py` (`execute`), `discovery.py`, `employer_boards.py`, `worker.py` |
 | Prompt | `agents/opportunity/system.md` |
 | Skills | `agents/opportunity/skills/discovery/SKILL.md` and `web-search.md`, loaded only if the model calls `load_skill` |
 | Tools | `search_jobs`, `read_postings`, `retrieve_memory`, `load_skill`, `retain_memory`, `submit_jobs` (defined in `harness.py`; also listed in `registry.py`) |
@@ -77,7 +77,7 @@ With a ready provider, the benchmark runs these steps: `requirement_map` → `pr
 | Eval | `backend/scripts/live_test.py` (finder stage). No finder count in `live-test/2026-11-21-v3/STATUS.md` |
 | Budget / trace | `AnthropicProvider` with `CAREER_OPPORTUNITY_MODEL` or `CAREER_FINDER_MODEL`; events and charges on the discovery run |
 
-`search_jobs` may first pull known employer boards via `discovered_leads`, then Tavily (`CAREER_SEARCH_PROVIDER` default) or Anthropic web search, or configured Greenhouse boards.
+`search_jobs` reads configured Greenhouse boards or checks known employer boards via `discovered_leads` before using Anthropic server search when available.
 
 ### Profile import — fixed pipeline
 
@@ -132,7 +132,7 @@ If `parse_posting` recognizes the page (Greenhouse, Lever, Ashby, and a few othe
 1. Upload a resume: `api.upload_profile_document` → `profile_facts.import_document` → `profile_model_import.extract`. Facts land in the `profile_facts` table, each with a source quote.
 2. Optional gap questions: `career_interview.next_questions` and the answer handlers. Plain code; no model.
 3. Start discovery: `campaigns.create_campaign` queues an opportunity run; `worker.tick` calls `harness.execute`.
-4. Finder turn: `search_jobs` in `harness.py` may call `employer_boards.discovered_leads`, then Tavily or a board API, and returns up to ten leads.
+4. Opportunity calls `search_jobs` in `harness.py`. This tool can use `employer_boards.discovered_leads`, then Anthropic server search or a board API. It returns up to ten leads.
 5. Finder turn: `read_postings` inspects pages and stores page text on the run checkpoint.
 6. Finder turn: `submit_jobs` validates quotes and filters, then `store.put(scope, 'job', job['id'], job)` writes the posting row.
 7. After the run finishes, `campaigns.advance_campaigns` calls `relevance.queue_candidates` → `rate_queue_job` (one `rate_posting` tool call per job). Tiers are `fit` or `stretch` (`QUEUE_TIERS`); `out` jobs are dropped.

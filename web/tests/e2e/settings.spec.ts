@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('provider setup keeps saved keys write-only and checks Gmail on request', async ({ page }) => {
   const settings = {
-    model_provider: 'codex', model: 'sample-model', codex_available: true, anthropic_key_set: false, tavily_key_set: false,
+    model_provider: 'codex', model: 'sample-model', codex_available: true, anthropic_key_set: false,
     run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
     live_enabled: true, submit_enabled: false, locked: [], read_only: false, gmail_connected: false, gmail_configured: true,
   };
@@ -95,7 +95,7 @@ test('onboarding checks CLI installation and sign-in again without saving or res
 test('new providers show CLI login instructions and save OpenAI settings without echoing the key', async ({ page }) => {
   const settings = {
     model_provider: 'claude', locked: [], read_only: false, live_enabled: true,
-    anthropic_key_set: false, openai_key_set: false, tavily_key_set: false,
+    anthropic_key_set: false, openai_key_set: false,
     run_cap_usd: null, total_cap_usd: null, input_rate: null, output_rate: null,
     gmail_connected: false, gmail_configured: false,
   };

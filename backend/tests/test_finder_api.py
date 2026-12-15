@@ -14,7 +14,6 @@ from career_agent.finder.criteria import Criteria
 from career_agent.finder.demo import Demo
 from career_agent.finder import runtime
 from career_agent.providers import AnthropicProvider, BudgetStop
-from career_agent.tavily_search import metered_search
 from career_agent.worker import tick
 
 
@@ -60,53 +59,26 @@ def configured(monkeypatch):
     monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
     for key, value in {'CAREER_ALLOW_LIVE': '1', 'CAREER_RUN_CAP_USD': '1', 'CAREER_TOTAL_CAP_USD': '3',
                        'CAREER_INPUT_USD_PER_MTOK': '.1', 'CAREER_OUTPUT_USD_PER_MTOK': '.5',
-                       'CAREER_SEARCH_PROVIDER': 'tavily', 'ANTHROPIC_API_KEY': 'test', 'TAVILY_API_KEY': 'test'}.items():
+                       'ANTHROPIC_API_KEY': 'test'}.items():
         monkeypatch.setenv(key, value)
 
 
 @pytest.fixture
 def offline_runner(monkeypatch, configured):
     def execute(store, scope, run_id, criteria):
-        runtime.require_live(criteria.enabled_routes)
+        runtime.require_live()
         return runtime.run_finder(store, scope, run_id, criteria, dry_run=True)
     monkeypatch.setattr('career_agent.finder.queue.run_live', execute)
 
 
-@pytest.mark.parametrize('board', ['greenhouse_site_search', 'ashby_site_search'])
-def test_status_and_enqueue_check_saved_or_submitted_routes(workspace, configured, monkeypatch, board):
-    client, _ = workspace
-    monkeypatch.delenv('TAVILY_API_KEY')
-    selection = client.get('/finder/criteria?view=selections').json()
-    direct = {**selection, 'routes': ['freehire_search']}
-    mixed = {**direct, 'routes': ['freehire_search', board]}
-    for saved, ready in [(direct, True), (mixed, False)]:
-        assert client.put('/finder/criteria', json=saved).status_code == 200
-        status = client.get('/finder/status').json()
-        assert status['ready'] is ready
-        if ready:
-            denied = client.post('/finder/runs', json={'criteria': mixed})
-        else:
-            assert 'Tavily API key' in status['message']
-            denied = client.post('/finder/runs', json={})
-        assert denied.status_code == 409
-        assert board.split('_')[0].title() in denied.json()['detail'] and 'Tavily API key' in denied.json()['detail']
-    started = client.post('/finder/runs', json={'criteria': direct})
-    assert started.status_code == 202 and started.json()['routes'] == direct['routes']
-    assert client.get('/finder/status').json()['ready']
-
-
-@pytest.mark.parametrize('route', ['freehire_search', 'linkedin_guest_search'])
-def test_direct_run_executes_without_search_or_model_credentials(workspace, configured, monkeypatch, route):
+@pytest.mark.parametrize('route, adapter', [('freehire_search', 'Freehire'), ('linkedin_guest_search', 'LinkedInGuest'),
+                                           ('ats_board_seed', 'SeedBoards'), ('public_boards', 'PublicBoards')])
+def test_direct_run_executes_without_credentials(workspace, configured, monkeypatch, route, adapter):
     client, store = workspace
-    monkeypatch.delenv('TAVILY_API_KEY')
     monkeypatch.delenv('ANTHROPIC_API_KEY')
-    monkeypatch.setenv('CAREER_SEARCH_PROVIDER', 'tavily' if route == 'freehire_search' else 'anthropic')
-    cfg = {**client.get('/finder/criteria').json(), 'enabled_routes': [route]}
+    cfg = {**client.get('/finder/criteria').json(), 'enabled_routes': [route], 'auto_apply_only': False}
     assert client.put('/finder/criteria', json=cfg).status_code == 200
     assert client.get('/finder/status').json()['ready']
-    monkeypatch.setattr(runtime, 'create_provider', lambda *a, **kw: pytest.fail('Unexpected model provider'))
-    monkeypatch.setattr('career_agent.tavily_search.metered_search', lambda *a, **kw: pytest.fail('Unexpected Tavily call'))
-    adapter = 'Freehire' if route == 'freehire_search' else 'LinkedInGuest'
     monkeypatch.setattr('career_agent.finder.sources.' + adapter + '.search', lambda *args: ())
     started = client.post('/finder/runs', json={})
     assert started.status_code == 202
@@ -116,7 +88,7 @@ def test_direct_run_executes_without_search_or_model_credentials(workspace, conf
 
 def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_runner):
     client, store = workspace
-    criteria = {**client.get('/finder/criteria').json(), 'target_count': 3, 'enabled_routes': ['greenhouse_site_search']}
+    criteria = {**client.get('/finder/criteria').json(), 'target_count': 3, 'enabled_routes': ['ats_board_seed']}
     response = client.post('/finder/runs', json={'criteria': criteria})
     assert response.status_code == 202
     run = response.json()
@@ -156,7 +128,7 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
     assert last['run']['status'] == 'completed' and last['run']['target_count'] == 3
     final = last['events'][-1]
     assert final['kind'] == 'summary' and final['overall']['judged'] == 0
-    assert final['routes']['greenhouse_site_search']['cost_usd'] == 0
+    assert final['routes']['ats_board_seed']['cost_usd'] == 0
     endpoint = '/finder/backlog'
     jobs = client.get(endpoint).json()
     assert len(jobs) == final['overall']['good_saved'] > 3
@@ -193,16 +165,12 @@ def test_live_off_and_legacy_requests_never_enqueue(workspace, monkeypatch):
     assert store.claim() is None
 
 
-def test_finder_default_cap_is_shared_by_model_and_search(workspace, configured, monkeypatch):
+def test_finder_default_cap_matches_model(workspace, configured, monkeypatch):
     client, store = workspace
     monkeypatch.delenv('CAREER_RUN_CAP_USD')
     monkeypatch.setattr('anthropic.Anthropic', lambda **_: object())
     model = AnthropicProvider(store, LOCAL_SCOPE, 'bounded', model_key='CAREER_FINDER_MODEL')
     assert client.get('/finder/status').json()['run_cap_usd'] == model.run_cap == 1
-    store.reserve(LOCAL_SCOPE, 'bounded', .999, model.total_cap, model.run_cap)
-    monkeypatch.setattr('career_agent.tavily_search.search', lambda *a, **k: pytest.fail('Search exceeded cap'))
-    with pytest.raises(BudgetStop, match='Spending cap reached'):
-        metered_search(model, 'test', [], None, store, LOCAL_SCOPE, 'bounded')
 
 
 def test_backend_env_loaded_and_process_override(workspace, tmp_path, monkeypatch):
@@ -226,7 +194,7 @@ def test_events_paging_is_scoped_and_omits_provider_payloads(workspace, configur
     store.event(LOCAL_SCOPE, rid, 'model_request', {'profile': 'test private fact'})
     store.event('other', rid, 'finder_test', {'reason': 'other scope'})
     for _ in range(202):
-        store.event(LOCAL_SCOPE, rid, 'finder_search', {'route': 'greenhouse_site_search', 'urls': ['private test URL']})
+        store.event(LOCAL_SCOPE, rid, 'finder_search', {'route': 'ats_board_seed', 'urls': ['private test URL']})
     path = f'/finder/runs/{rid}/events'
     first = client.get(path).json()
     assert len(first['events']) == 200 and first['has_more']
@@ -238,7 +206,8 @@ def test_events_paging_is_scoped_and_omits_provider_payloads(workspace, configur
 
 def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkeypatch, offline_runner):
     client, store = workspace
-    route = 'greenhouse_site_search'
+    route = 'ats_board_seed'
+    monkeypatch.setattr(Demo, 'boards', lambda *_: [f'board-{i}' for i in range(15)])
     title = 'Data Analyst'
     criteria = {**client.get('/finder/criteria').json(), 'seed_titles': [title],
                 'enabled_routes': [route], 'target_count': 2, 'backlog_cap': 1, 'posted_within_days': 10}
@@ -296,7 +265,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
 def test_worker_rechecks_live_gate_and_restart_reports_interruption(workspace, monkeypatch):
     client, store = workspace
     # Permit enqueue, then exercise the real execution-time gate with live access paused.
-    monkeypatch.setattr('career_agent.finder.queue.require_live', lambda routes: None)
+    monkeypatch.setattr('career_agent.finder.queue.require_live', lambda: None)
     monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
     monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
     rid = client.post('/finder/runs', json={}).json()['id']
@@ -331,7 +300,7 @@ def test_older_finder_jobs_preserve_original_evidence(workspace, tmp_path):
                    'url': 'https://job-boards.greenhouse.io/old/jobs/1', 'posted_at': None}
         db.execute("""INSERT INTO finder_jobs (scope,run_id,canonical_url,company_key,route,posting,
             tier,score,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""", (LOCAL_SCOPE, 'old-run',
-            posting['url'], 'oldco', 'greenhouse_site_search', json.dumps(posting), 'fit', 80, 'Original reason', '2026-01-01'))
+            posting['url'], 'oldco', 'ats_board_seed', json.dumps(posting), 'fit', 80, 'Original reason', '2026-01-01'))
     card, = TestClient(create_app(tmp_path)).get('/finder/backlog').json()
     assert card['summary'] == 'Original reason' and card['criteria_checks'] == [] and card['mismatch_flag'] is None
 
@@ -339,7 +308,7 @@ def test_older_finder_jobs_preserve_original_evidence(workspace, tmp_path):
 def test_offline_search_never_calls_a_model_even_with_legacy_target(workspace, monkeypatch, offline_runner):
     client, store = workspace
     cfg = {**client.get('/finder/criteria').json(), 'seed_titles': ['Data Analyst'],
-           'enabled_routes': ['greenhouse_site_search'], 'target_count': 100}
+           'enabled_routes': ['ats_board_seed'], 'target_count': 100}
 
     def fail_model(*args, **kwargs):
         pytest.fail('Finder used a model')
@@ -351,16 +320,15 @@ def test_offline_search_never_calls_a_model_even_with_legacy_target(workspace, m
     assert batch['run']['status'] == 'completed'
     assert not any(e['kind'].startswith(('judge', 'rewrite')) for e in batch['events'])
     summary = batch['events'][-1]
-    for counts in (summary['overall'], summary['routes']['greenhouse_site_search']):
+    for counts in (summary['overall'], summary['routes']['ats_board_seed']):
         assert counts['good_saved'] > 0 and counts['judged'] == counts['llm_usd'] == 0
 
 
 def test_finished_search_explains_scans_rejections_and_failed_feeds(workspace, monkeypatch, offline_runner):
     client, store = workspace
-    cfg = {**client.get('/finder/criteria').json(), 'enabled_routes': ['greenhouse_site_search'],
+    cfg = {**client.get('/finder/criteria').json(), 'enabled_routes': ['ats_board_seed'],
            'seed_titles': ['Data Analyst'], 'per_branch_search_budget': 1}
-    monkeypatch.setattr(Demo, 'search', lambda *a: (['https://job-boards.greenhouse.io/good', 'https://job-boards.greenhouse.io/gone',
-                                                     'https://job-boards.greenhouse.io/slow'], 0))
+    monkeypatch.setattr(Demo, 'boards', lambda *_: ['good', 'gone', 'slow'])
     def feed(self, ats, board, *, title, eu=False):
         if board == 'gone':
             return [], [{'board': board, 'reason': 'HTTP 404'}]
@@ -380,14 +348,14 @@ def test_finished_search_explains_scans_rejections_and_failed_feeds(workspace, m
     assert run['message'] == '2 of 3 employer feeds could not be read.'
     failures = [e for e in batch['events'] if e['kind'] == 'feed_error']
     assert [(e['route'], e['board_token'], e['http_status'], e['error_type']) for e in failures] == [
-        ('greenhouse_site_search', 'gone', 404, None), ('greenhouse_site_search', 'slow', None, 'ReadTimeout')]
+        ('ats_board_seed', 'gone', 404, None), ('ats_board_seed', 'slow', None, 'ReadTimeout')]
 
 
 def test_historical_finished_summary_uses_scoped_trace_without_replaying_it_in_browser(workspace, configured):
     client, store = workspace
     rid = client.post('/finder/runs', json={}).json()['id']
     for board, failed in [('first', True), ('first', False), ('second', True), ('second', True)]:
-        store.event(LOCAL_SCOPE, rid, 'finder_feed_fetch', {'board': board, 'route': 'greenhouse_site_search',
+        store.event(LOCAL_SCOPE, rid, 'finder_feed_fetch', {'board': board, 'route': 'ats_board_seed',
                     'errors': [{'reason': 'HTTP 404'}] if failed else []})
     for reason in ['title outside configured roles and seed titles'] * 3 + ['location outside configured locations'] * 2:
         store.event(LOCAL_SCOPE, rid, 'finder_filter_reject', {'reason': reason})
@@ -470,8 +438,7 @@ Bachelor of Science
     settings = {**criteria, 'target_roles': ['Data Analyst'], 'remote_ok': True, 'target_count': 1, 'posted_within_days': None}
     model = Demo(Criteria(**settings))
     assert runtime.require_profile(store, LOCAL_SCOPE) == visible['facts']
-    monkeypatch.setattr(runtime, 'live_index', lambda *_: model)
-    monkeypatch.setattr(runtime, 'source_registry', lambda provider, **kwargs: provider.sources())
+    monkeypatch.setattr(runtime, 'source_registry', lambda **kwargs: model.sources())
     started = client.post('/finder/runs', json={'criteria': settings})
     assert started.status_code == 202
     assert tick(store) == (True, True)
@@ -482,12 +449,20 @@ Bachelor of Science
     assert 'ObsoleteSkill' in str(restored['facts']) and 'Sample Co' not in str(restored['facts'])
 
 
+def test_saved_board_searches_use_direct_feeds_alongside_freehire(workspace):
+    client, store = workspace
+    old = {'routes': ['freehire_search', 'first_site_search', 'second_site_search'], 'old_credit_usd': 1}
+    store.put(LOCAL_SCOPE, 'settings', 'finder_criteria', {'selections': old})
+    assert client.get('/finder/criteria?view=selections').json()['routes'] == ['freehire_search', 'ats_board_seed']
+    assert client.put('/finder/criteria', json=old).status_code == 422
+
+
 def test_retired_route_can_be_read_in_history_but_cannot_be_started(workspace, configured):
     client, store = workspace
     criteria = client.get('/finder/criteria').json()
-    old = {**criteria, 'enabled_routes': ['retired_site_search', 'ashby_site_search']}
+    old = {**criteria, 'enabled_routes': ['retired_site_search', 'ats_board_seed']}
     store.put(LOCAL_SCOPE, 'settings', 'finder_criteria', {'criteria': old})
-    assert client.get('/finder/criteria').json()['enabled_routes'] == ['ashby_site_search']
+    assert client.get('/finder/criteria').json()['enabled_routes'] == ['ats_board_seed']
     assert client.post('/finder/runs', json={'criteria': old}).status_code == 422
     with store.db() as db:
         db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', ('historic', LOCAL_SCOPE, 'completed',
@@ -549,10 +524,10 @@ def test_retired_structured_fields_never_affect_ui_rules_or_limits(workspace, co
     client, store = workspace
     old = {'custom_roles': ['Example analyst'], 'workplace': ['Remote'], 'preferences': ['Old or unknown preference'],
            'note': 'Discard this example note', 'per_branch_search_budget': 0, 'backlog_cap': 1,
-           'recency_bonus': 100, 'tavily_credit_usd': 10}
+           'recency_bonus': 100}
     store.put(LOCAL_SCOPE, 'settings', 'finder_criteria', {'selections': old})
     visible = client.get('/finder/criteria?view=selections').json()
-    hidden = {'preferences', 'note', 'per_branch_search_budget', 'backlog_cap', 'recency_bonus', 'tavily_credit_usd'}
+    hidden = {'preferences', 'note', 'per_branch_search_budget', 'backlog_cap', 'recency_bonus'}
     assert not hidden.intersection(visible) and 'Example analyst' in visible['role_list']
     assert 'preferences' not in client.get('/finder/options').json()
     assert client.put('/finder/criteria', json=old).status_code == 200
@@ -561,7 +536,7 @@ def test_retired_structured_fields_never_affect_ui_rules_or_limits(workspace, co
     engine = store.get_run(LOCAL_SCOPE, run['id'])['criteria']
     assert engine['preference_checks'] == engine['dealbreakers'] == engine['must_have_keywords'] == []
     assert engine['candidate_notes'] == '' and not any('preference' in s.lower() for s in engine['selection_guidance'])
-    assert (engine['per_branch_search_budget'], engine['backlog_cap'], engine['recency_bonus'], engine['tavily_credit_usd']) == (3, 120, 5, .008)
+    assert (engine['per_branch_search_budget'], engine['backlog_cap'], engine['recency_bonus']) == (3, 120, 5)
 
 
 def test_company_exclusions_and_display_preferences_persist_and_reach_finder(workspace, configured):

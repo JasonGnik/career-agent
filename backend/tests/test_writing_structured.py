@@ -77,7 +77,7 @@ def test_writer_model_override_uses_verified_sonnet_rates(tmp_path,monkeypatch):
     monkeypatch.setenv('CAREER_OUTPUT_USD_PER_MTOK','0.5')
     monkeypatch.setattr('anthropic.Anthropic',lambda **kw:NS(messages=NS(count_tokens=lambda **kw:NS(input_tokens=100),create=lambda **kw:response([{'type':'tool_use','id':'draft','name':'submit_documents','input':{}}]))))
     s=setup(tmp_path);s.start_experiment_budget(1)
-    p=AnthropicProvider(s,'one','run',search_required=False,model_key='CAREER_WRITING_MODEL')
+    p=AnthropicProvider(s,'one','run',model_key='CAREER_WRITING_MODEL')
     p.generate([{'role':'user','content':'test'}],[{'name':'submit_documents','input_schema':{'type':'object'}}],'test',stage='structured_writing',output_limit=6000)
     usage=next(e['payload'] for e in s.events('one','run') if e['kind']=='usage')
     assert usage['input_usd_per_mtok']==3 and usage['output_usd_per_mtok']==15

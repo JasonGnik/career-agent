@@ -4,7 +4,6 @@ from collections import Counter
 
 from ..relevance import QUEUE_TIERS, TIERS
 from . import SCOPE
-from .finder import ARMS
 from ..file_io import write_json
 from .materials import table
 from .metrics import (source_metrics, tier_counts, discovery_sections, form_sections, weak_points)
@@ -22,7 +21,6 @@ def aggregate(events, charges, selected, cap):
     stages = {k: empty() for k in ('ingest', 'finder', 'forms', 'select', 'tailor', 'cover', 'llm_resume', 'llm_cover', 'quality', 'gap', 'costs')}
     apps = {job['identity']: empty() for job in selected}
     posting_stages = {}
-    arms = dict.fromkeys(ARMS, 0.)
     sources = {}
     unallocated = 0.
     total = empty()
@@ -46,11 +44,8 @@ def aggregate(events, charges, selected, cap):
             for source in origin:
                 share = usd / len(origin)
                 sources[source] = sources.get(source, 0.) + share
-                arms['tavily' if source.startswith('Tavily ') else 'boards'] += share
         elif unit['stage'] == 'finder':
             unallocated += usd
-            for arm in unit.get('arms', []):
-                arms[arm] += usd / len(unit['arms'])
 
     for event in events:
         kind, rid, data = event['kind'], event['run_id'], event['payload']
@@ -61,7 +56,7 @@ def aggregate(events, charges, selected, cap):
         unit = units.get(rid, {'stage': 'unattributed'})
         if charge := data.get('charge_id'):
             by_charge[charge] = unit
-        if kind in ('usage', 'search_usage'):
+        if kind == 'usage':
             add(unit, dict(input_tokens=data.get('input_tokens', 0), output_tokens=data.get('output_tokens', 0),
                            cache_creation_input_tokens=data.get('cache_creation_input_tokens', 0),
                            cache_read_input_tokens=data.get('cache_read_input_tokens', 0),
@@ -75,7 +70,7 @@ def aggregate(events, charges, selected, cap):
             # A process may have stopped after settlement and before writing its usage event.
             add(unit, {'usd': charge['actual']})
     committed = total['usd'] + total['held_usd']
-    return dict(stages=stages, source_usd=sources, unallocated_finder_usd=unallocated, per_posting=apps, per_posting_stages=posting_stages, arms_usd=arms, total=total, committed_usd=committed,
+    return dict(stages=stages, source_usd=sources, unallocated_finder_usd=unallocated, per_posting=apps, per_posting_stages=posting_stages, total=total, committed_usd=committed,
                 cap_usd=cap, remaining_usd=cap-committed,
                 finder_usd_per_selected=stages['finder']['usd'] / len(selected) if selected else None)
 
@@ -150,18 +145,13 @@ def report(out, store, state):
         parts.extend(discovery_sections(discovery))
         if 'judgments_v1' in finder:
             parts.extend(rejudge_sections(finder, discovery))
-        parts.extend(['### Discovery arms',
-                      table(['Arm', 'Found', 'Unique', 'Duplicates', 'Real + open', 'Judged', 'Relevant', 'USD'],
-                            ([a, *[m[k] for k in ('found', 'unique', 'duplicates', 'real_open', 'judged', 'relevant')],
-                              f"{costs['arms_usd'][a]:.6f}"] for a, m in finder['arms'].items())),
-                      f"Overlap: {len(finder['overlap'])} canonical identities. "
-                      "The finder JSON retains titles, locations, source URLs, verification and judge reasons."])
+        counts = finder['arms']['boards']
+        columns = ('found', 'unique', 'duplicates', 'real_open', 'judged', 'relevant')
+        parts.append(table(['Found', 'Unique', 'Duplicates', 'Real + open', 'Judged', 'Relevant'],
+                           [[counts[key] for key in columns]]))
         if 'boards_auto_added' in finder:
             parts.append(f"Boards auto-added this run: {len(finder['boards_auto_added'])}. "
                          f"Unique jobs found via auto-added boards: {finder['jobs_via_auto_added_boards']}.")
-        if finder['linkedin']['identified']:
-            parts.append(f"LinkedIn index: {finder['linkedin']['identified']} identified, "
-                         f"{finder['linkedin']['resolved']} resolved to a board.")
         decisions = {}
         for hits in finder['observations'].values():
             for hit in hits:

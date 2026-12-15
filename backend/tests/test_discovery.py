@@ -6,7 +6,7 @@ from career_agent.models import Preferences
 from career_agent.postings import inspect_posting, validated_checks
 from career_agent.providers import ModelReply, BudgetStop
 from career_agent.store import Store
-from career_agent import tavily_search
+from career_agent.discovery import read_postings
 from support import BatchProvider, discovery_item, read_test_pages
 
 
@@ -121,27 +121,21 @@ def test_read_cache_does_not_refetch_and_skills_load_only_on_request(tmp_path):
     assert len([e for e in events if e['kind'] == 'skill_loaded']) == 1
 
 
-def test_search_batch_never_calls_extraction_model(tmp_path, monkeypatch):
-    # Explicit isolated config; no real keys or calls.
-    monkeypatch.setattr(tavily_search, 'settings', lambda: {'TAVILY_API_KEY': 'test'})
-    monkeypatch.setattr(tavily_search, 'readiness', lambda *a: {'ready': True, 'run_cap': 1, 'total_cap': 2})
-    monkeypatch.setattr(tavily_search, 'search', lambda *a, **k: {'results': [dict(lead(str(i))) for i in range(4)], 'usage': {'credits': 1}})
-    class Model:
-        def generate(self, *a, **k): pytest.fail('Nested extraction model must not run')
-    rows, errors = tavily_search.search_leads(Model(), 'PM', {}, Store(tmp_path), 'one', 'run')
-    assert len(rows) == 4 and not errors
-
-
-def test_page_reader_accounts_for_batch_and_records_partial_failures(tmp_path, monkeypatch):
-    monkeypatch.setattr(tavily_search, 'settings', lambda: {'TAVILY_API_KEY': 'test'})
-    monkeypatch.setattr(tavily_search, 'readiness', lambda *a: {'ready': True, 'run_cap': 1, 'total_cap': 2})
-    a, b = lead('a'), lead('b')
-    monkeypatch.setattr(tavily_search, 'extract', lambda urls, **k: {'results': [{'url': a['url'], 'raw_content': a['content']}], 'failed_results': [{'url': b['url'], 'error': 'blocked'}], 'usage': {'credits': 1}})
-    store = Store(tmp_path)
-    pages = tavily_search.read_postings(object(), [a,b], store, 'one', 'run')
-    assert [p['read_status'] for p in pages] == ['page_checked', 'unreadable']
-    assert store.run_cost('one', 'run')['estimated_usd'] == .008
-    assert store.run_cost('one', 'run')['unsettled_calls'] == 0
+def test_reads_match_board_identity_and_ignore_search_summaries(monkeypatch):
+    urls = ['https://boards.greenhouse.io/acme/jobs/1', 'https://boards.greenhouse.io/acme/jobs/2',
+            'https://employer.example/jobs/3']
+    calls = []
+    def board(ats, slug, *, eu):
+        calls.append((ats, slug, eu))
+        return [{'url': 'https://job-boards.greenhouse.io/acme/jobs/1', 'description': lead()['content'],
+                 'title': 'Project Manager', 'source': ats}], []
+    monkeypatch.setattr('career_agent.employer_boards.read_board', board)
+    pages = read_postings([{**lead(str(i)), 'url': url, 'content': 'Model summary'} for i, url in enumerate(urls)])
+    assert calls == [('greenhouse', 'acme', False)]
+    assert [p['read_status'] for p in pages] == ['page_checked', 'unreadable', 'unreadable']
+    assert pages[0]['content'] == lead()['content']
+    assert pages[0]['id'] == '0' and pages[0]['url'] == urls[0]
+    assert not pages[1]['content'] and not pages[2]['content']
 
 
 class ScriptedModel:

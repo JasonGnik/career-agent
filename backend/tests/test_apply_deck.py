@@ -2223,7 +2223,7 @@ def test_found_job_becomes_reviewable_only_after_worker_reads_public_form(store,
     assert [(j['id'], j['title']) for j in found['found_jobs']] == [(1, 'Engineer')]
     assert found['cards'] == [] and found['unprepared'] == 1
 
-    monkeypatch.setattr(queue, 'require_live', lambda routes: None)
+    monkeypatch.setattr(queue, 'require_live', lambda: None)
     saved = Criteria.load(Path(__file__).parents[1] / 'criteria.example.yaml').model_dump(mode='json')
     assert client.put('/finder/criteria', json=saved).status_code == 200
     saved = client.get('/finder/criteria').json()

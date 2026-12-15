@@ -6,9 +6,9 @@ import { RuleControls } from './rule-controls';
 import { ProfileSection } from './profile-section';
 import { addRole, removeRole, resetRoles, selectionWarning, toggle } from './selections';
 
-export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, onStatus, error, children}: {
+export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, error, children}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
-  onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; onStatus: (status: FinderStatus) => void; error: string;
+  onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; error: string;
   children?: ReactNode;
 }) {
   const [s, set] = useState(criteria);
@@ -19,14 +19,13 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
   const [allRoles, setAllRoles] = useState(false);
   const [showSetup] = useState(!profile.facts.length);
   const writePending = useRef(false);
-  async function persist(next: FinderCriteria, refreshStatus = false) {
+  async function persist(next: FinderCriteria) {
     if (writePending.current) return;
     writePending.current = true;
     setSaving(true); setSaved(false); setSaveError('');
     try {
       const current = await api<FinderCriteria>('/finder/criteria', {method: 'PUT', body: JSON.stringify(next)});
       set(current); setSaved(true);
-      if (refreshStatus) onStatus(await api<FinderStatus>('/finder/status'));
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save your changes.');
     } finally { writePending.current = false; setSaving(false); }
@@ -67,7 +66,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
           <summary>Search settings<span>{s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>
           <Group label="Sources">
             {Object.entries(options.routes).map(([key, name]) => <Chip key={key} label={name} pressed={s.routes.includes(key)}
-              onClick={() => persist({...s, routes: toggle(s.routes, key)}, true)} />)}
+              onClick={() => persist({...s, routes: toggle(s.routes, key)})} />)}
             <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only}
               onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs on supported application boards</label>
           </Group>
@@ -79,8 +78,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
         {saveError || error || warning || <>Live runs are disabled on this server.</>}
       </p>}
       <div className="rv-actions finder-submit">
-        <p className="finder-muted finder-cap">{s.routes.some(route => ['greenhouse_site_search', 'ashby_site_search'].includes(route))
-          ? 'Spend cap $' + status.run_cap_usd + ' per run' : 'Free filtering and ranking'}</p>
+        <p className="finder-muted finder-cap">Free filtering and ranking</p>
         <button type="button" className="rv-skip" disabled={busy || saving || uploading}
           onClick={() => void persist(s)}>Save criteria</button>
         <button className="rv-approve" type="submit" disabled={disabled}>Find new jobs</button>

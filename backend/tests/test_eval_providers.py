@@ -38,7 +38,7 @@ def test_draft_and_audit_from_fresh_settings(workspace, monkeypatch, provider):
         changes[provider + '_api_key'] = 'fixture-secret'
     saved = client.patch('/settings', json=changes)
     assert saved.status_code == 200 and 'fixture-secret' not in saved.text
-    assert config.readiness(require_search=False)['ready']
+    assert config.readiness()['ready']
     assert client.get('/settings').json()['model_provider'] == provider
     answer = dict(text='I tested the API. I reported issues.', fact_ids=['f1'])
     outputs = {WRITE_ANSWERS.name: dict(responses=[dict(field_id='q', answer=answer)]),
@@ -118,7 +118,7 @@ def test_anthropic_benchmarks_reject_other_billing_models(workspace, monkeypatch
 
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', provider)
     with pytest.raises(ConfigurationError, match='USD-capped'):
-        paid_readiness(require_search=False)
+        paid_readiness()
 
 
 def test_claude_rejects_api_billing_before_sending_profile(workspace, monkeypatch):

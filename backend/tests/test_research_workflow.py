@@ -13,9 +13,9 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr('career_agent.config.ROOT', tmp_path)
     for key in KEYS:
         monkeypatch.setenv(key, '')
-    for key, value in {'ANTHROPIC_API_KEY':'synthetic-secret', 'TAVILY_API_KEY':'synthetic-search-secret',
+    for key, value in {'ANTHROPIC_API_KEY':'synthetic-secret',
                       'CAREER_ALLOW_LIVE':'1', 'CAREER_OPPORTUNITY_MODEL':'claude-haiku-5-5',
-                      'CAREER_SEARCH_PROVIDER':'tavily', 'CAREER_INPUT_USD_PER_MTOK':'.1',
+                      'CAREER_INPUT_USD_PER_MTOK':'.1',
                       'CAREER_OUTPUT_USD_PER_MTOK':'.5', 'CAREER_RUN_CAP_USD':'.25',
                       'CAREER_TOTAL_CAP_USD':'5', 'CAREER_DATA_DIR':str(tmp_path)}.items():
         monkeypatch.setenv(key,value)
@@ -148,24 +148,3 @@ def test_research_is_visible_in_state_and_export_without_credentials(app):
     assert exported.json()['run']['job']==original
     assert 'synthetic-secret' not in json.dumps(state)+exported.text
     assert store.usage(LOCAL_SCOPE)=={'actual':0,'held':0}
-
-
-@pytest.mark.parametrize('operation', ['search','extract'])
-def test_research_source_calls_obey_shared_allowance_before_network(app,monkeypatch,operation):
-    from career_agent import research_sources
-    from career_agent.providers import BudgetStop
-    from career_agent.research_sources import source_id
-    store=app.state.store
-    store.start_experiment_budget(1)
-    prior=store.reserve('other-agent','earlier-run',.997,5,1)
-    store.settle('other-agent',prior,.997)
-    monkeypatch.setattr(research_sources.tavily_search,'search',lambda *a,**k:pytest.fail('Shared budget must block search'))
-    monkeypatch.setattr(research_sources.tavily_search,'extract',lambda *a,**k:pytest.fail('Shared budget must block extraction'))
-    with pytest.raises(BudgetStop):
-        if operation=='search':
-            research_sources.search_sources(object(),'Example Inc company',store,LOCAL_SCOPE,'company-run')
-        else:
-            url='https://employer.example/about'
-            research_sources.read_sources(object(),[{'id':source_id(url),'url':url}],store,LOCAL_SCOPE,'recruiter-run')
-    assert store.experiment_budget()['actual_usd']==.997
-    assert store.experiment_budget()['unsettled_calls']==0

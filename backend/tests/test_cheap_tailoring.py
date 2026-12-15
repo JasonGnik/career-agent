@@ -52,7 +52,7 @@ def test_repeated_prefix_measurement_settlement_and_reservation(tmp_path, monkey
             cache_creation_input_tokens=created, cache_read_input_tokens=read))
     monkeypatch.setattr('anthropic.Anthropic', lambda **_: NS(messages=NS(count_tokens=count, create=generate)))
     store = Store(tmp_path)
-    provider = AnthropicProvider(store, SCOPE, 'cached', search_required=False)
+    provider = AnthropicProvider(store, SCOPE, 'cached')
     for size in (1, 1, 6100, 6100, 6100):
         payload = json.dumps(dict(profile_facts=['evidence ' * size], posting='role', units=['unit']))
         provider.generate([dict(role='user', content=payload)], [], 'Stable instructions.')
@@ -166,7 +166,7 @@ def test_provider_slot_stops_before_client_or_charge(tmp_path, monkeypatch):
     monkeypatch.setattr('anthropic.Anthropic', lambda **_: pytest.fail('Unexpected SDK access'))
     store = Store(tmp_path)
     with pytest.raises(NotImplementedError, match='Muse Ember'):
-        AnthropicProvider(store, SCOPE, 'muse', search_required=False)
+        AnthropicProvider(store, SCOPE, 'muse')
     assert store.usage(SCOPE) == {'actual': 0, 'held': 0}
 
 
@@ -353,7 +353,7 @@ def test_cache_accounting_uses_total_context_for_haiku_price_tier(tmp_path, monk
     monkeypatch.setattr('anthropic.Anthropic', lambda **_: NS(messages=NS(
         count_tokens=lambda **args: NS(input_tokens=101100), create=lambda **args: NS(content=[], usage=usage))))
     store = Store(tmp_path)
-    model = AnthropicProvider(store, SCOPE, 'tier', search_required=False)
+    model = AnthropicProvider(store, SCOPE, 'tier')
     content = [dict(type='text', text='Synthetic prefix', cache_control=dict(type='ephemeral'))]
     reply = model.generate([dict(role='user', content=content)], [], 'Test', output_limit=1000)
     assert reply.cache_creation_input_tokens == 100 and reply.cache_read_input_tokens == 100000

@@ -40,7 +40,7 @@ No job-search experiment was run during this UI study.
 
 1. Snapshot the resume, preferences, and scoped memory. Load system and search skill.
 2. Retrieve relevant prior memory, then let the model choose search queries.
-3. Call Tavily; extract individual job records from returned source evidence.
+3. Read employer board listings and collect individual job records.
 4. Apply structured filters and return source-linked fit assessments with unknowns.
 5. Save the run episode, any model-selected supported memory, reference-validation
    results, trace events, tokens and estimated costs.

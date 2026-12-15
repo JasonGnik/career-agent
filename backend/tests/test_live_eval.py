@@ -11,10 +11,12 @@ import pytest
 from pydantic import ValidationError
 
 from cover_fake import cover_response
-from career_agent import ats_forms, config, sources, tavily_search
+from career_agent import ats_forms, config, sources
 from career_agent.ats_schema import ApplicationForm, FormField
 from career_agent.live_eval import boards, finder, judgment, materials, runner
+from career_agent.employer_boards import remember_boards
 from career_agent.file_io import write_json
+from career_agent.store import Store
 from career_agent.live_eval.materials import render_diff
 from career_agent.tailoring_agent import ResumeProposal
 from career_agent.live_eval.report import aggregate, read
@@ -63,7 +65,7 @@ def workspace(monkeypatch, tmp_path):
         monkeypatch.setenv(key, '')
         monkeypatch.delenv(key)
     for key, value in dict(CAREER_ALLOW_LIVE='1', CAREER_RUN_CAP_USD='2', CAREER_TOTAL_CAP_USD='4',
-                           ANTHROPIC_API_KEY='synthetic-anthropic', TAVILY_API_KEY='synthetic-tavily').items():
+                           ANTHROPIC_API_KEY='synthetic-anthropic').items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(config, 'dotenv_values', lambda *a, **kw: pytest.fail('Read project dotenv'))
     inputs = tmp_path / 'inputs'
@@ -97,7 +99,7 @@ def test_caps_and_isolation(workspace, monkeypatch):
 
 @pytest.fixture
 def remote(monkeypatch):
-    """Exercise real Anthropic request construction, reservation, settlement, and Tavily extraction."""
+    """Exercise real Anthropic request construction, reservation, and settlement."""
     calls = []
 
     def feed(url, **kwargs):
@@ -109,80 +111,69 @@ def remote(monkeypatch):
             response.raise_for_status()
         pytest.fail('Unexpected public feed: ' + url)
 
-    def search(query, domains, **kwargs):
-        linkedin = domains == ['linkedin.com']
-        calls.append('linkedin-index' if linkedin else 'ats-index')
-        return {'results': [{'url': 'https://www.linkedin.com/jobs/view/123456' if linkedin else URL + '?utm_source=index',
-                             'title': JOB['title'], 'content': JOB['description']}], 'usage': {'credits': 1}}
-
     def create(*, messages, tools, **kwargs):
         context = json.loads(messages[0]['content'])
-        name = tools[0]['name'] if tools else 'extract'
+        name = tools[0]['name']
         calls.append(name)
-        if name not in ('extract', 'extract_profile_facts'):
+        if name != 'extract_profile_facts':
             from datetime import date
             assert date.today().isoformat() in kwargs['system']
-        if name == 'extract':
+        if name == 'extract_profile_facts':
+            fixture = 'resume.docx' if 'Robin Fixture' in context['document_text'] else 'resume.txt'
+            reference = json.loads((FIXTURES / (fixture + '.expected.json')).read_text())
+            data = {'facts': [dict(category=k.split('.')[0], key=k, value=v, quote=v)
+                              for k, v in reference.items()]}
+            assert kwargs['tool_choice'] == dict(type='tool', name=name, disable_parallel_tool_use=True)
             assert kwargs['model'] == 'claude-haiku-5-5'
-            item = {**JOB, 'url': context['sources'][0]['url']}
-            block = {'type': 'text', 'text': json.dumps({'jobs': [item]})}
+        elif name == 'rate_posting':
+            assert kwargs['model'] == 'claude-haiku-5-5'
+            data = {'tier': 'fit', 'score': 3, 'reason': 'Target role in Chicago.'}
+        elif name == 'map_requirements':
+            assert kwargs['model'] == 'claude-haiku-5-5'
+            data = {'requirements': []}
+        elif name == 'propose_resume_edits':
+            assert kwargs['model'] == 'claude-haiku-5-5'
+            line = next(line for line in context['base_lines'] if line['editable'])
+            data = {'ordering': [], 'edits': [{'old_index': line['old_index'], 'source_fact_id': line['source_fact_id'], 'fact_ids': line['fact_ids'],
+                                              'requirement_id': 'unknown', 'posting_term': 'submarines',
+                                              'after': 'Built 50 new submarines.'}]}
+        elif name in ('read_letter_instructions', 'write_cover_letter', 'check_atomic_claims', 'check_atomic_claims_batch'):
+            if name == 'write_cover_letter':
+                assert context['voice_samples']['target'][0]['excerpt']
+                assert kwargs['model'] == 'claude-haiku-5-5'
+            data = cover_response(name, context)
+        elif name == 'extract_posting_rubric':
+            assert set(context) == {'description'}
+            assert 'temperature' not in kwargs and tools[0]['strict']
+            data = dict(must=[dict(name='SQL', quote='SQL')], nice=[], term=[])
+        elif name == 'grade_document_rubric':
+            assert kwargs['model'] == 'claude-haiku-5-5' and 'temperature' not in kwargs
+            assert tools[0]['strict'] and 'variant' not in context
+            assert ('original_resume' in context) != ('voice_samples' in context)
+            data = {'items': [dict(id=i['id'], points=0, verdict='Missing', evidence='none', fact_ids=[])
+                              for i in context['items']]}
+        elif name == 'extract_requirements':
+            assert 'facts' not in context and 'qualification_facts' not in context
+            data = {'quotes': ['Python experience required.', 'SQL required.', 'Use R for analysis.',
+                               'Kubernetes required.', 'Invented qualification']}
+        elif name == 'assess_requirements':
+            facts = {f['key']: f for f in context['qualification_facts']}
+            data = {'requirements': [
+                dict(requirement_quote='Python experience required.', category='B', reason='Invalid citation.',
+                     fact_id='invented', fact_quote='Python', resume_quote=None),
+                dict(requirement_quote='SQL required.', category='C', reason='Appears under Skills.',
+                     fact_id=facts['skills.sql']['id'], fact_quote='SQL', resume_quote='SQL'),
+                dict(requirement_quote='Use R for analysis.', category='B', reason='Skill named without a work example.',
+                     fact_id=facts['skills.r']['id'], fact_quote='R', resume_quote=None),
+                dict(requirement_quote='Kubernetes required.', category='A', reason='No evidence.',
+                     fact_id=None, fact_quote=None, resume_quote=None),
+            ]}
         else:
-            if name == 'extract_profile_facts':
-                fixture = 'resume.docx' if 'Robin Fixture' in context['document_text'] else 'resume.txt'
-                reference = json.loads((FIXTURES / (fixture + '.expected.json')).read_text())
-                data = {'facts': [dict(category=k.split('.')[0], key=k, value=v, quote=v)
-                                  for k, v in reference.items()]}
-                assert kwargs['tool_choice'] == dict(type='tool', name=name, disable_parallel_tool_use=True)
-                assert kwargs['model'] == 'claude-haiku-5-5'
-            elif name == 'rate_posting':
-                assert kwargs['model'] == 'claude-haiku-5-5'
-                data = {'tier': 'fit', 'score': 3, 'reason': 'Target role in Chicago.'}
-            elif name == 'map_requirements':
-                assert kwargs['model'] == 'claude-haiku-5-5'
-                data = {'requirements': []}
-            elif name == 'propose_resume_edits':
-                assert kwargs['model'] == 'claude-haiku-5-5'
-                line = next(line for line in context['base_lines'] if line['editable'])
-                data = {'ordering': [], 'edits': [{'old_index': line['old_index'], 'source_fact_id': line['source_fact_id'], 'fact_ids': line['fact_ids'],
-                                                  'requirement_id': 'unknown', 'posting_term': 'submarines',
-                                                  'after': 'Built 50 new submarines.'}]}
-            elif name in ('read_letter_instructions', 'write_cover_letter', 'check_atomic_claims', 'check_atomic_claims_batch'):
-                if name == 'write_cover_letter':
-                    assert context['voice_samples']['target'][0]['excerpt']
-                    assert kwargs['model'] == 'claude-haiku-5-5'
-                data = cover_response(name, context)
-            elif name == 'extract_posting_rubric':
-                assert set(context) == {'description'}
-                assert 'temperature' not in kwargs and tools[0]['strict']
-                data = dict(must=[dict(name='SQL', quote='SQL')], nice=[], term=[])
-            elif name == 'grade_document_rubric':
-                assert kwargs['model'] == 'claude-haiku-5-5' and 'temperature' not in kwargs
-                assert tools[0]['strict'] and 'variant' not in context
-                assert ('original_resume' in context) != ('voice_samples' in context)
-                data = {'items': [dict(id=i['id'], points=0, verdict='Missing', evidence='none', fact_ids=[])
-                                  for i in context['items']]}
-            elif name == 'extract_requirements':
-                assert 'facts' not in context and 'qualification_facts' not in context
-                data = {'quotes': ['Python experience required.', 'SQL required.', 'Use R for analysis.',
-                                   'Kubernetes required.', 'Invented qualification']}
-            elif name == 'assess_requirements':
-                facts = {f['key']: f for f in context['qualification_facts']}
-                data = {'requirements': [
-                    dict(requirement_quote='Python experience required.', category='B', reason='Invalid citation.',
-                         fact_id='invented', fact_quote='Python', resume_quote=None),
-                    dict(requirement_quote='SQL required.', category='C', reason='Appears under Skills.',
-                         fact_id=facts['skills.sql']['id'], fact_quote='SQL', resume_quote='SQL'),
-                    dict(requirement_quote='Use R for analysis.', category='B', reason='Skill named without a work example.',
-                         fact_id=facts['skills.r']['id'], fact_quote='R', resume_quote=None),
-                    dict(requirement_quote='Kubernetes required.', category='A', reason='No evidence.',
-                         fact_id=None, fact_quote=None, resume_quote=None),
-                ]}
-            else:
-                pytest.fail('Unexpected tool ' + name)
-            block = {'type': 'tool_use', 'name': name, 'input': data, 'id': 'test-call'}
+            pytest.fail('Unexpected tool ' + name)
+        block = {'type': 'tool_use', 'name': name, 'input': data, 'id': 'test-call'}
         return SimpleNamespace(content=[SimpleNamespace(model_dump=lambda **kw: block)],
                                usage=SimpleNamespace(input_tokens=60, output_tokens=30),
-                               stop_reason='tool_use' if block['type'] == 'tool_use' else 'end_turn')
+                               stop_reason='tool_use')
     def read_form(posting, *, get_only):
         assert get_only
         fields = [FormField(id='email', name='email', label='Email', type='email', raw_type='email', required=True)]
@@ -190,7 +181,6 @@ def remote(monkeypatch):
                                source_url=posting.source_url, apply_url=posting.apply_url, fields=fields)
     monkeypatch.setattr(ats_forms, 'read_form', read_form)
     monkeypatch.setattr(sources, 'public_feed', feed)
-    monkeypatch.setattr(tavily_search, 'search', search)
     monkeypatch.setattr('anthropic.Anthropic', lambda **kwargs: SimpleNamespace(
         messages=SimpleNamespace(count_tokens=lambda **kw: SimpleNamespace(input_tokens=100), create=create)))
     return calls
@@ -202,11 +192,11 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     copyfile(FIXTURES / 'resume.pdf', inputs / 'cover-example.pdf')
     assert runner.run(inputs, out, ['finder'], 1, 1, False) == 0
     found = read(out / 'finder.json')
-    assert found['arms']['tavily'] == dict(found=1, unique=1, duplicates=0, real_open=1, judged=1, relevant=1)
-    assert found['overlap'] == ['jobs.lever.co:acme:abc']
+    assert found['arms']['boards'] == dict(found=1, unique=1, duplicates=0, real_open=1, judged=1, relevant=1)
+    [identity] = found['verified']
+    assert identity == 'jobs.lever.co:acme:abc'
     assert found['errors'] == [{'ats': 'lever', 'board': 'gone', 'reason': 'HTTP 404'}]
-    assert remote.count('rate_posting') == 1 and 'linkedin-index' not in remote
-    assert len(found['queries']) == 1 and 'linkedin.com' not in found['queries'][0]['domains']
+    assert remote.count('rate_posting') == 1
     before = read(out / 'costs.json')['committed_usd']
     for stage in ('forms', 'select', 'tailor', 'gap', 'costs'):
         assert runner.run(inputs, out, [stage], 1, 5, True) == 0
@@ -222,17 +212,17 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert costs['cap_usd'] == 1 and costs['total']['held_usd'] == 0
     discovery_cost = before - costs['stages']['ingest']['usd']
     assert 0 < discovery_cost < before
-    assert sum(costs['arms_usd'].values()) == pytest.approx(discovery_cost)
-    assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][found['overlap'][0]]['usd'])
-    assert costs['per_posting'][found['overlap'][0]]['input_tokens'] == 13*60
+    assert costs['stages']['finder']['usd'] == pytest.approx(discovery_cost)
+    assert costs['total']['usd'] == pytest.approx(before + costs['per_posting'][identity]['usd'])
+    assert costs['per_posting'][identity]['input_tokens'] == 13*60
     assert costs['stages']['resume_gate']['input_tokens'] == 2*60
     assert read(out / 'forms.json')['supported'] == 1
     goals = read(out / 'goals.json')
     sources = goals['discovery']['sources']
-    assert len(sources) == 3 and sources['lever/gone']['found'] == 0
+    assert len(sources) == 2 and sources['lever/gone']['found'] == 0
     assert sum(r['usd'] for r in sources.values()) == pytest.approx(discovery_cost)
-    assert sources['Tavily ATS']['relevance_rate'] == 1 and 'Tavily LinkedIn identify' not in sources
-    assert len(goals['discovery']['overlaps']) == 1
+    assert sources['lever/acme']['relevance_rate'] == 1
+    assert goals['discovery']['overlaps'] == []
     assert {r['document'] for r in goals['writing']} == {'cover', 'base-resume', 'resume'}
     assert 'rubric-report.md' in (out / 'report.md').read_text()
     docs = read(posting / 'rubric.json')['documents']
@@ -243,7 +233,6 @@ def test_end_to_end_with_checkpoints(workspace, remote):
     assert all(text in report for text in ('Goal 1', 'Goal 2', 'Goal 3', "What I'd change", 'HTTP 404',
                                            'Boards auto-added this run', 'Which sources scale', 'Human relevance review'))
     assert report.index('Goal 1') < report.index('Goal 2') < report.index('Goal 3')
-    assert remote.count('extract') == 0
 
 
 def test_missing_resume_and_budget_stop(workspace, remote):
@@ -256,12 +245,12 @@ def test_missing_resume_and_budget_stop(workspace, remote):
 
     other = out.with_name('capped')
     # Refuse the estimated remaining work before sending even the first search.
-    assert runner.run(inputs, other, runner.STAGES, 1, .01, False) == 0
+    assert runner.run(inputs, other, runner.STAGES, 1, .001, False) == 0
     assert read(other / 'run.json')['stages']['finder'] == 'budget stop'
     assert not (other / 'finder.json').exists()
     assert read(other / 'costs.json')['committed_usd'] == 0
-    assert remote.count('ats-index') == 1
-    assert read(other / 'run.json')['forecasts'][0]['projected_usd'] > .01
+    assert remote.count('rate_posting') == 1
+    assert read(other / 'run.json')['forecasts'][0]['projected_usd'] > .001
     assert 'Partial report' in (other / 'report.md').read_text()
 
 
@@ -269,8 +258,8 @@ def test_aggregate_held_and_settled_costs():
     events = []
     def event(kind, **payload):
         events.append(dict(run_id='r', kind=kind, payload=payload))
-    event('eval_unit', stage='finder', arms=['tavily'])
-    event('search_usage', charge_id='s', estimated_usd=.008)
+    event('eval_unit', stage='finder', sources=['lever/acme'])
+    event('usage', charge_id='s', estimated_usd=.008)
     event('eval_unit', stage='tailor', posting='p')
     event('usage', charge_id='m', estimated_usd=.02, input_tokens=64, output_tokens=16)
     event('eval_unit', stage='cover', posting='p')
@@ -332,7 +321,7 @@ def test_failed_stage_records_redacted_diagnostic(workspace, remote, monkeypatch
     copyfile(FIXTURES / 'resume.txt', inputs / 'resume.txt')
     diagnostic = 'The tailored resume has a nonprinting character.'
     def fail(*args):
-        raise ValueError(diagnostic + ' synthetic-anthropic synthetic-tavily '
+        raise ValueError(diagnostic + ' synthetic-anthropic '
                          'Bearer private-test-token x-api-key=another-test-key')
     monkeypatch.setattr(runner, 'write_materials', fail)
     assert runner.run(inputs, out, runner.STAGES, 1, 1, False) == 1
@@ -344,7 +333,7 @@ def test_failed_stage_records_redacted_diagnostic(workspace, remote, monkeypatch
     assert failure['message'] in report
     captured = capsys.readouterr()
     outputs = report + (out / 'run.json').read_text() + json.dumps(events) + captured.out + captured.err
-    for secret in ('synthetic-anthropic', 'synthetic-tavily', 'private-test-token', 'another-test-key'):
+    for secret in ('synthetic-anthropic', 'private-test-token', 'another-test-key'):
         assert secret not in outputs
 
 
@@ -415,11 +404,9 @@ def test_rejudge_from_checkpoint_only(workspace, remote, monkeypatch):
     [failed] = [e['identity'] for e in before['errors'] if e['reason'] == 'Invalid relevance judgment']
     assert len(before['judgments']) == 1 and failed not in before['judgments']
     assert before['arms']['boards']['judged'] == 1
-    assert before['linkedin'] == {'identified': 0, 'resolved': 0}
     forms = (out / 'forms.json').read_bytes()
     spent = read(out / 'costs.json')['committed_usd']
     remote.clear()
-    monkeypatch.delenv('TAVILY_API_KEY')
     monkeypatch.setattr(ats_forms, 'read_form', lambda *a, **kw: pytest.fail('Repeated a form read'))
     monkeypatch.setattr(finder, 'BoardIndex', lambda: pytest.fail('Repeated discovery'))
     # The original inputs are no longer needed to reconstruct the prompts.
@@ -436,7 +423,7 @@ def test_rejudge_from_checkpoint_only(workspace, remote, monkeypatch):
         assert state['stages']['rejudge'] == 'complete'
         assert state['cap_usd'] == 1
         after = read(out / 'finder.json')
-        for key in ('observations', 'queries', 'boards', 'targets', 'overlap'):
+        for key in ('observations', 'boards', 'targets'):
             assert after[key] == before[key]
         assert after['judgments'] == {**before['judgments'], failed: {'tier': 'fit', 'score': 3, 'reason': 'Target role in Chicago.', 'stretch_evidence': [], 'gaps': []}}
         assert after['errors'] == [e for e in before['errors'] if e.get('identity') != failed]
@@ -527,7 +514,6 @@ def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
     original = read(out / 'finder.json')
     assert len(original['judgments']) == 3
     remote.clear()
-    monkeypatch.delenv('TAVILY_API_KEY')
     monkeypatch.setattr(finder, 'BoardIndex', lambda: pytest.fail('Discovery was repeated'))
     level = 'Early career, 1.5 years as a project manager'
     (inputs / 'targets.json').write_text(json.dumps({'candidate_level': level, 'exclude_levels': ['staff']}))
@@ -561,7 +547,7 @@ def test_rejudge_all_after_adding_resume(workspace, remote, monkeypatch):
         assert read(out / 'run.json')['stages']['select'] == 'pending'
         assert found['judgments_v1'] == original['judgments']
         assert found['arms']['boards']['relevant'] == 1
-        for key in ('queries', 'boards', 'observations'):
+        for key in ('boards', 'observations'):
             assert found[key] == original[key]
         assert remote == ['rate_posting'] * 3
         forecast = read(out / 'run.json')['forecasts'][-1]
@@ -632,22 +618,17 @@ def test_explicit_writing_reruns_and_pending_forms(workspace, remote, monkeypatc
     assert called == ['abc'] and not remote
 
 
-def test_finder_report_learns_then_scans_saved_board(workspace, remote, monkeypatch):
+def test_finder_report_scans_saved_board_after_limit_increase(workspace, remote, monkeypatch):
     inputs, out = workspace
     targets = {**TARGETS, 'boards': {}, 'max_boards_per_run': 0}
     (inputs / 'targets.json').write_text(json.dumps(targets))
     assert runner.run(inputs, out, ['finder'], 1, 1, False) == 0
     first = read(out / 'finder.json')
-    [added] = first['boards_auto_added']
-    assert added['ats'] == 'lever' and added['source_posting'] == URL and added['first_seen']
-    assert not first['boards'] and first['jobs_via_auto_added_boards'] == 0
-    assert not first['verified'] and 'rate_posting' not in remote
+    assert not first['boards'] and not remote
+    assert first['jobs_via_auto_added_boards'] == 0
+    remember_boards(Store(out / 'data'), runner.SCOPE, [URL])
     (inputs / 'targets.json').write_text(json.dumps({**targets, 'max_boards_per_run': 1}))
 
-    def search(query, domains, **kwargs):
-        assert 'jobs.smartrecruiters.com' in domains and 'linkedin.com' not in domains
-        return {'results': [], 'usage': {'credits': 1}}
-    monkeypatch.setattr(tavily_search, 'search', search)
     feed = sources.public_feed
     def listings(url, **kwargs):
         return [*feed(url, **kwargs), {**lever(), 'hostedUrl': URL + '2'},
@@ -657,7 +638,7 @@ def test_finder_report_learns_then_scans_saved_board(workspace, remote, monkeypa
     second = read(out / 'finder.json')
     assert second['boards_auto_added'] == [] and second['jobs_via_auto_added_boards'] == 2
     assert second['boards'][0]['origin'] == 'discovered'
-    assert second['arms']['tavily']['found'] == 0 and len(second['verified']) == 2
+    assert second['arms']['boards']['found'] == 2 and len(second['verified']) == 2
     assert 'Unique jobs found via auto-added boards: 2' in (out / 'report.md').read_text()
 
 
@@ -714,7 +695,6 @@ def test_rejudge_score_only_baseline_keeps_supported_stretches(workspace, remote
     metrics = read(out / 'goals.json')['discovery']['sources']
     assert metrics['lever/acme']['tier_counts'] == dict(fit=1, stretch=1, out=1, score_only=0, unjudged=0)
     assert metrics['lever/acme']['previous_tier_counts']['score_only'] == 3
-    assert metrics['Tavily ATS']['tier_counts']['fit'] == 1
     report = (out / 'report.md').read_text()
     assert '| lever/acme | Baseline | 0 | 0 | 0 | 3 | 0 |' in report
     assert '| lever/acme | Current | 1 | 1 | 1 | 0 | 0 |' in report
@@ -725,7 +705,7 @@ def test_rejudge_score_only_baseline_keeps_supported_stretches(workspace, remote
 ])
 def test_stretch_requires_real_overlap_and_gaps(monkeypatch, ids, gaps):
     job = {**JOB, 'title': 'Mid-level Solutions Engineer'}
-    result = dict(verified={'x': job}, judgments={}, observations={'boards': [], 'tavily': []},
+    result = dict(verified={'x': job}, judgments={}, observations={'boards': []},
                   targets=TARGETS, errors=[])
     def assess(*args):
         return finder.Relevance(tier='stretch', score=2, reason='Adjacent role.', stretch_evidence=ids, gaps=gaps)
@@ -750,7 +730,7 @@ def test_fit_precedes_stretch_even_across_employers_and_overlap_breaks_stretch_t
 def test_relevance_selection_respects_required_graduation_window(monkeypatch, required):
     window = 'Expected graduation: May 2027' if required else 'Graduation in 2027 preferred'
     job = dict(JOB, description=window, title='Entry-level consultant')
-    result = dict(verified={'x': job}, judgments={}, observations={'boards': [], 'tavily': []},
+    result = dict(verified={'x': job}, judgments={}, observations={'boards': []},
                   targets=TARGETS, errors=[])
     fact = dict(id='degree', key='education.college.dates', value='2024', quote='Graduated 2024')
     conflict = 'The cohort requires May 2027 graduation and the degree was completed in 2024.'

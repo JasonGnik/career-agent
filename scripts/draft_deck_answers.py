@@ -40,7 +40,7 @@ def main(argv=None):
     if not (root / 'application.db').is_file():
         parser.error('Point CAREER_DATA_DIR at an existing workspace.')
     if not args.dry_run:
-        config = readiness(require_search=False, model_key='CAREER_COVER_MODEL')
+        config = readiness(model_key='CAREER_COVER_MODEL')
         if not config['ready']:
             parser.error('Answer drafting is unavailable. ' + ', '.join(config['missing']))
     store = PreviewStore(root) if args.dry_run else Store(root)

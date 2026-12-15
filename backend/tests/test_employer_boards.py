@@ -132,7 +132,7 @@ def test_smart_feed_stops_at_total_and_retains_prior_page_on_failure(monkeypatch
     assert len(jobs) == 1 and errors[0]['board'] == 'Acme'
 
 
-def test_verification_bound_includes_new_tavily_boards_and_respects_region(monkeypatch):
+def test_verification_bound_includes_new_boards_and_respects_region(monkeypatch):
     calls = []
     eu = LEVER.replace('jobs.', 'jobs.eu.')
     def feed(url, **kwargs):

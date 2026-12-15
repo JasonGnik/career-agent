@@ -89,7 +89,7 @@ def run_matrix(args):
         if (os.getenv('CAREER_RESUME_GATE') != '0' and os.getenv('CAREER_RUBRIC_CACHE') and
                 in_worktree(Path(os.environ['CAREER_RUBRIC_CACHE']).resolve())):
             raise ConfigurationError('Keep the posting cache outside Git worktrees')
-        if not paid_readiness(require_search=False)['ready']:
+        if not paid_readiness()['ready']:
             raise ConfigurationError('Incomplete Anthropic configuration.')
     with locked_output(out):
         if any(out.iterdir()):

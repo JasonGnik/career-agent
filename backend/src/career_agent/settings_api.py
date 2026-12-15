@@ -27,7 +27,6 @@ FIELDS = {
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
     'gemini_api_key': 'GEMINI_API_KEY',
     'openai_api_key': 'OPENAI_API_KEY',
-    'tavily_api_key': 'TAVILY_API_KEY',
     'run_cap_usd': 'CAREER_RUN_CAP_USD',
     'total_cap_usd': 'CAREER_TOTAL_CAP_USD',
     'input_rate': 'CAREER_INPUT_USD_PER_MTOK',
@@ -40,7 +39,6 @@ class Changes(StrictModel):
     anthropic_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
-    tavily_api_key: SecretStr | None = None
     run_cap_usd: Amount | None = None
     total_cap_usd: Amount | None = None
     input_rate: Amount | None = None
@@ -55,7 +53,6 @@ class PublicSettings(StrictModel):
     anthropic_key_set: bool
     gemini_key_set: bool
     openai_key_set: bool
-    tavily_key_set: bool
     run_cap_usd: float | None
     total_cap_usd: float | None
     input_rate: float | None
@@ -145,7 +142,6 @@ def settings_router(store):
             anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),
             gemini_key_set=bool(values['GEMINI_API_KEY'].strip()),
             openai_key_set=bool(values['OPENAI_API_KEY'].strip()),
-            tavily_key_set=bool(values['TAVILY_API_KEY'].strip()),
             run_cap_usd=amount(values['CAREER_RUN_CAP_USD']),
             total_cap_usd=amount(values['CAREER_TOTAL_CAP_USD']),
             input_rate=amount(values['CAREER_INPUT_USD_PER_MTOK']),
@@ -178,7 +174,7 @@ def settings_router(store):
         updates = await parse_changes(request)
         values = {**provider_settings(root), **updates}
         effective = {**values, **environment_settings()}
-        setup = updates.keys() & {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'TAVILY_API_KEY', 'CAREER_MODEL_PROVIDER'}
+        setup = updates.keys() & {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CAREER_MODEL_PROVIDER'}
         if setup:
             for key, default in spending_defaults(effective).items():
                 if key not in effective:

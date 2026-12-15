@@ -75,7 +75,7 @@ export default function FinderPage() {
     <main className="rv-stage">
       {options && criteria && status && profile ?
         <CriteriaForm options={options} profile={profile} onImport={refreshProfile} criteria={criteria}
-          status={status} onStatus={setStatus} busy={busy || !!runId} onFind={find} error={error}>
+          status={status} busy={busy || !!runId} onFind={find} error={error}>
           {run && <SearchSummary run={run} view={view} />}
         </CriteriaForm> :
         <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&

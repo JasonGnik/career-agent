@@ -36,8 +36,6 @@ class Stats:
     passed_filter: int = 0
     good_saved: int = 0
     searches: int = 0
-    search_credits: float = 0
-    search_usd: float = 0
     llm_usd: float = 0
     held_usd: float = 0
 
@@ -46,7 +44,7 @@ class Stats:
             setattr(self, f.name, getattr(self, f.name) + getattr(other, f.name))
 
     def report(self):
-        cost = self.llm_usd + self.search_usd
+        cost = self.llm_usd
         return {**asdict(self), 'cost_usd': cost,
                 'cost_per_good_job': cost / self.good_saved if self.good_saved else None}
 
@@ -100,8 +98,6 @@ class Branch:
                 self.stats.jobs_found += payload['title_matches']
         elif kind == 'search':
             self.stats.searches += 1
-            self.stats.search_credits += payload['credits']
-            self.stats.search_usd += payload['cost_usd']
         elif kind == 'dedupe_skip':
             self.stats.dedupe_skips += 1
         elif kind == 'filter_reject':
@@ -162,8 +158,8 @@ class Branch:
         if employer_key and (reason := g.backlog.duplicate_reason(employer_key, company, stable_key)):
             self.event('dedupe_skip', **identity, reason=reason)
             return
-        if (g.criteria.auto_apply_only and job.route in ('freehire_search','linkedin_guest_search',
-                'greenhouse_site_search','ashby_site_search') and not parse_deck_posting(url)):
+        if (g.criteria.auto_apply_only and job.route in ('freehire_search', 'linkedin_guest_search')
+                and not parse_deck_posting(url)):
             self.event('filter_reject', **identity, reason='No verified auto-apply destination')
             return
         # Only claim aliases after checks, so an ineligible location cannot suppress a remote opening.
@@ -227,7 +223,7 @@ def requisition_key(url):
 
 
 class Finder:
-    def __init__(self, store, scope, run_id, criteria, provider, sources, *, check_link=None, facts=None):
+    def __init__(self, store, scope, run_id, criteria, sources, *, check_link=None, facts=None):
         self.store, self.scope, self.run_id = store, scope, run_id
         self.criteria, self.sources = criteria, sources
         self.check_link = check_link
@@ -283,7 +279,6 @@ class Finder:
         self.event('rank_started')
         ranked, trimmed = self.backlog.rank(c, self.today, profile=self.profile)
         self.event('rank', ranked=[{'id': r['id'], 'rank': r['rule_rank']} for r in ranked], trimmed=trimmed)
-        self.reconcile_costs(routes)
         overall = Stats()
         for stats in routes.values():
             overall.add(stats)
@@ -310,22 +305,5 @@ class Finder:
     def fan_out(self, branches):
         with ThreadPoolExecutor(max_workers=min(12, len(branches))) as pool:
             futures = [pool.submit(branch.run) for branch in branches]
-            # Wait for all workers (including in-flight requests) before totaling costs and ranking.
             for future in futures:
                 future.result()
-
-    def reconcile_costs(self, routes):
-        """Only read accounting events. Provider request payloads may contain full postings."""
-        with self.store.db() as db:
-            charges = db.execute("""SELECT json_extract(e.payload,'$.route') AS route, count(*) AS calls,
-                    sum(coalesce(c.actual,0)) AS cost,
-                    sum(CASE WHEN c.actual IS NULL THEN c.reserved ELSE 0 END) AS held
-                FROM events e JOIN charges c ON c.id=json_extract(e.payload,'$.charge_id')
-                WHERE e.scope=? AND e.run_id=? AND kind='search_request_started'
-                GROUP BY route""", (self.scope, self.run_id)).fetchall()
-        for row in charges:
-            stats = routes[row['route']]
-            stats.search_usd = row['cost']
-            stats.search_credits = row['cost'] / self.criteria.tavily_credit_usd
-            stats.searches = row['calls']
-            stats.held_usd += row['held']

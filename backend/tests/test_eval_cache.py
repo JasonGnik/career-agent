@@ -28,7 +28,7 @@ def test_repeated_finder_prefix(tmp_path, monkeypatch, prefix_tokens):
     sdk = SimpleNamespace(messages=SimpleNamespace(count_tokens=count_tokens, create=create))
     monkeypatch.setattr('anthropic.Anthropic', lambda **_: sdk)
     store = Store(tmp_path)
-    provider = AnthropicProvider(store, 'candidate', 'run', search_required=False)
+    provider = AnthropicProvider(store, 'candidate', 'run')
     for i in range(10):
         content = json.dumps(dict(facts=['SQL ' * 4500], posting_id=i))
         provider.generate([dict(role='user', content=content)], [], 'Rate fit.')

@@ -7,8 +7,8 @@ your cover letter template with the employer and role. Choose **Yes, draft answe
 and check open-ended answers from your profile and the posting. Review the
 result before you approve the application.
 
-Discovery uses public web search (Tavily by default) and configured Greenhouse
-boards. LinkedIn browser search and Easy Apply are disabled. With your permission,
+Finder searches Freehire and reads public employer boards without a search key.
+LinkedIn browser search and Easy Apply are disabled. With your permission,
 the applying agent can read Gmail for verification codes during manual approval.
 The tracking tool reads scoped mail to classify interview invitations, rejections,
 confirmations and other updates. It treats mail as untrusted data and returns
@@ -36,9 +36,10 @@ and an independent queue worker, bound locally. Ctrl-C stops the owned processes
 
 - **Agents:** select a specialist; inspect its interactive harness diagram,
   scoped semantic/procedural/episodic memory, instructions, tools and configuration.
-- **Job search:** public web discovery or configured Greenhouse boards.
-  Requires an API key, model/rates, spending limits, explicit execution enablement,
-  and saved search settings. No resume is required for discovery. No rehearsal mode or sample-job interface exists.
+- **Finder** searches Freehire by default. Choose **Startup ATS boards** to
+  include known Greenhouse, Ashby, and Lever employers. Both sources are keyless.
+- **Opportunity** uses a configured model to review job leads. Anthropic server
+  search can find additional leads beyond the known boards.
 - **Career profile** accepts a resume (PDF, DOCX, TXT or Markdown) and a LinkedIn PDF
   export. Review quoted facts, resolve conflicts and answer missing interview questions
   locally. The resulting profile supplies ATS answers and review-card criteria.
@@ -73,7 +74,7 @@ Open **Settings**. Anthropic remains the default. [Subscription setup and retry 
 
 1. Choose **Codex CLI** if you already use Codex with ChatGPT. Install it on the server machine and sign in with `codex login --device-auth` if prompted. For **Claude Code CLI**, run `claude auth login` with a Claude subscription. For **Anthropic** or **OpenAI**, paste your own API key.
 2. Click **Test connection**. This checks CLI sign-in or access to the selected API model without generating text or saving the key.
-3. Review the editable defaults of $1 per run and $10 total. The total includes past spending in this workspace. Haiku 5.5 starts at $0.10 input and $0.50 output per million tokens. The app enforces known price floors, including higher rates above 100,000 input tokens for Haiku. Both CLIs use your subscription. OpenAI uses `CAREER_OPENAI_MODEL` (default `gpt-4.1-mini`). Update shared token prices when switching providers or models. Dollar caps still apply to paid search.
+3. Review the editable defaults of $1 per run and $10 total. The total includes past spending in this workspace. Haiku 5.5 starts at $0.10 input and $0.50 output per million tokens. The app enforces known price floors, including higher rates above 100,000 input tokens for Haiku. Both CLIs use your subscription. OpenAI uses `CAREER_OPENAI_MODEL` (default `gpt-4.1-mini`). Update shared token prices when switching providers or models. Dollar caps apply to Anthropic server search.
 4. Choose **Save settings**. Configured providers can process your profile and job details immediately. Submission stays separate.
 
 Settings apply to new runs immediately. Restart an interrupted run after changing providers or keys. Blank key fields preserve saved credentials. Keep the data directory private. Each local workspace shares one provider configuration across its browser sessions. Environment overrides take precedence and lock the corresponding fields. Gmail is optional. [Connect Gmail directly or through Composio](docs/gmail.md).
@@ -118,14 +119,13 @@ Use the path after `-auth` as the viewer's `XAUTHORITY` value.
 
 ## Run Finder locally
 
-Start the stack with `python3 scripts/dev.py`. Open **Finder**, add your résumé or profile facts, choose [your rules](docs/finder-rules.md), and click **Find new jobs**. Freehire needs no model or search key. Greenhouse and Ashby discovery use Tavily. Filtering and ranking run locally without model calls. Résumé import and later application preparation can use separately configured providers.
+Start the stack with `python3 scripts/dev.py`. Open **Finder**, add your résumé or profile facts, choose [your rules](docs/finder-rules.md), and click **Find new jobs**. Freehire needs no model. The direct board source uses your configured seeds, workspace history, and the bundled board list. To add employers, put one board per line in `$CAREER_DATA_DIR/finder-seed-boards.txt`, such as `greenhouse:example` or `ashby:example`. Filtering and ranking run locally without model calls. Résumé import and later application preparation can use separately configured providers.
 
 ## Configure Anthropic without running it
 
 For an optional environment-managed deployment, open `.env` in VS Code. If it does not exist,
 copy `.env.example` to `.env` in the repository root. Put the key on the line
-`ANTHROPIC_API_KEY=your-actual-key` and add `TAVILY_API_KEY=your-tavily-key`.
-`CAREER_SEARCH_PROVIDER=tavily` is the default; `anthropic` selects the legacy adapter. Quotes are optional; do not include `export`.
+`ANTHROPIC_API_KEY=your-actual-key`. Quotes are optional. Omit `export`.
 The root file is read by the Python backend only, not exported into the frontend.
 Never use a `NEXT_PUBLIC_` variable for a key. `.env` is ignored by Git.
 
@@ -167,17 +167,8 @@ validation for this milestone is still pending.
 
 Choose an exact model ID supported by your account and its current token rates.
 Haiku 5.5 token accounting includes its documented higher tier above 100k input
-tokens. The web search adapter uses Tavily basic
-with auto-parameters, generated answers and raw-page content disabled. Each tool
-call returns up to ten leads directly to the agent; selected pages are read in batches. No Anthropic server search fee applies to the Tavily route.
-The legacy Anthropic search adapter remains available explicitly.
-
-Tavily CLI browser OAuth is for the coding assistant, separate from the product's
-API key. The application does not shell out to that CLI or copy its OAuth tokens.
-A real CLI search and the app's raw REST adapter (explicit keyless mode) were
-verified during setup. Earlier live experiments exposed relevance, verification and premature-stopping failures.
-Public discovery uses target-aware batch limits, checkpoints and dated cache reuse.
-Fresh live quality validation is pending.
+tokens. Opportunity can use Anthropic server search to find leads. It checks
+selected postings against supported public employer feeds.
 
 ## What the next run does
 
@@ -187,9 +178,8 @@ promising postings to read together, then returns search-match reasons, exact so
 quotes and unknowns. Follow-up searches, memory retrieval and skill loading are
 optional. Accepted jobs accumulate until the target or an execution/spending endpoint; partial runs retain jobs and explain the stop. Closed/unreadable pages and detected hard conflicts cannot be returned.
 
-The default Tavily route no longer calls a separate extraction model after every
-search. Page reading uses Tavily Extract with separate credit accounting. A readable
-page is not a guarantee that applications remain open.
+A board listing confirms that the job appeared in the feed at the time of
+the check. The employer can close the posting later.
 
 See [the current code tour](docs/harness-walkthrough.md) for files, tools, memory,
 limits and evaluation details. Historical assessment runs remain inspectable.
@@ -289,8 +279,9 @@ its seven-day reuse window. Viewing a saved report is free; the explicit develop
 rerun can use API credit and can still reuse source caches. Reports expose their
 observation times. Research is optional in a discovery-to-draft campaign.
 
+Each specialist uses the saved posting and recent cached public sources. Neither fetches new web pages.
 Each specialist has separate system instructions, baseline skill, scoped memory,
-trace and evaluation. Each permits at most six model decisions, two public source
+trace and evaluation. Each permits at most six model decisions, two local source
 searches and two page-read batches. Tools cannot apply, message or guess emails.
 Contacts require inspected source quotes for identity, role and affiliation;
 public evidence does not prove they own this vacancy. No supported contact is an
@@ -331,9 +322,8 @@ and sixteen-posting-navigation allowance; this discovery adapter has since been 
 ## Cost and LLM Ops
 
 Before generation, token counting and an atomic reservation check run/installation
-budgets. Tavily calls reserve one basic credit at a $0.008 PAYG equivalent, even when
-free credits apply; `search_usage` records credits separately from model tokens.
-Legacy Anthropic web calls reserve a content-token buffer plus $0.01/search. Returned token/search usage settles the estimate. SDK
+budgets. Anthropic web calls reserve a content-token buffer plus $0.01 per search.
+Returned token and search usage settles the estimate. SDK
 retries are disabled. Uncertain calls retain reservations. An over-reservation
 actual charge stops subsequent calls. This is an estimate-based guard, not an
 invoice guarantee: server search adds tokens unknown before execution.
@@ -372,7 +362,7 @@ npm run typecheck
 Tests use explicit fake providers and fixture sources under `backend/tests/`; there
 is no fake runtime provider. Offline checks do not establish live model quality.
 Start reading `backend/src/career_agent/harness.py`, `discovery.py`, `providers.py`,
-`tavily_search.py`, `registry.py`, and `web/app/diagrams.tsx`. See `docs/roadmap.md` for next experiments.
+`employer_boards.py`, `registry.py`, and `web/app/diagrams.tsx`. See `docs/roadmap.md` for next experiments.
 No license has been selected, no remote created, and nothing has been published.
 
 ## Learn the harness

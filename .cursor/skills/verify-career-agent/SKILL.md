@@ -18,7 +18,9 @@ Use Python 3.12, uv, Node 22, and Chromium. Install the locked dependencies and 
 
 Use Bash for the launch commands. Run the stack in its own terminal and keep that terminal open. Choose two free loopback ports. Reserve ports 3000 and 8000 for the regular workspace. Keep `CAREER_ALLOW_SUBMIT` unset and omit `--live-submit`. Keep `/workspace/career-agent/live-jason-freehire` out of verification.
 
-For Finder search, flashcard generation, and answer drafting, configure provider access before launch. In the launch terminal export `CAREER_VERIFY_LIVE=1`, `CAREER_MODEL_PROVIDER=anthropic`, `CAREER_SEARCH_PROVIDER=tavily`, the configured model and its input and output rates, and agreed positive `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD` values. Supply `ANTHROPIC_API_KEY` and, for Greenhouse or Ashby discovery, `TAVILY_API_KEY` through the shell environment. Use Freehire alone to exercise discovery without Tavily. See the [provider settings](../../../README.md#configure-anthropic-without-running-it). Use only synthetic candidate data for this run. The seed and server use the same provider configuration. If provider access is unavailable, report which provider-backed steps could not pass.
+For a keyless Finder run, export `CAREER_VERIFY_LIVE=1` and choose Freehire or direct employer boards. Use synthetic candidate data and leave model credentials unset.
+
+For flashcard generation and answer drafting, configure provider access before launch. Export `CAREER_VERIFY_LIVE=1`, `CAREER_MODEL_PROVIDER=anthropic`, the configured model and its input and output rates, and agreed positive `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD` values. Supply `ANTHROPIC_API_KEY` through the shell environment. See the [provider settings](../../../README.md#configure-anthropic-without-running-it). The seed and server use the same provider configuration. If provider access is unavailable, report which provider-backed steps could not pass.
 
 ```bash
 set -e
@@ -60,7 +62,7 @@ curl -fsS "$base/api/apply-deck" |
 curl -fsS "$base/api/finder/status"
 ```
 
-Both health requests return `{"status":"ok","mode":"local-only"}`. On a fresh run the deck shows IDs 1 through 4 for Example Studio, Example Instruments, Intercom, and Manual Studio. Match the loopback listeners to the processes in your launch terminal using `ss -lptn` or `lsof -nP -iTCP -sTCP:LISTEN`. Check **Shared agent worker ready** and Next.js readiness in `stack.log`. Match `revision.txt` to `git rev-parse HEAD`. The workspace uses local access without a login. A provider-backed search also requires `ready: true` from Finder status.
+Both health requests return `{"status":"ok","mode":"local-only"}`. On a fresh run the deck shows IDs 1 through 4 for Example Studio, Example Instruments, Intercom, and Manual Studio. Match the loopback listeners to the processes in your launch terminal using `ss -lptn` or `lsof -nP -iTCP -sTCP:LISTEN`. Check **Shared agent worker ready** and Next.js readiness in `stack.log`. Match `revision.txt` to `git rev-parse HEAD`. The workspace uses local access without a login. Finder search also requires `ready: true` from Finder status.
 
 ## Drive
 

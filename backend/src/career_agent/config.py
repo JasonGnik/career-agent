@@ -19,7 +19,7 @@ MODEL_RATES = {'gpt-4.1-mini': (.40, 1.60), HAIKU: (.10, .50), 'claude-sonnet-4-
                'claude-sonnet-5-5': (2., 10.), 'claude-opus-5-5': (4., 20.)}
 KEYS = ('GEMINI_API_KEY', 'OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
         'CAREER_MODEL_PROVIDER', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
-        'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'TAVILY_API_KEY', 'CAREER_SEARCH_PROVIDER', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
+        'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
         'CAREER_TOTAL_CAP_USD', 'CAREER_RUN_CAP_USD', 'CAREER_INPUT_USD_PER_MTOK',
         'CAREER_OUTPUT_USD_PER_MTOK')
 
@@ -39,7 +39,9 @@ def environment_settings():
 
 def provider_settings(data_dir):
     path = data_dir / 'provider.json'
-    return json.loads(path.read_text()) if path.exists() else {}
+    if not path.exists():
+        return {}
+    return {k: v for k, v in json.loads(path.read_text()).items() if k in KEYS}
 
 
 def settings(data_dir=None):
@@ -67,7 +69,7 @@ def model_provider(values):
     return values.get('CAREER_MODEL_PROVIDER') or 'anthropic'
 
 
-def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY_MODEL'):
+def readiness(values=None, *, model_key='CAREER_OPPORTUNITY_MODEL'):
     v = values if values is not None else settings()
     provider = model_provider(v)
     missing = []
@@ -86,18 +88,10 @@ def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY
             missing.append(CLI_SETUP[provider][1])
     else:
         missing.append('Unsupported model provider')
-    search_provider = v.get('CAREER_SEARCH_PROVIDER') or 'tavily'
-    if require_search and provider != 'anthropic' and search_provider == 'anthropic':
-        missing.append('Anthropic server-side search requires CAREER_MODEL_PROVIDER=anthropic. '
-                       'For other providers, set CAREER_SEARCH_PROVIDER=tavily.')
-    if require_search and search_provider not in ('tavily', 'anthropic'):
-        missing.append('Search provider must be tavily or anthropic')
-    if require_search and search_provider == 'tavily' and not v.get('TAVILY_API_KEY', '').strip():
-        missing.append('Tavily API key')
     numbers = {}
     for key, label in [('CAREER_INPUT_USD_PER_MTOK', 'Input token rate'), ('CAREER_OUTPUT_USD_PER_MTOK', 'Output token rate'),
                        ('CAREER_RUN_CAP_USD', 'Per-run spending limit'), ('CAREER_TOTAL_CAP_USD', 'Total spending limit')]:
-        if provider not in API_KEYS and not (require_search and key in ('CAREER_RUN_CAP_USD', 'CAREER_TOTAL_CAP_USD')):
+        if provider not in API_KEYS:
             continue
         try:
             default = 1 if key == 'CAREER_RUN_CAP_USD' and finder else 0
@@ -113,6 +107,5 @@ def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY
     if v.get('CAREER_ALLOW_LIVE') != '1':
         missing.append('Live calls are disabled on this server')
     return {'model_provider': provider, 'ready': not missing, 'configured': configured, 'key_present': provider in API_KEYS and bool(v.get(api_key, '').strip()),
-            'search_provider': search_provider, 'search_key_present': bool(v.get('TAVILY_API_KEY', '').strip()),
             'model': CLI_SETUP[provider][0] if provider in CLI_SETUP else v.get(model_key) or 'Not configured', 'missing': missing,
             'run_cap': numbers.get('CAREER_RUN_CAP_USD', 0), 'total_cap': numbers.get('CAREER_TOTAL_CAP_USD', 0)}

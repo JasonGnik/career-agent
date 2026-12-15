@@ -18,7 +18,6 @@ target_count: 20  # Retained for compatibility with saved settings. Finder never
 per_branch_search_budget: 2
 posted_within_days: 30
 preferred_posting_days: 7
-tavily_credit_usd: 0.008
 enabled_routes:
-  - greenhouse_site_search
-  - ashby_site_search
+  - freehire_search
+  - ats_board_seed

@@ -548,15 +548,15 @@ def execute_application(store,scope,job_id,*,provider_factory=create_provider,ma
         from .config import readiness
         from .harness_contracts import record_contract
         provider = judgment_provider = None
-        if provider_factory is not create_provider or not posting or readiness(require_search=False)['ready']:
+        if provider_factory is not create_provider or not posting or readiness()['ready']:
             model_key = 'CAREER_JUDGMENT_MODEL' if posting else 'CAREER_APPLICATION_MODEL'
-            provider = provider_factory(store, scope, rid, search_required=False,
+            provider = provider_factory(store, scope, rid,
                 **({'model_key': model_key} if provider_factory is create_provider else {}))
             if hasattr(provider, 'run_cap'):
                 provider.run_cap = min(provider.run_cap, .25)
             judgment_provider = provider
             if not posting and provider_factory is create_provider:
-                judgment_provider = provider_factory(store, scope, rid, search_required=False, model_key='CAREER_JUDGMENT_MODEL')
+                judgment_provider = provider_factory(store, scope, rid, model_key='CAREER_JUDGMENT_MODEL')
                 if hasattr(provider, 'run_cap'):
                     judgment_provider.run_cap = provider.run_cap
         record_contract(store, scope, rid, 'applying', max_turns=max_turns, model=getattr(provider, 'model', 'deterministic'))

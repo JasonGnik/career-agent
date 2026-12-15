@@ -31,7 +31,7 @@ def clamp_explanations(value, schema, definitions, path=''):
 
 def judge(store, rid, schema, tool_name, rubric, context, output_limit, *, model=None, stage='writing_review',
           scope=SCOPE, application_job_id=None):
-    provider = create_provider(store, scope, rid, search_required=False, model_key='CAREER_JUDGMENT_MODEL', model=model)
+    provider = create_provider(store, scope, rid, model_key='CAREER_JUDGMENT_MODEL', model=model)
     if application_job_id is not None:
         provider.application_job_id = application_job_id
         provider.application_stage = stage

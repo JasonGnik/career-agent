@@ -44,7 +44,7 @@ def paid_readiness(**options):
 
 def failure_message(exc, config):
     message = str(exc)
-    for key in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'TAVILY_API_KEY'):
+    for key in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY'):
         if secret := config.get(key):
             message = message.replace(secret, '[redacted]')
     message = redact(message)
@@ -86,12 +86,12 @@ def configure_rates(models):
 
 def configure(cap, data, *, ceiling=10.):
     limits = configure_limits(cap, data, ceiling=ceiling)
-    os.environ.update(CAREER_SEARCH_PROVIDER='tavily', CAREER_JUDGMENT_MODEL='claude-haiku-5-5')
+    os.environ['CAREER_JUDGMENT_MODEL'] = HAIKU
     os.environ.setdefault('CAREER_OPPORTUNITY_MODEL', HAIKU)
     os.environ.setdefault('CAREER_WRITING_MODEL', HAIKU)
     models = {os.environ[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
                                       'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
-                                      'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROFILE_IMPORT_MODEL') if os.environ.get(k)}
+                                      'CAREER_RECHECK_MODEL', 'CAREER_PROFILE_IMPORT_MODEL') if os.environ.get(k)}
     configure_rates(models)
     return limits
 
@@ -298,7 +298,7 @@ def execute(inputs, out, state, requested, max_postings):
     if rejudge and not missing_jobs:
         paid.clear()
     if paid:
-        ready = paid_readiness(require_search='finder' in work)
+        ready = paid_readiness()
         if not ready['ready']:
             raise ConfigurationError('Live configuration incomplete: ' + ', '.join(ready['missing']))
     store = Store(out / 'data')
@@ -311,7 +311,7 @@ def execute(inputs, out, state, requested, max_postings):
     state.setdefault('invocations', []).append(dict(started_at=now(), stages=[s for s in (*STAGES, 'rejudge', 'rejudge-all') if s in requested],
         max_postings=max_postings, resume_writer_model=config['CAREER_TAILOR_MODEL'], claim_verifier_model=config['CAREER_CHECK_MODEL'], quality_judge_model=HAIKU,
         models={k: config[k] for k in ('CAREER_OPPORTUNITY_MODEL', 'CAREER_WRITING_MODEL',
-            'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_COVER_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_PROFILE_IMPORT_MODEL')}))
+            'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_COVER_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_PROFILE_IMPORT_MODEL')}))
     stage = None
     try:
         for position, stage in enumerate(work):

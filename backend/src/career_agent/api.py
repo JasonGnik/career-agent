@@ -141,11 +141,10 @@ def create_app(data_dir=None):
                 run.pop("snapshot", None)
         config = settings(store.app_path.parent)
         provider = readiness(config)
-        drafting = readiness(config, require_search=False)
         result = {"preferences": snapshot["preferences"],
                   "jobs": [j for j in store.all(LOCAL_SCOPE, "job") if not j.get("is_fixture")], "feedback": store.all(LOCAL_SCOPE, "feedback"),
                   "documents": [{"id": d["id"], "name": d["name"], "characters": len(d["text"]), "original_available": bool(d.get("original_file"))} for d in store.all(LOCAL_SCOPE, "document")],
-                  "runs": runs, "agents": catalog(), "provider": {**provider, "model_ready": drafting["ready"], "model_missing": drafting["missing"]},
+                  "runs": runs, "agents": catalog(), "provider": {**provider, "model_ready": provider["ready"], "model_missing": provider["missing"]},
                    "experiment_budget": store.experiment_budget(),
                    "gmail_connected": GoogleTools(store.app_path.parent).status(refresh=False)['connected'],
                   "usage": store.usage(LOCAL_SCOPE), "live_enabled": config["CAREER_ALLOW_LIVE"] == "1",
@@ -449,7 +448,7 @@ def create_app(data_dir=None):
     @app.post("/runs", status_code=202)
     def create_run(body: RunRequest):
         require_experiment_capacity()
-        provider = readiness(require_search=body.source == 'web')
+        provider = readiness()
         if not provider["ready"]:
             raise HTTPException(409, "Run setup incomplete: " + "; ".join(provider["missing"]))
         if body.source == "greenhouse" and not store.preferences(LOCAL_SCOPE)["boards"]:
@@ -468,7 +467,7 @@ def create_app(data_dir=None):
             if existing:
                 return {'id': existing, 'reused': True}
             require_experiment_capacity()
-            if not readiness(require_search=False)['ready']:
+            if not readiness()['ready']:
                 raise HTTPException(409, 'Configure the model before preparing drafts')
             return {'id': enqueue_writing(store, LOCAL_SCOPE, job, **args), 'reused': False}
         except ValueError as exc:
@@ -503,7 +502,7 @@ def create_app(data_dir=None):
     @app.post('/campaigns', status_code=202)
     def campaign(body: CampaignRequest):
         require_experiment_capacity()
-        state = readiness(require_search=body.source == 'web' or body.company_research or body.recruiter_research)
+        state = readiness()
         if not state['ready']:
             raise HTTPException(409, 'Campaign setup incomplete: ' + '; '.join(state['missing']))
         if body.source == 'greenhouse' and not store.preferences(LOCAL_SCOPE)['boards']:
@@ -538,8 +537,8 @@ def create_app(data_dir=None):
         if cached:
             return {'runs': cached, 'reused': True}
         require_experiment_capacity()
-        if not readiness()["ready"] or not settings().get("TAVILY_API_KEY"):
-            raise HTTPException(409, "Research requires configured Anthropic and Tavily connections")
+        if not readiness()["ready"]:
+            raise HTTPException(409, "Research requires a configured model provider")
         parents = [r for r in store.runs(LOCAL_SCOPE) if r.get('result_type') == 'discovery'
                    and any(j['id'] == body.job_id for j in r.get('jobs', []))]
         ids = store.enqueue_research(LOCAL_SCOPE, job, body.agents, refresh=body.refresh,

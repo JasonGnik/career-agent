@@ -20,18 +20,19 @@ def client(tmp_path, monkeypatch):
 
 def test_write_only_settings_survive_reload_and_reach_provider(tmp_path, client):
     path = tmp_path / 'provider.json'
-    path.write_text(json.dumps({'CAREER_TAILOR_MODEL': 'existing'}))
+    path.write_text(json.dumps({'CAREER_TAILOR_MODEL': 'existing', 'RETIRED_API_KEY': 'obsolete'}))
     before = client.get('/settings').json()
     assert before['submit_enabled'] is False
     assert before['model_provider'] == 'anthropic'
-    assert not before['anthropic_key_set'] and not before['tavily_key_set']
+    assert not before['anthropic_key_set']
 
     changes = dict(model_provider='codex', anthropic_api_key='synthetic-model-key',
-                   tavily_api_key='synthetic-search-key', run_cap_usd=0.5, total_cap_usd=4,
+                   run_cap_usd=0.5, total_cap_usd=4,
                    input_rate=0.3, output_rate=1.5)
     saved = client.patch('/settings', json=changes)
     assert saved.status_code == 200
-    assert saved.json()['anthropic_key_set'] and saved.json()['tavily_key_set']
+    assert 'RETIRED_API_KEY' not in json.loads(path.read_text())
+    assert saved.json()['anthropic_key_set']
     assert saved.json()['model_provider'] == 'codex'
     assert path.stat().st_mode & 0o777 == 0o600
     assert config.model_provider(config.settings()) == 'codex'
@@ -40,7 +41,6 @@ def test_write_only_settings_survive_reload_and_reach_provider(tmp_path, client)
     assert edited.status_code == 200
     values = config.settings()
     assert values['ANTHROPIC_API_KEY'] == changes['anthropic_api_key']
-    assert values['TAVILY_API_KEY'] == changes['tavily_api_key']
     status = config.readiness(values)
     assert status['configured'] and status['ready']
     assert (status['run_cap'], status['total_cap']) == (0.5, 4)
@@ -52,7 +52,7 @@ def test_write_only_settings_survive_reload_and_reach_provider(tmp_path, client)
 
 @pytest.mark.parametrize('invalid', [
     {'model_provider': 'unsupported'}, {'CAREER_ALLOW_LIVE': '1'}, {'run_cap_usd': -1},
-    {'total_cap_usd': 2, 'run_cap_usd': 3}, {'tavily_api_key': ['synthetic-private']},
+    {'total_cap_usd': 2, 'run_cap_usd': 3}, {'openai_api_key': ['synthetic-private']},
     {'input_rate': True}, {'output_rate': 'inf'}, {'anthropic_api_key': 'synthetic-private\ninvalid'},
 ])
 def test_settings_validation_never_reflects_request(client, tmp_path, invalid):
@@ -109,16 +109,16 @@ def test_gmail_setup_reuses_local_read_only_oauth(client, tmp_path, monkeypatch)
     assert client.post('/settings/gmail/check').json() == {'connected': True}
 
 
-def test_key_alone_enables_model_with_spending_limits_without_tavily(client, tmp_path):
+def test_key_alone_enables_model_with_spending_limits(client, tmp_path):
     saved = client.patch('/settings', json={'anthropic_api_key': 'synthetic-model-key'}).json()
     assert saved['model'] == 'claude-haiku-5-5'
     assert (saved['input_rate'], saved['output_rate']) == (.10, .50)
     assert (saved['run_cap_usd'], saved['total_cap_usd']) == (1, 10)
-    assert saved['live_enabled'] and config.readiness(require_search=False)['ready']
+    assert saved['live_enabled'] and config.readiness()['ready']
     assert 'CAREER_ALLOW_LIVE' not in json.loads((tmp_path / 'provider.json').read_text())
     state = TestClient(create_app(tmp_path)).get('/state').json()
     assert state['live_enabled'] and state['provider']['model_ready']
-    assert not state['provider']['ready'] and state['provider']['missing'] == ['Tavily API key']
+    assert state['provider']['ready'] and state['provider']['missing'] == []
 
 
 def test_environment_controls_live_mode_and_model_pricing(client, monkeypatch):
@@ -126,7 +126,7 @@ def test_environment_controls_live_mode_and_model_pricing(client, monkeypatch):
     monkeypatch.setenv('CAREER_OPPORTUNITY_MODEL', 'claude-sonnet-4-6')
     response = client.patch('/settings', json={'anthropic_api_key': 'test'}).json()
     assert (response['input_rate'], response['output_rate']) == (3, 15)
-    assert not response['live_enabled'] and not config.readiness(require_search=False)['ready']
+    assert not response['live_enabled'] and not config.readiness()['ready']
 
 
 @pytest.mark.parametrize(('status', 'expected'), [
@@ -198,11 +198,11 @@ def test_rotating_key_and_reducing_limits_stop_stale_calls(client, monkeypatch):
     monkeypatch.setattr('anthropic.Anthropic', sdk)
     store = client.app.state.store
     client.patch('/settings', json={'anthropic_api_key': 'first'})
-    stale = create_provider(store, 'one', 'run', search_required=False)
+    stale = create_provider(store, 'one', 'run')
     client.patch('/settings', json={'anthropic_api_key': 'second'})
     with pytest.raises(BudgetStop, match='key changed'):
         stale.generate([], [], 'draft')
-    model = create_provider(store, 'one', 'run', search_required=False)
+    model = create_provider(store, 'one', 'run')
     assert keys == ['first', 'second']
     with pytest.raises(BudgetStop, match='Spending cap'):
         model.generate([], [], 'draft')
@@ -228,7 +228,7 @@ def test_pause_during_backoff_prevents_paid_retry(client, monkeypatch):
     monkeypatch.setattr('career_agent.providers.time.sleep',
                         lambda _: monkeypatch.setenv('CAREER_ALLOW_LIVE', '0'))
     client.patch('/settings', json={'anthropic_api_key': 'first'})
-    model = create_provider(client.app.state.store, 'one', 'run', search_required=False)
+    model = create_provider(client.app.state.store, 'one', 'run')
     with pytest.raises(BudgetStop, match='paused'):
         model.generate([], [], 'draft')
     assert len(attempts) == 1

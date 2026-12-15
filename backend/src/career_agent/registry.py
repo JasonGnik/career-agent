@@ -6,17 +6,17 @@ from .harness_contracts import contract
 ROOT = Path(__file__).resolve().parents[3]
 AGENTS = [
     {'id': 'opportunity', 'name': 'Opportunity', 'implemented': True,
-     'purpose': 'Find jobs using public web search or configured Greenhouse boards. LinkedIn browser automation is disabled.',
+     'purpose': 'Find jobs on known employer boards or through Anthropic web search. LinkedIn browser automation is disabled.',
      'inputs': ['Search settings', 'Relevant feedback and memory on demand'],
      'tools': ['search_jobs (batch)', 'read_postings (batch)', 'retrieve_memory', 'load_skill', 'retain_memory', 'submit_jobs'],
      'outputs': ['Source-linked jobs', 'Search-match reasons and posting quotes', 'Per-filter checks', 'Run trace and validation report'],
      'evals': ['Source URL provenance', 'Exact posting quotes', 'Filter conflicts and unknowns', 'Result and tool limits', 'Human relevance and grounding review']},
     {'id': 'company', 'name': 'Company Research', 'implemented': True,
-     'purpose': 'Research one employer and its context for a specific role.',
+     'purpose': 'Research an employer using checked postings and saved public sources.',
      'inputs': ['Selected opportunity and employer', 'Scoped company memory on demand'], 'tools': ['search_sources', 'read_sources', 'retrieve_memory', 'load_skill', 'retain_memory', 'submit_research'],
      'outputs': ['Cited company report', 'Unknowns and dated evidence'], 'evals': ['Source quality', 'Freshness', 'Role-specific usefulness']},
     {'id': 'recruiter', 'name': 'Recruiter Research', 'implemented': True,
-     'purpose': 'Find publicly supported recruiting contacts for one role; no outreach.',
+     'purpose': 'Identify recruiting contacts in saved sources for one role. No outreach.',
      'inputs': ['Selected opportunity', 'Employer identity', 'Company report when available'], 'tools': ['search_sources', 'read_sources', 'retrieve_memory', 'load_skill', 'retain_memory', 'submit_research'],
      'outputs': ['Evidence-linked contacts or no result'], 'evals': ['Current affiliation', 'Recruiting relevance', 'No guessed contact details']},
     {'id': 'coordinator', 'name': 'Coordinator', 'implemented': False,
@@ -47,14 +47,12 @@ AGENTS = [
 
 
 def catalog():
-    search = readiness()
-    drafting = readiness(require_search=False)
+    status = readiness()
     result = []
     for agent in AGENTS:
         if not agent['implemented']:
             result.append({**agent, 'status': 'planned', 'model': 'Not selected', 'version': 'Design only'})
             continue
-        status = search if agent['id'] in ('company', 'recruiter') else drafting
         current = contract(agent['id'])
         result.append({**agent, 'status': 'ready' if status['ready'] else 'needs_setup',
                        'model': current['model'], 'version': current['version']})

@@ -15,6 +15,7 @@ from .search_policy import posting_identity, linkedin_host
 from .job_identity import job_identity_keys, identity_metadata
 from .employer_boards import discovered_leads, remember_boards
 from .discovery_targets import DEFAULT_BOARD_LIMIT
+from .discovery import read_postings, web_jobs
 from .filters import annotate_checks, is_required, match_summary, preferred_locations
 
 AGENTS = Path(__file__).resolve().parents[3] / 'agents/opportunity'
@@ -323,7 +324,7 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                 accepted_jobs.pop(id, None)
                 rejected_jobs.pop(id, None)
                 defer(id, 'Source is blocked pending employer-identity review.', 'source_review_required')
-        provider = provider or create_provider(store, scope, run_id, search_required=payload['source'] == 'web')
+        provider = provider or create_provider(store, scope, run_id)
         store.event(scope, run_id, 'run_started', {'agent': 'opportunity', 'harness_version': VERSION, 'max_results': context['max_results'], 'source': payload['source'], 'max_turns': max_turns, 'max_searches': max_searches, 'max_read_batches': max_reads})
         store.event(scope, run_id, 'retrieval_gate', {'decision': 'retrieve' if feedback_context else 'skip', 'reason': 'Load explicit recent search feedback.' if feedback_context else 'Search settings suffice initially; the agent may request relevant memory.', 'memory_ids': [m['id'] for m in feedback_context]})
         store.event(scope, run_id, 'context', {'resume_included': False, 'facts_loaded': 0, 'skills_loaded': [], 'available_skills': ['discovery'], 'provider': provider.name})
@@ -406,14 +407,10 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                             elif payload['source'] == 'greenhouse':
                                 from .sources import greenhouse
                                 found, failures = greenhouse(prefs['boards'][:prefs.get('max_boards_per_run', DEFAULT_BOARD_LIMIT)], args['query'])
+                            elif provider.name == 'anthropic' and not store.experiment_budget():
+                                found, failures = web_jobs(provider, search_query, search_prefs, store, scope, run_id)
                             else:
-                                from .config import settings
-                                if settings().get('CAREER_SEARCH_PROVIDER') == 'anthropic':
-                                    from .discovery import anthropic_web_jobs
-                                    found, failures = anthropic_web_jobs(provider, search_query, search_prefs, store, scope, run_id)
-                                else:
-                                    from .tavily_search import search_leads
-                                    found, failures = search_leads(provider, search_query, search_prefs, store, scope, run_id)
+                                found, failures = [], [{'reason': 'Web search unavailable. Only known employer boards can be read.'}]
                             remember_boards(store, scope, (url for row in found for url in
                                             (row.get('url'), row.get('application_url'))))
                             board_ids = {j['id'] for j in board_jobs}
@@ -457,11 +454,7 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                             if reads >= max_reads:
                                 raise ValueError('Page-read ceiling reached')
                             reads += 1
-                            if page_reader:
-                                fetched = page_reader(pending)
-                            else:
-                                from .tavily_search import read_postings
-                                fetched = read_postings(provider, pending, store, scope, run_id)
+                            fetched = (page_reader or read_postings)(pending)
                             remember_boards(store, scope, (p.get('application_url') for p in fetched))
                             pages.update({p['id']: p for p in fetched})
                         for id in ids:
@@ -591,7 +584,7 @@ def execute(store, run, provider=None, source_loader=None, page_reader=None):
                                 unknowns = [c['filter'].replace('_', ' ') + ': not verified' for c in checks if c['status'] == 'unknown']
                                 if any(c['status'] == 'unknown' and is_required(c) for c in checks) and prefs.get('unknown_policy') == 'exclude':
                                     raise ValueError('Strict filtering excludes postings with missing evidence')
-                                accepted.append({**row, **identity_metadata(row, page), 'posting_text': page['content'], 'posting_evidence': {'source_id': item.source_id, 'url': page['url'], 'observed_at': page.get('observed_at') or page.get('fetched_at'), 'content_hash': hashlib.sha256(page['content'].encode()).hexdigest()}, 'id': item.source_id, 'source': page.get('source', 'tavily'), 'availability': 'page_checked', 'last_checked_at': page.get('observed_at') or page.get('fetched_at'), 'assessed_at': now(), 'first_seen_at': now(), 'filter_checks': checks, **match_summary(checks), 'reason': item.reason, 'evidence_quote': item.evidence_quote, 'unknowns': list(dict.fromkeys(item.unknowns + unknowns)), 'is_fixture': False})
+                                accepted.append({**row, **identity_metadata(row, page), 'posting_text': page['content'], 'posting_evidence': {'source_id': item.source_id, 'url': page['url'], 'observed_at': page.get('observed_at') or page.get('fetched_at'), 'content_hash': hashlib.sha256(page['content'].encode()).hexdigest()}, 'id': item.source_id, 'source': page.get('source', 'web'), 'availability': 'page_checked', 'last_checked_at': page.get('observed_at') or page.get('fetched_at'), 'assessed_at': now(), 'first_seen_at': now(), 'filter_checks': checks, **match_summary(checks), 'reason': item.reason, 'evidence_quote': item.evidence_quote, 'unknowns': list(dict.fromkeys(item.unknowns + unknowns)), 'is_fixture': False})
                                 seen.add(item.source_id)
                             except ValueError as exc:
                                 reason = str(exc)[:500]

@@ -4,7 +4,8 @@ import httpx
 from career_agent.finder import public_boards
 from career_agent.finder.criteria import Criteria
 from career_agent.finder.freehire import opening
-from career_agent.finder.sources import BoardSource, BranchBudget
+from career_agent.finder.sources import BranchBudget
+from career_agent.finder.seed_boards import SeedBoards
 
 
 def freehire(**fields):
@@ -92,7 +93,7 @@ def test_board_source_preserves_normalized_fields():
     row = dict(company='Example', title='Analyst', location='London', url=url, description='Analyze.',
                source_posted_at='2026-01-04', remote_status='on-site', employment_type='FullTime',
                salary='GBP 50000', site_seniority='Junior', skills=['SQL'], experience_years_min=1)
-    source = BoardSource('ashby_site_search', lambda *_: ([url], 0), lambda *a, **kw: ([row], []))
+    source = SeedBoards(lambda *a: ([row], []), [('ashby', 'example')])
     budget = BranchBudget(1, lambda: False, lambda *a, **kw: None)
     job, = source.search('Analyst', Criteria(enabled_routes=[source.route]), budget)
     assert job.site_seniority == 'Junior' and job.skills == ('SQL',)

@@ -10,7 +10,7 @@ Use a dedicated Supabase project and a single Render instance. Give both Render 
 
 ## Credentials and limits
 
-Profile review and import require no model key. For live discovery and writing each person enters their own Anthropic or OpenAI API key, supported model, prices and spend caps in Settings. Freehire search works without a Tavily key. Supply a Tavily key for routes using Tavily. CLI providers are disabled in account mode. Gmail and employer logins do not transfer. Use local mode for interactive employer challenges. Keep submission disabled.
+Profile review and import require no model key. For model-backed tasks such as writing each person enters their own Anthropic or OpenAI API key, supported model, prices and spend caps in Settings. Freehire and public employer boards need no search key. CLI providers are disabled in account mode. Gmail and employer logins do not transfer. Use local mode for interactive employer challenges. Keep submission disabled.
 
 The gateway verifies identity with Supabase Auth. The browser receives an opaque secure cookie and a tab binding. Sign back in after restart or at most one hour. Large archives use a single-use two-minute transfer ticket directly to Render. The limit is 50 MB compressed and 1 GiB expanded. Use only trusted archives. Checkpoints upload a verified archive under the user's token and publish its hash last. A changed active profile is checked about every two minutes. Busy queues or changing files can defer a checkpoint. Use **Back up now** after work settles and before signing out or replacing the disk. The disk wins when present. When missing, sign-in restores the last published snapshot. Re-enter provider keys after disk loss. Rotate credentials on suspected disclosure.
 

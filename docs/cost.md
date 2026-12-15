@@ -11,8 +11,6 @@ The offline test counts words and punctuation in serialized requests, including 
 | Synthetic measurement | Before | After |
 | --- | ---: | ---: |
 | Six changed lines, primary checker input | 7,116 token proxies across six requests | 1,511 in one request (79% fewer) |
-| Boilerplate-heavy Tavily excerpt, content field | 1,050 token proxies with the former 4,000-character slice | 8 after selecting the requirement (99% fewer on this fixture) |
-| Board-verified identity returned by Tavily | One model extraction | Zero extraction calls, one shared relevance judgment |
 | Short, repeated letter draft | A separate check for each repeated sentence | Exact text and citation decisions reused across drafts |
 | Cached 6,000-token prefix, one creation and one read | 12,000 input-token equivalents | 8,100 equivalents, saving $0.00039 at the Haiku floor |
 
@@ -30,7 +28,7 @@ No live provider usage, private-posting rubric gain or live fabrication-rejectio
 
 | Stage | Live work and evidence |
 | --- | --- |
-| Finder | Tavily basic-search credits, model extraction for new identities and a relevance judgment per verified identity. The relevance input preserves the original job identity and workplace, plus a bounded description. The raw listing remains available. Extraction strips HTML and boilerplate and sends at most 2,200 characters per new result. Relevance and requirement mapping use excerpts up to 6,500 characters. The benchmark preserves cross-arm observations while reusing verified identities within a finder pass. |
+| Finder benchmark | The benchmark reads public employer boards and pays for one relevance judgment per verified identity. The judge receives the job identity, workplace, and a bounded description. The raw listing stays available. |
 | Requirement map | The mapper sees the base and eligible profile observations once so it can identify undersold evidence. The host checks quotes against the source posting. |
 | Resume | The writer receives the mapped quotes, editable lines and eligible source IDs. Each edit carries the original index and source fact ID. Other visible bullets in that role cannot become the evidence for a replacement bullet. A mismatch, dropped original quantity or lost ownership cue withholds the rewrite. The checker assesses other changes to meaning. Grounded source lines and pure reorders incur zero checks. |
 | `resume_gate` | Haiku extracts criteria on a posting-cache miss and grades the rendered base and final proposal. A locked base-score cache serves repeated builds for the same posting, base and grading context in the private rubric cache. Extraction, grading and citation repairs share the application’s run ID, spending limits and stage. On a shared cache, the first config pays for a cold extraction and base grade. Later configs benefit from those hits. |
@@ -54,7 +52,6 @@ The cache admission rule looks for an identical tool/system prefix, optionally f
 | --- | --- |
 | `CAREER_TAILOR_MODEL`, `CAREER_COVER_MODEL` | Resume and cover writer overrides, including their revision writers. |
 | `CAREER_CHECK_MODEL`, `CAREER_RECHECK_MODEL` | Primary factual checker and independent high-risk checker. Each defaults to Haiku. They can be changed independently outside the matrix. |
-| `CAREER_FINDER_MODEL` | Finder extraction, independent of the opportunity reasoning model. Defaults to Haiku. |
 | `CAREER_RESUME_GATE`, `CAREER_RESUME_GATE_MARGIN` | Defaults are enabled and 2 additive points, rounding up the reported calibration MAE of about 1.4 points/document. A tailored resume must meet or exceed the margin. Use a nonnegative integer margin or set `CAREER_RESUME_GATE=0` to disable selection grading. |
 | `CAREER_PROMPT_CACHE=0` | Disable cache admission for an operator comparison. |
 | `CAREER_INPUT_USD_PER_MTOK`, `CAREER_OUTPUT_USD_PER_MTOK` | Operator rate floors. |
@@ -65,7 +62,7 @@ Five cold Haiku gates forecast **$0.0210** at 8,000 input and 1,800 output token
 
 ## Operator commands
 
-From the repository root, set the three private paths to the operator’s actual directories. Use fresh output directories. The forecast-only matrix needs the saved data and inputs and runs without provider credentials. For the paid commands, supply the Anthropic key through the environment. The finder also requires the Tavily key. The dollar limits below are example authorizations for the operator to choose.
+From the repository root, set the three private paths to the operator’s actual directories. Use fresh output directories. The forecast-only matrix needs the saved data and inputs and runs without provider credentials. For the paid commands, supply the Anthropic key through the environment. The dollar limits below are example authorizations for the operator to choose.
 
 ```sh
 cd backend

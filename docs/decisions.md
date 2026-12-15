@@ -18,8 +18,7 @@ Current policy uses public web discovery and Greenhouse boards. The browser is r
 - Remove rehearsal/sample workflows from the app; use test doubles only in automated tests.
 - Anthropic API key required for runtime execution. Setup is local and execution stays paused
   until the run contract, model/rates and spending limits have been reviewed.
-- Public web search defaults to Tavily with a separate API key; Anthropic server search is
-  an explicit legacy alternative. Greenhouse remains optional.
+- Opportunity supports Anthropic server search and configured Greenhouse boards.
   A dedicated Chromium-based browser is implemented with a single controlled worker.
 - Rich search filters guide discovery and produce visible per-filter checks; missing facts
   remain unknown. No invented metadata to make filters appear supported.
@@ -62,8 +61,6 @@ Planning did not spend API credit, reset allowances or perform LinkedIn browsing
   Measure unique relevant postings, live availability, duplicates, missing fields,
   total model-plus-search cost, latency, and blocks/manual interventions. Manually check
   the resulting links. A small smoke test cannot establish broad coverage or safety.
-- Tavily can be tested now after runtime configuration. An automated browser comparison
-  requires a browser adapter first; a manual Chrome baseline is possible immediately.
 - Astryx Butter light is now the selected theme in the main app. The existing
   navigation and layout remain; Outfit, a small Sarina brand detail, semantic theme
   tokens and Astryx controls provide the visual treatment. Fonts are served locally.
@@ -87,8 +84,7 @@ or workflow engine was added as part of the Butter UI change.
 
 One search returns a batch; do not schedule one query per requested result or
 require a pass through every alternative title. Initial context excludes resumes
-and biography. Skills and relevant memory load on demand. Tavily leads no longer
-require a nested extraction-model call. Read selected postings in a batch before
+and biography. Skills and relevant memory load on demand. Read selected postings in a batch before
 submission, validate exact quotes and source seniority, and explicitly distinguish
 readable pages from certified availability. Keep existing run history unchanged.
 

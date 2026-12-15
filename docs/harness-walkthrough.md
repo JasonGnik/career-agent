@@ -20,12 +20,11 @@ resume-assessment results; new runs use discovery-only results.
    settings, date and target count plus short system instructions and tool schemas.
 4. The model can request a search yielding a batch of up to ten leads. It does not
    need one search per job or one per alternative title. Follow-up queries are optional.
-5. Default `search_jobs` calls Tavily once and returns observed source excerpts and IDs.
-   There is no nested extraction-model call in this route.
-6. The model chooses promising source IDs and calls `read_postings` in a batch.
-   Tavily Extract fetches the pages. Main-posting content excludes LinkedIn's
-   Similar jobs and People also viewed sections. Failed reads remain unreadable;
-   explicit closure signals mark pages closed. Repeated reads reuse run-local data.
+5. `search_jobs` returns leads from configured Greenhouse boards or checks
+   known boards and optionally uses Anthropic server search.
+6. The model calls `read_postings` with selected source IDs. The reader checks
+   the employer feed for a matching posting. Missing listings and unsupported
+   links stay unreadable. Repeated reads reuse data from this run.
 7. `submit_jobs` supplies source-linked jobs, short search-match reasons, exact
    supporting quotes and unknowns. Code rejects unreadable/closed sources,
    unobserved URLs, duplicates, missing quotes and detected constraint conflicts.
@@ -52,7 +51,7 @@ never permission-changing instructions.
 | `agents/opportunity/system.md` | Short goal and boundaries; read on each run |
 | `agents/opportunity/skills/discovery/SKILL.md` | Optional procedural skill loaded by `load_skill` |
 | `agents/opportunity/skills/discovery/web-search.md` | Optional indexed-search reference |
-| `backend/src/career_agent/tavily_search.py` | Search leads, batch page reading, separate credit accounting |
+| `backend/src/career_agent/discovery.py` | Anthropic server search and posting checks against public employer feeds |
 | `backend/src/career_agent/postings.py` | Main-posting isolation, read/closure checks, seniority evidence |
 | `backend/src/career_agent/filters.py` | Structured filter checks and unknowns |
 | `backend/src/career_agent/providers.py` | Anthropic calls, tokens, rate-based cost and spend gates |
@@ -103,8 +102,7 @@ missing salary/dates with visible uncertainty. Entry/associate does not impose a
 zero-years rule, and no time-zone restriction is inferred from the candidate's city.
 Existing explicit salary, seniority and workplace requirements are not relaxed.
 
-The live caps still come from the ignored project `.env`. Search and extraction
-credits are reserved before calls and settled afterward. Unknown-charge failures
+The provider reserves model and server search costs before each call. Unknown-charge failures
 keep their reservation. The UI highlights the usage-based run cost, duration,
 token use and source/model requests; uncertain charges are explained when present.
 
@@ -118,10 +116,7 @@ An exact quote validates provenance, not all generated claims or match quality.
 `page_checked` means content was fetched and no explicit closure was detected. It
 **does not certify that applications remain open**. Missing salary, hiring geography,
 posting date and other evidence remain unknown. Source metadata may be incomplete
-or wrong. The page reader can fail on LinkedIn login/access challenges.
-
-Greenhouse is available for configured employers; the explicit legacy Anthropic
-search adapter still exists and web page inspection requires a Tavily key.
+or wrong. Opportunity can verify leads only on supported employer boards.
 
 The next comparison should measure relevant, usable jobs per run, exclusions,
 unknowns, latency and cost per useful job using the same criteria. Offline regressions
@@ -138,7 +133,7 @@ Cached readable pages remain available when the navigation allowance is exhauste
 - `backend/src/career_agent/research.py`: the separate company/recruiter loops,
   citation validation, scoped retrieval and source-backed memory writes.
 - `research_models.py`: report, contact, citation and tool argument schemas.
-- `research_sources.py`: metered public search and extraction, shared caches.
+- `research_sources.py` reads the saved posting and recent cached public pages.
 - `workflow_models.py` and `api.py`: explicit selected-job research requests.
 - `store.py`: immutable queue snapshots, company → recruiter dependency, shared
   experiment allowance; `worker.py` executes one queued task at a time.
