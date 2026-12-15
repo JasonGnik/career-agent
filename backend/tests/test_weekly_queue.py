@@ -413,3 +413,132 @@ def test_weekly_review_includes_low_and_unscored_picks_in_deck_order(store, monk
         store.put(SCOPE, 'apply_card', f'finder-{i}', dict(finder_id=i, status=status, job=job))
     snapshot = apply_deck.deck(store, SCOPE)
     assert snapshot['weekly_review_ids'] == [3, 1, 2]
+
+
+def office(db, job_id, location='Austin, TX', **fields):
+    add(db, job_id)
+    db.execute("UPDATE finder_jobs SET posting=json_patch(posting,?) WHERE id=?",
+               (json.dumps(dict(location=location, **fields)), job_id))
+
+
+@pytest.mark.parametrize('history', ['feedback', 'label', 'applied', 'weekly', 'legacy', 'card', 'application'])
+def test_weekly_filters_reposts_before_verification_but_keeps_another_office(store, history):
+    with store.db() as db:
+        office(db, 1, company='Acme Inc.', title='Sr. Nurse')
+        office(db, 2, 'Austin, Texas', title='Senior Nurse (Reposted)')
+        office(db, 3, 'Dallas, TX', title='Senior Nurse')
+        db.execute("UPDATE finder_jobs SET status='saved',feedback='yes' WHERE id=3")
+        if history == 'weekly':
+            db.execute("INSERT INTO weekly_picks VALUES (?, '2026-11-30', 1)", (SCOPE,))
+        elif history == 'legacy':
+            legacy_run(db, 1, '2026-11-30T12:00:00Z')
+        elif history == 'applied':
+            db.execute("UPDATE finder_jobs SET status='applied' WHERE id=1")
+        elif history == 'feedback':
+            db.execute("UPDATE finder_jobs SET status='skipped',feedback='no' WHERE id=1")
+    if history == 'label':
+        store.put(SCOPE, 'eval_label', '1', dict(job_id=1, label='no'))
+    elif history == 'card':
+        store.put(SCOPE, 'apply_card', 'finder-1', dict(finder_id=1, status='ready'))
+    elif history == 'application':
+        store.put(SCOPE, 'application', 'external', dict(status='interview',
+                  job=dict(company='Acme', title='Senior Nurse', location='Austin, TX')))
+    checked = []
+    result = queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda i: checked.append(i) is None)
+    assert checked == result['picked'] == [3]
+    assert result['total'] == 1
+
+
+def test_weekly_identity_ignores_foreign_and_offline_history_and_preserves_fallback(store):
+    with store.db() as db:
+        for i in range(1, 5):
+            office(db, i)
+        legacy_run(db, 1, scope='other')
+        legacy_run(db, 2, offline=True)
+        db.execute("INSERT INTO weekly_picks VALUES ('other','2026-11-30',3)")
+    job = dict(company='Acme', title='Engineer', location='Austin, TX')
+    store.put('other', 'application', 'external', dict(status='submitted', job=job))
+    store.put(SCOPE, 'application', 'draft', dict(status='prepared', job=job))
+    store.put(SCOPE, 'apply_card', 'demo', dict(offline=True, job=job))
+    checked = []
+
+    def verify(i):
+        checked.append(i)
+        return i != 1
+
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=verify)['picked'] == [2]
+    assert checked == [1, 2]
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY + timedelta(days=1),
+                             verify_live=lambda _: pytest.fail()) == {'total': 0, 'picked': []}
+
+
+def test_weekly_known_alias_and_provider_survive_title_change(store):
+    with store.db() as db:
+        office(db, 1)
+        office(db, 2, provider_id='board:42')
+        office(db, 3, provider_id='other:42', location='Dallas, TX')
+    store.put(SCOPE, 'application', 'external', dict(submitted_at='2026-11-01', status='withdrawn',
+              job=dict(provider_id='board:42', source_aliases=[{'url': 'https://boards.greenhouse.io/acme/jobs/1?ref=x'}])))
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [3]
+
+
+def test_weekly_rechecks_history_after_live_check(store):
+    with store.db() as db:
+        office(db, 1)
+        office(db, 2)
+
+    def verify(_):
+        Backlog(store, SCOPE).mark(2, 'no', '', status='skipped')
+        return True
+
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=verify)['picked'] == []
+    assert store.claim() is None
+
+
+def test_weekly_linked_application_blocks_repost_but_automatic_recheck_does_not(store):
+    with store.db() as db:
+        office(db, 1)
+        office(db, 2)
+        office(db, 3, 'Dallas, TX')
+        office(db, 4, 'Dallas, TX')
+        db.execute("UPDATE finder_jobs SET status='skipped',note='recheck: expired posting window' WHERE id=3")
+    store.put(SCOPE, 'application', 'finder-1', dict(status='applied'))
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [4]
+
+
+def test_weekly_partial_identity_and_different_specializations_stay_eligible(store):
+    with store.db() as db:
+        office(db, 1, 'Unknown', title='Chef')
+        office(db, 2, 'Unknown', title='Chef')
+        office(db, 3, 'Remote', title='C++ Developer (Remote)', company='示例')
+        office(db, 4, 'Remote', title='Repost: C++ Developer', company='示例')
+        office(db, 5, 'Remote', title='C# Developer', company='示例')
+        db.execute("UPDATE finder_jobs SET status='applied' WHERE id IN (1,3)")
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [2, 5]
+
+
+@pytest.mark.parametrize('path, eligible', [
+    ('/careers/search/?utm_source=board', True),
+    ('/jobs/search', True),
+    ('/careers/search?jobId=42', False),
+    ('/careers/search/42', False),
+])
+def test_weekly_distinguishes_shared_search_from_vacancy_links(store, path, eligible):
+    url = 'https://example.test' + path
+    with store.db() as db:
+        office(db, 1, title='Chef', apply_url=url)
+        office(db, 2, title='Accountant', apply_url=url)
+        db.execute("UPDATE finder_jobs SET status='applied' WHERE id=1")
+    result = queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)
+    assert result['picked'] == ([2] if eligible else [])
+
+
+def test_weekly_workday_requisition_survives_locale_and_slug_changes_per_tenant(store):
+    host = 'https://acme.wd1.myworkdayjobs.com'
+    path = '/fr-CA/External/job/Austin/Head-Cook_JR42'
+    with store.db() as db:
+        office(db, 1, title='Chef', url=host + '/en-US/External/job/Austin/Chef_JR42')
+        office(db, 2, title='Head Cook', url=host + path)
+        office(db, 3, title='Cook', url='https://other.wd1.myworkdayjobs.com' + path)
+        db.execute("UPDATE finder_jobs SET status='applied' WHERE id=1")
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [3]
