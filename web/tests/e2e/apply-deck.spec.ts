@@ -808,6 +808,29 @@ test('Y requests the draft immediately and keeps it for review before applying',
   expect(decisions).toBe(0);
 });
 
+test('editing the weekly target explains that it removes the interview’s daily limit', async ({page}) => {
+  const weekly: {limit:number; revision:number; daily_limit?:number} = {limit:70, revision:3, daily_limit:10};
+  await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:'a'}}));
+  await page.route('**/api/apply-deck', route => route.fulfill({json:{
+    cards:[], counts:{}, unprepared:0, cost_usd:0, submit_enabled:false, version:'a',
+    weekly:{...weekly, monday:'2026-12-07', found:1, picked:1},
+  }}));
+  await page.route('**/api/apply-deck/weekly-target', route => {
+    delete weekly.daily_limit;
+    weekly.limit = 100;
+    weekly.revision++;
+    return route.fulfill({json:weekly});
+  });
+  await page.goto('/apply');
+  await expect(page.getByText('10 per day')).toBeVisible();
+  await page.getByRole('button', {name:'Edit weekly target'}).click();
+  await expect(page.getByText(/removes the daily limit/)).toBeVisible();
+  await page.getByRole('spinbutton', {name:'Weekly target'}).fill('100');
+  await page.getByRole('button', {name:'Save', exact:true}).click();
+  await expect(page.getByText(/1 of 100 picked/)).toBeVisible();
+  await expect(page.getByText(/10 per day/)).toHaveCount(0);
+});
+
 for (const width of [1280, 390]) {
   test(`weekly target preserves picks, handles failed saves and fits at ${width}px`, async ({page}) => {
     await page.setViewportSize({width, height: 844});

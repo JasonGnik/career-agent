@@ -1,0 +1,89 @@
+import { expect, test } from '@playwright/test';
+
+test('résumé, multi-field dictation, chip correction and explicit confirmation lead to Finder', async ({ page }) => {
+  await page.addInitScript(() => {
+    class Recognition {
+      onresult!: (event: unknown) => void;
+      start() {
+        this.onresult({ results: [Object.assign([{ transcript: 'I want hybrid jobs, 20 per week. Send answer.' }], { isFinal: true })] });
+      }
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: Recognition });
+  });
+  const fields = {
+    legal_name: { label: 'Legal name', group: 'About you', kind: 'text', options: {} },
+    work_modes: { label: 'Work modes', group: 'Location and pay', kind: 'multi', options: { hybrid: 'Hybrid', remote: 'Remote' } },
+    picks: { label: 'Jobs to review', group: 'Review pace', kind: 'number', options: {} },
+    period: { label: 'Review period', group: 'Review pace', kind: 'choice', options: { week: 'Week' } },
+    skip: { label: 'Skip jobs', group: 'Search settings', kind: 'multi', options: { seen: 'Seen' }, reason: 'Avoid duplicates.' },
+  };
+  const values: Record<string, unknown> = { skip: ['seen'] };
+  const requests: unknown[] = [];
+  await page.route('**/api/profile/import/resume', route => {
+    values.legal_name = 'Ada Example';
+    return route.fulfill({ json: {} });
+  });
+  await page.route('**/api/profile/intake', route => {
+    const body = route.request().postDataJSON();
+    if (body) requests.push(body);
+    const updates = body?.text ? { picks: 20, period: 'week', work_modes: ['hybrid'] } : body?.edits ?? {};
+    Object.assign(values, updates);
+    return route.fulfill({ json: {
+      fields, values, issues: {}, optional: [], missing: Object.keys(fields).filter(id => !(id in values)),
+      changed: Object.keys(updates), confirmed: !!body?.confirm,
+    } });
+  });
+  await page.goto('/interview');
+  const conversation = page.getByRole('region', { name: 'Interview conversation' });
+  await expect(conversation.getByRole('button', { name: 'Legal name' })).toBeVisible();
+  await page.getByLabel('Resume file').setInputFiles({
+    name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('Ada Example'),
+  });
+  await expect(conversation.getByRole('button', { name: /Legal name.*Ada Example/ })).toBeVisible();
+  await expect(conversation.getByRole('button', { name: 'Work modes' })).toBeVisible();
+  await conversation.getByRole('button', { name: 'Dictate' }).click();
+  await conversation.getByRole('button', { name: /Work modes.*Hybrid/ }).click();
+  await conversation.getByRole('button', { name: 'Remote', exact: true }).click();
+  await conversation.getByRole('button', { name: 'Save answer' }).click();
+  await expect(conversation.getByRole('button', { name: /Work modes.*Hybrid, Remote/ })).toBeVisible();
+  await page.reload();
+  await conversation.getByText(/Review defaults/).click();
+  await expect(conversation.getByText('Avoid duplicates.')).toBeVisible();
+  await conversation.getByRole('button', { name: /Confirm profile/ }).click();
+  await expect(page).toHaveURL(/\/finder$/);
+  expect(requests).toEqual([
+    { text: 'I want hybrid jobs, 20 per week.', focus: 'work_modes' },
+    { edits: { work_modes: ['hybrid', 'remote'] } },
+    { confirm: true },
+  ]);
+});
+
+test('hands-free dictation waits for the next prompt and stops after spoken confirmation', async ({ page }) => {
+  await page.addInitScript(() => {
+    const replies = ['100 per week, send answer.', 'Confirm profile, send answer.'];
+    class Recognition {
+      onresult!: (event: unknown) => void;
+      start() {
+        this.onresult({ results: [Object.assign([{ transcript: replies.shift() }], { isFinal: true })] });
+      }
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: Recognition });
+  });
+  const requests: unknown[] = [];
+  await page.route('**/api/profile/intake', route => {
+    const body = route.request().postDataJSON();
+    if (body) requests.push(body);
+    return route.fulfill({ json: {
+      fields: { picks: { group: 'Review pace', label: 'Jobs to review', kind: 'number', options: {} } },
+      values: body ? { picks: 100, period: 'week' } : {}, missing: body ? [] : ['picks'],
+      issues: {}, optional: [], changed: body ? ['picks'] : [], confirmed: !!body?.confirm,
+    } });
+  });
+  await page.goto('/interview');
+  await page.getByLabel('Keep listening between replies').check();
+  await page.getByRole('button', { name: 'Dictate' }).click();
+  await expect(page).toHaveURL(/\/finder$/);
+  expect(requests).toEqual([{ text: '100 per week,', focus: 'picks' }, { confirm: true }]);
+});

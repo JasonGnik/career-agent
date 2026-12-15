@@ -124,7 +124,7 @@ def walkthrough(page, store, evidence):
         shot(f'apply-{provider}')
 
     page.set_default_timeout(6000)
-    page.goto(BASE + '/interview')
+    page.goto(BASE + '/interview#documents')
     expect(page.get_by_text('Start with your résumé')).to_be_visible()
     shot('01-onboarding')
     click('Continue')

@@ -16,6 +16,7 @@ test('landing and optional interview prompts', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Application review' })).toBeVisible();
   await capture(page, '01-landing');
   await page.getByRole('link', { name: 'Start the interview' }).click();
+  await page.getByRole('link', { name: 'Interview topics' }).click();
   await page.getByRole('button', { name: /Optional/ }).click();
   await page.getByText(/what was the action/).click();
   const answer = page.getByRole('textbox', { name: 'Your answer' });

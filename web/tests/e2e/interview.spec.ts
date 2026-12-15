@@ -41,7 +41,7 @@ async function setup(page: Page, locations = '', saved: Record<string, string> =
     } else return route.abort();
     return route.fulfill({ json: {} });
   });
-  await page.goto('/interview');
+  await page.goto('/interview#' + (Object.keys(saved).length || locations ? 'remaining' : 'documents'));
   return { writes, payloads };
 }
 
@@ -273,7 +273,7 @@ test('returning users see only open questions, then missing facts from the deck'
   await click(page, 'Send answer');
   await expect(page.getByRole('group', { name: 'Can you travel?' })).toBeVisible();
   await page.goto('about:blank');
-  await page.goto('/interview');
+  await page.goto('/interview#remaining');
   await expect(page.getByRole('group', { name: 'Can you travel?' })).toBeVisible();
   await expect(page.getByText('Saved in your profile (11)')).toBeVisible();
   expect(writes).toEqual(['POST profile/onboarding/answers']);

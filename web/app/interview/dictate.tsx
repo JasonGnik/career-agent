@@ -14,7 +14,7 @@ type Speech = {
 };
 export type SpeechWindow = Window & { SpeechRecognition?: new () => Speech; webkitSpeechRecognition?: new () => Speech };
 
-export function useDictation(value: string, onChange: (value: string) => void) {
+export function useDictation(value: string, onChange: (value: string) => void, onSend?: (answer: string) => void) {
   const speech = useRef<Speech | null>(null);
   const [recording, setRecording] = useState(false);
   const [notice, setNotice] = useState('');
@@ -51,7 +51,17 @@ export function useDictation(value: string, onChange: (value: string) => void) {
       session.onresult = ({ results }) => {
         if (speech.current !== session) return;
         const transcript = Array.from(results, result => result[0].transcript.trim()).join(' ');
-        onChange([value, transcript].filter(Boolean).join(' '));
+        const answer = [value, transcript].filter(Boolean).join(' ');
+        if (onSend && results[results.length - 1]?.isFinal && /^stop dictation[.!?]?$/i.test(answer)) {
+          finish();
+          session.abort();
+          onChange('');
+        } else if (onSend && results[results.length - 1]?.isFinal && /\bsend answer[.!?]?$/i.test(answer)) {
+          const text = answer.replace(/\bsend answer[.!?]?$/i, '').trim();
+          finish();
+          session.abort();
+          if (text) onSend(text);
+        } else onChange(answer);
       };
       session.onend = () => { if (speech.current === session) finish(); };
       session.onerror = () => { if (speech.current === session) finish(fallback); };
@@ -73,5 +83,5 @@ export function useDictation(value: string, onChange: (value: string) => void) {
     </>;
   }
 
-  return { mic, recording };
+  return { mic, recording, toggle };
 }

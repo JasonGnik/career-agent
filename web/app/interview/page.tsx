@@ -17,6 +17,7 @@ import { displayAnswer, profileQueue } from './queue';
 import { items, Reply, workplaces, type Field } from './reply';
 import '../settings/settings.css';
 import './interview.css';
+import { IntakeChat } from './intake-chat';
 import { useVoiceInterview } from './voice-interview';
 
 const topics = {
@@ -87,6 +88,18 @@ function Exchange({ prompt, reply, confirmation }: Turn) {
 }
 
 export default function InterviewPage() {
+  const [advanced, setAdvanced] = useState<boolean>();
+  useEffect(() => {
+    const readTopic = () => setAdvanced(Object.hasOwn(topics, location.hash.slice(1)));
+    readTopic();
+    window.addEventListener('hashchange', readTopic);
+    return () => window.removeEventListener('hashchange', readTopic);
+  }, []);
+  if (advanced === undefined) return null;
+  return advanced ? <InterviewTopics /> : <IntakeChat />;
+}
+
+function InterviewTopics() {
   const router = useRouter();
   const { settings, setSettings, error: settingsError } = useSettings();
   const [topic, setTopic] = useState<Topic>('documents');
@@ -281,6 +294,7 @@ export default function InterviewPage() {
     <main className="interview">
       <header>
         <h1>Career interview</h1>
+        <a href="/interview">Back to chat</a>
         <select data-career-choice="topic" aria-label="Interview topic" value={topic} disabled={busy}
           onChange={e => navigate(e.target.value as Topic)}>
           {Object.entries(topics).map(([id, title]) => <option key={id} value={id}>{title}</option>)}

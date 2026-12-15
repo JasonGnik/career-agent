@@ -62,6 +62,13 @@ export async function mockWorkspace(page: Page) {
     if (method === 'GET' && path === '/api/state') {
       return reply({ applications: history });
     }
+    if (method === 'GET' && path === '/api/profile/intake/status') return reply({ started: false });
+    if (method === 'GET' && path === '/api/profile/intake') {
+      return reply({
+        fields: { legal_name: { label: 'Legal name', description: 'First and last name.', group: 'About you', kind: 'text', options: {} } },
+        values: {}, issues: {}, missing: ['legal_name'], optional: [], confirmed: false,
+      });
+    }
     if (method === 'GET' && path === '/api/profile/onboarding') {
       return reply({ questions: [], documents: [], policy: { daily_apply_cap: 10, autonomy_level: 'approve_every' } });
     }

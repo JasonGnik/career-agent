@@ -15,3 +15,13 @@ test('tracker filters its eight recorded applications from home', async ({ page 
   }
   expect(writes).toEqual([]);
 });
+
+test('home leads new users to the interview and existing users to Finder', async ({ page }) => {
+  let started = false;
+  await page.route('**/api/profile/intake/status', route => route.fulfill({ json: { started } }));
+  await page.goto('/');
+  await expect(page.locator('.hero-actions .primary-button')).toHaveAttribute('href', '/interview');
+  started = true;
+  await page.reload();
+  await expect(page.locator('.hero-actions .primary-button')).toHaveAttribute('href', '/finder?view=applications');
+});
