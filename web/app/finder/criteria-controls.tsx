@@ -1,8 +1,8 @@
-import { useId, useRef, useState, type CSSProperties } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { suggestions } from './selections';
 
-export function Chip({label, pressed, onClick}: {label: string; pressed: boolean; onClick: () => void}) {
-  return <button type="button" aria-pressed={pressed} onClick={onClick}>{label}</button>;
+export function Chip({label, pressed, onClick, disabled}: {label: string; pressed: boolean; disabled?: boolean; onClick: () => void}) {
+  return <button type="button" disabled={disabled} aria-pressed={pressed} onClick={onClick}>{label}</button>;
 }
 
 export function RemovableChip({label, pressed, onToggle, onRemove}: {
@@ -15,8 +15,8 @@ export function RemovableChip({label, pressed, onToggle, onRemove}: {
   </span>;
 }
 
-export function AddChoice({noun, choices, selected, onAdd}: {
-  noun: string; choices: string[]; selected: string[]; onAdd: (value: string) => void;
+export function AddChoice({noun, choices, selected, onAdd, maxLength = 120}: {
+  noun: string; maxLength?: number; choices: string[]; selected: string[]; onAdd: (value: string) => void;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -39,7 +39,7 @@ export function AddChoice({noun, choices, selected, onAdd}: {
       + Add {noun}</button>
     {open && <div className="finder-popover">
       <input autoFocus role="combobox" aria-label={'Search or add a ' + noun} aria-expanded={true} aria-autocomplete="list"
-        aria-controls={id} aria-activedescendant={index >= 0 ? id + '-' + index : undefined} maxLength={120}
+        aria-controls={id} aria-activedescendant={index >= 0 ? id + '-' + index : undefined} maxLength={maxLength}
         placeholder={'Search or add a ' + noun} value={text}
         onChange={e => {setText(e.target.value); setIndex(-1);}}
         onKeyDown={e => {
@@ -65,13 +65,8 @@ export function AddChoice({noun, choices, selected, onAdd}: {
   </div>;
 }
 
-export function Range({label, value, max, min, step, display, onChange}: {
-  label: string; value: number; min: number; max: number; step: number; display: string; onChange: (value: number) => void;
-}) {
-  const id = useId();
-  return <div className="finder-range"><div><label htmlFor={id} className="rv-kicker">{label}</label>
-    <output htmlFor={id}>{display}</output></div>
-    <input id={id} type="range" min={min} max={max} step={step} value={value} aria-valuetext={display}
-      style={{'--range-fill': ((value - min) / (max - min) * 100) + '%'} as CSSProperties}
-      onChange={e => onChange(e.target.valueAsNumber)} /></div>;
+export function Group({label, children}: {label: string; children: ReactNode}) {
+  return <div role="group" aria-label={label} className="finder-group">
+    <span className="rv-kicker">{label}</span>
+    <div className="rv-pills finder-choices">{children}</div></div>;
 }

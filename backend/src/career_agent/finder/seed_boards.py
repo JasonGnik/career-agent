@@ -5,7 +5,7 @@ from pathlib import Path
 from time import sleep
 
 from .. import employer_boards
-from .criteria import JobRecord, matches_title, title_patterns
+from .criteria import JobRecord
 from .job_key import readable_company
 
 SEED_FILE = Path(__file__).with_name('seed_boards.txt')
@@ -52,7 +52,6 @@ class SeedBoards:
 
     def search(self, query, criteria, budget):
         titles = (query,) if isinstance(query, str) else query
-        patterns = budget.patterns if budget.patterns is not None else title_patterns(criteria, titles)
         seeds = self.seeds if self.seeds is not None else load_seeds(
             criteria, known=self.history() if self.history else ())
         paused = set()
@@ -66,7 +65,7 @@ class SeedBoards:
             rows, errors = self.feed(ats, token)
             if any(error.get('reason') == 'HTTP 429' for error in errors):
                 paused.add(ats)
-            matches = [row for row in rows if matches_title(row.get('title') or '', patterns)]
+            matches = rows
             budget.event('feed_fetch', board=f'{ats}:{token}', listed=len(rows), scanned=len(rows),
                          title_matches=len(matches), errors=errors)
             jobs = []

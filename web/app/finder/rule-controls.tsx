@@ -1,0 +1,194 @@
+import type { FinderRules, RuleCatalog, RuleOption } from '../types';
+import { AddChoice, Chip, Group, RemovableChip } from './criteria-controls';
+import { toggle } from './selections';
+
+type Controls = {rules: FinderRules; catalog: RuleCatalog; update: (changes: Partial<FinderRules>) => void};
+
+function Select({label, options, value, empty, onChange}: {
+  label: string; options: RuleOption[]; value: string; empty?: string; onChange: (value: string) => void;
+}) {
+  return <label className="finder-inline">{label}
+    <select value={value} onChange={e => onChange(e.target.value)}>
+      {empty && <option value="">{empty}</option>}
+      {options.map(o => <option key={o.const} value={o.const} title={o.description}>{o.title}</option>)}
+    </select>
+  </label>;
+}
+
+function Chips({label, options, values, onChange, allowEmpty = false}: {
+  label: string; options: RuleOption[]; values: string[]; onChange: (values: string[]) => void; allowEmpty?: boolean;
+}) {
+  return <Group label={label}>{options.map(o => <Chip key={o.const} label={o.title} pressed={values.includes(o.const)}
+    disabled={!allowEmpty && values.length === 1 && values.includes(o.const)}
+    onClick={() => onChange(toggle(values, o.const))} />)}</Group>;
+}
+
+function nameFor(options: RuleOption[], key: string) {
+  return options.find(o => o.const === key)?.title ?? key;
+}
+
+function MoveUp<T>({label, items, index, onMove}: {
+  label: string; items: T[]; index: number; onMove: (items: T[]) => void;
+}) {
+  if (!index) return null;
+  return <button type="button" aria-label={'Move up ' + label} onClick={() => {
+    const next = [...items];
+    [next[index - 1], next[index]] = [items[index], items[index - 1]];
+    onMove(next);
+  }}>↑</button>;
+}
+
+function Locations({rules: {locations: {tiers}}, catalog, update}: Controls) {
+  const places = catalog.place.oneOf;
+  const selected = new Set(tiers.flat());
+  const unused = places.filter(o => !selected.has(o.const));
+  return <Group label="Locations">
+    <small>Earlier tiers rank higher. Places in the same tier tie.</small>
+    {tiers.map((tier, i) => <div className="finder-rule-row finder-tier" key={i}>
+      <span>Tier {i + 1}</span>
+      <MoveUp label={'tier ' + (i + 1)} items={tiers} index={i} onMove={tiers => update({locations: {tiers}})} />
+      {tier.map(place => <RemovableChip key={place} label={nameFor(places, place)}
+        onRemove={() => update({locations: {tiers: tiers.map(t => t.filter(p => p !== place)).filter(t => t.length)}})} />)}
+      {unused.length > 0 && <Select label={'Add to tier ' + (i + 1)} value="" options={unused} empty="Choose place"
+        onChange={place => update({locations: {tiers: tiers.map(t => t === tier ? [...t, place] : t)}})} />}
+    </div>)}
+    {unused.length > 0 && <Select label={tiers.length ? 'Add next tier' : 'Add location'} value="" options={unused}
+      empty="Choose place" onChange={place => update({locations: {tiers: [...tiers, [place]]}})} />}
+  </Group>;
+}
+
+const stances = [{const: 'wanted', title: 'Wanted'}, {const: 'nearby', title: 'Nearby'}, {const: 'excluded', title: 'Excluded'}];
+
+function Families({rules: {families, levels}, catalog, update}: Controls) {
+  const selected = new Set([...families.wanted, ...families.nearby, ...families.excluded,
+    ...levels.family_limits.map(limit => limit.family)]);
+  const available = catalog.job_family.oneOf.filter(o => !selected.has(o.const));
+  function limits(family: string, max_level: string) {
+    const other = levels.family_limits.filter(row => row.family !== family);
+    return {...levels, family_limits: max_level ? [...other, {family, max_level}] : other};
+  }
+  function move(family: string, stance: string) {
+    const set = (key: 'wanted' | 'nearby' | 'excluded') => stance === key
+      ? [...families[key], family] : families[key].filter(item => item !== family);
+    update({families: {...families, wanted: set('wanted'), nearby: set('nearby'), excluded: set('excluded')},
+      levels: stance === 'excluded' || !stance ? limits(family, '') : levels});
+  }
+  return <Group label="Job families">
+    <small>Finder checks titles and duties. Wanted families rank above nearby ones. Unknown families stay in the results.</small>
+    {catalog.job_family.oneOf.filter(o => selected.has(o.const)).map(({const: family, title: name}) => {
+      const stance = families.wanted.includes(family) ? 'wanted' : families.nearby.includes(family) ? 'nearby'
+        : families.excluded.includes(family) ? 'excluded' : '';
+      return <div className="finder-rule-row" key={family} role="group" aria-label={name} data-stance={stance}>
+        <RemovableChip label={name} onRemove={() => move(family, '')} />
+        <Select label="Match" options={stances} value={stance} empty={stance ? undefined : 'Unlisted'}
+          onChange={value => move(family, value)} />
+        {stance !== 'excluded' && <Select label="Up to" options={catalog.level.oneOf} empty="Any level"
+          value={levels.family_limits.find(row => row.family === family)?.max_level ?? ''}
+          onChange={level => update({levels: limits(family, level)})} />}
+      </div>;
+    })}
+    {available.length > 0 && <Select label="Add family" options={available} value="" empty="Choose family"
+      onChange={family => move(family, 'wanted')} />}
+    <Select label="Other known families" options={catalog.unlisted_action.oneOf} value={families.unlisted_action}
+      onChange={unlisted_action => update({families: {...families, unlisted_action}})} />
+  </Group>;
+}
+
+function Ranking({rules: {ranking: {order}}, catalog, update}: Controls) {
+  const keys = catalog.rank_key.oneOf;
+  const available = keys.filter(o => !order.includes(o.const));
+  return <Group label="Ranking">
+    <small>Sort by the first choice, then break ties with the next.</small>
+    {order.map((key, i) => {
+      const name = nameFor(keys, key);
+      return <div key={key} className="finder-rule-row">
+        <span>{i + 1}. {name}</span>
+        <MoveUp label={name} items={order} index={i} onMove={order => update({ranking: {order}})} />
+        {order.length > 1 && <button type="button" aria-label={'Remove ' + name}
+          onClick={() => update({ranking: {order: toggle(order, key)}})}>×</button>}
+      </div>;
+    })}
+    {available.length > 0 && <Select label="Add tie-breaker" options={available} empty="Choose priority" value=""
+      onChange={key => update({ranking: {order: [...order, key]}})} />}
+  </Group>;
+}
+
+const halfYears = (max: number) => Array.from({length: 2 * max + 1}, (_, i) => ({const: String(i / 2), title: String(i / 2)}));
+const pay = Array.from({length: 101}, (_, i) => ({const: String(i * 5000), title: i ? '$' + i * 5 + ',000' : 'No minimum'}));
+
+export function RuleControls(props: Controls) {
+  const {rules, catalog, update} = props;
+  const {levels, years, travel, work_authorization: auth, clearance, degree, excluded_companies: companies} = rules;
+  const buckets = catalog.travel_bucket.oneOf;
+  const index = (key: string) => buckets.findIndex(o => o.const === key);
+  const exclude = (company: string) => update({excluded_companies: toggle(companies, company)});
+  return <>
+    <Families {...props} />
+    <Locations {...props} />
+    <Chips label="Workplace" options={catalog.mode.oneOf} values={rules.work_modes} onChange={work_modes => update({work_modes})} />
+    <Group label="Pay and age">
+      <Select label="Minimum annual USD" options={pay} value={String(rules.pay.minimum_annual_usd)}
+        onChange={value => update({pay: {minimum_annual_usd: Number(value)}})} />
+      <Select label="Posted within" options={catalog.posted_window.oneOf} value={rules.posting_age}
+        onChange={posting_age => update({posting_age})} />
+    </Group>
+    <details className="finder-more">
+      <summary>Experience and travel<span>{years ? 'Up to ' + (years.experience + years.stretch) + ' years' : 'Any experience'} · {nameFor(buckets, travel.cut_above)} max</span></summary>
+      <Group label="Experience">
+        <Select label="Years of experience" options={halfYears(40)} value={String(years?.experience ?? '')} empty="Any"
+          onChange={value => update({years: value ? {stretch: 0, read_range_as: 'low_end', ...years, experience: Number(value)} : null})} />
+        {years && <>
+          <Select label="Extra years" options={halfYears(10)} value={String(years.stretch)}
+            onChange={value => update({years: {...years, stretch: Number(value)}})} />
+          <Select label="Years range" options={catalog.range_reading.oneOf} value={years.read_range_as}
+            onChange={read_range_as => update({years: {...years, read_range_as}})} />
+        </>}
+      </Group>
+      <Chips label="Site levels" options={catalog.level.oneOf} values={levels.keep}
+        onChange={keep => update({levels: {...levels, keep}})} />
+      <Group label="Travel">
+        <Select label="Maximum travel" options={buckets} value={travel.cut_above}
+          onChange={cut_above => update({travel: {...travel, cut_above,
+            rank_lower_above: index(travel.rank_lower_above) > index(cut_above) ? cut_above : travel.rank_lower_above}})} />
+        <Select label="Rank lower above" options={buckets.slice(0, index(travel.cut_above) + 1)} value={travel.rank_lower_above}
+          onChange={rank_lower_above => update({travel: {...travel, rank_lower_above}})} />
+        <Select label="Travel range" options={catalog.range_reading.oneOf} value={travel.read_range_as}
+          onChange={read_range_as => update({travel: {...travel, read_range_as}})} />
+      </Group>
+    </details>
+    <details className="finder-more">
+      <summary>Employment and qualifications</summary>
+      <Chips label="Employment" options={catalog.employment_type.oneOf} values={rules.employment_types}
+        onChange={employment_types => update({employment_types})} />
+      <Group label="Authorization">
+        <Select label="US work status" options={catalog.authorization_status.oneOf} empty="Unspecified" value={auth?.status ?? ''}
+          onChange={status => update({work_authorization: status ? {status, needs_sponsorship: auth?.needs_sponsorship ?? false} : null})} />
+        {auth && <Chip label="I need sponsorship" pressed={auth.needs_sponsorship}
+          onClick={() => update({work_authorization: {...auth, needs_sponsorship: !auth.needs_sponsorship}})} />}
+      </Group>
+      <Group label="Clearance">
+        <Select label="Active clearance" options={catalog.clearance_level.oneOf} empty="Unspecified" value={clearance?.held ?? ''}
+          onChange={held => update({clearance: held ? {held, will_obtain: clearance?.will_obtain ?? true} : null})} />
+        {clearance && <Chip label="Willing to obtain clearance" pressed={clearance.will_obtain}
+          onClick={() => update({clearance: {...clearance, will_obtain: !clearance.will_obtain}})} />}
+      </Group>
+      <Group label="Education">
+        <Select label="Highest degree" options={catalog.degree_level.oneOf} empty="Unspecified" value={degree?.held ?? ''}
+          onChange={held => update({degree: held ? {held, equivalent_experience_ok: degree?.equivalent_experience_ok ?? true} : null})} />
+        {degree && <Chip label="Accept equivalent experience" pressed={degree.equivalent_experience_ok}
+          onClick={() => update({degree: {...degree, equivalent_experience_ok: !degree.equivalent_experience_ok}})} />}
+      </Group>
+    </details>
+    <details className="finder-more">
+      <summary>Ranking and history<span>{nameFor(catalog.rank_key.oneOf, rules.ranking.order[0])}</span></summary>
+      <Ranking {...props} />
+      <Chips label="Skip jobs" options={catalog.skip_status.oneOf} values={rules.skip} allowEmpty onChange={skip => update({skip})} />
+      <Chips label="Show company history" options={catalog.history_tag.oneOf} values={rules.company_history_tags} allowEmpty
+        onChange={company_history_tags => update({company_history_tags})} />
+      <Group label="Exclusions">
+        {companies.map(company => <RemovableChip key={company} label={company} onRemove={() => exclude(company)} />)}
+        {companies.length < 50 && <AddChoice noun="company" choices={[]} selected={companies} maxLength={80} onAdd={exclude} />}
+      </Group>
+    </details>
+  </>;
+}

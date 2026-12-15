@@ -14,7 +14,7 @@ from .job_key import readable_company
 from .linkedin_guest import LinkedInGuest
 from .seed_boards import SeedBoards
 from .public_boards import PublicBoards
-from .criteria import Criteria, JobRecord, matches_title, title_patterns
+from .criteria import Criteria, JobRecord
 
 DOMAINS = {
     'greenhouse_site_search': ('job-boards.greenhouse.io', 'boards.greenhouse.io'),
@@ -27,7 +27,6 @@ class BranchBudget:
     searches: int
     stopped: Callable[[], bool]
     event: Callable
-    patterns: frozenset[frozenset[str]] | None = None
     end_reason: str | None = None
     priority: Callable[[JobRecord], float] | None = None
 
@@ -78,7 +77,6 @@ class BoardSource:
 
     def search(self, query, criteria, budget):
         sites = ' OR '.join(f'site:{domain}' for domain in self.domains)
-        patterns = budget.patterns if budget.patterns is not None else title_patterns(criteria, [query])
         seen = set()
         qualifiers = ['', *criteria.locations, *(['remote'] if criteria.remote_ok else []),
                       *criteria.must_have_keywords]
@@ -97,16 +95,17 @@ class BoardSource:
                     return
                 seen.add(board.key)
                 rows, errors = self.feed(board.ats, board.board, eu=board.eu)
-                matches = [row for row in rows if matches_title(row.get('title') or '', patterns)]
+                listings = [row for row in rows if isinstance(row, dict)
+                            and all(field_text(row.get(key)) for key in ('url', 'title', 'company'))]
                 budget.event('feed_fetch', board=board.label, discovery_url=url, listed=len(rows), scanned=len(rows),
-                             title_matches=len(matches), errors=errors)
+                             title_matches=len(listings), errors=errors)
                 for error in errors:
                     reason = error['reason']
                     status = reason.removeprefix('HTTP ')
                     budget.event('feed_error', board=board.label, board_token=board.board, reason=reason,
                                  http_status=int(status) if reason.startswith('HTTP ') and status.isdigit() else None,
                                  error_type=error.get('error_type'))
-                for row in matches:
+                for row in listings:
                     if budget.stopped():
                         return
                     listed = employer_boards.posting_board(row.get('url'))
@@ -117,9 +116,9 @@ class BoardSource:
                         budget.event('filter_reject', **identity, reason='feed posting identity mismatch')
                         continue
                     yield JobRecord(company=readable_company(row['company'], token=row['company'] == board.board),
-                                    company_token=board.board, title=row['title'], location=row['location'],
+                                    company_token=board.board, title=row['title'], location=field_text(row.get('location')),
                                     url=row['url'], posted_at=field_text(row.get('source_posted_at')) or None,
-                                    description=row['description'], route=self.route, board=board.label,
+                                    description=field_text(row.get('description')), route=self.route, board=board.label,
                                     remote_status=workplace(row.get('remote_status')), discovery_url=url,
                                     posting_flag=bool(row.get('posting_flag')),
                                     employment_type=field_text(row.get('employment_type')) or None,

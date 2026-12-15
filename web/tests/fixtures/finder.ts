@@ -1,17 +1,43 @@
 import type { FinderCriteria, FinderOptions, FinderJob, FinderProfile } from '../../app/types';
 
-// Small API fixture. The live catalog comes entirely from GET /finder/options.
+function choices(values: Record<string, string>) {
+  return {oneOf: Object.entries(values).map(([value, title]) => ({const: value, title}))};
+}
+
 export const options: FinderOptions = {
   roles: {'Forward Deployed Engineer': ['Forward Deployed Engineer', 'Deployment Engineer'], 'Data Analyst': ['Data Analyst']},
-  cities: ['Chicago, IL', 'New York, NY', 'San Francisco Bay Area', 'Austin, TX'], workplace: ['On-site', 'Hybrid', 'Remote'],
-  remote_regions: {US: ['US'], 'US & Canada': ['US','Canada'], Anywhere: []},
-  experience_levels: ['Entry', 'Associate'],
-  posted_within: {'Any time': null, 'Past week': 7}, routes: {greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby',
+  routes: {greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby',
     freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest'},
+  rule_schema: {$defs: {
+    place: choices({chicago_il:'Chicago, IL', new_york_ny:'New York, NY', austin_tx:'Austin, TX', remote_us:'Remote (US)'}),
+    mode: choices({on_site:'On-site', hybrid:'Hybrid', remote:'Remote'}),
+    level: choices({entry_level:'Entry level', associate:'Associate'}),
+    travel_bucket: choices({t0_10:'0–10%', t11_25:'11–25%', t41_60:'41–60%', t61_100:'61–100%'}),
+    range_reading: choices({low_end:'Low end', high_end:'High end'}),
+    job_family: choices({data_analyst:'Data analyst', sales_engineer:'Sales engineer'}),
+    unlisted_action: choices({keep_ranked_last:'Keep, rank last', cut:'Cut it'}),
+    authorization_status: choices({work_visa_holder:'Work visa holder'}),
+    clearance_level: choices({none:'None', secret:'Secret'}),
+    degree_level: choices({associate:'Associate degree'}),
+    employment_type: choices({full_time:'Full-time', temporary:'Temporary'}),
+    skip_status: choices({seen:'Already seen', declined:'Declined', applied:'Applied'}),
+    history_tag: choices({seen_before:'Seen before', applied_before:'Applied before'}),
+    posted_window: choices({any:'Any time', d7:'7 days'}),
+    rank_key: choices({family_stance:'Wanted family first', location_tier:'Preferred place first', higher_pay:'Higher pay first'}),
+  }},
 };
 export const criteria: FinderCriteria = {role_list: Object.keys(options.roles), role_categories: ['Forward Deployed Engineer'],
-  custom_roles: [], cities: ['Chicago, IL'], workplace: ['On-site','Hybrid','Remote'], remote_regions: ['US'], experience_levels: [],
-  prefer_startups: false, salary_min: 0, posted_within_days: null, target_count: 20, routes: ['freehire_search']};
+  custom_roles: [], auto_apply_only: true, routes: ['freehire_search'],
+  rule_profile: {
+    locations: {tiers: [['chicago_il'], ['remote_us']]}, work_modes: ['on_site', 'hybrid', 'remote'],
+    travel: {cut_above: 't61_100', rank_lower_above: 't61_100', read_range_as: 'high_end'},
+    years: null, levels: {keep: ['entry_level', 'associate'], family_limits: []},
+    families: {wanted: [], nearby: [], excluded: [], unlisted_action: 'keep_ranked_last'},
+    pay: {minimum_annual_usd: 0}, work_authorization: null, clearance: null, degree: null,
+    employment_types: ['full_time', 'temporary'], posting_age: 'any', skip: ['seen', 'declined', 'applied'],
+    company_history_tags: ['seen_before'], excluded_companies: [], ranking: {order: ['family_stance', 'location_tier']},
+  },
+};
 export const opening: FinderJob = { id: 1, company: 'Sample Co', title: 'Forward Deployed Engineer', location: 'Chicago',
   remote_status: 'hybrid', posted_at: '2026-11-08', salary: '$165–185k', employment_type: 'Full-time',
   url: 'https://job-boards.greenhouse.io/sample/jobs/1', route: 'freehire_search', overall: 82, band: 'Strong Fit',

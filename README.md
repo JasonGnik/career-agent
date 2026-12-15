@@ -112,7 +112,7 @@ Use the path after `-auth` as the viewer's `XAUTHORITY` value.
 
 ## Run Finder locally
 
-Start the stack with `python3 scripts/dev.py` and complete provider setup above. Open **Finder**, add your résumé or profile facts, choose criteria and click **Find jobs**. Freehire works without a Tavily key. Add Tavily in Settings for Greenhouse or Ashby discovery.
+Start the stack with `python3 scripts/dev.py`. Open **Finder**, add your résumé or profile facts, choose [your rules](docs/finder-rules.md), and click **Find new jobs**. Live discovery requires live mode. Freehire needs no model or search key. Greenhouse and Ashby discovery use Tavily. Filtering and ranking run locally without model calls. Résumé import and later application preparation can use separately configured providers.
 
 ## Configure Anthropic without running it
 

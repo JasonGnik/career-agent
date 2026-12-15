@@ -6,13 +6,19 @@ from ..config import settings as provider_settings
 from ..providers import ProviderLimit
 from ..provider_retry import retry
 from .criteria import Criteria
-from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive
+from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive, with_profile
 from .sources import MyGreenhouse
+from .preferences import private_preferences
 from .runtime import require_live, require_profile, run_live
 
 
 def saved_settings(store, scope):
-    return parse_settings(store.get(scope, 'settings', 'finder_criteria'))
+    settings = parse_settings(store.get(scope, 'settings', 'finder_criteria'))
+    if settings.rule_profile is None:
+        private = private_preferences(store, scope)
+        if private and private.rule_profile:
+            settings = settings.model_copy(update={'rule_profile': private.rule_profile})
+    return settings
 
 
 def parse_settings(saved):
@@ -33,6 +39,8 @@ def stored_settings(value):
 def engine_criteria(value):
     if isinstance(value, Selections):
         return derive(value)
+    if value.rule_profile:
+        value = with_profile(value, value.rule_profile)
     # Older API records can also contain engine-level rules from the retired controls.
     return value.model_copy(update={**UI_LIMITS, 'candidate_notes': '', 'dealbreakers': [], 'must_have_keywords': [],
                                     'preference_checks': [], 'selection_guidance': []})

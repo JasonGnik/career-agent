@@ -37,10 +37,13 @@ export function suggestions(choices: string[], selected: string[], input: string
 }
 
 export function selectionWarning(s: FinderCriteria, hasProfile: boolean) {
-  if (!hasProfile) return 'Upload your resume first. The fit judge needs it.';
-  const location = s.workplace.includes('Remote') || (s.workplace.length > 0 && s.cities.length > 0);
-  if (!(s.role_categories.length || s.custom_roles.length) || !location)
-    return 'Add at least one target role and a location or remote.';
+  if (!hasProfile) return 'Upload your resume first.';
+  const {families, locations, work_modes} = s.rule_profile;
+  const hasPlace = locations.tiers.flat().some(place => place.startsWith('remote_')
+    ? work_modes.includes('remote') : work_modes.some(mode => mode !== 'remote'));
+  if (!(s.role_categories.length || s.custom_roles.length || families.wanted.length || families.nearby.length))
+    return 'Add a target role or a wanted or nearby job family.';
+  if (!hasPlace) return 'Choose a location that matches your workplace selection.';
   if (!s.routes.length) return 'Select at least one search route.';
   return '';
 }

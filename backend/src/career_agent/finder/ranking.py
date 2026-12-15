@@ -1,4 +1,4 @@
-"""Newest posting day first, then the candidate-specific fit score."""
+"""Profile priorities come first. Explicit feedback breaks ties independently of old scores."""
 import json
 import re
 from collections import defaultdict
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from ..applications import _write
 from ..profile_facts import _replace
 from ..store import now
-from .criteria import age_days, posting_day
+from .criteria import age_days
 from .job_key import company_slug
 from .levels import RANK, posting_level
 from .salary import stated_maximum
@@ -196,20 +196,17 @@ def review_score(job, job_id, history):
             changes[feature] = changes.get(feature, 0) + signal.weight * match
     adjustment = max(-MAX_ADJUSTMENT, min(MAX_ADJUSTMENT, sum(changes.values())))
     delta = round(adjustment if base is None else max(-base, min(100 - base, adjustment)), 2)
-    if not delta:
+    if not adjustment:
         return {}
     reasons = ', '.join(key for key, amount in changes.items() if amount)
     reason = f'{delta:+g} points from your feedback on {reasons}'
     if base is None:
         return dict(rank_adjustment=delta, rank_reason=reason)
-    return dict(rank_score=round(base + delta, 2), rank_reason=reason)
+    return dict(rank_score=round(base + delta, 2), rank_adjustment=adjustment, rank_reason=reason)
 
 
 def review_sort_key(job, tie_breaker):
-    day = posting_day(job.get('posted_at'))
-    score = job.get('rank_score', job.get('overall'))
-    return (-(day.toordinal() if day else 0), -(score if score is not None else -1),
-            -job.get('rank_adjustment', 0), tie_breaker)
+    return (job.get('rule_rank', ()), -job.get('rank_adjustment', 0), tie_breaker)
 
 
 def prioritize_titles(titles, history):

@@ -26,17 +26,35 @@ export type ProfileFact = {
 };
 export type CandidateProfile = { facts: ProfileFact[]; conflicts: Record<string, string[]> };
 export type InterviewQuestion = { id: string; category: string; prompt: string; needs_clarification: boolean };
-export type FinderCriteria = {
-  role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
-  remote_regions: string[]; experience_levels: string[];
-  individual_contributor_only?: boolean;
-  excluded_title_terms?: string[]; excluded_companies?: string[]; preferred_companies?: string[];
-  auto_apply_only?: boolean; prefer_startups: boolean; salary_min: number; posted_within_days: number | null; preferred_posting_days?: number | null; target_count: number; routes: string[];
+export type FinderRules = {
+  locations: {tiers: string[][]};
+  work_modes: string[];
+  travel: {cut_above: string; rank_lower_above: string; read_range_as: string};
+  years: {experience: number; stretch: number; read_range_as: string} | null;
+  levels: {keep: string[]; family_limits: {family: string; max_level: string}[]};
+  families: {wanted: string[]; nearby: string[]; excluded: string[]; unlisted_action: string};
+  pay: {minimum_annual_usd: number};
+  work_authorization: {status: string; needs_sponsorship: boolean} | null;
+  clearance: {held: string; will_obtain: boolean} | null;
+  degree: {held: string; equivalent_experience_ok: boolean} | null;
+  employment_types: string[];
+  posting_age: string;
+  skip: string[];
+  company_history_tags: string[];
+  excluded_companies: string[];
+  ranking: {order: string[]};
 };
+export type FinderCriteria = {
+  role_list: string[]; role_categories: string[]; custom_roles: string[];
+  rule_profile: FinderRules; auto_apply_only: boolean; routes: string[];
+};
+export type RuleOption = {const: string; title: string; description?: string};
+export type RuleCatalog = Record<'place' | 'mode' | 'level' | 'travel_bucket' | 'range_reading' | 'job_family' |
+  'unlisted_action' | 'authorization_status' | 'clearance_level' | 'degree_level' | 'employment_type' |
+  'skip_status' | 'posted_window' | 'rank_key' | 'history_tag', {oneOf: RuleOption[]}>;
 export type FinderOptions = {
-  roles: Record<string, string[]>; cities: string[]; workplace: string[];
-  remote_regions: Record<string, string[]>; experience_levels: string[];
-  posted_within: Record<string, number | null>; routes: Record<string, string>;
+  roles: Record<string, string[]>; routes: Record<string, string>;
+  rule_schema: {$defs: RuleCatalog};
 };
 export type FinderProfile = {
   resume_name: string | null; imported_at: string | null; updated_at: string | null; counts: Record<string, number>;
@@ -55,6 +73,7 @@ export type JobSnapshot = {
   education: string | null;
 };
 export type Ranking = {
+  company_history_tags?: string[];
   rank_score?: number | null;
   rank_reason?: string | null;
 };

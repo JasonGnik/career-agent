@@ -52,7 +52,7 @@ def summary(view):
         cards.append(dict(finder_id=card['finder_id'], version=card.get('version'), status=card['status'],
                           offline=card.get('offline', False), deferred_at=card.get('deferred_at'),
                           has_form=bool((card.get('form') or {}).get('fields')),
-                          job={k: job.get(k) for k in ('company', 'title', 'posting_level', 'ats', 'overall', 'rank_score', 'web_fill_supported')}))
+                          job={k: job.get(k) for k in ('company', 'title', 'posting_level', 'company_history_tags', 'ats', 'overall', 'rank_score', 'web_fill_supported')}))
     pipeline = [{k: v for k, v in item.items() if k != 'readback' and v is not None and v != []}
                 for item in view['pipeline']]
     for row, item in zip(pipeline, view['pipeline']):

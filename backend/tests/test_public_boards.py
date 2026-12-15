@@ -18,7 +18,7 @@ def search(seeds, handler, *, automatic=False):
     return list(source.search(('Sales Engineer',), criteria, budget))
 
 
-def test_only_matching_public_titles_get_details_and_only_active_matching_ids_survive():
+def test_all_public_titles_get_details_and_only_active_matching_ids_survive():
     calls = []
     listing = dict(name='Sales Engineer', company={'name': 'Acme', 'identifier': 'Acme'},
                    location={'city': 'Chicago', 'region': 'IL', 'country': 'us', 'hybrid': True},
@@ -31,13 +31,14 @@ def test_only_matching_public_titles_get_details_and_only_active_matching_ids_su
         calls.append(request.url.path.split('/')[-1])
         if calls[-1] == 'postings':
             return httpx.Response(200, json={'content': rows})
-        detail = dict(listing, id='8' if calls[-1] == '4' else calls[-1], active=calls[-1] != '3',
+        detail = dict(rows[int(calls[-1]) - 1], id='8' if calls[-1] == '4' else calls[-1], active=calls[-1] != '3',
                       compensation=dict(currency='USD', min=80000, max=105000, period='YEARLY'),
                       jobAd={'sections': {'requirements': {'text': 'Two years of experience.'}}})
         return httpx.Response(200, json=detail)
 
-    job, = search([('smartrecruiters', 'Acme')], handler)
-    assert calls == ['postings', '3', '4', '5']
+    other, job = search([('smartrecruiters', 'Acme')], handler)
+    assert other.title == 'Accountant'
+    assert calls == ['postings', '1', '3', '4', '5']
     assert job.url == 'https://jobs.smartrecruiters.com/Acme/5'
     assert job.description == 'Two years of experience.'
     assert job.salary == 'USD 80000–105000 YEARLY'

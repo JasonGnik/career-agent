@@ -5,7 +5,7 @@ from collections import Counter
 from .backlog import skip_label
 
 
-def finished_outcome(db, scope, run_id, overall):
+def finished_outcome(db, scope, run_id, overall, *, historical=False):
     # A board discovered by several branches is unreadable only if every read failed.
     feeds, failed = db.execute("""
         SELECT count(*), coalesce(sum(unreadable), 0) FROM (
@@ -15,7 +15,8 @@ def finished_outcome(db, scope, run_id, overall):
         )""", (scope, run_id)).fetchone()
     found = overall['jobs_found']
     scanned = overall.get('scanned', found)  # Older runs counted every encountered row as found.
-    reasons = Counter({'title outside selected roles': max(0, scanned - found)})
+    omitted = 'title outside selected roles' if historical else 'incomplete source listings'
+    reasons = Counter({omitted: max(0, scanned - found)})
     if 'above_threshold' in overall:  # Older workers discarded unreadable judgments.
         reasons['unreadable judgments'] = overall.get('judge_invalid', 0)
     matched = found

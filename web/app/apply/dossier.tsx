@@ -52,6 +52,7 @@ export function DossierHeader({job}: {job: Card['job']}) {
       <span><b>{pay}</b></span>
       {age && <span>{age}</span>}
       <span>{levelLabel(job.posting_level)}</span>
+      {job.company_history_tags?.map(tag => <span key={tag}>{tag}</span>)}
     </div>
     {score == null ? <div className="dossier-fit g-label">Unscored</div> : <div className="dossier-fit" title={job.rank_reason ?? undefined}>
       <span>{Math.round(score)}<sup>%</sup></span>

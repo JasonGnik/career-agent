@@ -1,4 +1,4 @@
-"""Order candidates by local profile overlap before spending a judgment slot."""
+"""Order candidates by local profile overlap before admission."""
 import re
 from math import sqrt
 
@@ -11,7 +11,7 @@ def terms(text):
 
 
 def overlap_key(facts, preferences: FinderPreferences):
-    """Use selected, redacted judge facts. A missing profile preserves the source order."""
+    """Use selected, redacted qualifications. A missing profile preserves the source order."""
     evidence = [f['value'] for f in facts if isinstance(f.get('value'), str)
                 and (f.get('key', '').startswith('skills.') or
                      f.get('key', '').startswith('experience.') and f['key'].endswith('.title'))]

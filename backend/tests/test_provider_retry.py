@@ -57,22 +57,17 @@ def test_yes_during_search_does_not_wait_for_search_to_end(tmp_path, monkeypatch
     assert store.get_run(SCOPE, rid)['status'] == 'completed'
 
 
-def test_subscription_filters_before_scoring_and_retries_refused_posting_after_restart(tmp_path, monkeypatch):
+def test_finder_runs_without_subscription_or_retry(tmp_path, monkeypatch):
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
     store = Store(tmp_path)
     criteria = Criteria(target_roles=['Analyst'], target_count=3, enabled_routes=['freehire_search'])
     rid = background(store, criteria.model_dump())
-    calls = []
 
     class Limited(Demo):
         name = 'codex'
 
         def generate(self, messages, *args, **kwargs):
-            assert kwargs['stage'].startswith('finder_judge/')
-            calls.append(json.loads(messages[0]['content'])['posting']['url'])
-            if len(calls) == 2:
-                cli_failure('Usage limit reached. Try again in 300 seconds')
-            return super().generate(messages, *args, **kwargs)
+            pytest.fail('Finder must not call the subscription provider')
 
     def execute(store, scope, run_id, criteria):
         provider = Limited(criteria)
@@ -82,14 +77,8 @@ def test_subscription_filters_before_scoring_and_retries_refused_posting_after_r
     monkeypatch.setattr(apply_deck, 'queue_found_jobs', lambda *a, **kw: None)
     assert worker.tick(store)[0]
     row = store.get_run(SCOPE, rid)
-    assert row['status'] == 'queued' and row['limit_attempts'] == 1
-    assert len(calls) == 2
-    restarted = Store(tmp_path)
-    assert not worker.tick(restarted, recover=True)[0]
-    monkeypatch.setattr('career_agent.store.now', lambda: row['retry_at'])
-    assert worker.tick(restarted)[0]
-    assert calls[1] == calls[2] and len(set(calls)) == 3 and len(calls) == 4
-    assert restarted.get_run(SCOPE, rid)['status'] == 'completed'
+    assert row['status'] == 'completed'
+    assert not worker.tick(Store(tmp_path), recover=True)[0]
     assert not store.get(SCOPE, 'finder_retry', rid)
 
 

@@ -84,7 +84,7 @@ def test_threshold_requires_a_score_and_observes_finder_criteria(store):
                                                                  'apply_threshold': 90}})
     save_policy(store, SCOPE, daily_apply_cap=1, autonomy_level='auto_threshold')
     assert not tick(store)[0]
-    assert [card['finder_id'] for card in deck(store, SCOPE)['cards']] == [2, 1]
+    assert [card['finder_id'] for card in deck(store, SCOPE)['cards']] == [1, 2]
     save_policy(store, SCOPE, daily_apply_cap=1, autonomy_level='auto_ready')
     assert tick(store)[0]
     assert store.claim()['payload']['finder_id'] == 2

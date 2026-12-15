@@ -29,9 +29,9 @@ test('template and deferred profile answers show their source and review state',
 test('the resting dossier summarizes evidence and keeps individual answers private until opened', () => {
   const html = renderToStaticMarkup(createElement(ApplyCard, {
     live:false, saveDecision:async () => {}, refresh:async () => {},
-    card:{finder_id:1, version:1, status:'ready', reason:'',
+    card:{finder_id:1, version:1, status:'ready', reason:'', already_applied:'2025-01-03',
       job:{title:'Analyst', company:'Example Studio', location:'Chicago', url:'https://example.org/job',
-        overall:82, required_skills:[{label:'SQL', status:'matched', evidence:'SQL required', reason:'SQL in résumé'}], preferred_skills:[{label:'Python',status:'gap', evidence:'Python preferred', reason:'No Python experience'}],
+        company_history_tags:['1 other Example Studio role'], overall:82, required_skills:[{label:'SQL', status:'matched', evidence:'SQL required', reason:'SQL in résumé'}], preferred_skills:[{label:'Python',status:'gap', evidence:'Python preferred', reason:'No Python experience'}],
         snapshot:{pay:'$90,000', experience:'At least 1 year', company_about:'We make reporting tools.',
           duties:['Build reports with customers.'], required:['SQL'], preferred:[], education:null}},
       letter:'Hello from Jason', letter_field_ids:[],
@@ -50,11 +50,12 @@ test('the resting dossier summarizes evidence and keeps individual answers priva
       review_question_ids:['travel','why','schedule','arbitration']}
   }));
   assert.match(html, /Example Studio.*Analyst.*Chicago.*\$90,000.*82<sup>%/);
+  assert.match(html, /1 other Example Studio role/);
   assert.match(html, /Build reports with customers\..*Required.*SQL.*Preferred.*Python/);
   assert.match(html, /aria-describedby=.*role="tooltip".*SQL required.*SQL in résumé/);
   assert.match(html, /Python preferred.*No Python experience/);
   assert.match(html, /4 answers drafted.*2 missing facts.*Full posting/);
-  assert.doesNotMatch(html, /Up to 25%|Alex|reporting tools|weekends|Arbitration agreement/);
+  assert.doesNotMatch(html, /Prior application activity|Up to 25%|Alex|reporting tools|weekends|Arbitration agreement/);
   assert.match(html, /No <kbd.*Skip reason:.*Comp.*Yes — Apply <kbd/);
 });
 

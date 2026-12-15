@@ -7,7 +7,7 @@ function ProfileFacts({ facts }: { facts: FinderProfile['facts'] }) {
     const [category, entry] = fact.key.split('.');
     return category === 'experience' || category === 'education' ? category + '.' + entry : category;
   });
-  return <details><summary>Facts used by the fit judge ({facts.length})</summary>
+  return <details><summary>Profile facts ({facts.length})</summary>
     {Array.from(groups, ([group, rows]) => {
       const value = (field: string) => rows.find(row => row.key === group + '.' + field)?.value;
       const heading = group.startsWith('experience.') ? [value('title'), value('company')].filter(Boolean).join(' · ') :

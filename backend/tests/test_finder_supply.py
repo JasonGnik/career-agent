@@ -39,7 +39,7 @@ def test_skipped_repost_costs_no_judgment_and_other_roles_can_return(tmp_path, o
         opening(5, title=other_title),
     ).run()
     assert [r['title'] for r in rows] == [other_title]
-    assert summary['overall']['judged'] == 1
+    assert summary['overall']['good_saved'] == 1
 
 
 def test_closure_and_talent_pool_do_not_consume_judgments(tmp_path):
@@ -52,7 +52,7 @@ def test_closure_and_talent_pool_do_not_consume_judgments(tmp_path):
         opening(5, description='Build reports. We remove postings once the position has been filled.'),
     ).run()
     assert [r['url'] for r in rows] == [opening(5).url]
-    assert summary['overall']['judged'] == 1
+    assert summary['overall']['good_saved'] == 1
 
 
 def test_changed_location_and_age_hide_only_unread_rows(tmp_path):
@@ -84,7 +84,7 @@ def test_unprepared_expired_role_releases_company_for_fresh_opening(tmp_path):
     assert later.backlog.agreement()['labels'] == 0
 
 
-def test_expired_senior_and_wrong_city_do_not_consume_judgments(tmp_path):
+def test_senior_title_passes_but_expired_wrong_city_or_too_many_years_do_not(tmp_path):
     from datetime import date
     runner = search(tmp_path, opening(1, posted_at='2026-11-01'),
                     opening(2, location='Boston'), opening(3, title='Senior Data Analyst'),
@@ -95,8 +95,8 @@ def test_expired_senior_and_wrong_city_do_not_consume_judgments(tmp_path):
     runner.criteria.excluded_title_terms = ['senior']
     runner.criteria.max_years_required = 3
     rows, summary = runner.run()
-    assert [r['url'] for r in rows] == [opening(5).url]
-    assert summary['overall']['judged'] == 1
+    assert [r['url'] for r in rows] == [opening(5).url, opening(3).url]
+    assert summary['overall']['good_saved'] == 2
 
 
 def test_employer_anniversary_is_not_a_candidate_requirement(tmp_path):
@@ -106,7 +106,7 @@ def test_employer_anniversary_is_not_a_candidate_requirement(tmp_path):
     runner.criteria.max_years_required = 3
     rows, summary = runner.run()
     assert [r['url'] for r in rows] == [opening(2).url]
-    assert summary['overall']['judged'] == 1
+    assert summary['overall']['good_saved'] == 1
 
 
 def test_identical_cross_board_mirror_only_paid_once_but_another_site_survives(tmp_path):
@@ -115,48 +115,26 @@ def test_identical_cross_board_mirror_only_paid_once_but_another_site_survives(t
                     opening(2, company='Alternate employer', description=text.upper()),
                     opening(3, company='Second site', location='Chicago, IL', description=text))
     rows, summary = runner.run()
-    assert len(rows) == summary['overall']['judged'] == 2
+    assert len(rows) == summary['overall']['good_saved'] == 2
 
 
-def test_mirror_is_not_judged_again_after_subscription_retry(tmp_path):
-    from career_agent.codex_provider import cli_failure
-    from career_agent.providers import ProviderLimit
+def test_search_never_uses_model_even_with_historical_target(tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail('Unexpected model call')
 
-    text = 'Analyze SQL data and support enterprise technical projects. ' * 30
-    jobs = [opening(1, description=text), opening(2, company='Second'),
-            opening(3, company='Alternate label', description=text)]
-    calls = []
-
-    class Limited(Demo):
-        name = 'codex'
-
-        def generate(self, messages, *args, **kwargs):
-            calls.append(kwargs['stage'])
-            if len(calls) == 2:
-                cli_failure('Usage limit reached. Try again in 300 seconds')
-            return super().generate(messages, *args, **kwargs)
-
-    runner = search(tmp_path, *jobs)
-    runner.provider = Limited(runner.criteria)
-    with pytest.raises(ProviderLimit):
-        runner.run()
-    rows, _ = runner.backlog.rank(runner.criteria, runner.today)
-    assert len(rows) == 2 and rows[1]['overall'] is None
-    retry = Finder(runner.store, runner.scope, runner.run_id, runner.criteria, runner.provider, runner.sources)
-    rows, summary = retry.run()
-    assert len(rows) == summary['overall']['judged'] == 2
-    assert all(row['overall'] is not None for row in rows)
-    assert len(calls) == 3
+    monkeypatch.setattr(Demo, 'generate', unexpected)
+    runner = search(tmp_path, opening(1), opening(2, title='Data Analyst II'), target_count=5)
+    rows, summary = runner.run()
+    assert len(rows) == 2
+    assert summary['overall']['judged'] == summary['overall']['llm_usd'] == 0
+    assert all(r['company_history_tags'] == ['1 other Orbit role in this batch'] for r in rows)
+    assert all(r['rule_reasons'] for r in rows)
 
 
 def test_unscored_run_keeps_each_distinct_role_and_skips_all_model_calls(tmp_path):
     jobs = [opening(n, title=f'Data Analyst Team {n}') for n in range(125)]
     runner = search(tmp_path, *jobs, jobs[0], target_count=0, apply_threshold=100)
 
-    def unexpected(*args, **kwargs):
-        pytest.fail('Scoring disabled')
-
-    runner.provider.generate = unexpected
     rows, summary = runner.run()
     assert len(rows) == summary['outcome']['saved'] == summary['overall']['passed_filter'] == len(jobs)
     assert summary['outcome']['judged'] == 0
@@ -191,3 +169,33 @@ def test_restore_only_documented_recent_trims_preserving_user_decisions_and_rech
         with store.db() as db:
             assert [tuple(row) for row in db.execute("SELECT id,overall FROM finder_jobs WHERE status='new'")] == [(1, 25)]
             assert db.execute("SELECT count(*) FROM finder_jobs WHERE status='skipped'").fetchone()[0] == 7
+
+
+def test_new_batch_uses_prior_visits_and_applications_without_penalizing_company(tmp_path):
+    from career_agent.finder.rule_profile import Profile
+
+    prior = search(tmp_path, opening(1))
+    prior.run()
+    with prior.store.db() as db:
+        db.execute("UPDATE finder_jobs SET created_at='2025-06-04'")
+    prior.store.put('candidate', 'application', 'a', {
+        'job': {'company': 'Orbit', 'title': 'Researcher'}, 'submitted_at': '2025-07-05'})
+    runner = search(tmp_path, opening(2, title='Data Analyst II'), rule_profile=Profile())
+    rows, _ = runner.run()
+    assert len(rows) == 2
+    assert rows[0]['rule_rank'] == rows[1]['rule_rank']
+    assert set(rows[1]['company_history_tags']) == {'Seen Orbit Jun 4', 'Applied to Orbit Jul 5'}
+
+
+def test_legacy_preferences_file_can_supply_a_typed_profile_for_its_owner(tmp_path):
+    import json
+    from career_agent.finder.queue import engine_criteria, saved_settings
+
+    store = Store(tmp_path)
+    store.put('', 'workspace', 'private_profile', {'scope': 'owner'})
+    rules = {'years': {'experience': 4, 'stretch': 2}, 'families': {'wanted': ['data_analyst']}}
+    (tmp_path / 'finder-preferences.json').write_text(json.dumps({'criteria': rules}))
+    settings = engine_criteria(saved_settings(store, 'owner'))
+    assert settings.profile.years.experience == 4
+    assert settings.profile.years.stretch == 2
+    assert settings.target_roles and engine_criteria(saved_settings(store, 'other')).profile.years is None
