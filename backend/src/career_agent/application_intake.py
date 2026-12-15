@@ -1,8 +1,6 @@
 """Optional application facts. Use the same paths as résumé imports and the apply deck."""
 import re
-from typing import get_args
 
-from .applications import LetterVoice
 from .career_interview import DECLINE
 from .profile_import import US_REGIONS, location_parts
 
@@ -14,12 +12,14 @@ CATALOG = {
     'Cover letters': {
         'cover_letters': ('application.cover_letters', 'Include cover letters', 'Should Apply prepare cover letters for you?'),
         'cover_letter_voice': ('application.cover_letter_voice', 'Cover letter voice',
-                               'Choose a tone for the default letter. Your own template takes priority.'),
+                               'Describe the style for generated letters. Warm or formal also changes the default template.'),
     },
     'Address': {
         'location': ('identity.location', 'Home location', 'City, state or region, and country.'),
         'state': ('identity.state', 'Home state', 'Your current state or region.'),
         'country': ('identity.country', 'Home country', 'Your current country of residence.'),
+        'phone_country': ('identity.phone_country', 'Phone country', 'Which country issued your phone number?'),
+        'phone_country_code': ('identity.phone_country_code', 'Calling code', 'What is your international calling code?'),
         'street_address': ('identity.street_address', 'Street address', 'Your street address, including unit if any.'),
         'postal_code': ('identity.postal_code', 'Postal code', 'Your ZIP or postal code.'),
         'work_countries': ('application.work_countries', 'Work countries', 'Where do you intend to work from? Separate countries with commas.'),
@@ -31,6 +31,8 @@ CATALOG = {
     },
     'Work history': {
         'current_title': ('application.current_title', 'Current title', 'What is your current job title?'),
+        'current_start': ('experience.current.start', 'Current job start', 'When did you start this job?'),
+        'current_duties': ('experience.current.bullet.duties', 'Current duties', 'What do you do there?'),
         'previous_company': ('experience.interview.company', 'Previous employer', 'Where did you work? For each job, tell me the title, employer and dates.'),
         'previous_title': ('experience.interview.title', 'Previous title', 'What was your title there?'),
         'previous_start': ('experience.interview.start', 'Previous job start', 'When did you start? Include month and year.'),
@@ -58,7 +60,6 @@ FIELDS = {
     for group, items in CATALOG.items() for key, (_, label, description) in items.items()
 }
 FIELDS['cover_letters'].update(kind='boolean')
-FIELDS['cover_letter_voice'].update(kind='choice', options={v: v.title() for v in get_args(LetterVoice)})
 APP_KEYS = {key: path for items in CATALOG.values() for key, (path, _, _) in items.items()}
 _HISTORY = {path: key for key, path in APP_KEYS.items() if '.interview.' in path}
 
@@ -134,7 +135,7 @@ def _answer(key, value):
     if key == 'cover_letters':
         return {'yes': True, 'no': False}.get(value.casefold())
     if key == 'cover_letter_voice':
-        return value.casefold() if value.casefold() in FIELDS[key]['options'] else None
+        return value.casefold()
     if key.startswith('eeo_'):
         if _DECLINE.fullmatch(value):
             return DECLINE

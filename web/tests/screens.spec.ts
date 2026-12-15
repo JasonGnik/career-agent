@@ -10,13 +10,13 @@ async function capture(page: Page, name: string) {
   await page.screenshot({ path: path.join(directory, name + '.png'), fullPage: true, animations: 'disabled' });
 }
 
-test('landing and voice interview', async ({ page }) => {
+test('landing and interview', async ({ page }) => {
   await mockWorkspace(page);
   await page.goto('/');
   await expect(page.getByRole('link', { name: 'Application review' })).toBeVisible();
   await capture(page, '01-landing');
   await page.getByRole('link', { name: 'Start the interview' }).click();
-  await expect(page.getByRole('button', { name: 'Start call' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What roles are you going after?' })).toBeVisible();
   await capture(page, '02-interview');
 });
 

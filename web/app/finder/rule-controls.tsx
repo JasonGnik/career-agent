@@ -127,6 +127,8 @@ const pay = Array.from({length: 101}, (_, i) => ({const: String(i * 5000), title
 export function RuleControls(props: Controls) {
   const {rules, catalog, update} = props;
   const {levels, years, travel, work_authorization: auth, clearance, degree, excluded_companies: companies} = rules;
+  const minimum = rules.pay.minimum_annual_usd;
+  const payOptions = minimum % 5000 === 0 ? pay : [...pay, {const: String(minimum), title: '$' + minimum.toLocaleString('en-US')}];
   const buckets = catalog.travel_bucket.oneOf;
   const index = (key: string) => buckets.findIndex(o => o.const === key);
   const exclude = (company: string) => update({excluded_companies: toggle(companies, company)});
@@ -135,7 +137,7 @@ export function RuleControls(props: Controls) {
     <Locations {...props} />
     <Chips label="Workplace" options={catalog.mode.oneOf} values={rules.work_modes} onChange={work_modes => update({work_modes})} />
     <Group label="Pay and age">
-      <Select label="Minimum annual USD" options={pay} value={String(rules.pay.minimum_annual_usd)}
+      <Select label="Minimum annual USD" options={payOptions} value={String(minimum)}
         onChange={value => update({pay: {minimum_annual_usd: Number(value)}})} />
       <Select label="Posted within" options={catalog.posted_window.oneOf} value={rules.posting_age}
         onChange={posting_age => update({posting_age})} />

@@ -14,8 +14,11 @@ type Field = {
 };
 type Limit = { family: string; max_level: string };
 export type Intake = {
-  manual: string[];
-  call_complete: boolean;
+  model: string | null;
+  cost_usd: number;
+  question: { prompt: string; keys: string[]; index: number; total: number; round: number } | null;
+  skipped: string[];
+  answers: { prompt: string; keys: string[]; text: string }[];
   resume_name?: string | null;
   resume_fields?: string[];
   fields: Record<string, Field>;
@@ -28,14 +31,19 @@ export type Intake = {
   confirmed: boolean;
 };
 
+export function InterviewCost({ data }: { data: Intake }) {
+  if (!data.model && !data.cost_usd) return null;
+  return <small className="interview-cost">
+    Interview cost · {data.cost_usd.toLocaleString('en-US', {
+      style: 'currency', currency: 'USD', maximumFractionDigits: 6,
+    })}
+  </small>;
+}
+
 export function displayValue({ fields, values }: Intake, key: string) {
   const field = fields[key];
   const value = values[key];
   const title = (code: string) => Object.hasOwn(field.options, code) ? field.options[code] : code;
-  if (key === 'salary_expectation' && (value == null || value === 'posting')) {
-    const floor = values['pay.minimum_annual_usd'];
-    return typeof floor === 'number' ? 'Use posting range · $' + floor.toLocaleString('en-US') + ' minimum' : 'Use posting range';
-  }
   if (value == null) return 'Missing';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (field.kind === 'tiers') return (value as string[][]).map(tier => tier.map(title).join(' + ')).join(' → ');
@@ -119,13 +127,16 @@ export function FieldEditor({ data, id, save, close, busy }: {
   data: Intake; id: string; save: (value: unknown) => void; close: () => void; busy: boolean;
 }) {
   const field = data.fields[id];
-  const [value, change] = useState<unknown>(id === 'salary_expectation' && data.values[id] === 'posting' ? undefined : data.values[id]);
+  const [value, change] = useState<unknown>(data.values[id]);
   const items = (value ?? []) as string[];
   const { kind, label, options } = field;
   const boolean = kind === 'boolean';
+  const titles = id === 'target_roles' || id === 'adjacent_roles';
+  const list = Array.isArray(value) ? value.join(titles ? '\n' : ', ') : String(value ?? '');
+  const entries = kind === 'list' ? list.split(titles ? /\n/ : /[,\n]/).map(item => item.trim()).filter(Boolean) : [];
   function answer() {
     if (kind === 'tiers') return (value as string[][]).filter(group => group.length);
-    if (kind === 'list') return String(value ?? '').split(/[,\n]/).map(s => s.trim()).filter(Boolean);
+    if (kind === 'list') return entries;
     if (kind === 'number') return Number(value);
     return value;
   }
@@ -134,8 +145,6 @@ export function FieldEditor({ data, id, save, close, busy }: {
       <legend>{label}</legend>
       {id.startsWith('eeo_') && <button type="button" onClick={() => save('Decline to answer')}>Prefer not to say</button>}
       <p>{field.description}</p>
-      {id === 'salary_expectation' &&
-        <button type="button" onClick={() => save('posting')}>Use posting range</button>}
       {kind === 'number' && field.min != null && field.max != null &&
         <small>{field.min.toLocaleString('en-US')} to {field.max.toLocaleString('en-US')}{field.step !== 1 && field.step && ' in steps of ' + field.step.toLocaleString('en-US')}</small>}
       {field.reason && <p>Default · {field.reason}</p>}
@@ -150,12 +159,16 @@ export function FieldEditor({ data, id, save, close, busy }: {
             selected={[String(value)]} choose={item => change(boolean ? item === 'true' : item)} />
           : kind === 'number' ?
             <input type="number" aria-label={label} required value={String(value ?? '')} min={field.min}
-              placeholder={id === 'salary_expectation' && data.values[id] == null ? displayValue(data, id) : undefined}
               max={field.max} step={field.step} onChange={event => change(event.target.value)} />
-          : kind === 'list' ?
-            <textarea aria-label={label} placeholder="Separate items with commas" value={Array.isArray(value) ? value.join(', ') : String(value ?? '')}
-              onChange={event => change(event.target.value)} />
-          : id === 'start_date' ?
+          : kind === 'list' ? <>
+            {id === 'adjacent_roles' && Array.isArray(data.values[id]) && data.values[id].length > 0 &&
+              <Options label="Include suggestions" options={Object.fromEntries(data.values[id].map(title => [title, title]))}
+                selected={entries} choose={item => change(entries.includes(item)
+                  ? entries.filter(old => old !== item) : [...entries, item])} />}
+            {titles && <p>Enter one title per line.</p>}
+            <textarea aria-label={label} placeholder={titles ? 'One title per line' : 'Separate items with commas'}
+              value={list} onChange={event => change(event.target.value)} />
+          </> : id === 'start_date' ?
             <input type="date" required aria-label={label} value={String(value ?? '')} onChange={event => change(event.target.value)} />
           : <textarea aria-label={label} required value={String(value ?? '')} onChange={event => change(event.target.value)} />}
       <div className="intake-actions">

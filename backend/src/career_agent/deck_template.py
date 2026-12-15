@@ -1,6 +1,7 @@
 """Render the saved, candidate-authored Apply letter using posting values."""
 import re
 
+from .applications import letter_tone
 from .cover_letter import posting_context, posting_fact
 from .deck_defaults import default_file
 from .posting_guard import clean_posting
@@ -29,7 +30,7 @@ Sincerely,
 def letter_template(path, profile):
     if path.is_file():
         return path.read_text(encoding='utf-8')
-    return VOICES.get(profile.get('cover_letter_voice')) or default_file('letter-template.md').read_text(encoding='utf-8')
+    return VOICES.get(letter_tone(profile.get('cover_letter_voice'))) or default_file('letter-template.md').read_text(encoding='utf-8')
 
 
 def grams(text, size=5):

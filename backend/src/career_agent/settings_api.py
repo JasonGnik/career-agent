@@ -25,7 +25,6 @@ Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 FIELDS = {
     'model_provider': 'CAREER_MODEL_PROVIDER',
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
-    'gemini_api_key': 'GEMINI_API_KEY',
     'openai_api_key': 'OPENAI_API_KEY',
     'run_cap_usd': 'CAREER_RUN_CAP_USD',
     'total_cap_usd': 'CAREER_TOTAL_CAP_USD',
@@ -37,7 +36,6 @@ FIELDS = {
 class Changes(StrictModel):
     model_provider: Provider | None = None
     anthropic_api_key: SecretStr | None = None
-    gemini_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     run_cap_usd: Amount | None = None
     total_cap_usd: Amount | None = None
@@ -51,7 +49,6 @@ class PublicSettings(StrictModel):
     model: str
     openai_model: str
     anthropic_key_set: bool
-    gemini_key_set: bool
     openai_key_set: bool
     run_cap_usd: float | None
     total_cap_usd: float | None
@@ -140,7 +137,6 @@ def settings_router(store):
             model=values['CAREER_OPPORTUNITY_MODEL'],
             openai_model=values['CAREER_OPENAI_MODEL'],
             anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),
-            gemini_key_set=bool(values['GEMINI_API_KEY'].strip()),
             openai_key_set=bool(values['OPENAI_API_KEY'].strip()),
             run_cap_usd=amount(values['CAREER_RUN_CAP_USD']),
             total_cap_usd=amount(values['CAREER_TOTAL_CAP_USD']),

@@ -1,8 +1,7 @@
 import { Button } from '@ui-sdk/react/button';
 import { Input } from '@ui-sdk/react/input';
 import { Textarea } from '@ui-sdk/react/textarea';
-import { useEffect, useState } from 'react';
-import { useDictation } from './dictate';
+import { useState } from 'react';
 import type { Fact } from './missing-fact';
 
 type Part = Fact & {
@@ -23,14 +22,10 @@ export function impact(fields: number, cards: number) {
   return `${fields} ${fields === 1 ? 'field' : 'fields'} across ${cards} ${cards === 1 ? 'job' : 'jobs'}`;
 }
 
-function AnswerInput({ part, value, change, setRecording }: {
-  part: Part; value: string; change: (value: string) => void; setRecording: (active: string | undefined) => void;
+function AnswerInput({ part, value, change }: {
+  part: Part; value: string; change: (value: string) => void;
 }) {
-  const { recording, mic } = useDictation(value, change);
-  useEffect(() => setRecording(recording ? part.token : undefined), [recording, part.token, setRecording]);
-  const props = {
-    'aria-label': part.label, value, readOnly: recording,
-  };
+  const props = { 'aria-label': part.label, value };
   if (part.options.length > 6) return <select {...props} data-career-choice={part.token} onChange={e => change(e.target.value)}>
     <option value="">Choose an answer…</option>
     {part.options.map(option => <option key={option}>{option}</option>)}
@@ -50,12 +45,11 @@ function AnswerInput({ part, value, change, setRecording }: {
     step="any" max={part.format === 'years' ? 100 : undefined} placeholder={part.format === 'years' ? 'Years' : 'Number'} />;
   return <>
     {!part.confirm && part.drafts.length > 0 && <div className="fact-drafts">
-      {part.drafts.map((draft, index) => <Button type="button" key={draft} disabled={recording}
+      {part.drafts.map((draft, index) => <Button type="button" key={draft}
         onClick={() => change(draft)}><b>Draft {index ? 'B' : 'A'}</b>{draft}</Button>)}
     </div>}
     <div className="reply-compose">
       <Textarea {...props} onValueChange={change} rows={2} maxLength={4000} placeholder="Type your answer…" />
-      {part.can_dictate && <div className="reply-send">{mic()}</div>}
     </div>
     {value.length > 4000 && <p role="alert">Please shorten your answer to 4,000 characters.</p>}
   </>;
@@ -75,11 +69,10 @@ export function RankedFact({ question, busy, save }: {
   question: Question; busy: boolean; save: (entries: Entry[]) => void;
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [recording, setRecording] = useState<string>();
   const parts = question.parts ?? [question];
   const entries = parts.map(({ token }) => ({ token, value: answers[token]?.trim() }))
     .filter(entry => entry.value);
-  const canSave = !busy && !recording && entries.length > 0 && entries.every(entry => entry.value.length <= 4000);
+  const canSave = !busy && entries.length > 0 && entries.every(entry => entry.value.length <= 4000);
   const confirm = parts.some(part => part.confirm);
   const shared = parts.every(part => companies(part) === companies(question));
   return <form className="ranked-fact" onSubmit={event => {
@@ -95,7 +88,7 @@ export function RankedFact({ question, busy, save }: {
     </> : shared && (question.companies.length > 3 && !confirm
       ? <details><summary>See companies</summary>{companies(question)}</details> : <p>{companies(question)}</p>)}
     {question.parts && <p>Leave anything you’re unsure of blank. You can return to it later.</p>}
-    {parts.map(part => <fieldset className="reply" key={part.token} disabled={busy || (!!recording && recording !== part.token)}
+    {parts.map(part => <fieldset className="reply" key={part.token} disabled={busy}
       aria-label={part.label}>
       {question.parts && <legend>{part.label} <small>· {impact(part.required_count, part.cards)}</small></legend>}
       {!shared && <p>{companies(part)}</p>}
@@ -104,7 +97,7 @@ export function RankedFact({ question, busy, save }: {
       {part.links?.filter(safeLink).map(link => <p key={link}>
         <a href={link} target="_blank" rel="noreferrer">{link}</a>
       </p>)}
-      <AnswerInput part={part} value={answers[part.token] ?? ''} setRecording={setRecording}
+      <AnswerInput part={part} value={answers[part.token] ?? ''}
         change={value => setAnswers(current => ({ ...current, [part.token]: value }))} />
     </fieldset>)}
     <Button className="primary-button" type="submit" disabled={!canSave} data-agent-confirm={confirm || question.jobs ? "Confirm employer answers" : undefined}>

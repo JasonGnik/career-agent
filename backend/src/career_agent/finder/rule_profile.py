@@ -97,7 +97,7 @@ class Families(Settings):
 
 
 class Pay(Settings):
-    minimum_annual_usd: int = Field(default=0, ge=0, le=500000, multiple_of=5000)
+    minimum_annual_usd: int = Field(default=0, ge=0, le=500000, multiple_of=1)
 
 
 class Authorization(Settings):

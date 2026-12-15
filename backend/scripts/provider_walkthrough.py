@@ -26,6 +26,8 @@ BASE = 'http://127.0.0.1:3012'
 
 
 def reply(tool):
+    if tool == 'propose_profile':
+        return proposed_answers()
     if tool == 'draft_apply_answers':
         return {'responses': [{'field_id': QUESTION, 'answer': {'text': ANSWER, 'fact_ids': ['sample-tool']}}]}
     if tool == 'check_apply_card':
@@ -96,42 +98,23 @@ def find(page, store):
     ))).to_be_visible()
 
 
-def simulated_call(socket):
+def proposed_answers():
+    from career_agent.interview_schema import FIELDS
     answers = {
         'legal_name': 'Taylor Placeholder', 'email': 'taylor@example.test', 'phone': '3125550123',
-        'city': 'Chicago', 'experience_summary': 'QA Engineer', 'families.wanted': ['qa_test_engineer'],
+        'phone_country': 'United States', 'phone_country_code': '+1',
+        'state': 'IL', 'postal_code': '60601', 'street_address': '1 Example Road', 'country': 'United States',
+        'work_countries': 'United States', 'management_experience': 'none', 'has_restrictive_agreement': False,
+        'city': 'Chicago', 'experience_summary': 'QA Engineer',
         'levels.keep': ['associate', 'mid_senior_level'], 'employment_types': ['full_time'],
-        'years.experience': 2, 'years.maximum': 5, 'degree.held': 'bachelor',
+        'years.experience': 2, 'max_years_required': 5, 'target_roles': ['QA Engineer'], 'degree.held': 'bachelor',
         'locations.tiers': [['chicago_il', 'remote_us']], 'work_modes': ['remote', 'hybrid', 'on_site'],
-        'pay.minimum_annual_usd': 0, 'travel.cut_above': 't61_100', 'travel.rank_lower_above': 't11_25',
+        'pay.minimum_annual_usd': 0, 'max_travel_percent': 100, 'preferred_travel_percent': 25,
         'work_authorization.status': 'us_citizen', 'work_authorization.needs_sponsorship': False,
         'clearance.held': 'none', 'clearance.will_obtain': True, 'start_date': '2030-01-01',
         'notice_period': 'two weeks', 'willing_to_relocate': False, 'picks': 20, 'period': 'week',
     }
-    sent = False
-
-    def tool(number, edits, manual):
-        rows = [dict(field=k, value=v if isinstance(v, str) else json.dumps(v)) for k, v in edits.items()]
-        args = dict(answers=rows, manual=manual, asked=[])
-        call = dict(id=str(number), name='record_turn', args=args)
-        socket.send(json.dumps(dict(toolCall=dict(functionCalls=[call]))))
-
-    def receive(frame):
-        nonlocal sent
-        data = json.loads(frame)
-        if 'setup' in data:
-            socket.send('{"setupComplete":{}}')
-        if not sent and data.get('realtimeInput', {}).get('audio', {}).get('data'):
-            sent = True
-            tool(1, answers, [])
-        if 'toolResponse' in data:
-            result = data['toolResponse']['functionResponses'][0]
-            if result['id'] == '1':
-                status = json.loads(result['response']['guidance'])
-                assert not status['invalid']
-                tool(2, {}, status['remaining'])
-
-    socket.on_message(receive)
+    return dict(values=answers, skipped=sorted(FIELDS.keys() - answers.keys()))
 
 
 def walkthrough(page, store, evidence):
@@ -163,34 +146,31 @@ def walkthrough(page, store, evidence):
         shot(f'apply-{provider}')
 
     page.set_default_timeout(6000)
-    page.route('**/api/profile/voice/session', lambda route: route.fulfill(
-        json={'token': 'fixture', 'setup': {'model': 'models/gemini-4-live'}}))
-    page.route_web_socket('wss://generativelanguage.googleapis.com/**', simulated_call)
     page.goto(BASE + '/interview')
-    expect(page.get_by_label('Gemini API key')).to_be_visible()
-    expect(page.get_by_role('button', name='Start call')).to_be_disabled()
+    expect(page.get_by_role('heading', name='What roles are you going after?')).to_be_visible()
+    expect(page.get_by_role('link', name='Skip to manual')).to_be_visible()
     shot('01-no-key')
     page.get_by_label('Resume file').set_input_files(dict(
-        name='resume.txt', mimeType='text/plain', buffer=b'Taylor Placeholder\ntaylor@example.test\nBuilt a sample reporting tool.\nSkills: SQL'))
+        name='resume.txt', mimeType='text/plain', buffer=b'Taylor Placeholder\ntaylor@example.test\n3125550123\nBuilt a sample reporting tool.\nSkills: SQL'))
     expect(page.get_by_text('resume.txt')).to_be_visible()
-    page.get_by_role('link', name='Skip the call, answer manually').click()
+    page.get_by_role('link', name='Skip to manual').click()
     expect(page.get_by_role('button', name=re.compile('taylor@example.test'))).to_be_visible()
     assert store.get(SCOPE, 'settings', 'finder_profile') is None
     shot('01-manual')
-    page.get_by_role('link', name='Back to call').click()
-    page.get_by_label('Gemini API key').fill('synthetic')
-    click('Save key')
-    expect(page.get_by_role('button', name='Start call')).to_be_enabled()
-    shot('01-key-only')
-    assert 'CAREER_ALLOW_LIVE' not in json.loads((store.app_path.parent / 'provider.json').read_text())
-    page.reload()
-    expect(page.get_by_role('button', name='Start call')).to_be_enabled()
-    shot('01-upgraded')
-    click('Start call')
-    expect(page.get_by_text('Ready to review', exact=False)).to_be_visible(timeout=15000)
+    page.goto(BASE + '/settings')
+    page.get_by_role('radio', name='Anthropic').check()
+    page.get_by_label('Anthropic API key').fill('valid-fixture')
+    click('Save settings')
+    expect(page.get_by_text('Settings saved')).to_be_visible()
+    page.goto(BASE + '/interview')
+    for index, answer in enumerate(['QA Engineer', 'Chicago and remote, prefer travel up to 25%, no maximum', '2 years, up to 5', 'No minimum',
+                                    'US citizen', '1 Example Road, Chicago, IL 60601, United States', '20 per week', 'Skip missing optional details']):
+        page.locator('#reply textarea').fill(answer)
+        click('Next' if index < 7 else 'Check my answers')
+        if index < 7:
+            expect(page.locator('#reply textarea')).to_have_value('')
+    expect(page.get_by_role('heading', name='Review your profile')).to_be_visible()
     assert store.get(SCOPE, 'settings', 'finder_profile') is None
-    shot('01-call')
-    click('End & review')
     page.get_by_role('button', name=re.compile('^Extra years')).click()
     expect(page.get_by_label('Extra years', exact=True)).to_have_value('3')
     page.get_by_label('Extra years', exact=True).fill('4')
@@ -294,8 +274,7 @@ else:
               patch.object(httpx2.HTTPTransport, 'handle_request', anthropic_request),
               patch.object(socket.socket, 'connect', side_effect=AssertionError('Unexpected socket')),
               sync_playwright() as pw):
-            browser = pw.chromium.launch(headless=True, args=['--use-fake-device-for-media-stream',
-                                                               '--use-fake-ui-for-media-stream'])
+            browser = pw.chromium.launch(headless=True)
             page = browser.new_page(viewport={'width': 1440, 'height': 960})
             try:
                 walkthrough(page, app.state.store, evidence)

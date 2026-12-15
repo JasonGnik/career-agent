@@ -1,176 +1,92 @@
-# Interview coverage
+# Text interview evaluation
 
-Run the offline replay from the repository root. Point it at a private directory with `criteria-schema.json` and `profiles/*.json`. The report numbers profiles in filename order. Keep it local.
+The evaluation runs each fictional candidate through résumé import, one answer per displayed question, follow-ups, confirmation, and a fresh read of the application profile. It calls the production Anthropic provider. It never sends an application.
 
-```sh
-timeout 60 uv run --project backend --locked python scripts/interview_eval.py "$PRIVATE_DIR" --questions --complete
-```
+## Reproduce a run
 
-## What the counts mean
-
-The baseline calls the original `onboarding.questions` and `onboarding.answer` functions for a fresh user without a résumé. It counts the 11 first-run questions in `web/app/interview/queue.ts`, including skips. It excludes optional stories and application controls. The score gives credit for exact role titles and a single tier of places. A flat list loses the boundaries between tiers. A yes or no about authorization cannot identify a person's citizenship or visa category.
-
-The new replay sends grouped text through `interview_text.extract`. Each reply combines common phrases or uses the option names on the chips. The replay accepts the documented defaults for how to read ranges, posting age, skipped jobs, company history, and company exclusions. The reported turn count measures scripted replies. It does not measure speech recognition accuracy or predict the number of clarifications a person will need.
-
-Each criterion counts once. A list counts as one correct answer only if every item and its position match. The optional per-family ceiling counts when the reference supplies it. The replay validates the assembled profile against the external schema. It checks the display name, summary, externally assigned ID, and initial version separately. The optional `$schema` URI points to a local file and carries no candidate information.
-
-With `--complete`, the replay uses a temporary store per person. It sends seven replies through the intake API, follows the first pending field as the UI does, confirms once, and reloads the saved profile. This run combines roles and levels in one answer. It supplements every person with the same fictional contact details, experience note, application answers, and pace of 100 jobs per week. The extra answers let the test finish without guessing any real person's details.
-
-## Application questions
-
-The `--questions` report lists 20 common questions per person. Seven ask about US citizenship and eligibility, sponsorship, degree, clearance held and willingness to obtain it, and relevant experience. The other 13 come from `backend/onboarding_questions.json` and require details outside the criteria contract. The report treats a visa category alone as insufficient evidence for a citizenship or job authorization answer.
-
-A separate check measures the drafter on the repository's nine Ashby, Greenhouse, and Lever captures under `backend/tests/fixtures/ats`. It calls `normalize_form` and `draft_form` with the posting country. It groups alternatives such as résumé upload and pasted text, excludes hidden fields, and counts an answer only when it needs no review. Use `--questions` for each person's full list of required questions marked `ready` or `ask`.
-
-The profile-only check supplies US sponsorship and unambiguous US authorization. Visa holders still need to confirm authorization for the job. The check provides no résumé, personal contact information, saved answers, or consent. With `--complete`, the replay runs the same forms again with the saved application profile. Neither run attaches a résumé.
-
-| Common question | What the criteria support |
-| --- | --- |
-| Do you need US sponsorship? | Explicit sponsorship setting for the combined question. Confirm separate time frames or visa details. |
-| Are you authorized to work here? | Use unambiguous status for a US job. Confirm visa conditions, other countries, and questions tied to an unselected country. |
-| What degree or clearance do you hold? | The criteria record the level. Ask for the school, subject, dates, or supporting details. |
-| Where do you live? Would you relocate or commute on specific days? | Ask. Acceptable job locations and modes do not establish residence or a commitment to move. |
-| What is your expected salary? | Ask. The minimum search salary is private. |
-| How many years in this exact role, after graduation or with a particular tool? | Ask for evidence. The search profile records relevant years and a separate stretch allowance. |
-| What are your legal name, contact details, links, employer, title, and work history? | Ask or import a résumé. A display name is insufficient. |
-| When can you start? What notice or restrictive agreements apply? | Ask for application answers. |
-| Why this employer? Have you worked here before? Do you agree to the terms? | Ask about the specific job, employer history, and consent. |
-| What should we report for voluntary disclosures? | Ask for the person's preferences. |
-
-The same limits apply to the additional Workday questions in `backend/onboarding_questions.json`. Address, postal code, prior employers, education dates, referral source, and disclosure choices need separate evidence.
-
-## Adversarial replay
-
-Use a private directory outside this repository. Put one UTF-8 file per speaker in `transcripts/*.txt`, one reply per line. In `keys/<same stem>.json`, put the explicitly supplied field values in `expected` and the names of corrected fields in `corrections`. Freeze both directories before comparing versions.
+Set `ANTHROPIC_API_KEY` in your shell and leave submission disabled. Use a dedicated, gitignored ledger for the whole experiment. The cap applies across runs that share the ledger. A new ledger starts a new allowance. Choose a new report name for each run.
 
 ```sh
-umask 077
-timeout 60 uv run --project backend --locked python scripts/adversarial_eval.py "$PRIVATE_DIR" --report "$PRIVATE_DIR/results.json"
+uv run --project backend --locked python scripts/interview_eval.py \
+  --cap 0.50 --report artifacts/interview/typed.json
+uv run --project backend --locked python scripts/interview_eval.py \
+  --cap 0.50 --dictated --report artifacts/interview/dictated.json
 ```
 
-Each speaker gets a new temporary workspace. The replay posts replies in order and reloads the intake before scoring. It reads keys only after all replays finish. Compare the printed SHA-256 across runs. Reports contain private values.
+Use `--cases implementation nurse welder marketing analyst` for a smaller run. The script writes one record per candidate and aggregate totals. The ledger contains only generated fixtures, session state, and accounting events. Keep it local. All candidates share one ledger with distinct scopes. The script fails if any session cannot confirm or the cost on a draft differs from the charge ledger.
 
-Only extracted fields count. The score ignores profile metadata and free-form summaries, treats unordered selections as sets, preserves location tiers, and compares phone digits. A wrong value loses one point and a missing value earns zero. Extra fields lose one point each. A correction counts only when the final value matches and has no open issue.
-
-Turns count fixed user replies. Repetitions count reuse of the first unresolved field before a reply, even if the surrounding prompt changed. Neither metric measures time to completion. Check readiness separately. A speaker who skips a required answer should still have an incomplete profile.
-
-### Results on 21 private synthetic speakers
-
-The baseline used the backend from `7acc40f`. The final replay used `c21e771`. Input digests matched across revisions. Development included inspecting errors on the first 16 speakers. A separate author froze five more speakers for the blind check. The extractor never receives the keys.
-
-| Speakers | Correct before → after | Wrong | Missing | User replies | Resolved corrections | Repeated focus |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 mixed | 204 → 245 | 8 → 0 | 35 → 2 | 56 | 1 → 14 of 14 | 34 → 0 |
-| 4 unpunctuated | 32 → 69 | 2 → 0 | 42 → 7 | 15 | 1 → 3 of 4 | 7 → 0 |
-| 5 blind | 83 → 96 | 3 → 1 | 12 → 1 | 23 | 2 → 4 of 5 | 11 → 0 |
-| Total | 319 → 410 | 13 → 1 | 89 → 10 | 94 | 4 → 21 of 23 | 52 → 0 |
-
-Both revisions produced zero unsupported extras under this scoring rule. The blind replay misread one location ranking and missed willingness to obtain clearance. Review these chips before confirming. Each transcript omitted some required details. None finished unaided. Deferring a passed-over question can reduce repetitions in a short replay even when it still needs an answer later.
-
-## Application readiness
-
-Run the public synthetic replay against all nine captures.
+For the offline checks, run the following commands.
 
 ```sh
-timeout 60 uv run --project backend --locked python scripts/application_readiness.py
+(cd backend && uv run --locked pytest -q tests/test_eval_text_interview.py)
+uv run --project backend --locked python scripts/application_readiness.py
 ```
 
-| Evidence available | Required groups ready out of 96 |
-| --- | ---: |
-| Round 1 fact set | 37 |
-| Expanded reusable answers | 49 |
-| Reusable answers and PDF | 55 |
-| Reusable answers and 23 opening-specific responses, without attaching the PDF | 74 |
-| All answers and PDF | 80 |
+The second command checks nine saved employer forms separately. Its synthetic profile and job-specific answers exercise the application handoff. Some employer attestations and ambiguous controls still require human review.
 
-The expanded replay adds location details, job title, LinkedIn URL, work history, education and an explicit disclosure preference. The runner imports a synthetic résumé PDF. It makes the nine normalized forms available as outstanding cards, then answers questions through the interview and confirms them. The last two rows require known openings. A truthful answer that disqualifies the candidate still counts as fillable. The test checks the same 23 replies on fresh and refreshed review cards. A fresh card must also pass the deck's confirmation check.
+## What the numbers measure
 
-| Capture | Remaining groups | Why the interview leaves them open |
-| --- | ---: | --- |
-| Airbnb | 3 | Review the application terms and AI usage attestation personally. Confirm the gender disclosure choice even when declining. |
-| Reddit | 1 | Review the employer's privacy agreement. |
-| Stripe | 1 | Decide whether to opt into WhatsApp messages. |
-| Palantir | 9 | Five controls have empty labels. Four are labeled only “No”. The capture cannot identify the questions reliably. |
-| OpenAI | 2 | Review arbitration and personally certify the application. |
+The 16 careers span healthcare, welding, marketing, analytics, implementation, teaching, logistics, design, accounting, food service, electrical work, translation, chemistry, recruiting, software, and equipment maintenance. Four answer patterns vary location, eligibility, pay, and seniority. The alternate run removes punctuation, changes résumé layouts, and adds corrections. Both runs use the same truth. Neither uses recordings.
 
-## Dry runs
+The scripts deliberately leave out two postal codes, two review targets, and one travel preference. Follow-ups use the original topic reply with the missing detail restored. The scorer stops after four total rounds or 30 questions. Every row counts, including failures. The scorer keeps the last visible draft if a request fails.
 
-```sh
-timeout 120 uv run --project backend --locked python scripts/interview_journey.py "$PRIVATE_DIR"/journeys/*.json
-```
+- **Coverage** counts the 1,008 expected fields present across 16 sessions. **Correct** compares those fields to the answer key. It checks every target title in order and the order of location tiers. It accepts ties in any order, case and punctuation changes, equivalent phone and month formats, and additional skills. Extra days on month-only employment dates count as wrong.
+- **Omissions** count invented values for fields the candidate left blank, such as an employer-facing salary, a reference, a link, or an EEO answer. They earn no credit toward coverage.
+- **Schema** counts populated interview keys and the full application schema after confirmation. Defaults and deliberate empty selections count as resolved interview keys. Application counts include the fields a person may withhold. The expected application values exclude employer-specific answers that require a live posting.
+- **Writing** awards five points per session for concise first-person prose, a distinct short summary, a named résumé skill, a measurable achievement, and no flagged filler or unexpected numerals. This proxy can penalize legitimate dates and miss unsupported claims. It cannot judge style like a reader.
+- **Adjacent** checks distinct titles against a separate, occupation-specific vocabulary. It excludes exact requests and divides matching suggestions by the number proposed, with a minimum denominator of three. The vocabulary stays out of model input. This lexical check can miss valid alternatives or credit a near-synonym. It does not measure hiring likelihood.
+- **Cost** sums the provider's reported usage at the repository's model rates, including cache reads and writes. The report separates any unsettled reservations and checks the draft cost against settled charges.
 
-Use a private JSON file per case. Supply `messages` and `followups` as separate lists of replies, a `board` of `airbnb`, `spotify` or `openai`, and two synthetic `jobs` with company, title, location, description and salary. The first job uses the replica's form. The second should fail the saved rules. Supply `review` as a map of control IDs to explicit answers and `resume` as synthetic text. Screenshots go beside each input.
+## Measured progress
 
-The runner confirms the profile, ranks both fixtures with the saved Finder rules, saves the top job, prepares and accepts its review card, then calls the browser dry run on loopback. The replicas contain selected controls from archived forms. The browser uses placeholder attachments and verifies readback. No external provider or submission is needed.
+The baseline was the first text extractor on this branch. It used the same model and scripts as subsequent versions. The earlier paid call was a different interaction, so its price is excluded. Unless marked as a median, each row covers one run of all 16 scripted sessions with `claude-haiku-5-5`. Questions and follow-up rounds are totals across the sessions. Follow-up rounds exclude the opening round.
 
-All three interviews used five initial replies. The career changer needed another reply about experience, levels and travel. The visa holder needed contact, experience and availability details. The student needed two more replies, including a firm pay floor and start date. Each run kept one job and dropped the other. All cards needed a résumé. Airbnb also needed motivation and postgraduate experience. Spotify needed product ownership and an example. The browser verified 7, 5 and 5 controls respectively on Airbnb, Spotify and OpenAI.
+| Version | Confirmed | Present | Correct | Omissions violated | Questions | Follow-up rounds | Writing | Adjacent | Total USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First text extractor | 8 | 963 | 877 | 37 | 186 | 30 | 90.0% | 25.0% | 0.05474 |
+| Explicit limits and title suggestions | 14 | 1,004 | 994 | 6 | 147 | 15 | 88.8% | 96.4% | 0.03411 |
+| Contact and EEO handling | 16 | 1,004 | 998 | 0 | 138 | 9 | 82.5% | 93.8% | 0.02895 |
+| Evidence for skips and writing instructions | 14 | 1,008 | 1,001 | 0 | 149 | 18 | 100% | 95.3% | 0.03579 |
+| Link handling and grounded postal codes | 16 | 1,007 | 1,005 | 0 | 133 | 4 | 100% | 96.4% | 0.02303 |
+| Alternate role functions and contact parsing | 15 | 1,007 | 1,004 | 0 | 136 | 8 | 100% | 92.2% | 0.02400 |
+| Same version, second trial | 14 | 964 | 960 | 0 | 135 | 7 | 95.0% | 92.2% | 0.02329 |
+| Travel evidence and retry, median of five runs | 16 | 1,008 | 1,007 | 0 | 135 | 6 | 98.8% | 96.9% | 0.02453 |
+| Derive families from selected titles | 16 | 1,007 | 1,006 | 0 | 134 | 5 | 100% | 98.4% | 0.02267 |
+| Same version, second trial | 16 | 1,008 | 1,008 | 0 | 137 | 7 | 100% | 94.3% | 0.02420 |
+| Same version, unpunctuated answers | 16 | 1,007 | 1,005 | 0 | 136 | 7 | 98.8% | 85.9% | 0.02445 |
 
-## Local speech replay
+The five-run check produced 1,006 to 1,008 correct fields per run. One recruiter session hit the follow-up limit for relocation. In the next two typed trials, 20 people finished in eight questions and 12 answered one extra round. One trial missed the marketer's duties and misranked the electrician's locations. Both trials saved 416 of 464 application fields. The remaining fields included intentionally withheld answers and employer-specific questions. The two runs matched all 848 application checks. The alternate-layout run changed one phone number, missed a credential, and missed one posting-dependent salary.
 
-Use Python 3.12 and eSpeak NG 1.52. Install the optional speech dependencies in a separate environment. Download the public model once. The replay runs with local files only and needs no API credentials. Keep both directories outside the checkout and use synthetic speakers only.
+Manual inspection caught two nurse summaries that upgraded listed skills into certifications. The writing score in the table missed them. The revised scorer flags unsupported certification or license claims separately and deducts the grounding point. The benchmark fails if it detects one.
 
-```sh
-umask 077
-speech=$(mktemp -d)
-uv venv --python 3.12 "$speech/env"
-python="$speech/env/bin/python"
-timeout 180 uv pip install --python "$python" faster-whisper==1.2.1 av==16.1.0 ctranslate2==4.9.3
-timeout 300 "$python" -c 'from faster_whisper.utils import download_model; download_model("small.en")'
-timeout 1200 "$python" scripts/interview_audio.py "$PRIVATE_DIR" "$speech/replay"
-ln -s "$(realpath "$PRIVATE_DIR/keys")" "$speech/replay/keys"
-timeout 90 uv run --project backend --locked python scripts/adversarial_eval.py "$speech/replay" --report "$speech/audio.json"
-timeout 90 uv run --project backend --locked python scripts/adversarial_eval.py "$PRIVATE_DIR" --report "$speech/clean.json"
-```
+## Replay after phone and credential checks
 
-Run once per directory. The three groups contain 12, 4 and 5 speakers. Each group starts the voice rotation again. The last five speakers were blind in the prior round. Their errors informed this revision, so these are regression results. All 21 speakers and 94 reply lines count once.
+| Inputs | Confirmed | Present | Correct | Questions | Follow-up rounds | Writing | Adjacent | Total USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Typed | 16 | 1,007 | 1,006 | 135 | 5 | 98.8% | 98.4% | 0.02239 |
+| Unpunctuated, alternate layout | 16 | 1,003 | 1,000 | 136 | 7 | 96.3% | 92.7% | 0.02404 |
 
-The renderer expands phone digits, email punctuation and salary shorthand. It keeps the original fillers and corrections. It cycles through three eSpeak voices at 150, 165 and 180 words per minute. Whisper small.en transcribes each WAV independently on CPU with float32, greedy decoding and temperature zero. An empty result counts as an inaudible turn. No prompts or answer keys go to Whisper. Reuse the same transcripts and check the scorer hashes across extractor revisions.
+All 32 sessions reached confirmation with zero required gaps. Twenty needed eight answers, nine needed nine, and three needed ten. The scorer detected no unwanted disclosures, unsupported credential claims, or cost mismatches. Each interview cost $0.00110 to $0.00207, with a mean of $0.00145. The shared ledger across experiments, probes, and retries recorded $0.62242 for 566 metered calls with no outstanding reservations.
 
-| Input | Extractor | Correct / 421 | Wrong | Missing | Extras | Corrections / 23 | Repeated focus |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Text | bae1dd2 | 410 | 1 | 10 | 0 | 21 | 0 |
-| Text | Round 3 | 412 | 0 | 9 | 0 | 22 | 0 |
-| Speech | bae1dd2 | 343 | 20 | 58 | 0 | 17 | 27 |
-| Speech | Round 3 | 362 | 10 | 49 | 0 | 21 | 0 |
+The two runs matched 2,006 of 2,016 expected fields. The typed run missed a portfolio and mismatched a credential. The alternate run omitted a past job's five fields and mismatched one stretch setting, one recency setting, and one location ranking. The saved profiles matched 847 of 848 application checks. The missing portfolio accounted for the difference.
 
-The five-speaker subset improved from 96 to 98 of 98 on text and from 84 to 89 on speech. Missing or substituted names, digits and email separators still require review. This measures field recovery on synthetic speech in quiet conditions. Browser microphone quality, background noise and human accents remain unmeasured.
+The implementation case retained every requested title, the ordered location tiers, and all scored facts in both runs. Examples of proposed roles included Technical Account Manager, Customer Success Engineer, Email Marketing Manager, Care Coordinator, Pipefitter, and Risk Analyst. The model sometimes returned variants of requested titles. Review suggestions before using them.
 
-## Live voice checks
+The runs measure a small, repeatedly inspected US sample with synthetic résumés. They do not establish accuracy for unseen candidates, prose without review, international forms, or the time a person needs to answer.
 
-Run these paid checks from the repository root with synthetic inputs only. Keep the provider key in your shell. Both checks need `uv` and `ffmpeg`.
+## Release check after integrating the updated application schema
 
-### Gemini 4 Live
+The application profile now includes cover letter preferences, bringing its size to 31 fields. The first integration run exposed a conflict between elapsed employment dates and stated experience. The local parser now prefers a single explicit total. The model reads the original résumé independently of the local parser.
 
-Set `GEMINI_API_KEY`. Install Piper and a local voice outside the checkout. The short eSpeak sample can fail to trigger Gemini's speech detector.
+| Inputs | Confirmed | Present | Correct | Questions | Follow-up rounds | Writing | Adjacent | Total USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Typed | 16 | 1,007 | 1,005 | 138 | 8 | 100% | 92.2% | 0.02461 |
+| Unpunctuated, alternate layout | 16 | 1,008 | 1,004 | 134 | 5 | 96.3% | 94.8% | 0.02232 |
 
-```sh
-speech=$(mktemp -d)
-uv venv --python 3.12 "$speech/env"
-uv pip install --python "$speech/env/bin/python" piper-tts==1.9.1
-"$speech/env/bin/python" -m piper.download_voices --download-dir "$speech" en_US-lessac-medium
-export PATH="$speech/env/bin:$PATH"
-export PIPER_MODEL="$speech/en_US-lessac-medium.onnx"
-uv run --project backend --with websockets python scripts/check_gemini_live.py
-```
+All 32 confirmed with zero required gaps. Twenty-two finished in eight questions. The mean was 8.5 questions and $0.00147. The ledger matched every displayed cost and totaled $0.71627 across evaluation iterations. No disclosure or credential guard failed.
 
-The smoke check uses the browser's one-use credential, recruiter instructions and opening signal. It streams 16 kHz mono PCM at microphone speed, saves tool calls to a temporary profile, returns guidance and waits for spoken output. If Gemini transcribes speech and ends the turn with zero output tokens, both clients send the quoted caption back to the same session once to request a response. The smoke check compares actual experience and stretch separately.
+Of 2,016 expected facts, 2,015 were present and 2,009 matched. The typed run missed one previous job’s duties, misread a current job start and ranked one location incorrectly. The alternate layout had two seniority errors, one current job start error and one relocation error. That relocation answer was the only mismatch in 896 saved application checks. These checks include the explicitly provided letter preferences. The fixed script is useful for regression testing, but a new applicant still needs to review the proposed answers.
 
-For a full call, put one spoken reply per line in a private text file. Put the expected field IDs and values under `expected` in a matching JSON file in the sibling `keys` directory. Gemini receives synthesized replies and interview guidance. The answer key stays local. Keep both files outside the repository.
+### Adjacent titles
 
-```sh
-uv run --project backend --with websockets python scripts/check_gemini_live.py "$PRIVATE_DIR/transcripts/rambler.txt"
-```
-
-Timing starts after synthesis and includes connection, speech and response playback time. The script estimates USD from [Gemini Live token rates](https://aistudio.google.com/docs/pricing#gemini-4-live) and reported usage. Interrupted calls can incur additional charges. The script rejects unexpected edits except exact copies of name, summary and home city in their companion fields. It checks required fields and conflicts, confirms the temporary draft and reads the values back. It ignores case, surrounding whitespace, phone formatting, order within sets, a final period on the summary and equivalent number words in notice periods.
-
-### OpenAI
-
-Set `OPENAI_API_KEY` and install `espeak-ng`.
-
-```sh
-uv run --project backend --with websockets python scripts/check_openai_live.py
-```
-
-The OpenAI check sends four isolated spoken replies over WebSocket. It checks a range, a pay correction, a rambling reply, and an unfamiliar job title. It compares the recorded fields with known answers and the old intake parser. A separate text model compares the two follow-ups in random order without provider labels. The command reports mismatches and estimated charges from token usage. It exits unsuccessfully on a mismatch, tie, or loss.
-
-The OpenAI probe sets explicit turn boundaries and omits captions. Test interruption, thinking pauses, and background noise separately with a microphone. The older text evaluations above exercise the legacy parser.
+The model proposes three to five titles based on demonstrated work, skills, credentials, seniority and direction. It receives no list of occupations from the scorer. The interview keeps requested titles separate from suggestions. On each edit, Finder derives categories from the remaining titles. Exact titles outside the category list survive as custom searches. Review is the approval step. Suggestions can be removed independently before publishing.

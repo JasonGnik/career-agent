@@ -9,7 +9,6 @@ export type Settings = {
   codex_available: boolean;
   model_provider: keyof typeof providers | null;
   openai_model: string;
-  gemini_key_set?: boolean;
   openai_key_set: boolean;
   anthropic_key_set: boolean;
   run_cap_usd: number | null;
@@ -139,10 +138,6 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
           <input name="openai_api_key" type="password" autoComplete="new-password" disabled={locked('openai_api_key')}
             placeholder={settings.openai_key_set ? 'Set' : 'Not set'} />
         </label>}
-        <label>Gemini API key · Interview only
-          <input name="gemini_api_key" type="password" autoComplete="new-password" disabled={locked('gemini_api_key')}
-            placeholder={settings.gemini_key_set ? 'Set' : 'Not set'} />
-        </label>
       </div>
       <p>Keys are stored locally. Leave blank to keep a saved key.</p>
       <h2>Spending limits</h2>
@@ -159,7 +154,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         </div>
       </details> : <p>These limits apply to API providers. The selected CLI uses your account limits.</p>}
       <p>{settings.live_enabled
-        ? 'Your provider can use your profile to draft answers. Voice calls and résumé extraction by the interview provider are billed separately, outside these limits.'
+        ? 'Your provider can read your résumé and interview answers to prepare your profile and draft applications.'
         : 'Your environment has disabled provider calls.'} Saving settings does not enable submission.</p>
       <div className="settings-actions">
         <button type="submit" disabled={settings.read_only}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button>

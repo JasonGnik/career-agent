@@ -6,7 +6,7 @@ import { CommandBar } from '../shell';
 import SettingsPage from '../settings/page';
 import { ApplicationControls, JobQuestions } from './application-tools';
 import type { Intake } from './intake-fields';
-import { InterviewCall } from './call';
+import { Interview } from './questions';
 import { Review } from './review';
 import './intake.css';
 
@@ -24,7 +24,7 @@ function IntakePage({ review }: { review: boolean }) {
     {error ? <p role="alert">{error} <button onClick={() => location.reload()}>Try again</button></p>
       : !data ? <p role="status">Loading your profile…</p>
       : review ? <Review data={data} update={setData} />
-      : <InterviewCall data={data} update={setData} />}
+      : <Interview data={data} update={setData} />}
   </main>;
 }
 

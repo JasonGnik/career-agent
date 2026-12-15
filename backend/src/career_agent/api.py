@@ -13,7 +13,7 @@ from . import onboarding, interview_intake
 from .autonomy import ApplyPolicy, read_policy, save_policy
 from .deck_browser import submit_enabled
 from .settings_api import settings_router
-from .voice_api import voice_router
+from .interview_resume import import_resume
 from .deck_api import deck_router
 from .deck_views import DeckViews
 from .finder.api import finder_router
@@ -33,7 +33,7 @@ from .application_approvals import ApproveApplicationRequest, approve_applicatio
 from .applying import submit_approved_application
 from .application_browser import inspect_application_form, fill_application_form
 from .applications import (ApplicationProfile, PrepareApplicationRequest, RefreshApplicationRequest,
-    ApplicationEventRequest, save_application_profile, get_application_profile, prepare_application,
+    ApplicationEventRequest, save_application_profile, save_letter_settings, get_application_profile, prepare_application,
     refresh_application, record_application_event, list_applications, sync_gmail, tracker_summary)
 from .browser_source import BrowserStop
 from .campaigns import CampaignRequest, create_campaign, campaign_view, resume_campaign
@@ -103,7 +103,6 @@ def create_app(data_dir=None):
     app = FastAPI(title="Career Agent — local development", version="0.1.0", lifespan=lifespan)
     app.state.store = store
     app.include_router(settings_router(store))
-    app.include_router(voice_router(store, LOCAL_SCOPE))
     app.include_router(finder_router(store, LOCAL_SCOPE))
     views = DeckViews(store, LOCAL_SCOPE)
     app.include_router(deck_router(store, LOCAL_SCOPE, views))
@@ -227,6 +226,25 @@ def create_app(data_dir=None):
     @app.get('/profile/intake/status')
     def interview_status():
         return dict(started=bool(store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')))
+
+    @app.get('/profile/letter')
+    def letter_settings():
+        return interview_intake.letter_settings(store, LOCAL_SCOPE)
+
+    @app.post('/profile/letter')
+    def update_letter_settings(body: interview_intake.Letter):
+        save_letter_settings(store, LOCAL_SCOPE, body.model_dump())
+        return body
+
+    @app.post('/profile/intake/resume')
+    def intake_resume(file: UploadFile):
+        content = file.file.read(5_000_001)
+        if not content or len(content) > 5_000_000:
+            raise HTTPException(422, 'Choose a nonempty résumé up to 5 MB.')
+        try:
+            return import_resume(store, LOCAL_SCOPE, file.filename or '', content)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get('/profile/intake')
     def interview_draft():

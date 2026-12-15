@@ -4,23 +4,24 @@ import re
 
 from pydantic import Field
 
-from . import application_intake, form_questions, onboarding, voice_call, voice_resume
-from .applications import _write
+from . import application_intake, form_questions, onboarding, interview_model, interview_resume, interview_rounds
+from .applications import _write, get_application_profile
 from .career_interview import _answer_fact, known_values
-from .finder.options import search_terms
+from .finder.facts import job_families
 from .finder.rule_profile import PLACES, Profile
+from .finder.options import search_terms
 from .interview_adapter import publish
 from .interview_schema import DEFAULT_RULES, DEFAULTS, FIELDS, LABELS, VALIDATOR, build_profile, conflicts, criterion
 from .interview_text import CORRECTION, SKIP, interpret
 from .models import StrictModel
-from .profile_facts import _manual_fact, _replace, _save_correction, profile_facts
 from .profile_import import _slug
+from .profile_facts import _replace, _save_correction, profile_facts
 from .profile_projection import application_evidence, project_application, usable
-from .store import now
+from .store import ident, now
 
 OPTIONAL = set(application_intake.APP_KEYS) | {
     'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement',
-    'management_experience', 'skills', 'domains',
+    'target_roles', 'management_experience', 'skills', 'domains',
 }
 APP_KEYS = {
     **application_intake.APP_KEYS,
@@ -36,7 +37,19 @@ APP_KEYS = {
 AUTH = {'us_citizen': True, 'us_permanent_resident': True, 'no_us_authorization': False}
 
 
+class Letter(StrictModel):
+    cover_letters: bool = True
+    cover_letter_voice: str = Field(default='Direct and professional', min_length=1, max_length=4000)
+
+
+def letter_settings(store, scope):
+    saved = get_application_profile(store, scope)
+    return Letter(**{k: saved[k] for k in Letter.model_fields if saved.get(k) is not None})
+
+
 class Turn(StrictModel):
+    answer: str | None = Field(default=None, min_length=1, max_length=16000)
+    back: bool = False
     text: str = Field(default='', max_length=16000)
     focus: str | None = None
     edits: dict = Field(default_factory=dict, max_length=len(FIELDS))
@@ -124,10 +137,14 @@ def _answer(key, value):
 
 
 def _validate(key, value, field):
-    if key == 'salary_expectation' and value == 'posting':
-        return
-    if key in LABELS:
-        if not VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
+    if key in ('target_roles', 'adjacent_roles'):
+        if (not isinstance(value, list) or len(value) > 100
+                or any(not isinstance(v, str) or v.strip() != v or not 1 <= len(v) <= 120 for v in value)
+                or len(value) != len({v.casefold() for v in value})):
+            raise ValueError('Use distinct job titles up to 120 characters.')
+    elif key in LABELS:
+        if not VALIDATOR.evolve(schema=criterion(key)).is_valid(value) or (
+                key in ('skip', 'company_history_tags') and not set(value).issubset(DEFAULTS[key])):
             raise ValueError('Check the options and limits.')
     elif field['kind'] == 'number':
         if type(value) is not int or not field['min'] <= value <= field['max']:
@@ -151,12 +168,6 @@ def _save(db, store, scope, values, profile, stamp, questions):
     facts = profile_facts(store, scope, db=db)
     existing = known_values(facts)
     imported = _prefill(facts, None)
-    recorded = {fact['key'] for fact in facts if fact['status'] != 'superseded'}
-    for skill in values.get('skills', []):
-        path = 'skills.' + _slug(skill)
-        if path not in recorded:
-            _replace(db, scope, dict(category='skills', key=path, value=skill, source_kind='interview',
-                                     source_ref='skills', quote=skill, confidence=1), stamp)
     for key in questions.keys() & values.keys():
         path = 'application.response.' + key
         if existing.get(path) != values[key]:
@@ -167,15 +178,20 @@ def _save(db, store, scope, values, profile, stamp, questions):
             continue
         if key in ('experience_summary', 'current_company', *application_intake.APP_KEYS) and values[key] == imported.get(key):
             continue
-        if key == 'salary_expectation' and values[key] == 'posting':
-            if APP_KEYS[key] in existing:
-                _replace(db, scope, _manual_fact(APP_KEYS[key], None), stamp)
-            continue
         for fact in _answer(key, values[key]):
             if existing.get(fact['key']) != fact['value']:
                 _save_correction(db, scope, facts, fact, stamp)
+    titles = values.get('target_roles', []) + values['adjacent_roles']
+    recorded = {fact['key'] for fact in facts if fact['status'] != 'superseded'}
+    for skill in values.get('skills', []):
+        path = 'skills.' + _slug(skill)
+        if path not in recorded:
+            _replace(db, scope, dict(category='skills', key=path, value=skill, source_kind='interview',
+                                     source_ref='skills', quote=skill, confidence=1), stamp)
+    if values['salary_depends'] and existing.get('application.salary_expectation'):
+        _save_correction(db, scope, facts, _answer_fact([], 'application.salary_expectation', 'none', 'interview'), stamp)
     search = {
-        'target_roles': search_terms(rules),
+        'target_roles': titles or search_terms(rules),
         'locations': list(dict.fromkeys(
             'Remote' if place.startswith('remote_') else PLACES[place]['title']
             for tier in rules.locations.tiers for place in tier)),
@@ -189,16 +205,27 @@ def _save(db, store, scope, values, profile, stamp, questions):
             _replace(db, scope, dict(category='criteria', key=path, value=value, source_kind='interview',
                                      source_ref=path, quote=str(value), confidence=1), stamp)
     project_application(profile_facts(store, scope, db=db))
-    publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'], stamp)
+    publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'], stamp, titles)
 
 
-def interview(store, scope, turn=None, *, voice=None, resume=None):
-    if voice or resume:
+def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None, expected=None):
+    if resume:
         turn = Turn()
     with store.db() as db:
         if turn:
             db.execute('BEGIN IMMEDIATE')
         saved = store.get(scope, 'settings', 'interview') or {}
+        if expected is not None and saved != expected:
+            raise ValueError('The interview changed. Reload before continuing.')
+        if session is None:
+            session = {} if resume and saved.get('confirmed') else saved.get('session', {})
+            if resume and session.get('answers') and session.get('round', 1) > 1:
+                session.update(index=0, queue=[dict(prompt='Anything to add before I check the new résumé?',
+                                                    keys=[])])
+        if restore := session.pop('restore', None):
+            saved.update(edits=restore['edits'], invalid=restore['invalid'])
+            if saved.get('resume'):
+                saved['resume']['values'] = restore['imported']
         staged = resume or saved.get('resume')
         document = staged['document'] if staged else store.get(scope, 'settings', 'finder_resume') or {}
         facts = onboarding.interview_facts(store, scope)
@@ -221,15 +248,13 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
                     value = value.get(child)
                 if value is not None and VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
                     base[key] = value
+        for key in ('skip', 'company_history_tags'):
+            if key in base:
+                base[key] = DEFAULTS[key]
         invalid = {k: v for k, v in saved.get('invalid', {}).items() if k in fields}
         deferred = saved.get('deferred', [])
-        rejected = []
-        new_ceiling = None
-        if voice:
-            turn.edits, rejected, new_ceiling = voice_call.notes(voice, fields, _validate, {**base, **imported, **edits})
-            for key in rejected:
-                if key in fields:
-                    invalid[key] = 'I couldn’t save the last answer. Check this field before confirming.'
+        if proposal:
+            invalid = dict(proposal['issues'])
         proposals = {}
         changed = {}
         if turn:
@@ -237,7 +262,11 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
                 raise ValueError('Review changes before confirming.')
             if turn.focus and turn.focus not in fields:
                 raise ValueError('Choose an interview field.')
-            if turn.focus in questions:
+            if proposal:
+                spoken, unclear = proposal['values'], set()
+                fields.update(application_intake.history_fields(spoken))
+                history.update(application_intake.history_fields(spoken))
+            elif turn.focus in questions:
                 reply = form_questions.dictated_answer(questions[turn.focus], turn.text)
                 spoken = {turn.focus: reply} if reply and not SKIP.search(turn.text) else {}
                 unclear = set()
@@ -260,7 +289,8 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
             for key, value in proposals.items():
                 if key not in fields:
                     raise ValueError('Unknown interview field.')
-                invalid.pop(key, None)
+                if not proposal or key not in proposal['issues']:
+                    invalid.pop(key, None)
                 if value is None:
                     changed[key] = None
                     edits.pop(key, None)
@@ -284,28 +314,23 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
             edits = {k: v for k, v in edits.items() if k in fields}
             base = {k: v for k, v in base.items() if k in fields}
             invalid = {k: v for k, v in invalid.items() if k in fields}
-        if resume and 'skills' in imported:
-            prior = edits.get('skills', base.get('skills', []))
-            if prior:
-                edits['skills'] = voice_call.union(prior, imported['skills'])[:100]
         if staged:
-            voice_resume.reconcile(imported, {**base, **edits, **changed})
+            interview_resume.reconcile(imported, {**base, **edits, **changed})
             if resume:
                 changed.update(imported)
         values = {**DEFAULTS, **base, **imported, **edits}
         for key in ('skip', 'company_history_tags'):
             values[key] = DEFAULTS[key]
-        ceiling = None if 'years.stretch' in changed else saved.get('years_maximum')
-        if new_ceiling is not None:
-            ceiling = new_ceiling
-        if ceiling is not None and 'years.experience' in values and (new_ceiling is not None or 'years.experience' in changed):
-            stretch = ceiling - values['years.experience']
-            if 0 <= stretch <= FIELDS['years.stretch']['max']:
-                changed['years.stretch'] = edits['years.stretch'] = values['years.stretch'] = stretch
-                invalid.pop('years.stretch', None)
-            else:
-                invalid['years.stretch'] = 'Check the job requirement against your years of experience.'
-                rejected.append('years.stretch')
+            invalid.pop(key, None)
+        if 'location' not in values and values.get('city') and values.get('state'):
+            values['location'] = f"{values['city']}, {values['state']}"
+        if 'target_roles' in values:
+            wanted = dict.fromkeys(f for t in values['target_roles'] for f in job_families(t))
+            nearby = dict.fromkeys(f for t in values['adjacent_roles'] for f in job_families(t))
+            values['families.wanted'] = list(wanted)
+            values['families.nearby'] = [f for f in nearby if f not in wanted and f not in values['families.excluded']]
+        if values['salary_depends'] and 'salary_expectation' not in edits:
+            values.pop('salary_expectation', None)
         reasons = {k: rule[1] for k, rule in DEFAULT_RULES.items() if k not in edits and k not in base}
         if 'experience_summary' not in values and values.get('previous_title') and values.get('previous_company'):
             values['experience_summary'] = values['previous_title'] + ' at ' + values['previous_company']
@@ -318,36 +343,17 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
         if status in AUTH and 'authorized' not in values:
             values['authorized'] = AUTH[status]
             reasons['authorized'] = 'Based on the US work status you selected. Check before confirming.'
-        for key in ('skip', 'company_history_tags'):
-            invalid.pop(key, None)
-        if values.get('cover_letters') is False:
-            invalid.pop('cover_letter_voice', None)
         issues = {**conflicts(values), **invalid}
         if status in AUTH and values['authorized'] != AUTH[status]:
             issues['authorized'] = 'Check your US work status and current authorization together.'
         missing = [k for k in FIELDS if k not in values and k not in OPTIONAL and k not in ('display_name', 'summary')]
+        if 'families.wanted' in missing:
+            missing[missing.index('families.wanted')] = 'target_roles'
+        elif values.get('target_roles') == []:
+            missing.append('target_roles')
         if deferred:
             missing = [k for k in missing if k not in deferred] + [k for k in deferred if k in missing]
-        optional = [k for k in fields if k not in values and (k in OPTIONAL or k in questions)]
-        ask_skills = saved.get('ask_skills', 'skills' in imported)
-        if resume:
-            ask_skills = 'skills' in values
-        elif 'skills' in changed or (voice and 'skills' in voice.asked and 'skills' not in rejected
-                                     and 'skills' not in voice.manual):
-            ask_skills = False
-        if ask_skills and 'skills' not in optional:
-            optional.append('skills')
-        disclosures = saved.get('disclosures', False)
-        if voice and voice.disclosures is not None:
-            disclosures = voice.disclosures
-        if values.get('cover_letters') is not True and 'cover_letter_voice' in optional:
-            optional.remove('cover_letter_voice')
-        for key in ('posting_age', 'families.nearby'):
-            if key in reasons:
-                optional.append(key)
-        pending = voice_call.gaps(missing, issues, optional)
-        attempts = voice_call.progress(saved.get('attempts', {}), voice, pending, issues, optional)
-        manual = [key for key in pending if attempts.get(key) == 2]
+        optional = [k for k in fields if k not in values and k not in missing and (k in OPTIONAL or k in questions)]
         confirmed = bool(saved.get('confirmed') and not staged and not changed and not missing and not issues)
         profile = None
         if not missing and not issues:
@@ -365,18 +371,87 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
                     raise ValueError('Finish the missing answers and resolve any conflicts first.')
                 if not confirmed:
                     if staged:
-                        voice_resume.publish_resume(db, scope, staged, stamp, values.get('skills', []))
+                        interview_resume.publish_resume(db, scope, staged, stamp)
                         staged = None
                     _save(db, store, scope, values, profile, stamp, questions)
-                edits = {k: v for k, v in edits.items()
-                         if k in ('display_name', 'summary') or (k == 'salary_expectation' and v == 'posting')}
+                edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary', 'target_roles', 'adjacent_roles', 'salary_depends')}
                 confirmed = True
-            _write(db, scope, 'settings', 'interview', dict(
-                resume=staged, years_maximum=ceiling,
-                ask_skills=ask_skills, disclosures=disclosures, attempts=attempts, turns=turns,
-                edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
         fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in fields.items()}
-        return dict(disclosures=disclosures, years_maximum=ceiling, resume_name=document.get('name'), resume_fields=list(imported),
-                    manual=manual, call_complete=len(pending) == len(manual), rejected=rejected,
-                    fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
-                    confirmed=confirmed, changed=list(changed), profile=profile, turns=turns)
+        result = dict(resume_name=document.get('name'), resume_fields=list(imported),
+                      fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
+                      confirmed=confirmed, changed=list(changed), profile=profile, turns=turns)
+        session['skipped'] = [k for k in session.get('skipped', []) if k in optional and k not in issues]
+        if proposal:
+            session.update(index=0, round=session.get('round', 1) + 1,
+                           queue=interview_rounds.followups(result, session['skipped']))
+        if turn:
+            _write(db, scope, 'settings', 'interview', dict(
+                resume=staged, session=session, turns=turns, edits=edits, invalid=invalid, confirmed=confirmed,
+                deferred=[k for k in deferred if k in missing]), stamp)
+        cost = store.run_cost(scope, session['run_id']) if 'run_id' in session else {}
+        return dict(**result, question=None if confirmed else interview_rounds.question(session, values),
+                    answers=[{k: a[k] for k in ('prompt', 'text', 'keys')} for a in session.get('answers', [])],
+                    skipped=session['skipped'],
+                    model=interview_model.availability(store.app_path.parent),
+                    cost_usd=cost.get('estimated_usd', 0), held_usd=cost.get('reserved_usd', 0))
+
+
+def interview(store, scope, turn=None, *, resume=None):
+    if not turn or (turn.answer is None and not turn.back):
+        return _draft(store, scope, turn, resume=resume)
+    if turn.edits or turn.text or turn.confirm or (turn.answer is not None and turn.back):
+        raise ValueError('Choose one action.')
+    saved = store.get(scope, 'settings', 'interview') or {}
+    draft = _draft(store, scope)
+    session = dict(saved.get('session', {}))
+    answers = list(session.get('answers', []))
+    if turn.back:
+        if not answers or draft['confirmed']:
+            raise ValueError('No earlier question.')
+        previous = answers.pop()
+        session.update(queue=previous.get('queue', session['queue']), index=previous['index'] - 1,
+                       round=previous['round'], answers=answers)
+        if 'before' in previous:
+            session['skipped'] = previous['before']['skipped']
+            session['restore'] = previous['before']
+        return _draft(store, scope, turn, session=session, expected=saved)
+    question = draft['question']
+    if not question or not turn.answer.strip():
+        raise ValueError('Enter an answer to the current question.')
+    queue = session.setdefault('queue', interview_rounds.opening(draft['values']))
+    session.setdefault('run_id', 'interview-' + ident())
+    answers.append(dict(**question, text=turn.answer.strip()))
+    session.update(index=question['index'], answers=answers)
+    if question['index'] < len(queue):
+        return _draft(store, scope, turn, session=session, expected=saved)
+    answers[-1].update(queue=queue, before=dict(
+        edits=saved.get('edits', {}), invalid=saved.get('invalid', {}), skipped=draft['skipped'],
+        imported=(saved.get('resume') or {}).get('values', {})))
+    document = (saved.get('resume') or {}).get('document')
+    if not document:
+        ref = store.get(scope, 'settings', 'finder_resume') or {}
+        document = store.get(scope, 'document', ref['document_id']) if ref.get('document_id') else {}
+    transcript = [{k: a[k] for k in ('prompt', 'text', 'keys')} for a in answers]
+    current = transcript[-len(queue):]
+    if all(a['text'].casefold() == 'skip' for a in current) and question['round'] > 1 and all(a['keys'] for a in current):
+        proposal = dict(values={}, issues=draft['issues'], skipped=draft['skipped'])
+    else:
+        # The local parser is a manual prefill. Let the model read the original layout independently.
+        context = {k: v for k, v in draft['values'].items() if k not in draft['resume_fields']}
+        proposal = interview_model.extract(store, scope, session['run_id'], (document or {}).get('text', ''),
+                                           transcript, context, draft['fields'])
+    skipped = set(draft['skipped'])
+    for answer in current:
+        if answer['text'].casefold() == 'skip':
+            skipped.update(answer['keys'])
+        else:
+            skipped.difference_update(answer['keys'])
+    # Ask about absent contact and eligibility details unless the candidate opted out.
+    verify = {'street_address', 'city', 'state', 'country', 'postal_code', 'management_experience',
+              'has_restrictive_agreement', 'work_countries', 'phone_country', 'phone_country_code'}
+    for key in skipped:
+        proposal['values'].pop(key, None)
+        proposal['issues'].pop(key, None)
+    skipped.update(set(proposal['skipped']) - verify)
+    session['skipped'] = sorted(skipped - proposal['values'].keys())
+    return _draft(store, scope, turn, session=session, proposal=proposal, expected=saved)

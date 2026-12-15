@@ -143,7 +143,7 @@ def normalize_document_text(text):
     return '\n'.join(' '.join(line.split()) for line in text.splitlines()).strip('\n')
 
 
-def _read_document(data, suffix, kind):
+def _read_document(data, suffix, kind, *, preserve_layout=False):
     if len(data) > MAX_FILE_BYTES:
         raise ValueError('Profile files must be 5 MB or smaller.')
     try:
@@ -159,10 +159,10 @@ def _read_document(data, suffix, kind):
         raise ValueError('Could not read the document as the selected format.') from exc
     if len(source) > MAX_CHARACTERS:
         raise ValueError('Profile text exceeds 40,000 characters.')
-    source = normalize_document_text(source)
-    if len(source) < 20 or '\x00' in source:
+    normalized = normalize_document_text(source)
+    if len(normalized) < 20 or '\x00' in source:
         raise ValueError('No readable text. Use a text-based document or export.')
-    return source
+    return source if preserve_layout else normalized
 
 
 def _slug(value):
@@ -388,12 +388,12 @@ def _education(lines, emit):
             emit(key + '.degree', details, line)
 
 
-def read_document(data: bytes, filename: str, source_kind: str) -> str:
+def read_document(data: bytes, filename: str, source_kind: str, *, preserve_layout=False) -> str:
     suffix = Path(filename).suffix.lower()
     formats = {'resume': {'.pdf', '.docx', '.txt', '.md', '.markdown'}, 'linkedin': {'.pdf'}}
     if suffix not in formats.get(source_kind, set()):
         raise ValueError('Upload a PDF, DOCX, TXT or Markdown resume, or a LinkedIn PDF export.')
-    return _read_document(data, suffix, source_kind)
+    return _read_document(data, suffix, source_kind, preserve_layout=preserve_layout)
 
 
 def has_skill_name(value):

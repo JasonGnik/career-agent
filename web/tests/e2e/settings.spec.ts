@@ -11,9 +11,9 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
     if (route.request().method() === 'PATCH') {
       expect(route.request().postDataJSON()).toEqual({
         model_provider: 'anthropic', anthropic_api_key: 'synthetic', run_cap_usd: 1.5, total_cap_usd: 5,
-        input_rate: 0.1, output_rate: 0.5, gemini_api_key: 'fixture',
+        input_rate: 0.1, output_rate: 0.5,
       });
-      Object.assign(settings, { model_provider: 'anthropic', gemini_key_set: true, anthropic_key_set: true, run_cap_usd: 1.5, total_cap_usd: 5 });
+      Object.assign(settings, { model_provider: 'anthropic', anthropic_key_set: true, run_cap_usd: 1.5, total_cap_usd: 5 });
     }
     return route.fulfill({ json: settings });
   });
@@ -24,11 +24,6 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await page.route('**/api/settings/gmail/connect', route =>
     route.fulfill({ json: { url: 'https://accounts.google.com/fixture' } }));
   await page.route('**/api/settings/gmail/check', route => route.fulfill({ json: { connected: true } }));
-  let letters = { cover_letters: true, cover_letter_voice: 'warm' };
-  await page.route('**/api/apply-deck/cover-letters', route => {
-    if (route.request().method() === 'PUT') letters = route.request().postDataJSON();
-    return route.fulfill({ json: letters });
-  });
 
   await page.goto('/');
   await page.getByRole('link', { name: 'Settings' }).click();
@@ -36,8 +31,6 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await page.getByRole('radio', { name: 'Anthropic' }).check();
   const key = page.getByLabel('Anthropic API key');
   await key.fill('synthetic');
-  const gemini = page.getByLabel(/Gemini API key/);
-  await gemini.fill('fixture');
   await page.getByRole('button', { name: 'Test connection' }).click();
   await expect(page.getByText('Key accepted.')).toBeVisible();
   await expect(key).toHaveValue('synthetic');
@@ -48,17 +41,9 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await expect(page.getByRole('switch', { name: 'Live mode' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Settings saved')).toBeVisible();
-  const voice = page.getByLabel('For new applications');
-  await expect(voice).toHaveValue('warm');
-  await voice.selectOption('off');
-  await page.getByRole('button', { name: 'Save cover letters' }).click();
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   await expect(key).toHaveValue('');
   await page.reload();
-  await expect(voice).toHaveValue('off');
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
-  await expect(gemini).toHaveValue('');
-  await expect(gemini).toHaveAttribute('placeholder', 'Set');
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Apply' })).toBeVisible();
   await expect(page.getByText('Dry-run · Submission disabled')).toBeVisible();
   await expect(key).toHaveValue('');
@@ -77,6 +62,9 @@ test('onboarding checks CLI installation and sign-in again without saving or res
     { ok: true, code: 'ok', message: 'Signed in.' },
   ];
   await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/profile/letter', route => route.fulfill({
+    json: { cover_letters: true, cover_letter_voice: 'Friendly' },
+  }));
   await page.route('**/api/profile/onboarding', route => route.fulfill({ json: { questions: [], documents: [] } }));
   await page.route('**/api/settings', route => {
     expect(route.request().method()).toBe('GET');
@@ -90,8 +78,6 @@ test('onboarding checks CLI installation and sign-in again without saving or res
     expect(route.request().postDataJSON()).toEqual({ model_provider: 'codex' });
     return route.fulfill({ json: checks.shift() });
   });
-  await page.route('**/api/apply-deck/cover-letters', route =>
-    route.fulfill({ json: { cover_letters: false, cover_letter_voice: 'direct' } }));
   await page.goto('/interview#provider');
   await page.getByRole('radio', { name: 'Codex CLI' }).check();
   const check = page.getByRole('button', { name: 'Test connection' });
@@ -179,4 +165,27 @@ test('Gmail can switch to Composio during onboarding and retain it in Settings',
   await page.goto('/settings');
   await expect(composio).toBeChecked();
   await expect(page.getByText(/Messages and codes pass through Composio/)).toBeVisible();
+});
+
+test('cover letter style survives disabling letters and reloading settings', async ({ page }) => {
+  await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/settings', route => route.fulfill({ json: {
+    model_provider: 'anthropic', model: 'sample-model', locked: [], live_enabled: true,
+  } }));
+  let letter = { cover_letters: true, cover_letter_voice: 'Direct and professional' };
+  await page.route('**/api/profile/letter', route => {
+    if (route.request().method() === 'POST') letter = route.request().postDataJSON();
+    return route.fulfill({ json: letter });
+  });
+  await page.goto('/settings');
+  const voice = page.getByLabel('Writing style');
+  const letters = page.getByLabel('Include a cover letter');
+  await voice.fill('Warm and specific');
+  await letters.uncheck();
+  await page.getByRole('button', { name: 'Save cover letter settings' }).click();
+  await expect(page.getByText('Cover letter settings saved.')).toBeVisible();
+  await page.reload();
+  await expect(letters).not.toBeChecked();
+  await expect(voice).toHaveValue('Warm and specific');
+  expect(letter).toEqual({ cover_letters: false, cover_letter_voice: 'Warm and specific' });
 });

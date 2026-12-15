@@ -665,7 +665,7 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0}}));
   await page.route('**/api/apply-deck/missing-facts*', r => r.fulfill({json:{facts:[{
     finder_id:8,version:1,field_id:'story',occurrences:[{finder_id:8,field_id:'story'}],
-    label:'Describe a project',drafts:['I built a reporting tool.'],options:[],can_dictate:true,
+    label:'Describe a project',drafts:['I built a reporting tool.'],options:[],can_draft:true,
   }]}}));
   const decisions: unknown[] = [];
   await page.route('**/api/apply-deck/8/decision', r => {
@@ -696,7 +696,6 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   }
   await page.keyboard.press('m');
   await expect(page.getByRole('button',{name:/Draft A/})).toContainText('reporting tool');
-  await page.getByRole('button',{name:'Type instead'}).click();
   await page.getByLabel('Raw thoughts').pressSequentially('many jobs');
   await expect(page.getByLabel('Raw thoughts')).toHaveValue('many jobs');
   await page.keyboard.press('Escape');

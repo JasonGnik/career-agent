@@ -289,7 +289,7 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 500000,
-              "multipleOf": 5000,
+              "multipleOf": 1,
               "description": "Lowest yearly pay in US dollars. A job is cut when its stated range tops out below this. Hourly pay is converted at 2,080 hours.",
               "x-effect": "both",
               "x-when_missing": "keep (unstated pay is kept, ranked in the middle)",

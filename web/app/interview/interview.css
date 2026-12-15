@@ -2,7 +2,7 @@
   margin: clamp(28px, 8vh, 96px) auto 48px;
   width: min(720px, 100% - 2 * var(--gutter));
 }
-.interview > header, .conversation footer, .interview-mode, .reply-send, .reply-pills {
+.interview > header, .conversation footer, .interview-mode, .reply-pills {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -85,7 +85,6 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
   resize: vertical;
 }
 .reply-compose :is(input, textarea):focus-visible { outline-offset: -2px; }
-.reply-send { padding: 0 12px 12px; flex-wrap: wrap; }
 .conversation button:disabled { opacity: .6; }
 .interview-mode {
   padding: 14px 16px;
@@ -120,7 +119,6 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
   .interview-transcript { padding: 20px 16px; }
   .conversation footer { padding: 10px 16px; gap: 4px 14px; }
   .conversation footer button:last-child { margin-left: 0; }
-  .reply-send { padding-inline: 8px; gap: 8px; }
 }
 .ranked-fact .reply { margin-bottom: 18px; }
 .ranked-fact legend { padding: 0; margin-bottom: 8px; font-weight: 500; }

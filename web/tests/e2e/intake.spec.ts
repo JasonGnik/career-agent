@@ -1,255 +1,172 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Intake } from '../../app/interview/intake-fields';
 
-test.use({
-  launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
-  permissions: ['microphone'],
-});
-
 const sample = { name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('Sample Candidate') };
 const contact = { label: 'Legal name', group: 'About you', description: '', kind: 'text', options: {} } as const;
 const years = { ...contact, group: 'Experience', kind: 'number', min: 0, max: 50, step: 1 } as const;
 const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+const opener = { prompt: 'What roles are you going after?', keys: ['target_roles'], round: 1, index: 1, total: 2 };
+const disclosure = { ...opener, prompt: 'Any optional disclosures?', keys: ['eeo_gender'], index: 2 };
+const followUp = { ...opener, prompt: 'What city do you live in?', keys: ['city'], round: 2, total: 1 };
 
-const skip = (page: Page) => page.getByRole('link', { name: 'Skip the call, answer manually' });
-
-async function setup(page: Page, keys = { gemini: true, openai: true }) {
+async function setup(page: Page) {
   const draft: Intake = {
     fields: {
       legal_name: contact, 'years.experience': { ...years, label: 'Years of experience' },
       'years.stretch': { ...years, label: 'Extra years' }, city: { ...contact, label: 'Home city' },
+      target_roles: { ...contact, group: 'Roles', kind: 'list', label: 'Target titles' },
+      adjacent_roles: { ...contact, group: 'Roles', kind: 'list', label: 'Suggested adjacent titles' },
+      eeo_gender: { ...contact, group: 'Voluntary disclosures', label: 'Gender' },
+      cover_letters: { ...contact, group: 'Cover letter', label: 'Include a cover letter', kind: 'boolean' },
+      cover_letter_voice: { ...contact, group: 'Cover letter', label: 'Writing style' },
     },
-    missing: ['legal_name', 'years.experience', 'years.stretch', 'city'],
-    values: {}, optional: [], issues: {}, manual: [], call_complete: false, confirmed: false,
+    missing: ['legal_name', 'years.experience', 'years.stretch', 'city', 'target_roles'],
+    values: {}, optional: ['eeo_gender'], issues: {}, skipped: [], answers: [], confirmed: false,
+    model: 'sample-model', cost_usd: 0, question: opener,
   };
-  const edits: unknown[] = [];
+  const posts: unknown[] = [];
   await page.route('**/api/**', route => route.abort());
-  await page.route('**/api/profile/voice', route => route.fulfill({ json: keys }));
-  await page.route('**/api/profile/voice/usage', route => route.fulfill({ json: [] }));
-  await page.route('**/api/profile/intake', route => {
-    if (route.request().method() === 'POST') {
-      const body = route.request().postDataJSON();
-      edits.push(body);
-      Object.assign(draft.values, body.edits);
-      draft.missing = draft.missing.filter(key => !(key in draft.values));
-      draft.manual = draft.manual.filter(key => !(key in draft.values));
-      draft.confirmed = !!body.confirm;
-    }
-    return route.fulfill({ json: draft });
-  });
-  return { draft, edits };
-}
-
-test('no key prompts inline and saving just the selected key enables calls', async ({ page }) => {
-  const keys = { gemini: false, openai: false };
-  await setup(page, keys);
-  await page.route('**/api/settings', route => {
-    expect(route.request().method()).toBe('PATCH');
-    expect(route.request().postDataJSON()).toEqual({ openai_api_key: 'fixture' });
-    keys.openai = true;
-    return route.fulfill({ json: { openai_key_set: true } });
-  });
-  await page.goto('/interview');
-  await expect(page.getByLabel('Gemini API key')).toHaveAttribute('type', 'password');
-  const start = page.getByRole('button', { name: 'Start call' });
-  await expect(start).toBeDisabled();
-  await expect(skip(page)).toBeVisible();
-  await page.getByLabel('Voice model').selectOption('openai');
-  await page.getByLabel('OpenAI API key').fill(' fixture ');
-  await click(page, 'Save key');
-  await expect(start).toBeEnabled();
-  await expect(page.getByLabel('OpenAI API key')).toHaveCount(0);
-  await page.reload();
-  await expect(start).toBeEnabled();
-  await expect(page.getByLabel('Voice model')).toHaveValue('openai');
-});
-
-test('an upgraded account with a Gemini key and no live flag overrides an unavailable preference', async ({ page }) => {
-  await setup(page, { gemini: true, openai: false });
-  await page.addInitScript(() => localStorage.setItem('career-voice-provider', 'openai'));
-  await page.goto('/interview');
-  await expect(page.getByRole('button', { name: 'Start call' })).toBeEnabled();
-  await expect(page.getByLabel('Voice model')).toHaveValue('gemini');
-  await expect(skip(page)).toBeVisible();
-});
-
-test('skip with no key opens every draft field and preserves résumé edits without a call', async ({ page }) => {
-  const { draft } = await setup(page, { gemini: false, openai: false });
-  await page.route('**/api/profile/voice/resume?provider=local', route => {
+  await page.route('**/api/profile/intake/resume', route => {
+    expect(route.request().headers()['content-type']).toContain('multipart/form-data');
+    expect(route.request().postDataBuffer()?.toString()).toContain('Sample Candidate');
     draft.values.legal_name = 'Sample Candidate';
     draft.resume_fields = ['legal_name'];
     draft.resume_name = sample.name;
     draft.missing.shift();
     return route.fulfill({ json: draft });
   });
-  const sessions: string[] = [];
-  page.on('request', request => {
-    if (request.url().endsWith('/voice/session')) sessions.push(request.url());
+  await page.route('**/api/profile/intake', route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      posts.push(body);
+      if (body.back) {
+        draft.answers.pop();
+        draft.question = opener;
+      } else if (body.answer) {
+        draft.answers.push({ ...draft.question!, text: body.answer });
+        if (draft.question === opener) draft.question = disclosure;
+        else if (draft.question === disclosure) {
+          Object.assign(draft.values, {
+            target_roles: ['Welder', 'Fabricator'], adjacent_roles: ['Pipe welder', 'Metal fitter'],
+            'years.experience': 2, 'years.stretch': 3, cover_letters: true, cover_letter_voice: 'Concise',
+          });
+          draft.question = followUp;
+          draft.skipped.push('eeo_gender');
+          draft.cost_usd = .01234;
+        } else {
+          draft.values.city = body.answer;
+          draft.question = null;
+          draft.cost_usd = .01927;
+        }
+      }
+      Object.assign(draft.values, body.edits);
+      draft.missing = draft.missing.filter(key => !(key in draft.values));
+      draft.skipped = draft.skipped.filter(key => !(key in draft.values));
+      draft.confirmed = !!body.confirm;
+    }
+    return route.fulfill({ json: draft });
   });
+  return { draft, posts };
+}
+
+test('manual entry works without a provider and retains edits to uploaded résumé facts', async ({ page }) => {
+  const { draft, posts } = await setup(page);
+  draft.model = null;
   await page.goto('/interview');
-  await expect(page.getByLabel('Gemini API key')).toBeVisible();
+  await expect(page.getByRole('link', { name: /set up a model/ })).toHaveAttribute('href', '/settings');
   await page.getByLabel('Resume file').setInputFiles(sample);
-  await expect(page.getByText('Résumé saved')).toBeVisible();
-  await skip(page).click();
+  await expect(page.getByText(sample.name)).toBeVisible();
+  await page.getByRole('link', { name: 'Skip to manual' }).click();
   await expect(page).toHaveURL(/#review$/);
-  await expect(page.getByRole('heading', { name: 'Review your profile' })).toBeVisible();
   for (const field of Object.values(draft.fields)) {
     await expect(page.getByRole('button', { name: new RegExp(field.label) })).toBeEnabled();
   }
+  await expect(page.getByRole('button', { name: /Confirm profile/ })).toBeDisabled();
   await page.getByRole('button', { name: /Legal name Sample Candidate From résumé/ }).click();
   await page.getByLabel('Legal name', { exact: true }).fill('Sample Applicant');
   await click(page, 'Save answer');
   await expect(page.getByRole('button', { name: /Legal name Sample Applicant/ })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: /Legal name Sample Applicant/ })).toBeVisible();
-  expect(sessions).toEqual([]);
+  expect(posts).toEqual([{ edits: { legal_name: 'Sample Applicant' } }]);
 });
 
-test('Gemini microphone stream, resume and manual handoff lead to a reviewed profile', async ({ page }) => {
-  const { draft, edits } = await setup(page);
-  draft.fields.linkedin_url = { ...contact, label: 'LinkedIn' };
-  const profile = 'linkedin.com/in/synthetic-candidate';
-  const answers = [{ field: 'years.experience', value: '2' }, { field: 'years.stretch', value: '3' }];
-  const args = { answers, asked: ['years.experience'], manual: ['city'] };
-  let audio = false;
-  let sessions = 0;
-  let turn = false;
-  const usageMetadata = {
-    promptTokenCount: 1000, responseTokenCount: 100,
-    promptTokensDetails: [{ modality: 'TEXT', tokenCount: 900 }, { modality: 'AUDIO', tokenCount: 100 }],
-    responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 100 }],
-  };
-  const calls = new Set<string>();
-  await page.route('**/api/profile/voice/usage', route => {
-    if (route.request().method() === 'POST') {
-      const { call_id, usage } = route.request().postDataJSON();
-      if (usage) {
-        expect(usage).toEqual(usageMetadata);
-        calls.add(call_id);
-      }
-      return route.fulfill({ json: null });
-    }
-    return route.fulfill({ json: [...calls].map(id => ({
-      id, model: 'gemini-4-live', created_at: '2026-12-10T10:00:00Z',
-      input_tokens: 1000, output_tokens: 100, cost_usd: 0.002175,
-    })) });
-  });
-  await page.route('**/api/profile/voice/resume?provider=gemini', route => {
-    expect(route.request().headers()['content-type']).toContain('multipart/form-data');
-    draft.values.legal_name = 'Sample Candidate';
-    draft.missing.shift();
-    draft.resume_name = sample.name;
-    return route.fulfill({ json: draft });
-  });
-  await page.route('**/api/profile/voice/session', route => {
-    expect(route.request().postDataJSON()).toEqual({ provider: 'gemini' });
-    sessions++;
-    return route.fulfill({ json: { token: 'fixture', setup: { model: 'test' } } });
-  });
-  await page.route('**/api/profile/voice/turn', route => {
-    const submitted = route.request().postDataJSON();
-    if (submitted.answers[0].field === 'linkedin_url') {
-      expect(submitted).toEqual({ answers: [{ field: 'linkedin_url', value: 'https://' + profile }] });
-      draft.values.linkedin_url = submitted.answers[0].value;
-      draft.changed = ['linkedin_url'];
-      return route.fulfill({ json: { draft, guidance: JSON.stringify({ invalid: [] }) } });
-    }
-    expect(route.request().postDataJSON()).toEqual(args);
-    Object.assign(draft.values, { 'years.experience': 2, 'years.stretch': 3 });
-    Object.assign(draft, { missing: ['city'], manual: ['city'], changed: answers.map(a => a.field), call_complete: true });
-    return route.fulfill({ json: { draft, guidance: 'Ready for review' } });
-  });
-  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, socket => {
-    socket.onMessage(raw => {
-      const message = JSON.parse(String(raw));
-      if (message.setup) {
-        socket.send(JSON.stringify({ setupComplete: {} }));
-        socket.send(JSON.stringify({ usageMetadata }));
-      }
-      if (message.realtimeInput?.audio?.data) {
-        audio = true;
-        if (!turn) {
-          turn = true;
-          socket.send(JSON.stringify({ toolCall: { functionCalls: [{ name: 'record_turn', id: 'one', args }] } }));
-        }
-      }
-      if (message.toolResponse) socket.send(JSON.stringify({
-        serverContent: { outputTranscription: { text: 'Please check your home city.' }, turnComplete: true },
-      }));
-    });
-  });
+test('paste, revise, resume, skip optional disclosures, follow up and confirm an edited profile', async ({ page }) => {
+  const { posts } = await setup(page);
   await page.goto('/interview');
-  await expect(page.getByLabel('Voice model')).toHaveValue('gemini');
-  await expect(page.getByRole('button', { name: 'Start call' })).toBeEnabled();
-  await page.getByLabel('Resume file').setInputFiles(sample);
-  await expect(page.getByText('Résumé saved')).toBeVisible();
-  await click(page, 'Start call');
-  await expect(page.getByText('Please check your home city.')).toBeVisible();
-  expect(audio).toBe(true);
-  await expect(page.getByText(/Ready to review/)).toBeVisible();
-  await page.getByLabel('Link type').selectOption('website');
-  await page.getByLabel('Paste link').fill(profile);
-  await expect(page.getByLabel('Link type')).toHaveValue('linkedin_url');
-  await click(page, 'Save link');
-  await expect(page.getByLabel('Paste link')).toHaveValue('');
-  await expect(page.getByText(/LinkedIn · https:/)).toBeVisible();
-  await click(page, 'Mute');
-  await expect(page.getByText('Mic muted')).toBeVisible();
-  await click(page, 'Unmute');
-  await click(page, 'Pause call');
-  await expect(page.getByRole('button', { name: 'Resume call' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: opener.prompt })).toBeVisible();
+  await expect(page.getByRole('textbox')).toHaveCount(1);
+  const answer = page.getByRole('textbox', { name: opener.prompt });
+  await answer.fill('Welder');
+  await click(page, 'Paste résumé');
+  await page.getByLabel('Résumé text').fill('Sample Candidate');
+  await click(page, 'Use résumé');
+  await expect(page.getByText(sample.name)).toBeVisible();
+  await expect(answer).toHaveValue('Welder');
+  await click(page, 'Next');
+  await expect(page.getByRole('heading', { name: disclosure.prompt })).toBeVisible();
+  await click(page, 'Back');
+  await expect(answer).toHaveValue('Welder');
+  await answer.fill('Welder and fabricator');
+  await answer.press('Control+Enter');
+  await expect(page.getByRole('heading', { name: disclosure.prompt })).toBeVisible();
   await page.reload();
-  await click(page, 'Resume call');
-  await click(page, 'End & review');
-  expect(sessions).toBe(2);
+  await click(page, 'Skip question');
+  await expect(page.getByText('Follow-up 1 of 1')).toBeVisible();
+  await expect(page.getByText('Interview cost · $0.01234')).toBeVisible();
+  await page.getByRole('textbox', { name: followUp.prompt }).fill('Chicago');
+  await click(page, 'Check my answers');
   await expect(page).toHaveURL(/#review$/);
-  await page.getByText('Last call · $0.0022 estimated').click();
-  await expect(page.getByText(/1,000 input \+ 100 output tokens/)).toHaveCount(2);
-  const confirm = page.getByRole('button', { name: /Confirm profile/ });
-  await expect(confirm).toBeDisabled();
-  await expect(page.getByRole('button', { name: /Legal name Sample Candidate/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /LinkedIn https:.*synthetic-candidate/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Years of experience 2/ })).toBeVisible();
-  await page.getByRole('button', { name: /Extra years 3/ }).click();
-  await page.getByRole('spinbutton').fill('4');
+  await expect(page.getByText('Interview cost · $0.01927')).toBeVisible();
+  await expect(page.getByText('Welder, Fabricator')).toBeVisible();
+  await expect(page.getByText(/Include jobs asking for up to 5 years/)).toBeVisible();
+  await page.getByRole('button', { name: /Suggested adjacent titles/ }).click();
+  await expect(page.getByRole('button', { name: 'Pipe welder', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await click(page, 'Pipe welder');
+  await expect(page.getByRole('textbox', { name: 'Suggested adjacent titles' })).toHaveValue('Metal fitter');
   await click(page, 'Save answer');
-  await page.getByRole('button', { name: /Left for review 1/ }).click();
-  await page.getByRole('button', { name: /Home city/ }).click();
-  await page.getByLabel('Home city', { exact: true }).fill('Chicago');
+  await expect(page.getByRole('button', { name: /Suggested adjacent titles Metal fitter/ })).toBeVisible();
+  await page.getByRole('button', { name: /Suggested adjacent titles/ }).click();
+  await click(page, 'Metal fitter');
   await click(page, 'Save answer');
-  await expect(confirm).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Suggested adjacent titles None/ })).toBeVisible();
+  await page.getByLabel('Jump to section').selectOption({ label: 'Cover letter' });
+  await expect(page.locator('section').filter({ hasText: 'Include a cover letter' })).toBeFocused();
+  await page.getByRole('button', { name: /Include a cover letter Yes/ }).click();
+  await click(page, 'No');
+  await click(page, 'Save answer');
+  await expect(page.getByText('Writing style')).toBeVisible();
+  await page.getByRole('button', { name: /Skipped 1/ }).click();
+  await expect(page.getByRole('button', { name: /Gender Optional Skipped/ })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: /Extra years 4/ })).toBeVisible();
-  expect(edits).toEqual([{ edits: { 'years.stretch': 4 } }, { edits: { city: 'Chicago' } }]);
-  await confirm.click();
+  await expect(page.getByRole('button', { name: /Include a cover letter No/ })).toBeVisible();
+  await page.getByRole('button', { name: /Confirm profile/ }).click();
   await expect(page).toHaveURL(/\/apply$/);
-  expect(edits.at(-1)).toEqual({ confirm: true });
+  expect(posts).toEqual([
+    { answer: 'Welder' }, { back: true }, { answer: 'Welder and fabricator' }, { answer: 'skip' },
+    { answer: 'Chicago' }, { edits: { adjacent_roles: ['Metal fitter'] } }, { edits: { adjacent_roles: [] } },
+    { edits: { cover_letters: false } }, { confirm: true },
+  ]);
 });
 
-test('unavailable providers, failed import and denied microphone are recoverable on mobile', async ({ page }) => {
+test('recoverable upload and model errors preserve the answer on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  await setup(page, { gemini: false, openai: true });
-  await page.addInitScript(() => {
-    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
-  });
-  await page.route('**/api/profile/voice/resume?provider=openai', route =>
+  const { draft } = await setup(page);
+  draft.question = followUp;
+  await page.route('**/api/profile/intake/resume', route =>
     route.fulfill({ status: 422, json: { detail: 'File is unreadable.' } }));
   await page.goto('/interview');
-  await expect(page.getByLabel('Voice model')).toHaveValue('openai');
-  await expect(page.getByRole('button', { name: 'Start call' })).toBeEnabled();
-  await page.getByLabel('Voice model').selectOption('gemini');
-  await expect(page.getByLabel('Gemini API key')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Start call' })).toBeDisabled();
-  await page.getByLabel('Voice model').selectOption('openai');
   await page.getByLabel('Resume file').setInputFiles(sample);
   await expect(page.getByRole('main').getByRole('alert')).toHaveText('File is unreadable.');
-  await page.reload();
-  await expect(page.getByLabel('Voice model')).toHaveValue('openai');
-  await click(page, 'Start call');
-  await expect(page.getByRole('main').getByRole('alert')).toContainText('Allow microphone access');
-  await expect(page.getByRole('button', { name: 'Start call' })).toBeEnabled();
+  await page.route('**/api/profile/intake', route =>
+    route.fulfill({ status: 422, json: { detail: 'Model unavailable. Try again.' } }), { times: 1 });
+  const input = page.getByRole('textbox');
+  await input.fill('Chicago');
+  await click(page, 'Check my answers');
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText('Model unavailable. Try again.');
+  await expect(input).toHaveValue('Chicago');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
-  await skip(page).click();
+  await click(page, 'Check my answers');
   await expect(page.getByRole('heading', { name: 'Review your profile' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });

@@ -31,11 +31,10 @@ test('daily limits and automation require an explicit save and survive reload', 
 });
 
 test('one fact covers two jobs, followed by a checked paragraph from raw notes', async ({ page }) => {
-  await page.addInitScript(() => Object.assign(window, { SpeechRecognition: undefined, webkitSpeechRecognition: undefined }));
   await setup(page);
   const shared = {
     finder_id: 7, version: 1, field_id: 'example', label: 'Tell us about your favorite project.',
-    companies: ['Apples', 'Oranges'], count: 2, can_dictate: true,
+    companies: ['Apples', 'Oranges'], count: 2, can_draft: true,
     drafts: ['Built an internal scheduler.', 'Created a booking tool.'], options: [],
     occurrences: [{ finder_id: 7, field_id: 'example' }, { finder_id: 8, field_id: 'project' }],
   };
@@ -55,8 +54,6 @@ test('one fact covers two jobs, followed by a checked paragraph from raw notes',
   await page.getByRole('button', { name: /Draft B/ }).click();
   await expect(page.getByText('Created a booking tool.', { exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Describe a launch.' })).toBeVisible();
-  await click(page, 'Dictate raw thoughts');
-  await expect(page.getByText(/isn’t available in this browser/)).toBeVisible();
   const notes = page.getByLabel('Raw thoughts');
   await notes.fill('  uh, launched a booking tool  ');
   await page.route('**/api/apply-deck/missing-facts', route =>
@@ -77,7 +74,7 @@ test('ranked answers show actual impact, keep skipped facts open and require exp
   await setup(page);
   const question = {
     finder_id: 7, version: 1, field_id: 'work', label: 'Tell me about your last role.', token: 'work',
-    companies: ['Apples', 'Oranges'], count: 6, required_count: 5, cards: 2, can_dictate: true, options: [], drafts: [],
+    companies: ['Apples', 'Oranges'], count: 6, required_count: 5, cards: 2, can_draft: true, options: [], drafts: [],
   };
   const skipped = { ...question, label: 'Years using SQL', token: 'sql', format: 'years' };
   const parts = [
@@ -124,21 +121,11 @@ test('ranked answers show actual impact, keep skipped facts open and require exp
   await expect(page.getByRole('heading', { name: 'End date' })).toBeVisible();
 });
 
-test('a short round pauses after twenty prompts and dictation needs a save', async ({ page }) => {
-  await page.addInitScript(() => {
-    class Speech {
-      onresult!: (event: unknown) => void;
-      onend!: () => void;
-      start() { this.onresult({ results: [[{ transcript: 'Available' }]] }); }
-      stop() { this.onend(); }
-      abort() {}
-    }
-    Object.assign(window, { SpeechRecognition: Speech });
-  });
+test('a short round pauses after twenty prompts and edits need an explicit save', async ({ page }) => {
   await setup(page);
   const facts = Array.from({ length: 21 }, (_, i) => ({
     token: 'time' + i, label: 'Schedule ' + i, cards: 1, required_count: 1, companies: ['Studio'],
-    title: 'Designer', options: [], drafts: [], can_dictate: true,
+    title: 'Designer', options: [], drafts: [], can_draft: true,
   }));
   const posts: unknown[] = [];
   await page.route('**/api/apply-deck/missing-facts', route => {
@@ -150,9 +137,8 @@ test('a short round pauses after twenty prompts and dictation needs a save', asy
   await page.goto('/interview#missing');
   await expect(page.getByText(/20 left this round/)).toBeVisible();
   await click(page, 'Skip question');
-  await click(page, 'Dictate');
   await expect(page.getByRole('button', { name: 'Save answer' })).toBeDisabled();
-  await click(page, 'Stop dictation');
+  await page.getByRole('textbox', { name: 'Schedule 1' }).fill('Available');
   expect(posts).toEqual([]);
   await click(page, 'Save answer');
   await expect(page.getByText(/1 field filled · 18 left/)).toBeVisible();
@@ -168,7 +154,7 @@ test('a short round pauses after twenty prompts and dictation needs a save', asy
 test('repeated confirmations list every job and preserve the unsaved interview reply', async ({ page }) => {
   await setup(page);
   const fact = { cards: 2, required_count: 2, token: 'travel', label: 'Travel time', options: [],
-    companies: ['Studio'], drafts: [], can_dictate: true };
+    companies: ['Studio'], drafts: [], can_draft: true };
   const policy = { ...fact, confirm: true, jobs: ['Studio · QA', 'Studio · Designer'], options: ['Yes', 'No'] };
   await page.route('**/api/apply-deck/missing-facts', route =>
     route.fulfill({ json: { facts: [fact], repeated_confirmations: [
@@ -204,7 +190,7 @@ test('single-job follow-ups stay available outside the shared interview', async 
   const question = {
     token: 'a', cards: 1, required_count: 1, finder_id: 1, version: 1, field_id: 'example',
     companies: ['Test Studio'], count: 1, options: ['Yes', 'No'], drafts: [],
-    can_dictate: false, occurrences: [{ finder_id: 1, field_id: 'example' }],
+    can_draft: false, occurrences: [{ finder_id: 1, field_id: 'example' }],
   };
   await page.route('**/api/apply-deck/missing-facts', route => route.fulfill({ json: { facts: [
     { ...question, job_specific: true, label: 'Can you work the schedule for this opening?' },

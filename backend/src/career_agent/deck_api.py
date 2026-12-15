@@ -16,9 +16,7 @@ from .intake import confirm_jobs, ranked, repeated_confirmations, save_entries
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .provider_retry import draft
-from .applications import LetterVoice, get_application_profile, tracker_summary
-from .profile_facts import _manual_fact, _replace
-from .store import now
+from .applications import LetterVoice, get_application_profile, letter_tone, save_letter_settings, tracker_summary
 
 
 class WeeklyTarget(StrictModel):
@@ -142,16 +140,11 @@ def deck_router(store, scope, views):
     def read_letters():
         profile = get_application_profile(store, scope)
         return LetterSettings(cover_letters=profile['cover_letters'] is not False,
-                              cover_letter_voice=profile['cover_letter_voice'] or 'direct')
+                              cover_letter_voice=letter_tone(profile['cover_letter_voice']))
 
     @router.put('/cover-letters')
     def edit_letters(body: LetterSettings):
-        with store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            profile = get_application_profile(store, scope)
-            for key, value in body.model_dump().items():
-                if value != profile[key]:
-                    _replace(db, scope, _manual_fact('application.' + key, value), now())
+        save_letter_settings(store, scope, body.model_dump())
         return body
 
     @router.post('/intake')

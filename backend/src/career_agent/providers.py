@@ -46,7 +46,7 @@ def token_rates(model, input_rate, output_rate, tokens):
 
 def create_provider(store, scope, run_id, **options):
     provider = AnthropicProvider
-    selected = model_provider(settings())
+    selected = model_provider(settings(store.app_path.parent))
     if selected in ('codex', 'claude'):
         from .codex_provider import ClaudeProvider, CodexProvider
         provider = CodexProvider if selected == 'codex' else ClaudeProvider
@@ -58,7 +58,7 @@ def create_provider(store, scope, run_id, **options):
 
 def forces_tool(stage):
     return (stage or '').startswith('finder_judge/') or stage in (
-        'finder_rewrite', 'rubric', 'resume_gate', 'profile_import', 'structured_writing',
+        'interview', 'finder_rewrite', 'rubric', 'resume_gate', 'profile_import', 'structured_writing',
         'writing_review', 'writing_revision', 'application_answer_judgment', 'application_navigation',
     )
 
@@ -67,7 +67,7 @@ class PaidProvider:
     name: str
 
     def __init__(self, store, scope, run_id, *, model_key="CAREER_OPPORTUNITY_MODEL", model=None):
-        config = settings()
+        config = settings(store.app_path.parent)
         if config.get('CAREER_MODEL_PROVIDER') == 'muse-ember':
             raise NotImplementedError('Muse Ember is a reserved provider slot. No client or pricing is implemented.')
         if model_provider(config) != self.name:
@@ -88,7 +88,7 @@ class PaidProvider:
         return self.generate(messages, tools, system, output_limit=4000 if any(t.get("name") == "submit_jobs" for t in tools) else None)
 
     def check_configuration(self):
-        config = settings()
+        config = settings(self.store.app_path.parent)
         current = readiness(config, model_key=self.readiness_model)
         if current['model_provider'] != self.name:
             raise BudgetStop('Model provider changed during this run')
@@ -124,6 +124,8 @@ class PaidProvider:
         args, cache_write = self.request(messages, tools, system, stage, search_uses, meta)
         # Finder's job records own the posting text. Keep it out of the event stream.
         trace_args = {k: v for k, v in args.items() if k not in ('messages', 'input') or not finder_judge}
+        if stage == 'interview':
+            trace_args = {}
         self.store.event(self.scope, self.run_id, "model_request", {**meta, **trace_args})
         # Token counting estimates the complete request, including tool schemas.
         counting_started = time.monotonic()
@@ -139,7 +141,7 @@ class PaidProvider:
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
             raise BudgetStop('Invalid provider token estimate; no generation sent')
         max_output = output_limit if output_limit is not None else (4000 if search_uses else 1800)
-        limit = 8000 if stage in ("rubric", "resume_gate", "structured_writing", "writing_review", "writing_revision") else 4000
+        limit = 8000 if stage in ("interview", "rubric", "resume_gate", "structured_writing", "writing_review", "writing_revision") else 4000
         if stage == 'profile_import':
             limit = 32000
         if isinstance(max_output, bool) or not isinstance(max_output, int) or not 1 <= max_output <= limit:
@@ -196,6 +198,8 @@ class PaidProvider:
         if finder_judge:
             from .finder.model import judge_response_trace
             response_trace = judge_response_trace(blocks)
+        elif stage == 'interview':
+            response_trace = {}
         else:
             response_trace = {'blocks': blocks}
         self.store.event(self.scope, self.run_id, "model_response", {**meta, "response_id": response_id,
