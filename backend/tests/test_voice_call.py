@@ -157,3 +157,22 @@ def test_ceiling_survives_corrections_until_candidate_specifies_extra_years(clie
     record(client, {'years.stretch': 3})
     draft, _ = record(client, {'years.experience': 5})
     assert draft['values']['years.stretch'] == 3
+
+
+def test_live_tool_encodings_keep_rank_and_exact_travel_limits(client):
+    draft, status = record(client, {
+        'locations.tiers': r'[[\"seattle_wa\"],[\"chicago_il\"]]',
+        'work_modes': r'[\"hybrid\"]',
+        'travel.cut_above': 't40',
+        'travel.rank_lower_above': 't25',
+    })
+    assert status['saved'] == {
+        'locations.tiers': [['seattle_wa'], ['chicago_il']],
+        'work_modes': ['hybrid'],
+        'travel.cut_above': 't26_40',
+        'travel.rank_lower_above': 't11_25',
+    }
+    _, status = record(client, {'locations.tiers': ['seattle_wa']})
+    assert status['saved'] == {'locations.tiers': [['seattle_wa']]}
+    _, status = record(client, {'locations.tiers': ['seattle_wa', 'chicago_il'], 'travel.cut_above': 't33'})
+    assert set(status['invalid']) == {'locations.tiers', 'travel.cut_above'}
