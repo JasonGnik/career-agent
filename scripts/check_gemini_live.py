@@ -1,80 +1,186 @@
-"""Paid synthetic smoke. Run with GEMINI_API_KEY and espeak-ng installed.
+"""Paid Gemini 4 Live checks with synthetic speech. Requires GEMINI_API_KEY, piper and ffmpeg.
+
+Set PIPER_MODEL to a local voice (e.g. en_US-lessac-medium.onnx with its .json).
 
 uv run --project backend --with websockets python scripts/check_gemini_live.py
+Append private transcripts/*.txt paths for multi-turn calls with matching keys/*.json.
+Each line is one synthetic reply. Only use synthetic inputs approved for Google.
 """
+import argparse
 import asyncio
-from base64 import b64encode
-import io
+from base64 import b64decode, b64encode
 import json
 import os
-import subprocess
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
+from time import monotonic
 from urllib.parse import quote
-import wave
 
 from websockets.asyncio.client import connect
 
-from career_agent.interview_intake import FIELDS, interview
+from adversarial_eval import normalized
+from career_agent.interview_intake import Turn, interview
+from career_agent.interview_text import _digits
 from career_agent.store import Store
-from career_agent.voice_call import TOOL, VoiceTurn, instructions
+from career_agent.voice_call import TOOL, VoiceTurn, guidance, instructions
 from career_agent.voice_provider import create_session
 
 
-def synthetic_reply():
-    sound = subprocess.check_output([
-        'espeak-ng', '-v', 'en-us', '-s', '145', '--stdout',
-        "I have two years, but I'd apply to jobs asking four to five.",
-    ])
-    with wave.open(io.BytesIO(sound)) as wav:
-        return wav.getframerate(), wav.readframes(wav.getnframes())
+def speech(text):
+    wav = subprocess.check_output(['piper', '-m', os.environ['PIPER_MODEL'], '-f', '-'],
+                                  input=text.encode(), timeout=30)
+    pcm = subprocess.check_output(['ffmpeg', '-loglevel', 'error', '-i', '-', '-ar', '16000', '-ac', '1',
+                                   '-f', 's16le', '-'], input=wav, timeout=15)
+    return bytes(16000) + pcm + bytes(48000)
 
 
-async def check(store):
-    rate, audio = synthetic_reply()
-    expected = {'years.experience': 2, 'years.stretch': 3}
-    prompt = instructions(dict(fields=FIELDS, values={}, missing=list(expected),
-                               issues={}, optional=[], changed=[], manual=[]))
-    session = await create_session('gemini', os.environ['GEMINI_API_KEY'], prompt, TOOL)
-    url = ('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.'
-           'GenerativeService.BidiGenerateContentConstrained?access_token=' + quote(session['token'], safe=''))
-    async with connect(url) as socket:
-        await socket.send(json.dumps({'setup': session['setup']}))
-        if 'setupComplete' not in json.loads(await socket.recv()):
-            raise ValueError('Setup failed')
-        frame_bytes = (rate // 25) * 2
-        for start in range(0, len(audio), frame_bytes):
-            await socket.send(json.dumps({'realtimeInput': {'audio': {
-                'mimeType': f'audio/pcm;rate={rate}',
-                'data': b64encode(audio[start:start + frame_bytes]).decode(),
-            }}}))
-            await asyncio.sleep(.04)
-        await socket.send(json.dumps({'realtimeInput': {'audioStreamEnd': True}}))
-        captured = {}
-        async for frame in socket:
-            message = json.loads(frame)
-            if 'toolCall' in message:
-                replies = []
-                for call in message['toolCall']['functionCalls']:
-                    turn = VoiceTurn.model_validate(call['args'])
-                    captured = interview(store, 'synthetic', voice=turn)['values']
-                    replies.append({'id': call['id'], 'name': call['name'],
-                                    'response': {'guidance': 'Saved. Invite review in one sentence.'}})
-                await socket.send(json.dumps({'toolResponse': {'functionResponses': replies}}))
-            parts = message.get('serverContent', {}).get('modelTurn', {}).get('parts', [])
-            if captured and any(p.get('inlineData', {}).get('data') for p in parts):
-                if any(captured.get(k) != v for k, v in expected.items()):
-                    raise ValueError('Mismatched years')
-                print('PASS Gemini Live recognized two years plus three stretch years and replied with audio.')
-                return
-        raise ValueError('No audio response')
+def price(usage):
+    # https://aistudio.google.com/docs/pricing#gemini-4-live
+    def audio_tokens(kind):
+        return sum(item['tokenCount'] for item in usage.get(kind + 'TokensDetails', [])
+                   if item['modality'] == 'AUDIO')
+
+    incoming = audio_tokens('prompt')
+    outgoing = audio_tokens('response')
+    text_in = usage['promptTokenCount'] - incoming
+    text_out = usage.get('responseTokenCount', 0) - outgoing + usage.get('thoughtsTokenCount', 0)
+    return (text_in * .75 + incoming * 3 + text_out * 4.50 + outgoing * 12) / 1e6
+
+
+async def stream(socket, pcm):
+    start = monotonic()
+    for offset in range(0, len(pcm), 1280):
+        frame = pcm[offset:offset + 1280]
+        await socket.send(json.dumps({'realtimeInput': {'audio': {
+            'mimeType': 'audio/pcm;rate=16000', 'data': b64encode(frame).decode(),
+        }}}))
+        await asyncio.sleep(start + (offset + len(frame)) / 32000 - monotonic())
+    await socket.send(json.dumps({'realtimeInput': {'audioStreamEnd': True}}))
+
+
+async def reply(socket, store):
+    end = 0
+    heard = False
+    calls = 0
+    cost = 0
+    async for frame in socket:
+        message = json.loads(frame)
+        if 'usageMetadata' in message:
+            cost += price(message['usageMetadata'])
+        if 'toolCall' in message:
+            responses = []
+            for call in message['toolCall']['functionCalls']:
+                if call['name'] != TOOL['name']:
+                    raise ValueError('Unexpected tool')
+                turn = VoiceTurn.model_validate(call['args'])
+                draft = interview(store, 'synthetic', voice=turn)
+                responses.append({'id': call['id'], 'name': call['name'], 'response': {'guidance': guidance(draft)}})
+                calls += 1
+            await socket.send(json.dumps({'toolResponse': {'functionResponses': responses}}))
+        content = message.get('serverContent', {})
+        for part in content.get('modelTurn', {}).get('parts', []):
+            audio = part.get('inlineData', {})
+            if audio.get('mimeType', '').startswith('audio/pcm') and audio.get('data'):
+                end = max(end, monotonic()) + len(b64decode(audio['data'])) / 48000
+        if content.get('inputTranscription', {}).get('text', '').strip():
+            heard = True
+        if not content.get('turnComplete'):
+            continue
+        if heard and not calls and not end and 'usageMetadata' in message and not message['usageMetadata'].get('responseTokenCount'):
+            heard = False
+            await socket.send(json.dumps({'realtimeInput': {
+                'text': 'Respond to the preceding candidate audio now. Save their answers with record_turn before your next question.',
+            }}))
+        if end:
+            await asyncio.sleep(end - monotonic())
+            return calls, cost
+    raise ValueError('No spoken reply')
+
+
+async def run(store, lines):
+    clips = [speech(line) for line in lines]
+    prompt = instructions(interview(store, 'synthetic'))
+    start = monotonic()
+    cost = 0
+    stage = 'minting credential'
+    try:
+        session = await create_session('gemini', os.environ['GEMINI_API_KEY'], prompt, TOOL)
+        url = ('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.'
+               'GenerativeService.BidiGenerateContentConstrained?access_token=' + quote(session['token'], safe=''))
+        stage = 'opening socket'
+        async with connect(url) as socket:
+            stage = 'waiting for setupComplete'
+            await socket.send(json.dumps({'setup': session['setup']}))
+            if 'setupComplete' not in json.loads(await asyncio.wait_for(socket.recv(), 15)):
+                raise ValueError('Setup failed')
+            for index, pcm in enumerate([None, *clips]):
+                if pcm is None:
+                    await socket.send(json.dumps({'realtimeInput': {'text': 'Begin the interview.'}}))
+                else:
+                    stage = f'sending reply {index}'
+                    await stream(socket, pcm)
+                stage = f'waiting for spoken response {index}'
+                calls, charge = await asyncio.wait_for(reply(socket, store), 30)
+                cost += charge
+                print(f'turn {index}, {calls} tool calls, {(monotonic() - start)/60:.2f} min, '
+                      f'cumulative estimated USD {cost:.5f}', flush=True)
+                if not charge:
+                    raise SystemExit('No token usage reported.')
+                if cost >= .5:
+                    raise SystemExit('Reached the per-call spend limit.')
+    except Exception as exc:
+        raise SystemExit(f'Gemini Live failed while {stage} ({type(exc).__name__}).') from None
+
+
+def comparable(key, value):
+    value = normalized(key, value)
+    if key == 'notice_period':
+        return _digits(value)
+    if key == 'experience_summary':
+        return value.rstrip('.')
+    return value
+
+
+def check(store, path):
+    if path:
+        lines = [line for line in path.read_text().splitlines() if line.strip()]
+        key = path.parent.parent / 'keys' / (path.stem + '.json')
+        expected = json.loads(key.read_text())['expected']
+        if len(lines) < 2 or not expected:
+            raise SystemExit('Supply multiple replies and a complete answer key.')
+    else:
+        lines = ["I have two years, but I'd apply to jobs asking four to five."]
+        expected = {'years.experience': 2, 'years.stretch': 3}
+
+    asyncio.run(run(store, lines))
+    draft = interview(store, 'synthetic')
+    values = draft['values']
+    failed = [k for k, v in expected.items() if k not in values or comparable(k, values[k]) != comparable(k, v)]
+    print(f'{len(expected) - len(failed)}/{len(expected)} matched. Mismatches', failed)
+    if failed or draft['issues'] or (path and draft['missing']):
+        print('Unresolved fields', list(draft['issues']), draft['missing'] if path else [])
+        return False
+    if path:
+        interview(store, 'synthetic', Turn(confirm=True))
+        saved = interview(store, 'synthetic')
+        return saved['confirmed'] and all(saved['values'].get(k) == values[k] for k in expected)
+    print('PASS Gemini Live recognized two years plus three stretch years and replied with audio.')
+    return True
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('transcripts', nargs='*', type=Path)
+    args = parser.parse_args()
     if not os.getenv('GEMINI_API_KEY'):
         raise SystemExit('Set GEMINI_API_KEY in your shell to run this paid check.')
-    try:
+    if not os.getenv('PIPER_MODEL'):
+        raise SystemExit('Set PIPER_MODEL to a local Piper .onnx voice.')
+    passed = True
+    for number, path in enumerate(args.transcripts or [None], 1):
+        print('Call', number, flush=True)
         with TemporaryDirectory() as root:
-            asyncio.run(asyncio.wait_for(check(Store(Path(root))), 45))
-    except Exception as exc:
-        raise SystemExit(f'Gemini Live smoke failed ({type(exc).__name__}). Check model access, audio and tool output.') from None
+            passed &= check(Store(Path(root)), path)
+    if not passed:
+        raise SystemExit('Gemini Live profile check failed.')
