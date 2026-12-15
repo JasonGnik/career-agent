@@ -13,11 +13,13 @@ SPONSOR = 'work_authorization.needs_sponsorship'
 MINIMUM = 'pay.minimum_annual_usd'
 
 ALIASES = {
-    PLACES: {'new_york_ny': ['nyc'], 'raleigh_nc': ['raleigh', 'durham'], 'washington_dc': ['dc'], 'san_francisco_bay_area': ['sf', 'bay area', 'san francisco'],
+    PLACES: {'new_york_ny': ['nyc'], 'raleigh_nc': ['raleigh', 'durham'], 'washington_dc': ['dc'], 'philadelphia_pa': ['philly'], 'san_francisco_bay_area': ['sf', 'bay area', 'san francisco'],
              'remote_us': ['us remote'], 'remote_worldwide': ['remote worldwide', 'worldwide remote']},
     'work_modes': {'on_site': ['onsite', 'in office', 'in person'], 'remote': ['work from home', 'wfh']},
+    'clearance.held': {'top_secret_sci': ['ts sci']},
+    'employment_types': {'temporary': ['temp']},
     STATUS: {'us_permanent_resident': ['green card', 'permanent resident'],
-             'student_visa_opt': ['opt', 'cpt', 'f1 visa', 'f 1 visa'], 'work_visa_holder': ['h 1b', 'h1b'],
+             'student_visa_opt': ['opt', 'cpt', 'f1 visa', 'f 1 visa'], 'work_visa_holder': ['h 1b', 'h1b', 'work visa'],
              'us_citizen': ['united states citizen', 'american citizen']},
     'degree.held': {'bachelor': ['bachelors', 'bachelor', 'bs', 'ba'], 'master': ['masters', 'master', 'mba'],
                     'doctorate': ['phd', 'ph d'], 'none': ['none']},
@@ -28,6 +30,7 @@ for family, aliases in {
     'software_engineer_fullstack': ['software engineering'],
     'qa_test_engineer': ['qa', 'quality assurance'],
     'customer_support': ['tech support'],
+    'clinical_nursing': ['nursing'],
     'teaching_instruction': ['teaching'],
     'ux_design': ['ux', 'product design'],
     'data_analyst': ['data analytics'],
@@ -79,6 +82,7 @@ NUMBER = '|'.join(NUMBERS)
 
 
 def _digits(text):
+    text = re.sub(r'\bgrand\b', 'thousand', text)
     text = re.sub(r'(?<=\d),(?=\d{3}\b)', '', text)
     text = re.sub(rf'\b({NUMBER})\b', lambda m: str(NUMBERS[m[1]]), text)
     text = re.sub(r'\b([2-9])0[ -]([1-9])\b', r'\1\2', text)
@@ -162,7 +166,7 @@ NEGATIVE = re.compile(r"\b(?:no|not|never|can't|cannot|won't|don't|wouldn't|with
 NEGATIONS = {
     SPONSOR: r"no (?:visa )?sponsorship|(?:don't|do not|won't|will not|never) (?:need|require) (?:visa )?sponsorship|sponsorship (?:is )?not (?:needed|required)",
     'authorized': r'not authorized to work in (?:the )?(?:us|usa|united states)|no us work authorization',
-    'willing_to_relocate': r"(?:won't|cannot|can't|not willing to|not open to|unwilling to) (?:move|relocate)|no relocation",
+    'willing_to_relocate': r"(?:won't|cannot|can't|not willing to|not open to|unwilling to) (?:move|relocate)|no (?:relocation|moving)",
     'clearance.will_obtain': r"(?:won't|not willing to|unwilling to) (?:get|obtain) (?:a )?clearance",
     'has_restrictive_agreement': r'no (?:non[ -]?compete|restrictive agreement)',
 }
@@ -188,15 +192,18 @@ def _facts(clause):
         yield 'degree.held', 'none'
     if negative:
         return
-    if re.search(r"^(?:i'm |i am |i have |i hold |i'm currently |i've got )?(?:on )?(?:an? )?(?:us |united states |american |green card|permanent resident|work visa|student visa|opt|cpt|h[ -]?1b)", clause):
+    if re.search(r"^(?:my |i'm |i am |i have |i hold |i'm currently |i've got )?(?:on )?(?:an? )?(?:us |united states |american |green card|permanent resident|work visa|student visa|opt|cpt|h[ -]?1b)", clause):
         yield STATUS, _answer(STATUS, clause)
     if re.search(r"\b(?:bachelor'?s?|master'?s|doctorate|phd|associate degree|mba)\b", clause):
         if not re.search(r'\b(?:pursuing|working on|studying|finishing|towards?|required)\b', clause):
             yield 'degree.held', _answer('degree.held', clause)
-    if re.search(r'\b(?:hold|active|have|current) (?:an? )?(?:active )?(?:top )?(?:secret|public trust)\b', clause):
+    if re.search(r'\b(?:hold|active|have|current) (?:an? )?(?:active )?(?:top )?(?:secret|public trust|ts[ /]sci)\b', clause):
         yield 'clearance.held', _answer('clearance.held', clause)
     if m := re.search(r'\b(\d+(?:\.\d+)?) (?:years?|yrs?) (?:of )?(?:(?:relevant|work|professional) )?experience\b', clause):
         yield 'years.experience', _answer('years.experience', m[1])
+    if m := re.search(r'\b(\d+) months? (?:of )?(?:relevant )?experience\b', clause):
+        if int(m[1]) % 6 == 0:
+            yield 'years.experience', int(m[1]) / 12
     if m := re.search(r"\b(\d+ (?:days?|weeks?|months?))'? (?:of )?notice\b", clause):
         yield 'notice_period', m[1]
 
@@ -225,13 +232,18 @@ def _preferences(clause, travel):
         return
     if re.search(r'\b(?:in|near|around|prefer|locations?|work|then|priority|tied|only|hybrid|remote|onsite|or)\b', clause):
         yield PLACES, _tiers(clause)
-    if re.search(r'\b(?:senior|junior|mid[ -]level|entry[ -]level|director|executive)\b', clause):
-        yield 'levels.keep', _choices('levels.keep', clause) or None
+    level_text = clause.replace('account executive', '')
+    if re.search(r'\b(?:senior|junior|mid[ -]level|entry[ -]level|director|executive)\b', level_text):
+        if not re.search(r"\b(?:i'm|i am|my title|as an?)\b", clause) or re.search(r'\b(?:want|looking for|seeking)\b', clause):
+            yield 'levels.keep', _choices('levels.keep', level_text) or None
     for key in ('work_modes', 'employment_types'):
         yield key, _choices(key, clause) or None
 
 
 def _families(said):
+    if m := re.match(r"(.+?) (?:is |are )?what i'm (?:after|looking for)\b", said):
+        if not NEGATIVE.search(m[1]) and not UNCERTAIN.search(m[1]):
+            yield WANTED, _choices(WANTED, m[1]) or None
     for part in re.split(r"\b(?:but|and i|and (?:no|not)|except)\b|,\s*(?=i |i'|no |not |open to|avoid|exclude)", said):
         if NEGATIVE.search(part) or UNCERTAIN.search(part):
             continue
@@ -246,11 +258,13 @@ def _natural(sentence):
             yield key, value
     for key, cue in (
         ('legal_name', r"(?:my (?:legal )?name is|(?:the |my )?name's|call me)"),
-        ('city', r'(?:i live in|based in|my city is)'),
-        ('current_company', r'(?:(?:i )?work (?:at|for)|my (?:company|employer) is)'),
+        ('city', r"(?:i live in|based in|my city is|home's)"),
+        ('current_company', r'(?:(?:i )?work (?:at|for)|(?:my )?(?:current )?(?:company|employer) is)'),
         ('start_date', r'(?:i (?:can|could) start|available(?: to start)?)(?: on)?'),
     ):
-        if m := re.search(rf"\b{cue} (.+?)(?:,(?! \d{{4}})|\b(?:and|i|with|but|my)\b|$)", sentence, re.I):
+        if m := re.search(rf"\b{cue} (.+?)(?:,(?! \d{{4}})|\b(?:and|i|with|but|my|now|just|email|phone|actually)\b|$)", sentence, re.I):
+            if key in ('legal_name', 'city') and ('@' in m[1] or len(m[1].split()) > 5):
+                continue
             yield key, _answer(key, m[1])
     said = _digits(sentence.casefold())
     said = re.sub(r"^(?:(?:oh|um+|uh+|yeah|okay|so|well|like)[ ,]+)+", '', said)
@@ -270,7 +284,7 @@ SEPARATOR = re.compile(rf'[;\n]|\.(?=\s|$)|,\s*(?=(?:my )?(?:{LABEL})\b)', re.I)
 
 RUN_ON = re.compile(
     r"\s+(?:and )?(?=(?:i (?:live|want|need|am|have|hold|can|will|won't|don't|would|work|prefer)\b"
-    r"|i'm\b|my (?:name|legal name|email|phone|number|minimum|salary|floor|employer)\b"
+    r"|i'm\b|i've got\b|my (?:name|legal name|email|phone|number|minimum|salary|floor|employer)\b"
     r"|no (?:sponsorship|clearance|degree|noncompete|relocation)\b|(?:phone|email) is\b))",
     re.I,
 )
@@ -283,7 +297,18 @@ def _proposals(text, focus):
         text = text[:summary.start()]
     if 'clearance' in text.casefold():
         text = re.sub(r'\b(get|obtain) one\b', r'\1 clearance', text, flags=re.I)
-    text = RUN_ON.sub('. ', text)
+    text = re.sub(r"\s+(?=not ([\w-]+))", lambda m: ', ' if _choices(WANTED, m[1]) else ' ', text, flags=re.I)
+    text = re.sub(r"\band (?=\w+(?: \w+)? (?:picks|jobs|applications)\b)", ", ", text, flags=re.I)
+    text = re.sub(r"\band (?=my (?:green card|work visa)\b)", ". ", text, flags=re.I)
+    text = re.sub(r"\b(?:hey|hi|hello) ([\w'-]+ [\w'-]+) here (?:that's|that is) my (?:legal )?name\b", r"My name is \1.", text, flags=re.I)
+
+    def boundary(match):
+        preceding = text[max(0, match.start() - 70):match.start()].rsplit('.', 1)[-1]
+        if UNCERTAIN.search(preceding.casefold()) or re.search(r'\b(?:whether|think|wish|guess|asked|says?|what|experience|summary|about|before|unless)$', preceding, re.I):
+            return match[0]
+        return '. '
+
+    text = RUN_ON.sub(boundary, text)
     sentences = [s.strip() for s in SEPARATOR.split(re.sub(r'\bu\.s\.', 'US', text, flags=re.I)) if s.strip()]
     for sentence in sentences:
         if m := PREFIX.match(sentence):
@@ -310,7 +335,8 @@ def _proposals(text, focus):
 
 SKIP = re.compile(r"\b(?:skip|pass|rather not|come back|prefer not to answer|later please)\b", re.I)
 CORRECTION = re.compile(
-    r"\b(?:(?:actually|wait|sorry)[ ,]+(?:no[ ,]+)?)?(?:make that|scratch that|correction|i meant)\b[ ,:]*",
+    r"\b(?:wait no (?!make that)|actually nah |(?:sorry )?(?:i misheard you|wrong one)[ ,]+|"
+    r"(?:(?:actually|wait|sorry)[ ,]+(?:no[ ,]+)?)?(?:make that|scratch that|correction|i meant)\b)[ ,:]*",
     re.I,
 )
 
@@ -333,17 +359,19 @@ def _segment(text, focus):
             r'\bsponsorship\b[^.;!?]{0,70}\b(?:for now|at present|currently|not now|right now|now but|now, but|later|next year|in the future|eventually)\b',
             text, re.I):
         ambiguous.add(SPONSOR)
+    if proposed.get(SPONSOR) and re.search(r"\bi (?:need|require) (?:visa )?sponsorship in the future\b", text, re.I) and not NEGATIVE.search(text.casefold()):
+        ambiguous.discard(SPONSOR)
     if re.search(r"\b(?:will|i'll) (?:need|require) (?:visa )?sponsorship (?:later|next year|in the future|eventually)\b", text, re.I):
         if re.search(r"\b(?:don't|do not) need (?:visa )?sponsorship (?:right )?now\b", text, re.I):
             proposed[SPONSOR] = True
             ambiguous.discard(SPONSOR)
-    if not proposed and focus in FIELDS and not SKIP.search(text):
+    if not proposed and focus in FIELDS and not SKIP.search(text) and not UNCERTAIN.search(text.casefold()):
         if REQUIREMENT.search(text.casefold()) and FIELDS[focus]['kind'] != 'text':
             return {}, ambiguous
         if focus in ('city', 'legal_name'):
             if _choices(WANTED, text):
                 return {}, ambiguous
-            if re.search(r"\b(?:i|my|need|want|can|yes|no|not|please|and|have|the)\b", text, re.I):
+            if re.search(r"\b(?:i|my|need|want|can|yes|no|not|please|and|have|the|uh|um|well|okay|sorry|actually|by the way)\b", text, re.I):
                 return {}, ambiguous
             if not re.fullmatch(r"[\w'’ .,-]{2,100}", text) or len(text.split()) > 5:
                 return {}, ambiguous
@@ -361,7 +389,7 @@ def interpret(text: str, focus: str | None = None):
         previous = next(reversed(proposed), focus)
         first = re.split(r',\s*(?!\d{3}\b)|[;\n]|\.(?=\s|$)', segment, maxsplit=1)[0]
         replacement = {}
-        if _choices(PLACES, first) and PLACES in proposed and len(_words(first).split()) <= 4:
+        if previous != 'city' and _choices(PLACES, first) and PLACES in proposed and len(_words(first).split()) <= 4:
             replacement[PLACES] = _tiers(first)
         elif previous in FIELDS and FIELDS[previous]['kind'] == 'number':
             replacement[previous] = _answer(previous, first)

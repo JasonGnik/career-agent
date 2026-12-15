@@ -125,3 +125,17 @@ def test_future_sponsorship_must_be_explicit():
         'work_authorization.needs_sponsorship': True,
     }
     assert not extract("I don't need sponsorship now but that might change")
+
+
+def test_speech_boundaries_preserve_uncertainty_and_history():
+    for sentence in [
+        "I'm not sure if I need sponsorship.", "Maybe I need sponsorship.",
+        "I'm not sure I can relocate", "I don't think I'm authorized to work in the US",
+        "I am a senior engineer",
+    ]:
+        assert not extract(sentence)
+    assert extract('Experience I work in systems.') == {'experience_summary': 'I work in systems'}
+    assert extract('I want an account executive job.') == {'families.wanted': ['account_executive']}
+    assert extract('I want hybrid in Austin. I live in Chicago actually make that Denver') == {
+        'city': 'Denver', 'locations.tiers': [['austin_tx']], 'work_modes': ['hybrid'],
+    }
