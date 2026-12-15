@@ -1636,10 +1636,10 @@ def test_duplicate_notice_and_personal_required_override(store, monkeypatch):
         return form
     card = execute_deck(store,store.claim(),reader=schema)
     assert card['missing'] == [['I agree to binding arbitration']]
-    assert deck(store,SCOPE)['cards'][0]['already_applied'] is None
+    assert deck(store,SCOPE)['cards'][0]['job']['company_history_tags'] == []
     store.put(SCOPE, 'application', 'earlier', dict(job={'company':'Example Studio'},
               submitted_at='2026-05-01', status='submitted', events=[]))
-    assert deck(store,SCOPE)['cards'][0]['already_applied'] == '2026-05-01'
+    assert deck(store,SCOPE)['cards'][0]['job']['company_history_tags'] == ['You’ve applied to this company 1 time']
     with pytest.raises(ValueError,match='required'):
         decide(store,SCOPE,1,action='accept',version=card['version'],live=True)
     with pytest.raises(ValueError, match='required'):
@@ -1776,6 +1776,46 @@ def test_uploaded_letter_satisfies_an_unmounted_alternative(store):
 
 
 TEMPLATE = 'Hello {company},\n\nRegarding {role}.\n\nRegards,\n{name}'
+
+
+@pytest.mark.parametrize('enabled,voice,greeting', [
+    (True, 'warm', 'Hello Example Studio team,'),
+    (True, 'formal', 'Dear Example Studio hiring committee,'),
+    (False, 'direct', ''),
+])
+def test_letter_preferences_apply_to_new_cards_and_manual_materials(store, enabled, voice, greeting):
+    path = '/apply-deck/cover-letters'
+    preference = {'cover_letters': enabled, 'cover_letter_voice': voice}
+    with TestClient(create_app(store.app_path.parent)) as client:
+        assert client.put(path, json={**preference, 'cover_letter_voice': 'unknown'}).status_code == 422
+        client.put(path, json=preference).raise_for_status()
+        assert client.get(path).json() == preference
+        values = client.get('/profile/intake').json()['values']
+        assert preference.items() <= values.items()
+        enqueue_prep(store, SCOPE, 1)
+        card = execute_deck(store, store.claim(), reader=fixture_with_letter)
+        assert card['letter'].partition('\n')[0] == greeting
+        assert card['answers']['cover_letter']['value'] == ('cover_letter' if enabled else None)
+        assert client.get('/apply-deck/1/manual-materials').json()['letter'] == card['letter']
+
+
+def test_posted_salary_range_respects_confirmed_floor_and_fixed_expectation(store):
+    from career_agent.profile_facts import record_answer
+
+    (store.app_path.parent / 'apply-profile.json').write_text('{}')
+    record_answer(store, SCOPE, 'criteria.salary_floor', 'USD 70000')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [field('Desired salary')]})
+
+    def proposed(salary):
+        profile, files, cfg = load_profile(store, SCOPE)
+        answers, _ = draft_answers(store, SCOPE, form, {'company': 'Example', 'salary': salary}, profile, files, cfg)
+        return answers['Desired salary'].value
+
+    assert proposed('USD 60000–100000 year') == '$70,000–$100,000'
+    assert proposed('USD 40000–65000 year') is None
+    assert proposed('') is None
+    record_answer(store, SCOPE, 'application.salary_expectation', 'USD 82500')
+    assert proposed('USD 60000–100000 year') == '82500 USD'
 
 
 @pytest.mark.parametrize('kind', ['file', 'textarea', 'text'])
@@ -2187,7 +2227,7 @@ def test_pipeline_uses_recorded_submission_without_promoting_dry_runs(store, mon
     store.put(SCOPE, 'apply_card', 'finder-5', dict(finder_id=5, status='ready',
         job=dict(company='Example', title='Another role')))
     pending = next(card for card in deck(store, SCOPE)['cards'] if card['finder_id'] == 5)
-    assert pending['already_applied'] is None
+    assert pending['job']['company_history_tags'] == []
 
 
 def test_private_apply_paths_reject_symlinked_storage(store, tmp_path):
@@ -2550,7 +2590,7 @@ def test_changing_years_hides_and_restores_prepared_finder_card(store):
     assert client.post('/apply-deck/prepare').json()['queued'] == 1
     execute_deck(store, store.claim(), reader=fixture_schema)
     settings = client.get('/finder/criteria?view=selections').json()
-    for years, visible in [(4, False), (5, True)]:
+    for years, visible in [(2, False), (3, True)]:
         settings['rule_profile']['years'] = {'experience': years}
         assert client.put('/finder/criteria', json=settings).is_success
         view = client.get('/apply-deck').json()

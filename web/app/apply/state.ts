@@ -16,7 +16,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
   confirmation_ids?: string[];
   review_snapshot?: string;
   draft_pending?: boolean;
-  letter_needs_review?: boolean; already_applied?: string; screenshot?: string;
+  letter_needs_review?: boolean; screenshot?: string;
   captcha?: 'image_challenge' | 'image_challenge_cleared' | 'none_visible' | null;
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};

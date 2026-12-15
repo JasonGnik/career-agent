@@ -17,6 +17,7 @@ from .search_policy import posting_identity
 from .store import now, ident
 
 OutcomeStatus = Literal['submitted', 'interview', 'offer', 'accepted', 'rejected', 'withdrawn']
+LetterVoice = Literal['direct', 'warm', 'formal']
 MILESTONES = ('submitted', 'interview', 'offer', 'accepted', 'rejected')
 TRANSITIONS = {
     'needs_input': {'submitted', 'withdrawn'}, 'prepared': {'submitted', 'withdrawn'},
@@ -58,6 +59,8 @@ class ApplicationProfile(StrictModel):
     notice_period: str = Field(default='', max_length=200)
     # A search floor does not authorize quoting that figure to an employer.
     salary_expectation: AnnualSalary | None = None
+    cover_letters: bool | None = None
+    cover_letter_voice: LetterVoice | None = None
     willing_to_relocate: bool | None = None
     has_restrictive_agreement: bool | None = None
     # These facts apply only to the specified work country.

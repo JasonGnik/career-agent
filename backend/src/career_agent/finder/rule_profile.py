@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import Annotated, Literal, TypeVar
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 SCHEMA = json.loads(Path(__file__).with_name('criteria-schema.json').read_text(encoding='utf-8'))
 OPTIONS = {
@@ -65,7 +65,7 @@ class Travel(Settings):
 
 class Years(Settings):
     experience: float = Field(ge=0, le=40, multiple_of=0.5)
-    stretch: float = Field(default=0, ge=0, le=10, multiple_of=0.5)
+    stretch: float = Field(default=2, ge=0, le=10, multiple_of=0.5)
     read_range_as: RangeReading = 'low_end'
 
 
@@ -138,7 +138,13 @@ class Profile(Settings):
     degree: Degree | None = None
     employment_types: Selection[Literal[*OPTIONS['employment_type']]] = list(OPTIONS['employment_type'])
     posting_age: Literal[*OPTIONS['posted_window']] = 'any'
-    skip: Choices[Literal[*OPTIONS['skip_status']]] = ['seen', 'declined', 'applied']
-    company_history_tags: Choices[Literal[*OPTIONS['history_tag']]] = list(OPTIONS['history_tag'])
+    skip: Choices[Literal[*OPTIONS['skip_status']]] = ['declined', 'applied']
+    company_history_tags: Choices[Literal[*OPTIONS['history_tag']]] = ['applied_before']
     excluded_companies: Choices[Company] = Field(default_factory=list, max_length=50)
     ranking: Ranking = Ranking()
+
+    @field_validator('skip', 'company_history_tags')
+    @classmethod
+    def migrate_history(cls, value, info):
+        # Validate old profiles but discard the retired picker choices.
+        return cls.model_fields[info.field_name].get_default()

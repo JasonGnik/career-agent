@@ -34,6 +34,47 @@ function Wave({ active }: { active: boolean }) {
   </svg>;
 }
 
+function LinkForm({ connection }: { connection: Connection }) {
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [field, setField] = useState('linkedin_url');
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const link = new URL(/^https?:\/\//i.test(url) ? url : 'https://' + url);
+      if (!link.hostname.includes('.') || link.username || link.password) throw new Error();
+      await connection.paste(field, link.href);
+      setUrl('');
+    } catch {
+      setError('Check the link or try again on the review page.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form className="call-link" onSubmit={submit}>
+    <select aria-label="Link type" value={field} disabled={busy} onChange={e => setField(e.target.value)}>
+      <option value="linkedin_url">LinkedIn</option>
+      <option value="github_url">GitHub</option>
+      <option value="website">Website</option>
+      <option value="portfolio_url">Portfolio</option>
+    </select>
+    <input aria-label="Paste link" placeholder="Paste a link" value={url} disabled={busy} onChange={e => {
+      const value = e.target.value.trim();
+      setUrl(value);
+      if (/^(https?:\/\/)?(www\.)?github\.com\//i.test(value)) setField('github_url');
+      else if (/^(https?:\/\/)?(www\.)?linkedin\.com\//i.test(value)) setField('linkedin_url');
+      else if (value && field !== 'portfolio_url') setField('website');
+    }} />
+    <button disabled={!url || busy}>Save link</button>
+    {error && <small role="alert">{error}</small>}
+  </form>;
+}
+
 const preference = 'career-voice-provider';
 
 export function InterviewCall({ data, update }: { data: Intake; update: (data: Intake) => void }) {
@@ -172,8 +213,8 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
     const imported = data.resume_fields?.length ?? 0;
     return <section className="call">
       <Wave active={busy} />
-      <div className="call-label">Career interview · About 10 minutes</div>
-      <h1>{data.confirmed ? 'Update your profile' : returning ? 'Let’s pick up here.' : 'What’s next for you?'}</h1>
+      <div className="call-label">Career interview · About 6 minutes</div>
+      <h1>{data.confirmed ? 'Update your profile' : returning ? 'Let’s pick up here.' : 'What roles are you going after?'}</h1>
       <p className="call-lede" aria-live="polite">
         {returning || data.confirmed ? saved + '. We can pick up where you left off or change anything that’s out of date.'
           : imported ? 'I found ' + imported + (imported === 1 ? ' detail' : ' details') +
@@ -248,6 +289,7 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
       </button>
       {connected && <button className="primary-button" onClick={() => end(true)}>End &amp; review <ArrowRight size={16} /></button>}
     </div>
+    {connected && <LinkForm connection={call.connection} />}
     <div className="call-summary">
       <p aria-live="polite">{data.call_complete ? 'Ready to review' : saved}
         {!!data.manual.length && ' · ' + data.manual.length + ' for manual review'}</p>

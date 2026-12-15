@@ -1,5 +1,6 @@
 """Stage the original résumé and its literal, editable observations for one review."""
 import asyncio
+from datetime import date, datetime
 import hashlib
 import json
 from pathlib import Path
@@ -67,10 +68,53 @@ async def _extract(provider, key, text):
         raise RuntimeError(f'Could not read your résumé with {model}. Check your API key and quota, then try again.') from None
 
 
+def experience_years(jobs):
+    """Estimate in half years, counting concurrent jobs only once."""
+    today = date.today()
+    now = today.year * 12 + today.month
+
+    def month(text):
+        if text.lower() in ('present', 'current', 'ongoing', 'now'):
+            return now
+        for fmt in ('%B %Y', '%b %Y', '%m/%Y', '%Y-%m', '%Y'):
+            try:
+                parsed = datetime.strptime(text.replace('.', ''), fmt)
+                return parsed.year * 12 + parsed.month
+            except ValueError:
+                continue
+
+    months = set()
+    for job in jobs:
+        start = month(job.get('previous_start', ''))
+        end = month(job.get('previous_end', ''))
+        if not start or not end or start > end or end > now or now - start > 80 * 12:
+            return None
+        months.update(range(start, end + 1))
+    if months:
+        return len(months) // 6 / 2
+
+
+def history(facts):
+    jobs, schools = {}, {}
+    for fact in facts:
+        category, _, path = fact['key'].partition('.')
+        row, _, part = path.partition('.')
+        if category == 'experience':
+            if part.startswith('bullet.'):
+                part = 'duties'
+            if 'previous_' + part in JOB:
+                jobs.setdefault(row, {}).setdefault('previous_' + part, fact['value'])
+        if category == 'education':
+            key = {'degree': 'credential', 'discipline': 'major', 'dates': 'school_dates', 'school': 'school'}.get(part)
+            if key:
+                schools.setdefault(row, {})[key] = fact['value']
+    return list(jobs.values()), list(schools.values())
+
+
 def _draft(text, raw):
     from .interview_intake import FIELDS, _education, _prefill, _validate
 
-    document = ' '.join(line for line in text.splitlines() if line and not INSTRUCTION.search(line))
+    document = ' '.join(word for line in text.splitlines() if not INSTRUCTION.search(line) for word in line.split())
 
     def literal(value):
         if not isinstance(value, str):
@@ -105,12 +149,16 @@ def _draft(text, raw):
     years = literal(raw.get('years_quote'))
     if match := re.search(r'(?<![\d.])(\d+(?:\.5)?)\+?\s*(?:years?|yrs?)\b', years, re.I):
         answers['years.experience'] = float(match[1])
+    local_jobs, local_schools = history(local)
+    jobs = [row for row in rows('jobs', JOB) if row.get('previous_company')] or local_jobs
+    if 'years.experience' not in answers and (estimate := experience_years(jobs)) is not None:
+        answers['years.experience'] = estimate
     current = {}
     past = []
-    for row in rows('jobs', JOB):
+    for row in jobs:
         if not row.get('previous_company'):
             continue
-        if row.get('previous_end', '').lower() in ('present', 'current', 'now', 'ongoing'):
+        if not current and row.get('previous_end', '').lower() in ('present', 'current', 'now', 'ongoing'):
             current = row
             for key in ('previous_company', 'previous_title'):
                 if key in row:
@@ -120,12 +168,16 @@ def _draft(text, raw):
                     row[k] for k in ('previous_title', 'previous_company') if k in row)
         else:
             past.append(row)
-    schools = [row for row in rows('education', SCHOOL) if 'school' in row]
+    schools = [row for row in rows('education', SCHOOL) if 'school' in row] or local_schools
     for group in [past, schools]:
         for number, row in enumerate(group, 1):
             answers.update({application_intake._row_key(k, number): v for k, v in row.items()})
     if degree := _education({application_intake.APP_KEYS.get(k, k): v for k, v in answers.items()}):
         answers['degree.held'] = degree
+    if 'experience_summary' not in answers and jobs:
+        answers['experience_summary'] = ' · '.join(
+            ' at '.join(row[k] for k in ('previous_title', 'previous_company') if k in row) for row in jobs
+        )[:4000]
     valid = {}
     for key, value in answers.items():
         try:
@@ -159,6 +211,27 @@ async def import_resume(store, scope, provider, key, filename, content):
     return {**interview(store, scope, resume=resume), 'resume_usage': usage}
 
 
+async def prepare_call(store, scope, provider, key):
+    """A résumé uploaded before the candidate connected a key only has local observations."""
+    from .interview_intake import interview
+
+    saved = store.get(scope, 'settings', 'interview') or {}
+    resume = saved.get('resume')
+    if not resume and not saved.get('confirmed'):
+        selected = store.get(scope, 'settings', 'finder_resume') or {}
+        if doc_id := selected.get('document_id'):
+            document = store.get(scope, 'document', doc_id)
+            if document and document.get('source_kind') == 'resume' and document.get('text'):
+                resume = dict(id=doc_id, document=document)
+    if not resume or resume['document'].get('model') not in (None, 'local'):
+        return interview(store, scope)
+    text = resume['document']['text']
+    raw, usage = await _extract(provider, key, text)
+    resume['values'], resume['current'] = _draft(text, raw)
+    resume['document']['model'] = usage['model']
+    return interview(store, scope, resume=resume)
+
+
 def reconcile(imported, existing):
     """Protect corrections, including when they invalidate related résumé details."""
     for key in ('city', 'state', 'country', 'location'):
@@ -170,7 +243,7 @@ def reconcile(imported, existing):
         imported.pop(key, None)
 
 
-def publish_resume(db, scope, resume, stamp):
+def publish_resume(db, scope, resume, stamp, skills):
     from .interview_intake import APP_KEYS, _answer
 
     doc_id, document = resume['id'], resume['document']
@@ -187,7 +260,7 @@ def publish_resume(db, scope, resume, stamp):
         if key in APP_KEYS or key == 'legal_name' or application_intake.history_field(key):
             for fact in _answer(key, value):
                 evidence[fact['key']] = fact['value']
-    for skill in answers.get('skills', []):
+    for skill in skills:
         evidence['skills.' + _slug(skill)] = skill
     current = resume['current']
     if (current and answers.get('current_company') == current['previous_company']

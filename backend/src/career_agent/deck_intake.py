@@ -11,7 +11,7 @@ from .deck_answers import (ApplyProfile, configured_answer, estimated_salary, lo
                            private_profile, profile_filename, writable_letter)
 from .file_io import atomic_write
 from .deck_defaults import default_file
-from .deck_template import LEGACY_SLOTS, template_letter
+from .deck_template import LEGACY_SLOTS, letter_template, template_letter
 
 CONTACT = {
     'first_name': 'First name', 'last_name': 'Last name', 'email': 'Email', 'phone': 'Phone',
@@ -121,7 +121,7 @@ def intake(store, scope):
     private = private_profile(profile_path(store, scope))
     profile, _, cfg = load_profile(store, scope)
     path = template_path(store)
-    template = (path if path.is_file() else default_file('letter-template.md')).read_text(encoding='utf-8')
+    template = letter_template(path, profile)
     return dict(answers=list(answer_rows(store, scope, profile, cfg, private)),
                 template=template)
 
@@ -202,8 +202,9 @@ def manual_materials(store, scope, card):
         options = {o.value: o.label for o in field.options}
         values = value if isinstance(value, list) else [value]
         answers[field.label] = ', '.join(options.get(v, v) for v in values)
-    name = ' '.join(profile[key] for key in ('first_name', 'last_name') if profile.get(key))
+    if profile.get('cover_letters') is False:
+        return dict(answers=answers, letter='')
     letter = card.get('letter')
     if not letter and card['job'].get('company') and card['job'].get('title'):
-        letter, _ = template_letter(template_path(store), card['job'], name, fields)
+        letter, _ = template_letter(template_path(store), card['job'], profile, fields)
     return dict(answers=answers, letter=letter or '')

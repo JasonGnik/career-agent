@@ -16,7 +16,9 @@ from .intake import confirm_jobs, ranked, repeated_confirmations, save_entries
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .models import StrictModel
 from .provider_retry import draft
-from .applications import tracker_summary
+from .applications import LetterVoice, get_application_profile, tracker_summary
+from .profile_facts import _manual_fact, _replace
+from .store import now
 
 
 class WeeklyTarget(StrictModel):
@@ -58,6 +60,11 @@ class InterviewAnswers(StrictModel):
 class IntakeEdit(StrictModel):
     id: str = Field(max_length=1000)
     value: str = Field(max_length=12000)
+
+
+class LetterSettings(StrictModel):
+    cover_letters: bool = Field(strict=True)
+    cover_letter_voice: LetterVoice
 
 
 def deck_router(store, scope, views):
@@ -130,6 +137,22 @@ def deck_router(store, scope, views):
     def read_intake(response: Response):
         response.headers['Cache-Control'] = 'no-store'
         return intake(store, scope)
+
+    @router.get('/cover-letters')
+    def read_letters():
+        profile = get_application_profile(store, scope)
+        return LetterSettings(cover_letters=profile['cover_letters'] is not False,
+                              cover_letter_voice=profile['cover_letter_voice'] or 'direct')
+
+    @router.put('/cover-letters')
+    def edit_letters(body: LetterSettings):
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            profile = get_application_profile(store, scope)
+            for key, value in body.model_dump().items():
+                if value != profile[key]:
+                    _replace(db, scope, _manual_fact('application.' + key, value), now())
+        return body
 
     @router.post('/intake')
     def edit_intake(body: IntakeEdit):

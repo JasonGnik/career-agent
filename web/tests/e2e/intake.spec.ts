@@ -25,6 +25,7 @@ async function setup(page: Page, keys = { gemini: true, openai: true }) {
   const edits: unknown[] = [];
   await page.route('**/api/**', route => route.abort());
   await page.route('**/api/profile/voice', route => route.fulfill({ json: keys }));
+  await page.route('**/api/profile/voice/usage', route => route.fulfill({ json: [] }));
   await page.route('**/api/profile/intake', route => {
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON();
@@ -106,11 +107,33 @@ test('skip with no key opens every draft field and preserves résumé edits with
 
 test('Gemini microphone stream, resume and manual handoff lead to a reviewed profile', async ({ page }) => {
   const { draft, edits } = await setup(page);
+  draft.fields.linkedin_url = { ...contact, label: 'LinkedIn' };
+  const profile = 'linkedin.com/in/synthetic-candidate';
   const answers = [{ field: 'years.experience', value: '2' }, { field: 'years.stretch', value: '3' }];
   const args = { answers, asked: ['years.experience'], manual: ['city'] };
   let audio = false;
   let sessions = 0;
   let turn = false;
+  const usageMetadata = {
+    promptTokenCount: 1000, responseTokenCount: 100,
+    promptTokensDetails: [{ modality: 'TEXT', tokenCount: 900 }, { modality: 'AUDIO', tokenCount: 100 }],
+    responseTokensDetails: [{ modality: 'AUDIO', tokenCount: 100 }],
+  };
+  const calls = new Set<string>();
+  await page.route('**/api/profile/voice/usage', route => {
+    if (route.request().method() === 'POST') {
+      const { call_id, usage } = route.request().postDataJSON();
+      if (usage) {
+        expect(usage).toEqual(usageMetadata);
+        calls.add(call_id);
+      }
+      return route.fulfill({ json: null });
+    }
+    return route.fulfill({ json: [...calls].map(id => ({
+      id, model: 'gemini-4-live', created_at: '2026-12-10T10:00:00Z',
+      input_tokens: 1000, output_tokens: 100, cost_usd: 0.002175,
+    })) });
+  });
   await page.route('**/api/profile/voice/resume?provider=gemini', route => {
     expect(route.request().headers()['content-type']).toContain('multipart/form-data');
     draft.values.legal_name = 'Sample Candidate';
@@ -124,6 +147,13 @@ test('Gemini microphone stream, resume and manual handoff lead to a reviewed pro
     return route.fulfill({ json: { token: 'fixture', setup: { model: 'test' } } });
   });
   await page.route('**/api/profile/voice/turn', route => {
+    const submitted = route.request().postDataJSON();
+    if (submitted.answers[0].field === 'linkedin_url') {
+      expect(submitted).toEqual({ answers: [{ field: 'linkedin_url', value: 'https://' + profile }] });
+      draft.values.linkedin_url = submitted.answers[0].value;
+      draft.changed = ['linkedin_url'];
+      return route.fulfill({ json: { draft, guidance: JSON.stringify({ invalid: [] }) } });
+    }
     expect(route.request().postDataJSON()).toEqual(args);
     Object.assign(draft.values, { 'years.experience': 2, 'years.stretch': 3 });
     Object.assign(draft, { missing: ['city'], manual: ['city'], changed: answers.map(a => a.field), call_complete: true });
@@ -132,7 +162,10 @@ test('Gemini microphone stream, resume and manual handoff lead to a reviewed pro
   await page.routeWebSocket(/generativelanguage\.googleapis\.com/, socket => {
     socket.onMessage(raw => {
       const message = JSON.parse(String(raw));
-      if (message.setup) socket.send(JSON.stringify({ setupComplete: {} }));
+      if (message.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        socket.send(JSON.stringify({ usageMetadata }));
+      }
       if (message.realtimeInput?.audio?.data) {
         audio = true;
         if (!turn) {
@@ -154,6 +187,12 @@ test('Gemini microphone stream, resume and manual handoff lead to a reviewed pro
   await expect(page.getByText('Please check your home city.')).toBeVisible();
   expect(audio).toBe(true);
   await expect(page.getByText(/Ready to review/)).toBeVisible();
+  await page.getByLabel('Link type').selectOption('website');
+  await page.getByLabel('Paste link').fill(profile);
+  await expect(page.getByLabel('Link type')).toHaveValue('linkedin_url');
+  await click(page, 'Save link');
+  await expect(page.getByLabel('Paste link')).toHaveValue('');
+  await expect(page.getByText(/LinkedIn · https:/)).toBeVisible();
   await click(page, 'Mute');
   await expect(page.getByText('Mic muted')).toBeVisible();
   await click(page, 'Unmute');
@@ -164,9 +203,12 @@ test('Gemini microphone stream, resume and manual handoff lead to a reviewed pro
   await click(page, 'End & review');
   expect(sessions).toBe(2);
   await expect(page).toHaveURL(/#review$/);
+  await page.getByText('Last call · $0.0022 estimated').click();
+  await expect(page.getByText(/1,000 input \+ 100 output tokens/)).toHaveCount(2);
   const confirm = page.getByRole('button', { name: /Confirm profile/ });
   await expect(confirm).toBeDisabled();
   await expect(page.getByRole('button', { name: /Legal name Sample Candidate/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /LinkedIn https:.*synthetic-candidate/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Years of experience 2/ })).toBeVisible();
   await page.getByRole('button', { name: /Extra years 3/ }).click();
   await page.getByRole('spinbutton').fill('4');

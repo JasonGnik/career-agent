@@ -274,7 +274,9 @@ test('family, experience and travel rules persist and allow a search without cus
   await page.getByLabel('Exclude family').selectOption('sales_engineer');
   await page.locator('summary').filter({hasText:'Experience and travel'}).click();
   await page.getByLabel('Years of experience').selectOption('0');
-  await page.getByLabel('Extra years').selectOption('1.5');
+  await expect(page.getByLabel('Years above my experience')).toHaveValue('2');
+  await page.getByLabel('Years above my experience').selectOption('1.5');
+  await expect(page.getByText('Include jobs asking for up to 1.5 years of experience.')).toBeVisible();
   await page.getByLabel('Maximum travel').selectOption('t41_60');
   await expect(page.getByLabel('Rank lower above')).toHaveValue('t41_60');
   await page.getByLabel('Rank lower above').selectOption('t0_10');
@@ -306,8 +308,8 @@ test('qualifications, history, ranking and excluded companies persist independen
   await page.locator('summary').filter({hasText:'Ranking and history'}).click();
   await page.getByLabel('Add tie-breaker').selectOption('higher_pay');
   await page.getByRole('button', {name:'Move up Higher pay first'}).click();
-  await page.getByRole('button', {name:'Applied before'}).click();
-  await page.getByRole('button', {name:'Already seen'}).click();
+  await expect(page.getByText(/Finder skips jobs you declined or applied to/)).toBeVisible();
+  await expect(page.getByRole('button', {name:/Applied before|Already seen/})).toHaveCount(0);
   await page.getByRole('button', {name:'+ Add company'}).click();
   const input = page.getByRole('combobox', {name:'Search or add a company'});
   await input.fill('Paper Kite');
@@ -319,7 +321,7 @@ test('qualifications, history, ranking and excluded companies persist independen
   await page.getByRole('button', {name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
   expect(state.criteria?.rule_profile).toMatchObject({
-    excluded_companies:['Paper Kite'], company_history_tags:['seen_before', 'applied_before'], skip:['declined','applied'],
+    excluded_companies:['Paper Kite'], company_history_tags:['applied_before'], skip:['declined','applied'],
     employment_types:['full_time'], ranking:{order:['family_stance','higher_pay','location_tier']},
     work_authorization:{status:'work_visa_holder', needs_sponsorship:true}, clearance:{held:'secret', will_obtain:false},
     degree:{held:'associate', equivalent_experience_ok:true}

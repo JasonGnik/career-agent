@@ -20,6 +20,7 @@ function browser(t: TestContext, provider: 'gemini' | 'openai') {
   const captions: string[] = [];
   const errors: string[] = [];
   const drafts: unknown[] = [];
+  const reports: { call_id: string; sequence: number; usage: unknown; transcription: boolean }[] = [];
   const events = {
     status() {},
     error(message: string) { errors.push(message); },
@@ -35,6 +36,10 @@ function browser(t: TestContext, provider: 'gemini' | 'openai') {
       assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer temporary');
       return new Response('answer');
     }
+    if (url === '/api/profile/voice/usage') {
+      reports.push(JSON.parse(String(init.body)));
+      return Response.json(null);
+    }
     assert.equal(url, '/api/profile/voice/turn');
     const args = JSON.parse(String(init.body));
     answers.push(args);
@@ -42,7 +47,7 @@ function browser(t: TestContext, provider: 'gemini' | 'openai') {
   });
   const controller = new AbortController();
   return { start: () => startCall(provider, events, controller.signal), controller,
-    track, devices, answers, replies, captions, errors, drafts };
+    track, devices, answers, replies, captions, errors, drafts, reports };
 }
 
 const args = { answers: [{ field: 'years.experience', value: '2' }] };
@@ -80,12 +85,19 @@ test('WebRTC returns tool results once, waits for in-flight notes before review 
     { type: 'conversation.item.create', item: { type: 'function_call_output', call_id: 'abc', output: 'ask about pay' } },
     { type: 'response.create' },
   ]);
+  const cancelled = { type: 'response.done', response: { id: 'r', status: 'cancelled', usage: { input_tokens: 8 } } };
+  await receive(cancelled);
+  await receive(cancelled);
+  await receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 's', usage: { input_tokens: 5 } });
   const saving = receive(done);
   await call.stop();
   assert.deepEqual(b.drafts, [args, args]);
   await saving;
   assert.equal(b.replies.length, 3);
   assert.ok(b.track.stopped && closed);
+  assert.deepEqual(b.reports.map(r => [r.sequence, r.usage, r.transcription]), [
+    [0, null, false], [1, { input_tokens: 8 }, false], [2, { input_tokens: 5 }, true],
+  ]);
   assert.deepEqual(b.errors, []);
 });
 
@@ -153,7 +165,10 @@ test('Gemini streams audio, interrupts playback, saves notes and resumes using t
   socket!.close();
   await Promise.resolve();
   assert.deepEqual(b.replies.at(-1), { setup: { model: 'models/gemini-4-live', sessionResumption: { handle: 'next' } } });
+  await socket!.receive({ usageMetadata: { promptTokenCount: 64 } });
   await call.stop();
+  assert.equal(new Set(b.reports.map(r => r.call_id)).size, 1);
+  assert.deepEqual(b.reports.map(r => r.usage), [null, ...Array(3).fill(silent.usageMetadata), { promptTokenCount: 64 }]);
   assert.ok(b.track.stopped);
   assert.deepEqual(b.errors, []);
 });
