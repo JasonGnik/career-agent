@@ -109,3 +109,16 @@ def test_invalid_spoken_amount_keeps_other_answers_and_requests_clarification(cl
     assert turn['changed'] == ['families.wanted']
     assert '5000' in client.get(URL).json()['issues']['pay.minimum_annual_usd']
     assert not edit(client, **{'pay.minimum_annual_usd': 90000})['issues']
+
+
+def test_defer_and_clarify_without_losing_other_details(client):
+    client.post(URL, json={'focus': 'legal_name', 'text': 'Skip that for now.'}).raise_for_status()
+    state = client.get(URL).json()
+    assert state['missing'][0] == 'email' and 'legal_name' in state['missing']
+    assert 'legal_name' not in state['values']
+    client.post(URL, json={'text': "I can relocate. I can't relocate. I live in Austin."}).raise_for_status()
+    state = client.get(URL).json()
+    assert 'willing_to_relocate' in state['issues']
+    assert state['values']['city'] == 'Austin'
+    result = client.post(URL, json={'focus': 'willing_to_relocate', 'text': 'Nope'}).raise_for_status().json()
+    assert not result['issues'] and result['values']['willing_to_relocate'] is False
