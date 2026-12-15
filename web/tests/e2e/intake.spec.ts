@@ -87,3 +87,68 @@ test('hands-free dictation waits for the next prompt and stops after spoken conf
   await expect(page).toHaveURL(/\/finder$/);
   expect(requests).toEqual([{ text: '100 per week,', focus: 'picks' }, { confirm: true }]);
 });
+
+test('the thread keeps earlier prompts and corrections while the mic previews speech before sending', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.addInitScript(() => {
+    class Recognition {
+      onresult!: (event: unknown) => void;
+      start() {
+        this.onresult({ results: [Object.assign([{ transcript: 'maybe Denver' }], { isFinal: false })] });
+      }
+      stop() {
+        this.onresult({ results: [Object.assign([{ transcript: 'Actually Denver. Stop dictation.' }], { isFinal: true })] });
+      }
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: Recognition });
+  });
+  const fields = {
+    city: { label: 'Home city', group: 'About you', kind: 'text', options: {}, description: 'Current city.' },
+    picks: { label: 'Jobs to review', group: 'Review pace', kind: 'number', options: {} },
+    eeo_race: { label: 'Race', group: 'Voluntary disclosures', kind: 'text', options: {} },
+    eeo_gender: { label: 'Gender', group: 'Voluntary disclosures', kind: 'text', options: {} },
+  };
+  const values: Record<string, unknown> = {};
+  const requests: unknown[] = [];
+  await page.route('**/api/profile/intake', route => {
+    const body = route.request().postDataJSON();
+    if (body) requests.push(body);
+    const updates = body?.edits ?? (body?.focus === 'city' ? { city: 'Denver' } : body?.focus === 'picks' ? { picks: 20 } : {});
+    Object.assign(values, updates);
+    return route.fulfill({ json: {
+      fields, values: { period: 'week', ...values }, issues: {}, optional: ['eeo_race', 'eeo_gender'].filter(id => !(id in values)),
+      missing: ['city', 'picks'].filter(id => !(id in values)), changed: Object.keys(updates), confirmed: false,
+    } });
+  });
+  await page.goto('/interview');
+  const input = page.getByLabel('Your answer');
+  const log = page.getByRole('log', { name: 'Messages' });
+  await page.getByRole('button', { name: 'Dictate' }).click();
+  await expect(input).toHaveValue('maybe Denver');
+  await page.getByRole('button', { name: 'Stop dictation' }).click();
+  await expect(input).toHaveValue('Actually Denver.');
+  expect(requests).toHaveLength(0);
+  await input.press('Enter');
+  await expect(log.getByText(/How many jobs/)).toBeVisible();
+  await input.fill('20 per week');
+  await input.press('Enter');
+  await expect(log.getByText('Where do you live now?')).toBeVisible();
+  await expect(log.getByText('Actually Denver.')).toBeVisible();
+  await expect(log.getByText('20 per week')).toBeVisible();
+  await log.getByRole('button', { name: /Home city Denver/ }).click();
+  await page.getByRole('textbox', { name: 'Home city' }).fill('Boulder');
+  await page.getByRole('button', { name: 'Save answer' }).click();
+  await expect(log.getByRole('button', { name: /Home city Boulder/ })).toHaveCount(1);
+  await expect(log.getByRole('button', { name: /Home city Denver/ })).toHaveCount(0);
+  await input.fill('Voluntary disclosures');
+  await input.press('Enter');
+  await expect(log.getByText(/put for race/)).toBeVisible();
+  await log.getByRole('button', { name: 'Skip this question' }).click();
+  await expect(log.getByText(/put for gender/)).toBeVisible();
+  await log.getByRole('button', { name: 'Prefer not to say' }).click();
+  await expect(log.getByRole('button', { name: /Gender Decline to answer/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send answer' })).toBeInViewport();
+  expect(requests).toHaveLength(4);
+  expect(requests.at(-1)).toEqual({ edits: { eeo_gender: 'Decline to answer' } });
+});

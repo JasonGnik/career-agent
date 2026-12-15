@@ -10,7 +10,7 @@ from .career_interview import _answer_fact, known_values
 from .finder.rule_profile import PLACES, Profile
 from .interview_adapter import publish, search_terms
 from .interview_schema import DEFAULT_RULES, DEFAULTS, FIELDS, LABELS, VALIDATOR, build_profile, conflicts, criterion
-from .interview_text import extract
+from .interview_text import SKIP, interpret
 from .models import StrictModel
 from .profile_facts import _replace, _save_correction, profile_facts
 from .profile_projection import application_evidence, project_application, usable
@@ -162,6 +162,7 @@ def interview(store, scope, turn=None):
                 if value is not None and VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
                     base[key] = value
         invalid = saved.get('invalid', {})
+        deferred = saved.get('deferred', [])
         proposals = {}
         changed = {}
         if turn:
@@ -169,7 +170,12 @@ def interview(store, scope, turn=None):
                 raise ValueError('Review changes before confirming.')
             if turn.focus and turn.focus not in FIELDS:
                 raise ValueError('Choose an interview field.')
-            proposals = {**extract(turn.text, turn.focus), **turn.edits}
+            spoken, unclear = interpret(turn.text, turn.focus)
+            proposals = {**spoken, **turn.edits}
+            if turn.focus and (SKIP.search(turn.text) or (spoken and turn.focus not in spoken)):
+                deferred = [key for key in deferred if key != turn.focus] + [turn.focus]
+            for key in unclear:
+                invalid[key] = 'I heard conflicting answers. Which should I use?'
             for key, value in proposals.items():
                 if key not in FIELDS:
                     raise ValueError('Unknown interview field.')
@@ -205,6 +211,9 @@ def interview(store, scope, turn=None):
         if status in AUTH and values['authorized'] != AUTH[status]:
             issues['authorized'] = 'Check your US work status and current authorization together.'
         missing = [k for k in FIELDS if k not in values and k not in OPTIONAL]
+        missing = [k for k in missing if k not in ('display_name', 'summary')]
+        if deferred:
+            missing = [k for k in missing if k not in deferred] + [k for k in deferred if k in missing]
         optional = [k for k in FIELDS if k not in values and k in OPTIONAL]
         confirmed = bool(saved.get('confirmed') and not changed and not missing and not issues)
         profile = None
@@ -215,7 +224,7 @@ def interview(store, scope, turn=None):
             if previous and any(previous.get(k) != v for k, v in profile.items()):
                 confirmed = False
                 profile['profile_version'] = '1.0.' + str(int(version.split('.')[-1]) + 1)
-        if turn and (proposals or turn.confirm):
+        if turn and (proposals or turn.confirm or unclear or deferred):
             stamp = now()
             if turn.confirm:
                 if not profile:
@@ -224,7 +233,8 @@ def interview(store, scope, turn=None):
                     _save(db, store, scope, values, profile, stamp)
                 edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary')}
                 confirmed = True
-            _write(db, scope, 'settings', 'interview', dict(edits=edits, invalid=invalid, confirmed=confirmed), stamp)
+            _write(db, scope, 'settings', 'interview', dict(
+                edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
         fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in FIELDS.items()}
         return dict(fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
                     confirmed=confirmed, changed=list(changed), profile=profile)

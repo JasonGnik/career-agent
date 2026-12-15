@@ -107,3 +107,35 @@ def test_employer_requirements_and_previous_roles_are_not_personal_preferences()
     assert extract('My employer requires a masters degree and active secret clearance.', 'degree.held') == {}
     assert extract('I worked as a full-time QA engineer in Seattle. I now want remote roles only.') == {
         'work_modes': ['remote']}
+
+
+def test_corrections_replace_only_the_relevant_detail():
+    assert extract("I want hybrid in Seattle actually no make that Boston. My floor is 85k, scratch that 95k.") == {
+        'locations.tiers': [['boston_ma']], 'work_modes': ['hybrid'], 'pay.minimum_annual_usd': 95000,
+    }
+    assert extract("I can't move. Correction, I can relocate.") == {'willing_to_relocate': True}
+    assert extract("I want junior QA jobs I live in Miami my phone is 3055550100 no clearance") == {
+        'levels.keep': ['entry_level'], 'families.wanted': ['qa_test_engineer'],
+        'city': 'Miami', 'phone': '3055550100', 'clearance.held': 'none',
+    }
+
+
+def test_future_sponsorship_must_be_explicit():
+    assert extract("I don't need sponsorship now but I will need sponsorship later") == {
+        'work_authorization.needs_sponsorship': True,
+    }
+    assert not extract("I don't need sponsorship now but that might change")
+
+
+def test_speech_boundaries_preserve_uncertainty_and_history():
+    for sentence in [
+        "I'm not sure if I need sponsorship.", "Maybe I need sponsorship.",
+        "I'm not sure I can relocate", "I don't think I'm authorized to work in the US",
+        "I am a senior engineer",
+    ]:
+        assert not extract(sentence)
+    assert extract('Experience I work in systems.') == {'experience_summary': 'I work in systems'}
+    assert extract('I want an account executive job.') == {'families.wanted': ['account_executive']}
+    assert extract('I want hybrid in Austin. I live in Chicago actually make that Denver') == {
+        'city': 'Denver', 'locations.tiers': [['austin_tx']], 'work_modes': ['hybrid'],
+    }
