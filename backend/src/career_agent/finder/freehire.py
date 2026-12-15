@@ -76,7 +76,28 @@ def posting_url(row):
     return os.environ.get('FREEHIRE_API_URL', 'https://freehire.me').rstrip('/') + '/jobs/' + slug.strip()
 
 
-def opening(row):
+def field_text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ''
+
+
+def field_list(value: object) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(dict.fromkeys(text for item in value if (text := field_text(item))))
+
+
+def minimum_years(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def workplace(value: object, remote: object = None) -> str:
+    mode = re.sub(r'[-_ ]', '', field_text(value).casefold())
+    if mode in ('remote', 'hybrid', 'onsite'):
+        return mode
+    return 'remote' if remote is True else 'unknown'
+
+
+def opening(row: dict) -> JobRecord | None:
     token = row.get('company_slug')
     company = employer_name(row.get('company_display_name'), row.get('employer_name'), row.get('employer'),
                             row.get('company_name'), row.get('company'), token)
@@ -84,22 +105,23 @@ def opening(row):
     title, url = row.get('title'), posting_url(row)
     if not all(isinstance(value, str) and value.strip() for value in (title, company, url)) or not public_url(url):
         return None
-    if not all(isinstance(row.get(key) or '', str) for key in ('location', 'description', 'work_mode', 'posted_at')):
-        return None
     enrichment = row.get('enrichment')
     if not isinstance(enrichment, dict):
         enrichment = {}
-    years = enrichment.get('experience_years_min')
-    location = row.get('location') or ', '.join(row.get('cities') or [])
-    countries = [country_name(c) for c in (row.get('countries') or []) if isinstance(c, str)]
+    location = field_text(row.get('location')) or ', '.join(field_list(row.get('cities')))
+    countries = [country_name(c) for c in field_list(row.get('countries'))]
     # A long country list marks a global listing ("UK; ad; ae; ... United States"). It would
     # otherwise satisfy the US region check, so keep only the employer's own location text.
     if countries and len(countries) <= MAX_COUNTRIES:
         location = '; '.join(filter(None, (location, *countries)))
-    return JobRecord(display, title, location, url, row.get('posted_at'), row.get('description') or '',
-                     Freehire.route, 'freehire', remote_status=row.get('work_mode') or 'unknown',
-                     employment_type=enrichment.get('employment_type') or row.get('employment_type'), salary=freehire_salary(row, enrichment),
-                     experience_years_min=years if type(years) is int and years >= 0 else None,
+    return JobRecord(display, title, location, url, field_text(row.get('posted_at')) or None,
+                     field_text(row.get('description')), Freehire.route, 'freehire',
+                     remote_status=workplace(row.get('work_mode'), row.get('remote')),
+                     employment_type=field_text(row.get('employment_type')) or None,
+                     site_seniority=field_text(row.get('experience_level')),
+                     skills=field_list(row.get('skills')),
+                     salary=freehire_salary(row, enrichment),
+                     experience_years_min=minimum_years(enrichment.get('experience_years_min')),
                      company_token=token if isinstance(token, str) else None,
                      company_type=enrichment.get('company_type'), company_size=enrichment.get('company_size'),
                      apply_url=row.get('apply_url') if isinstance(row.get('apply_url'), str) else '',

@@ -119,6 +119,8 @@ class JobRecord:
     company_size: str | None = None
     apply_url: str = ''
     direct_apply: bool = False
+    site_seniority: str = ''
+    skills: tuple[str, ...] = ()
 
 
 def posting_day(posted_at):
