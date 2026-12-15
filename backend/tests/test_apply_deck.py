@@ -2133,7 +2133,7 @@ def test_intake_round_trip_and_manual_materials(store, monkeypatch):
     assert store.get(SCOPE, 'apply_card', 'finder-1') == original_card
 
 
-def test_queue_and_deck_order_by_day_then_fit_and_omit_eval_no(store):
+def test_queue_and_deck_ignore_historical_ai_scores_and_omit_eval_no(store):
     from datetime import datetime, timedelta, timezone
     from career_agent.apply_deck import saved_ids
 
@@ -2154,14 +2154,14 @@ def test_queue_and_deck_order_by_day_then_fit_and_omit_eval_no(store):
     for job_id, _, _, label in jobs:
         if label:
             store.put(SCOPE, 'eval_label', str(job_id), {'job_id': job_id, 'label': label})
-    assert saved_ids(store, SCOPE) == [4, 1, 2, 3]
+    assert saved_ids(store, SCOPE) == [1, 2, 4, 3]
     for job_id, location, posted, _ in jobs:
         store.put(SCOPE, 'apply_card', f'finder-{job_id}', dict(finder_id=job_id, status='ready', version=1,
             job=dict(company=f'Example {job_id}', title='Engineer', location=location, posted_at=posted.isoformat(),
                      overall=None)))
     snapshot = deck(store, SCOPE)
-    assert [c['finder_id'] for c in snapshot['cards']] == [4, 1, 2, 3]
-    assert [c['job']['overall'] for c in snapshot['cards']] == [45, 0, None, 99]
+    assert [c['finder_id'] for c in snapshot['cards']] == [1, 2, 4, 3]
+    assert [c['job']['overall'] for c in snapshot['cards']] == [0, None, 45, 99]
     assert next(c for c in snapshot['pipeline'] if c['finder_id'] == 5)['status'] == 'skipped'
     with pytest.raises(ValueError, match='No evaluation label'):
         decide(store, SCOPE, 5, action='accept', version=1)
@@ -2542,7 +2542,7 @@ def test_slim_deck_reuses_prepared_detail_across_restarts_and_tracks_edits(store
     assert client.get('/apply-deck/1/detail').json()['answers']['first']['value'] == 'Edited'
 
 
-def test_changing_levels_hides_and_restores_prepared_finder_card(store):
+def test_changing_years_hides_and_restores_prepared_finder_card(store):
     client = TestClient(create_app(store.app_path.parent))
     with store.db() as db:
         db.execute("""UPDATE finder_jobs SET status='new', feedback=NULL,
@@ -2550,8 +2550,9 @@ def test_changing_levels_hides_and_restores_prepared_finder_card(store):
     assert client.post('/apply-deck/prepare').json()['queued'] == 1
     execute_deck(store, store.claim(), reader=fixture_schema)
     settings = client.get('/finder/criteria?view=selections').json()
-    for levels, visible in [(['Entry', 'Associate'], False), (['Mid-Senior'], True)]:
-        assert client.put('/finder/criteria', json={**settings, 'experience_levels': levels}).is_success
+    for years, visible in [(4, False), (5, True)]:
+        settings['rule_profile']['years'] = {'experience': years}
+        assert client.put('/finder/criteria', json=settings).is_success
         view = client.get('/apply-deck').json()
         assert bool(view['cards']) == visible
         assert bool(view['pipeline']) == visible

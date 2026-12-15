@@ -55,7 +55,7 @@ def test_across_runs_before_checks_and_cap(store):
 
     result = queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=verify)
     assert result == {'total': 6, 'picked': [2, 8, 1]}
-    assert checked == [10, 4, 3, 2, 8, 1]
+    assert checked == [2, 3, 4, 8, 10, 1]
     assert store.get(SCOPE, 'apply_card', 'finder-7')['answers'] == prepared['answers']
     assert [store.claim()['payload']['finder_id'] for _ in range(3)] == [2, 8, 1]
     assert store.claim() is None
@@ -133,7 +133,7 @@ def test_finder_and_deck_share_capacity_and_require_open_backlog(store, monkeypa
     monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
     with store.db() as db:
         for i in range(1, 102):
-            add(db, i, verified=True)
+            add(db, i, day=SUNDAY - timedelta(days=1), verified=True)
         payload = dict(agent='finder', criteria=Criteria(enabled_routes=[]).model_dump(), summary='')
         db.execute("INSERT INTO runs VALUES ('current',?,'queued',?,?)", (SCOPE, json.dumps(payload), now()))
 
@@ -412,7 +412,7 @@ def test_weekly_review_includes_low_and_unscored_picks_in_deck_order(store, monk
                    posted_at=SUNDAY.isoformat(), overall=score)
         store.put(SCOPE, 'apply_card', f'finder-{i}', dict(finder_id=i, status=status, job=job))
     snapshot = apply_deck.deck(store, SCOPE)
-    assert snapshot['weekly_review_ids'] == [3, 1, 2]
+    assert snapshot['weekly_review_ids'] == [1, 2, 3]
 
 
 def office(db, job_id, location='Austin, TX', **fields):
@@ -514,7 +514,7 @@ def test_weekly_partial_identity_and_different_specializations_stay_eligible(sto
         office(db, 4, 'Remote', title='Repost: C++ Developer', company='示例')
         office(db, 5, 'Remote', title='C# Developer', company='示例')
         db.execute("UPDATE finder_jobs SET status='applied' WHERE id IN (1,3)")
-    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [2, 5]
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [5, 2]
 
 
 @pytest.mark.parametrize('path, eligible', [

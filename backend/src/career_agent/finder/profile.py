@@ -1,4 +1,4 @@
-"""Read the same scoped resume evidence for the profile disclosure and the fit judge."""
+"""Read the same scoped resume evidence for the profile disclosure and local search."""
 import json
 import re
 from collections import Counter
@@ -8,7 +8,7 @@ from ..profile_import import EMAIL, PHONE
 from ..profile_projection import usable
 from ..relevance import qualifications
 
-NO_PROFILE = 'Upload your resume first. The fit judge needs it.'
+NO_PROFILE = 'Upload your resume first. Finder uses it to prioritize search results.'
 OTHER_PHONE = re.compile(r'(?<!\w)(?:\+\d(?:[ ().-]*\d){7,14}|\d{10,11})(?!\w)')
 
 

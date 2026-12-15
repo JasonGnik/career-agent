@@ -5,7 +5,7 @@ export const routes: Record<string, string> = {
   greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby', freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest',
   ats_board_seed: 'Startup ATS boards', public_boards: 'SmartRecruiters and Workable',
 };
-export const stages = ['Rewrite titles', 'Searching', 'Ranking', 'Done'] as const;
+export const stages = ['Starting', 'Searching', 'Ranking', 'Done'] as const;
 export type Stage = typeof stages[number];
 
 export const active = (run: FinderRun) => run.status === 'queued' || run.status === 'running';
@@ -19,7 +19,7 @@ export type Progress = {
   cursor: number; stage: Stage; latest: string; reasons: Record<string, number>; branches: Record<string, Snapshot>; rewriteCost: number; totals?: Totals;
 };
 export function emptyProgress(): Progress {
-  return { cursor: 0, stage: 'Rewrite titles', latest: 'Waiting for the worker.', reasons: {}, branches: {}, rewriteCost: 0 };
+  return { cursor: 0, stage: 'Starting', latest: 'Waiting for the worker.', reasons: {}, branches: {}, rewriteCost: 0 };
 }
 
 function activity(e: FinderEvent) {
@@ -33,7 +33,7 @@ function activity(e: FinderEvent) {
     + (e.posting_level ? ' · ' + levelLabel(e.posting_level) : '');
   if (e.kind === 'search' || e.kind === 'branch_start') return branch + ' — searching';
   if (e.kind === 'feed_fetch') return branch + ' — reading employer listings';
-  if (e.kind === 'rewrite_started') return 'Rewriting search titles.';
+  if (e.kind === 'rewrite_started') return 'Preparing search terms.';
   if (e.kind === 'rewrite') return 'Searching ' + (e.titles?.length ?? 0) + ' titles.';
   if (e.kind === 'rank_started') return 'Ranking the backlog.';
   if (e.kind === 'rank') return (e.ranked_count ?? 0) + ' jobs ranked.';
@@ -68,11 +68,11 @@ export function applyEvents(previous: Progress, events: FinderEvent[]): Progress
     view.latest = activity(e) ?? view.latest;
     if (e.kind === 'rewrite') { view.stage = 'Searching'; view.rewriteCost = e.cost_usd ?? 0; }
     if (e.route && e.title_variant) {
-      if (view.stage === 'Rewrite titles') view.stage = 'Searching';
+      if (view.stage === 'Starting') view.stage = 'Searching';
       const key = JSON.stringify([e.route, e.title_variant]);
       view.branches[key] = branchState(e, view.branches[key]);
       let reason = '', n = 1;
-      if (e.kind === 'feed_fetch') { reason = 'title outside selected roles'; n = (e.scanned ?? 0) - (e.title_matches ?? 0); }
+      if (e.kind === 'feed_fetch') { reason = 'outside search terms'; n = (e.scanned ?? 0) - (e.title_matches ?? 0); }
       if (e.kind === 'filter_reject' || e.kind === 'dedupe_skip') reason = e.reason ?? 'unspecified reason';
       if (reason && n > 0) view.reasons[reason] = (view.reasons[reason] ?? 0) + n;
     }

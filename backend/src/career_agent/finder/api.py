@@ -9,7 +9,7 @@ from pydantic import Field, StrictBool
 
 from ..models import StrictModel
 from .backlog import Backlog, skip_label
-from .criteria import Criteria, level_rejection
+from .criteria import Criteria, record, rejection
 from .levels import posting_level
 from .dossier import dossier
 from .outcome import feed_warning, finished_outcome
@@ -51,7 +51,7 @@ def run_view(store, scope, row):
                                   ORDER BY id DESC LIMIT 1""", (scope, row['id'])).fetchone()
             if saved:
                 job = json.loads(saved['posting'])
-                if not level_rejection(job, engine_criteria(saved_settings(store, scope))):
+                if not rejection(record(job), engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()):
                     preview = dict(title=job['title'], company=job['company'], posting_level=asdict(posting_level(job)))
             event = db.execute('''SELECT payload FROM events WHERE scope=? AND run_id=?
                 AND kind='finder_summary' ORDER BY id DESC LIMIT 1''', (scope, row['id'])).fetchone()
@@ -59,7 +59,7 @@ def run_view(store, scope, row):
                 summary = json.loads(event['payload'])
                 outcome = summary.get('outcome')
                 if (outcome is None or 'reason_counts' not in outcome) and summary.get('overall'):
-                    outcome = finished_outcome(db, scope, row['id'], summary['overall'])
+                    outcome = finished_outcome(db, scope, row['id'], summary['overall'], historical=True)
                     # Replace the old worker's generic feed warning on already-finished runs.
                     message = message.replace('Some employer feeds could not be read. Available matches were kept.', '').strip()
                     if not outcome['saved']:
@@ -126,7 +126,9 @@ def finder_router(store, scope):
     def criteria(view: Literal['engine', 'selections'] = 'engine'):
         saved = saved_settings(store, scope)
         if view == 'selections':
-            return migrate(saved) if isinstance(saved, Criteria) else saved
+            if isinstance(saved, Criteria):
+                return migrate(saved)
+            return saved.model_copy(update={'rule_profile': engine_criteria(saved).profile})
         return engine_criteria(saved)
 
     @router.put('/criteria')
@@ -168,7 +170,7 @@ def finder_router(store, scope):
         items = []
         for event in batch[:200]:
             data = json.loads(event['payload'])
-            keys = ('route', 'title_variant', 'progress', 'reason', 'error_type', 'titles', 'fallback',
+            keys = ('rule_reasons', 'route', 'title_variant', 'progress', 'reason', 'error_type', 'titles', 'fallback',
                     'cost_usd', 'routes', 'overall', 'disabled_routes', 'stop_reason', 'company',
                     'location', 'job_title', 'posting_level', 'job_id', 'position', 'scanned', 'title_matches', 'board', 'board_token', 'http_status', 'truncated', 'posting_flag')
             item = {'id': event['id'], 'kind': event['kind'].removeprefix('finder_'),
@@ -186,7 +188,7 @@ def finder_router(store, scope):
     def jobs():
         criteria, today = engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()
         rows, _ = backlog.rank(criteria, today, trim=False)
-        fields = ('id', 'posting_level', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
+        fields = ('id', 'rule_reasons', 'company_history_tags', 'posting_level', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
                   'rank_score', 'rank_reason', 'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url')
         resolved_new = False

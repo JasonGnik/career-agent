@@ -10,7 +10,7 @@ import httpx
 
 from ..discovery import public_url
 from .employer_url import SUPPORTED
-from .criteria import JobRecord, matches_title, title_patterns
+from .criteria import JobRecord
 from .job_key import employer_name, readable_company
 from .options import CITIES
 from .salary import freehire_salary
@@ -177,7 +177,6 @@ class Freehire:
             params.extend(('seniority', LEVELS[v]) for v in criteria.experience_levels if v in LEVELS)
         if criteria.posted_within_days is not None:
             params.append(('posted_within_days', str(criteria.posted_within_days)))
-        patterns = budget.patterns if budget.patterns is not None else title_patterns(criteria, titles)
         pages = deque((facets, 0) for facets in workplace_queries(criteria))
         endpoint = os.environ.get('FREEHIRE_API_URL', 'https://freehire.me').rstrip('/') + '/api/v1/agent/jobs/search'
         for _ in range(budget.searches):
@@ -192,8 +191,7 @@ class Freehire:
                 rows = body['data']
                 if not isinstance(rows, list):
                     raise ValueError('Invalid search results')
-                matches = [r for r in rows if isinstance(r, dict) and isinstance(r.get('title'), str)
-                           and matches_title(r['title'], patterns)]
+                matches = [r for r in rows if isinstance(r, dict) and isinstance(r.get('title'), str)]
                 feed_result(budget, 'freehire', len(rows), len(matches))
                 jobs = []
                 for row in matches:

@@ -1,4 +1,4 @@
-"""Concurrent title/source branches save every passing job and share a scoring budget."""
+"""Concurrent source searches share one admission ledger and a deterministic rules engine."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
@@ -8,17 +8,14 @@ from threading import Event, Lock
 import httpx
 
 from ..job_identity import canonical_posting
-from ..providers import BudgetStop, ProviderLimit
-from ..config import CLI_SETUP
+from ..providers import BudgetStop
 from ..posting_guard import clean_posting
-from .backlog import Backlog, SEEN, company_key
+from .backlog import APPLIED, LISTED, SKIPPED, Backlog, SEEN, company_key
 from .job_key import job_key
 from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
-from .criteria import JobRecord, matches_title, rejection, rule_checks, title_patterns
+from .criteria import decide, source_rejection, checks_for
 from .levels import posting_level
-from .model import judge, rewrite
-from .freehire import Freehire
 from .overlap import overlap_key
 from .outcome import feed_warning, finished_outcome
 from .preferences import eligibility, load_preferences
@@ -55,9 +52,9 @@ class Stats:
 
 
 class Admissions:
-    """Deduplicate across sources independently of the limit on model calls."""
-    def __init__(self, target, backlog):
-        self.remaining, self.backlog = target, backlog
+    """Deduplicate postings and alternate requisition URLs across workers."""
+    def __init__(self, backlog):
+        self.backlog = backlog
         self.lock = Lock()
         self.stop = Event()
         self.seen = set()
@@ -86,13 +83,6 @@ class Admissions:
             self.saved_aliases.update(keys)
             return True
 
-    def reserve_judgment(self):
-        with self.lock:
-            if self.remaining <= 0 or self.stop.is_set():
-                return False
-            self.remaining -= 1
-            return True
-
 
 class Branch:
     def __init__(self, graph, title, source):
@@ -116,9 +106,15 @@ class Branch:
             self.stats.dedupe_skips += 1
         elif kind == 'filter_reject':
             self.stats.filter_rejects += 1
-        elif kind in ('judge', 'judge_invalid'):
-            self.stats.judged += 1
-            self.stats.judge_invalid += int(kind == 'judge_invalid')
+        if kind in ('dedupe_skip', 'filter_reject'):
+            reasons = payload.setdefault('rule_reasons', [])
+            if not any(reason['action'] == 'cut' for reason in reasons):
+                reason = payload['reason']
+                state = {APPLIED: 'applied', LISTED: 'seen', SKIPPED: 'declined'}.get(reason)
+                if state and state in self.graph.backlog.skip:
+                    reasons.append(dict(rule='skip', fact=[state], setting=sorted(self.graph.backlog.skip), action='cut'))
+                else:
+                    reasons.append(dict(rule=kind, fact=reason, setting=True, action='cut'))
         self.graph.event(kind, route=self.source.route, title_variant=self.title, progress=asdict(self.stats), **payload)
 
     def consider(self, job):
@@ -126,9 +122,6 @@ class Branch:
         # Optional row-stream sources can omit feed totals. Apply the same admission rule here.
         if not self.source_counts_feed:
             stats.scanned += 1
-        if not matches_title(job.title, g.patterns):
-            return
-        if not self.source_counts_feed:
             stats.jobs_found += 1
         description, flagged = clean_posting(job.description)
         job = replace(job, description=description, posting_flag=flagged or job.posting_flag)
@@ -144,9 +137,13 @@ class Branch:
             self.event('dedupe_skip', **identity, reason=skip)
             return
         stats.unique += 1
-        reason = rejection(job, g.criteria, g.today, patterns=g.patterns)
+        decision = decide(job, g.criteria, g.today)
+        identity['rule_reasons'] = [r.model_dump() for r in decision.reasons]
+        reason = source_rejection(job, g.criteria, g.today)
+        if not reason and decision.cut:
+            reason = decision.cut.rule
         if not reason:
-            reason, unverified = eligibility(job, g.preferences)
+            reason, unverified = eligibility(job, g.preferences, g.criteria.rule_profile)
         if not reason and g.check_link and not job.detail_verified and not g.check_link(job.url):
             reason = 'posting link unavailable'
         if reason:
@@ -173,7 +170,7 @@ class Branch:
         if not g.admissions.admit(stable_key, requisition_key(url) or employer_key, mirror_key(job)):
             self.event('dedupe_skip', **identity, reason=SEEN)
             return
-        saved = g.backlog.save(g.run_id, job, key, company, rule_checks(job, g.criteria, g.today),
+        saved = g.backlog.save(g.run_id, job, key, company, checks_for(decision),
                                eligibility_unverified=unverified, employer=employer, identity=stable_key)
         if saved is None:
             self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
@@ -182,33 +179,6 @@ class Branch:
         stats.good_saved += 1
         self.event('save', **identity, job_id=saved, posting_level=asdict(posting_level(job)),
                    position=g.backlog.save_position(g.run_id, saved))
-        self.score(saved, job)
-
-    def score(self, job_id, job):
-        g, stats = self.graph, self.stats
-        if g.provider is None or not g.admissions.reserve_judgment():
-            return
-        identity = dict(posting_flag=job.posting_flag, company=job.company, job_title=job.title, url=job.url)
-        try:
-            self.event('judge_started', **identity)
-            for attempt in (1, 2):
-                reply = judge(g.provider, job, g.criteria, g.facts, g.preferences)
-                stats.llm_usd += reply.cost
-                verdict = reply.value
-                if verdict is not None:
-                    break
-                self.event('judge_retry' if attempt == 1 else 'judge_invalid', **identity, cost_usd=reply.cost,
-                           call_id=reply.call_id, stop_reason=reply.stop_reason, reason=reply.error)
-            if verdict is None:
-                return
-            g.backlog.score(job_id, job, verdict)
-            self.event('judge', **identity, cost_usd=reply.cost, call_id=reply.call_id,
-                       judgment=verdict.model_dump(), overall_score=verdict.scores.overall,
-                       valid=True, truncated=reply.truncated)
-        except ProviderLimit as exc:
-            g.admissions.halt('provider_limit')
-            with g.admissions.lock:
-                g.refused.append((exc, dict(asdict(job), job_id=job_id)))
 
     def run(self):
         g = self.graph
@@ -217,7 +187,7 @@ class Branch:
             if g.admissions.stop.is_set():
                 return
             self.event('branch_start', search_budget=limit)
-            budget = BranchBudget(limit, g.admissions.stop.is_set, self.event, g.patterns, priority=g.priority)
+            budget = BranchBudget(limit, g.admissions.stop.is_set, self.event, priority=g.priority)
             rows = iter(self.source.search(self.query, g.criteria, budget)) if limit else iter(())
             while not g.admissions.stop.is_set():
                 job = next(rows, None)
@@ -256,27 +226,17 @@ def requisition_key(url):
     return canonical_posting(url) if posting else None
 
 
-def extra_batches(source, criteria, titles):
-    if source.route != Freehire.route or not hasattr(source, 'batch_size'):
-        return
-    covered = {t.casefold() for t in titles}
-    for batch in batched(criteria.seed_titles, source.batch_size):
-        if any(t.casefold() not in covered for t in batch):
-            yield batch
-
-
 class Finder:
     def __init__(self, store, scope, run_id, criteria, provider, sources, *, check_link=None, facts=None):
         self.store, self.scope, self.run_id = store, scope, run_id
-        self.criteria, self.provider, self.sources = criteria, provider, sources
+        self.criteria, self.sources = criteria, sources
         self.check_link = check_link
-        self.refused = []
         self.preferences = load_preferences(store, scope)
         self.today = datetime.now(timezone.utc)
         if criteria.local_workplace is None:  # Legacy criteria use UTC calendar days.
             self.today = self.today.date()
-        self.backlog = Backlog(store, scope)
-        self.admissions = Admissions(criteria.target_count, self.backlog)
+        self.backlog = Backlog(store, scope, skip=criteria.profile.skip)
+        self.admissions = Admissions(self.backlog)
         self.facts = facts if facts is not None else profile_summary(store, scope)['facts']
         self.priority = overlap_key(self.facts, self.preferences)
 
@@ -298,77 +258,32 @@ class Finder:
                 self.event('source_disabled', route=route, reason=reason)
             else:
                 active.append(source)
-        branches, rewrite_cost = [], 0
-        remaining = []
+        branches = []
         if active:
             try:
-                pending = self.store.get(self.scope, 'finder_retry', self.run_id)
-                if pending:
-                    titles = pending['titles']
-                    self.admissions.saved_aliases.update(pending.get('saved_aliases', []))
-                    routes = {r: Stats(**{k: v for k, v in stats.items() if k in Stats.__dataclass_fields__})
-                              for r, stats in pending['routes'].items()}
-                    self.admissions.remaining -= sum(stats.judged for stats in routes.values())
-                elif not c.target_count or self.provider is None or getattr(self.provider, 'name', None) in CLI_SETUP:
-                    titles = list(dict.fromkeys(c.seed_titles + c.target_roles))
-                else:
-                    self.event('rewrite_started')
-                    reply = rewrite(self.provider, c)
-                    rewrite_cost = reply.cost
-                    titles = reply.value.titles if reply.value else (c.seed_titles or c.target_roles)
-                    self.event('rewrite', titles=titles, fallback=reply.value is None, reason=reply.error,
-                               stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
+                titles = list(dict.fromkeys(c.seed_titles + c.target_roles))
                 with self.store.db() as db:
                     titles = prioritize_titles(titles, signals(db, self.scope, self.today))
-                self.patterns = title_patterns(c, titles)
                 # Interleave routes so direct searches can start alongside the board searches.
                 queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
                            for source in active]
                 branches = [Branch(self, query, source) for group in zip_longest(*queries)
                             for source, query in zip(active, group) if query is not None]
                 self.backlog.archive_expired(c, self.today)
-                if pending:
-                    remaining = pending['jobs']
-                    while remaining and not self.admissions.stop.is_set():
-                        item = remaining.pop(0)
-                        job_id = item.pop('job_id', None)
-                        job = JobRecord(**item)
-                        branch = Branch(self, job.title, self.sources[job.route])
-                        branch.stats = routes[job.route]
-                        if job_id is None:  # Legacy retries were not saved before the provider call.
-                            branch.consider(job)
-                        else:
-                            branch.score(job_id, job)
-                if not self.admissions.stop.is_set():
-                    self.fan_out(branches)
-                if not self.admissions.stop.is_set():
-                    extra = [Branch(self, batch, source) for source in active
-                             for batch in extra_batches(source, c, titles)]
-                    if extra:
-                        branches.extend(extra)
-                        self.fan_out(extra)
+                self.fan_out(branches)
             except BudgetStop as exc:
                 self.admissions.halt('budget_stop')
                 self.event('budget_stop', reason=str(exc))
             except (RuntimeError, OSError, ValueError) as exc:
                 self.admissions.halt('failed')
-                self.event('rewrite_error', error_type=type(exc).__name__)
+                self.event('search_error', error_type=type(exc).__name__)
         for branch in branches:
             routes[branch.source.route].add(branch.stats)
-        if self.refused:
-            jobs = [row for _, row in self.refused]
-            jobs.extend(remaining)
-            self.store.put(self.scope, 'finder_retry', self.run_id, dict(titles=titles, jobs=jobs,
-                           saved_aliases=sorted(self.admissions.saved_aliases),
-                           routes={r: asdict(stats) for r, stats in routes.items()}))
-            raise max((exc for exc, _ in self.refused), key=lambda e: e.retry_after or 0)
-        self.store.remove(self.scope, 'finder_retry', self.run_id)
         self.event('rank_started')
         ranked, trimmed = self.backlog.rank(c, self.today)
-        self.event('rank', ranked=[{'id': r['id'], 'score': r['overall']} for r in ranked], trimmed=trimmed)
-        # Provider failures can retain reservations; reconcile live charges even when no reply returned.
-        rewrite_cost, rewrite_held = self.reconcile_costs(routes, rewrite_cost)
-        overall = Stats(llm_usd=rewrite_cost, held_usd=rewrite_held)
+        self.event('rank', ranked=[{'id': r['id'], 'rank': r['rule_rank']} for r in ranked], trimmed=trimmed)
+        self.reconcile_costs(routes)
+        overall = Stats()
         for stats in routes.values():
             overall.add(stats)
         stopped = self.admissions.reason
@@ -379,11 +294,9 @@ class Finder:
                 stopped = 'search_budget'
             else:
                 stopped = 'supply_exhausted'
-        summary = {'run_id': self.run_id, 'stop_reason': stopped, 'target_count': c.target_count,
-                   'rewrite_usd': rewrite_cost, 'routes': {r: s.report() for r, s in routes.items()},
+        summary = {'run_id': self.run_id, 'stop_reason': stopped, 'target_count': 0,
+                   'rewrite_usd': 0, 'routes': {r: s.report() for r, s in routes.items()},
                    'overall': overall.report(), 'disabled_routes': disabled}
-        if overall.judge_invalid * 2 > overall.judged:
-            summary['warning'] = f'{overall.judge_invalid} judgments were unreadable after retry. Those jobs were saved unscored.'
         if stopped == 'sources_disabled':
             summary['warning'] = 'Search stopped because all selected sources are disabled.'
         with self.store.db() as db:
@@ -400,29 +313,18 @@ class Finder:
             for future in futures:
                 future.result()
 
-    def reconcile_costs(self, routes, rewrite_cost):
+    def reconcile_costs(self, routes):
         """Only read accounting events. Provider request payloads may contain full postings."""
         with self.store.db() as db:
-            charges = db.execute("""SELECT kind, json_extract(e.payload,'$.route') AS route,
-                    json_extract(e.payload,'$.stage') AS stage, count(*) AS calls,
+            charges = db.execute("""SELECT json_extract(e.payload,'$.route') AS route, count(*) AS calls,
                     sum(coalesce(c.actual,0)) AS cost,
                     sum(CASE WHEN c.actual IS NULL THEN c.reserved ELSE 0 END) AS held
                 FROM events e JOIN charges c ON c.id=json_extract(e.payload,'$.charge_id')
-                WHERE e.scope=? AND e.run_id=? AND kind IN ('request_started','search_request_started')
-                GROUP BY kind, route, stage""", (self.scope, self.run_id)).fetchall()
-        rewrite_held = 0
+                WHERE e.scope=? AND e.run_id=? AND kind='search_request_started'
+                GROUP BY route""", (self.scope, self.run_id)).fetchall()
         for row in charges:
-            if row['stage'] == 'finder_rewrite':
-                rewrite_cost, rewrite_held = row['cost'], row['held']
-                continue
-            if row['kind'] == 'search_request_started':
-                stats = routes[row['route']]
-                stats.search_usd = row['cost']
-                stats.search_credits = row['cost'] / self.criteria.tavily_credit_usd
-                stats.searches = row['calls']
-            else:
-                route = row['stage'].removeprefix('finder_judge/')
-                stats = routes[route]
-                stats.llm_usd = row['cost']
+            stats = routes[row['route']]
+            stats.search_usd = row['cost']
+            stats.search_credits = row['cost'] / self.criteria.tavily_credit_usd
+            stats.searches = row['calls']
             stats.held_usd += row['held']
-        return rewrite_cost, rewrite_held

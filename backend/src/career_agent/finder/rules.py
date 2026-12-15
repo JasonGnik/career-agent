@@ -1,0 +1,141 @@
+"""Compare extracted facts with one person's choices. Smaller rank tuples sort first."""
+from typing import TYPE_CHECKING, Literal
+
+from pydantic import BaseModel, JsonValue
+
+from .job_key import company_slug
+from .rule_profile import BUCKETS, CLEARANCES, DEGREES, LEVELS, Profile
+
+if TYPE_CHECKING:
+    from .facts import JobFacts
+
+
+class Reason(BaseModel):
+    rule: str
+    fact: JsonValue
+    setting: JsonValue
+    action: Literal['keep', 'cut', 'rank']
+
+
+class Decision(BaseModel):
+    rank: tuple[float, ...]
+    reasons: list[Reason]
+
+    @property
+    def cut(self) -> Reason | None:
+        return next((r for r in self.reasons if r.action == 'cut'), None)
+
+    @property
+    def keep(self) -> bool:
+        return self.cut is None
+
+
+def _family(job: 'JobFacts', profile: Profile) -> tuple[str, set[str]]:
+    matches = set(job.families)
+    if not matches:
+        return 'unknown', set()
+    for stance in ('wanted', 'nearby', 'excluded'):
+        if chosen := matches.intersection(getattr(profile.families, stance)):
+            return stance, chosen
+    return 'unlisted', matches
+
+
+def _authorization(job: 'JobFacts', profile: Profile) -> bool:
+    auth = profile.work_authorization
+    if not auth:
+        return True
+    if auth.needs_sponsorship and job.sponsorship is False:
+        return False
+    if job.authorization_required and auth.status == 'no_us_authorization':
+        return False
+    if job.citizen_required and auth.status != 'us_citizen':
+        return job.permanent_resident_ok and auth.status == 'us_permanent_resident'
+    return True
+
+
+def _level_distance(job: 'JobFacts', profile: Profile) -> float:
+    if not job.level or not profile.years:
+        return (len(LEVELS) - 1) / 2
+    # Career stages are approximate and only influence an explicitly selected tie-breaker.
+    target = sum(profile.years.experience >= boundary for boundary in (0.5, 2, 4, 10, 15))
+    return abs(LEVELS.index(job.level) - target)
+
+
+def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
+    reasons = []
+
+    def check(rule, fact, setting, cut):
+        if isinstance(setting, BaseModel):
+            setting = setting.model_dump()
+        reasons.append(Reason(rule=rule, fact=fact, setting=setting, action='cut' if cut else 'keep'))
+
+    check('skip', list(job.history), profile.skip, set(job.history).intersection(profile.skip))
+    company = company_slug(job.company) or job.company.strip().casefold()
+    check('excluded_companies', job.company, profile.excluded_companies,
+          company and any((company_slug(name) or name.casefold()) == company for name in profile.excluded_companies))
+
+    tiers = profile.locations.tiers
+    tier = next((i for i, places in enumerate(tiers) if set(job.places).intersection(places)), None)
+    check('locations', list(job.places), tiers, tiers and job.places and tier is None)
+    check('work_modes', job.mode, profile.work_modes, job.mode and job.mode not in profile.work_modes)
+
+    stance, families = _family(job, profile)
+    check('families', {'matched': list(job.families), 'stance': stance}, profile.families,
+          stance == 'excluded' or (stance == 'unlisted' and profile.families.unlisted_action == 'cut'))
+    limits = {limit.family: limit.max_level for limit in profile.levels.family_limits}
+    over_limit = job.level and families and all(
+        family in limits and LEVELS.index(job.level) > LEVELS.index(limits[family]) for family in families
+    )
+    check('levels', job.level, profile.levels, job.level and (job.level not in profile.levels.keep or over_limit))
+
+    years = profile.years
+    ask = job.years[int(years.read_range_as == 'high_end')] if job.years and years else None
+    check('years', {'range': list(job.years) if job.years else None, 'ask': ask}, years,
+          ask is not None and ask > years.experience + years.stretch)
+
+    travel = profile.travel
+    percent = job.travel[int(travel.read_range_as == 'high_end')] if job.travel else None
+    bucket = sum(percent > bound for bound in (10, 25, 40, 60)) if percent is not None else None
+    check('travel', {'percent': percent, 'bucket': BUCKETS[bucket] if bucket is not None else None}, travel,
+          bucket is not None and bucket > BUCKETS.index(travel.cut_above))
+    preferred = BUCKETS.index(travel.rank_lower_above)
+    # The preferred limit separates normal travel from a penalty, with unknown travel between.
+    if bucket is None:
+        travel_rank = min(preferred + 0.5, BUCKETS.index(travel.cut_above) / 2 + 0.5)
+    else:
+        travel_rank = bucket + int(bucket > preferred)
+    minimum = profile.pay.minimum_annual_usd
+    check('pay', job.pay, minimum, job.pay is not None and job.pay < minimum)
+    check('work_authorization', {
+        'citizen_required': job.citizen_required, 'permanent_resident_ok': job.permanent_resident_ok,
+        'permit_required': job.authorization_required, 'sponsorship': job.sponsorship,
+    }, profile.work_authorization, not _authorization(job, profile))
+
+    clearance = profile.clearance
+    check('clearance', {'required': job.clearance, 'can_obtain': job.clearance_sponsored}, clearance,
+          clearance and job.clearance and not clearance.will_obtain
+          and CLEARANCES.index(job.clearance) > CLEARANCES.index(clearance.held))
+    degree = profile.degree
+    check('degree', {'required': job.degree, 'equivalent_experience': job.equivalent_experience}, degree,
+          degree and job.degree and DEGREES.index(job.degree) > DEGREES.index(degree.held)
+          and not (degree.equivalent_experience_ok and job.equivalent_experience))
+
+    check('employment_types', job.employment_type, profile.employment_types,
+          job.employment_type and job.employment_type not in profile.employment_types)
+    days = int(profile.posting_age[1:]) if profile.posting_age != 'any' else None
+    check('posting_age', job.age_days, profile.posting_age,
+          job.age_days is not None and days is not None and job.age_days > days)
+
+    ranks = {
+        'family_stance': {'wanted': 0, 'nearby': 1, 'unknown': 2, 'unlisted': 2, 'excluded': 3}[stance],
+        'location_tier': tier if tier is not None else len(tiers),
+        'less_travel': travel_rank,
+        'newer_posting': job.age_days if job.age_days is not None else (days or 60) / 2,
+        'higher_pay': -job.pay if job.pay is not None else -(minimum + 500000) / 2,
+        'sponsorship_offered': {True: 0, None: 1, False: 2}[job.sponsorship],
+        'level_fit': _level_distance(job, profile),
+    }
+    order = profile.ranking.order
+    for position, name in enumerate(order):
+        reasons.append(Reason(rule=name, fact=ranks[name], setting={'position': position}, action='rank'))
+    return Decision(rank=tuple(ranks[key] for key in order), reasons=reasons)

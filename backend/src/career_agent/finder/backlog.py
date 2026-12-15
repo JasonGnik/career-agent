@@ -2,6 +2,7 @@
 import json
 import time
 from dataclasses import asdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 import httpx
@@ -9,7 +10,7 @@ import httpx
 from ..job_identity import canonical_posting
 from ..store import now
 from .levels import posting_level
-from .criteria import level_rejection, CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, within_window
+from .criteria import decide, record, source_rejection, NOTE_LIMIT, age_days, display_location, within_window
 from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
 from .ranking import record_feedback, review_score, review_sort_key, signals
@@ -66,21 +67,64 @@ def visible_job_ids(db, scope, *, include_history=False):
     return ids if include_history else ids - rejected_ids(db, scope)
 
 
-def outside_review(posting, criteria, today):
-    if TALENT_POOL.search(posting['title'].strip()) or CLOSED_NOTICE.search(posting.get('description') or ''):
-        return True
-    posted = posting.get('posted_at')
-    if posted and criteria.posted_within_days is not None and not within_window(posted, criteria.posted_within_days, today):
-        return True
-    if not criteria.target_roles or not {'description', 'board', 'route', 'posted_at'} <= posting.keys():
-        return False
-    job = JobRecord(**{k: v for k, v in posting.items() if k in JobRecord.__dataclass_fields__})
-    return not location_match(job, criteria)
+def review_decision(posting, criteria, today):
+    job = record(posting)
+    decision = decide(job, criteria, today)
+    excluded = source_rejection(job, criteria, today) or ((criteria.target_roles or criteria.rule_profile) and decision.cut)
+    return decision, bool(excluded)
+
+
+def company_tags(db, scope, enabled):
+    batches = Counter()
+    history = defaultdict(lambda: defaultdict(dict))
+    jobs = {}
+    for row in db.execute("""SELECT id, run_id, normalized_company, status, feedback,
+            coalesce(feedback_at,created_at),json_extract(posting,'$.company')
+            FROM finder_jobs WHERE scope=?""", (scope,)):
+        job_id, batch, key, status, feedback, stamp, name = row
+        key = key or company_key(name)
+        jobs[job_id] = (batch, key, name)
+        batches[batch, key] += 1
+        action = 'declined' if feedback == 'no' else status if status in ('saved', 'applied') else 'seen'
+        if key and action + '_before' in enabled:
+            visits = history[key][action]
+            ref = batch if action == 'seen' else job_id
+            visits[ref] = max(stamp, visits.get(ref, ''))
+    for row in db.execute("SELECT payload FROM records WHERE scope=? AND kind='application'", (scope,)):
+        app = json.loads(row[0])
+        key = company_key((app.get('job') or {}).get('company', ''))
+        stamp = app.get('submitted_at')
+        if not stamp and app.get('status') in ('submitted', 'applied', 'interview', 'offer', 'accepted', 'rejected'):
+            stamp = app.get('updated_at') or app.get('created_at')
+        if key and stamp and 'applied_before' in enabled:
+            visits = history[key]['applied']
+            ref = app.get('finder_id') or app.get('id')
+            visits[ref] = max(stamp, visits.get(ref, ''))
+    tags = {}
+    for job_id, (batch, key, name) in jobs.items():
+        labels = []
+        for action, visits in history[key].items():
+            current = batch if action == 'seen' else job_id
+            stamp = max((day for ref, day in visits.items() if ref != current), default=None)
+            if not stamp:
+                continue
+            verb = 'Applied to' if action == 'applied' else action.title()
+            try:
+                day = datetime.fromisoformat(stamp).strftime(' %b %-d')
+            except ValueError:
+                day = ''
+            labels.append(f'{verb} {name}{day}')
+        n = batches[batch, key] - 1
+        if key and n and 'other_roles_in_batch' in enabled:
+            labels.append(f"{n} other {name} role{'s' if n > 1 else ''} in this batch")
+        tags[job_id] = labels
+    return tags
 
 
 class Backlog:
-    def __init__(self, store, scope):
+    def __init__(self, store, scope, *, skip=('seen', 'declined', 'applied')):
         self.store, self.scope = store, scope
+        self.skip = set(skip)
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             columns = {row['name']: row for row in db.execute('PRAGMA table_info(finder_jobs)')}
@@ -146,8 +190,8 @@ class Backlog:
             if scope not in settings:
                 settings[scope] = engine_criteria(saved_settings(self.store, scope)), load_preferences(self.store, scope)
             criteria, preferences = settings[scope]
-            job = JobRecord(**{k: v for k, v in posting.items() if k in JobRecord.__dataclass_fields__})
-            if (criteria.target_roles and rejection(job, criteria, today)) or eligibility(job, preferences)[0]:
+            job = record(posting)
+            if (criteria.target_roles and rejection(job, criteria, today)) or eligibility(job, preferences, criteria.rule_profile)[0]:
                 continue
             if criteria.auto_apply_only and not parse_deck_posting(posting.get('employer_url') or job.url):
                 continue
@@ -168,12 +212,19 @@ class Backlog:
                            expired)
 
     def known(self, db, key, company, identity=None):
-        match = db.execute("""SELECT status FROM finder_jobs
+        matches = db.execute("""SELECT status, canonical_url, employer_key FROM finder_jobs
             WHERE scope=? AND (canonical_url=? OR employer_key=? OR job_key=?)
             ORDER BY status='applied' DESC, (status='skipped' AND feedback IS 'no') DESC, status='skipped'
-            LIMIT 1""", (self.scope, key, key, identity)).fetchone()
-        if match and match['status'] == 'applied':
-            return APPLIED
+            """, (self.scope, key, key, identity))
+        prior = None
+        for status, canonical, employer in matches:
+            state = {'new': 'seen', 'skipped': 'declined', 'applied': 'applied', 'saved': 'saved'}[status]
+            if key in (canonical, employer) or state in self.skip or 'seen' in self.skip:
+                if status == 'applied':
+                    return APPLIED
+                prior = prior or (SKIPPED if status == 'skipped' else LISTED)
+        if 'applied' not in self.skip:
+            return prior
         # A prepared application or an approval is not evidence of submission.
         applied = db.execute("""SELECT payload FROM records WHERE scope=? AND kind='application' AND
             (nullif(json_extract(payload,'$.submitted_at'),'') IS NOT NULL OR
@@ -188,9 +239,7 @@ class Backlog:
             if company_key(job.get('company') or '') == company:
                 if identity and job.get('title') and job_key(job['company'], job['title'], job.get('url')) == identity:
                     return APPLIED
-        if match:
-            return SKIPPED if match['status'] == 'skipped' else LISTED
-        return None
+        return prior
 
     def contains(self, key, company):
         return self.duplicate_reason(key, company) is not None
@@ -216,22 +265,6 @@ class Backlog:
                 (self.scope, run_id, key, company, company, identity, job.route,
                  json.dumps({**asdict(job), **(employer or {})}), now(), json.dumps(assessment), employer_key)).fetchone()
             return row[0] if row else None
-
-    def score(self, job_id, job, judgment):
-        from .criteria import CriterionCheck
-
-        with self.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT assessment FROM finder_jobs WHERE scope=? AND id=?', (self.scope, job_id)).fetchone()
-            assessment = json.loads(row['assessment'])
-            rules = [CriterionCheck(**check) for check in assessment['criteria_checks']]
-            assessment.update(judgment.assessment(job, rules))
-            scores = judgment.scores
-            db.execute("""UPDATE finder_jobs SET assessment=?, technical=?, experience=?, behavioral=?, career=?,
-                overall=?, strengths=?, gaps=?, score=?, tier=? WHERE scope=? AND id=?""",
-                (json.dumps(assessment), scores.technical, scores.experience, scores.behavioral, scores.career,
-                 scores.overall, json.dumps(judgment.strengths), json.dumps(judgment.gaps), round(scores.overall),
-                 verdict_band(scores.overall), self.scope, job_id))
 
     def resolve(self, job_id, *, transport=None):
         with self.store.db() as db:
@@ -261,6 +294,7 @@ class Backlog:
         with self.store.db() as db:
             rows = []
             visible = visible_job_ids(db, self.scope)
+            tags = company_tags(db, self.scope, criteria.profile.company_history_tags)
             history = signals(db, self.scope, today)
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                      (self.scope,)):
@@ -268,7 +302,8 @@ class Backlog:
                     continue
                 row = dict(stored)
                 posting = json.loads(row.pop('posting'))
-                if level_rejection(posting, criteria) or (row['status'] == 'new' and outside_review(posting, criteria, today)):
+                decision, excluded = review_decision(posting, criteria, today)
+                if row['status'] == 'new' and excluded:
                     continue
                 row.update(posting, posting_level=asdict(posting_level(posting)))
                 assessment = row.pop('assessment')
@@ -276,27 +311,21 @@ class Backlog:
                     'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
                 row.update(review_score(row, row['id'], history))
+                row.update(rule_rank=decision.rank, rule_reasons=[r.model_dump() for r in decision.reasons],
+                           company_history_tags=tags[row['id']])
                 row['location'] = display_location(row['location'])
                 row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
                 row['band'] = verdict_band(row['overall']) if row['scores'] else None
                 for field in ('strengths', 'gaps'):
                     row[field] = json.loads(row[field]) if row[field] else []
-                row['startup'] = (row['company_type'] == 'startup' if row.get('company_type')
-                                  else bool(row.get('startup_evidence')))
                 rows.append(row)
-        def priority(row):
-            tie = (not criteria.prefers(row['company']), not (criteria.prefer_startups and row['startup']), row['id'])
-            return review_sort_key(row, tie)
-
-        rows.sort(key=priority)
+        rows.sort(key=lambda row: review_sort_key(row, row['id']))
         return rows, []
 
     def recheck(self, criteria, today, *, apply=False):
         """Re-run today's hard rules on unreviewed rows. With apply, rows that now fail move from new to skipped."""
-        from dataclasses import fields as dataclass_fields
         from ..ats_schema import parse_deck_posting
-        from .criteria import JobRecord, rejection
-        names = {f.name for f in dataclass_fields(JobRecord)}
+        from .criteria import rejection
         results = []
         with self.store.db() as db:
             if apply:
@@ -304,7 +333,7 @@ class Backlog:
             for row in db.execute("SELECT id,status,posting,overall FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                   (self.scope,)).fetchall():
                 posting = json.loads(row['posting'])
-                job = JobRecord(**{k: v for k, v in posting.items() if k in names})
+                job = record(posting)
                 reason = rejection(job, criteria, today)
                 if not reason and criteria.auto_apply_only and not parse_deck_posting(
                         posting.get('employer_url') or job.url):

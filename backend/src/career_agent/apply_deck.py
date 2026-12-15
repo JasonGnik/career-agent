@@ -40,7 +40,6 @@ from .deck_choices import CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal,
 from .deck_defaults import default_file
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
-from .finder.criteria import level_rejection
 from .finder.levels import posting_level
 from .finder.seen import WeeklyHistory
 from .finder.snapshot import apply_posting_details
@@ -54,7 +53,7 @@ from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
-from .finder.backlog import Backlog, company_key, outside_review, rejected_ids, visible_job_ids
+from .finder.backlog import Backlog, company_key, company_tags, review_decision, rejected_ids, visible_job_ids
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
@@ -1053,9 +1052,10 @@ def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None):
         for job_id, posting, overall, status in rows:
             if job_id in visible and labels.get(job_id, {}).get('label') != 'no':
                 job = dict(json.loads(posting), overall=overall)
-                if level_rejection(job, criteria) or (status == 'new' and outside_review(job, criteria, today)):
+                decision, excluded = review_decision(job, criteria, today)
+                if status == 'new' and excluded:
                     continue
-                job.update(review_score(job, job_id, history))
+                job.update(review_score(job, job_id, history), rule_rank=decision.rank)
                 jobs.append((job_id, job))
     jobs.sort(key=lambda row: review_sort_key(row[1], row[0]))
     return [job_id for job_id, _ in jobs]
@@ -1269,7 +1269,9 @@ def deck(store, scope):
         rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall,feedback FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
         assessments = {}
         found_jobs, outside = [], set()
-        above_level = set()
+        tags = company_tags(db, scope, criteria.profile.company_history_tags)
+        decisions = {}
+        filtered = set()
         by_id = {card['finder_id']: card['job'] for card in cards}
         for job_id, status, posting, assessment, strengths, gaps, overall, feedback in rows:
             if job_id in by_id and overall is not None:
@@ -1278,15 +1280,21 @@ def deck(store, scope):
             if job_id not in visible or job_id in rejected:
                 continue
             job = json.loads(posting)
-            if level_rejection(job, criteria) or (job_id in by_id and level_rejection(by_id[job_id], criteria)):
-                above_level.add(job_id)
-                outside.add(job_id)
-            elif status == 'new' and outside_review(job, criteria, today):
+            decision, excluded = review_decision(job, criteria, today)
+            if job_id in by_id:
+                decisions[job_id] = decision
+                if status == 'new' and criteria.rule_profile and decision.cut:
+                    filtered.add(job_id)
+            if status == 'new' and excluded:
                 outside.add(job_id)
             found_jobs.append(dict(id=job_id, status=status, title=job.get('title'), company=job.get('company'),
                                    excluded=feedback == 'no' or job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
         skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
     scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history) for c in cards}
+
+    for job_id, decision in decisions.items():
+        scores[job_id].update(rule_rank=decision.rank, company_history_tags=tags[job_id],
+                              rule_reasons=[r.model_dump() for r in decision.reasons])
 
     def priority(card):
         job_id = card['finder_id']
@@ -1299,7 +1307,7 @@ def deck(store, scope):
                      if card['status'] in PENDING_REVIEW and card['finder_id'] in skipped]
     cards = [card for card in cards
              if card['status'] not in PENDING_REVIEW
-             or (card['finder_id'] not in skipped and card['finder_id'] not in above_level)]
+             or (card['finder_id'] not in skipped and card['finder_id'] not in filtered)]
     applications = {app['id']: app for app in store.all(scope, 'application')}
     by_company = {}
     for app in applications.values():

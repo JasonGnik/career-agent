@@ -1,4 +1,5 @@
-"""Finder-only scoring preferences and country-specific eligibility evidence."""
+"""Finder preferences and country-specific eligibility evidence."""
+import json
 import re
 from collections import defaultdict
 from functools import lru_cache
@@ -11,6 +12,7 @@ from ..profile_facts import profile_facts
 from ..profile_import import US_CODES
 from ..profile_projection import country_name, usable
 from ..store import Store
+from .rule_profile import Profile
 
 
 class WorkAuthorization(BaseModel):
@@ -28,6 +30,7 @@ def _consensus(values: set[bool]) -> bool | None:
 class FinderPreferences(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     can_meet_clearance: bool | None = None
+    rule_profile: Profile | None = None
     work_authorization: dict[str, WorkAuthorization] = Field(default_factory=dict)
     career_goals: list[str] = Field(default_factory=list)
     behavioral_preferences: list[str] = Field(default_factory=list)
@@ -66,22 +69,25 @@ def _citizenship(facts: list[dict]) -> dict[str, bool | None]:
     return {country: _consensus(values) for country, values in confirmations.items()}
 
 
-def _private_preferences(store: Store, scope: str) -> FinderPreferences | None:
+def private_preferences(store: Store, scope: str) -> FinderPreferences | None:
     owner = store.get('', 'workspace', 'private_profile')
     if scope != (owner['scope'] if owner else 'local-candidate'):
         return None
     path = store.app_path.parent / 'finder-preferences.json'
     try:
-        return FinderPreferences.model_validate_json(path.read_text(encoding='utf-8'))
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(data, dict) and 'criteria' in data:
+            return FinderPreferences(rule_profile=Profile.model_validate(data['criteria']))
+        return FinderPreferences.model_validate(data)
     except FileNotFoundError:
         return None
-    except (ValidationError, UnicodeError):
+    except (ValidationError, UnicodeError, json.JSONDecodeError):
         raise ValueError('Invalid finder-preferences.json. Check the documented Finder preferences format.') from None
 
 
 def load_preferences(store: Store, scope: str) -> FinderPreferences:
     facts = profile_facts(store, scope)
-    prefs = _private_preferences(store, scope) or _fact_preferences(known_values(facts))
+    prefs = private_preferences(store, scope) or _fact_preferences(known_values(facts))
     for country, citizen in _citizenship(facts).items():
         prefs.work_authorization.setdefault(country, WorkAuthorization()).citizen = citizen
     return prefs
@@ -169,7 +175,7 @@ def mandatory(pattern, clause):
                          r"|\bno [^,;]{1,50} or $", prefix, re.I)
 
 
-def eligibility(job, preferences):
+def eligibility(job, preferences, profile=None):
     """Return a veto reason and whether the posting leaves eligibility unverified."""
     country = work_country(job.location)
     local = preferences.work_authorization.get(country, WorkAuthorization())
@@ -178,8 +184,10 @@ def eligibility(job, preferences):
     # Preserve U.S. as a token when splitting posting clauses.
     text = re.sub(r'\bU\.S\.(?:A\.)?', 'US', job.title + '\n' + job.description, flags=re.I)
     for clause in re.split(r'[.;!\n]', text):
-        if mandatory(CLEARANCE_REQUIRED, clause):
+        if not (profile and profile.clearance) and mandatory(CLEARANCE_REQUIRED, clause):
             checks.append((clearance, 'requires security clearance'))
+        if profile and profile.work_authorization:
+            continue
         for name in preferences.work_authorization.keys() | COUNTRY_ALIASES.keys():
             if mandatory(citizenship_requirement(name), clause):
                 matched = preferences.work_authorization.get(name, WorkAuthorization())

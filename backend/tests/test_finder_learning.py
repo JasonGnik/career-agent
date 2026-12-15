@@ -44,14 +44,14 @@ def test_no_reorders_close_matches_only_and_fades_without_changing_model_grade(s
     criteria = Criteria(enabled_routes=[])
     later = datetime.now(timezone.utc).date() + timedelta(days=60)
     ranked, _ = Backlog(store, LOCAL_SCOPE).rank(criteria, later)
-    assert ranked[0]['rank_score'] == 59 and ranked[0]['overall'] == 60
+    assert ranked[1]['rank_score'] == 59 and ranked[1]['overall'] == 60
     assert 'rank_score' not in Backlog(store, 'other').rank(criteria, later)[0][0]
 
 
 @pytest.mark.parametrize('reason, original, similar, unrelated', [
     ('Location · commute', {}, {'title': 'Chef'}, {'location': 'Austin'}),
     ('Company', {}, {'company': 'Employer 1 Inc.', 'title': 'Chef'}, {}),
-    ('Too senior', {'title': 'Senior Analyst'}, {'title': 'Sr. Designer'}, {'title': 'Analyst'}),
+    ('Too senior', {'site_seniority': 'Senior'}, {'site_seniority': 'Mid-Senior level'}, {'title': 'Analyst'}),
     ('Salary', {'salary': 'USD 90000 per year'}, {'salary': 'USD 80000 per year'}, {'salary': 'CAD 50000 per year'}),
 ])
 def test_apply_rejection_targets_chosen_feature_in_both_queues(store, reason, original, similar, unrelated):
@@ -84,9 +84,9 @@ def test_too_senior_uses_posting_text_and_only_changes_this_users_search_and_ord
     from career_agent.profile_facts import profile_facts
 
     client = TestClient(create_app(tmp_path))
-    add(store, 1, 'Project Manager', description='Requires 5-7 years of experience.')
-    add(store, 2, 'Data Analyst', description='Manage a team of five analysts.')
-    add(store, 3, 'Director of Operations')
+    add(store, 1, 'Project Manager', site_seniority='Senior', description='Requires 5-7 years of experience.')
+    add(store, 2, 'Data Analyst', site_seniority='Senior', description='Manage a team of five analysts.')
+    add(store, 3, 'Director of Operations', site_seniority='Director')
     add(store, 4, 'Project Manager', description='Document project plans.')
     add(store, 5, 'Data Analyst', description='1 year of experience required.')
     titles = ['Senior Analyst', 'Analyst']
@@ -101,7 +101,7 @@ def test_too_senior_uses_posting_text_and_only_changes_this_users_search_and_ord
     assert fact['source_kind'] == 'finder_skip' and fact['source_ref'] == 'finder-1' and fact['quote'] == reason
     assert fact['value']['deprioritize_from_level'] == 'Mid-Senior'
     assert '7' in fact['value']['level_evidence']
-    assert search(LOCAL_SCOPE) == titles[::-1] and search('other') == titles
+    assert search(LOCAL_SCOPE) == titles and search('other') == titles
     rows = client.get('/finder/backlog').json()
     assert [r['id'] for r in rows] == [4, 5, 2, 3]
     assert all(r['overall'] == 70 for r in rows)
@@ -115,7 +115,7 @@ def test_too_senior_on_unknown_level_does_not_downgrade_all_unknowns(store, tmp_
     client = TestClient(create_app(tmp_path))
     add(store, 1, 'Program Manager')
     add(store, 2, 'Program Manager')
-    add(store, 3, 'Program Manager', description='1 year of experience required.')
+    add(store, 3, 'Program Manager', site_seniority='Entry', description='1 year of experience required.')
     add(store, 4, 'Account Manager')
     client.post('/finder/jobs/1/feedback', json={'feedback': 'no', 'note': 'too senior'}).raise_for_status()
     rows = client.get('/finder/backlog').json()

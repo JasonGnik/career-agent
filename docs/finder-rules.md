@@ -1,0 +1,35 @@
+# Finder rules
+
+Open **Finder** and choose a wanted family and a location. Add places to the same tier to give them equal priority. Add a new tier to rank those places lower. Search terms help sources find candidates. A different job title can still match.
+
+**Experience and travel** lets you set your years of experience, extra years you would consider, and travel limits. Select the low end of experience ranges to treat a request for 3 to 5 years as 3. Site levels are independent. A senior title alone has no effect. A travel limit rejects postings above it. The softer travel threshold affects ordering when you include travel in **Ranking and history**.
+
+Finder uses title phrases first and looks for duty phrases when the title gives no match. Wanted and nearby families pass the family check. Exclusions and the setting for other known families apply to recognized work. Unknown families stay eligible. Missing facts never trigger a cut. For salary, Finder compares the advertised maximum with your minimum. It converts hourly rates using 2,080 hours per year.
+
+Finder applies ranking priorities in the order you choose. Feedback can break ties. Historical model grades do not determine the order. A company can have multiple openings. Company history appears on the card and has no effect on the rules. Exact posting identities stay unique even if you allow reposts. Weekly preparation still protects prior decisions.
+
+## Save a profile
+
+The picker saves each change. The API accepts the same options. Read `GET /finder/criteria?view=selections`, change `rule_profile`, and send the selections back to `PUT /finder/criteria`. The OpenAPI schema for `Profile` lists the valid enums. `GET /finder/options` returns `rule_schema` with the option titles, descriptions, and family vocabulary.
+
+The workspace owner can also set `rule_profile` in the private `finder-preferences.json` under the data directory. A profile document with a top-level `criteria` object works there too. Saved picker rules take precedence. Earlier controls supply discovery terms and the initial profile. Review imported settings before searching, particularly custom places outside the metro catalog and older pay or date choices between presets.
+
+Each rule returns a fact, setting, action, and rule ID. Read `rule_reasons` on a save or rejection event for the decision at search time. The backlog evaluates stored postings against the current criteria. A saved job remains available if a later edit would exclude it. Historical judgments remain visible on older jobs. New jobs have no model score and cannot satisfy automatic submission policies that require one.
+
+## Run the offline checks
+
+From the backend directory, run the synthetic demo and tests without provider credentials.
+
+```sh
+uv run python -m career_agent.finder run --criteria criteria.example.yaml --dry-run
+uv run pytest -q tests/test_finder*.py
+```
+
+To evaluate private human decisions, set `FINDER_EVAL_DIR` to a directory outside the repository with `batch-*.jsonl` and `profiles/*.json`. The script reads the recorded baseline and uses the check date on each row. Only yes and no contribute to agreement. It reports maybes separately. The optional replay opens a copy of the application database read-only.
+
+```sh
+uv run python scripts/finder_human_eval.py
+uv run python scripts/finder_human_eval.py --replay-copy "$DB_COPY" --profile "$PROFILE_ID"
+```
+
+Replay reports cumulative survivors in rule order. The saved cohorts have full posting text. The broader recorded cohort also includes rejected events that retain only a title, location, and employer. Missing fields pass, so that estimate cannot predict the number of live results. Listings discarded before the first recorded event cannot be reconstructed.

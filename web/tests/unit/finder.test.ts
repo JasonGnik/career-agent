@@ -41,7 +41,7 @@ test('role library distinguishes deselection, removal, adding a custom role and 
 test('search steps and latest decision survive incremental and overlapping polls', () => {
   const first = emptyProgress();
   const route = 'greenhouse_site_search';
-  assert.equal(first.stage, 'Rewrite titles');
+  assert.equal(first.stage, 'Starting');
   const search = applyEvents(first, [{ id: 1, kind: 'rewrite', titles: ['Engineer'], cost_usd: .01 }]);
   assert.equal(search.stage, 'Searching');
   const branch = { route, title_variant: 'Engineer' };
@@ -64,6 +64,7 @@ test('Paper result card counts only supported criteria and distinguishes unknown
     { job, counter: '1 of 2', busy: false, error: '', onDecide() {} }));
   const html = render(opening);
   assert.match(html, /Level unknown/);
+  assert.match(render({...opening, company_history_tags:['Applied before']}), /Applied before/);
   assert.match(render({...opening, posting_level: {level: 'Mid-Senior', evidence: '5-7 years required', people_manager: false}}),
     /Mid-Senior · 5-7 years required/);
   for (const text of ['Overall 82/100', 'Strong Fit', 'Career alignment', 'Technical skills', 'Experience', 'Behavioral / culture',
@@ -87,7 +88,7 @@ test('route details distinguish feed scans, title matches and unreadable judgmen
   assert.equal(totals.routes[route].judge_invalid, 1);
   assert.deepEqual(view.reasons, {});
   const html = renderToStaticMarkup(createElement(RunProgress, { run, view }));
-  for (const text of ['Scanned', 'Title-matched', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable judgment for Acme'])
+  for (const text of ['Scanned', 'Found', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable judgment for Acme'])
     assert.ok(html.includes(text), text);
 });
 
@@ -127,18 +128,19 @@ test('structured controls show the current selections and enforce profile, role,
     busy: false, error: '', onImport: async () => {}, onStatus() {}, onFind() {} };
   const card = renderToStaticMarkup(createElement(CriteriaForm, props));
   assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
-  assert.match(card, /Facts used by the fit judge/);
-  for (const label of ['Target roles', 'Locations', 'Workplace', 'Minimum pay', 'Exclusions', 'Companies'])
+  assert.match(card, /Profile facts/);
+  for (const label of ['Target roles', 'Job families', 'Locations', 'Workplace', 'Site levels', 'Pay and age', 'Exclusions', 'Ranking'])
     assert.ok(card.includes('aria-label="' + label + '"'));
-  assert.match(card, /type="range"/);
   for (const text of ['Remove Forward Deployed Engineer', 'Remove Data Analyst', 'Remove Chicago, IL', 'Reset roles', 'Posted within'])
     assert.ok(card.includes(text), text);
-  for (const text of ['Advanced', 'Preferences', 'Anything else?', 'Seed titles']) assert.ok(!card.includes(text), text);
-  assert.equal(selectionWarning(criteria, false), 'Upload your resume first. The fit judge needs it.');
-  for (const override of [{role_categories: []}, {cities: [], workplace: ['Hybrid']}, {workplace: []}]) {
-    assert.equal(selectionWarning({...criteria, ...override}, true), 'Add at least one target role and a location or remote.');
-  }
-  assert.equal(selectionWarning({...criteria, role_categories: [], custom_roles: ['Mapper'], cities: [], workplace: ['Remote']}, true), '');
+  assert.doesNotMatch(card, /Max jobs to score|fit judge|title term/);
+  assert.equal(selectionWarning(criteria, false), 'Upload your resume first.');
+  const rules = criteria.rule_profile;
+  const noRoles = {...criteria, role_categories: []};
+  assert.match(selectionWarning(noRoles, true), /target role/);
+  assert.equal(selectionWarning({...noRoles, rule_profile: {...rules, families: {...rules.families, nearby: ['sales_engineer']}}}, true), '');
+  assert.match(selectionWarning({...criteria, rule_profile: {...rules, locations: {tiers:[['remote_us']]}, work_modes: ['hybrid']}}, true), /location/);
+  assert.equal(selectionWarning({...noRoles, custom_roles: ['Mapper']}, true), '');
   assert.equal(selectionWarning({...criteria, routes: []}, true), 'Select at least one search route.');
 });
 
@@ -166,7 +168,7 @@ test('a positive result still explains which titles and locations were passed ov
     top_reasons: ['title outside selected roles'], reason_counts: {'title outside selected roles': 30976}};
   const run = {id:'r', status:'completed' as const, routes:criteria.routes, target_count:10, message:'', outcome};
   const text = renderToStaticMarkup(createElement(RunOutcome, {run})).replace(/<[^>]+>/g,'');
-  assert.match(text, /6 title-matched · 1 judged · 1 saved/);
+  assert.match(text, /6 found · 1 judged · 1 saved/);
   assert.match(text, /title outside selected roles \(30,976\)/);
   const card = renderToStaticMarkup(createElement(JobCard, {job: {...opening, posting_flag: true},
     counter:'1 of 1', busy:false, error:'', onDecide() {}}));

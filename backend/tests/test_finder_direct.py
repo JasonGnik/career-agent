@@ -6,7 +6,6 @@ from pathlib import Path
 import httpx
 import pytest
 
-from career_agent.finder.criteria import Criteria, matches_title, title_patterns
 from career_agent.finder.freehire import Freehire
 from career_agent.finder.backlog import Backlog, company_key
 from career_agent.finder.job_key import job_key, normalize_company
@@ -73,18 +72,6 @@ def test_guard_preserves_visible_text(text, flag, visible):
     assert suspicious is flag and visible in clean and 'secret instructions' not in clean and '\U000e0061' not in clean
 
 
-def test_title_recall_is_role_specific():
-    config = Criteria(target_roles=['Implementation Manager', 'Solutions Engineer (Enterprise)'], enabled_routes=[])
-    patterns = title_patterns(config, ['Engineer'])
-    for title in ['Lead Solutions Engineer (US)', 'Sr. Solution Engineer', 'Implementation Lead, Americas',
-                  'Implementation Manager II']:
-        assert matches_title(title, patterns)
-    generic = title_patterns(Criteria(target_roles=['Engineer'], enabled_routes=[]))
-    assert matches_title('Senior Engineer', generic) and not matches_title('Network Engineer', generic)
-    for title in ['Network Engineer', 'Civil Engineering Manager', 'Implementation Coordinator', 'Lead Recruiter']:
-        assert not matches_title(title, patterns)
-
-
 def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch):
     monkeypatch.setenv('FREEHIRE_API_URL', 'https://example.test')
     events, requests = [], []
@@ -93,7 +80,8 @@ def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch)
         return httpx.Response(200, content=(FIXTURES / 'freehire-search.json').read_bytes())
     source = Freehire(httpx.MockTransport(handle))
     criteria = controls(workplace=['Remote'], experience_levels=['Entry', 'Associate'], posted_within_days=7)
-    (job,) = source.search(('Implementation Manager', 'Implementation Lead'), criteria, branch(events))
+    job, other = source.search(('Implementation Manager', 'Implementation Lead'), criteria, branch(events))
+    assert other.title == 'Warehouse Operator'
     req, = requests
     assert str(req.url).startswith('https://example.test/api/v1/agent/jobs/search?') and req.method == 'GET'
     params = req.url.params
@@ -110,7 +98,7 @@ def test_freehire_requests_full_titles_and_uses_the_official_facets(monkeypatch)
     assert 'cities' not in params
     assert job.remote_status == 'remote' and job.company == 'Sample Platform' and job.salary == 'USD 95000–125000'
     assert job.description.startswith('Lead customer') and job.provider_id == 'freehire:sample-platform'
-    assert events[-1][1]['scanned'] == 2 and events[-1][1]['title_matches'] == 1
+    assert events[-1][1]['scanned'] == 2 and events[-1][1]['title_matches'] == 2
     list(source.search('Implementation Manager', criteria.model_copy(update={'auto_apply_only': False}), branch([])))
     assert 'source' not in requests[-1].url.params
 
@@ -189,7 +177,7 @@ def test_freehire_stops_at_result_window_and_spaces_parallel_requests(monkeypatc
         assert offsets == [(offset, limit) for offset in range(0, 10_000, limit) if offset + limit <= 10_000]
 
 
-def test_guest_filters_cards_before_details_and_discards_all_cookies():
+def test_guest_fetches_all_card_details_and_discards_all_cookies():
     requests, events = [], []
     def handle(req):
         assert req.method == 'GET' and 'cookie' not in req.headers and 'authorization' not in req.headers
@@ -197,8 +185,9 @@ def test_guest_filters_cards_before_details_and_discards_all_cookies():
         name = 'guest-cards.html' if req.url.path.endswith('/search') else 'guest-detail.html'
         return httpx.Response(200, headers={'Set-Cookie': 'session=test; Path=/'}, content=(FIXTURES / name).read_bytes())
     source = LinkedInGuest(delay=0, transport=httpx.MockTransport(handle))
-    (job,) = source.search('Implementation Manager', controls(workplace=['Remote'], posted_within_days=3), branch(events))
-    search, detail = requests
+    job, other = source.search('Implementation Manager', controls(workplace=['Remote'], posted_within_days=3), branch(events))
+    search, detail, second = requests
+    assert second.url.path.endswith('/jobPosting/91001002') and other.url.endswith('/91001002')
     assert search.url.params['f_WT'] == '2' and search.url.params['f_TPR'] == 'r259200'
     assert search.url.params['location'] == 'United States' and detail.url.path.endswith('/jobPosting/91001001')
     assert job.url == 'https://www.linkedin.com/jobs/view/91001001' and job.posted_at == '2026-10-01'
@@ -272,7 +261,7 @@ def test_freehire_floor_only_excludes_comparable_maximum(pay, reject):
     reason = rejection(opening(row), controls(salary_min=70000), date.today())
     assert bool(reason) is reject
     if reject:
-        assert 'annual USD base pay maximum' in reason
+        assert reason == 'pay'
 
 
 def test_freehire_prefers_employer_name_and_explains_aggregators():
@@ -302,7 +291,7 @@ def test_terminal_employer_qualifiers_collide_only_as_whole_tokens():
     assert company_key('Amazon Web Services') != company_key('Amazon')
 
 
-def test_seed_boards_read_listed_feeds_and_keep_only_matching_titles(tmp_path, monkeypatch):
+def test_seed_boards_pass_all_titles_for_evaluation_but_require_feed_identity(tmp_path, monkeypatch):
     from career_agent.finder.seed_boards import SeedBoards, load_seeds
     private = tmp_path / 'finder-seed-boards.txt'
     private.write_text('ashby:extra-co  # private addition\nnot a seed\nworkday:nope\n')
@@ -324,6 +313,7 @@ def test_seed_boards_read_listed_feeds_and_keep_only_matching_titles(tmp_path, m
     jobs = list(source.search(('Implementation Manager',), controls(), BranchBudget(1, lambda: False,
                                                                                    lambda k, **d: events.append((k, d)))))
     assert calls == [('ashby', 'sample-co')]  # the search budget caps boards read
-    (job,) = jobs
+    job, other = jobs
+    assert other.title == 'Account Executive'
     assert job.route == 'ats_board_seed' and job.apply_url == job.url and job.detail_verified
     assert [k for k, _ in events] == ['search', 'feed_fetch', 'filter_reject']

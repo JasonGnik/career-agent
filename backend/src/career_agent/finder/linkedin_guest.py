@@ -10,7 +10,7 @@ import httpx
 from ..posting_guard import VOID, clean_posting
 from ..profile_projection import country_name
 from .backlog import SEEN
-from .criteria import JobRecord, matches_title, title_patterns
+from .criteria import JobRecord
 from .job_key import employer_name
 from .public_search import feed_result, read_public
 
@@ -127,7 +127,6 @@ class LinkedInGuest:
         params = {'keywords': query}
         if criteria.posted_within_days:
             params['f_TPR'] = 'r' + str(criteria.posted_within_days * 86400)
-        patterns = budget.patterns if budget.patterns is not None else title_patterns(criteria, [query])
         for page in range(min(2, budget.searches)):
             if budget.stopped():
                 return
@@ -145,7 +144,7 @@ class LinkedInGuest:
                 if not parser.cards:
                     raise ValueError('No readable guest listings')
                 cards = [(row, guest_fields(row)) for row in parser.cards[:10]]
-                matches = [(row, fields) for row, fields in cards if matches_title(fields['title'], patterns)]
+                matches = [(row, fields) for row, fields in cards if fields['title']]
                 feed_result(budget, 'linkedin/search', len(cards), len(matches))
             except (httpx.HTTPError, ValueError, AssertionError) as exc:
                 feed_result(budget, 'linkedin/search', 0, 0, exc)

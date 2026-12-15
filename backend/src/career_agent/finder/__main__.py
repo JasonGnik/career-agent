@@ -21,8 +21,7 @@ def table(headers, rows):
 
 def report(ranked, summary):
     print(f"Run {summary['run_id']}  {summary['stop_reason']}  "
-          f"{summary['overall']['good_saved']} new jobs saved, "
-          f"{summary['overall']['judged']} judged")
+          f"{summary['overall']['good_saved']} new jobs saved")
     if summary.get('warning'):
         print(summary['warning'])
     for route, reason in summary['disabled_routes'].items():
@@ -31,7 +30,7 @@ def report(ranked, summary):
     columns = ('id', 'company', 'title', 'location', 'posted_at', 'route', 'overall', 'band',
                'status', 'feedback', 'note', 'url')
     table(columns, [[row[key] for key in columns] for row in ranked])
-    print('\nRoute comparison (USD; overall includes the shared title rewrite)')
+    print('\nRoute comparison (USD)')
     columns = ('scanned', 'jobs_found', 'unique', 'passed_filter', 'judged', 'judge_invalid', 'good_saved',
                'llm_usd', 'search_usd', 'held_usd', 'cost_per_good_job')
     rows = []
@@ -41,11 +40,11 @@ def report(ranked, summary):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Finder v1')
+    parser = argparse.ArgumentParser(description='Finder')
     commands = parser.add_subparsers(dest='command', required=True)
     run = commands.add_parser('run')
     run.add_argument('--criteria', type=Path, required=True)
-    run.add_argument('--check-links', action='store_true', help='Check each surviving public posting before judging')
+    run.add_argument('--check-links', action='store_true', help='Check each surviving public posting before saving')
     mark = commands.add_parser('mark')
     mark.add_argument('id', type=int)
     mark.add_argument('feedback', choices=['yes', 'no'])
@@ -107,7 +106,7 @@ def main(argv=None):
     criteria = Criteria.load(args.criteria)
     run_id = ident()
     if args.dry_run:
-        print('Offline demo · synthetic employers and judgments · $0 spend')
+        print('Offline demo · synthetic employers and local rules · $0 spend')
     ranked, summary = run_finder(store, scope, run_id, criteria, dry_run=args.dry_run, check_links=args.check_links)
     report(ranked, summary)
     return 2 if summary['stop_reason'] in ('failed', 'budget_stop') else 0

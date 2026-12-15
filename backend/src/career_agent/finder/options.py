@@ -2,7 +2,8 @@
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from ..tavily_search import BASIC_CREDIT_USD
-from .levels import LEVELS, highest
+from .levels import LEVELS
+from .rule_profile import Profile, PLACES, FAMILIES, SCHEMA, LEVELS as LEVEL_KEYS
 from .criteria import NOTE_LIMIT, Criteria, Term
 
 ROLES = {
@@ -64,12 +65,13 @@ PREFERENCES = {
 
 
 def options():
-    return dict(roles=ROLES, cities=list(CITIES), workplace=WORKPLACE, remote_regions=REGIONS,
+    return dict(rule_schema=SCHEMA, roles=ROLES, cities=list(CITIES), workplace=WORKPLACE, remote_regions=REGIONS,
                 experience_levels=list(LEVELS), posted_within=POSTED, routes=ROUTES)
 
 
 class Selections(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    rule_profile: Profile | None = None
     role_list: list[Term] = Field(default_factory=lambda: list(ROLES))
     role_categories: list[Term] = Field(default_factory=list)
     custom_roles: list[Term] = Field(default_factory=list)
@@ -146,6 +148,47 @@ def unique(items):
     return list(result.values())
 
 
+def profile_from_legacy(c: Criteria) -> Profile:
+    from .facts import job_families, metros
+    places = unique(key for city in c.locations for key in metros(city) if key in PLACES)
+    if c.remote_ok:
+        places.append('remote_us' if c.remote_regions else 'remote_worldwide')
+    modes = [key for key, label in zip(('on_site', 'hybrid'), WORKPLACE)
+             if c.local_workplace is None or label in c.local_workplace]
+    if c.remote_ok:
+        modes.append('remote')
+    wanted = unique(f for role in c.seed_titles + c.target_roles for f in job_families(role))
+    levels = [key for label, key in zip(LEVELS, LEVEL_KEYS) if label in c.experience_levels]
+    days = c.posted_within_days
+    maximum = c.max_years_required
+    return Profile(locations={'tiers': [unique(places)] if places else []},
+                   work_modes=modes or list(Profile().work_modes),
+                   levels={'keep': levels or list(LEVEL_KEYS)},
+                   years={'experience': maximum} if maximum is not None and maximum <= 40 else None,
+                   families={'wanted': wanted, 'unlisted_action': 'cut' if wanted else 'keep_ranked_last'},
+                   pay={'minimum_annual_usd': min(500000, (c.salary_min or 0) // 5000 * 5000)},
+                   excluded_companies=unique(c.excluded_companies)[:50],
+                   posting_age=f'd{days}' if days in (3, 7, 14, 30, 60) else 'any')
+
+
+def with_profile(c: Criteria, profile: Profile) -> Criteria:
+    keys = [k for tier in profile.locations.tiers for k in tier]
+    cities = [PLACES[k]['title'] for k in keys if not k.startswith('remote_')]
+    local = [label for key, label in zip(('on_site', 'hybrid'), WORKPLACE) if key in profile.work_modes]
+    places = unique(alias for city in cities for alias in CITIES.get(city, [city])) if local else []
+    families = profile.families.wanted + profile.families.nearby
+    terms = [FAMILIES[key]['x-title_words'][0] for key in families]
+    return c.model_copy(update=dict(
+        rule_profile=profile, target_roles=c.target_roles or terms, seed_titles=unique(c.seed_titles + terms),
+        locations=places, local_workplace=local,
+        remote_ok='remote' in profile.work_modes and (not keys or any(k.startswith('remote_') for k in keys)),
+        remote_regions=[] if 'remote_worldwide' in keys else ['US'],
+        posted_within_days=None if profile.posting_age == 'any' else int(profile.posting_age[1:]),
+        salary_min=profile.pay.minimum_annual_usd, excluded_companies=profile.excluded_companies,
+        experience_levels=[label for label, key in zip(LEVELS, LEVEL_KEYS) if key in profile.levels.keep],
+        max_years_required=None, target_count=0))
+
+
 def derive(s: Selections) -> Criteria:
     roles = unique([*(ROLES[r][0] for r in s.role_categories), *s.custom_roles])
     seeds = unique([*(title for r in s.role_categories for title in ROLES[r]), *s.custom_roles])
@@ -159,16 +202,12 @@ def derive(s: Selections) -> Criteria:
     guidance = ['Roles: ' + ', '.join([*s.role_categories, *s.custom_roles])] if roles else []
     if arrangements:
         guidance.append('Workplace: ' + ' or '.join(arrangements))
-    maximum = LEVELS.get(highest(s.experience_levels))
     if s.experience_levels:
-        label = 'Experience level: ' + ', '.join(s.experience_levels)
-        if maximum is not None:
-            label += f' (maximum {maximum} years required)'
-        guidance.append(label)
+        guidance.append('Experience level: ' + ', '.join(s.experience_levels))
     if s.salary_min:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
-    return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
-                    auto_apply_only=s.auto_apply_only, remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
+    criteria = Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
+                    auto_apply_only=s.auto_apply_only, remote_regions=s.remote_regions, local_workplace=local,
                     individual_contributor_only=s.individual_contributor_only,
                     excluded_title_terms=s.excluded_title_terms, salary_min=s.salary_min or None,
                     excluded_companies=s.excluded_companies, preferred_companies=s.preferred_companies, prefer_startups=s.prefer_startups,
@@ -176,6 +215,7 @@ def derive(s: Selections) -> Criteria:
                     posted_within_days=s.posted_within_days, preferred_posting_days=s.preferred_posting_days,
                     target_count=s.target_count, enabled_routes=s.routes,
                     **UI_LIMITS)
+    return with_profile(criteria, s.rule_profile) if s.rule_profile else criteria
 
 
 def derive_file(s: FileSelections) -> Criteria:
@@ -204,18 +244,11 @@ def migrate(c: Criteria) -> Selections:
             custom.append(title)
     by_city = {name.casefold(): city for city, aliases in CITIES.items() for name in [city, *aliases[:1]]}
     cities = unique(by_city.get(place.casefold(), place) for place in c.locations)
-    levels = []
-    if c.max_years_required is not None:
-        # Use the nearest finite ceiling. At a tie, keep openings the old maximum admitted.
-        bounded = {level: limit for level, limit in LEVELS.items() if limit is not None}
-        if c.max_years_required <= max(bounded.values()):
-            nearest = min(bounded, key=lambda level: (abs(bounded[level] - c.max_years_required), -bounded[level]))
-            levels = [nearest]
     salary = min(300000, ((c.salary_min or 0) + 9999) // 10000 * 10000)
     local = c.local_workplace if c.local_workplace is not None else ['On-site', 'Hybrid']
-    return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
+    return Selections(rule_profile=c.profile, role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=[*local, *(['Remote'] if c.remote_ok else [])],
-                      remote_regions=unique(c.remote_regions), experience_levels=c.experience_levels or levels,
+                      remote_regions=unique(c.remote_regions), experience_levels=c.experience_levels,
                       individual_contributor_only=c.individual_contributor_only,
                       excluded_title_terms=unique(c.excluded_title_terms), excluded_companies=unique(c.excluded_companies),
                       preferred_companies=unique(c.preferred_companies),

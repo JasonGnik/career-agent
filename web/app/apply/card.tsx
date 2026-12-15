@@ -238,7 +238,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     {drafting && <p className="review-note" role="status">Drafting answers from your profile and résumé…</p>}
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
     {publicWorkday && <p className="review-note">Workday questions open after Yes{requiresLive && ' · Enable live submission to continue'}</p>}
-    {card.already_applied && <p className="review-note">Prior application activity at {card.job.company} on {card.already_applied}</p>}
+    {!card.job.company_history_tags && card.already_applied && <p className="review-note">Prior application activity at {card.job.company} on {card.already_applied}</p>}
     <div className="dossier-body">
       <div aria-hidden={!!panel} inert={!!panel}><Dossier job={card.job}/></div>
       {panel && <div className="dossier-panel" key={panel}>

@@ -1,4 +1,6 @@
-# Finder v1
+# Finder v1 archive
+
+This guide describes the retired scoring workflow. See [Finder rules](finder-rules.md) for the current picker, API, and replay commands.
 
 Finder searches for new jobs using the criteria you enter in the web form or a private CLI settings file. Finder reads company boards and direct public search results, checks each opening against your rules, and asks a model to judge only the survivors. A passing job reaches SQLite while its search branch is still running. At the end you see the ranked backlog and what each route cost.
 
