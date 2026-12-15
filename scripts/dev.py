@@ -41,7 +41,7 @@ try:
         children.append(subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True))
     print(f"Career Agent: {web_origin}", flush=True)
     print(f"Finder: {web_origin}/finder", flush=True)
-    print(f"Connect Codex CLI or Anthropic and enable live mode at {web_origin}/settings", flush=True)
+    print(f"Connect Codex CLI or Anthropic at {web_origin}/settings", flush=True)
     while all(child.poll() is None for child in children):
         time.sleep(0.5)
 except KeyboardInterrupt:

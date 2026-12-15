@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Check, FileText, Mic, MicOff, Phone, PhoneOff, Upload } from 'lucide-react';
 import { api } from '../api';
 import { displayValue, type Intake } from './intake-fields';
@@ -6,10 +6,10 @@ import { startCall } from './live';
 
 const models = { gemini: 'Gemini 4 Live', openai: 'OpenAI Realtime' };
 type Provider = keyof typeof models;
-type Availability = Record<Provider, boolean> & { live_enabled: boolean };
+type Availability = Record<Provider, boolean> & { live_enabled?: boolean };
 type Connection = Awaited<ReturnType<typeof startCall>>;
 type Call =
-  | { phase: 'setup' | 'uploading' }
+  | { phase: 'setup' | 'uploading' | 'saving-key' }
   | { phase: 'connecting' | 'ending' }
   | { phase: 'connected'; connection: Connection; muted: boolean; started: number };
 
@@ -46,7 +46,8 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
   const [paused, setPaused] = useState(false);
   const current = useRef<AbortController | null>(null);
   const transcript = useRef<HTMLParagraphElement>(null);
-  const ready = access?.live_enabled && access[provider];
+  const offline = access?.live_enabled === false;
+  const ready = !offline && access?.[provider];
   const name = data.resume_name;
   const returning = paused || !!data.edited?.length || !!data.manual.length;
   const count = Object.keys(data.values).filter(id => !data.fields[id]?.reason).length;
@@ -54,11 +55,16 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
   const changed = data.changed?.filter(id => data.fields[id] && id in data.values) ?? [];
 
   useEffect(() => {
-    try {
-      if (localStorage.getItem(preference) === 'openai') setProvider('openai');
-    } catch {}
     const controller = new AbortController();
-    api<Availability>('/profile/voice', { signal: controller.signal }).then(setAccess).catch(reason => {
+    api<Availability>('/profile/voice', { signal: controller.signal }).then(keys => {
+      if (keys.openai !== keys.gemini) setProvider(keys.openai ? 'openai' : 'gemini');
+      else {
+        try {
+          if (localStorage.getItem(preference) === 'openai') setProvider('openai');
+        } catch {}
+      }
+      setAccess(keys);
+    }).catch(reason => {
       if (!controller.signal.aborted) setError(reason.message);
     });
     function leave() {
@@ -78,6 +84,25 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
     if (node) node.scrollTop = node.scrollHeight;
   }, [caption]);
 
+  async function saveKey(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const key = String(new FormData(form).get('key')).trim();
+    if (!key) return setError('Enter an API key for the call.');
+    setCall({ phase: 'saving-key' });
+    setError('');
+    try {
+      const body = JSON.stringify({ [provider + '_api_key']: key });
+      await api('/settings', { method: 'PATCH', body });
+      form.reset();
+      setAccess(await api<Availability>('/profile/voice'));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save the key. Try again.');
+    } finally {
+      setCall({ phase: 'setup' });
+    }
+  }
+
   async function upload(file: File) {
     if (!file.size || file.size > 5_000_000) return setError('Choose a nonempty résumé up to 5 MB.');
     setCall({ phase: 'uploading' });
@@ -85,7 +110,7 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
     const body = new FormData();
     body.append('file', file);
     try {
-      update(await api<Intake>('/profile/voice/resume?provider=' + provider, { method: 'POST', body }));
+      update(await api<Intake>('/profile/voice/resume?provider=' + (ready ? provider : 'local'), { method: 'POST', body }));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not read your résumé. Try again.');
     } finally {
@@ -141,8 +166,9 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
     }
   }
 
-  if (call.phase === 'setup' || call.phase === 'uploading') {
-    const busy = call.phase === 'uploading';
+  if (call.phase === 'setup' || call.phase === 'uploading' || call.phase === 'saving-key') {
+    const uploading = call.phase === 'uploading';
+    const busy = call.phase !== 'setup';
     const imported = data.resume_fields?.length ?? 0;
     return <section className="call">
       <Wave active={busy} />
@@ -151,13 +177,26 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
       <p className="call-lede" aria-live="polite">
         {returning || data.confirmed ? saved + '. We can pick up where you left off or change anything that’s out of date.'
           : imported ? 'I found ' + imported + (imported === 1 ? ' detail' : ' details') +
-            ' in your résumé. Let’s talk about what you want next. You can correct anything as we go.'
-          : name ? 'Your résumé is attached. Let’s talk about your background and what you want next.'
-          : 'Share your résumé, then talk through what you want. I’ll ask about the gaps and draft your profile for you to review.'}
+            ' in your résumé. Answer the rest by voice or type your answers on the review page.'
+          : name ? 'Your résumé is attached. Continue by voice or type your answers on the review page.'
+          : 'Upload your résumé to start a draft. Talk through the details or type your answers, then review your profile before applying.'}
       </p>
       <div className="call-setup">
+        <label className="call-upload">
+          {name ? <Check size={22} /> : <FileText size={22} />}
+          <span>{uploading ? 'Reading your résumé…' : name || 'Upload résumé'}
+            <small>{name ? 'Résumé saved' : 'PDF, DOCX, TXT or Markdown · Up to 5 MB'}</small>
+          </span>
+          {name && !uploading ? 'Replace' : <Upload size={19} />}
+          <input type="file" aria-label="Resume file" accept=".pdf,.docx,.txt,.md,.markdown" disabled={busy}
+            onChange={event => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void upload(file);
+            }} />
+        </label>
         <label className="call-provider">Voice model
-          <select aria-label="Voice model" value={provider} disabled={busy} onChange={event => {
+          <select aria-label="Voice model" value={provider} disabled={busy || !access || offline} onChange={event => {
             const next = event.target.value as Provider;
             setProvider(next);
             setError('');
@@ -167,32 +206,25 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
             <option value="openai">{models.openai}</option>
           </select>
         </label>
-        {access && !ready && <p className="call-config">
-          In <a href="/settings">Settings</a>, {!access[provider] && <>add <code>{provider.toUpperCase()}_API_KEY</code></>}
-          {!access[provider] && !access.live_enabled && ' and '}{!access.live_enabled && 'enable live mode'}.
-          {provider === 'gemini' && !access.gemini && access.openai && ' Or choose OpenAI Realtime above.'}
-        </p>}
-        <label className="call-upload">
-          {name ? <Check size={22} /> : <FileText size={22} />}
-          <span>{busy ? 'Reading your résumé…' : name || 'Upload résumé'}
-            <small>{name ? 'Résumé saved' : 'PDF, DOCX, TXT or Markdown · Up to 5 MB'}</small>
-          </span>
-          {name && !busy ? 'Replace' : <Upload size={19} />}
-          <input type="file" aria-label="Resume file" accept=".pdf,.docx,.txt,.md,.markdown" disabled={busy || !ready}
-            onChange={event => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (file) void upload(file);
-            }} />
-        </label>
+        {offline ? <p className="call-config">
+          Voice calls are disabled on this server. You can still upload your résumé and answer manually.
+        </p> : access && !ready && <form key={provider} className="call-key" onSubmit={saveKey}>
+          <label>{provider === 'gemini' ? 'Gemini' : 'OpenAI'} API key
+            <input name="key" type="password" autoComplete="new-password" placeholder="Paste your key to enable the call"
+              disabled={busy} required />
+          </label>
+          <button disabled={busy}>{call.phase === 'saving-key' ? 'Saving…' : 'Save key'}</button>
+        </form>}
         {error && <p role="alert">{error} {!access && <button onClick={() => location.reload()}>Try again</button>}</p>}
         <div className="call-actions">
           <button className="primary-button" disabled={!ready || busy} onClick={connect}>
             <Phone size={18} /> {returning ? 'Resume call' : 'Start call'}
           </button>
-          {!busy && <a href="#review">Review profile <ArrowRight size={15} /></a>}
+          {!uploading && <a href="#review">Skip the call, answer manually <ArrowRight size={15} /></a>}
         </div>
-        <small>{models[provider]} receives your audio and profile. Your provider processes uploads and bills your API key directly, outside search limits.</small>
+        <small>{ready
+          ? models[provider] + ' receives your résumé, audio and profile. Your provider bills your key directly, outside search limits.'
+          : 'Without a voice key, your résumé stays in this workspace. Manual answers are free.'}</small>
       </div>
     </section>;
   }

@@ -9,10 +9,10 @@ from typing import Annotated, Literal, get_args
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import Field, SecretStr, StrictBool, ValidationError
+from pydantic import Field, SecretStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .config import HAIKU, MODEL_RATES, environment_settings, provider_settings, readiness, resolve_settings, settings
+from .config import HAIKU, MODEL_RATES, environment_settings, provider_settings, settings
 from .deck_browser import submit_enabled
 from .provider_health import Connection, check_connection
 from .composio_gmail import ComposioGmail
@@ -24,7 +24,6 @@ Provider = Literal['anthropic', 'codex', 'openai', 'claude']
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 FIELDS = {
     'model_provider': 'CAREER_MODEL_PROVIDER',
-    'live_enabled': 'CAREER_ALLOW_LIVE',
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
     'gemini_api_key': 'GEMINI_API_KEY',
     'openai_api_key': 'OPENAI_API_KEY',
@@ -38,8 +37,6 @@ FIELDS = {
 
 class Changes(StrictModel):
     model_provider: Provider | None = None
-    live_enabled: StrictBool | None = None
-    confirm_live: StrictBool = False
     anthropic_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
@@ -108,8 +105,6 @@ async def parse_changes(request):
         raise HTTPException(422, 'Check the provider, API keys and positive dollar amounts.') from None
     if os.getenv('CAREER_ISOLATED_PROFILE') == '1' and changes.model_provider in ('codex', 'claude'):
         raise HTTPException(422, 'Use an account-specific API provider.')
-    if changes.live_enabled and not changes.confirm_live:
-        raise HTTPException(422, 'Confirm live calls before enabling them.')
     locked = locked_fields()
     updates = {}
     for field in changes.model_fields_set & FIELDS.keys():
@@ -122,7 +117,7 @@ async def parse_changes(request):
             continue
         if field in locked:
             raise HTTPException(409, 'An environment setting controls this field.')
-        updates[FIELDS[field]] = str(int(value)) if isinstance(value, bool) else str(value)
+        updates[FIELDS[field]] = str(value)
     return updates
 
 
@@ -184,18 +179,10 @@ def settings_router(store):
         values = {**provider_settings(root), **updates}
         effective = {**values, **environment_settings()}
         setup = updates.keys() & {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'TAVILY_API_KEY', 'CAREER_MODEL_PROVIDER'}
-        enable_live = updates.get('CAREER_ALLOW_LIVE') == '1'
-        if setup or enable_live:
+        if setup:
             for key, default in spending_defaults(effective).items():
                 if key not in effective:
                     values[key] = effective[key] = default
-        if enable_live or (setup and effective.get('CAREER_ALLOW_LIVE') == '1'):
-            state = readiness(resolve_settings(effective), require_search=False)
-            voice_key = effective.get('GEMINI_API_KEY') or effective.get('OPENAI_API_KEY')
-            voice_only = voice_key and state['missing'] in (
-                ['Anthropic API key'], ['OpenAI API key'])
-            if not state['ready'] and not voice_only:
-                raise HTTPException(422, 'Check your provider settings. ' + ', '.join(state['missing']))
         run = amount(effective.get('CAREER_RUN_CAP_USD', ''))
         total = amount(effective.get('CAREER_TOTAL_CAP_USD', ''))
         if run and total and run > total:

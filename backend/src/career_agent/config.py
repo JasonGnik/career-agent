@@ -45,12 +45,14 @@ def provider_settings(data_dir):
 def settings(data_dir=None):
     root = data_dir or Path(os.getenv('CAREER_DATA_DIR', ROOT / '.data'))
     values = {} if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1' else provider_settings(root)
+    values.pop('CAREER_ALLOW_LIVE', None)
     values.update(environment_settings())
     return resolve_settings(values)
 
 
 def resolve_settings(values):
     resolved = {key: str(values.get(key, '')) for key in KEYS}
+    resolved['CAREER_ALLOW_LIVE'] = resolved['CAREER_ALLOW_LIVE'] or '1'
     resolved['CAREER_MODEL_PROVIDER'] = resolved['CAREER_MODEL_PROVIDER'] or 'anthropic'
     resolved['CAREER_OPENAI_MODEL'] = resolved['CAREER_OPENAI_MODEL'] or 'gpt-4.1-mini'
     resolved['CAREER_OPPORTUNITY_MODEL'] = resolved['CAREER_OPPORTUNITY_MODEL'] or HAIKU
@@ -109,7 +111,7 @@ def readiness(values=None, *, require_search=True, model_key='CAREER_OPPORTUNITY
         missing.append('Run limit must not exceed total limit')
     configured = not missing
     if v.get('CAREER_ALLOW_LIVE') != '1':
-        missing.append('Enable live calls in Settings')
+        missing.append('Live calls are disabled on this server')
     return {'model_provider': provider, 'ready': not missing, 'configured': configured, 'key_present': provider in API_KEYS and bool(v.get(api_key, '').strip()),
             'search_provider': search_provider, 'search_key_present': bool(v.get('TAVILY_API_KEY', '').strip()),
             'model': CLI_SETUP[provider][0] if provider in CLI_SETUP else v.get(model_key) or 'Not configured', 'missing': missing,

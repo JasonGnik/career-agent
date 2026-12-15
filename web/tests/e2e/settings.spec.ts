@@ -4,16 +4,16 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   const settings = {
     model_provider: 'codex', model: 'sample-model', codex_available: true, anthropic_key_set: false, tavily_key_set: false,
     run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
-    live_enabled: false, submit_enabled: false, locked: [], read_only: false, gmail_connected: false, gmail_configured: true,
+    live_enabled: true, submit_enabled: false, locked: [], read_only: false, gmail_connected: false, gmail_configured: true,
   };
   await page.route('**/api/**', route => route.abort());
   await page.route('**/api/settings', route => {
     if (route.request().method() === 'PATCH') {
       expect(route.request().postDataJSON()).toEqual({
         model_provider: 'anthropic', anthropic_api_key: 'synthetic', run_cap_usd: 1.5, total_cap_usd: 5,
-        input_rate: 0.1, output_rate: 0.5, live_enabled: true, confirm_live: true,
+        input_rate: 0.1, output_rate: 0.5, gemini_api_key: 'fixture',
       });
-      Object.assign(settings, { model_provider: 'anthropic', live_enabled: true, anthropic_key_set: true, run_cap_usd: 1.5, total_cap_usd: 5 });
+      Object.assign(settings, { model_provider: 'anthropic', gemini_key_set: true, anthropic_key_set: true, run_cap_usd: 1.5, total_cap_usd: 5 });
     }
     return route.fulfill({ json: settings });
   });
@@ -31,6 +31,8 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await page.getByRole('radio', { name: 'Anthropic' }).check();
   const key = page.getByLabel('Anthropic API key');
   await key.fill('synthetic');
+  const gemini = page.getByLabel(/Gemini API key/);
+  await gemini.fill('fixture');
   await page.getByRole('button', { name: 'Test connection' }).click();
   await expect(page.getByText('Key accepted.')).toBeVisible();
   await expect(key).toHaveValue('synthetic');
@@ -38,19 +40,14 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await expect(page.getByLabel('Total (USD)')).toHaveValue('10');
   await page.getByLabel('Per run (USD)').fill('1.5');
   await page.getByLabel('Total (USD)').fill('5');
-  const save = page.getByRole('button', { name: 'Save settings' });
-  await page.getByRole('switch', { name: 'Live mode' }).check();
-  await save.click();
-  await expect(page.getByRole('main').getByRole('alert')).toContainText('Enable live mode for Anthropic?');
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  expect(settings.live_enabled).toBe(false);
-  await save.click();
-  await page.getByRole('button', { name: 'Confirm and save' }).click();
+  await expect(page.getByRole('switch', { name: 'Live mode' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Settings saved')).toBeVisible();
   await expect(key).toHaveValue('');
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
-  await expect(page.getByRole('switch', { name: 'Live mode' })).toBeChecked();
+  await expect(gemini).toHaveValue('');
+  await expect(gemini).toHaveAttribute('placeholder', 'Set');
   await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Apply' })).toBeVisible();
   await expect(page.getByText('Dry-run · Submission disabled')).toBeVisible();
   await expect(key).toHaveValue('');
@@ -73,7 +70,7 @@ test('onboarding checks CLI installation and sign-in again without saving or res
   await page.route('**/api/settings', route => {
     expect(route.request().method()).toBe('GET');
     return route.fulfill({ json: {
-      model_provider: 'anthropic', model: 'sample-model', live_enabled: false,
+      model_provider: 'anthropic', model: 'sample-model', live_enabled: true,
       codex_available: false, locked: [], read_only: false,
       run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
     } });
@@ -93,12 +90,11 @@ test('onboarding checks CLI installation and sign-in again without saving or res
   await expect(page.getByText(/Codex CLI detected/)).toBeVisible();
   await check.click();
   await expect(page.getByRole('status')).toHaveText('Signed in.');
-  await expect(page.getByRole('switch', { name: 'Live mode' })).not.toBeChecked();
 });
 
 test('new providers show CLI login instructions and save OpenAI settings without echoing the key', async ({ page }) => {
   const settings = {
-    model_provider: 'claude', locked: [], read_only: false, live_enabled: false,
+    model_provider: 'claude', locked: [], read_only: false, live_enabled: true,
     anthropic_key_set: false, openai_key_set: false, tavily_key_set: false,
     run_cap_usd: null, total_cap_usd: null, input_rate: null, output_rate: null,
     gmail_connected: false, gmail_configured: false,
@@ -133,7 +129,7 @@ test('new providers show CLI login instructions and save OpenAI settings without
 
 test('active provider and local CLI login state remain distinct from an unsaved selection', async ({page}) => {
   await page.route('**/api/settings', r => r.fulfill({json:{
-    model_provider:'anthropic', locked:[], read_only:false, live_enabled:false, codex_available:true,
+    model_provider:'anthropic', locked:[], read_only:false, live_enabled:true, codex_available:true,
     run_cap_usd:1, total_cap_usd:10, input_rate:1, output_rate:5,
   }}));
   await page.route('**/api/settings/cli', r => r.fulfill({json:{codex:'ok', claude:'missing_cli'}}));
@@ -146,7 +142,7 @@ test('active provider and local CLI login state remain distinct from an unsaved 
 
 test('Gmail can switch to Composio during onboarding and retain it in Settings', async ({page}) => {
   const settings = {
-    model_provider: 'anthropic', locked: [], read_only: false, live_enabled: false,
+    model_provider: 'anthropic', locked: [], read_only: false, live_enabled: true,
     gmail_provider: 'direct', gmail_connected: true, composio_configured: true, gmail_configured: true,
   };
   await page.route('**/api/**', r => r.abort());

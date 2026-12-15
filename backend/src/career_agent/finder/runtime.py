@@ -34,7 +34,7 @@ def live_status(enabled_routes):
 def require_live(enabled_routes):
     state = live_status(enabled_routes)
     if not state['ready']:
-        raise ValueError('Live calls are disabled: ' + (state['message'] or 'enable live calls in Settings'))
+        raise ValueError('Live calls are disabled: ' + (state['message'] or 'server configured for offline use'))
 
 
 def require_profile(store, scope):

@@ -25,11 +25,11 @@ def record(client, answers=None, asked=(), manual=()):
     return data['draft'], json.loads(data['guidance'])
 
 
-def test_live_consent_server_only_key_and_resume_prompt(client, monkeypatch):
+def test_server_only_key_and_resume_prompt(client, monkeypatch):
     route = '/profile/voice/session'
     payload = dict(provider='gemini')
-    assert client.post(route, json=payload).status_code == 403
-    result = client.patch('/settings', json=dict(gemini_api_key='fixture-private', live_enabled=True, confirm_live=True))
+    assert client.post(route, json=payload).status_code == 409
+    result = client.patch('/settings', json=dict(gemini_api_key='fixture-private'))
     assert result.status_code == 200 and 'fixture-private' not in result.text
     assert client.get('/profile/voice').json() == dict(live_enabled=True, gemini=True, openai=False)
     assert client.post(route, json=dict(provider='openai')).status_code == 409
@@ -117,8 +117,6 @@ def test_unrecognized_correction_blocks_stale_answer_until_review(client):
 
 def test_voice_key_alone_does_not_enable_other_providers(client, monkeypatch):
     monkeypatch.setenv('OPENAI_API_KEY', 'synthetic')
-    result = client.patch('/settings', json={'live_enabled': True, 'confirm_live': True})
-    result.raise_for_status()
     assert client.get('/profile/voice').json()['openai']
     assert not client.get('/state').json()['provider']['model_ready']
 
@@ -187,3 +185,21 @@ def test_declining_optional_group_preserves_required_questions(client):
     assert set(status['remaining']) == set(draft['missing'])
     resumed = client.get('/profile/intake').json()
     assert resumed['manual'] == draft['manual']
+
+
+@pytest.mark.parametrize('legacy', [{}, {'CAREER_ALLOW_LIVE': '0'}])
+def test_upgraded_profile_uses_saved_key_without_live_switch(client, tmp_path, legacy):
+    (tmp_path / 'provider.json').write_text(json.dumps({**legacy, 'GEMINI_API_KEY': 'synthetic'}))
+    assert client.get('/profile/voice').json() == dict(live_enabled=True, gemini=True, openai=False)
+
+
+def test_keyless_resume_prefills_editable_draft(client):
+    upload = client.post('/profile/voice/resume?provider=local',
+                         files={'file': ('resume.txt', 'Taylor Placeholder\ntaylor@example.test\nSkills: Python')})
+    upload.raise_for_status()
+    draft = client.get('/profile/intake').json()
+    assert draft['values']['email'] == 'taylor@example.test'
+    assert 'email' in draft['resume_fields'] and not draft['confirmed']
+    client.post('/profile/intake', json={'edits': {'email': 'edited@example.test'}}).raise_for_status()
+    assert client.get('/profile/intake').json()['values']['email'] == 'edited@example.test'
+    assert not client.app.state.store.get(LOCAL_SCOPE, 'settings', 'finder_profile')

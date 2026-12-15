@@ -18,7 +18,7 @@ For an empty installation or any subsequent launch, run `bash scripts/setup-mac.
 
 Each account has its own directory under `~/.career-agent/accounts`. Sessions expire after 12 hours or a server restart. Keep this loopback installation on a trusted computer. Use separate OS users for people who should have no access to each other's files. The OS user who runs the server can read all its data. There is no password recovery service.
 
-In **Settings**, connect your model provider and review rates and spending limits before enabling live calls. Freehire needs no Tavily key. Greenhouse and Ashby discovery use Tavily. Reconnect [Gmail](gmail.md) if needed and sign back into employer accounts. The launcher ignores shared provider settings from the environment and keeps submissions disabled.
+On the interview page, upload your résumé and choose **Skip the call, answer manually** or save a Gemini or OpenAI key to start a call. In **Settings**, connect your drafting provider and review rates and spending limits before saving. Freehire needs no Tavily key. Greenhouse and Ashby discovery use Tavily. Reconnect [Gmail](gmail.md) if needed and sign back into employer accounts. The launcher ignores shared provider settings from the environment and keeps submissions disabled.
 
 ## Transfer one account
 

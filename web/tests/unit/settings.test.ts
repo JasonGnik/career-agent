@@ -7,7 +7,7 @@ import { ProviderForm, type Settings } from '../../app/settings/provider';
 const settings: Settings = {
   openai_model: "gpt-4.1-mini", openai_key_set: false,
   model_provider: 'anthropic', model: 'sample-model', codex_available: false,
-  anthropic_key_set: true, tavily_key_set: false, live_enabled: false, submit_enabled: false,
+  anthropic_key_set: true, tavily_key_set: false, live_enabled: true, submit_enabled: false,
   run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
   locked: [], read_only: false, gmail_connected: false, gmail_configured: false,
   gmail_provider: 'direct', composio_configured: false,
@@ -18,12 +18,12 @@ function render(changes: Partial<Settings>) {
 }
 
 test('Anthropic shows the configured model and rates without exposing stored keys', () => {
-  const html = render({ locked: ['live_enabled', 'anthropic_api_key'] });
+  const html = render({ locked: ['anthropic_api_key'] });
   assert.match(html, /sample-model/);
   assert.match(html, /name="input_rate" value="0.1"/);
   assert.match(html, /name="output_rate" value="0.5"/);
   assert.match(html, /<input [^>]*disabled=""[^>]*placeholder="Set"[^>]*name="anthropic_api_key"/);
-  assert.match(html, /role="switch" disabled=""/);
+  assert.match(html, /billed separately, outside these limits/);
 });
 
 test('Codex offers installation help only when missing and needs no Anthropic inputs', () => {

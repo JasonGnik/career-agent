@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 
 from .applications import ApplicationProfile
-from .config import settings
+from .config import readiness
 from .profile_import import BULLET_MARKER, _slug, document_skills, offline_facts, skill_entries
 from .profile_import_coverage import candidate_lines, excerpts, roles_at_headers, uncovered_lines
 from .profile_import_schema import TOOL, observation_fields
@@ -41,7 +41,7 @@ Provide the smallest supporting quote for each field, preserving case and punctu
 
 
 def extractor_version():
-    return MODEL_VERSION if settings()['CAREER_ALLOW_LIVE'] == '1' else OFFLINE_VERSION
+    return MODEL_VERSION if readiness(require_search=False, model_key=MODEL_KEY)['ready'] else OFFLINE_VERSION
 
 
 def source_span(text, quote):
