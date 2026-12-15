@@ -28,7 +28,7 @@ def seed_job(store, job_id, *, overall, company='Co', title='Role', status='new'
         'url': f'https://jobs.ashbyhq.com/example/{job_id}',
         'employer_url': f'https://jobs.ashbyhq.com/example/{job_id}',
         'description': 'Build with customers.', 'salary': '$100,000',
-        'posted_at': '2026-11-01T00:00:00Z', 'employment_type': 'FullTime',
+        'posted_at': now(), 'employment_type': 'FullTime',
         'remote_status': 'remote', 'ats': 'ashby',
     }
     with store.db() as db:

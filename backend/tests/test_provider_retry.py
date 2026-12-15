@@ -57,7 +57,7 @@ def test_yes_during_search_does_not_wait_for_search_to_end(tmp_path, monkeypatch
     assert store.get_run(SCOPE, rid)['status'] == 'completed'
 
 
-def test_subscription_filters_before_scoring_and_retries_refused_posting_after_restart(tmp_path, monkeypatch):
+def test_subscription_finder_never_calls_grader_or_creates_retry_on_restart(tmp_path, monkeypatch):
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
     store = Store(tmp_path)
     criteria = Criteria(target_roles=['Analyst'], target_count=3, enabled_routes=['freehire_search'])
@@ -82,14 +82,15 @@ def test_subscription_filters_before_scoring_and_retries_refused_posting_after_r
     monkeypatch.setattr(apply_deck, 'queue_found_jobs', lambda *a, **kw: None)
     assert worker.tick(store)[0]
     row = store.get_run(SCOPE, rid)
-    assert row['status'] == 'queued' and row['limit_attempts'] == 1
-    assert len(calls) == 2
+    assert row['status'] == 'completed'
+    assert calls == []
     restarted = Store(tmp_path)
     assert not worker.tick(restarted, recover=True)[0]
-    monkeypatch.setattr('career_agent.store.now', lambda: row['retry_at'])
-    assert worker.tick(restarted)[0]
-    assert calls[1] == calls[2] and len(set(calls)) == 3 and len(calls) == 4
-    assert restarted.get_run(SCOPE, rid)['status'] == 'completed'
+    with restarted.db() as db:
+        total, graded = db.execute(
+            'SELECT count(*), count(overall) FROM finder_jobs WHERE scope=? AND run_id=?', (SCOPE, rid)
+        ).fetchone()
+    assert total == graded and total >= 3
     assert not store.get(SCOPE, 'finder_retry', rid)
 
 

@@ -9,7 +9,7 @@ import httpx
 from .. import employer_boards, tavily_search
 from ..employer_boards import Board
 from ..job_identity import canonical_posting
-from .freehire import Freehire
+from .freehire import Freehire, field_list, field_text, minimum_years, workplace
 from .job_key import readable_company
 from .linkedin_guest import LinkedInGuest
 from .seed_boards import SeedBoards
@@ -118,10 +118,15 @@ class BoardSource:
                         continue
                     yield JobRecord(company=readable_company(row['company'], token=row['company'] == board.board),
                                     company_token=board.board, title=row['title'], location=row['location'],
-                                    url=row['url'], posted_at=row.get('source_posted_at'),
+                                    url=row['url'], posted_at=field_text(row.get('source_posted_at')) or None,
                                     description=row['description'], route=self.route, board=board.label,
-                                    remote_status=row.get('remote_status', 'unknown'), discovery_url=url,
-                                    posting_flag=bool(row.get('posting_flag')), employment_type=row.get('employment_type'), salary=row.get('salary'))
+                                    remote_status=workplace(row.get('remote_status')), discovery_url=url,
+                                    posting_flag=bool(row.get('posting_flag')),
+                                    employment_type=field_text(row.get('employment_type')) or None,
+                                    salary=field_text(row.get('salary')) or None,
+                                    site_seniority=field_text(row.get('site_seniority')),
+                                    experience_years_min=minimum_years(row.get('experience_years_min')),
+                                    skills=field_list(row.get('skills')))
 
 
 def live_index(provider, store, scope, run_id):

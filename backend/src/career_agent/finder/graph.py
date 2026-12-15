@@ -1,4 +1,4 @@
-"""Concurrent title/source branches save every passing job and share a scoring budget."""
+"""Concurrent title/source branches grade all passing jobs locally."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
@@ -6,25 +6,27 @@ from hashlib import sha256
 from itertools import batched, zip_longest
 from threading import Event, Lock
 import httpx
+import json
 
 from ..job_identity import canonical_posting
-from ..providers import BudgetStop, ProviderLimit
-from ..config import CLI_SETUP
+from ..providers import BudgetStop
 from ..posting_guard import clean_posting
 from .backlog import Backlog, SEEN, company_key
 from .job_key import job_key
 from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
-from .criteria import JobRecord, matches_title, rejection, rule_checks, title_patterns
+from .criteria import JobRecord, rule_checks, title_patterns
 from .levels import posting_level
-from .model import judge, rewrite
+from .decision import decide, from_posting
+from .seen import seen_jobs, identity_keys
+from .roles import role_variants
 from .freehire import Freehire
 from .overlap import overlap_key
 from .outcome import feed_warning, finished_outcome
-from .preferences import eligibility, load_preferences
-from .profile import profile_summary
+from .preferences import load_preferences
+from .profile import profile_summary, skill_names
 from .ranking import prioritize_titles, signals
-from .sources import BranchBudget
+from .sources import BranchBudget, DOMAINS
 
 
 @dataclass
@@ -55,12 +57,11 @@ class Stats:
 
 
 class Admissions:
-    """Deduplicate across sources independently of the limit on model calls."""
-    def __init__(self, target, backlog):
-        self.remaining, self.backlog = target, backlog
+    """Coordinate duplicate detection across source workers."""
+    def __init__(self, backlog):
+        self.backlog = backlog
         self.lock = Lock()
         self.stop = Event()
-        self.seen = set()
         self.saved_aliases = set()
         self.reason = None
 
@@ -69,28 +70,12 @@ class Admissions:
             self.reason = self.reason or reason
             self.stop.set()
 
-    def claim(self, key, company, identity):
-        with self.lock:
-            if key in self.seen:
-                return SEEN
-            if reason := self.backlog.duplicate_reason(key, company, identity):
-                return reason
-            self.seen.add(key)
-            return None
-
     def admit(self, *aliases):
         keys = set(aliases) - {None}
         with self.lock:
             if keys & self.saved_aliases:
                 return False
             self.saved_aliases.update(keys)
-            return True
-
-    def reserve_judgment(self):
-        with self.lock:
-            if self.remaining <= 0 or self.stop.is_set():
-                return False
-            self.remaining -= 1
             return True
 
 
@@ -101,6 +86,10 @@ class Branch:
         self.stats = Stats()
         self.stop_reason = None
         self.source_counts_feed = False
+        self.pending = []
+        self.stream = False
+        self.committed = set()
+        self.suppressed = set()
 
     def event(self, kind, **payload):
         if kind == 'feed_fetch':
@@ -126,9 +115,6 @@ class Branch:
         # Optional row-stream sources can omit feed totals. Apply the same admission rule here.
         if not self.source_counts_feed:
             stats.scanned += 1
-        if not matches_title(job.title, g.patterns):
-            return
-        if not self.source_counts_feed:
             stats.jobs_found += 1
         description, flagged = clean_posting(job.description)
         job = replace(job, description=description, posting_flag=flagged or job.posting_flag)
@@ -138,15 +124,20 @@ class Branch:
         if not key or not company or job.route != self.source.route:
             self.event('filter_reject', **identity, reason='invalid source identity')
             return
-        stable_key = job_key(job.company, job.title, job.url, job.provider_id)
-        skip = g.admissions.claim(key, company, stable_key)
+        stable_key = job_key(job.company, job.title, job.url, job.provider_id, location=job.location)
+        skip = SEEN if key in self.committed else g.backlog.duplicate_reason(key, company, stable_key)
         if skip:
+            if g.history.contains(job):
+                self.suppressed.update(identity_keys(job))
             self.event('dedupe_skip', **identity, reason=skip)
             return
         stats.unique += 1
-        reason = rejection(job, g.criteria, g.today, patterns=g.patterns)
-        if not reason:
-            reason, unverified = eligibility(job, g.preferences)
+        if g.history.contains(job):
+            self.suppressed.update(identity_keys(job))
+            self.event('dedupe_skip', **identity, reason='Already seen')
+            return
+        result = decide(job, g.criteria, g.today, g.preferences, g.skills)
+        reason = result.reason if result.decision == 'cut' else None
         if not reason and g.check_link and not job.detail_verified and not g.check_link(job.url):
             reason = 'posting link unavailable'
         if reason:
@@ -169,46 +160,29 @@ class Branch:
                 'greenhouse_site_search','ashby_site_search') and not parse_deck_posting(url)):
             self.event('filter_reject', **identity, reason='No verified auto-apply destination')
             return
-        # Only claim aliases after checks, so an ineligible location cannot suppress a remote opening.
-        if not g.admissions.admit(stable_key, requisition_key(url) or employer_key, mirror_key(job)):
+        aliases = {stable_key, key, requisition_key(url) or employer_key, mirror_key(job), *identity_keys(job)} - {None}
+        candidate = (job, result, employer, aliases, key, company, stable_key, identity)
+        if self.stream and job.description.strip():
+            self.commit(*candidate)
+        else:
+            self.pending.append(candidate)
+
+    def commit(self, job, result, employer, aliases, key, company, stable_key, identity):
+        g, stats = self.graph, self.stats
+        if not g.admissions.admit(*aliases):
             self.event('dedupe_skip', **identity, reason=SEEN)
             return
         saved = g.backlog.save(g.run_id, job, key, company, rule_checks(job, g.criteria, g.today),
-                               eligibility_unverified=unverified, employer=employer, identity=stable_key)
+                               decision=result, eligibility_unverified=result.decision == "maybe", employer=employer, identity=stable_key)
         if saved is None:
             self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
             return
+        self.committed.add(key)
         stats.passed_filter += 1
         stats.good_saved += 1
         self.event('save', **identity, job_id=saved, posting_level=asdict(posting_level(job)),
                    position=g.backlog.save_position(g.run_id, saved))
-        self.score(saved, job)
-
-    def score(self, job_id, job):
-        g, stats = self.graph, self.stats
-        if g.provider is None or not g.admissions.reserve_judgment():
-            return
-        identity = dict(posting_flag=job.posting_flag, company=job.company, job_title=job.title, url=job.url)
-        try:
-            self.event('judge_started', **identity)
-            for attempt in (1, 2):
-                reply = judge(g.provider, job, g.criteria, g.facts, g.preferences)
-                stats.llm_usd += reply.cost
-                verdict = reply.value
-                if verdict is not None:
-                    break
-                self.event('judge_retry' if attempt == 1 else 'judge_invalid', **identity, cost_usd=reply.cost,
-                           call_id=reply.call_id, stop_reason=reply.stop_reason, reason=reply.error)
-            if verdict is None:
-                return
-            g.backlog.score(job_id, job, verdict)
-            self.event('judge', **identity, cost_usd=reply.cost, call_id=reply.call_id,
-                       judgment=verdict.model_dump(), overall_score=verdict.scores.overall,
-                       valid=True, truncated=reply.truncated)
-        except ProviderLimit as exc:
-            g.admissions.halt('provider_limit')
-            with g.admissions.lock:
-                g.refused.append((exc, dict(asdict(job), job_id=job_id)))
+        self.event('judge', **identity, job_id=saved, overall_score=result.score, reason=result.reason, valid=True)
 
     def run(self):
         g = self.graph
@@ -236,7 +210,7 @@ class Branch:
             self.event('branch_error', error_type=type(exc).__name__)
         finally:
             self.stop_reason = self.stop_reason or g.admissions.reason
-            self.event('branch_stop', reason=self.stop_reason, **self.stats.report())
+
 
 
 def mirror_key(job):
@@ -270,14 +244,20 @@ class Finder:
         self.store, self.scope, self.run_id = store, scope, run_id
         self.criteria, self.provider, self.sources = criteria, provider, sources
         self.check_link = check_link
-        self.refused = []
         self.preferences = load_preferences(store, scope)
         self.today = datetime.now(timezone.utc)
         if criteria.local_workplace is None:  # Legacy criteria use UTC calendar days.
             self.today = self.today.date()
         self.backlog = Backlog(store, scope)
-        self.admissions = Admissions(criteria.target_count, self.backlog)
+        self.admissions = Admissions(self.backlog)
+        self.history = seen_jobs(store, scope)
+        with store.db() as db:
+            prior = db.execute('SELECT posting FROM finder_jobs WHERE scope=? AND run_id=?', (scope, run_id))
+            for (posting,) in prior:
+                job = from_posting(json.loads(posting))
+                self.admissions.admit(mirror_key(job), *identity_keys(job))
         self.facts = facts if facts is not None else profile_summary(store, scope)['facts']
+        self.skills = skill_names(self.facts)
         self.priority = overlap_key(self.facts, self.preferences)
 
     def event(self, kind, **payload):
@@ -299,46 +279,21 @@ class Finder:
             else:
                 active.append(source)
         branches, rewrite_cost = [], 0
-        remaining = []
         if active:
             try:
-                pending = self.store.get(self.scope, 'finder_retry', self.run_id)
-                if pending:
-                    titles = pending['titles']
-                    self.admissions.saved_aliases.update(pending.get('saved_aliases', []))
-                    routes = {r: Stats(**{k: v for k, v in stats.items() if k in Stats.__dataclass_fields__})
-                              for r, stats in pending['routes'].items()}
-                    self.admissions.remaining -= sum(stats.judged for stats in routes.values())
-                elif not c.target_count or self.provider is None or getattr(self.provider, 'name', None) in CLI_SETUP:
-                    titles = list(dict.fromkeys(c.seed_titles + c.target_roles))
-                else:
-                    self.event('rewrite_started')
-                    reply = rewrite(self.provider, c)
-                    rewrite_cost = reply.cost
-                    titles = reply.value.titles if reply.value else (c.seed_titles or c.target_roles)
-                    self.event('rewrite', titles=titles, fallback=reply.value is None, reason=reply.error,
-                               stop_reason=reply.stop_reason, call_id=reply.call_id, cost_usd=rewrite_cost)
+                explicit = list(dict.fromkeys(c.seed_titles + c.target_roles))
+                titles = list(dict.fromkeys(explicit + role_variants(c.target_roles)))
                 with self.store.db() as db:
                     titles = prioritize_titles(titles, signals(db, self.scope, self.today))
                 self.patterns = title_patterns(c, titles)
                 # Interleave routes so direct searches can start alongside the board searches.
-                queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
+                # Synonyms must not multiply metered index requests.
+                queries = [explicit if source.route in DOMAINS else
+                           batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
                            for source in active]
                 branches = [Branch(self, query, source) for group in zip_longest(*queries)
                             for source, query in zip(active, group) if query is not None]
                 self.backlog.archive_expired(c, self.today)
-                if pending:
-                    remaining = pending['jobs']
-                    while remaining and not self.admissions.stop.is_set():
-                        item = remaining.pop(0)
-                        job_id = item.pop('job_id', None)
-                        job = JobRecord(**item)
-                        branch = Branch(self, job.title, self.sources[job.route])
-                        branch.stats = routes[job.route]
-                        if job_id is None:  # Legacy retries were not saved before the provider call.
-                            branch.consider(job)
-                        else:
-                            branch.score(job_id, job)
                 if not self.admissions.stop.is_set():
                     self.fan_out(branches)
                 if not self.admissions.stop.is_set():
@@ -355,16 +310,9 @@ class Finder:
                 self.event('rewrite_error', error_type=type(exc).__name__)
         for branch in branches:
             routes[branch.source.route].add(branch.stats)
-        if self.refused:
-            jobs = [row for _, row in self.refused]
-            jobs.extend(remaining)
-            self.store.put(self.scope, 'finder_retry', self.run_id, dict(titles=titles, jobs=jobs,
-                           saved_aliases=sorted(self.admissions.saved_aliases),
-                           routes={r: asdict(stats) for r, stats in routes.items()}))
-            raise max((exc for exc, _ in self.refused), key=lambda e: e.retry_after or 0)
         self.store.remove(self.scope, 'finder_retry', self.run_id)
         self.event('rank_started')
-        ranked, trimmed = self.backlog.rank(c, self.today)
+        ranked, trimmed = self.backlog.rank(c, self.today, skills=self.skills)
         self.event('rank', ranked=[{'id': r['id'], 'score': r['overall']} for r in ranked], trimmed=trimmed)
         # Provider failures can retain reservations; reconcile live charges even when no reply returned.
         rewrite_cost, rewrite_held = self.reconcile_costs(routes, rewrite_cost)
@@ -394,11 +342,62 @@ class Finder:
         return ranked, summary
 
     def fan_out(self, branches):
+        if len(branches) == 1 and branches[0].source.route in DOMAINS and not self.history:
+            branches[0].stream = True
         with ThreadPoolExecutor(max_workers=min(12, len(branches))) as pool:
             futures = [pool.submit(branch.run) for branch in branches]
             # Wait for all workers (including in-flight requests) before totaling costs and ranking.
             for future in futures:
                 future.result()
+
+        # Keep source and query order for independent rows. For competing aliases
+        # prefer the strongest evidence before allocating persistent IDs.
+        pending = [(branch, row) for branch in branches for row in branch.pending]
+        # Connect aliases transitively. A syndicator can share a role key
+        # with one listing and the employer URL with another.
+        parent = list(range(len(pending)))
+
+        def root(i):
+            while i != parent[i]:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        first = {}
+        for index, (_, row) in enumerate(pending):
+            for alias in row[3]:
+                a, b = root(index), root(first.setdefault(alias, index))
+                parent[max(a, b)] = min(a, b)
+
+        groups = {}
+        for index, item in enumerate(pending):
+            groups.setdefault(root(index), []).append(item)
+
+        def priority(item):
+            job, result = item[1][:2]
+            return (result.decision != 'keep', not job.detail_verified, -result.score,
+                    -len(job.description), job.url)
+
+        suppressed = set().union(*(branch.suppressed for branch in branches))
+        for group in groups.values():
+            branch, row = min(group, key=priority)
+            job, result, employer, _, *rest = row
+            aliases = set().union(*(candidate[3] for _, candidate in group))
+            if not aliases.isdisjoint(suppressed):
+                for other, candidate in group:
+                    other.event('dedupe_skip', **candidate[-1], reason='Already seen')
+                continue
+            if len(group) > 1:
+                employer = {**employer, 'source_aliases': [
+                    {k: getattr(candidate[0], k) for k in ('company', 'title', 'location', 'url', 'provider_id', 'board')}
+                    for _, candidate in group if candidate is not row]}
+            branch.commit(job, result, employer, aliases, *rest)
+            for other, candidate in group:
+                if candidate is not row:
+                    other.event('dedupe_skip', **candidate[-1], reason=SEEN)
+        for branch in branches:
+            branch.pending.clear()
+            branch.event('branch_stop', reason=branch.stop_reason, **branch.stats.report())
 
     def reconcile_costs(self, routes, rewrite_cost):
         """Only read accounting events. Provider request payloads may contain full postings."""

@@ -272,7 +272,8 @@ def test_freehire_floor_only_excludes_comparable_maximum(pay, reject):
     reason = rejection(opening(row), controls(salary_min=70000), date.today())
     assert bool(reason) is reject
     if reject:
-        assert 'annual USD base pay maximum' in reason
+        assert f"Annual USD base maximum ${pay['salary_max']:,}" in reason
+        assert 'floor $70,000' in reason
 
 
 def test_freehire_prefers_employer_name_and_explains_aggregators():

@@ -33,7 +33,7 @@ function posted(date?: string) {
 }
 
 export function DossierHeader({job}: {job: Card['job']}) {
-  const score = job.rank_score ?? job.overall;
+  const score = job.overall;
   const mode = job.snapshot?.work_arrangement || (job.remote_status !== 'unknown' && job.remote_status);
   const age = posted(job.posted_at);
   const locations = job.location?.split(';').map(s => s.trim()) ?? [];
@@ -53,11 +53,9 @@ export function DossierHeader({job}: {job: Card['job']}) {
       {age && <span>{age}</span>}
       <span>{levelLabel(job.posting_level)}</span>
     </div>
-    {score == null ? <div className="dossier-fit g-label">Unscored</div> : <div className="dossier-fit" title={job.rank_reason ?? undefined}>
-      <span>{Math.round(score)}<sup>%</sup></span>
-      <div className="g-label">{score >= 75 ? 'Strong fit' : score >= 60 ? 'Good fit' : score >= 45 ? 'Moderate fit' : score >= 30 ? 'Weak fit' : 'Poor fit'}
-        <div aria-hidden="true">{Array.from({length:10}, (_, i) => <i key={i} className={i < Math.round(score / 10) ? 'on' : ''}/>)}</div>
-      </div>
+    {score == null ? <div className="dossier-fit g-label">Unscored</div> : <div className="dossier-fit">
+      <div className="g-label">Match score</div>
+      <span>{score}<sup>{job.decision ? '/100' : '%'}</sup></span>
     </div>}
   </header>;
 }
@@ -78,11 +76,28 @@ function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
 }
 
 export function Dossier({job}: {job: Card['job']}) {
+  const criteria = job.matched_criteria ?? [];
+  const reason = job.match_reason || (job.decision && {keep: 'Keep', maybe: 'Maybe'}[job.decision]);
+  const hasMatch = Boolean(reason || criteria.length);
   return <>
+    {hasMatch && <section className="dossier-row dossier-match">
+      <h2 className="g-label">Finder match</h2>
+      <div>
+        {reason && <p>{reason}</p>}
+        {criteria.length > 0 && <>
+          <h3 className="g-label">Matched criteria</h3>
+          <ul role="list" aria-label="Matched criteria">
+            {criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}
+          </ul>
+        </>}
+      </div>
+    </section>}
     <section className="dossier-row"><h2 className="g-label">Brief</h2>
       <p>{job.brief || job.snapshot?.role_overview || job.snapshot?.duties[0] || 'See the employer posting for role details.'}</p>
     </section>
-    <Skills label="Required" skills={job.required_skills}/>
-    <Skills label="Preferred" skills={job.preferred_skills}/>
+    {!hasMatch && <>
+      <Skills label="Required" skills={job.required_skills}/>
+      <Skills label="Preferred" skills={job.preferred_skills}/>
+    </>}
   </>;
 }

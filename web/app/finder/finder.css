@@ -37,7 +37,7 @@
 .finder-upload :is(input[type=file],textarea) { display: block; width: 100%; margin-block: 10px; }
 .finder-upload p { font-size: var(--text-sm); margin-bottom: 8px; }
 .finder-form.rv-card { width: min(760px, 100%); padding: 0; --inset: 30px; }
-.finder-form > header, .finder-group, .finder-more > summary, .finder-count, .finder-submit {
+.finder-form > header, .finder-group, .finder-more > summary, .finder-submit {
   padding: 14px var(--inset);
   border-bottom: 1px solid var(--color-border);
 }
@@ -48,7 +48,7 @@
 .finder-form .rv-kicker { font-size: 11px; }
 .finder-group { display: grid; grid-template-columns: 124px minmax(0,1fr); align-items: baseline; }
 .finder-choices.rv-pills { margin: 0; gap: 6px; position: relative; }
-.finder-choices button, .finder-removable, .finder-controls select {
+.finder-choices button, .finder-removable, .finder-controls select, .finder-inline input[type=number] {
   min-height: 31px; padding: 5px 11px; color: var(--color-copy); font: 500 13px/18px var(--font-body);
   border: 1px solid var(--color-border); background: transparent; border-radius: var(--radius-full);
 }
@@ -64,6 +64,7 @@
 .finder-choices > button:hover, .finder-removable:hover, .finder-choices .finder-add:hover { border-color: var(--color-muted); }
 .finder-choices .finder-add { color: var(--color-muted); border-style: dashed; border-color: var(--color-control-border); }
 .finder-controls select { min-width: 0; background: var(--color-surface); }
+.finder-inline input[type=number] { width: 6em; }
 .finder-inline { display: inline-flex; max-width: 100%; gap: 8px; align-items: center; font-size: 13px; color: var(--color-muted); }
 .finder-more > summary { color: var(--color-copy); font-size: var(--text-sm); }
 .finder-more > summary span { float: right; }

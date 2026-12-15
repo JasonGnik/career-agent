@@ -56,3 +56,11 @@ def profile_summary(store, scope):
         'counts': dict(Counter(f['category'] for f in rows if usable(f))),
         'facts': judge_facts(rows),
     }
+
+
+def skill_names(facts: list[dict]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(
+        value.strip() for fact in facts if fact['key'].startswith('skills.')
+        for value in (fact['value'] if isinstance(fact['value'], list) else [fact['value']])
+        if isinstance(value, str) and value.strip()
+    ))

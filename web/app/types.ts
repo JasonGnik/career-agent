@@ -29,13 +29,16 @@ export type InterviewQuestion = { id: string; category: string; prompt: string; 
 export type FinderCriteria = {
   role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
   remote_regions: string[]; experience_levels: string[];
-  individual_contributor_only?: boolean;
+  experience_years?: number | null; years_tolerance?: number;
+  employment_types?: string[]; open_to_relocation?: boolean;
+  /** @deprecated Only present in older responses. Ignored when saving. */
+  target_count?: number;
   excluded_title_terms?: string[]; excluded_companies?: string[]; preferred_companies?: string[];
-  auto_apply_only?: boolean; prefer_startups: boolean; salary_min: number; posted_within_days: number | null; preferred_posting_days?: number | null; target_count: number; routes: string[];
+  auto_apply_only?: boolean; prefer_startups: boolean; salary_min: number; require_published_floor?: boolean; posted_within_days: number | null; preferred_posting_days?: number | null; routes: string[];
 };
 export type FinderOptions = {
   roles: Record<string, string[]>; cities: string[]; workplace: string[];
-  remote_regions: Record<string, string[]>; experience_levels: string[];
+  remote_regions: Record<string, string[]>; experience_levels: string[]; employment_types?: string[];
   posted_within: Record<string, number | null>; routes: Record<string, string>;
 };
 export type FinderProfile = {
@@ -61,6 +64,7 @@ export type Ranking = {
 export type PostingLevel = { level: string; evidence: string; people_manager: boolean };
 export type Skill = { label: string; evidence: string; reason: string; status: 'matched' | 'gap' | 'neutral' };
 export type FinderJob = Ranking & {
+  match_reason?: string; matched_criteria?: string[];
   posting_level?: PostingLevel;
   brief?: string; required_skills?: Skill[]; preferred_skills?: Skill[];
   ats?: string; employer_url?: string;

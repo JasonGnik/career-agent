@@ -13,13 +13,13 @@ from .criteria import Criteria, level_rejection
 from .levels import posting_level
 from .dossier import dossier
 from .outcome import feed_warning, finished_outcome
-from .profile import NO_PROFILE, profile_summary
+from .profile import profile_summary
 from .options import ROUTES, Selections, migrate, options
-from .queue import engine_criteria, enqueue, latest_run, saved_settings, stored_settings
+from .queue import engine_criteria, enqueue, latest_run, review_criteria, saved_settings, save_settings
 from .labels import batch_view, default_csv, load_batch, record_label
 from .ranking import preferences_view, toggle_signal
 from .runtime import live_status
-from .sources import MyGreenhouse
+from .sources import DOMAINS, MyGreenhouse
 
 
 
@@ -95,12 +95,11 @@ def finder_router(store, scope):
 
     @router.get('/status')
     def configuration():
-        status = live_status(engine_criteria(saved_settings(store, scope)).enabled_routes)
+        routes = engine_criteria(saved_settings(store, scope)).enabled_routes
+        status = live_status(routes)
         budget = store.experiment_budget()
-        if status['ready'] and budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
+        if DOMAINS.keys() & routes and status['ready'] and budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
             status.update(ready=False, message='Shared experiment allowance paused or exhausted')
-        if not profile_summary(store, scope)['facts']:
-            status.update(ready=False, message=NO_PROFILE)
         return status
 
     @router.get('/profile')
@@ -134,7 +133,9 @@ def finder_router(store, scope):
         engine = engine_criteria(body)
         validate_routes(engine)
         settings = engine if isinstance(body, Criteria) else body
-        store.put(scope, 'settings', 'finder_criteria', stored_settings(settings))
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            save_settings(db, scope, settings)
         return settings
 
     @router.post('/runs', status_code=202)
@@ -184,10 +185,10 @@ def finder_router(store, scope):
 
     @router.get('/backlog')
     def jobs():
-        criteria, today = engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()
+        criteria, today = review_criteria(store, scope), datetime.now(timezone.utc).date()
         rows, _ = backlog.rank(criteria, today, trim=False)
         fields = ('id', 'posting_level', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
-                  'rank_score', 'rank_reason', 'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
+                  'decision', 'match_reason', 'matched_criteria', 'rank_score', 'rank_reason', 'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
                   'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url')
         resolved_new = False
         for row in rows:

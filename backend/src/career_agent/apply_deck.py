@@ -41,6 +41,10 @@ from .deck_defaults import default_file
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
 from .finder.criteria import level_rejection
+from .finder.decision import decide as decide_fit, from_posting
+from .finder.preferences import load_preferences
+from .finder.seen import seen_jobs
+from .finder.profile import profile_summary, skill_names
 from .finder.levels import posting_level
 from .finder.snapshot import apply_posting_details
 from .finder.dossier import dossier
@@ -57,8 +61,8 @@ from .finder.backlog import Backlog, company_key, outside_review, rejected_ids, 
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
-from .finder.queue import engine_criteria, latest_run, saved_settings
-from .finder.profile import profile_summary
+from .finder.queue import latest_run, review_criteria
+
 from .store import Store, ident, now
 
 KIND = 'apply_card'
@@ -1032,26 +1036,35 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
     return current
 
 
-def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None):
+def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None, preferred_run=None):
     labels = labels_for(store, scope)
-    criteria = engine_criteria(saved_settings(store, scope))
+    criteria = review_criteria(store, scope)
     today = as_of or datetime.now(timezone.utc).date()
+    preferences = load_preferences(store, scope)
+    skills = skill_names(profile_summary(store, scope)["facts"])
+    seen = seen_jobs(store, scope, for_delivery=True)
     with store.db() as db:
         visible = visible_job_ids(db, scope)
-        rows = db.execute("""SELECT id, posting, overall, status FROM finder_jobs f
+        rows = db.execute("""SELECT id, posting, overall, status, run_id FROM finder_jobs f
             WHERE scope=? AND feedback IS NOT 'no' AND (status='saved' OR (? AND status='new')) AND (? IS NULL OR run_id=?)
             AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind=? AND r.id='finder-'||f.id)
             """, (scope, include_new, run_id, run_id, KIND))
         history = signals(db, scope, today)
         jobs = []
-        for job_id, posting, overall, status in rows:
+        for job_id, posting, overall, status, source_run in rows:
             if job_id in visible and labels.get(job_id, {}).get('label') != 'no':
-                job = dict(json.loads(posting), overall=overall)
-                if level_rejection(job, criteria) or (status == 'new' and outside_review(job, criteria, today)):
+                job = dict(json.loads(posting), overall=overall, source_run=source_run)
+                record = from_posting(job)
+                if seen.contains(record):
                     continue
+                result = decide_fit(record, criteria, today, preferences, skills)
+                if result.decision == 'cut':
+                    continue
+                job.update(result.card())
                 job.update(review_score(job, job_id, history))
+                seen.add(record)
                 jobs.append((job_id, job))
-    jobs.sort(key=lambda row: review_sort_key(row[1], row[0]))
+    jobs.sort(key=lambda row: review_sort_key(row[1], (row[1]['source_run'] != preferred_run, row[0])))
     return [job_id for job_id, _ in jobs]
 
 
@@ -1059,9 +1072,9 @@ def queue_weekly_jobs(store, scope, *, as_of: date, verify_live):
     return _queue_weekly_jobs(store, scope, as_of, lambda: as_of, verify_live)
 
 
-def _queue_weekly_jobs(store, scope, today, clock, verify_live):
+def _queue_weekly_jobs(store, scope, today, clock, verify_live, preferred_run=None):
     monday = week_start(clock())
-    ids = saved_ids(store, scope, include_new=True, as_of=today)
+    ids = saved_ids(store, scope, include_new=True, as_of=today, preferred_run=preferred_run)
     with store.db() as db:
         used = weekly_ids(db, scope, monday)
     ids = [job_id for job_id in ids if job_id not in used]
@@ -1106,7 +1119,7 @@ def queue_found_jobs(store, scope, *, run_id=None):
             return enabled and posting_live(client, job.get('employer_url') or job['url'])
 
         # Finder evaluates posting windows in UTC. Only the weekly quota rolls over in Chicago.
-        return _queue_weekly_jobs(store, scope, datetime.now(timezone.utc).date(), chicago_today, verify_live)
+        return _queue_weekly_jobs(store, scope, datetime.now(timezone.utc).date(), chicago_today, verify_live, preferred_run=run_id)
 
 
 def save_finder_job(backlog, job_id, note):
@@ -1184,7 +1197,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                 and card.get('reason') == 'Employer emailed a security code; not submitted.'):
             card['reason'] = EMAIL_VERIFICATION_REASON
         card['job'] = {k:job.get(k) for k in ('company','company_type','company_size','title','location','url','employer_url','ats',
-                                               'overall','rank_score','rank_reason','band','employment_type','salary','remote_status','posted_at')}
+                                               'overall','rank_score','rank_reason','decision','match_reason','matched_criteria','band','employment_type','salary','remote_status','posted_at')}
         card['job']['posting_level'] = asdict(posting_level(job))
         form_to_review = None
         if card['status'] == 'needs_manual' and eligible and drafting:
@@ -1241,15 +1254,17 @@ def cache_prepared_review(store, scope, job_id):
     with store.db() as db:
         row = db.execute("SELECT assessment,strengths,gaps FROM finder_jobs WHERE scope=? AND id=?",
                          (scope, job_id)).fetchone()
-    project_reviews(store, scope, [card], engine_criteria(saved_settings(store, scope)),
+    project_reviews(store, scope, [card], review_criteria(store, scope),
                     {job_id: tuple(row)} if row else {}, {card['id']: store.get(scope, 'application', card['id'])})
 
 
 def deck(store, scope):
     cards = store.all(scope, KIND)
-    criteria = engine_criteria(saved_settings(store, scope))
+    criteria = review_criteria(store, scope)
     today = datetime.now(timezone.utc).date()
     labels = labels_for(store, scope)
+    preferences = load_preferences(store, scope)
+    skills = skill_names(profile_summary(store, scope)["facts"])
     with store.db() as db:
         history = signals(db, scope, today)
         run = latest_run(db, scope)
@@ -1270,6 +1285,11 @@ def deck(store, scope):
             if job_id not in visible or job_id in rejected:
                 continue
             job = json.loads(posting)
+            if job_id in by_id and 'route' in job and 'board' in job:
+                result = decide_fit(from_posting(job), criteria, today, preferences, skills)
+                by_id[job_id].update(result.card(), band=verdict_band(result.score))
+                if result.decision == 'cut':
+                    outside.add(job_id)
             if level_rejection(job, criteria) or (job_id in by_id and level_rejection(by_id[job_id], criteria)):
                 above_level.add(job_id)
                 outside.add(job_id)

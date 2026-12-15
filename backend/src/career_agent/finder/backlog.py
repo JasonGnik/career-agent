@@ -13,7 +13,11 @@ from .criteria import level_rejection, CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, J
 from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
 from .ranking import record_feedback, review_score, review_sort_key, signals
-from .model import Scores, verdict_band
+from .model import verdict_band
+from .decision import decide, from_posting
+from .preferences import load_preferences
+from .seen import seen_jobs
+from .profile import profile_summary, skill_names
 
 SEEN = 'already considered in this run'
 LISTED = 'already in your list'
@@ -118,7 +122,7 @@ class Backlog:
             if migrate or 'feedback_at' not in columns or 'job_key' not in columns or 'normalized_company' not in columns:
                 for row in db.execute('SELECT id, posting FROM finder_jobs'):
                     job = json.loads(row['posting'])
-                    identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''))
+                    identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''), location=job.get('location'))
                     db.execute('UPDATE finder_jobs SET job_key=?,normalized_company=? WHERE id=?',
                                (identity, company_key(job['company']), row['id']))
 
@@ -186,7 +190,7 @@ class Backlog:
             if any(canonical_posting(url) == key for url in urls if url):
                 return APPLIED
             if company_key(job.get('company') or '') == company:
-                if identity and job.get('title') and job_key(job['company'], job['title'], job.get('url')) == identity:
+                if identity and job.get('title') and job_key(job['company'], job['title'], job.get('url'), location=job.get('location')) == identity:
                     return APPLIED
         if match:
             return SKIPPED if match['status'] == 'skipped' else LISTED
@@ -200,8 +204,8 @@ class Backlog:
             return self.known(db, key, company, identity)
 
     def save(self, run_id, job, key, company, rules=(), *, eligibility_unverified=True, employer=None,
-             identity=None):
-        identity = identity or job_key(job.company, job.title, job.url, job.provider_id)
+             identity=None, decision=None):
+        identity = identity or job_key(job.company, job.title, job.url, job.provider_id, location=job.location)
         employer_key = canonical_posting((employer or {}).get('employer_url') or job.url)
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -210,11 +214,16 @@ class Backlog:
                 return None
             assessment = dict(criteria_checks=[check.model_dump() for check in rules],
                               eligibility_unverified=eligibility_unverified)
+            if decision:
+                assessment.update(decision.card())
             row = db.execute("""INSERT INTO finder_jobs
                 (scope,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,created_at,assessment,
                  employer_key) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
                 (self.scope, run_id, key, company, company, identity, job.route,
                  json.dumps({**asdict(job), **(employer or {})}), now(), json.dumps(assessment), employer_key)).fetchone()
+            if decision and row:
+                db.execute("UPDATE finder_jobs SET overall=?, score=?, tier=?, reason=? WHERE scope=? AND id=?",
+                           (decision.score, decision.score, verdict_band(decision.score), decision.reason, self.scope, row[0]))
             return row[0] if row else None
 
     def score(self, job_id, job, judgment):
@@ -257,30 +266,36 @@ class Backlog:
             return db.execute('SELECT count(*) FROM finder_jobs WHERE scope=? AND run_id=? AND id<=?',
                               (self.scope, run_id, job_id)).fetchone()[0]
 
-    def rank(self, criteria, today, *, trim=True):
+    def rank(self, criteria, today, *, trim=True, skills=None):
+        if skills is None:
+            skills = skill_names(profile_summary(self.store, self.scope)["facts"])
+        prefs = load_preferences(self.store, self.scope)
+        seen = seen_jobs(self.store, self.scope)
         with self.store.db() as db:
             rows = []
-            visible = visible_job_ids(db, self.scope)
             history = signals(db, self.scope, today)
+            visible = visible_job_ids(db, self.scope)
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                      (self.scope,)):
                 if stored['id'] not in visible:
                     continue
                 row = dict(stored)
                 posting = json.loads(row.pop('posting'))
-                if level_rejection(posting, criteria) or (row['status'] == 'new' and outside_review(posting, criteria, today)):
+                job = from_posting(posting)
+                if seen.contains(job):
+                    continue
+                result = decide(job, criteria, today, prefs, skills)
+                if result.decision == 'cut':
                     continue
                 row.update(posting, posting_level=asdict(posting_level(posting)))
                 assessment = row.pop('assessment')
                 row.update(json.loads(assessment) if assessment else {
                     'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
-                row.update(review_score(row, row['id'], history))
+                row.update(result.card())
+                row.update(review_score(row, row["id"], history))
                 row['location'] = display_location(row['location'])
-                row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
-                row['band'] = verdict_band(row['overall']) if row['scores'] else None
-                for field in ('strengths', 'gaps'):
-                    row[field] = json.loads(row[field]) if row[field] else []
+                row.update(scores=None, band=verdict_band(result.score), strengths=[], gaps=[])
                 row['startup'] = (row['company_type'] == 'startup' if row.get('company_type')
                                   else bool(row.get('startup_evidence')))
                 rows.append(row)

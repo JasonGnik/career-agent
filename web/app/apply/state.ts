@@ -7,6 +7,7 @@ export type Answer = {value: Value; source: string; reason: string; needs_review
   evidence?: {quote?: string; source_kind?:string; source_ref?:string; source_url?:string; id?:string; finder_id?:number}[]};
 export type Card = {has_form?: boolean; finder_id: number; version: number; deferred_at?:string; status: string; reason: string; offline?: boolean; cost_usd?: number; held_usd?: number;
   job: Ranking & {brief?: string; required_skills?: Skill[]; preferred_skills?: Skill[];
+    decision?: 'keep' | 'maybe'; match_reason?: string; matched_criteria?: string[];
     posting_level?: PostingLevel;
     company_type?: string | null; company_size?: string | null; title: string; company: string; location: string; url: string; employer_url?: string; ats?: string; web_fill_supported?: boolean; employment_type?: string;
     salary?: string; overall?: number | null; band?: string; snapshot?: JobSnapshot & {role_overview?: string; work_arrangement?: string};

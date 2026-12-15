@@ -2,15 +2,16 @@
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any, Iterable
 
-from ..experience import OPTIONAL, experience_evidence
+from ..experience import NUMBER, OPTIONAL, experience_evidence, year_bands
 
 LEVELS = {'Internship': 1, 'Entry': 2, 'Associate': 3, 'Mid-Senior': 12, 'Director': None, 'Executive': None}
 RANK = {level: i for i, level in enumerate(LEVELS)}
 
 
-def highest(levels):
-    return max((level for level in levels if level in LEVELS), key=RANK.get, default=None)
+def highest(levels: Iterable[str]) -> str | None:
+    return max((level for level in levels if level in LEVELS), key=RANK.__getitem__, default=None)
 
 
 @dataclass(frozen=True)
@@ -20,116 +21,224 @@ class PostingLevel:
     people_manager: bool
     years: int | None
 
+    @property
+    def stated_level(self) -> str | None:
+        """Numeric minima alone say nothing about the lowest level a user will accept."""
+        return self.level if self.evidence.startswith(('site says ', 'title says ', 'posting says ')) else None
 
-PEOPLE_TITLE = re.compile(
-    r'\b(?:group (?:\w+ ){0,3}manager|manager of|manager[, ]+engineering|'
-    r'(?:engineering|regional|general|district|area|store|branch|department|people|team|plant|site|shift)'
-    r' (?:operations |sales |service )?manager|manager (?:ii+|iv|vi*|ix|x|[2-9]|\d{2,})|supervisor|team lead|head of|'
-    r'director|vice[- ]president|[es]?vp|chief (?:\w+ ){1,3}officer|ceo|cto|cfo|coo|cio|cmo)\b', re.I)
-TITLE = {
-    'Executive': re.compile(r'\b(?:chief|[es]?vp|vice[- ]president|president|ceo|cto|cfo|coo|cio|cmo)\b', re.I),
-    'Director': re.compile(r'\b(?:director|head of)\b', re.I),
-    'Mid-Senior': re.compile(r'\b(?:senior|sr|staff|principal|lead(?! generation)|mid[- ]level|mid[- ]senior|iii|iv)\b', re.I),
-    'Associate': re.compile(r'\bassociate\b', re.I),
-    'Entry': re.compile(r'\b(?:entry[- ]level|junior|jr|new[- ]grad(?:uate)?s?|early[- ]career)\b', re.I),
-    'Internship': re.compile(r'\bintern(?:ships?)?\b', re.I),
+    def matches_selection(self, selected: set[str], title: str, targets: Iterable[str]) -> bool:
+        """Use a ceiling for inferred title ranks and exact matches for explicit stages."""
+        if not selected or not self.stated_level or self.level in selected:
+            return True
+        if self.level == 'Entry':
+            return 'Associate' in selected
+        if not self.evidence.startswith('title says ') or self.level == 'Internship':
+            return False
+        if re.search(r'\bmid[- ](?:level|senior)\b', title, re.I):
+            return False
+        if any(RANK[self.level] <= RANK[level] for level in selected):
+            return True
+        if self.level == 'Associate' and 'Entry' in selected:
+            return True
+        # A selected occupational title can carry different ranks at different employers.
+        if selected <= {'Internship', 'Entry', 'Associate'} or re.search(r'\b(?:senior|sr|chief|vp|staff)\b', title, re.I):
+            return False
+        normalized = ' '.join(re.findall(r'\w+', title.casefold()))
+        for target in targets:
+            phrase = ' '.join(re.findall(r'\w+', target.casefold()))
+            if not re.search(r'\b(?:head of \w+|executive director|(?:lead|principal) \w+)\b', phrase):
+                continue
+            if normalized == phrase or normalized.startswith(phrase + ' '):
+                return True
+        return False
+
+
+def within_years_window(required_years: int | None, user_years: float | None, tolerance: float = 0) -> bool:
+    """A minimum below the user's experience always fits. Missing evidence passes."""
+    return required_years is None or user_years is None or required_years <= user_years + max(0, tolerance)
+
+
+def management_evidence(text: str) -> None:
+    """Retained for compatibility. Management language cannot disqualify a posting."""
+    return None
+
+
+_CHIEF = r'chief of (?!staff\b)\w+'
+_TAGS = {
+    'Internship': r'intern(?:ship)?',
+    'Entry': r'entry(?: level)?|junior|early career|new grad(?:uate)?|graduate',
+    'Associate': r'associate',
+    'Mid-Senior': r'mid(?: senior)?|middle|senior|staff|principal|experienced|intermediate',
+    'Director': r'director|head of',
+    'Executive': rf'executive|vice president|[es]?vp|c level|{_CHIEF}',
 }
-PEOPLE = re.compile(
-    r'\b(?:direct reports?|team[- ]management|people[- ](?:manage(?:ment|r)|leadership)|personnel management|staff supervision|'
-    r'supervisory (?:experience|responsibilities)|player[- ]coach|(?:develop|build) a team of|'
-    r'(?:productivity|performance) of \w+ on (?:their|your) team|'
-    r'(?:lead|manage|supervise)s? the [\w-]+ staff|coach and develop \d+(?:[–-]\d+)? [\w-]+ \w+|'
-    r'manag(?:es?|ing) (?:cross-functional|project) teams?|supervision to (?:a number of|the team)|'
-    r'supervision, hiring and training staff|supervise and provide leadership to|'
-    r'(?:manage|lead|supervise) (?:a |the )?(?:[\w-]+ ){0,3}team of \d+|'
-    r'(?:conduct|perform|deliver) (?:annual )?performance reviews|'
-    r'(?:manag(?:e[sd]?|ing)|lead(?:s|ing)?|supervis(?:e[sd]?|ing|ion of)|oversee(?:s|ing)?) '
-    r'(?:(?:and |& )(?:mentor|develop|coach|train|inspire)(?:ing)? )?'
-    r'(?:projects, )?(?:(?:a|an|the|our|your|my|that|one|two|three|four|five|six|seven|eight|nine|ten|\d+) )?'
-    r'(?:(?:small|large|growing|dedicated|remote|regional|global(?:ly)?|distributed|technical|field|'
-    r'engineering|sales|customer|experience|revenue|generating|high-performing|product|software|implementation) ){0,3}'
-    r'(?:teams?(?![’\x27]s| (?:meetings?|projects?|workflows?|priorities|calendar|performance))|'
-    r'staff|employees|coaches|engineers|associates|analysts|managers|personnel|people))\b', re.I)
-NEGATED = re.compile(r"\b(?:no|zero|without|not|never|doesn['’]t|won['’]t|don['’]t|grow into|absence of|0)\b[^.;!?]{0,38}$", re.I)
-SENIOR_TEXT = re.compile(
-    r'\b(?:not (?:an? )?(?:entry[- ]level|junior|new[- ]grad(?:uate)?)|no (?:entry[- ]level|junior) candidates|'
-    r'is(?: considered)? (?:an? )?(?:mid[- ]level|senior)(?: [\w-]+){0,5} (?:role|position)|'
-    r'the senior (?:[\w-]+ ){0,3}(?:manager|engineer|analyst|consultant) is responsible|'
-    r'(?:looking for|seeking) an? (?:[\w-]+ ){1,5}(?<!to )lead|'
-    r'(?:seniority|experience) level: (?:mid[- ]senior|mid[- ]level|senior|staff|principal)|'
-    r'(?:role|position) is (?:open at )?(?:senior|staff|principal)|'
-    r'(?:you will be|serves? as) the senior (?:technical )?(?:owner|expert|lead)|'
-    r'senior or staff[- ]level|IC[5-9]|mid[- ]level to senior|(?:mid|senior|staff|principal)[- ](?:level )?(?:individual[- ]contributor|IC|role|position|opportunity)|'
-    r'(?:seeking|looking for|hiring|as) (?:an? |our )(?:[\w-]+ ){0,4}(?<!to )(?:senior|sr\.?|staff|principal|lead) '
-    r'(?:[\w-]+ ){0,3}(?:manager|engineer|analyst|consultant|architect|developer))\b', re.I)
+_TAG = re.compile(r'\b(?:seniority|experience) level\s*:?\s*'
+                  r'(mid[- ]senior|mid|entry|early[- ]career|junior|associate|internship|senior|director|executive)\b', re.I)
+_STAFF_TIER = r'staff(?=[- ](?:level|(?:[\w-]+ ){0,3}(?:engineer|developer|architect|scientist|designer|(?:product|project|program) manager))\b)'
+_TITLE = {
+    'Internship': r'intern(?:ships?)?',
+    'Entry': r'entry[- ]level|junior|jr|new[- ]grad(?:uate)?s?|early[- ]career',
+    'Executive': (rf'executive director|{_CHIEF}|chief (?:\w+ ){{0,3}}officer|[es]?vp|'
+                  r'vice[- ]president|president|ceo|cto|cfo|coo|cio|cmo'),
+    'Director': r'director|head of',
+    'Mid-Senior': (r'senior(?! living| care| services| citizens?)|sr|principal|'
+                   rf'{_STAFF_TIER}|lead(?=\s+\w)(?! generation| gen\b| development)|mid[- ]level|mid[- ]senior|iii|iv'),
+    'Associate': r'associate',
+}
+_STAFF_OCCUPATION = re.compile(
+    r'\b(?:chief of staff|staff (?:accountant|nurse|assistant|pharmacist|attorney|writer|auditor|'
+    r'therapist|physician|member|coordinator|technician|counsel|RN)|support staff)\b', re.I)
+_SCOPE = re.compile(
+    r'\b(?:(?:this|the) (?:role|position|opportunity) is (?:open at )?(?:an? )?|'
+    r'(?:seeking|looking for|hiring) (?:an? |our )?|this is (?:an? )?)'
+    rf'(director|head of|{_CHIEF}|vice president|vp|executive[- ]level|senior|mid[- ]level|'
+    rf'{_STAFF_TIER}|principal|entry[- ]level|early[- ]career|junior)'
+    r'(?! (?:stakeholders?|leadership|staff|leaders?|management|living|care|citizens?)\b)\b', re.I)
 
 
-LEADERSHIP_TEXT = re.compile(
-    r'\b(?:(?:seniority|experience) level: |(?:role|position) is (?:an? )?|(?:seeking|hiring|looking for) an? )'
-    r'(director|vice president|vp|head of|executive(?! assistant| account))\b|\b(director|executive)[- ]level (?:role|position)\b', re.I)
+def _site_level(tag: str) -> str | None:
+    normalized = re.sub(r'[-–—_/\s]+', ' ', tag.casefold()).strip().removesuffix(' level')
+    return next((level for level, pattern in _TAGS.items() if re.fullmatch(pattern, normalized)), None)
 
 
-def management_evidence(text):
-    for match in PEOPLE.finditer(text):
-        before = text[max(0, match.start() - 45):match.start()]
-        if NEGATED.search(before) or re.search(r'\b(?:engineers|managers|directors) $', before, re.I):
-            continue
-        if re.match(r'\s*[:–-]?\s*(?:none|zero|0|N/A|through change|and convincing)\b', text[match.end():], re.I):
-            continue
-        if re.match(r' (?:not required|is not required|preferred|is a plus|are not required|is preferred)\b', text[match.end():], re.I):
-            continue
-        if re.match(r' (?:members? )?(?:meeting|coordination|collaboration|workflows?)\b', text[match.end():], re.I):
-            continue
-        return match[0]
+def posting_level(job: object) -> PostingLevel:
+    def field(name: str) -> Any:
+        return job.get(name) if isinstance(job, dict) else getattr(job, name, None)
 
-
-def posting_level(job):
-    fields = job if isinstance(job, dict) else vars(job)
-    return _infer(fields.get('title') or '', fields.get('description') or '', fields.get('experience_years_min'))
+    return _infer(field('title') or '', field('description') or '', field('experience_years_min'),
+                  field('site_seniority') or '')
 
 
 @lru_cache(maxsize=2048)
-def _infer(title, description, source_years):
+def _infer(title: str, description: str, source_years: int | None, site_seniority: str = '') -> PostingLevel:
+    band = required_band(description, source_years)
+    years = band[0] if band else None
+
+    def result(level: str, evidence: str = '') -> PostingLevel:
+        if band and band[0] != band[1]:
+            span = f'{band[0]}–{band[1]} years required'
+            evidence = f'{evidence} · {span}' if evidence else span
+        elif not evidence and years is not None:
+            unit = 'year' if years == 1 else 'years'
+            evidence = f'{years} {unit} required'
+        return PostingLevel(level, evidence, False, years)
+
     text = ' '.join(description.replace('*', '').split())
-    title = re.split(r'\bassistant to\b', title, flags=re.I)[0]
-    people = PEOPLE_TITLE.search(title)
-    management = None if people else management_evidence(text)
-    years = required_band(description, source_years)
-    upper = years[1] if years else None
-    signals = [('Unknown', '')]
-    for level, pattern in TITLE.items():
-        if match := pattern.search(title):
-            signals.append((level, f'title says {match[0]}'))
-            break
-    if people:
-        signals.append(('Mid-Senior', f'title says {people[0]}'))
-    if management:
-        signals.append(('Mid-Senior', f'posting says {management}'))
-    if match := LEADERSHIP_TEXT.search(text):
-        level = 'Director' if (match[1] or match[2]).lower() in ('director', 'head of') else 'Executive'
-        signals.append((level, f'posting says {match[0]}'))
-        management = match[0]
-    for match in SENIOR_TEXT.finditer(text):
-        if not NEGATED.search(text[max(0, match.start() - 25):match.start()]):
-            signals.append(('Mid-Senior', f'posting says {match[0]}'))
-            break
-    if years:
-        lower, upper = years
-        label = str(lower) if lower == upper else f'{lower}–{upper}'
-        level = next(level for level in ('Entry', 'Associate', 'Mid-Senior', 'Director')
-                     if LEVELS[level] is None or upper <= LEVELS[level])
-        if not (upper <= LEVELS['Internship'] and TITLE['Internship'].search(title)):
-            unit = 'year' if upper == lower == 1 else 'years'
-            signals.append((level, f'{label} {unit} required'))
-    level, evidence = max(signals, key=lambda s: RANK.get(s[0], -1))
-    return PostingLevel(level, evidence, bool(people or management), upper)
+    ambiguous_staff = site_seniority.strip().casefold() == 'staff' and _STAFF_OCCUPATION.search(title)
+    if not ambiguous_staff and (level := _site_level(site_seniority)):
+        return result(level, f'site says {site_seniority}')
+    if tag := _TAG.search(text):
+        if level := _site_level(tag[1]):
+            return result(level, f'posting says {tag[0]}')
+
+    title = re.split(r'\b(?:assistant|support|coordinator) (?:to|for)\b|\breporting to\b', title, flags=re.I)[0]
+    for level, pattern in _TITLE.items():
+        if match := re.search(rf'\b(?:{pattern})\b', title, re.I):
+            return result(level, f'title says {match[0]}')
+
+    text = re.sub(r"\b(?:not|never|no|isn['’]t) (?:an? )?(?:senior|mid|staff|principal|director|executive)\b", '', text, flags=re.I)
+    for match in _SCOPE.finditer(text):
+        if re.search(r"\b(?:not|never|no|isn't|aren't)\s*$", text[:match.start()], re.I):
+            continue
+        if level := _site_level(match[1]):
+            return result(level, f'posting says {match[0]}')
+    if match := re.search(r'\b(director|executive)[- ]level (?:role|position|opportunity)\b', text, re.I):
+        return result(match[1].title(), f'posting says {match[0]}')
+    if match := re.search(r'\b(?:not (?:an? )?(?:entry[- ]level|junior)|no (?:entry[- ]level|junior) candidates|'
+                          r'(?:senior|mid|staff|principal)[- ](?:level )?(?:role|position|individual contributor)|IC[5-9])\b',
+                          text, re.I):
+        return result('Mid-Senior', f'posting says {match[0]}')
+    if years is None:
+        return PostingLevel('Unknown', '', False, None)
+    level = next(level for level in ('Entry', 'Associate', 'Mid-Senior', 'Director')
+                 if LEVELS[level] is None or years <= LEVELS[level])
+    return result(level)
 
 
-def required_band(description, source_years=None):
-    rows = experience_evidence({'description': description}, for_finder=True)
-    bands = [(r['years'], r['upper']) for r in rows if not r.get('uncertain')]
+_SOFT = re.compile(
+    r"\b(?:up to|at most|no more than|maximum|or less|or fewer|or (?:\w+ )?equivalent|less than|not (?:strictly )?(?:required|necessary)|"
+    r"optional|helpful|advantageous|ideal|would be|a bonus|an asset|a plus|nice to have|"
+    r"(?:team|company|firm|organization) (?:with|has|brings)|"
+    r"no (?:prior |work |professional )?experience|in lieu of|instead of|may substitute|can substitute)\b", re.I)
+_DEGREE = re.compile(r"\b(?:degree|diploma|bachelor|master|doctorate|ph\.?d|[bm]\.?[as]|mba)\b", re.I)
+_OR = re.compile(r'\bor\b(?!\s+more\b)', re.I)
+_DURATION = re.compile(r'\b(?:years?|yrs?)\b', re.I)
+
+
+def _qualification_text(description: str) -> str:
+    description = re.sub(rf'\bbetween\s+({NUMBER})\s+and\s+({NUMBER})(?=\s*(?:years?|yrs?)\b)',
+                         r'\1-\2', description, flags=re.I)
+    description = re.sub(rf'\b({NUMBER})\s+(?:years?|yrs?)\s*(?:to|[-–—])\s*({NUMBER})(?=\s*(?:years?|yrs?)\b)',
+                         r'\1-\2', description, flags=re.I)
+    description = re.sub(r'^([ \t*•-]*)(?=\d+\s*\+\s*(?:years?|yrs?)\b)', r'\1Experience: ',
+                         description, flags=re.I | re.M)
+    description = re.sub(r'\bor equivalent(?: experience)?\s+and\s+(?=\d)', 'and ', description, flags=re.I)
+    description = re.sub(r'^\s*(?:requirements|must[- ]haves?)\s*:', 'Required:', description, flags=re.I | re.M)
+    description = re.sub(r'\b(?:optional|good to have|a plus|preferred skills and experience)\s*:\s*',
+                         'Preferred:\n', description, flags=re.I)
+    text = re.sub(r'\b(?:B\.?[AS]|M\.?[AS]|MBA)\b\.?(?=\s*(?:with|and|plus|\+|or|,|\d))',
+                  lambda m: 'Bachelor' if m[0][0].lower() == 'b' else 'Master', description)
+    text = re.sub(r"\b(bachelor|master|doctorate|ph\.?d)(?:['’]s)?(?: degree)?\s*(?:with|and|plus|\+)\s*(?=\d)",
+                  r'\1 experience: ', text, flags=re.I)
+    text = re.sub(r'(?:\(|,\s*|\band\s+|\bwith\s+)(?:an? )?(?:MBA|degree|certification|licen[cs]e|'
+                  r"bachelor['’]s(?: degree)?|master['’]s(?: degree)?) (?:strongly )?preferred\b\)?",
+                  '', text, flags=re.I)
+    text = re.sub(r'\((?![^()\n]*\b(?:years?|yrs?)\b)[^()\n]{1,80}\b(?:experience|skills?|knowledge|background|certification)'
+                  r'\s+(?:(?:is|are|strongly) )?(?:a plus|preferred|desirable|helpful)\s*\)', '', text, flags=re.I)
+    # Keep qualifiers local even when the shared parser returns a whole line as its quote.
+    text = re.sub(r'(?<=required)(?:,|\s+and)\s+|;\s*|(?<!yrs)(?<!yr)\.\s+(?=[A-Z0-9])|'
+                  r',\s*(?=[^\d,.;\n]{1,50}\bexperience (?:strongly )?preferred\b)|'
+                  r'[,(]\s*(?=(?:ideally|preferably)\b)|'
+                  r'[,(]\s*(?=\d+\+?\s*(?:years?|yrs?)[^,.;\n]{0,60}\b(?:preferred|required)\b)',
+                  '\n', text, flags=re.I)
+    return re.sub(r'\s+or\s+', ' or ', text, flags=re.I)
+
+
+def _alternative_floor(routes: list[str]) -> tuple[int, int] | None:
+    floors = []
+    for route in routes:
+        parts = route.strip(' ,').split(',')
+        if not all(_DEGREE.search(part) and _DURATION.search(part) for part in parts):
+            parts = [route]
+        for part in parts:
+            bands = list(year_bands(part.strip(' ,')))
+            if not bands:
+                return None
+            floors.append(max(bands))
+    return min(floors)
+
+
+def required_band(description: str, source_years: int | None = None) -> tuple[int, int] | None:
+    """Use the strongest definite floor across independent requirements."""
+    text = _qualification_text(description)
+    bands: list[tuple[int, int]] = []
+    education_routes: dict[str, tuple[int, int]] = {}
+    degree_without_floor = any(
+        _DEGREE.search(line) and re.search(r'\bno (?:prior )?experience\b', line, re.I)
+        and not OPTIONAL.search(line) for line in text.splitlines()
+    )
+    for row in experience_evidence({'description': text}, for_finder=True):
+        quote = row['quote']
+        if _SOFT.search(quote) or OPTIONAL.search(quote):
+            continue
+        routes = _OR.split(quote)
+        band = (row['years'], row['upper'])
+        if len(routes) > 1 and all(_DURATION.search(r) or _DEGREE.search(r) for r in routes):
+            alternative = _alternative_floor(routes)
+            if alternative is None:
+                continue
+            band = alternative
+        elif row.get('uncertain'):
+            continue
+        if _DEGREE.search(quote):
+            # Within one degree path, specialty years can be a subset of the total.
+            education_routes[quote] = max(band, education_routes.get(quote, band))
+        else:
+            bands.append(band)
+    if education_routes and not degree_without_floor:
+        bands.append(min(education_routes.values()))
     if bands:
-        return max(bands, key=lambda band: band[1])
-    if source_years is not None and not rows and not OPTIONAL.search(description):
+        return max(bands)
+    if source_years is not None and not (_DURATION.search(text) or OPTIONAL.search(text) or _SOFT.search(text)):
         return source_years, source_years
     return None

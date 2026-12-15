@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from ..ats_locations import label_country
 from ..employer_boards import words
@@ -29,7 +29,18 @@ class Criteria(BaseModel):
     seed_titles: list[Term] = Field(default_factory=list)
     locations: list[Term] = Field(default_factory=list)
     local_workplace: list[Literal['On-site', 'Hybrid']] | None = None
-    individual_contributor_only: bool = False
+    experience_years: int | None = Field(default=None, ge=0)
+    years_tolerance: int = Field(default=2, ge=0)
+    employment_types: list[Term] = Field(default_factory=list)
+    open_to_relocation: bool = False
+
+    @model_validator(mode='before')
+    @classmethod
+    def retire_management_filter(cls, values):
+        if isinstance(values, dict) and 'individual_contributor_only' in values:
+            return {k: v for k, v in values.items() if k != 'individual_contributor_only'}
+        return values
+
     experience_levels: list[Term] = Field(default_factory=list)
     selection_guidance: list[str] = Field(default_factory=list)
     preference_checks: list[Term] = Field(default_factory=list)
@@ -42,6 +53,7 @@ class Criteria(BaseModel):
     prefer_startups: bool = False
     preferred_companies: list[Term] = Field(default_factory=list)
     excluded_companies: list[Term] = Field(default_factory=list)
+    require_published_floor: bool = False
     salary_min: int | None = Field(default=None, ge=0)
     # Optional. Entry/Associate searches can veto a pay band that *starts* at or above this.
     # Off by default: a high floor is not treated as senior on its own.
@@ -119,6 +131,8 @@ class JobRecord:
     company_size: str | None = None
     apply_url: str = ''
     direct_apply: bool = False
+    site_seniority: str = ''
+    skills: tuple[str, ...] = ()
 
 
 def posting_day(posted_at):
@@ -297,21 +311,26 @@ def site_named(location):
                for p in parts)
 
 
-def years_limit(criteria):
+def years_limit(criteria: Criteria) -> int | None:
     maximum = LEVELS.get(highest(criteria.experience_levels))
+    if criteria.experience_years is not None:
+        # The settings adapter copies the level default into max_years_required.
+        window = criteria.experience_years + criteria.years_tolerance
+        if criteria.max_years_required is None or criteria.max_years_required == maximum:
+            return window
+        return min(window, criteria.max_years_required)
     return min((n for n in (maximum, criteria.max_years_required) if n is not None), default=None)
 
 
-def level_rejection(job, criteria):
-    if not (criteria.individual_contributor_only or criteria.experience_levels or criteria.max_years_required is not None):
+def level_rejection(job, criteria: Criteria) -> str | None:
+    selected = RANK.keys() & criteria.experience_levels
+    if not (criteria.experience_years is not None or selected or criteria.max_years_required is not None):
         return None
     assessment = posting_level(job)
-    if criteria.individual_contributor_only and assessment.people_manager:
-        return 'people manager: ' + assessment.evidence
-    maximum = highest(criteria.experience_levels)
-    if maximum and assessment.level == 'Internship' and 'Internship' not in criteria.experience_levels:
-        return 'excluded employment type: internship'
-    if maximum and RANK.get(assessment.level, -1) > RANK[maximum]:
+    title = job.get('title') if isinstance(job, dict) else getattr(job, 'title', '')
+    if not assessment.matches_selection(selected, title or '', [*criteria.target_roles, *criteria.seed_titles]):
+        if assessment.level == 'Internship':
+            return 'excluded employment type: internship'
         return f'{assessment.level}: {assessment.evidence}'
     limit = years_limit(criteria)
     if limit is not None and assessment.years is not None and assessment.years > limit:
@@ -330,12 +349,15 @@ def rule_checks(job, criteria, today):
         add('Location and remote work', met, 'Remote · hiring region unstated' if met is None else display_location(job.location) or 'Remote')
     else:
         known = job.location.strip().casefold() not in ('', 'unknown')
-        add('Location and remote work', location_match(job, criteria) if known else None, display_location(job.location) or 'Location not stated')
+        met = location_match(job, criteria) if known else None
+        if met is False and not site_named(job.location) and not onsite_evidence(job):
+            met = None
+        add('Location and remote work', met, display_location(job.location) or 'Location not stated')
     if (limit := years_limit(criteria)) is not None:
         years = posting_level(job).years
         add(f'Up to {limit} years required',
             None if years is None else years <= limit,
-            'No definite minimum stated' if years is None else f'{years} years at top of required band')
+            'No definite minimum stated' if years is None else f'{years} years minimum required')
     text = f'{job.company} {job.location} {job.title} {job.description}'
     for term in criteria.dealbreakers:
         hit = contains_term(text, term)
@@ -358,10 +380,16 @@ TALENT_POOL = re.compile(r'\b(?:talent pool|future opportunities|join our talent
 
 
 def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None):
+    from .decision import decide
+    from .preferences import FinderPreferences
+
+    result = decide(job, criteria, today, FinderPreferences())
+    return result.reason.removeprefix('Cut: ') if result.decision == 'cut' else None
+
+
+def exclusion(job: JobRecord, criteria: Criteria, today: date) -> str | None:
     if demo_board(job.company, job.company_token, job.url) or demo_board(token=job.board, url=job.apply_url):
         return 'demo or test employer board'
-    if not matches_title(job.title, title_patterns(criteria) if patterns is None else patterns):
-        return 'title outside configured and rewritten titles'
     if criteria.posted_within_days is not None:
         # Unknown dates stay eligible; only a known out-of-window or future date is rejected.
         if job.posted_at and not within_window(job.posted_at, criteria.posted_within_days, today):
@@ -382,20 +410,10 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
         if normalized and (contains_term(title, normalized) or
                            (normalized == 'intern' and re.search(r'\binternships?\b', title))):
             return f'excluded title term: {phrase}'
-    if not location_match(job, criteria):
-        if is_remote(job):
-            return 'remote hiring region outside configured regions' if criteria.remote_ok else 'remote excluded'
-        return 'location outside configured locations'
     text = f'{job.title}\n{job.description}'
-    if not job.description.strip():
-        return 'missing employer description'
     for term in criteria.dealbreakers:
         if contains_term(f'{job.company}\n{job.location}\n{text}', term):
             return f'dealbreaker: {term}'
-    if criteria.salary_min:
-        maximum = annual_maximum(job)
-        if maximum is not None and maximum < criteria.salary_min:
-            return f'annual USD base pay maximum ${maximum:,.0f} below floor ${criteria.salary_min:,}'
     for term in criteria.must_have_keywords:
         if not contains_term(text, term):
             return f'missing required keyword: {term}'
@@ -403,7 +421,7 @@ def rejection(job: JobRecord, criteria: Criteria, today: date, *, patterns=None)
         minimum = annual_minimum(job)
         if minimum is not None and minimum >= ceiling:
             return f'senior veto: pay starts at ${minimum:,.0f}, above the associate band (${ceiling:,})'
-    return level_rejection(job, criteria)
+    return None
 
 
 def display_location(location):

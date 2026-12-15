@@ -29,7 +29,7 @@ def add(store, n, title='Data Analyst', score=70, scope=LOCAL_SCOPE, **overrides
     return job
 
 
-def test_no_reorders_close_matches_only_and_fades_without_changing_model_grade(store, tmp_path):
+def test_no_breaks_ties_only_for_related_jobs_without_changing_fit(store, tmp_path):
     add(store, 1)
     add(store, 2, score=60)
     add(store, 3, 'Operations Analyst', 59)
@@ -38,14 +38,13 @@ def test_no_reorders_close_matches_only_and_fades_without_changing_model_grade(s
     for _ in range(2):
         client.post('/finder/jobs/1/feedback', json={'feedback': 'no'}).raise_for_status()
     unrelated, match = client.get('/finder/backlog').json()
-    assert unrelated['id'] == 3 and unrelated['rank_score'] is None
-    assert match['overall'] == 60 and match['rank_score'] == 58 and match['band'] == 'Good Fit'
-    assert 'similar roles' in match['rank_reason']
+    assert [unrelated['id'], match['id']] == [3, 2]
+    assert unrelated['overall'] == match['overall'] == match['rank_score']
     criteria = Criteria(enabled_routes=[])
     later = datetime.now(timezone.utc).date() + timedelta(days=60)
     ranked, _ = Backlog(store, LOCAL_SCOPE).rank(criteria, later)
-    assert ranked[0]['rank_score'] == 59 and ranked[0]['overall'] == 60
-    assert 'rank_score' not in Backlog(store, 'other').rank(criteria, later)[0][0]
+    assert [r['id'] for r in ranked] == [3, 2]
+    assert Backlog(store, 'other').rank(criteria, later)[0][0]['overall'] == match['overall']
 
 
 @pytest.mark.parametrize('reason, original, similar, unrelated', [
@@ -61,13 +60,12 @@ def test_apply_rejection_targets_chosen_feature_in_both_queues(store, reason, or
     decide(store, LOCAL_SCOPE, 1, action='reject', note=reason, version=1)
     review = [c for c in deck(store, LOCAL_SCOPE)['cards'] if c['status'] == 'ready']
     assert [c['finder_id'] for c in review] == [3, 2]
-    assert review[1]['job']['rank_score'] == 67
+    assert review[1]['job']['overall'] == review[0]['job']['overall'] == 70
     rows, _ = Backlog(store, LOCAL_SCOPE).rank(Criteria(enabled_routes=[]), datetime.now(timezone.utc))
-    assert [r['id'] for r in rows] == [3, 2]
-    assert rows[1]['rank_score'] == 67 and 'rank_score' not in rows[0]
+    assert rows == []  # Already delivered to review.
 
 
-def test_repeat_feedback_is_capped_and_automatic_skips_are_neutral(store):
+def test_repeat_feedback_never_changes_fit_and_automatic_skips_are_neutral(store):
     backlog = Backlog(store, LOCAL_SCOPE)
     for n in range(12):
         add(store, n)
@@ -76,7 +74,8 @@ def test_repeat_feedback_is_capped_and_automatic_skips_are_neutral(store):
     with store.db() as db:
         db.execute("UPDATE finder_jobs SET status='skipped' WHERE id=10")
     rows, _ = backlog.rank(Criteria(enabled_routes=[]), datetime.now(timezone.utc))
-    assert rows[0]['rank_score'] == 62
+    assert [row['id'] for row in rows] == [11]
+    assert rows[0]['rank_score'] == rows[0]['overall']
 
 
 def test_too_senior_uses_posting_text_and_only_changes_this_users_search_and_order(store, tmp_path):
@@ -100,12 +99,12 @@ def test_too_senior_uses_posting_text_and_only_changes_this_users_search_and_ord
     fact, = profile_facts(store, LOCAL_SCOPE)
     assert fact['source_kind'] == 'finder_skip' and fact['source_ref'] == 'finder-1' and fact['quote'] == reason
     assert fact['value']['deprioritize_from_level'] == 'Mid-Senior'
-    assert '7' in fact['value']['level_evidence']
+    assert '5' in fact['value']['level_evidence']
     assert search(LOCAL_SCOPE) == titles[::-1] and search('other') == titles
     rows = client.get('/finder/backlog').json()
-    assert [r['id'] for r in rows] == [4, 5, 2, 3]
-    assert all(r['overall'] == 70 for r in rows)
-    assert all('seniority' in r['rank_reason'] for r in rows[2:])
+    assert [r['id'] for r in rows] == [2, 4, 5, 3]
+    assert all(r['overall'] == r['rank_score'] for r in rows)
+    assert rows[0]['posting_level']['level'] == 'Unknown'
     client.put('/finder/preferences/signals/1', json={'enabled': False}).raise_for_status()
     assert search(LOCAL_SCOPE) == titles
     assert [r['id'] for r in client.get('/finder/backlog').json()] == [2, 3, 4, 5]
@@ -120,10 +119,10 @@ def test_too_senior_on_unknown_level_does_not_downgrade_all_unknowns(store, tmp_
     client.post('/finder/jobs/1/feedback', json={'feedback': 'no', 'note': 'too senior'}).raise_for_status()
     rows = client.get('/finder/backlog').json()
     assert [r['id'] for r in rows] == [3, 4, 2]
-    assert [r['rank_score'] for r in rows] == [None, None, 67]
+    assert len({r['rank_score'] for r in rows}) == 1
 
 
-def test_decaying_preference_changes_order_without_archiving(store):
+def test_saved_job_is_not_redelivered_or_archived(store):
     backlog = Backlog(store, LOCAL_SCOPE)
     add(store, 1)
     add(store, 2)
@@ -131,8 +130,9 @@ def test_decaying_preference_changes_order_without_archiving(store):
     backlog.mark(1, 'no', '', 'skipped')
     backlog.mark(2, 'yes', '', 'saved')
     rows, archived = backlog.rank(Criteria(enabled_routes=[], backlog_cap=1), datetime.now(timezone.utc))
-    assert archived == [] and [row['id'] for row in rows] == [3, 2]
-    assert rows[1]['status'] == 'saved' and rows[1]['rank_score'] == 68
+    assert archived == [] and [row['id'] for row in rows] == [3]
+    with store.db() as db:
+        assert db.execute('SELECT status FROM finder_jobs WHERE id=2').fetchone()[0] == 'saved'
 
 
 def test_expired_unread_jobs_do_not_start_preparation_or_displace_current_cards(store):
@@ -173,7 +173,7 @@ def test_role_preferences_reorder_only_and_rejections_stay_in_history(store, rea
     assert [c['finder_id'] for c in snapshot['cards']] == snapshot['weekly_review_ids'] == [3, 2]
     assert [p['finder_id'] for p in snapshot['pipeline'] if p['status'] == 'rejected_by_user'] == [1]
     assert snapshot['cards'][1]['job']['overall'] == score
-    assert 'roles' in snapshot['cards'][1]['job']['rank_reason']
+    assert snapshot['cards'][1]['job'].get('rank_score') is None
 
     add(store, 4, title=match, score=score)
     add(store, 5, title='Unrelated', score=score)
@@ -192,6 +192,7 @@ def test_unexplained_skip_excludes_same_vacancy_under_alternate_listing(store):
     original = add(store, 1)
     add(store, 2, company=original['company'])
     add(store, 3, company=original['company'])
+    add(store, 4, company=original['company'], location='Vancouver')
     key = canonical_posting(original['url'])
     with store.db() as db:
         db.execute("UPDATE finder_jobs SET employer_key=? WHERE id IN (1,2)", (key,))
@@ -204,12 +205,12 @@ def test_unexplained_skip_excludes_same_vacancy_under_alternate_listing(store):
     assert backlog.duplicate_reason(key, original['company']) == 'previously skipped this posting'
     with pytest.raises(ValueError):
         backlog.mark(1, 'yes', '', 'saved')
-    assert saved_ids(store, LOCAL_SCOPE, include_new=True) == [3]
+    assert saved_ids(store, LOCAL_SCOPE, include_new=True) == [4]
     rows, _ = backlog.rank(Criteria(enabled_routes=[]), datetime.now(timezone.utc).date())
-    assert [row['id'] for row in rows] == [3]
+    assert [row['id'] for row in rows] == [4]
 
 
-def test_different_manager_jobs_teach_one_reversible_pattern_without_cutting(store, tmp_path):
+def test_different_manager_jobs_never_create_a_blanket_manager_penalty(store, tmp_path):
     from career_agent.finder.ranking import preferences_view
     from career_agent.profile_facts import profile_facts
 
@@ -225,12 +226,13 @@ def test_different_manager_jobs_teach_one_reversible_pattern_without_cutting(sto
         return [(r['id'], r['rank_score'] or r['overall']) for r in client.get('/finder/backlog').json()
                 if r['id'] in (4, 5)]
 
-    assert order() == [(4, 75), (5, 72)]
+    initial = order()
+    assert [i for i, _ in initial] == [4, 5]
     for i, reason in enumerate([None, 'Other · Team size', 'Too many meetings'], 1):
         client.post(f'/finder/jobs/{i}/feedback', json={'feedback': 'no', 'note': reason}).raise_for_status()
-    assert order() == [(5, 72), (4, 69)]
-    client.post('/finder/jobs/7/feedback', json={'feedback': 'yes'}).raise_for_status()
-    assert order() == [(5, 72), (4, 71)]
+    assert order() == initial
+    Backlog(store, LOCAL_SCOPE).mark(7, 'yes', '', 'saved')
+    assert order() == initial
     assert any(f['key'] == 'preferences.approval.7' and f['source_kind'] == 'finder_save'
                for f in profile_facts(store, LOCAL_SCOPE))
     signals = client.get('/finder/preferences').json()['signals']
@@ -239,10 +241,10 @@ def test_different_manager_jobs_teach_one_reversible_pattern_without_cutting(sto
     assert any(s['note'] == 'Too many meetings' and s['feedback'] == 'no' for s in signals)
     for i in (1, 2, 3, 7):
         client.put(f'/finder/preferences/signals/{i}', json={'enabled': False}).raise_for_status()
-    assert order() == [(4, 75), (5, 72)]
+    assert order() == initial
     assert not any(s['enabled'] for s in client.get('/finder/preferences').json()['signals'])
     client.put('/finder/preferences/signals/7', json={'enabled': True}).raise_for_status()
-    assert order() == [(4, 77), (5, 72)]
+    assert order() == initial
     assert all(r['id'] not in (1, 2, 3) for r in client.get('/finder/backlog').json())
     assert not preferences_view(store, 'other')['signals']
     Backlog(store, 'other').mark(6, 'yes', '')
@@ -277,7 +279,7 @@ def test_reason_is_a_personal_reversible_fact(store, tmp_path, phrase):
     fact, = profile_facts(store, LOCAL_SCOPE)
     assert fact['value']['deprioritize'] == [phrase + ' roles']
     assert fact['quote'] == reason and fact['source_ref'] == 'finder-1'
-    assert ranked(LOCAL_SCOPE) == [('Analyst', 72), (f'Senior {phrase}', 67)]
+    assert ranked(LOCAL_SCOPE) == original[::-1]
     assert search(LOCAL_SCOPE) == ["Analyst", phrase] and search("other") == [phrase, "Analyst"]
     assert ranked('other') == original and not profile_facts(store, 'other')
     client.put('/finder/preferences/signals/1', json={'enabled': False}).raise_for_status()

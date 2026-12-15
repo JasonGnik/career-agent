@@ -41,6 +41,10 @@ def prepare(root, name, job_id):
         db.execute("""INSERT INTO finder_jobs(id,scope,run_id,canonical_url,company_key,route,posting,created_at,status)
                       VALUES (?,?, 'fixture',?,?,'fixture',?,?,'saved')""",
                    (job_id, LOCAL_SCOPE, url, name, json.dumps(job), now()))
+        unseen = dict(job, url=url + '0', employer_url=url + '0', title=name + ' Developer', location='Boston, MA')
+        db.execute("""INSERT INTO finder_jobs(id,scope,run_id,canonical_url,company_key,route,posting,created_at,status)
+                      VALUES (?,?, 'fixture',?,?,'fixture',?,?,'new')""",
+                   (job_id * 10, LOCAL_SCOPE, unseen['url'], name, json.dumps(unseen), now()))
     store.put(LOCAL_SCOPE, 'apply_answer', 'same-key', {'question': 'Preferred team?', 'answer': name})
     enqueue_prep(store, LOCAL_SCOPE, job_id)
     run = store.claim()

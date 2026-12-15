@@ -1,7 +1,6 @@
-"""Newest posting day first, then the candidate-specific fit score."""
+"""Order by fit, posting date, scoped feedback and stable identity."""
 import json
 import re
-from collections import defaultdict
 from dataclasses import dataclass
 
 from ..applications import _write
@@ -14,7 +13,6 @@ from .salary import stated_maximum
 
 
 HALF_LIFE_DAYS = 60
-MAX_ADJUSTMENT = 8
 FEATURES = {'Company': 'company', 'Location': 'location', 'Salary': 'salary', 'Too senior': 'seniority'}
 
 
@@ -135,12 +133,6 @@ def signals(db, scope, today):
     preferences = set()
     result = []
     history = [entry for entry in feedback_rows(db, scope) if entry[0]['enabled']]
-    support = defaultdict(set)
-    for _, job, _, feature, explicit in history:
-        if feature == 'similar roles' and not explicit:
-            title = job['title'].casefold()
-            for word in re.findall(r'\w{4,}', title):
-                support[word].add(title)
     for row, job, reason, feature, explicit in history:
         if explicit:
             preferences.update(explicit)
@@ -155,18 +147,12 @@ def signals(db, scope, today):
             points = 2 if row['feedback'] == 'yes' else -2
             if reason in FEATURES or reason in ('Not interested in role', 'Bad fit'):
                 points = -3
-            if feature == 'similar roles':
-                words = [w for w in re.findall(r'\w{4,}', job['title'].casefold()) if len(support[w]) >= 3]
-                if words:
-                    feature = max(words, key=lambda w: len(support[w])) + ' roles'
-                    value = True
             result.append(Signal(row['id'], feature, value, weight * points))
-    result.extend(Signal(None, feature, True, -MAX_ADJUSTMENT) for feature in sorted(preferences))
+    result.extend(Signal(None, feature, True, -1) for feature in sorted(preferences))
     return result
 
 
 def review_score(job, job_id, history):
-    base = job.get('overall')
     if not history:
         return {}
     features = {}
@@ -194,28 +180,23 @@ def review_score(job, job_id, history):
                 changes = {feature: signal.weight}
                 break
             changes[feature] = changes.get(feature, 0) + signal.weight * match
-    adjustment = max(-MAX_ADJUSTMENT, min(MAX_ADJUSTMENT, sum(changes.values())))
-    delta = round(adjustment if base is None else max(-base, min(100 - base, adjustment)), 2)
-    if not delta:
+    preference = sum(changes.values())
+    if not preference:
         return {}
-    reasons = ', '.join(key for key, amount in changes.items() if amount)
-    reason = f'{delta:+g} points from your feedback on {reasons}'
-    if base is None:
-        return dict(rank_adjustment=delta, rank_reason=reason)
-    return dict(rank_score=round(base + delta, 2), rank_reason=reason)
+    return dict(feedback_order=preference)
 
 
 def review_sort_key(job, tie_breaker):
     day = posting_day(job.get('posted_at'))
     score = job.get('rank_score', job.get('overall'))
-    return (-(day.toordinal() if day else 0), -(score if score is not None else -1),
-            -job.get('rank_adjustment', 0), tie_breaker)
+    return (-(score if score is not None else -1), -(day.toordinal() if day else 0),
+            -job.get('feedback_order', 0), tie_breaker)
 
 
 def prioritize_titles(titles, history):
     """Spend the first search requests on preferred titles. Keep ties stable and every branch available."""
     def priority(title):
         job = dict(title=title, company='')
-        return review_score(job, None, history).get('rank_adjustment', 0)
+        return review_score(job, None, history).get('feedback_order', 0)
 
     return sorted(titles, key=priority, reverse=True)

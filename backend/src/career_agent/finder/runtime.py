@@ -18,8 +18,9 @@ def live_status(enabled_routes):
     config = settings()
     state = readiness(config, require_search=False, model_key='CAREER_FINDER_MODEL')
     enabled = config['CAREER_ALLOW_LIVE'] == '1'
-    missing = list(state['missing']) if enabled else []
+    missing = []
     if enabled and DOMAINS.keys() & enabled_routes:
+        missing = list(state['missing'])
         if state['search_provider'] != 'tavily':
             missing.append('Greenhouse and Ashby discovery require CAREER_SEARCH_PROVIDER=tavily')
         if config['CAREER_MODEL_PROVIDER'] in CLI_SETUP and state['search_provider'] == 'tavily':
@@ -46,8 +47,9 @@ def require_profile(store, scope):
 
 def run_live(store, scope, run_id, criteria, *, check_links=False):
     require_live(criteria.enabled_routes)
-    facts = require_profile(store, scope)
-    provider = create_provider(store, scope, run_id, search_required=False, model_key='CAREER_FINDER_MODEL')
+    facts = profile_summary(store, scope)['facts']
+    provider = (create_provider(store, scope, run_id, search_required=False, model_key='CAREER_FINDER_MODEL')
+                if DOMAINS.keys() & criteria.enabled_routes else None)
     sources = source_registry(live_index(provider, store, scope, run_id),
                               history=lambda: known_boards(store, scope))
     return Finder(store, scope, run_id, criteria, provider, sources,

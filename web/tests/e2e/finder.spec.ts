@@ -39,7 +39,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvaila
     if (pathname.endsWith('/profile')) return route.fulfill({json: currentProfile});
     if (pathname.endsWith('/status')) {
       const needsTavily = !tavilyAvailable && storedCriteria.routes.some(r => ['greenhouse_site_search', 'ashby_site_search'].includes(r));
-      return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length && !needsTavily,
+      return route.fulfill({ json: { live_enabled: live, ready: live && !needsTavily,
         run_cap_usd: .75, message: needsTavily ? 'Greenhouse and Ashby discovery require a Tavily API key' : '' } });
     }
     if (pathname.endsWith('/options')) return route.fulfill({json: options});
@@ -81,9 +81,8 @@ test('application search stays editable after a run and links to the review deck
   await expect(page.getByRole('heading', {name:'Search criteria'})).toBeVisible();
   await expect(page.getByText('Last search · 2 jobs saved')).toBeVisible();
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
-  const count = page.getByRole('slider', {name:'Max jobs to score'});
-  await count.press('Home');
-  await count.press('ArrowRight');
+  const count = page.getByRole('spinbutton', {name:'Extra years allowed'});
+  await count.fill('1');
   const saved = page.waitForResponse(response =>
     response.url().endsWith('/api/finder/criteria') && response.request().method() === 'PUT');
   await page.getByRole('button', {name:'Save criteria'}).click();
@@ -94,7 +93,7 @@ test('application search stays editable after a run and links to the review deck
   await expect(count).toHaveValue('1');
   await page.getByRole('button', {name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
-  expect(state.criteria?.target_count).toBe(1);
+  expect(state.criteria?.years_tolerance).toBe(1);
   state.finish = true;
   await expect(page.getByText('Last search · 2 jobs saved')).toBeVisible();
   await expect(page.getByRole('link', {name:'Review jobs'})).toHaveAttribute('href', '/apply');
@@ -103,12 +102,13 @@ test('application search stays editable after a run and links to the review deck
 test('search progress is compact and job decisions stay in Apply, including after reload', async ({page}) => {
   const state = await mockFinder(page,true);
   await page.goto('/finder');
-  await expect(page.getByText('Spend cap $0.75 per run')).toBeVisible();
+  await expect(page.getByText('Matching is free and uncapped.')).toBeVisible();
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
-  await page.getByRole('slider', {name: 'Max jobs to score'}).press('Home');
+  await expect(page.getByRole('slider', {name: 'Max jobs to score'})).toHaveCount(0);
   await page.getByRole('button',{name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
-  expect(state.criteria).toEqual({ ...criteria, target_count: 0 });
+  expect(state.criteria).not.toHaveProperty('target_count');
+  expect(state.criteria).toMatchObject({years_tolerance: 2, employment_types: []});
   await expect(page.getByRole('button', {name:'Find new jobs'})).toBeDisabled();
   await expect(page.getByText('Freehire · 1',{exact:true})).toBeHidden();
   await page.getByText('Finding jobs · 1 job saved').click();
@@ -168,7 +168,7 @@ test('switching to Freehire alone unlocks Find new jobs without Tavily', async (
   await expect(find).toBeDisabled();
   await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
   await expect(find).toBeEnabled();
-  await page.getByRole('slider', {name: 'Max jobs to score'}).press('End');
+  await page.getByRole('button', {name: 'Contract', exact:true}).click();
   const startup = page.getByRole('button', {name: 'Prefer startups'});
   await expect(startup).toHaveAttribute('aria-pressed', 'false');
   await startup.click();
@@ -179,7 +179,7 @@ test('switching to Freehire alone unlocks Find new jobs without Tavily', async (
   }
   await find.click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
-  expect(state.criteria).toMatchObject({routes: ['freehire_search'], target_count: 100, prefer_startups: true,
+  expect(state.criteria).toMatchObject({routes: ['freehire_search'], employment_types: ['Contract'], prefer_startups: true,
     cities: options.cities, remote_regions: ['US']});
 });
 
@@ -218,13 +218,14 @@ test('custom roles and suggested cities use the keyboard listbox and persist wit
   await city.press('Enter');
   await page.getByRole('button', {name:'Entry', exact:true}).click();
   await page.getByRole('button', {name:'Associate', exact:true}).click();
-  const icOnly = page.getByRole('checkbox', {name:'Individual contributor only'});
-  await expect(icOnly).not.toBeChecked();
-  await icOnly.click();
-  await expect(icOnly).toBeChecked();
+  await expect(page.getByText('Individual contributor only')).toHaveCount(0);
+  const relocate = page.getByRole('checkbox', {name:'Open to relocation'});
+  await expect(relocate).not.toBeChecked();
+  await relocate.click();
+  await expect(relocate).toBeChecked();
   await page.reload();
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
-  await expect(icOnly).toBeChecked();
+  await expect(relocate).toBeChecked();
   await page.getByRole('combobox', {name:'Posted within'}).selectOption({label:'Past week'});
   await page.getByRole('button', {name: 'Custom', exact: true}).click();
   const salary = page.getByRole('slider', {name:'Minimum base salary'});
@@ -232,11 +233,11 @@ test('custom roles and suggested cities use the keyboard listbox and persist wit
   await salary.press('ArrowRight');
   await expect(salary).toHaveAttribute('aria-valuetext', '$1k+');
   const pay = page.getByRole('group', { name: 'Minimum pay', exact: true });
-  await expect(pay.getByRole('button')).toHaveText(['No minimum', '$1k+', '$75k+', '$100k+', '$125k+', '$150k+', 'Custom']);
+  await expect(pay.getByRole('button')).toHaveText(['No minimum', '$1k+', '$75k+', '$100k+', '$125k+', '$150k+', 'Custom', 'Require a published base range starting at my minimum or higher']);
   await page.getByRole('button',{name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
   expect(state.criteria).toMatchObject({role_categories: [], role_list: ['Data Analyst', 'Field Enablement Lead'],
-    custom_roles: ['Field Enablement Lead'], cities: ['New York, NY'], individual_contributor_only: true,
+    custom_roles: ['Field Enablement Lead'], cities: ['New York, NY'], open_to_relocation: true,
     routes: [...criteria.routes, 'linkedin_guest_search'], salary_min: 1000, experience_levels: ['Entry','Associate'], posted_within_days: 7});
 });
 
@@ -259,7 +260,7 @@ for (const mode of ['file', 'paste']) {
     await page.goto('/finder');
     const find = page.getByRole('button', {name: 'Find new jobs'});
     await expect(find).toBeDisabled();
-    await expect(page.getByText('Upload your resume first. The fit judge needs it.')).toBeVisible();
+    await expect(page.getByText('Add at least one target role and a location or remote.')).toBeVisible();
     if (mode === 'file') await page.getByLabel('Resume file').setInputFiles({name:'resume.txt', mimeType:'text/plain', buffer:Buffer.from('Synthetic resume with SQL skills.')});
     else {
       await page.getByLabel('Paste text').check();
@@ -267,7 +268,7 @@ for (const mode of ['file', 'paste']) {
     }
     await page.getByRole('button', {name:'Import resume'}).click();
     await expect(page.getByText(mode === 'file' ? 'resume.txt' : 'pasted-resume.txt', {exact:true})).toBeVisible();
-    await page.getByText('Facts used by the fit judge (1)').click();
+    await page.getByText('Saved profile facts (1)').click();
     await expect(page.locator('.finder-profile li')).toContainText('SQL');
     await expect(page.getByText('Add at least one target role and a location or remote.')).toBeVisible();
     await page.getByRole('button',{name:'Data Analyst',exact:true}).click();
@@ -289,6 +290,8 @@ test('pay, excluded titles and employer preferences persist without running a se
   const state = await mockFinder(page, true);
   await page.goto('/finder?view=applications');
   await page.getByRole('button', {name: '$125k+'}).click();
+  const strict = page.getByRole('button', {name: /Require a published base range/});
+  await strict.click();
   for (const [noun, value] of [['title term', 'Night shift'], ['company', 'Snowy Peaks'], ['preferred company', 'Paper Kite']]) {
     await page.getByRole('button', {name: '+ Add ' + noun, exact: true}).click();
     const input = page.getByRole('combobox', {name: 'Search or add a ' + noun});
@@ -299,10 +302,11 @@ test('pay, excluded titles and employer preferences persist without running a se
   expect(state.started).toBe(false);
   await page.reload();
   await expect(page.getByRole('button', {name: '$125k+'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(strict).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('group', {name: 'Exclusions'})).toContainText('Snowy Peaks');
   await expect(page.getByRole('group', {name: 'Companies'})).toContainText('Paper Kite');
   await page.getByRole('button', {name: 'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
-  expect(state.criteria).toMatchObject({salary_min: 125000, excluded_title_terms: ['Night shift'],
+  expect(state.criteria).toMatchObject({salary_min: 125000, require_published_floor: true, excluded_title_terms: ['Night shift'],
     excluded_companies: ['Snowy Peaks'], preferred_companies: ['Paper Kite']});
 });

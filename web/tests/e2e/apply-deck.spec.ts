@@ -8,7 +8,7 @@ test.beforeEach(async ({page}) => {
   await page.route('**/api/apply-deck/*/manual-materials', r => r.fulfill({json:{answers:{}, letter:''}}));
 });
 
-test('No refreshes review order and explains how skips changed the rank score', async ({page}) => {
+test('No refreshes review order without changing the match score', async ({page}) => {
   const cards: Card[] = ['Data Analyst', 'Data Analyst II', 'Designer'].map((title, i) => ({
     finder_id: i+1, version: 1, status: 'ready', reason: '',
     form: {fields: [{id: 'city', type: 'text', label: 'City', required: false, options: []}]},
@@ -20,7 +20,7 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await page.route('**/api/apply-deck/1/decision', route => {
     expect(route.request().postDataJSON()).toMatchObject({action: 'reject', note: ''});
     cards.shift();
-    cards[0].job = {...cards[0].job, rank_score: 77, rank_reason: '−2 points for similar roles you skipped'};
+    cards[0].job = {...cards[0].job, decision: 'maybe', match_reason: 'Maybe: pay unlisted', matched_criteria: ['Data analysis']};
     cards.reverse();
     return route.fulfill({json: {}});
   });
@@ -33,8 +33,8 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await page.getByRole('button', {name: 'Next card'}).click();
   await expect(posting.getByRole('heading', {name: 'Data Analyst II'})).toBeVisible();
   await page.keyboard.press('j');
-  await expect(posting).toContainText('77/100 · Overall 79/100');
-  await expect(posting).toContainText('−2 points for similar roles you skipped');
+  await expect(posting).toContainText('79/100');
+  await expect(posting).toContainText('Maybe: pay unlisted');
 });
 
 test('the review card explains its level and sends Too senior with No', async ({page}) => {

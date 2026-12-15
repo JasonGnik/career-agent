@@ -94,11 +94,20 @@ def _title_slug(title):
     return '-'.join(re.findall(r'[a-z0-9]+', folded.encode('ascii', 'ignore').decode()))
 
 
-def job_key(company, title, url='', provider_id=''):
+def location_slug(location: str) -> str:
+    parts = re.split(r'\s*,\s*', _fold(location))
+    if len(parts) >= 3 and parts[-1] in {'united states', 'us', 'usa', 'u.s.'}:
+        parts.pop()
+    return '-'.join(re.findall(r'[^\W_]+', ' '.join(parts)))
+
+
+def job_key(company, title, url='', provider_id='', *, location=''):
     company_part = company_slug(company)
     title_part = _title_slug(title)
     # Ignore spacing and punctuation variations in employer names.
     parts = [company_part, title_part]
+    if location:
+        parts.append(location_slug(location))
     slug = '_'.join(parts)
     if _lost_letters(company) or _lost_letters(title) or not all(parts):
         identity = provider_id or canonical_posting(url) or ((company or '') + '\n' + (title or ''))

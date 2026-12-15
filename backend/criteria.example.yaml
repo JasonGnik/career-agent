@@ -14,7 +14,7 @@ candidate_notes: "Include temporary and full-time work in Chicago."
 salary_min: null
 must_have_keywords: [SQL]
 dealbreakers: []
-target_count: 20  # Judge up to 20 postings. Use 0 to save matches without scoring.
+# All matches are scored locally. There is no grading limit.
 per_branch_search_budget: 2
 posted_within_days: 30
 preferred_posting_days: 7

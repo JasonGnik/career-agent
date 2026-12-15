@@ -9,6 +9,7 @@ import httpx
 
 from ..employer_boards import SLUG, smart_listing
 from .criteria import JobRecord, matches_title, title_patterns
+from .freehire import field_list, field_text, workplace
 from .public_search import read_public
 from .salary import freehire_salary
 
@@ -29,6 +30,34 @@ def _read(url, transport):
     return json.loads(read_public(url, transport=transport))
 
 
+def _workable_place(row: dict) -> tuple[str, str]:
+    primary = row.get('location')
+    locations = row.get('locations') or [primary if isinstance(primary, dict) else row]
+    if not isinstance(locations, list):
+        locations = []
+    visible = [p for p in locations if isinstance(p, dict) and not p.get('hidden')]
+    places = [', '.join(field_list([p.get('city'), p.get('region') or p.get('state') or p.get('state_code'),
+                                    p.get('country') or p.get('country_name') or p.get('country_code')]))
+              for p in visible]
+    mode = workplace(row.get('workplace_type'))
+    modes = {workplace(p.get('workplace_type'), p.get('telecommuting')) for p in visible}
+    if mode == 'unknown' and (not modes or modes == {'unknown'}):
+        if isinstance(primary, dict) and not primary.get('hidden'):
+            mode = workplace(primary.get('workplace_type'), primary.get('telecommuting'))
+        if mode == 'unknown':
+            mode = workplace(None, row.get('telecommuting'))
+    elif mode == 'unknown' and len(modes) == 1:
+        mode = modes.pop()
+    return '; '.join(field_list(places)) or 'Unknown', mode
+
+
+def _workable_salary(value: object) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    pay = dict(min=value.get('salary_from'), max=value.get('salary_to'), currency=value.get('salary_currency'))
+    return freehire_salary({'salary': pay}, {})
+
+
 def _workable(token, transport):
     page = _read(f'https://apply.workable.com/api/v1/widget/accounts/{token}?details=true', transport)
     for row in page['jobs']:
@@ -38,13 +67,18 @@ def _workable(token, transport):
         url = f'https://apply.workable.com/j/{code}'
         if row.get('url') != url:
             continue
-        places = [', '.join(filter(None, (p.get('city'), p.get('region') or p.get('state'), p.get('country'))))
-                  for p in row.get('locations') or [row] if not p.get('hidden')]
-        text = '\n'.join(row.get(k) or '' for k in ('description', 'requirements', 'benefits'))
-        yield JobRecord(page['name'], row['title'], '; '.join(filter(None, places)) or 'Unknown', url,
-                        row.get('published_on'), text, PublicBoards.route, f'workable:{token}',
-                        remote_status='remote' if row.get('telecommuting') is True else 'unknown',
-                        employment_type=row.get('employment_type'), apply_url=url, detail_verified=bool(text.strip()))
+        location, mode = _workable_place(row)
+        text = '\n'.join(field_text(row.get(k)) for k in ('description', 'requirements', 'benefits'))
+        yield JobRecord(page['name'], row['title'], location, url,
+                        field_text(row.get('published_on')) or None, text, PublicBoards.route, f'workable:{token}',
+                        remote_status=mode, salary=_workable_salary(row.get('salary')),
+                        site_seniority=field_text(row.get('experience')),
+                        employment_type=field_text(row.get('employment_type')) or None,
+                        apply_url=url, detail_verified=bool(text.strip()))
+
+
+def _label(value: object) -> str:
+    return field_text(value.get('label')) if isinstance(value, dict) else ''
 
 
 def _smart(token, patterns, stopped, transport):
@@ -57,7 +91,6 @@ def _smart(token, patterns, stopped, transport):
         if (not listed or row.get('visibility') != 'PUBLIC'
                 or (row.get('company') or {}).get('identifier', '').casefold() != token.casefold()):
             continue
-        salary = None
         if patterns is None or matches_title(listed['title'], patterns):
             try:
                 detail = _read(f"{endpoint}/{row['id']}", transport)
@@ -70,14 +103,18 @@ def _smart(token, patterns, stopped, transport):
                     or detail.get('visibility') != 'PUBLIC'
                     or (detail.get('company') or {}).get('identifier', '').casefold() != token.casefold()):
                 continue
+            if verified['location'] == 'Unknown':
+                verified['location'] = listed['location']
             listed = verified
-            row = detail
-            salary = freehire_salary({'salary': detail.get('compensation')}, {})
-        mode = 'hybrid' if (row.get('location') or {}).get('hybrid') is True else listed['remote_status']
+            row = {**row, **detail}
+        salary = freehire_salary({'salary': row.get('compensation')}, {})
+        place = row.get('location') or {}
+        mode = 'hybrid' if place.get('hybrid') is True else workplace(place.get('typeOfRemote'), place.get('remote'))
         yield JobRecord(listed['company'], listed['title'], listed['location'], listed['url'],
-                        listed['source_posted_at'], listed['description'], PublicBoards.route,
+                        field_text(row.get('releasedDate')) or None, listed['description'], PublicBoards.route,
                         f'smartrecruiters:{token}', remote_status=mode, salary=salary, apply_url=listed['url'],
-                        employment_type=(row.get('typeOfEmployment') or {}).get('label'),
+                        employment_type=_label(row.get('typeOfEmployment')) or None,
+                        site_seniority=_label(row.get('experienceLevel')),
                         detail_verified=bool(listed['description']))
 
 
@@ -133,7 +170,8 @@ class PublicBoards:
             unique = {}
             for job in matches:
                 if prior := unique.get(job.url):
-                    job = replace(job, location=f'{prior.location}; {job.location}')
+                    mode = job.remote_status if job.remote_status == prior.remote_status else 'unknown'
+                    job = replace(job, location=f'{prior.location}; {job.location}', remote_status=mode)
                 unique[job.url] = job
             for job in budget.ordered(unique.values()):
                 if budget.stopped():

@@ -15,11 +15,6 @@ export function Posting({card}: {card: Card}) {
       <div><dt>Role</dt><dd>{job.title}</dd></div>
       <div><dt>Location</dt><dd>{job.location || 'Unlisted'}{mode && <span className="graphite-location-mode">{mode}</span>}</dd></div>
       <div><dt>Pay</dt><dd>{snapshot?.pay || job.salary || 'Unlisted'}</dd></div>
-      {job.rank_score != null && <div><dt>Rank score</dt><dd>{job.rank_score}/100
-        {job.overall != null && <span className="graphite-detail"> · Overall {job.overall}/100</span>}
-        {job.rank_reason && <p className="graphite-detail">{job.rank_reason}</p>}
-      </dd></div>}
-      {job.rank_score == null && job.rank_reason && <div><dt>Ranking</dt><dd>{job.rank_reason}</dd></div>}
     </dl>
     <div className="graphite-brief">
       {postingBrief(job).map(section => <section key={section.heading}>

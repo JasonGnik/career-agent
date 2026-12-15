@@ -66,13 +66,16 @@ test('Paper result card counts only supported criteria and distinguishes unknown
   assert.match(html, /Level unknown/);
   assert.match(render({...opening, posting_level: {level: 'Mid-Senior', evidence: '5-7 years required', people_manager: false}}),
     /Mid-Senior · 5-7 years required/);
-  for (const text of ['Overall 82/100', 'Strong Fit', 'Career alignment', 'Technical skills', 'Experience', 'Behavioral / culture',
-    'Eligibility unverified', 'Strengths', 'Gaps', ...opening.strengths, ...opening.gaps,'1 of 3','rv-unknown','rv-miss','SQL · Only listed as optional.',
+  const current = render({...opening, match_reason: 'Maybe: salary unclear', matched_criteria: ['Title matches analyst']});
+  assert.match(current, /Maybe: salary unclear/);
+  assert.match(current, /Title matches analyst/);
+  assert.doesNotMatch(current, /Strengths|Gaps|Model assessment|Unscored/);
+  for (const text of ['Match 82/100', 'Eligibility unverified', '1 of 3','rv-unknown','rv-miss',
     'Posted Nov 8', '$165–185k','aria-keyshortcuts="Y"','aria-keyshortcuts="S"','1 of 2']) assert.ok(html.includes(text));
   assert.match(render({...opening, company_token: opening.company}), /Employer listed by board identifier/);
   const old = render({ ...opening, criteria_checks: [], mismatch_flag: null, salary: null, scores: null, overall: null, eligibility_unverified: null });
   assert.ok(old.includes('no recorded checklist'));
-  assert.ok(old.includes('Unscored'));
+  assert.ok(!old.includes('Match 82/100'));
   assert.ok(!old.includes('rv-flag') && !old.includes('$165'));
 });
 
@@ -122,19 +125,21 @@ test('search criteria links to Apply with a compact count and hides run details 
   assert.doesNotMatch(html, /<details open|<button|<article/);
 });
 
-test('structured controls show the current selections and enforce profile, role, workplace and route gates', () => {
+test('structured controls show the current selections and enforce role, workplace and route gates', () => {
   const props = { criteria, options, profile, status: {live_enabled: true, ready: true, message: '', run_cap_usd: 1},
     busy: false, error: '', onImport: async () => {}, onStatus() {}, onFind() {} };
   const card = renderToStaticMarkup(createElement(CriteriaForm, props));
   assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
-  assert.match(card, /Facts used by the fit judge/);
+  assert.match(card, /Saved profile facts/);
   for (const label of ['Target roles', 'Locations', 'Workplace', 'Minimum pay', 'Exclusions', 'Companies'])
     assert.ok(card.includes('aria-label="' + label + '"'));
-  assert.match(card, /type="range"/);
+  assert.match(card, /Extra years allowed/);
+  assert.match(card, /Employment types/);
+  assert.doesNotMatch(card, /Individual contributor only|Max jobs to score/);
   for (const text of ['Remove Forward Deployed Engineer', 'Remove Data Analyst', 'Remove Chicago, IL', 'Reset roles', 'Posted within'])
     assert.ok(card.includes(text), text);
   for (const text of ['Advanced', 'Preferences', 'Anything else?', 'Seed titles']) assert.ok(!card.includes(text), text);
-  assert.equal(selectionWarning(criteria, false), 'Upload your resume first. The fit judge needs it.');
+  assert.equal(selectionWarning(criteria, false), '');
   for (const override of [{role_categories: []}, {cities: [], workplace: ['Hybrid']}, {workplace: []}]) {
     assert.equal(selectionWarning({...criteria, ...override}, true), 'Add at least one target role and a location or remote.');
   }

@@ -37,17 +37,17 @@ CITIES = {
     'Minneapolis, MN': ['Minneapolis'], 'Dallas, TX': ['Dallas'], 'San Diego, CA': ['San Diego'],
 }
 WORKPLACE = ['On-site', 'Hybrid', 'Remote']
+EMPLOYMENT_TYPES = ['Full-time', 'Part-time', 'Contract', 'Internship', 'Temporary']
 REGIONS = {'US': ['US'], 'US & Canada': ['US', 'Canada'], 'Anywhere': []}
 POSTED = {'Any time': None, 'Past 24 hours': 1, 'Past 3 days': 3, 'Past week': 7, 'Past 2 weeks': 14, 'Past month': 30}
 ROUTES = {'greenhouse_site_search': 'Greenhouse', 'ashby_site_search': 'Ashby',
           'freehire_search': 'Freehire', 'linkedin_guest_search': 'LinkedIn guest',
           'ats_board_seed': 'Startup ATS boards', 'public_boards': 'SmartRecruiters and Workable (manual only)'}
 DEFAULT_ROUTES = ('freehire_search',)
-DEFAULT_CITIES = ('Chicago, IL', 'San Francisco Bay Area', 'New York, NY')
 DEFAULT_POSTED_WITHIN_DAYS = 30
 
 UI_LIMITS = dict(per_branch_search_budget=3, backlog_cap=120, recency_bonus=5, tavily_credit_usd=BASIC_CREDIT_USD)
-RETIRED_CONTROLS = {'preferences', 'note', *UI_LIMITS}
+RETIRED_CONTROLS = {'preferences', 'note', 'individual_contributor_only', 'target_count', *UI_LIMITS}
 
 # Legacy structured CLI files can still use these presets.
 PREFERENCES = {
@@ -65,7 +65,8 @@ PREFERENCES = {
 
 def options():
     return dict(roles=ROLES, cities=list(CITIES), workplace=WORKPLACE, remote_regions=REGIONS,
-                experience_levels=list(LEVELS), posted_within=POSTED, routes=ROUTES)
+                experience_levels=list(LEVELS), employment_types=EMPLOYMENT_TYPES,
+                posted_within=POSTED, routes=ROUTES)
 
 
 class Selections(BaseModel):
@@ -76,17 +77,20 @@ class Selections(BaseModel):
     cities: list[Term] = Field(default_factory=list)
     workplace: list[Term] = Field(default_factory=lambda: list(WORKPLACE))
     remote_regions: list[Term] = Field(default_factory=lambda: ['US'])
-    individual_contributor_only: bool = False
+    open_to_relocation: bool = False
+    experience_years: int | None = Field(default=None, ge=0)
+    years_tolerance: int = Field(default=2, ge=0)
+    employment_types: list[str] = Field(default_factory=list)
     experience_levels: list[Term] = Field(default_factory=list)
     auto_apply_only: bool = True
     prefer_startups: bool = False
     excluded_title_terms: list[Term] = Field(default_factory=list)
     excluded_companies: list[Term] = Field(default_factory=list)
     preferred_companies: list[Term] = Field(default_factory=list)
+    require_published_floor: bool = False
     salary_min: int = Field(default=0, ge=0, le=300000)
     posted_within_days: int | None = Field(default=None, ge=0)
     preferred_posting_days: int | None = Field(default=None, ge=1)
-    target_count: int = Field(default=20, ge=0)
     routes: list[Term] = Field(default_factory=lambda: list(DEFAULT_ROUTES))
 
     @model_validator(mode='before')
@@ -110,11 +114,11 @@ class Selections(BaseModel):
         return self
 
     @field_validator('role_list', 'role_categories', 'custom_roles', 'cities', 'workplace', 'remote_regions',
-                     'experience_levels', 'routes', 'excluded_title_terms', 'excluded_companies', 'preferred_companies')
+                     'experience_levels', 'employment_types', 'routes', 'excluded_title_terms', 'excluded_companies', 'preferred_companies')
     @classmethod
     def choices(cls, items, info: ValidationInfo):
         allowed = {'role_categories': ROLES, 'workplace': WORKPLACE, 'experience_levels': LEVELS,
-                   'routes': ROUTES}.get(info.field_name)
+                   'employment_types': EMPLOYMENT_TYPES, 'routes': ROUTES}.get(info.field_name)
         if allowed and any(item not in allowed for item in items):
             raise ValueError('Unknown selection for ' + info.field_name)
         if len(unique(items)) != len(items):
@@ -169,12 +173,14 @@ def derive(s: Selections) -> Criteria:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
     return Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
                     auto_apply_only=s.auto_apply_only, remote_regions=s.remote_regions, local_workplace=local, max_years_required=maximum,
-                    individual_contributor_only=s.individual_contributor_only,
+                    experience_years=s.experience_years, years_tolerance=s.years_tolerance,
+                    employment_types=s.employment_types, open_to_relocation=s.open_to_relocation,
                     excluded_title_terms=s.excluded_title_terms, salary_min=s.salary_min or None,
+                    require_published_floor=s.require_published_floor,
                     excluded_companies=s.excluded_companies, preferred_companies=s.preferred_companies, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
                     posted_within_days=s.posted_within_days, preferred_posting_days=s.preferred_posting_days,
-                    target_count=s.target_count, enabled_routes=s.routes,
+                    enabled_routes=s.routes,
                     **UI_LIMITS)
 
 
@@ -216,9 +222,11 @@ def migrate(c: Criteria) -> Selections:
     return Selections(role_categories=unique(categories), custom_roles=custom, cities=cities,
                       workplace=[*local, *(['Remote'] if c.remote_ok else [])],
                       remote_regions=unique(c.remote_regions), experience_levels=c.experience_levels or levels,
-                      individual_contributor_only=c.individual_contributor_only,
+                      experience_years=c.experience_years, years_tolerance=c.years_tolerance,
+                      employment_types=c.employment_types, open_to_relocation=c.open_to_relocation,
                       excluded_title_terms=unique(c.excluded_title_terms), excluded_companies=unique(c.excluded_companies),
                       preferred_companies=unique(c.preferred_companies),
                       auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,
+                      require_published_floor=c.require_published_floor,
                       posted_within_days=c.posted_within_days, preferred_posting_days=c.preferred_posting_days,
-                      target_count=c.target_count, routes=[r for r in c.enabled_routes if r in ROUTES])
+                      routes=[r for r in c.enabled_routes if r in ROUTES])

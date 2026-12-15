@@ -1,5 +1,5 @@
 """Selection catalog, migrations and the actual rules behind the Finder controls."""
-import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -7,9 +7,10 @@ import pytest
 from pydantic import ValidationError
 
 from career_agent.finder.criteria import Criteria, JobRecord, display_location, rejection, rule_checks
-from career_agent.finder.model import judge, rewrite
+from career_agent.finder.decision import decide
+from career_agent.finder.levels import posting_level
 from career_agent.finder.options import LEVELS, Selections, derive, migrate, options
-from career_agent.providers import ModelReply
+from career_agent.finder.preferences import FinderPreferences
 
 NOW = datetime(2026, 10, 2, 12, tzinfo=timezone.utc)
 
@@ -27,7 +28,7 @@ def posting(**changes):
                         'description': 'Implement dashboards.', 'route': 'ashby_site_search', 'board': 'sample', **changes})
 
 
-def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_judge_context():
+def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_guidance():
     settings = selection(note='Prefer individual contributor work.')
     engine = derive(settings)
     assert derive(settings) == engine and settings.cities == ['Chicago, IL']
@@ -40,31 +41,33 @@ def test_selection_derives_titles_level_and_narrow_rules_and_supplies_readable_j
     assert rejection(posting(description='At least 6 years of experience required.'), engine, NOW)
     assert rejection(posting(description='This role requires extensive travel.'), engine, NOW) is None
     assert rejection(posting(description='No travel or security clearance required.'), engine, NOW) is None
-    calls = {}
-
-    class Capture:
-        def generate(self, messages, tools, system, *, stage, output_limit):
-            calls[stage] = json.loads(messages[0]['content'])
-            return ModelReply([])
-
-    rewrite(Capture(), engine)
-    judge(Capture(), posting(), engine, [])
-    assert calls['finder_rewrite'] == {'target_roles': engine.target_roles, 'seed_titles': engine.seed_titles,
-                                       'candidate_level': 'Entry, Associate'}
-    context = calls['finder_judge/ashby_site_search']
-    assert context['candidate_level'] == 'Entry, Associate'
-    assert context['criteria']['candidate_notes'] == ''
-    guidance = ' '.join(context['criteria']['selection_guidance'])
+    assert engine.candidate_notes == '' and engine.preference_checks == []
+    guidance = ' '.join(engine.selection_guidance)
     for phrase in ('Entry, Associate (maximum 3 years required)', '$120,000', 'Remote (US & Canada)',
                    'Chicago, IL (Hybrid)'):
         assert phrase in guidance
-    assert context['requested_checks'] == ['Role match', 'Minimum annual salary USD 120,000']
     assert 'travel' not in guidance and 'sponsorship' not in guidance
+
+
+def test_local_decision_distinguishes_confirmed_uncertain_and_conflicting_evidence():
+    engine = derive(selection(role_categories=[], custom_roles=['Implementation Consultant']))
+    prefs = FinderPreferences()
+    job = posting(site_seniority='Associate', salary='USD 140000–150000 year')
+    match = decide(job, engine, NOW, prefs)
+    assert match == decide(job, engine, NOW, prefs)
+    assert match.decision == 'keep'
+    assert 'site says Associate' in match.matches
+    assert any('$120,000' in evidence for evidence in match.matches)
+    uncertain = decide(posting(), engine, NOW, prefs)
+    assert uncertain.decision == 'maybe' and 'level unstated' in uncertain.reason
+    assert 'base maximum unclear' in uncertain.reason
+    conflict = decide(posting(title='Recruiter'), engine, NOW, prefs)
+    assert conflict.decision == 'cut' and 'Recruiting role' in conflict.reason
 
 
 @pytest.mark.parametrize('mode,location,accepted', [
     ('hybrid', 'Chicago, Illinois', True), ('unknown', 'Chicago (Hybrid)', True),
-    ('onsite', 'Chicago, IL', False), ('unknown', 'Chicago, IL', False), ('hybrid', 'Denver, CO', False),
+    ('onsite', 'Chicago, IL', False), ('unknown', 'Chicago, IL', True), ('hybrid', 'Denver, CO', False),
     ('remote', 'Remote, Canada', True), ('remote', 'Remote, Brazil', False)])
 def test_workplace_city_and_remote_selection(mode, location, accepted):
     engine = derive(selection())
@@ -99,9 +102,9 @@ def test_migration_preserves_custom_titles_and_drops_retired_controls():
     saved = migrate(old)
     assert saved.role_categories == ['Data Analyst'] and saved.custom_roles == ['Insights Partner']
     assert saved.cities == ['Chicago, IL', 'Reno'] and saved.remote_regions == ['Brazil']
-    assert (saved.salary_min, saved.target_count, saved.posted_within_days) == (130000, 2, 9)
+    assert (saved.salary_min, saved.posted_within_days) == (130000, 9)
     assert 'Insights Partner' in saved.role_list
-    assert not {'note', 'preferences'} & saved.model_dump().keys()
+    assert not {'note', 'preferences', 'target_count', 'individual_contributor_only'} & saved.model_dump().keys()
 
 
 def test_previously_custom_role_that_is_now_a_preset_stays_selected():
@@ -117,7 +120,7 @@ def test_catalog_and_validation_and_cli_yaml(tmp_path):
     for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
         with pytest.raises(ValidationError):
             Selections(**{field: ['unknown']})
-    for invalid in [{'target_count': -1}, {'salary_min': 300001}, {'custom_roles': ['FDE', 'fde']}]:
+    for invalid in [{'experience_years': -1}, {'years_tolerance': -1}, {'salary_min': 300001}, {'custom_roles': ['FDE', 'fde']}]:
         with pytest.raises(ValidationError):
             Selections(**invalid)
     path = tmp_path / 'criteria.yaml'
@@ -135,7 +138,8 @@ def test_structured_cli_dry_run_offers_hybrid_jobs_with_no_external_transports(t
     path = tmp_path / 'criteria.yaml'
     path.write_text('role_categories: [Solutions Engineer]\ncities: ["Chicago, IL"]\nworkplace: [Hybrid]\ntarget_count: 5\n')
     assert main(['run', '--dry-run', '--criteria', str(path)]) == 0
-    assert '20 new jobs saved, 5 judged' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert '$0 spend' in output and '20 new jobs saved, 20 judged' in output
 
 
 def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
@@ -148,15 +152,16 @@ def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
     assert (engine.recency_bonus, engine.tavily_credit_usd) == (1, .01)
 
 
-def test_default_routes_cap_and_large_target_migration():
+@pytest.mark.parametrize('legacy_target', [-1, 0, 5, 100, 101])
+def test_default_routes_and_retired_target_do_not_limit_matches(legacy_target):
     settings = Selections()
-    assert settings.routes == ['freehire_search'] and settings.target_count == 20 and not settings.prefer_startups
-    full = derive(Selections(target_count=100, prefer_startups=True))
-    assert full.backlog_cap == 120 and full.target_count == 100
-    assert migrate(full).target_count == 100 and migrate(full).prefer_startups
-    assert migrate(full.model_copy(update={'target_count': 101})).target_count == 101
-    with pytest.raises(ValidationError):
-        Selections(target_count=-1)
+    assert settings.routes == ['freehire_search'] and not settings.prefer_startups
+    assert 'target_count' not in settings.model_dump()
+    full = derive(Selections(target_count=legacy_target, prefer_startups=True))
+    assert full == derive(Selections(prefer_startups=True))
+    assert full.backlog_cap == 120
+    saved = migrate(full.model_copy(update={'target_count': legacy_target}))
+    assert saved.prefer_startups and 'target_count' not in saved.model_dump()
 
 
 @pytest.mark.parametrize('title', [
@@ -181,15 +186,18 @@ def test_associate_year_ceiling_only_applies_to_required_experience():
     # Entry/Associate: a stated minimum of 4+ years is the senior veto, whatever the saved maximum.
     assert rejection(posting(description='3 years required'), engine, NOW) is None
     assert rejection(posting(description='5+ years of experience preferred'), engine, NOW) is None
-    assert rejection(posting(description='4 years of experience required'), engine, NOW) == 'Mid-Senior: 4 years required'
-    assert rejection(posting(description='Requires 5+ years of experience.'), engine, NOW) == 'Mid-Senior: 5 years required'
-    assert rejection(posting(description='Requires 5+ yrs. of experience.'), engine, NOW) == 'Mid-Senior: 5 years required'
-    assert rejection(posting(experience_years_min=5), engine, NOW) == 'Mid-Senior: 5 years required'
+    assert rejection(posting(description='4 years of experience required'), engine, NOW) == 'requires 4 years (maximum 3)'
+    assert rejection(posting(description='Requires 5+ years of experience.'), engine, NOW) == 'requires 5 years (maximum 3)'
+    assert rejection(posting(description='Requires 5+ yrs. of experience.'), engine, NOW) == 'requires 5 years (maximum 3)'
+    assert rejection(posting(experience_years_min=5), engine, NOW) == 'requires 5 years (maximum 3)'
     assert rejection(posting(experience_years_min=5, description='5 yrs preferred.'), engine, NOW) is None
     assert rejection(posting(employment_type='internship'), engine, NOW) == 'excluded employment type: internship'
-    for level in ('Mid-Senior', 'Director', 'Executive'):
-        higher = derive(selection(experience_levels=[level]))
-        assert rejection(posting(title='Lead Implementation Consultant'), higher, NOW) is None
+    lead = posting(title='Lead Implementation Consultant')
+    assert rejection(lead, derive(selection(experience_levels=['Mid-Senior'])), NOW) is None
+    for level in ('Director', 'Executive'):
+        config = derive(selection(experience_levels=[level]))
+        assert rejection(lead, config, NOW) is None
+        assert rejection(replace(lead, site_seniority='Mid-Senior'), config, NOW) == 'Mid-Senior: site says Mid-Senior'
 
 
 @pytest.mark.parametrize('location', ['Greater Chicago Area', 'New York City Metropolitan Area',
@@ -204,7 +212,7 @@ def test_selected_metros_local_and_us_remote(location):
 def test_nyc_onsite_requires_selecting_nyc_even_when_remote_us_is_enabled():
     config = derive(selection(remote_regions=['US'], workplace=['Remote', 'Hybrid', 'On-site']))
     nyc = posting(location='New York City Metropolitan Area', remote_status='onsite')
-    assert rejection(nyc, config, NOW) == 'location outside configured locations'
+    assert rejection(nyc, config, NOW) == 'Workplace · onsite · New York City Metropolitan Area'
     assert rejection(posting(location='Greater Chicago Area'), config, NOW) is None
     assert rejection(posting(location='Remote, US', remote_status='remote'), config, NOW) is None
     assert rejection(posting(location='Remote, Canada', remote_status='remote'), config, NOW)
@@ -227,15 +235,20 @@ def test_location_summary_keeps_workplace_and_one_country(location):
     assert display_location(location) == 'Remote; United States'
 
 
-@pytest.mark.parametrize('location,regions,remote,accepted', [
-    ('United States', ['US'], True, True), ('United States; United States', ['US'], True, True),
-    ('Canada; Canada', ['Canada'], True, True), ('Canada', ['US'], True, False),
-    ('United States', ['US'], False, False), ('Seattle; United States', ['US'], True, False)])
-def test_country_only_postings_require_matching_remote_selection(location, regions, remote, accepted):
+@pytest.mark.parametrize('location,regions,remote,decision,met', [
+    ('United States', ['US'], True, 'maybe', True),
+    ('United States; United States', ['US'], True, 'maybe', True),
+    ('Canada; Canada', ['Canada'], True, 'maybe', True),
+    ('Canada', ['US'], True, 'cut', False),
+    ('United States', ['US'], False, 'maybe', None),
+    ('Seattle; United States', ['US'], True, 'cut', False),
+])
+def test_unknown_workplace_retains_possible_city_or_remote_matches(location, regions, remote, decision, met):
     config = derive(selection(remote_regions=regions, workplace=['On-site', 'Hybrid', *(['Remote'] if remote else [])]))
     role = posting(location=location, remote_status='unknown')
-    assert (rejection(role, config, NOW) is None) is accepted
-    assert rule_checks(role, config, NOW)[0].met is accepted
+    result = decide(role, config, NOW, FinderPreferences())
+    assert result.decision == decision and 'Workplace' in result.reason
+    assert rule_checks(role, config, NOW)[0].met is met
 
 
 def test_remote_conflict_years_and_contract_types():
@@ -243,7 +256,7 @@ def test_remote_conflict_years_and_contract_types():
     assert rejection(posting(location='United States', remote_status='remote',
                      description='This role is strictly on-site.'), remote, NOW)
     for description in ('Six years of experience.', 'Requires 6+ years of Python.'):
-        assert '6 years required' in rejection(posting(description=description), derive(selection()), NOW)
+        assert rejection(posting(description=description), derive(selection()), NOW) == 'requires 6 years (maximum 3)'
     for kind in ('full-time','part-time','contract','temporary'):
         assert rejection(posting(employment_type=kind), derive(selection()), NOW) is None
 
@@ -251,7 +264,7 @@ def test_remote_conflict_years_and_contract_types():
 def test_senior_veto_parser_and_pay_band():
     engine = derive(selection())
     assert rejection(posting(description='At least 5 years of experience building software.'), engine, NOW) \
-        == 'Mid-Senior: 5 years required'
+        == 'requires 5 years (maximum 3)'
     said = posting(description='This is not an entry-level or rotational role. Ship software.')
     assert rejection(said, engine, NOW) == 'Mid-Senior: posting says not an entry-level'
     # A high pay floor is not a senior veto unless associate_pay_ceiling is set.
@@ -263,17 +276,16 @@ def test_senior_veto_parser_and_pay_band():
     assert rejection(posting(salary='USD up to 250000 year', location='Chicago, IL'), capped, NOW) is None
     # Higher levels keep their own limits.
     higher = derive(selection(experience_levels=['Mid-Senior']))
-    assert not (rejection(said, higher, NOW) or '').startswith('senior veto')
+    assert rejection(said, higher, NOW) is None
 
 
 def test_description_office_days_outrank_remote_flag_and_country_only_labels():
-    from dataclasses import replace
     from career_agent.finder.criteria import is_remote, location_match
     engine = derive(selection())
     flagged = posting(location='Detroit, MI; United States', remote_status='remote',
                       description='This is a hybrid role based in Detroit; three days a week in the office.')
     assert not is_remote(flagged)
-    assert rejection(flagged, engine, NOW) == 'location outside configured locations'
+    assert rejection(flagged, engine, NOW) == 'Workplace · hybrid · Detroit, MI; United States'
     plain = replace(flagged, description='Work from anywhere in the US.')
     assert is_remote(plain)
     # "United States; United States" names no site: a configured city in the text decides.
@@ -294,45 +306,66 @@ def test_posted_within_keeps_jobs_without_a_date():
     assert rejection(old, engine, NOW) == 'out-of-window or future posting date'
 
 
-@pytest.mark.parametrize('text', [
-    '3-5 years', '5–7 years', '6-10+ years', '3 to 5 years', 'At least 5 years', 'Minimum of 4 years',
-    'Three to five years of implementation experience, ideally in retail.',
-    '3 – 5 yrs. required', '5 years of experience, industry experience preferred',
-    'You have direct reports.', 'Manage a team of five.', 'Responsible for managing engineers.',
-    'People management experience required.', 'Team-management skills required.',
-    'This is a senior individual contributor role.', 'You supervise a small technical team.',
+@pytest.mark.parametrize('text,minimum', [
+    ('3-5 years', 3), ('5–7 years', 5), ('6-10+ years', 6), ('3 to 5 years', 3),
+    ('At least 5 years', 5), ('Minimum of 4 years', 4),
+    ('Three to five years of implementation experience, ideally in retail.', 3),
+    ('3 – 5 yrs. required', 3), ('5 years of experience, industry experience preferred', 5),
 ])
-def test_level_evidence_is_relative_to_the_saved_selection(text):
+def test_required_minimum_controls_level_and_experience_window(text, minimum):
     job = posting(title='Implementation Manager', description=text)
-    for levels in (['Entry'], ['Associate'], ['Entry', 'Associate']):
-        assert rejection(job, derive(selection(experience_levels=levels)), NOW)
+    assert posting_level(job).years == minimum
+    for levels, limit in [(['Entry'], 2), (['Associate'], 3), (['Entry', 'Associate'], 3)]:
+        expected = f'requires {minimum} years (maximum {limit})' if minimum > limit else None
+        assert rejection(job, derive(selection(experience_levels=levels)), NOW) == expected
     for levels in (['Mid-Senior'], ['Director'], ['Executive'], []):
         assert rejection(job, derive(selection(experience_levels=levels)), NOW) is None
+    exact = derive(selection(experience_years=minimum - 2, years_tolerance=2))
+    assert rejection(job, exact, NOW) is None
+    tighter = derive(selection(experience_years=minimum - 2, years_tolerance=1))
+    assert rejection(job, tighter, NOW) == f'requires {minimum} years (maximum {minimum - 1})'
 
 
 @pytest.mark.parametrize('title', [
     'Group Product Manager', 'Manager of Managers', 'Engineering Manager', 'Product Manager II',
-    'Implementation Manager III', 'Regional Manager', 'General Manager', 'Manager of Product',
-    'Head of Sales', 'Director of Operations', 'Vice President of Engineering',
+    'Regional Manager', 'General Manager', 'Manager of Product',
 ])
-def test_management_titles_are_excluded_by_level_and_ic_only(title):
+def test_management_titles_alone_do_not_establish_level(title):
     job = posting(title=title)
-    def check(level, ic=False):
-        return rejection(job, derive(selection(custom_roles=[title], experience_levels=[level],
-                                               individual_contributor_only=ic)), NOW)
-    assert check('Associate')
-    assert check('Executive') is None
-    assert check('Executive', True)
-    if title.startswith(('Director', 'Head')):
-        assert check('Mid-Senior') and check('Director') is None
+    for level in ('Associate', 'Executive'):
+        engine = derive(selection(custom_roles=[title], experience_levels=[level], individual_contributor_only=True))
+        assert 'individual_contributor_only' not in engine.model_dump()
+        assert decide(job, engine, NOW, FinderPreferences()).decision == 'maybe'
+
+
+@pytest.mark.parametrize('title,level', [
+    ('Implementation Manager III', 'Mid-Senior'), ('Head of Sales', 'Director'),
+    ('Director of Operations', 'Director'), ('Vice President of Engineering', 'Executive'),
+])
+def test_explicit_tiers_still_apply_to_management_titles(title, level):
+    job = replace(posting(title=title), site_seniority=level)
+    for selected in ('Associate', 'Mid-Senior', 'Director', 'Executive'):
+        engine = derive(selection(custom_roles=[title], experience_levels=[selected], individual_contributor_only=True))
+        assert (rejection(job, engine, NOW) is None) is (selected == level)
+
+
+def test_site_seniority_precedes_title_and_description_but_does_not_erase_required_years():
+    engine = derive(selection())
+    junior = posting(title='Senior Implementation Consultant', site_seniority='Entry',
+                     description='Seniority level: Director')
+    assert rejection(junior, engine, NOW) is None
+    senior = posting(title='Junior Implementation Consultant', site_seniority='Director',
+                     description='Seniority level: Entry')
+    assert rejection(senior, engine, NOW) == 'Director: site says Director'
+    experienced = posting(site_seniority='Associate', description='Requires 5–8 years of experience.')
+    assert rejection(experienced, engine, NOW) == 'requires 5 years (maximum 3)'
 
 
 @pytest.mark.parametrize('title', [
     'Product Manager', 'Project Manager', 'Program Manager', 'Customer Success Manager',
     'Technical Account Manager', 'Implementation Manager', 'Engineering Program Manager',
 ])
-def test_targeted_ic_unknown_is_kept_and_labeled(title):
-    from career_agent.finder.levels import posting_level
+def test_unknown_level_is_kept_and_labeled(title):
     job = posting(title=title, description='No direct reports. Lead cross-functional projects. '
                   'Report to the Director. 5+ years preferred.')
     assert posting_level(job).level == 'Unknown'
@@ -342,7 +375,8 @@ def test_targeted_ic_unknown_is_kept_and_labeled(title):
 def test_year_limits_and_optional_or_unrelated_experience():
     entry = derive(selection(experience_levels=['Entry']))
     job = posting(description='2–3 years in implementation')
-    assert rejection(job, entry, NOW) == 'Associate: 2–3 years required'
+    assert posting_level(job).years == 2
+    assert rejection(job, entry, NOW) is None
     assert rejection(job, derive(selection()), NOW) is None
     for text in ('We were founded 20 years ago.', 'Celebrating over 10 years of experience.',
                  'Preferred qualifications:\n7 years of experience.', 'Report to a manager with 8 years of experience.',
@@ -361,41 +395,62 @@ def test_other_peoples_levels_and_tenure_are_not_job_requirements(description):
 
 @pytest.mark.parametrize('description', [
     '5 years of data engineering experience', '5 years of service delivery experience',
-    'Minimum of 5 years of experience, degree preferred.', 'Manage a cross-functional team of 10 staff.',
-    'Lead a remote team of 5 engineers.', 'You will manage five people.', 'Seniority level: Mid-Senior',
+    'Minimum of 5 years of experience, degree preferred.', 'This is a senior individual contributor role.',
+    'Seniority level: Mid-Senior',
     'This is a director-level position.', 'This role is open at Senior, Staff, or Principal level.',
 ])
 def test_description_can_establish_seniority_without_a_senior_title(description):
     assert rejection(posting(description=description), derive(selection()), NOW)
 
 
-def test_management_setting_does_not_block_senior_contributors():
+@pytest.mark.parametrize('description', [
+    'You have direct reports.', 'Manage a team of five.', 'Responsible for managing engineers.',
+    'People management experience required.', 'Team-management skills required.',
+    'You supervise a small technical team.', 'Manage a cross-functional team of 10 staff.',
+    'Lead a remote team of 5 engineers.', 'You will manage five people.', 'You will manage five engineers.',
+])
+def test_people_management_alone_never_excludes(description):
+    job = posting(title='Implementation Manager', description=description)
+    assert posting_level(job).level == 'Unknown'
+    for levels in (['Entry'], ['Associate'], ['Entry', 'Associate'], ['Mid-Senior'], ['Director'], ['Executive'], []):
+        engine = derive(selection(experience_levels=levels, individual_contributor_only=True))
+        assert rejection(job, engine, NOW) is None
+
+
+def test_retired_management_setting_does_not_block_senior_contributors():
     criteria = derive(selection(experience_levels=['Mid-Senior'], individual_contributor_only=True))
     assert rejection(posting(title='Senior Implementation Manager'), criteria, NOW) is None
-    assert rejection(posting(description='You will manage five engineers.'), criteria, NOW)
     assert rejection(posting(description='This is not a senior role.'), derive(selection()), NOW) is None
 
 
-def test_a_preferred_specialty_does_not_make_the_experience_optional():
-    job = posting(description='5 years of experience in operations (retail experience is a plus).')
-    assert rejection(job, derive(selection()), NOW)
-
-
-@pytest.mark.parametrize('description, band', [
-    ("Minimum Qualifications\n5+ years' project management, operations management or equivalent "
-     "combination of education and related experience", '5'),
-    ('4+ years of relevant product management experience or equivalent, preferably in retail.', '4'),
-    ('At least 3-5 years of project management experience or equivalent combination of education and work.', '3–5'),
-    ('**Necessary Qualifications:**\n* 5+ years of experience in logistics, manufacturing, or retail preferred', '5'),
-    ('Requires 4 years of experience\nOR equivalent experience.', '4'),
-    ('Requirements:\n2–5 years of experience as a consultant or equivalent.', '2–5'),
-    ('Minimum Qualifications:\n5+ years or equivalent education.', '5'),
+@pytest.mark.parametrize('description', [
+    '5 years of experience in operations (retail experience is a plus).',
+    '5 years of experience required, preferably in retail.',
+    '5 years of experience required or more.',
 ])
-def test_equivalent_experience_and_preferred_specialties_preserve_the_required_band(description, band):
-    job = posting(title='Implementation Manager', description=description)
-    assert rejection(job, derive(selection()), NOW) == f'Mid-Senior: {band} years required'
+def test_a_preferred_specialty_does_not_make_the_experience_optional(description):
+    job = posting(description=description)
+    assert rejection(job, derive(selection()), NOW) == 'requires 5 years (maximum 3)'
     for level in ('Mid-Senior', 'Director'):
         assert rejection(job, derive(selection(experience_levels=[level])), NOW) is None
+
+
+@pytest.mark.parametrize('description', [
+    ("Minimum Qualifications\n5+ years' project management, operations management or equivalent "
+     "combination of education and related experience"),
+    '4+ years of relevant product management experience or equivalent, preferably in retail.',
+    'At least 3-5 years of project management experience or equivalent combination of education and work.',
+    '**Necessary Qualifications:**\n* 5+ years of experience in logistics, manufacturing, or retail preferred',
+    'Requires 4 years of experience\nOR equivalent experience.',
+    'Requirements:\n2–5 years of experience as a consultant or equivalent.',
+    'Minimum Qualifications:\n5+ years or equivalent education.',
+])
+def test_unquantified_alternatives_and_ambiguous_preferences_stay_eligible(description):
+    job = posting(title='Implementation Manager', description=description)
+    for level in ('Associate', 'Mid-Senior', 'Director'):
+        engine = derive(selection(experience_levels=[level], salary_min=0))
+        result = decide(job, engine, NOW, FinderPreferences())
+        assert result.decision == 'maybe' and 'level unstated' in result.reason
 
 
 @pytest.mark.parametrize('description', [

@@ -2,22 +2,30 @@
 import json
 
 from ..store import ident, now
+from ..profile_facts import _replace
 from ..config import settings as provider_settings
 from ..providers import ProviderLimit
 from ..provider_retry import retry
 from .criteria import Criteria
-from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive
-from .sources import MyGreenhouse
-from .runtime import require_live, require_profile, run_live
+from .options import DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive
+from .sources import DOMAINS, MyGreenhouse
+from .runtime import require_live, run_live
 
 
 def saved_settings(store, scope):
     return parse_settings(store.get(scope, 'settings', 'finder_criteria'))
 
 
+def review_criteria(store, scope):
+    saved = store.get(scope, 'settings', 'finder_criteria')
+    if saved is None:
+        return Criteria(enabled_routes=[], posted_within_days=DEFAULT_POSTED_WITHIN_DAYS)
+    return engine_criteria(parse_settings(saved))
+
+
 def parse_settings(saved):
     if not saved:
-        return Selections(cities=list(DEFAULT_CITIES), posted_within_days=DEFAULT_POSTED_WITHIN_DAYS, preferred_posting_days=7)
+        return Selections(remote_regions=[], auto_apply_only=False, posted_within_days=DEFAULT_POSTED_WITHIN_DAYS, preferred_posting_days=7)
     if 'selections' in saved:
         return Selections.model_validate(saved['selections'])
     data = saved['criteria']
@@ -30,6 +38,21 @@ def stored_settings(value):
     return {key: value.model_dump()}
 
 
+def save_settings(db, scope, settings):
+    stamp = now()
+    payload = stored_settings(settings)
+    db.execute('''INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
+                  DO UPDATE SET payload=excluded.payload''',
+               (scope, 'settings', 'finder_criteria', json.dumps(payload), stamp))
+    key = 'criteria.finder'
+    last = db.execute("SELECT value FROM profile_facts WHERE scope=? AND key=? AND status='active'",
+                      (scope, key)).fetchone()
+    if not last or json.loads(last['value']) != payload:
+        _replace(db, scope, dict(key=key, category='criteria', value=payload, source_kind='user_edit',
+                                 source_ref='settings/finder_criteria', quote='Saved Finder criteria',
+                                 confidence=1.0, status='active'), stamp)
+
+
 def engine_criteria(value):
     if isinstance(value, Selections):
         return derive(value)
@@ -39,12 +62,11 @@ def engine_criteria(value):
 
 
 def enqueue(store, scope, submitted=None):
-    require_profile(store, scope)
     settings = submitted or saved_settings(store, scope)
     criteria = engine_criteria(settings)
     require_live(criteria.enabled_routes)
     budget = store.experiment_budget()
-    if budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
+    if DOMAINS.keys() & criteria.enabled_routes and budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
         raise ValueError('Shared experiment allowance paused or exhausted')
     criteria.validate_for_run()
     with store.db() as db:
@@ -58,9 +80,7 @@ def enqueue(store, scope, submitted=None):
         if active:
             return active['id']
         if submitted is not None:
-            db.execute("""INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
-                          DO UPDATE SET payload=excluded.payload""", (scope, 'settings', 'finder_criteria',
-                          json.dumps(stored_settings(criteria if isinstance(settings, Criteria) else settings)), now()))
+            save_settings(db, scope, criteria if isinstance(settings, Criteria) else settings)
         run_id = ident()
         payload = {'agent': 'finder', 'result_type': 'finder', 'criteria': criteria.model_dump(),
                    'summary': 'Waiting for the local worker'}

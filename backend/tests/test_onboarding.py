@@ -138,7 +138,8 @@ def test_interview_resolves_known_answers_without_writing_or_importing_example_d
     pending = client.get('/profile/interview/next?limit=100').json()
     assert not {'criteria.target_roles', 'criteria.locations', 'criteria.salary_floor', 'identity.linkedin_url'} & {
         q['id'] for q in pending}
-    assert client.get('/profile').json()['facts'] == []
+    facts = client.get('/profile').json()['facts']
+    assert [(fact['key'], fact['source_kind']) for fact in facts] == [('criteria.finder', 'user_edit')]
     assert client.post('/profile/onboarding/answers', json={'question_id': 'city', 'answer': 'Boston'}).is_success
     edited = setup_answers(client)['city']
     assert edited['answer'] == 'Boston' and edited['fact_id']

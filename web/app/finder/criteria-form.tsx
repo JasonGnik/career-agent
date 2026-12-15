@@ -11,6 +11,12 @@ function Group({label, children}: {label: string; children: ReactNode}) {
     <div className="rv-pills finder-choices">{children}</div></div>;
 }
 
+type SavedSelections = FinderCriteria & {individual_contributor_only?: boolean};
+
+function currentSelections({target_count, individual_contributor_only, ...values}: SavedSelections): FinderCriteria {
+  return {experience_years: null, years_tolerance: 2, employment_types: [], open_to_relocation: false, ...values};
+}
+
 const payOptions = [0, 75000, 100000, 125000, 150000];
 const payLabel = (amount: number) => amount ? '$' + (amount / 1000) + 'k+' : 'No minimum';
 
@@ -19,7 +25,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
   onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; onStatus: (status: FinderStatus) => void; error: string;
   children?: ReactNode;
 }) {
-  const [s, set] = useState(criteria);
+  const [s, set] = useState(() => currentSelections(criteria));
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -35,7 +41,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
     setSaving(true); setSaved(false); setSaveError('');
     try {
       const current = await api<FinderCriteria>('/finder/criteria', {method: 'PUT', body: JSON.stringify(next)});
-      set(current); setSaved(true);
+      set(currentSelections(current)); setSaved(true);
       if (refreshStatus) onStatus(await api<FinderStatus>('/finder/status'));
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save your changes.');
@@ -47,9 +53,10 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
     setSaved(false);
     set(prev => ({...prev, [key]: value}));
   }
-  function chips(key: 'workplace' | 'experience_levels' | 'routes', values: string[], labels?: Record<string, string>) {
-    return values.map(v => <Chip key={v} label={labels?.[v] ?? v} pressed={s[key].includes(v)}
-      onClick={() => persist({...s, [key]: toggle(s[key], v)}, key === 'routes')} />);
+  function chips(key: 'workplace' | 'experience_levels' | 'employment_types' | 'routes', values: string[], labels?: Record<string, string>) {
+    const selected = s[key] ?? [];
+    return values.map(v => <Chip key={v} label={labels?.[v] ?? v} pressed={selected.includes(v)}
+      onClick={() => persist({...s, [key]: toggle(selected, v)}, key === 'routes')} />);
   }
   function choices(key: 'cities' | 'excluded_title_terms' | 'excluded_companies' | 'preferred_companies', noun: string, hints: string[] = []) {
     const values = s[key] ?? [];
@@ -92,7 +99,10 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
             onAdd={v => persist(addRole(s, v, roleNames))} />
           {!compact && <button type="button" className="finder-reset" onClick={() => persist(resetRoles(s, roleNames))}>Reset roles</button>}
         </Group>
-        <Group label="Locations">{choices('cities', 'city', options.cities)}</Group>
+        <Group label="Locations">{choices('cities', 'city', options.cities)}
+          <label className="finder-inline"><input type="checkbox" checked={s.open_to_relocation}
+            onChange={e => void persist({...s, open_to_relocation: e.target.checked})} /> Open to relocation</label>
+        </Group>
         <Group label="Workplace">{chips('workplace', options.workplace)}
           {s.workplace.includes('Remote') && <label className="finder-inline">Remote region
             <select value={regionValue} onChange={e => persist({...s, remote_regions: JSON.parse(e.target.value)})}>
@@ -100,12 +110,31 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
               {!regionOptions.some(([,r]) => JSON.stringify(r) === regionValue) && <option value={regionValue}>{s.remote_regions.join(' & ')}</option>}
             </select></label>}
         </Group>
+        <Group label="Employment types">
+          {chips('employment_types', options.employment_types ?? ['Full-time', 'Part-time', 'Contract', 'Internship', 'Temporary'])}
+          {!s.employment_types?.length && <small className="finder-muted">All types included</small>}
+        </Group>
+        <Group label="Experience">
+          <label className="finder-inline">Years of experience
+            <input type="number" min={0} step={1} placeholder="Any" value={s.experience_years ?? ''}
+              onChange={e => {
+                if (e.target.validity.valid) update('experience_years', e.target.value === '' ? null : e.target.valueAsNumber);
+              }} /></label>
+          <label className="finder-inline">Extra years allowed
+            <input type="number" min={0} step={1} placeholder="2" value={s.years_tolerance ?? ''}
+              onChange={e => {
+                if (e.target.validity.valid) update('years_tolerance', e.target.value === '' ? undefined : e.target.valueAsNumber);
+              }} /></label>
+        </Group>
         <Group label="Minimum pay">
           {amounts.map(pay => <Chip key={pay} label={payLabel(pay)} pressed={pay === s.salary_min}
             onClick={() => { setCustomPay(false); void persist({...s, salary_min: pay}); }} />)}
           <button type="button" aria-expanded={customPay} onClick={() => setCustomPay(!customPay)}>Custom</button>
           {customPay && <Range label="Minimum base salary" value={s.salary_min} min={0} max={300000} step={1000}
             display={payLabel(s.salary_min)} onChange={v => update('salary_min', v)} />}
+          {s.salary_min > 0 && <Chip label="Require a published base range starting at my minimum or higher"
+            pressed={!!s.require_published_floor}
+            onClick={() => persist({...s, require_published_floor: !s.require_published_floor})} />}
         </Group>
         <Group label="Exclusions">
           {choices('excluded_title_terms', 'title term', ['Intern', 'Director', 'Contract', 'Night shift'])}
@@ -117,11 +146,8 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
           {choices('preferred_companies', 'preferred company')}
         </Group>
         <details className="finder-more">
-          <summary>Search settings<span>{s.target_count ? 'Score up to ' + s.target_count : 'Scoring off'} · {s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>
-          <Group label="Experience level">{chips('experience_levels', options.experience_levels)}
-            <label className="finder-inline"><input type="checkbox" checked={s.individual_contributor_only ?? false}
-              onChange={e => void persist({...s, individual_contributor_only: e.target.checked})} /> Individual contributor only</label>
-          </Group>
+          <summary>Search settings<span>{s.routes.length} {s.routes.length === 1 ? 'source' : 'sources'}</span></summary>
+          <Group label="Experience level">{chips('experience_levels', options.experience_levels)}</Group>
           <Group label="Sources">{chips('routes', Object.keys(options.routes), options.routes)}
             <label className="finder-inline"><input type="checkbox" checked={s.auto_apply_only ?? true}
               onChange={e => void persist({...s, auto_apply_only:e.target.checked})} /> Only jobs on supported application boards</label>
@@ -134,11 +160,6 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
                   <option value={s.posted_within_days ?? ''}>Past {s.posted_within_days} days</option>}
               </select></label>
           </Group>
-          <div className="finder-count">
-            <Range label="Max jobs to score" value={s.target_count} min={0} max={Math.max(100, s.target_count)} step={1} display={String(s.target_count)}
-              onChange={v => update('target_count', v)} />
-            <small className="finder-muted">Finder saves every match. Set this to 0 to skip scoring.</small>
-          </div>
           {!showSetup && profileSection}
         </details>
       </fieldset>
@@ -147,7 +168,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
         {saveError || error || warning || <>Live runs are off. Enable live mode in <a href="/settings">Settings</a>.</>}
       </p>}
       <div className="rv-actions finder-submit">
-        <p className="finder-muted finder-cap">Spend cap ${status.run_cap_usd} per run</p>
+        <p className="finder-muted finder-cap">Matching is free and uncapped.</p>
         <button type="button" className="rv-skip" disabled={busy || saving || uploading}
           onClick={() => void persist(s)}>Save criteria</button>
         <button className="rv-approve" type="submit" disabled={disabled}>Find new jobs</button>

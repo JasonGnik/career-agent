@@ -36,8 +36,7 @@ export function suggestions(choices: string[], selected: string[], input: string
   return rows;
 }
 
-export function selectionWarning(s: FinderCriteria, hasProfile: boolean) {
-  if (!hasProfile) return 'Upload your resume first. The fit judge needs it.';
+export function selectionWarning(s: FinderCriteria, _hasProfile?: boolean) {
   const location = s.workplace.includes('Remote') || (s.workplace.length > 0 && s.cities.length > 0);
   if (!(s.role_categories.length || s.custom_roles.length) || !location)
     return 'Add at least one target role and a location or remote.';
