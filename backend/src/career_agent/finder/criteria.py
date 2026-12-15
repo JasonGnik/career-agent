@@ -133,6 +133,8 @@ class JobRecord:
     direct_apply: bool = False
     site_seniority: str = ''
     skills: tuple[str, ...] = ()
+    country_codes: tuple[str, ...] = ()
+    source_location: str | None = None
 
 
 def posting_day(posted_at):

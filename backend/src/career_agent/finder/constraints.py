@@ -15,6 +15,8 @@ from .salary import stated_maximum
 Check = tuple[bool | None, str]
 US = 'united states'
 STATES = {name.lower(): code for name, code in STATE_ABBREVIATIONS.items()}
+STATE_ZIP = re.compile(r'\b(' + '|'.join([*STATES, *(code.lower() for code in US_CODES)])
+                       + r')(?:\s+|,\s*)\d{5}(?:-\d{4})?\b')
 METROS = {
     'NY': 'new york|new york city|nyc|manhattan|brooklyn',
     'CA': 'san francisco|sf|bay area|sf bay area|san francisco bay area|silicon valley|'
@@ -35,16 +37,28 @@ CITIES.update({city: (city, state) for city, state in {
     'los angeles': 'CA', 'san diego': 'CA', 'dallas': 'TX', 'houston': 'TX',
     'miami': 'FL', 'portland': 'OR', 'phoenix': 'AZ', 'raleigh': 'NC',
 }.items()})
-REGIONS = {
-    'north america': {US, 'canada', 'mexico'},
-    'europe': {'united kingdom', 'ireland', 'france', 'germany', 'netherlands', 'spain',
-               'portugal', 'poland', 'italy', 'sweden', 'switzerland', 'austria', 'denmark',
-               'belgium', 'finland', 'norway', 'estonia', 'romania', 'hungary', 'czechia',
-               'ukraine', 'croatia', 'greece', 'bulgaria', 'serbia', 'lithuania', 'latvia'},
-    'apac': {'australia', 'india', 'singapore', 'japan', 'new zealand', 'china', 'hong kong',
-             'philippines', 'vietnam', 'indonesia', 'thailand', 'malaysia', 'south korea', 'taiwan'},
-    'latam': {'mexico', 'brazil', 'argentina', 'colombia', 'chile', 'peru', 'uruguay', 'costa rica'},
+# Keep ISO identifiers alongside the regions we already compare by name.
+ISO_REGIONS = {
+    'north america': {'us': US, 'ca': 'canada', 'mx': 'mexico'},
+    'europe': {
+        'gb': 'united kingdom', 'ie': 'ireland', 'fr': 'france', 'de': 'germany', 'nl': 'netherlands',
+        'es': 'spain', 'pt': 'portugal', 'pl': 'poland', 'it': 'italy', 'se': 'sweden',
+        'ch': 'switzerland', 'at': 'austria', 'dk': 'denmark', 'be': 'belgium', 'fi': 'finland',
+        'no': 'norway', 'ee': 'estonia', 'ro': 'romania', 'hu': 'hungary', 'cz': 'czechia',
+        'ua': 'ukraine', 'hr': 'croatia', 'gr': 'greece', 'bg': 'bulgaria', 'rs': 'serbia',
+        'lt': 'lithuania', 'lv': 'latvia',
+    },
+    'apac': {
+        'au': 'australia', 'in': 'india', 'sg': 'singapore', 'jp': 'japan', 'nz': 'new zealand',
+        'cn': 'china', 'hk': 'hong kong', 'ph': 'philippines', 'vn': 'vietnam', 'id': 'indonesia',
+        'th': 'thailand', 'my': 'malaysia', 'kr': 'south korea', 'tw': 'taiwan',
+    },
+    'latam': {'mx': 'mexico', 'br': 'brazil', 'ar': 'argentina', 'co': 'colombia',
+              'cl': 'chile', 'pe': 'peru', 'uy': 'uruguay', 'cr': 'costa rica'},
 }
+ISO_COUNTRIES = {code: name for region in ISO_REGIONS.values() for code, name in region.items()}
+ISO_COUNTRIES.update(il='israel', za='south africa', eg='egypt', ae='united arab emirates', ng='nigeria')
+REGIONS = {name: set(region.values()) for name, region in ISO_REGIONS.items()}
 REGIONS['european union'] = REGIONS['europe'] - {
     'united kingdom', 'switzerland', 'norway', 'ukraine', 'serbia'}
 REGIONS['south america'] = REGIONS['latam'] - {'mexico', 'costa rica'}
@@ -123,12 +137,12 @@ def _place(parts: list[str]) -> Place:
     if name in CITIES and country in ('', US):
         city, state = CITIES[name]
         return Place(US, state, city)
-    if state and (country == US or not country and name not in ('ca', 'in', 'de', 'or', 'georgia')):
+    if state and (country == US or not country and name not in ('ar', 'co', 'ca', 'in', 'de', 'or', 'georgia')):
         return Place(US, state)
     return Place(country or INTERNATIONAL.get(name) or label_country(name).lower(), city=name)
 
 
-def _sites(text: str) -> list[Place]:
+def _sites(text: str, codes: tuple[str, ...] = ()) -> list[Place]:
     """Consume city, subdivision and country together before reading the next office."""
     text = text.lower().replace('.', '')
     text = re.sub(r'\b(?:work )?from anywhere (?:in|within)\b', '', text)
@@ -141,8 +155,18 @@ def _sites(text: str) -> list[Place]:
     for group in re.split(r'[;/|\n]|\s+(?:or|and|&)\s+', text):
         group = re.sub(r'^(?:in |from )', '', group.strip(' ·,:()-–—'))
         group = re.sub(r'^(?:us|usa|united states)\s*[-:]\s*', '', group)
+        # Strip street and ZIP components only around a recognized US state.
+        group, addresses = STATE_ZIP.subn(r'\1', group)
+        if addresses:
+            group = re.sub(r'\s+(united states(?: of america)?|usa?)$', r', \1', group)
+            group = re.sub(r'^\d+\s+[^,]+,\s*(?:(?:suite|ste|unit|floor|#)[^,]*,\s*)?', '', group)
         parts = [' '.join(p.split()).strip(' :()-–—') for p in group.split(',')]
         parts = [part for part in parts if part]
+        if _state(group) and (addresses or set(codes) == {'us'}):
+            sites.append(Place(US, _state(group)))
+            continue
+        if group in codes:
+            continue
         # A country code appended by the feed can also be a US state code.
         if group in COUNTRY_SUFFIXES and any(site.country == COUNTRY_SUFFIXES[group] for site in sites):
             continue
@@ -167,7 +191,24 @@ def _sites(text: str) -> list[Place]:
                 pair.append(parts.pop(0))
             if parts and _country(parts[0]):
                 pair.append(parts.pop(0))
-            sites.append(_place(pair))
+            if len(pair) == 2 and pair[1] in codes and 'us' not in codes and pair[0] not in CITIES and not addresses:
+                sites.append(Place(ISO_COUNTRIES.get(pair[1], pair[1]), city=pair[0]))
+            else:
+                sites.append(_place(pair))
+    return sites
+
+
+def _posting_sites(location: str, codes: tuple[str, ...]) -> list[Place]:
+    sites = _sites(location, codes)
+    # A country appended to an office isn't a second, nationwide option.
+    detailed = {s.country for s in sites if s.country and (s.city or s.state)}
+    sites = [s for s in sites if s.country not in detailed or s.city or s.state]
+    if codes:
+        # An unresolved office can be anywhere within the listed countries.
+        known = [site for site in sites if site.country or site.region]
+        represented = {site.country for site in known} if len(known) == len(sites) else set()
+        countries = [ISO_COUNTRIES.get(code, code) for code in codes]
+        sites = known + [Place(country) for country in countries if country not in represented]
     return sites
 
 
@@ -267,11 +308,15 @@ def _mode(job: JobRecord, description: str) -> str:
 
 
 def _workplace(job: JobRecord, c: Criteria) -> tuple[Check, list[Place]]:
+    if job.source_location is not None:
+        job = replace(job, location=job.source_location)
     # Merged postings can offer different arrangements at different offices.
     groups = re.split(r'[;|\n]|\s+/\s+', job.location)
     if len(groups) > 1 and any(re.search(r'\bremote\b', group, re.I) for group in groups) and any(
             re.search(r'\b(?:hybrid|on[- ]?site)\b', group, re.I) for group in groups):
-        options = [_arrangement(replace(job, location=group.strip(), remote_status='unknown'), c)
+        # The combined country list cannot assign one office's country to another.
+        options = [_arrangement(replace(job, location=group.strip(), remote_status='unknown',
+                                        country_codes=() if len(job.country_codes) > 1 else job.country_codes), c)
                    for group in groups if group.strip()]
         viable = [option for option in options if option[0][0] is not False] or options
         check = next((check for check, _ in viable if check[0]), viable[0][0])
@@ -285,7 +330,8 @@ def _arrangement(job: JobRecord, c: Criteria) -> tuple[Check, list[Place]]:
     remote = mode == 'remote' or mode == 'either' and c.remote_ok
     local = {m.lower().replace('-', '') for m in c.local_workplace} if c.local_workplace is not None else {'hybrid', 'onsite'}
     location = ALTERNATIVES.sub('', job.location)
-    sites = _sites(location)
+    codes = job.country_codes
+    sites = _sites(location, codes)
     if remote or not any(place.city for place in sites):
         for restriction in RESTRICTION.finditer(description):
             candidate = re.split(r'\s+(?:and (?:be|have|work)|to be|for this|at the time)\b',
@@ -293,13 +339,13 @@ def _arrangement(job: JobRecord, c: Criteria) -> tuple[Check, list[Place]]:
             candidate = re.sub(r'^following states:\s*', '', candidate, flags=re.I)
             # Generic wording such as "must work from home" supplies no geography.
             if any(place.country or place.region for place in _sites(candidate)):
-                location = candidate
+                location, codes = candidate, ()
                 break
     if not remote and not any(place.city for place in sites):
         office_site = OFFICE_SITE.search(description) or re.search(
             r'\b(?:role|position|job) is based in (?!our |the )([^.!;\n]{1,65})', description, re.I)
         if office_site:
-            location = office_site[1]
+            location, codes = office_site[1], ()
     exclusion = EXCLUDED.search(location) if remote else None
     if remote and not exclusion:
         exclusion = next((match for match in EXCLUDED.finditer(description)
@@ -307,10 +353,10 @@ def _arrangement(job: JobRecord, c: Criteria) -> tuple[Check, list[Place]]:
                                        description[max(0, match.start()-75):match.start()] + match[0], re.I)), None)
     if exclusion:
         location = EXCLUDED.split(location, maxsplit=1)[0].rstrip(' (,')
-    sites = _sites(location)
-    # Some feeds append a redundant country as a separate location.
-    detailed = {s.country for s in sites if s.country and (s.city or s.state)}
-    sites = [s for s in sites if s.country not in detailed or s.city or s.state]
+    sites = _posting_sites(location, codes)
+    if codes:
+        names = ', '.join(ISO_COUNTRIES.get(code, code).title() for code in codes)
+        location = '; '.join(filter(None, (location, names)))
     note = f'Workplace · {mode} · {location or "location unstated"}'
     if not remote and not c.locations and (c.local_workplace is None or len(local) == 2):
         return (None, note), sites
@@ -341,7 +387,13 @@ def _arrangement(job: JobRecord, c: Criteria) -> tuple[Check, list[Place]]:
                 if not site.city and not site.state and (site.country or site.region):
                     if not regions or any(_overlap(site, region, True) is not False for region in regions):
                         return (None, note), sites
-    targets = [target for place in requested for target in _sites(place)]
+    targets = []
+    for place in requested:
+        # A state selection covers its cities, including states sharing a city name.
+        if place.lower() in STATES and place.lower() != 'georgia':
+            targets.append(Place(US, STATES[place.lower()]))
+        else:
+            targets.extend(_sites(place))
     if exclusion:
         excluded = _sites(exclusion[1])
         if targets and all(any(_overlap(target, banned, False) for banned in excluded) for target in targets):

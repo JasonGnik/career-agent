@@ -109,13 +109,16 @@ def opening(row: dict) -> JobRecord | None:
     if not isinstance(enrichment, dict):
         enrichment = {}
     location = field_text(row.get('location')) or ', '.join(field_list(row.get('cities')))
-    countries = [country_name(c) for c in field_list(row.get('countries'))]
-    # A long country list marks a global listing ("UK; ad; ae; ... United States"). It would
-    # otherwise satisfy the US region check, so keep only the employer's own location text.
+    raw_countries = field_list(row.get('countries'))
+    codes = tuple(dict.fromkeys(c.lower() for c in raw_countries if re.fullmatch('[A-Za-z]{2}', c)))
+    countries = [country_name(c) for c in raw_countries]
+    # Keep the public label compact. Only unstructured text belongs in the site parser.
+    source_location = '; '.join(filter(None, (location, *(c for c in raw_countries if c.lower() not in codes))))
     if countries and len(countries) <= MAX_COUNTRIES:
         location = '; '.join(filter(None, (location, *countries)))
     return JobRecord(display, title, location, url, field_text(row.get('posted_at')) or None,
                      field_text(row.get('description')), Freehire.route, 'freehire',
+                     country_codes=codes, source_location=source_location if codes else None,
                      remote_status=workplace(row.get('work_mode'), row.get('remote')),
                      employment_type=field_text(row.get('employment_type')) or None,
                      site_seniority=field_text(row.get('experience_level')),
