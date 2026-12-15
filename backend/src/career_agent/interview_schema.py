@@ -4,6 +4,8 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
+from . import application_intake
+
 SCHEMA = json.loads(Path(__file__).with_name('criteria-schema.json').read_text())
 VALIDATOR = Draft202012Validator(SCHEMA)
 LABELS = {
@@ -103,6 +105,7 @@ FIELDS.update(
     picks=_field('Review pace', 'Jobs to review', 'How many jobs should Finder look for each day or week?', 'number', min=1, max=1000, step=1),
     period=_field('Review pace', 'Review period', 'Choose a daily or weekly target.', 'choice'),
 )
+FIELDS.update(application_intake.FIELDS)
 FIELDS['period']['options'] = {'day': 'Day', 'week': 'Week'}
 
 

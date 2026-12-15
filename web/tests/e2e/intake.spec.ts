@@ -152,3 +152,27 @@ test('the thread keeps earlier prompts and corrections while the mic previews sp
   expect(requests).toHaveLength(4);
   expect(requests.at(-1)).toEqual({ edits: { eeo_gender: 'Decline to answer' } });
 });
+
+test('a country reply brings up the new sponsorship question for that opening', async ({ page }) => {
+  const group = 'For Sample · Developer';
+  const fields = {
+    form_country: { label: 'Work country', description: 'Where will you work?', group, kind: 'text', options: {} },
+    form_sponsor: { label: 'Will you require sponsorship?', description: 'For Spain.', group, kind: 'text', options: {} },
+  };
+  await page.route('**/api/profile/intake', route => {
+    const answered = !!route.request().postDataJSON();
+    return route.fulfill({ json: {
+      fields: answered ? fields : { form_country: fields.form_country },
+      values: answered ? { form_country: 'Spain' } : {}, issues: {}, missing: [],
+      optional: [answered ? 'form_sponsor' : 'form_country'], changed: answered ? ['form_country'] : [],
+    } });
+  });
+  await page.goto('/interview');
+  const input = page.getByLabel('Your answer');
+  await input.fill('For Sample Developer');
+  await input.press('Enter');
+  await expect(page.getByText(/Where will you work/)).toBeVisible();
+  await input.fill('Spain');
+  await input.press('Enter');
+  await expect(page.getByText(/Will you require sponsorship\? For Spain/)).toBeVisible();
+});

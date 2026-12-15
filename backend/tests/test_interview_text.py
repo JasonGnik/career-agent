@@ -125,6 +125,7 @@ def test_future_sponsorship_must_be_explicit():
         'work_authorization.needs_sponsorship': True,
     }
     assert not extract("I don't need sponsorship now but that might change")
+    assert not extract("I don't need sponsorship now, but if I will need sponsorship later I'll tell you.")
 
 
 def test_speech_boundaries_preserve_uncertainty_and_history():
