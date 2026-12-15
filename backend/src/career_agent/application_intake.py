@@ -70,7 +70,7 @@ def _answer(key, value):
     if key.startswith('eeo_'):
         if _DECLINE.fullmatch(value):
             return DECLINE
-        if re.search(r'\b(?:skip|unsure|maybe|rather not|not sure)\b', value, re.I):
+        if re.search(r"\b(?:skip|unsure|maybe|rather not|not sure|don't want|do not want|pass|prefer not|not answering)\b", value, re.I):
             return None
     if key in ('github_url', 'portfolio_url', 'website'):
         url = re.sub(r'\s+dot\s+', '.', value, flags=re.I)
@@ -94,7 +94,7 @@ def _facts(sentence):
                 and len(parts) == len(m[1].split(','))):
             return dict(location=m[1], **parts)
     if m := re.fullmatch(r"i(?:'m| am) (?:currently )?an? ([^,]{1,150}?) at ([^,]{1,150})", sentence, re.I):
-        if not re.search(r'\b(?:looking|student|and|but|for|dot|least)\b', sentence, re.I):
+        if not re.search(r'\b(?:looking|student|citizen|resident|visa|and|but|for|dot|least|moment)\b', sentence, re.I):
             return dict(current_title=m[1], current_company=m[2])
     if m := _PREFIX.match(sentence):
         key = LABELS[m[1].casefold()]
@@ -108,8 +108,16 @@ def partition(text):
     answers = {}
     conflicts = set()
     remaining = []
-    for sentence in _SPLIT.split(text):
-        fields = _facts(sentence.strip())
+    for part in _SPLIT.split(text):
+        sentence = re.sub(r'^(?:(?:um+|uh+|okay|so)[ ,]+)+', '', part.strip(), flags=re.I)
+        if 'reference' in answers and re.match(r"(?:his|her|their|you can reach (?:her|him|them))\b", sentence, re.I):
+            answers['reference'] += '. ' + sentence
+            continue
+        fields = _facts(sentence)
+        if 'credential' in fields and 'school' in fields:
+            remaining.append('I have a ' + fields['credential'])
+        if not fields and re.search(r'\breferences?\b', sentence, re.I):
+            continue
         if not fields:
             remaining.append(sentence)
         for key, value in fields.items():

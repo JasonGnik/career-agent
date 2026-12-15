@@ -389,8 +389,8 @@ def interpret(text: str, focus: str | None = None):
         return application_intake.focused_answer(focus, text), set()
     applications, conflicts, remaining = application_intake.partition(text)
     if applications:
-        text = remaining
         focus = None
+    text = remaining
     segments = CORRECTION.split(text)
     initial_focus = None if focus in application_intake.FIELDS else focus
     proposed, ambiguous = _segment(segments[0], initial_focus)

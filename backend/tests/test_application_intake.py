@@ -95,3 +95,30 @@ def test_conflicting_references_never_become_candidate_contacts():
     answers, conflicts = interpret('Reference mentor@example.test. Reference other@example.test.')
     assert answers == {}
     assert conflicts == {'reference'}
+
+
+def test_reference_continuations_are_private_and_refusals_stay_empty():
+    reply = 'My reference is Sample Colleague. Their email is colleague@example.test and their number is 312 555 0199.'
+    assert set(extract(reply)) == {'reference'}
+    assert set(extract('Uh reference Sample Colleague, colleague@example.test, 312 555 0199.')) == {'reference'}
+    assert not extract("I don't want to answer this one", 'eeo_gender')
+    assert extract("I earned a bachelor's in Math from Example College in May 2020")['degree.held'] == 'bachelor'
+
+
+def test_country_label_scopes_a_confirmed_reply_even_when_option_values_are_codes():
+    from career_agent.deck_answers import resolve_selected_sponsorship
+
+    where = control('Which country do you intend to work from?', 'single_select',
+                    options=[Option(value='es', label='Spain')])
+    sponsor = control('Will you require sponsorship to work in this location?')
+    form = ApplicationForm(ats='ashby', board='example', job_id='demo', title='Example',
+                           locations=['Spain'], apply_url='https://example.test/apply', source_url='',
+                           fields=[where, sponsor])
+    answers = {where.id: dict(value='es', needs_review=False),
+               sponsor.id: dict(value='Yes', source='profile.application.response.' + field_key(form, sponsor, 'Spain'))}
+    resolve_selected_sponsorship(form, {'company': 'Example'}, answers, {}, {})
+    assert answers[sponsor.id]['value'] == 'Yes'
+
+
+def test_status_is_not_a_job_title():
+    assert extract("I'm a US citizen at the moment") == {'work_authorization.status': 'us_citizen'}

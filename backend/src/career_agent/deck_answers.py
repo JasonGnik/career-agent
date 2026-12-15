@@ -1329,9 +1329,13 @@ def selected_sponsorship_fields(form):
             and eligibility_key(field, form.board, 'United States')} if form.ats != 'workday' else {}
 
 
-def selected_sponsorship_country(form, field, answers):
+def selected_country_label(field, answers):
     chosen = (answers.get(field.id) or {}).get('value')
-    label = next((option.label for option in field.options if option.value == chosen), chosen)
+    return next((option.label for option in field.options if option.value == chosen), chosen)
+
+
+def selected_sponsorship_country(form, field, answers):
+    label = selected_country_label(field, answers)
     country = label_country(label) if isinstance(label, str) else ''
     countries = {posting_country(form), *(label_country(site) for site in form.locations)} - {''}
     return country if country in countries else ''
@@ -1343,7 +1347,7 @@ def resolve_selected_sponsorship(form, job, answers, profile, memories, *, edits
         if not (country_field := bound.get(field.id)) or field.id in edits:
             continue
         country = selected_sponsorship_country(form, country_field, answers)
-        selected = answers[country_field.id].get('value')
+        selected = selected_country_label(country_field, answers)
         if (country and country_field.id not in edits and not answers[country_field.id]['needs_review']
                 and answers[field.id]['source'] == 'profile.application.response.' + field_key(form, field, selected)):
             continue
