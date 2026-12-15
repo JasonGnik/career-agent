@@ -42,12 +42,13 @@ async def check(store):
         await socket.send(json.dumps({'setup': session['setup']}))
         if 'setupComplete' not in json.loads(await socket.recv()):
             raise ValueError('Setup failed')
-        for start in range(0, len(audio), rate // 10):
+        frame_bytes = (rate // 25) * 2
+        for start in range(0, len(audio), frame_bytes):
             await socket.send(json.dumps({'realtimeInput': {'audio': {
                 'mimeType': f'audio/pcm;rate={rate}',
-                'data': b64encode(audio[start:start + rate // 10]).decode(),
+                'data': b64encode(audio[start:start + frame_bytes]).decode(),
             }}}))
-            await asyncio.sleep(.05)
+            await asyncio.sleep(.04)
         await socket.send(json.dumps({'realtimeInput': {'audioStreamEnd': True}}))
         captured = {}
         async for frame in socket:
