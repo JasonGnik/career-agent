@@ -53,3 +53,54 @@ Each speaker gets a new temporary workspace. The replay posts replies in order a
 Only extracted fields count. The score ignores profile metadata and free-form summaries, treats unordered selections as sets, preserves location tiers, and compares phone digits. A wrong value loses one point and a missing value earns zero. Extra fields lose one point each. A correction counts only when the final value matches and has no open issue.
 
 Turns count fixed user replies. Repetitions count reuse of the first unresolved field before a reply, even if the surrounding prompt changed. Neither metric measures time to completion. Check readiness separately. A speaker who skips a required answer should still have an incomplete profile.
+
+### Results on 21 private synthetic speakers
+
+The baseline used the backend from `7acc40f`. The final replay used `c21e771`. Input digests matched across revisions. Development included inspecting errors on the first 16 speakers. A separate author froze five more speakers for the blind check. The extractor never receives the keys.
+
+| Speakers | Correct before → after | Wrong | Missing | User replies | Resolved corrections | Repeated focus |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 mixed | 204 → 245 | 8 → 0 | 35 → 2 | 56 | 1 → 14 of 14 | 34 → 0 |
+| 4 unpunctuated | 32 → 69 | 2 → 0 | 42 → 7 | 15 | 1 → 3 of 4 | 7 → 0 |
+| 5 blind | 83 → 96 | 3 → 1 | 12 → 1 | 23 | 2 → 4 of 5 | 11 → 0 |
+| Total | 319 → 410 | 13 → 1 | 89 → 10 | 94 | 4 → 21 of 23 | 52 → 0 |
+
+Both revisions produced zero unsupported extras under this scoring rule. The blind replay misread one location ranking and missed willingness to obtain clearance. Review these chips before confirming. Each transcript omitted some required details. None finished unaided. Deferring a passed-over question can reduce repetitions in a short replay even when it still needs an answer later.
+
+## Application readiness
+
+Run the public synthetic replay against all nine captures.
+
+```sh
+timeout 60 uv run --project backend --locked python scripts/application_readiness.py
+```
+
+| Evidence available | Required groups ready out of 96 |
+| --- | ---: |
+| Round 1 fact set | 37 |
+| Expanded reusable answers | 49 |
+| Reusable answers and PDF | 55 |
+| Reusable answers and 23 opening-specific responses, without attaching the PDF | 74 |
+| All answers and PDF | 80 |
+
+The expanded replay adds location details, job title, LinkedIn URL, work history, education and an explicit disclosure preference. The runner imports a synthetic résumé PDF. It makes the nine normalized forms available as outstanding cards, then answers questions through the interview and confirms them. The last two rows require known openings. A truthful answer that disqualifies the candidate still counts as fillable. The test checks the same 23 replies on fresh and refreshed review cards. A fresh card must also pass the deck's confirmation check.
+
+| Capture | Remaining groups | Why the interview leaves them open |
+| --- | ---: | --- |
+| Airbnb | 3 | Review the application terms and AI usage attestation personally. Confirm the gender disclosure choice even when declining. |
+| Reddit | 1 | Review the employer's privacy agreement. |
+| Stripe | 1 | Decide whether to opt into WhatsApp messages. |
+| Palantir | 9 | Five controls have empty labels. Four are labeled only “No”. The capture cannot identify the questions reliably. |
+| OpenAI | 2 | Review arbitration and personally certify the application. |
+
+## Dry runs
+
+```sh
+timeout 120 uv run --project backend --locked python scripts/interview_journey.py "$PRIVATE_DIR"/journeys/*.json
+```
+
+Use a private JSON file per case. Supply `messages` and `followups` as separate lists of replies, a `board` of `airbnb`, `spotify` or `openai`, and two synthetic `jobs` with company, title, location, description and salary. The first job uses the replica's form. The second should fail the saved rules. Supply `review` as a map of control IDs to explicit answers and `resume` as synthetic text. Screenshots go beside each input.
+
+The runner confirms the profile, ranks both fixtures with the saved Finder rules, saves the top job, prepares and accepts its review card, then calls the browser dry run on loopback. The replicas contain selected controls from archived forms. The browser uses placeholder attachments and verifies readback. No external provider or submission is needed.
+
+All three interviews used five initial replies. The career changer needed another reply about experience, levels and travel. The visa holder needed contact, experience and availability details. The student needed two more replies, including a firm pay floor and start date. Each run kept one job and dropped the other. All cards needed a résumé. Airbnb also needed motivation and postgraduate experience. Spotify needed product ownership and an example. The browser verified 7, 5 and 5 controls respectively on Airbnb, Spotify and OpenAI.
