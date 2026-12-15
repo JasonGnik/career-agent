@@ -126,6 +126,15 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
                 if (e.target.validity.valid) update('years_tolerance', e.target.value === '' ? undefined : e.target.valueAsNumber);
               }} /></label>
         </Group>
+        <Group label="Required responsibilities">
+          {([['direct_reports', 'Manage direct reports'], ['daily_operations', 'Run daily operations'],
+            ['revenue_target', 'Own a revenue target']] as const).map(([key, label]) => {
+            const selected = s.required_duties ?? [];
+            return <Chip key={key} label={label} pressed={selected.includes(key)}
+              onClick={() => persist({...s, required_duties: selected.includes(key)
+                ? selected.filter(item => item !== key) : [...selected, key]})} />;
+          })}
+        </Group>
         <Group label="Unclear requirements">
           <small className="finder-muted">Show uncertain matches as Maybe unless you exclude them here.</small>
           <Chip label="Exclude conflicting seniority signals" pressed={!!s.strict_seniority}

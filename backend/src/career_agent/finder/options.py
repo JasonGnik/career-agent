@@ -3,7 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from ..tavily_search import BASIC_CREDIT_USD
 from .levels import LEVELS, highest
-from .criteria import NOTE_LIMIT, Criteria, Term
+from .criteria import NOTE_LIMIT, Criteria, Duty, Term
 
 ROLES = {
     'Forward Deployed Engineer': ['Forward Deployed Engineer', 'Forward Deployed Software Engineer', 'Deployment Engineer'],
@@ -87,6 +87,7 @@ class Selections(BaseModel):
     excluded_title_terms: list[Term] = Field(default_factory=list)
     excluded_companies: list[Term] = Field(default_factory=list)
     preferred_companies: list[Term] = Field(default_factory=list)
+    required_duties: list[Duty] = Field(default_factory=list)
     strict_seniority: bool = False
     strict_territory: bool = False
     require_published_floor: bool = False
@@ -116,7 +117,7 @@ class Selections(BaseModel):
         return self
 
     @field_validator('role_list', 'role_categories', 'custom_roles', 'cities', 'workplace', 'remote_regions',
-                     'experience_levels', 'employment_types', 'routes', 'excluded_title_terms', 'excluded_companies', 'preferred_companies')
+                     'experience_levels', 'employment_types', 'required_duties', 'routes', 'excluded_title_terms', 'excluded_companies', 'preferred_companies')
     @classmethod
     def choices(cls, items, info: ValidationInfo):
         allowed = {'role_categories': ROLES, 'workplace': WORKPLACE, 'experience_levels': LEVELS,
@@ -178,7 +179,7 @@ def derive(s: Selections) -> Criteria:
                     experience_years=s.experience_years, years_tolerance=s.years_tolerance,
                     employment_types=s.employment_types, open_to_relocation=s.open_to_relocation,
                     excluded_title_terms=s.excluded_title_terms, salary_min=s.salary_min or None,
-                    strict_seniority=s.strict_seniority, strict_territory=s.strict_territory,
+                    required_duties=s.required_duties, strict_seniority=s.strict_seniority, strict_territory=s.strict_territory,
                     require_published_floor=s.require_published_floor,
                     excluded_companies=s.excluded_companies, preferred_companies=s.preferred_companies, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
@@ -230,7 +231,7 @@ def migrate(c: Criteria) -> Selections:
                       excluded_title_terms=unique(c.excluded_title_terms), excluded_companies=unique(c.excluded_companies),
                       preferred_companies=unique(c.preferred_companies),
                       auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,
-                      strict_seniority=c.strict_seniority, strict_territory=c.strict_territory,
+                      required_duties=c.required_duties, strict_seniority=c.strict_seniority, strict_territory=c.strict_territory,
                       require_published_floor=c.require_published_floor,
                       posted_within_days=c.posted_within_days, preferred_posting_days=c.preferred_posting_days,
                       routes=[r for r in c.enabled_routes if r in ROUTES])

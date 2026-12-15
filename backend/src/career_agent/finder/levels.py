@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Iterable
 
-from ..experience import NUMBER, OPTIONAL, experience_evidence, year_bands
+from ..experience import NUMBER, OPTIONAL, _YEARS, experience_evidence, year_bands
 
 LEVELS = {'Internship': 1, 'Entry': 2, 'Associate': 3, 'Mid-Senior': 12, 'Director': None, 'Executive': None}
 RANK = {level: i for i, level in enumerate(LEVELS)}
@@ -189,13 +189,43 @@ _SOFT = re.compile(
 _DEGREE = re.compile(r"\b(?:degree|diploma|bachelor|master|doctorate|ph\.?d|[bm]\.?[as]|mba)\b", re.I)
 _OR = re.compile(r'\bor\b(?!\s+more\b)', re.I)
 _DURATION = re.compile(r'\b(?:years?|yrs?)\b', re.I)
+_HISTORY = re.compile(
+    r'\b(?:has|boasts|celebrating|backed by|built on|^with|^for)\s+'
+    r'(?:(?:over|nearly|more than|almost|the past)\s+)?$', re.I)
+_NON_ROLE = re.compile(
+    r'\s*(?:old|ago|of age|in business(?! development| analysis| administration)|in operation|'
+    r'of (?:combined|collective|history|innovation|excellence)|'
+    r'combined|collective|round)\b', re.I)
+_ROLE = re.compile(
+    r"['’]?\s*(?:(?:of\s+)?(?:[\w/-]+\s+){0,6}experience\b|"
+    r'as |in |with |\w+ing |required\b|minimum\b)', re.I)
+
+
+def _role_duration(match: re.Match[str]) -> str:
+    before = match.string[max(0, match.start() - 80):match.start()].split('\n')[-1]
+    after = match.string[match.end():match.end() + 100]
+    if re.search(r'[$£€]\s*$', before) or _NON_ROLE.match(after):
+        return ''
+    if (_HISTORY.search(before) and not re.search(r'\b(?:candidate|applicant|you)\b', before, re.I)
+            and not re.match(r'[^.;\n]{0,70}\brequired\b', after, re.I)):
+        return ''
+    # An unqualified number alone should never infer a director-level requirement.
+    if match[1].isdigit() and years_stage(int(match[1])) == 'Director':
+        if not (_ROLE.match(after) or re.search(
+                r'\b(?:experience|minimum(?: of)?|at least|requires?|required|you have|you bring)[: ]*$', before, re.I)):
+            return ''
+    return match[0]
 
 
 def _qualification_text(description: str) -> str:
+    # Finder stores whole years. Keep the lower whole year of fractional minima.
+    description = re.sub(r'(?<=\d)\.\d+(?=(?:\s*(?:[-–—]|to)\s*\d+(?:\.\d+)?)?(?:\s*\+)?\s*(?:years?|yrs?)\b)',
+                         '', description, flags=re.I)
     description = re.sub(rf'\bbetween\s+({NUMBER})\s+and\s+({NUMBER})(?=\s*(?:years?|yrs?)\b)',
                          r'\1-\2', description, flags=re.I)
     description = re.sub(rf'\b({NUMBER})\s+(?:years?|yrs?)\s*(?:to|[-–—])\s*({NUMBER})(?=\s*(?:years?|yrs?)\b)',
                          r'\1-\2', description, flags=re.I)
+    description = _YEARS.sub(_role_duration, description)
     description = re.sub(r'^([ \t*•-]*)(?=\d+\s*\+\s*(?:years?|yrs?)\b)', r'\1Experience: ',
                          description, flags=re.I | re.M)
     description = re.sub(r'\bor equivalent(?: experience)?\s+and\s+(?=\d)', 'and ', description, flags=re.I)
@@ -265,6 +295,7 @@ def required_band(description: str, source_years: int | None = None) -> tuple[in
         bands.append(min(education_routes.values()))
     if bands:
         return max(bands)
-    if source_years is not None and not (_DURATION.search(text) or OPTIONAL.search(text) or _SOFT.search(text)):
+    if (source_years is not None and years_stage(source_years) != 'Director'
+            and not (_DURATION.search(description) or OPTIONAL.search(text) or _SOFT.search(text))):
         return source_years, source_years
     return None

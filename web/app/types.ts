@@ -29,6 +29,7 @@ export type InterviewQuestion = { id: string; category: string; prompt: string; 
 export type FinderCriteria = {
   role_list: string[]; role_categories: string[]; custom_roles: string[]; cities: string[]; workplace: string[];
   remote_regions: string[]; experience_levels: string[];
+  required_duties?: ('direct_reports' | 'daily_operations' | 'revenue_target')[];
   strict_seniority?: boolean; strict_territory?: boolean;
   experience_years?: number | null; years_tolerance?: number;
   employment_types?: string[]; open_to_relocation?: boolean;

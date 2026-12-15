@@ -318,7 +318,8 @@ test('uncertain matches stay visible unless the candidate opts out', async ({pag
   await settings.click();
   const seniority = page.getByRole('button', {name: 'Exclude conflicting seniority signals'});
   const region = page.getByRole('button', {name: 'Exclude uncertain regional eligibility'});
-  for (const choice of [seniority, region]) {
+  const duty = page.getByRole('button', {name: 'Manage direct reports'});
+  for (const choice of [seniority, region, duty]) {
     await expect(choice).toHaveAttribute('aria-pressed', 'false');
     const saved = page.waitForResponse(r => r.url().endsWith('/finder/criteria') && r.request().method() === 'PUT');
     await choice.click();
@@ -328,6 +329,9 @@ test('uncertain matches stay visible unless the candidate opts out', async ({pag
   await settings.click();
   await expect(seniority).toHaveAttribute('aria-pressed', 'true');
   await expect(region).toHaveAttribute('aria-pressed', 'true');
+  await expect(duty).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole("button", {name: "Find new jobs"}).click();
-  await expect.poll(() => state.criteria).toMatchObject({strict_seniority: true, strict_territory: true});
+  await expect.poll(() => state.criteria).toMatchObject({
+    strict_seniority: true, strict_territory: true, required_duties: ['direct_reports'],
+  });
 });

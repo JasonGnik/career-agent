@@ -23,6 +23,9 @@ NOTE_LIMIT = 4000
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
+Duty = Literal['direct_reports', 'daily_operations', 'revenue_target']
+
+
 class Criteria(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False, hide_input_in_errors=True)
     target_roles: list[Term] = Field(default_factory=list)
@@ -53,6 +56,7 @@ class Criteria(BaseModel):
     prefer_startups: bool = False
     preferred_companies: list[Term] = Field(default_factory=list)
     excluded_companies: list[Term] = Field(default_factory=list)
+    required_duties: list[Duty] = Field(default_factory=list)
     strict_seniority: bool = False
     strict_territory: bool = False
     require_published_floor: bool = False

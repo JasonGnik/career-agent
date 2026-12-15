@@ -21,3 +21,7 @@ Use the existing Finder criteria form and save the complete selections through `
 The strict seniority and territory switches cut the corresponding disputed cases. They do not reject every missing field.
 
 The decision card lists conflicting evidence as uncertain and omits it from confirmed matches.
+
+## Required responsibilities
+
+Select direct reports, daily operations or revenue responsibility only when the candidate requires that duty. A clear contradiction excludes the posting. Missing evidence leaves it visible for review. Empty selections impose no supervisory or individual-contributor requirement.

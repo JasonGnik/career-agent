@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from ..ats_locations import label_country
 from ..profile_import import STATE_ABBREVIATIONS, US_CODES
 from ..profile_projection import country_name
+from .duties import duties
 from .criteria import OFFICE_DAYS, Criteria, JobRecord, level_conflict
 from .preferences import (
     ALTERNATIVE_STATUS, AUTH_REQUIRED, CLEARANCE_REQUIRED, COUNTRY_ALIASES, NO_SPONSOR,
@@ -661,7 +662,7 @@ def _eligibility(job: JobRecord, sites: list[Place], prefs: FinderPreferences) -
 
 def constraints(job: JobRecord, criteria: Criteria, preferences: FinderPreferences) -> list[tuple[bool | None, str]]:
     workplace, sites = _workplace(job, criteria)
-    checks = [workplace]
+    checks = [workplace, *duties(job, criteria.required_duties)]
     if conflict := level_conflict(job, criteria):
         checks.append((False if criteria.strict_seniority else None, conflict))
     if requested := getattr(criteria, 'employment_types', []):
