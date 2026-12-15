@@ -17,8 +17,8 @@ async function setup(page: Page) {
       target_roles: { ...contact, group: 'Roles', kind: 'list', label: 'Target titles' },
       adjacent_roles: { ...contact, group: 'Roles', kind: 'list', label: 'Suggested adjacent titles' },
       eeo_gender: { ...contact, group: 'Voluntary disclosures', label: 'Gender' },
-      letter_enabled: { ...contact, group: 'Cover letter', label: 'Include a cover letter', kind: 'boolean' },
-      letter_voice: { ...contact, group: 'Cover letter', label: 'Writing style' },
+      cover_letters: { ...contact, group: 'Cover letter', label: 'Include a cover letter', kind: 'boolean' },
+      cover_letter_voice: { ...contact, group: 'Cover letter', label: 'Writing style' },
     },
     missing: ['legal_name', 'years.experience', 'years.stretch', 'city', 'target_roles'],
     values: {}, optional: ['eeo_gender'], issues: {}, skipped: [], answers: [], confirmed: false,
@@ -48,7 +48,7 @@ async function setup(page: Page) {
         else if (draft.question === disclosure) {
           Object.assign(draft.values, {
             target_roles: ['Welder', 'Fabricator'], adjacent_roles: ['Pipe welder', 'Metal fitter'],
-            'years.experience': 2, 'years.stretch': 3, letter_enabled: true, letter_voice: 'Concise',
+            'years.experience': 2, 'years.stretch': 3, cover_letters: true, cover_letter_voice: 'Concise',
           });
           draft.question = followUp;
           draft.skipped.push('eeo_gender');
@@ -145,7 +145,7 @@ test('paste, revise, resume, skip optional disclosures, follow up and confirm an
   expect(posts).toEqual([
     { answer: 'Welder' }, { back: true }, { answer: 'Welder and fabricator' }, { answer: 'skip' },
     { answer: 'Chicago' }, { edits: { adjacent_roles: ['Metal fitter'] } }, { edits: { adjacent_roles: [] } },
-    { edits: { letter_enabled: false } }, { confirm: true },
+    { edits: { cover_letters: false } }, { confirm: true },
   ]);
 });
 

@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from career_agent.finder.criteria import Criteria, JobRecord, display_location, rejection, rule_checks
 from career_agent.finder.options import LEVELS, Selections, derive, migrate, options
-from career_agent.finder.rule_profile import Profile
+from career_agent.finder.rule_profile import FAMILIES, Profile
 
 NOW = datetime(2026, 10, 2, 12, tzinfo=timezone.utc)
 
@@ -44,6 +44,24 @@ def test_selection_derives_discovery_titles_and_site_levels_independently_of_yea
     assert rejection(posting(description='At least 6 years of experience required.'), engine, NOW) is None
     assert rejection(posting(description='This role requires extensive travel.'), engine, NOW) is None
     assert rejection(posting(description='No travel or security clearance required.'), engine, NOW) is None
+
+
+def test_search_queries_preserve_both_roles_in_grouped_families():
+    profile = Profile(families={
+        'wanted': ['implementation_onboarding', 'solutions_technical_consulting', 'forward_deployed_engineer'],
+        'nearby': ['solutions_architect'], 'excluded': ['sales_engineer']})
+    engine = derive(Selections(rule_profile=profile))
+    assert engine.target_roles == engine.seed_titles == [
+        'implementation', 'onboarding', 'solutions consultant', 'technical consultant',
+        'forward deployed engineer', 'solutions architect']
+
+
+def test_every_family_can_reach_the_search_worker_together():
+    profile = Profile(families={'wanted': list(FAMILIES)})
+    engine = derive(Selections(rule_profile=profile))
+    queued = Criteria.model_validate_json(engine.model_dump_json())
+    queued.validate_for_run()
+    assert len(set(queued.seed_titles)) >= len(FAMILIES)
 
 
 def test_profile_round_trip_supersedes_old_selections_and_drives_discovery():

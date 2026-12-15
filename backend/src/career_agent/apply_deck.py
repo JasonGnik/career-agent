@@ -53,7 +53,7 @@ from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
-from .finder.backlog import Backlog, company_key, company_tags, review_decision, rejected_ids, visible_job_ids
+from .finder.backlog import Backlog, company_applications, company_tags, review_decision, rejected_ids, visible_job_ids
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
@@ -590,12 +590,9 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     answers, _ = draft_answers(store, scope, form, job, profile,
                                {k: Path(v).name for k, v in files.items()}, cfg, facts)
     prepare_education(posting, form.fields, answers, transport)
-    name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
     letter_fields = [f for f in form.fields if writable_letter(f)]
     template = template_path(store)
-    letter, flags = '', []
-    if (store.get(scope, 'settings', 'letter') or {}).get('letter_enabled', True):
-        letter, flags = template_letter(template, job, name, letter_fields)
+    letter, flags = template_letter(template, job, profile, letter_fields)
     letter_needs_review = bool(flags)
     if letter:
         for f in letter_fields:
@@ -1300,7 +1297,7 @@ def deck(store, scope):
         rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall,feedback FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
         assessments = {}
         found_jobs, outside = [], set()
-        tags = company_tags(db, scope, profile.company_history_tags)
+        applied = company_applications(db, scope)
         decisions = {}
         filtered = set()
         by_id = {card['finder_id']: card['job'] for card in cards}
@@ -1324,7 +1321,7 @@ def deck(store, scope):
     scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history) for c in cards}
 
     for job_id, decision in decisions.items():
-        scores[job_id].update(rule_rank=decision.rank, company_history_tags=tags[job_id],
+        scores[job_id].update(rule_rank=decision.rank,
                               rule_reasons=[r.model_dump() for r in decision.reasons])
 
     def priority(card):
@@ -1340,19 +1337,10 @@ def deck(store, scope):
              if card['status'] not in PENDING_REVIEW
              or (card['finder_id'] not in skipped and card['finder_id'] not in filtered)]
     applications = {app['id']: app for app in store.all(scope, 'application')}
-    by_company = {}
-    for app in applications.values():
-        date = app.get('submitted_at')
-        if not date and app.get('status') in ('submitted','applied','interview','accepted','offer'):
-            date = app.get('updated_at') or app['created_at']
-        if date:
-            key = company_key((app.get('job') or {}).get('company', ''))
-            by_company.setdefault(key, []).append((app['id'], date[:10]))
     project_reviews(store, scope, cards, criteria, assessments, applications)
     for card in cards:
-        card['job'].update(scores[card['finder_id']])
-        prior = by_company.get(company_key(card['job']['company']), [])
-        card['already_applied'] = max((day for key, day in prior if key != card['id']), default=None)
+        job_id = card['finder_id']
+        card['job'].update(scores[job_id], company_history_tags=company_tags(applied, card['job']['company'], job_id))
     pipeline = []
     for card in [*cards, *skipped_cards]:
         record = applications.get(card['id'], {})

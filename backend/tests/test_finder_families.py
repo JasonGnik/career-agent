@@ -17,6 +17,7 @@ from career_agent.finder.facts import job_families
     ('Technical Account Manager', 'technical_account_manager'),
     ('Technical Program Manager, Customer Deployment', 'implementation_onboarding'),
     ('Onboarding Program Manager', 'implementation_onboarding'),
+    ('Customer Onboarding Engineer', 'implementation_onboarding'),
     ('Program Manager, Customer Integrations', 'customer_success'),
     ('Technical Program Manager, Research', 'project_program_manager'),
     ('Project Manager, Internal Systems', 'project_program_manager'),

@@ -1,7 +1,9 @@
 """Stage the original résumé and its literal, editable observations for one review."""
+from datetime import date, datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 
 from . import application_intake
 from .applications import _write
@@ -10,11 +12,75 @@ from .profile_import import _slug, offline_facts, read_document
 from .profile_model_import import source_span
 
 
+JOB = ('previous_company', 'previous_title', 'previous_start', 'previous_end', 'previous_duties')
+
+
+def experience_years(jobs):
+    """Estimate in half years, counting concurrent jobs only once."""
+    today = date.today()
+    now = today.year * 12 + today.month
+
+    def month(text):
+        if text.lower() in ('present', 'current', 'ongoing', 'now'):
+            return now
+        for fmt in ('%B %Y', '%b %Y', '%m/%Y', '%Y-%m', '%Y'):
+            try:
+                parsed = datetime.strptime(text.replace('.', ''), fmt)
+                return parsed.year * 12 + parsed.month
+            except ValueError:
+                continue
+
+    months = set()
+    for job in jobs:
+        start = month(job.get('previous_start', ''))
+        end = month(job.get('previous_end', ''))
+        if not start or not end or start > end or end > now or now - start > 80 * 12:
+            return None
+        months.update(range(start, end + 1))
+    if months:
+        return len(months) // 6 / 2
+
+
+def history(facts):
+    jobs, schools = {}, {}
+    for fact in facts:
+        category, _, path = fact['key'].partition('.')
+        row, _, part = path.partition('.')
+        if category == 'experience':
+            if part.startswith('bullet.'):
+                part = 'duties'
+            if 'previous_' + part in JOB:
+                jobs.setdefault(row, {}).setdefault('previous_' + part, fact['value'])
+        if category == 'education':
+            key = {'degree': 'credential', 'discipline': 'major', 'dates': 'school_dates', 'school': 'school'}.get(part)
+            if key:
+                schools.setdefault(row, {})[key] = fact['value']
+    return list(jobs.values()), list(schools.values())
+
+
 def _draft(text):
     from .interview_intake import FIELDS, _prefill, _validate
 
     local = offline_facts(text, 'resume', 'draft')
     answers = _prefill(local, None)
+    jobs, schools = history(local)
+    totals = re.findall(r'(?<![\d.])(\d+(?:\.5)?)\+?\s*(?:years?|yrs?)\s+(?:of\s+)?'
+                        r'(?:(?:total|relevant|professional|work|industry)\s+)*experience\b', text, re.I)
+    years = float(totals[0]) if len(totals) == 1 else experience_years(jobs)
+    if years is not None:
+        answers['years.experience'] = years
+    past = []
+    for job in jobs:
+        if job.get('previous_end', '').lower() in ('present', 'current', 'ongoing', 'now'):
+            for part in ('start', 'duties'):
+                if value := job.get('previous_' + part):
+                    answers['current_' + part] = value
+        elif job.get('previous_company'):
+            past.append(job)
+    schools = [row for row in schools if not application_intake.degree_level(row.get('school', ''))]
+    for group in (past, schools):
+        for number, row in enumerate(group, 1):
+            answers.update({application_intake._row_key(k, number): v for k, v in row.items()})
     skills = [f['value'] for f in local if f['category'] == 'skills']
     if skills:
         answers['skills'] = list(dict.fromkeys(skills))[:100]

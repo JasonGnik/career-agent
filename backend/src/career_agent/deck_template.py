@@ -1,11 +1,36 @@
 """Render the saved, candidate-authored Apply letter using posting values."""
 import re
 
+from .applications import letter_tone
 from .cover_letter import posting_context, posting_fact
 from .deck_defaults import default_file
 from .posting_guard import clean_posting
 
 LEGACY_SLOTS = re.compile(r'\{(?:reason|proof)\}|^## Proof points[ \t]*$', re.M)
+VOICES = {
+    'warm': """Hello {company} team,
+
+I’m excited to apply for the {role} position. I’d love to hear what you’re working on and talk about where my experience could help.
+
+Thanks for taking the time to read my application.
+
+Best,
+{name}""",
+    'formal': """Dear {company} hiring committee,
+
+Please consider my application for the {role} position. I would welcome the opportunity to discuss how my experience aligns with your requirements.
+
+Thank you for your consideration.
+
+Sincerely,
+{name}""",
+}
+
+
+def letter_template(path, profile):
+    if path.is_file():
+        return path.read_text(encoding='utf-8')
+    return VOICES.get(letter_tone(profile.get('cover_letter_voice'))) or default_file('letter-template.md').read_text(encoding='utf-8')
 
 
 def grams(text, size=5):
@@ -13,13 +38,15 @@ def grams(text, size=5):
     return set(zip(*(words[i:] for i in range(size))))
 
 
-def template_letter(path, job, name, fields):
-    fallback = default_file('letter-template.md')
+def template_letter(path, job, profile, fields):
+    if profile.get('cover_letters') is False:
+        return '', []
+    name = ' '.join(profile[k] for k in ('first_name', 'last_name') if profile.get(k))
     flags = []
     try:
-        body = (path if path.is_file() else fallback).read_text(encoding='utf-8').strip('\n')
+        body = letter_template(path, profile).strip('\n')
         if LEGACY_SLOTS.search(body):
-            body = fallback.read_text(encoding='utf-8').strip('\n')
+            body = default_file('letter-template.md').read_text(encoding='utf-8').strip('\n')
             flags.append('Cover letter uses the bundled template. Remove the legacy reason and proof slots to use your saved version.')
         if not body.strip():
             return '', ['Cover letter template is empty. Edit the saved template or enter a letter here.']

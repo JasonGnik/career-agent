@@ -10,7 +10,7 @@ import httpx
 from ..job_identity import canonical_posting
 from ..providers import BudgetStop
 from ..posting_guard import clean_posting
-from .backlog import APPLIED, LISTED, SKIPPED, Backlog, SEEN, company_key
+from .backlog import APPLIED, SKIPPED, Backlog, SEEN, company_key
 from .job_key import job_key
 from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
@@ -106,9 +106,9 @@ class Branch:
             reasons = payload.setdefault('rule_reasons', [])
             if not any(reason['action'] == 'cut' for reason in reasons):
                 reason = payload['reason']
-                state = {APPLIED: 'applied', LISTED: 'seen', SKIPPED: 'declined'}.get(reason)
-                if state and state in self.graph.backlog.skip:
-                    reasons.append(dict(rule='skip', fact=[state], setting=sorted(self.graph.backlog.skip), action='cut'))
+                state = {APPLIED: 'applied', SKIPPED: 'declined'}.get(reason)
+                if state:
+                    reasons.append(dict(rule='skip', fact=[state], setting=self.graph.profile.skip, action='cut'))
                 else:
                     reasons.append(dict(rule=kind, fact=reason, setting=True, action='cut'))
         self.graph.event(kind, route=self.source.route, title_variant=self.title, progress=asdict(self.stats), **payload)
@@ -231,7 +231,7 @@ class Finder:
         self.today = datetime.now(timezone.utc)
         if criteria.local_workplace is None:  # Legacy criteria use UTC calendar days.
             self.today = self.today.date()
-        self.backlog = Backlog(store, scope, skip=criteria.profile.skip)
+        self.backlog = Backlog(store, scope)
         self.admissions = Admissions(self.backlog)
         self.facts = facts if facts is not None else profile_summary(store, scope)['facts']
         self.priority = overlap_key(self.facts, self.preferences)

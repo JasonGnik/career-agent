@@ -1,5 +1,15 @@
+from datetime import date, timedelta
+
 from career_agent.interview_schema import FIELDS
 from career_agent.interview_text import extract
+
+
+def test_relative_start_and_letter_preferences():
+    start = (date.today() + timedelta(days=14)).isoformat()
+    assert extract('I can start two weeks from now.') == {'start_date': start}
+    assert extract('in 14 days', 'start_date') == {'start_date': start}
+    assert extract('No', 'cover_letters') == {'cover_letters': False}
+    assert extract('Warm', 'cover_letter_voice') == {'cover_letter_voice': 'warm'}
 
 
 def test_one_message_can_answer_several_topics_out_of_order():

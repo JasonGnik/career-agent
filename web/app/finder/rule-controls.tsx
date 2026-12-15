@@ -15,11 +15,11 @@ function Select({label, options, value, empty, onChange}: {
   </label>;
 }
 
-function Chips({label, options, values, onChange, allowEmpty = false}: {
-  label: string; options: RuleOption[]; values: string[]; onChange: (values: string[]) => void; allowEmpty?: boolean;
+function Chips({label, options, values, onChange}: {
+  label: string; options: RuleOption[]; values: string[]; onChange: (values: string[]) => void;
 }) {
   return <Group label={label}>{options.map(o => <Chip key={o.const} label={o.title} pressed={values.includes(o.const)}
-    disabled={!allowEmpty && values.length === 1 && values.includes(o.const)}
+    disabled={values.length === 1 && values.includes(o.const)}
     onClick={() => onChange(toggle(values, o.const))} />)}</Group>;
 }
 
@@ -148,8 +148,9 @@ export function RuleControls(props: Controls) {
         <Select label="Years of experience" options={halfYears(40)} value={String(years?.experience ?? '')} empty="Any"
           onChange={value => update({years: value ? {stretch: 2, read_range_as: 'low_end', ...years, experience: Number(value)} : null})} />
         {years && <>
-          <Select label="Extra years" options={halfYears(10)} value={String(years.stretch)}
+          <Select label="Years above my experience" options={halfYears(10)} value={String(years.stretch)}
             onChange={value => update({years: {...years, stretch: Number(value)}})} />
+          <small>Include jobs asking for up to {years.experience + years.stretch} years of experience.</small>
           <Select label="Years range" options={catalog.range_reading.oneOf} value={years.read_range_as}
             onChange={read_range_as => update({years: {...years, read_range_as}})} />
         </>}
@@ -191,9 +192,7 @@ export function RuleControls(props: Controls) {
     <details className="finder-more">
       <summary>Ranking and history<span>{nameFor(catalog.rank_key.oneOf, rules.ranking.order[0])}</span></summary>
       <Ranking {...props} />
-      <Chips label="Skip jobs" options={catalog.skip_status.oneOf.filter(o => ['declined', 'applied'].includes(o.const))} values={rules.skip} allowEmpty onChange={skip => update({skip})} />
-      <Chips label="Show company history" options={catalog.history_tag.oneOf.filter(o => o.const === 'applied_before')} values={rules.company_history_tags} allowEmpty
-        onChange={company_history_tags => update({company_history_tags})} />
+      <p>Finder skips jobs you declined or applied to. Other jobs show how often you’ve applied to that company.</p>
       <Group label="Exclusions">
         {companies.map(company => <RemovableChip key={company} label={company} onRemove={() => exclude(company)} />)}
         {companies.length < 50 && <AddChoice noun="company" choices={[]} selected={companies} maxLength={80} onAdd={exclude} />}

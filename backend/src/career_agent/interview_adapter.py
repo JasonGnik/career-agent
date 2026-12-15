@@ -3,12 +3,7 @@ from .applications import _write
 from .apply_deck import weekly_target
 from .finder.options import ROLES, Selections, migrate, unique
 from .finder.queue import parse_settings, stored_settings
-from .finder.rule_profile import FAMILIES, Profile
-
-
-def search_terms(profile):
-    return [FAMILIES[key]['x-title_words'][0].strip()
-            for key in profile.families.wanted + profile.families.nearby]
+from .finder.rule_profile import Profile
 
 
 def publish(db, scope, profile, previous, picks, period, stamp, titles):

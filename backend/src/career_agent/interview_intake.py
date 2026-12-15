@@ -5,14 +5,16 @@ import re
 from pydantic import Field
 
 from . import application_intake, form_questions, onboarding, interview_model, interview_resume, interview_rounds
-from .applications import _write
+from .applications import _write, get_application_profile
 from .career_interview import _answer_fact, known_values
 from .finder.facts import job_families
 from .finder.rule_profile import PLACES, Profile
-from .interview_adapter import publish, search_terms
+from .finder.options import search_terms
+from .interview_adapter import publish
 from .interview_schema import DEFAULT_RULES, DEFAULTS, FIELDS, LABELS, VALIDATOR, build_profile, conflicts, criterion
 from .interview_text import CORRECTION, SKIP, interpret
 from .models import StrictModel
+from .profile_import import _slug
 from .profile_facts import _replace, _save_correction, profile_facts
 from .profile_projection import application_evidence, project_application, usable
 from .store import ident, now
@@ -36,13 +38,13 @@ AUTH = {'us_citizen': True, 'us_permanent_resident': True, 'no_us_authorization'
 
 
 class Letter(StrictModel):
-    letter_enabled: bool = True
-    letter_voice: str = Field(default='Direct and professional', min_length=1, max_length=4000)
+    cover_letters: bool = True
+    cover_letter_voice: str = Field(default='Direct and professional', min_length=1, max_length=4000)
 
 
 def letter_settings(store, scope):
-    saved = store.get(scope, 'settings', 'letter') or {}
-    return {k: saved[k] for k in Letter.model_fields if k in saved}
+    saved = get_application_profile(store, scope)
+    return Letter(**{k: saved[k] for k in Letter.model_fields if saved.get(k) is not None})
 
 
 class Turn(StrictModel):
@@ -180,7 +182,12 @@ def _save(db, store, scope, values, profile, stamp, questions):
             if existing.get(fact['key']) != fact['value']:
                 _save_correction(db, scope, facts, fact, stamp)
     titles = values.get('target_roles', []) + values['adjacent_roles']
-    _write(db, scope, 'settings', 'letter', {k: values[k] for k in Letter.model_fields}, stamp)
+    recorded = {fact['key'] for fact in facts if fact['status'] != 'superseded'}
+    for skill in values.get('skills', []):
+        path = 'skills.' + _slug(skill)
+        if path not in recorded:
+            _replace(db, scope, dict(category='skills', key=path, value=skill, source_kind='interview',
+                                     source_ref='skills', quote=skill, confidence=1), stamp)
     if values['salary_depends'] and existing.get('application.salary_expectation'):
         _save_correction(db, scope, facts, _answer_fact([], 'application.salary_expectation', 'none', 'interview'), stamp)
     search = {
@@ -223,7 +230,6 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
         document = staged['document'] if staged else store.get(scope, 'settings', 'finder_resume') or {}
         facts = onboarding.interview_facts(store, scope)
         base = _prefill(facts, store.get(scope, 'settings', 'weekly_target'))
-        base.update(letter_settings(store, scope))
         saved_replies = {k.removeprefix('application.response.'): v for k, v in known_values(facts).items()
                          if k.startswith(form_questions.PREFIX)}
         questions = form_questions.open_questions(store, scope, {**saved_replies, **saved.get('edits', {})})
@@ -244,7 +250,7 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
                     base[key] = value
         for key in ('skip', 'company_history_tags'):
             if key in base:
-                base[key] = [v for v in base[key] if v in DEFAULTS[key]]
+                base[key] = DEFAULTS[key]
         invalid = {k: v for k, v in saved.get('invalid', {}).items() if k in fields}
         deferred = saved.get('deferred', [])
         if proposal:
@@ -313,6 +319,9 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
             if resume:
                 changed.update(imported)
         values = {**DEFAULTS, **base, **imported, **edits}
+        for key in ('skip', 'company_history_tags'):
+            values[key] = DEFAULTS[key]
+            invalid.pop(key, None)
         if 'location' not in values and values.get('city') and values.get('state'):
             values['location'] = f"{values['city']}, {values['state']}"
         if 'target_roles' in values:
@@ -427,8 +436,10 @@ def interview(store, scope, turn=None, *, resume=None):
     if all(a['text'].casefold() == 'skip' for a in current) and question['round'] > 1 and all(a['keys'] for a in current):
         proposal = dict(values={}, issues=draft['issues'], skipped=draft['skipped'])
     else:
+        # The local parser is a manual prefill. Let the model read the original layout independently.
+        context = {k: v for k, v in draft['values'].items() if k not in draft['resume_fields']}
         proposal = interview_model.extract(store, scope, session['run_id'], (document or {}).get('text', ''),
-                                           transcript, draft['values'], draft['fields'])
+                                           transcript, context, draft['fields'])
     skipped = set(draft['skipped'])
     for answer in current:
         if answer['text'].casefold() == 'skip':

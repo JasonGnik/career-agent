@@ -75,33 +75,39 @@ def review_decision(posting, criteria, today, profile):
     return decision, bool(excluded)
 
 
-def company_tags(db, scope, enabled):
-    jobs = {}
+def applied_records(db, scope):
+    rows = db.execute("""SELECT id,payload FROM records WHERE scope=? AND kind='application' AND
+        (nullif(json_extract(payload,'$.submitted_at'),'') IS NOT NULL OR
+         json_extract(payload,'$.status') IN ('applied','submitted','interview','offer','accepted','rejected'))""",
+                      (scope,))
+    for app_id, payload in rows:
+        yield app_id, json.loads(payload)
+
+
+def company_applications(db, scope):
+    """Unify Finder marks with their tracker records by application ID."""
     applications = defaultdict(set)
-    for job_id, key, status, name in db.execute("""SELECT id, normalized_company, status,
-            json_extract(posting,'$.company') FROM finder_jobs WHERE scope=?""", (scope,)):
-        key = key or company_key(name)
-        jobs[job_id] = key
-        if key and status == 'applied':
-            applications[key].add(str(job_id))
-    for record_id, payload in db.execute("SELECT id,payload FROM records WHERE scope=? AND kind='application'", (scope,)):
-        app = json.loads(payload)
+    for job_id, company in db.execute("""SELECT id,json_extract(posting,'$.company')
+            FROM finder_jobs WHERE scope=? AND status='applied'""", (scope,)):
+        applications[company_key(company)].add(f'finder-{job_id}')
+    for app_id, app in applied_records(db, scope):
         key = company_key((app.get('job') or {}).get('company', ''))
-        if key and (app.get('submitted_at') or app.get('status') in (
-                'submitted', 'applied', 'interview', 'offer', 'accepted', 'rejected')):
-            applications[key].add(str(app.get('finder_id') or record_id))
-    tags = {}
-    for job_id, key in jobs.items():
-        count = len(applications[key] - {str(job_id)})
-        tags[job_id] = ([f"Applied to this company {count} time{'s' if count != 1 else ''}"]
-                        if count and 'applied_before' in enabled else [])
-    return tags
+        applications[key].add(f"finder-{app['finder_id']}" if app.get('finder_id') else app_id)
+    return applications
+
+
+def company_tags(applications, company, job_id):
+    key = company_key(company)
+    previous = applications.get(key, ()) if key else ()
+    count = len(previous) - (f'finder-{job_id}' in previous)
+    if not count:
+        return []
+    return [f"You’ve applied to this company {count} {'time' if count == 1 else 'times'}"]
 
 
 class Backlog:
-    def __init__(self, store, scope, *, skip=('declined', 'applied')):
+    def __init__(self, store, scope):
         self.store, self.scope = store, scope
-        self.skip = set(skip)
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             columns = {row['name']: row for row in db.execute('PRAGMA table_info(finder_jobs)')}
@@ -189,29 +195,19 @@ class Backlog:
                            expired)
 
     def known(self, db, key, company, identity=None):
-        matches = db.execute("""SELECT status, canonical_url, employer_key, feedback FROM finder_jobs
+        matches = db.execute("""SELECT status, canonical_url, employer_key, feedback, note FROM finder_jobs
             WHERE scope=? AND (canonical_url=? OR employer_key=? OR job_key=?)
             ORDER BY status='applied' DESC, (status='skipped' AND feedback IS 'no') DESC, status='skipped'
             """, (self.scope, key, key, identity))
         prior = None
-        for status, canonical, employer, feedback in matches:
-            state = {'new': 'seen', 'skipped': 'declined', 'applied': 'applied', 'saved': 'saved'}[status]
-            if feedback == 'no' and status != 'applied':
-                state = 'declined'
-            # Keep a single visible card when multiple sources carry the same requisition.
-            if status in ('new', 'saved') or key in (canonical, employer) or state in self.skip:
-                if status == 'applied':
-                    return APPLIED
-                prior = prior or (SKIPPED if status == 'skipped' else LISTED)
-        if 'applied' not in self.skip:
-            return prior
-        # A prepared application or an approval is not evidence of submission.
-        applied = db.execute("""SELECT payload FROM records WHERE scope=? AND kind='application' AND
-            (nullif(json_extract(payload,'$.submitted_at'),'') IS NOT NULL OR
-             json_extract(payload,'$.status') IN ('applied','submitted','interview','offer','accepted','rejected'))""",
-                             (self.scope,))
-        for row in applied:
-            record = json.loads(row['payload'])
+        for status, canonical, employer, feedback, note in matches:
+            if status == 'applied':
+                return APPLIED
+            if status == 'skipped' and (feedback == 'no' or not note.startswith('recheck:')):
+                prior = prior or SKIPPED
+            elif status != 'skipped' or key in (canonical, employer):
+                prior = prior or LISTED
+        for _, record in applied_records(db, self.scope):
             job = record.get('job') or {}
             urls = (record.get('url'), job.get('url'), job.get('application_url'), job.get('employer_url'))
             if any(canonical_posting(url) == key for url in urls if url):
@@ -276,7 +272,7 @@ class Backlog:
         with self.store.db() as db:
             rows = []
             visible = visible_job_ids(db, self.scope)
-            tags = company_tags(db, self.scope, profile.company_history_tags)
+            applications = company_applications(db, self.scope)
             history = signals(db, self.scope, today)
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                      (self.scope,)):
@@ -294,7 +290,7 @@ class Backlog:
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
                 row.update(review_score(row, row['id'], history))
                 row.update(rule_rank=decision.rank, rule_reasons=[r.model_dump() for r in decision.reasons],
-                           company_history_tags=tags[row['id']])
+                           company_history_tags=company_tags(applications, row['company'], row['id']))
                 row['location'] = display_location(row['location'])
                 row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
                 row['band'] = verdict_band(row['overall']) if row['scores'] else None

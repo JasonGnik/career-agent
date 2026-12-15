@@ -59,7 +59,7 @@ The five-run check produced 1,006 to 1,008 correct fields per run. One recruiter
 
 Manual inspection caught two nurse summaries that upgraded listed skills into certifications. The writing score in the table missed them. The revised scorer flags unsupported certification or license claims separately and deducts the grounding point. The benchmark fails if it detects one.
 
-## Final replay after phone and credential checks
+## Replay after phone and credential checks
 
 | Inputs | Confirmed | Present | Correct | Questions | Follow-up rounds | Writing | Adjacent | Total USD |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -73,3 +73,20 @@ The two runs matched 2,006 of 2,016 expected fields. The typed run missed a port
 The implementation case retained every requested title, the ordered location tiers, and all scored facts in both runs. Examples of proposed roles included Technical Account Manager, Customer Success Engineer, Email Marketing Manager, Care Coordinator, Pipefitter, and Risk Analyst. The model sometimes returned variants of requested titles. Review suggestions before using them.
 
 The runs measure a small, repeatedly inspected US sample with synthetic résumés. They do not establish accuracy for unseen candidates, prose without review, international forms, or the time a person needs to answer.
+
+## Release check after integrating the updated application schema
+
+The application profile now includes cover letter preferences, bringing its size to 31 fields. The first integration run exposed a conflict between elapsed employment dates and stated experience. The local parser now prefers a single explicit total. The model reads the original résumé independently of the local parser.
+
+| Inputs | Confirmed | Present | Correct | Questions | Follow-up rounds | Writing | Adjacent | Total USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Typed | 16 | 1,007 | 1,005 | 138 | 8 | 100% | 92.2% | 0.02461 |
+| Unpunctuated, alternate layout | 16 | 1,008 | 1,004 | 134 | 5 | 96.3% | 94.8% | 0.02232 |
+
+All 32 confirmed with zero required gaps. Twenty-two finished in eight questions. The mean was 8.5 questions and $0.00147. The ledger matched every displayed cost and totaled $0.71627 across evaluation iterations. No disclosure or credential guard failed.
+
+Of 2,016 expected facts, 2,015 were present and 2,009 matched. The typed run missed one previous job’s duties, misread a current job start and ranked one location incorrectly. The alternate layout had two seniority errors, one current job start error and one relocation error. That relocation answer was the only mismatch in 896 saved application checks. These checks include the explicitly provided letter preferences. The fixed script is useful for regression testing, but a new applicant still needs to review the proposed answers.
+
+### Adjacent titles
+
+The model proposes three to five titles based on demonstrated work, skills, credentials, seniority and direction. It receives no list of occupations from the scorer. The interview keeps requested titles separate from suggestions. On each edit, Finder derives categories from the remaining titles. Exact titles outside the category list survive as custom searches. Review is the approval step. Suggestions can be removed independently before publishing.

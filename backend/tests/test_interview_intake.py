@@ -203,7 +203,7 @@ def test_rounds_preserve_answers_and_publish_only_reviewed_searches(client, monk
             'work_authorization.needs_sponsorship': False, 'work_countries': 'United States',
             'clearance.held': 'none', 'clearance.will_obtain': True, 'start_date': '2030-02-01',
             'has_restrictive_agreement': False, 'willing_to_relocate': True, 'notice_period': '2 weeks',
-            'letter_enabled': False, 'letter_voice': 'Plain', 'period': 'day', 'picks': 4,
+            'cover_letters': False, 'cover_letter_voice': 'Plain', 'period': 'day', 'picks': 4,
         }
         if len(answers) == 9:
             result['postal_code'] = answers[-1]['text']
@@ -226,7 +226,7 @@ def test_rounds_preserve_answers_and_publish_only_reviewed_searches(client, monk
     assert draft['question']['keys'] == ['postal_code']
     assert not store.all(LOCAL_SCOPE, 'document')
     restored = client.post(URL, json={'back': True}).raise_for_status().json()
-    assert restored['question']['round'] == 1 and 'letter_voice' not in restored['edited']
+    assert restored['question']['round'] == 1 and 'cover_letter_voice' not in restored['edited']
     send('No disclosures')
     assert client.get(URL).json()['question']['keys'] == ['postal_code']
     draft = send('60601')
@@ -244,6 +244,13 @@ def test_rounds_preserve_answers_and_publish_only_reviewed_searches(client, monk
     assert client.get('/profile').json()['application_profile']['postal_code'] == '60601'
     assert client.get(URL).json()['confirmed']
     letter = client.get('/profile/letter').json()
-    assert letter == dict(letter_enabled=False, letter_voice='Plain')
-    client.post('/profile/letter', json={**letter, 'letter_enabled': True}).raise_for_status()
-    assert client.get(URL).json()['values']['letter_enabled']
+    assert letter == dict(cover_letters=False, cover_letter_voice='Plain')
+    client.post('/profile/letter', json={**letter, 'cover_letters': True}).raise_for_status()
+    assert client.get(URL).json()['values']['cover_letters']
+
+
+def test_manual_resume_prefers_stated_experience_to_elapsed_dates(client):
+    content = RESUME.read_bytes() + b'\n2 years of relevant experience.\n'
+    data = client.post(URL + '/resume', files={'file': ('example.txt', content)}).raise_for_status().json()
+    assert data['values']['years.experience'] == 2
+    assert data['cost_usd'] == 0

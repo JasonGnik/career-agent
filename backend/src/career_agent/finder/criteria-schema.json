@@ -404,7 +404,7 @@
           "items": {
             "$ref": "#/$defs/skip_status"
           },
-          "description": "Jobs the person has already dealt with. A posting in any checked state is skipped.",
+          "description": "Finder skips jobs you declined or applied to.",
           "x-effect": "hard cut",
           "x-when_missing": "keep (no history means nothing to skip)",
           "x-ui": "checkbox_group"
@@ -416,7 +416,7 @@
           "items": {
             "$ref": "#/$defs/history_tag"
           },
-          "description": "Display application history and other roles at the company. Tags never affect eligibility or ranking.",
+          "description": "Show the number of past applications to this company. The count never affects eligibility or ranking.",
           "x-effect": "display only",
           "x-when_missing": "no tag shown",
           "x-ui": "checkbox_group"
@@ -597,9 +597,9 @@
       {"const": "rank_lower", "title": "Keep and rank lower", "description": "Only explicitly excluded families are cut."}
     ]},
     "job_family": {"type": "string", "oneOf": [
-      {"const": "forward_deployed_engineer", "title": "Forward deployed engineer", "description": "Engineer embedded with customers, building and deploying solutions for their problems.", "x-title_words": ["forward deployed", "forward deployment", "applied ai engineer", "deployment engineer", "deployment strategist", "fde"], "x-duty_words": ["embed with customers", "build custom solutions for customers", "work on site with customers"]},
-      {"const": "implementation_onboarding", "title": "Implementation / onboarding", "description": "Gets new customers set up and live on a product.", "x-title_words": ["implementation", "onboarding specialist", "onboarding manager", "go-live", "deployment specialist"], "x-duty_words": ["configure the product for customers", "migrate customer data", "lead go-live", "train new customers"]},
-      {"const": "solutions_technical_consulting", "title": "Solutions / technical consultant", "description": "Designs, builds or demos solutions with customers without carrying a quota.", "x-title_words": ["solutions consultant", "solution consultant", "technical consultant", "solutions engineer", "solution engineer", "solution engineering consultant", "solutions engineering consultant", "customer support engineer", "technical services consultant", "associate consultant", "professional services consultant", "integration consultant", "technical solutions"], "x-duty_words": ["advise customers on technical design", "scope and deliver customer solutions", "run discovery with customers"]},
+      {"const": "forward_deployed_engineer", "title": "Forward deployed engineer", "description": "Engineer embedded with customers, building and deploying solutions for their problems.", "x-search_terms": ["forward deployed engineer"], "x-title_words": ["forward deployed", "forward deployment", "applied ai engineer", "deployment engineer", "deployment strategist", "fde"], "x-duty_words": ["embed with customers", "build custom solutions for customers", "work on site with customers"]},
+      {"const": "implementation_onboarding", "title": "Implementation / onboarding", "description": "Gets new customers set up and live on a product.", "x-search_terms": ["implementation", "onboarding"], "x-title_words": ["implementation", "onboarding", "go-live", "deployment specialist"], "x-duty_words": ["configure the product for customers", "migrate customer data", "lead go-live", "train new customers"]},
+      {"const": "solutions_technical_consulting", "title": "Solutions / technical consultant", "description": "Designs, builds or demos solutions with customers without carrying a quota.", "x-search_terms": ["solutions consultant", "technical consultant"], "x-title_words": ["solutions consultant", "solution consultant", "technical consultant", "solutions engineer", "solution engineer", "solution engineering consultant", "solutions engineering consultant", "customer support engineer", "technical services consultant", "associate consultant", "professional services consultant", "integration consultant", "technical solutions"], "x-duty_words": ["advise customers on technical design", "scope and deliver customer solutions", "run discovery with customers"]},
       {"const": "solutions_architect", "title": "Solutions architect", "description": "Designs technical architecture for customers or accounts.", "x-title_words": ["solutions architect", "solution architect", "customer architect", "cloud architect"], "x-duty_words": ["design reference architectures", "review customer architecture"]},
       {"const": "technical_account_manager", "title": "Technical account manager", "description": "Named technical owner for a set of customer accounts.", "x-title_words": ["technical account manager", "technical engagement manager", "technical engagement account manager", "tam", "technical customer success"], "x-duty_words": ["own the technical relationship", "escalate customer issues to engineering"]},
       {"const": "customer_success", "title": "Customer success", "description": "Keeps customers adopting, renewing and growing.", "x-title_words": ["customer success", "client success", "csm", "customer experience manager", "customer onboarding"], "x-duty_words": ["drive adoption and renewals", "run business reviews", "own customer health"]},

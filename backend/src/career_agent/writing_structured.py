@@ -115,9 +115,9 @@ def execute_structured_writing(store,run,provider=None):
         if base_edit:
             prompt_file = 'base-letter-system.md'
         system = (ROOT / 'agents/writing' / prompt_file).read_text()
-        if snapshot.get('letter_voice'):
+        if snapshot.get('cover_letter_voice'):
             system += LETTER_STYLE
-            context['letter_voice'] = snapshot['letter_voice']
+            context['cover_letter_voice'] = snapshot['cover_letter_voice']
         if base_edit and fragmented_base:
             system += '\nThe PDF extraction has word-per-line whitespace. Use readable_base_letter for wording and output cover_letter paragraphs, not anchored edits. Preserve the core wording and factual content, changing employer/role references as needed. Omit the existing greeting/signature because the renderer supplies them. Cite the original evidence IDs.\n'
         guidance = 'examples.md' if tailored else 'skills/SKILL.md'

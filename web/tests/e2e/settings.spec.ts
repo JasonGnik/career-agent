@@ -63,7 +63,7 @@ test('onboarding checks CLI installation and sign-in again without saving or res
   ];
   await page.route('**/api/**', route => route.abort());
   await page.route('**/api/profile/letter', route => route.fulfill({
-    json: { letter_enabled: true, letter_voice: 'Friendly' },
+    json: { cover_letters: true, cover_letter_voice: 'Friendly' },
   }));
   await page.route('**/api/profile/onboarding', route => route.fulfill({ json: { questions: [], documents: [] } }));
   await page.route('**/api/settings', route => {
@@ -172,7 +172,7 @@ test('cover letter style survives disabling letters and reloading settings', asy
   await page.route('**/api/settings', route => route.fulfill({ json: {
     model_provider: 'anthropic', model: 'sample-model', locked: [], live_enabled: true,
   } }));
-  let letter = { letter_enabled: true, letter_voice: 'Direct and professional' };
+  let letter = { cover_letters: true, cover_letter_voice: 'Direct and professional' };
   await page.route('**/api/profile/letter', route => {
     if (route.request().method() === 'POST') letter = route.request().postDataJSON();
     return route.fulfill({ json: letter });
@@ -187,5 +187,5 @@ test('cover letter style survives disabling letters and reloading settings', asy
   await page.reload();
   await expect(letters).not.toBeChecked();
   await expect(voice).toHaveValue('Warm and specific');
-  expect(letter).toEqual({ letter_enabled: false, letter_voice: 'Warm and specific' });
+  expect(letter).toEqual({ cover_letters: false, cover_letter_voice: 'Warm and specific' });
 });

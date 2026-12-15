@@ -64,7 +64,7 @@ Convert pay to annual USD (hourly × 2080). Never copy the floor to salary_expec
 For posting-dependent pay set salary_depends true and omit salary_expectation, retaining the floor.
 Provide preferred_travel_percent and max_travel_percent as percentages from 0 to 100. Calculate start_date as YYYY-MM-DD relative to today.
 Keep notice_period short with digits and units. Record BOTH picks (jobs to review) and period (day/week).
-If no review pace was stated, omit both. A posting age is not a pace. Never guess a postal code. letter_voice describes writing style.
+If no review pace was stated, omit both. A posting age is not a pace. Never guess a postal code. cover_letter_voice describes writing style.
 Use explicit answers only for legal, clearance, sponsorship, authorization, references and EEO.
 Copy each volunteered EEO answer verbatim. Never infer demographics. For an explicit EEO refusal write "Decline to answer" for the applicable fields.
 For skip or leave blank, put every affected eeo_ key into skipped instead. Never use a reference's details as the applicant's."""
@@ -162,9 +162,9 @@ def _explicit_answers(values, answers):
     """Keep clear, literal answers when the model drops a field or changes units."""
     for answer in answers:
         text = answer['text'].casefold()
-        if 'letter_enabled' in answer['keys'] and re.search(
+        if 'cover_letters' in answer['keys'] and re.search(
                 r'\b(?:no cover letters?|cover letters? off)\s*[.!]*$', text):
-            values['letter_enabled'] = False
+            values['cover_letters'] = False
         if 'has_restrictive_agreement' in answer['keys'] and re.search(
                 r'\bno restrictive agreements?(?:[.!]|$| no clearance)', text):
             values.setdefault('has_restrictive_agreement', False)

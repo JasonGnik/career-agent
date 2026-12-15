@@ -33,7 +33,7 @@ from .application_approvals import ApproveApplicationRequest, approve_applicatio
 from .applying import submit_approved_application
 from .application_browser import inspect_application_form, fill_application_form
 from .applications import (ApplicationProfile, PrepareApplicationRequest, RefreshApplicationRequest,
-    ApplicationEventRequest, save_application_profile, get_application_profile, prepare_application,
+    ApplicationEventRequest, save_application_profile, save_letter_settings, get_application_profile, prepare_application,
     refresh_application, record_application_event, list_applications, sync_gmail, tracker_summary)
 from .browser_source import BrowserStop
 from .campaigns import CampaignRequest, create_campaign, campaign_view, resume_campaign
@@ -229,11 +229,11 @@ def create_app(data_dir=None):
 
     @app.get('/profile/letter')
     def letter_settings():
-        return interview_intake.letter_settings(store, LOCAL_SCOPE) or interview_intake.Letter()
+        return interview_intake.letter_settings(store, LOCAL_SCOPE)
 
     @app.post('/profile/letter')
-    def save_letter_settings(body: interview_intake.Letter):
-        store.put(LOCAL_SCOPE, 'settings', 'letter', body.model_dump())
+    def update_letter_settings(body: interview_intake.Letter):
+        save_letter_settings(store, LOCAL_SCOPE, body.model_dump())
         return body
 
     @app.post('/profile/intake/resume')

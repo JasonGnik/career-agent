@@ -12,7 +12,7 @@ OPENERS = [
     ('work_authorization.status authorized work_authorization.needs_sponsorship clearance.held clearance.will_obtain has_restrictive_agreement work_countries',
      'What’s your US work status? Include sponsorship, restrictions and clearance. Would you get one if required?'),
     ('street_address city state postal_code country linkedin_url github_url portfolio_url website', ''),
-    ('posting_age picks period excluded_companies letter_enabled letter_voice',
+    ('posting_age picks period excluded_companies cover_letters cover_letter_voice',
      'How recent should postings be, how many will you review per day or week, and should we include letters in a particular style?'),
     ('eeo_gender eeo_race eeo_ethnicity eeo_hispanic_or_latino eeo_veteran eeo_disability reference',
      'Any optional EEO answers or references to include? You can skip, decline all disclosures or specify individual answers.'),

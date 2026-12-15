@@ -1,5 +1,6 @@
 import json
 import pytest
+from career_agent.applications import save_letter_settings
 from career_agent.writing_documents import validate_documents, render_documents
 from career_agent.writing_store import writing_snapshot, writing_evidence, enqueue_writing
 from career_agent.writing import execute_writing
@@ -337,14 +338,14 @@ def test_employer_name_digits_are_not_unsupported_metrics(tmp_path):
 
 def test_cover_letter_settings_change_the_next_draft(tmp_path):
     store = setup(tmp_path)
-    store.put('one', 'settings', 'letter', {'letter_enabled': False, 'letter_voice': 'Use short sentences.'})
+    save_letter_settings(store, 'one', {'cover_letters': False, 'cover_letter_voice': 'Use short sentences.'})
     first = enqueue_writing(store, 'one', JOB, tailor_resume=False)
     row = store.get_run('one', first)
     execute_writing(store, {'id': first, 'scope': 'one', 'payload': row}, object())
     assert store.get_run('one', first)['writing_report']['cover_letter_text'] is None
 
-    store.put('one', 'settings', 'letter', {'letter_enabled': True, 'letter_voice': 'Use short sentences.'})
+    save_letter_settings(store, 'one', {'cover_letters': True, 'cover_letter_voice': 'Use short sentences.'})
     second = enqueue_writing(store, 'one', JOB, tailor_resume=False)
     assert second != first
-    assert store.get_run('one', second)['snapshot']['letter_voice'] == 'Use short sentences.'
+    assert store.get_run('one', second)['snapshot']['cover_letter_voice'] == 'Use short sentences.'
     assert not writing_snapshot(store, 'one', JOB, include_cover_letter=False)['include_cover_letter']

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 
-type Letter = { letter_enabled: boolean; letter_voice: string };
+type Letter = { cover_letters: boolean; cover_letter_voice: string };
 
 export function LetterSettings() {
   const [letter, setLetter] = useState<Letter>();
@@ -38,17 +38,17 @@ export function LetterSettings() {
     {error && <p role="alert">{error}</p>}
     {letter && <fieldset className="settings-fields" disabled={saving}>
       <label>
-        <input type="checkbox" checked={letter.letter_enabled}
-          onChange={event => setLetter({ ...letter, letter_enabled: event.target.checked })} />
+        <input type="checkbox" checked={letter.cover_letters}
+          onChange={event => setLetter({ ...letter, cover_letters: event.target.checked })} />
         Include a cover letter
       </label>
       <label>Writing style
-        <textarea rows={3} maxLength={4000} value={letter.letter_voice} onChange={event => setLetter({ ...letter, letter_voice: event.target.value })}
+        <textarea rows={3} maxLength={4000} value={letter.cover_letter_voice} onChange={event => setLetter({ ...letter, cover_letter_voice: event.target.value })}
           placeholder="Direct and professional" required />
       </label>
       <p>Applies to new applications.</p>
       <div className="settings-actions">
-        <button type="submit" disabled={!letter.letter_voice.trim()}>{saving ? 'Saving…' : 'Save cover letter settings'}</button>
+        <button type="submit" disabled={!letter.cover_letter_voice.trim()}>{saving ? 'Saving…' : 'Save cover letter settings'}</button>
       </div>
       {saved && <p role="status">Cover letter settings saved.</p>}
     </fieldset>}

@@ -60,7 +60,7 @@ INSTRUCTION = re.compile(
 )
 TITLE = re.compile(r'\b(?:engineer|designer|analyst|manager|director|architect|lead|associate|coordinator|'
                    r'developer|scientist|specialist|technician|officer|consultant|editor|teacher|intern|'
-                   r'founder|researcher|assistant|instructor|nurse|writer|attorney|accountant)\b', re.I)
+                   r'founder|pm|researcher|assistant|instructor|nurse|writer|attorney|accountant)\b', re.I)
 
 
 def _pdf_text(data, kind):

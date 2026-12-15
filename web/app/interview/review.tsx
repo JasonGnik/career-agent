@@ -18,6 +18,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
   const query = search.trim().toLowerCase();
   const groups = new Map<string, string[]>();
   const fields = Object.entries(data.fields).filter(([id]) => {
+    if (id === 'skip' || id === 'company_history_tags') return false;
     if (required.has(id)) return true;
     if (id === 'salary_expectation' && data.values.salary_depends) return false;
     if (id === 'families.wanted' || id === 'families.nearby') return !data.values.target_roles && (data.values[id] as string[])?.length;

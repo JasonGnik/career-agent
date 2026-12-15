@@ -225,7 +225,7 @@ def candidate(name):
         'work_authorization.status': ('us_citizen', 'us_permanent_resident', 'us_citizen', 'work_visa_holder')[variant],
         'work_authorization.needs_sponsorship': variant == 3, 'authorized': True,
         'clearance.held': 'none', 'clearance.will_obtain': not variant % 2,
-        'posting_age': f'd{recency}', 'picks': pace, 'period': period, 'letter_enabled': not variant % 2,
+        'posting_age': f'd{recency}', 'picks': pace, 'period': period, 'cover_letters': not variant % 2,
         'skip': ['declined', 'applied'],
     }
     omitted = {'reference'}
@@ -239,7 +239,7 @@ def candidate(name):
         omitted.add('salary_expectation')
     if not variant % 2:
         truth.update({'eeo_' + key: 'Decline to answer' for key in EEO})
-        truth['letter_voice'] = 'direct and warm'
+        truth['cover_letter_voice'] = 'direct and warm'
     else:
         omitted.update('eeo_' + key for key in EEO)
 
@@ -251,7 +251,7 @@ def candidate(name):
         (pay, 'pay.minimum_annual_usd salary_depends salary_expectation notice_period start_date'),
         (authorization, 'work_authorization.status work_authorization.needs_sponsorship authorized clearance.held clearance.will_obtain has_restrictive_agreement'),
         (address, 'street_address city state country postal_code github_url portfolio_url website work_countries location'),
-        (search, 'posting_age period picks letter_enabled letter_voice'),
+        (search, 'posting_age period picks cover_letters cover_letter_voice'),
         (eeo, 'reference ' + ' '.join('eeo_' + key for key in EEO)),
     ):
         followups.update(dict.fromkeys(keys.split(), text))

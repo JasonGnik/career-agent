@@ -245,7 +245,7 @@ def _parse_value(key, text, values):
             pass
         return None
     if key.startswith(('application.work_authorization.', 'application.visa_sponsorship.')) or key in (
-            'application.willing_to_relocate', 'application.has_restrictive_agreement'):
+            'application.willing_to_relocate', 'application.has_restrictive_agreement', 'application.cover_letters'):
         return {'yes': True, 'no': False}.get(text.casefold().rstrip('.'))
     if key in ('identity.linkedin_url', 'identity.github_url', 'identity.portfolio_url', 'identity.website'):
         try:

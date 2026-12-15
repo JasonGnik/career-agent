@@ -2,11 +2,11 @@
 
 Open **Finder** and choose a wanted family and a location. Add places to the same tier to give them equal priority. Add a new tier to rank those places lower. Search terms help sources find candidates. A different job title can still match.
 
-**Experience and travel** lets you set your years of experience, extra years you would consider, and travel limits. Select the low end of experience ranges to treat a request for 3 to 5 years as 3. Site levels are independent. A senior title alone has no effect. A travel limit rejects postings above it. The softer travel threshold affects ordering when you include travel in **Ranking and history**.
+In **Experience and travel**, enter your years of experience. Finder includes jobs that ask for up to two years more by default. Change **Years above my experience** to adjust that limit. Select the low end of experience ranges to treat a request for 3 to 5 years as 3. Site levels are independent. A senior title alone has no effect. A travel limit rejects postings above it. The softer travel threshold affects ordering when you include travel in **Ranking and history**.
 
 Finder uses title phrases first and looks for duty phrases when the title gives no match. Wanted and nearby families pass the family check. Exclusions and the setting for other known families apply to recognized work. Unknown families stay eligible. Missing facts never trigger a cut. For salary, Finder compares the advertised maximum with your minimum. It converts hourly rates using 2,080 hours per year.
 
-Finder applies ranking priorities in the order you choose. Feedback can break ties. Historical model grades do not determine the order. A company can have multiple openings. Company history appears on the card and has no effect on the rules. Exact posting identities stay unique even if you allow reposts. Weekly preparation still protects prior decisions.
+Finder applies ranking priorities in the order you choose. Feedback can break ties. Historical model grades do not determine the order. Finder skips jobs you declined or applied to. It keeps one copy of each active posting. Other openings at the same company stay eligible. Each card shows how many times you have applied there. This count excludes drafts and dry runs. It has no effect on ranking. Weekly preparation still protects prior decisions.
 
 ## Save a profile
 

@@ -17,6 +17,7 @@ from .search_policy import posting_identity
 from .store import now, ident
 
 OutcomeStatus = Literal['submitted', 'interview', 'offer', 'accepted', 'rejected', 'withdrawn']
+LetterVoice = Literal['direct', 'warm', 'formal']
 MILESTONES = ('submitted', 'interview', 'offer', 'accepted', 'rejected')
 TRANSITIONS = {
     'needs_input': {'submitted', 'withdrawn'}, 'prepared': {'submitted', 'withdrawn'},
@@ -58,6 +59,8 @@ class ApplicationProfile(StrictModel):
     notice_period: str = Field(default='', max_length=200)
     # A search floor does not authorize quoting that figure to an employer.
     salary_expectation: AnnualSalary | None = None
+    cover_letters: bool | None = None
+    cover_letter_voice: str | None = Field(default=None, max_length=4000)
     willing_to_relocate: bool | None = None
     has_restrictive_agreement: bool | None = None
     # These facts apply only to the specified work country.
@@ -144,6 +147,24 @@ def get_application_profile(store, scope):
     from .profile_facts import profile_facts
     from .profile_projection import project_application
     return project_application(profile_facts(store, scope))
+
+
+def letter_tone(style):
+    for tone in ('formal', 'warm'):
+        if tone in (style or '').lower().split():
+            return tone
+    return 'direct'
+
+
+def save_letter_settings(store, scope, values):
+    from .profile_facts import _manual_fact, _replace
+
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        profile = get_application_profile(store, scope)
+        for key, value in values.items():
+            if value != profile[key]:
+                _replace(db, scope, _manual_fact('application.' + key, value), now())
 
 
 def _original(store, document):

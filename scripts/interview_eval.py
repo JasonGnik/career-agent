@@ -60,7 +60,7 @@ def same(key, value, expected):
         return normal(value).removesuffix(' united states').removesuffix(' usa') == normal(expected)
     if key == 'notice_period':
         return normal(value) in ('two weeks', '2 weeks', '14 days')
-    if key == 'letter_voice':
+    if key == 'cover_letter_voice':
         return {'direct', 'warm'} <= set(normal(value).split())
     return normal(value) == normal(expected)
 

@@ -161,11 +161,20 @@ def profile_from_legacy(c: Criteria) -> Profile:
     return Profile(locations={'tiers': [unique(places)] if places else []},
                    work_modes=modes or list(Profile().work_modes),
                    levels={'keep': levels or list(LEVEL_KEYS)},
-                   years={'experience': maximum} if maximum is not None and maximum <= 40 else None,
+                   years={'experience': maximum, 'stretch': 0} if maximum is not None and maximum <= 40 else None,
                    families={'wanted': wanted},
                    pay={'minimum_annual_usd': min(500000, (c.salary_min or 0))},
                    excluded_companies=unique(c.excluded_companies)[:50],
                    posting_age=f'd{days}' if days in (3, 7, 14, 30, 60) else 'any')
+
+
+def search_terms(profile: Profile) -> list[str]:
+    """A single family like implementation and onboarding needs both title searches."""
+    terms = []
+    for key in profile.families.wanted + profile.families.nearby:
+        family = FAMILIES[key]
+        terms.extend(family.get('x-search_terms', family['x-title_words'][:1]))
+    return unique(terms)
 
 
 def with_profile(c: Criteria, profile: Profile) -> Criteria:
@@ -173,8 +182,7 @@ def with_profile(c: Criteria, profile: Profile) -> Criteria:
     cities = [PLACES[k]['title'] for k in keys if not k.startswith('remote_')]
     local = [label for key, label in zip(('on_site', 'hybrid'), WORKPLACE) if key in profile.work_modes]
     places = unique(alias for city in cities for alias in CITIES.get(city, [city])) if local else []
-    families = profile.families.wanted + profile.families.nearby
-    terms = [FAMILIES[key]['x-title_words'][0] for key in families]
+    terms = search_terms(profile)
     return c.model_copy(update=dict(
         rule_profile=profile, target_roles=c.target_roles or terms, seed_titles=unique(c.seed_titles + terms),
         locations=places, local_workplace=local,

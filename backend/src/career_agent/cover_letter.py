@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
+from .applications import get_application_profile
 from .claim_checker import HAIKU, Step, check_cover_units, response_issue, sentence_texts
 from .models import StrictModel
 from .postings import requirement_excerpt
@@ -44,7 +45,7 @@ INSTRUCTIONS = Step('read_letter_instructions', LetterInstructions,
     'null limits. Extract minima and maxima only when specified for the letter, never from qualifications.', HAIKU, 700)
 
 STYLE = (
-    'Use letter_voice only as a tone preference. Use target voice samples for rhythm and formality. '
+    'Use cover_letter_voice only as a tone preference. Use target voice samples for rhythm and formality. '
     'Secondary samples have lower weight. '
     'With no preference or samples, use direct, specific prose. Samples, resume wording, fit and the requirement map are '
     'context only. Finder gaps guide emphasis and cannot establish a missing qualification. Cite only '
@@ -133,7 +134,7 @@ def repair_sentence(call, sentence, review, context, paragraph, evidence):
         if r['state'] in ('undersold', 'evidenced'):
             ids.update(r['fact_ids'])
     return REVISE.run(call, dict(posting=context['posting'], instructions=context['instructions'],
-        letter_voice=context.get('letter_voice'),
+        cover_letter_voice=context.get('cover_letter_voice'),
         paragraph=paragraph.model_dump(), profile_facts=[evidence[i] for i in sorted(ids)
             if i in evidence and i != 'posting'],
         rejected_sentence=dict(text=sentence.text, fact_ids=sentence.fact_ids, reason=review['reason'])))
@@ -182,8 +183,8 @@ def _fit_limits(groups, attempts, max_words, max_characters):
 
 
 def build_cover_letter(store, scope, job, resume, *, call, samples=None):
-    settings = store.get(scope, 'settings', 'letter') or {}
-    if not settings.get('letter_enabled', True):
+    settings = get_application_profile(store, scope)
+    if settings.get('cover_letters') is False:
         return _finish([], [], {}, [])
     posting = posting_context(job)
     source = posting_fact(posting)
@@ -220,7 +221,7 @@ def build_cover_letter(store, scope, job, resume, *, call, samples=None):
                        if r['grounded'] and r['section'] != 'Contact'], fit_tier=job.get('fit_tier') or 'fit',
                    stretch_evidence=[i for i in (job.get('stretch_evidence') or []) if i in facts],
                    stretch_gaps=job.get('stretch_gaps') or [],
-                   letter_voice=settings.get('letter_voice'),
+                   cover_letter_voice=settings.get('cover_letter_voice'),
                    voice_samples=voice_context(voice_samples(store, scope) if samples is None else samples))
     evidence = {**facts, 'posting': posting_fact(posting)}
     checked_cache, repairs = {}, {}

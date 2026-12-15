@@ -11,11 +11,11 @@ from pydantic import Field, PrivateAttr, ValidationError, field_validator
 
 from .interview_schema import FIELDS as INTERVIEW_FIELDS
 from .application_judgment import normalize, question_category
-from .applications import ApplicationProfile, get_application_profile, _original, _write
+from .applications import ApplicationProfile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only, policy_read_confirmation, pronouns_decline_text)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, FORM_SOURCE, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
-                           draft_evidence, draft_form, memory_question, profile_label, required_hispanic_disclosure, sponsorship_scope)
+                           _salary, draft_evidence, draft_form, memory_question, profile_label, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
@@ -37,7 +37,7 @@ from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_facts import _replace, profile_facts
-from .profile_projection import country_name, usable
+from .profile_projection import country_name, project_application, usable
 
 CONFIRMED_MEMORY_VERSION = 6
 CONTRACTUAL_OBLIGATIONS = 'contractual-obligations-interfere-with-joining'
@@ -151,7 +151,12 @@ def load_profile(store, scope, today=None):
     cfg._private_rule_count = len(private.standard_answers)
     cfg._private_salary_range = {'salary_estimate_low', 'salary_estimate_high'} <= private.model_fields_set
     cfg._private_salary_floor = 'salary_floor' in private.model_fields_set
-    profile = get_application_profile(store, scope)
+    facts = profile_facts(store, scope)
+    profile = project_application(facts)
+    if not cfg._private_salary_floor:
+        floor = next((f['value'] for f in facts if f['key'] == 'criteria.salary_floor' and usable(f)), None)
+        if isinstance(floor, dict) and floor.get('currency') == 'USD':
+            cfg.salary_floor = floor['amount']
     supplied = cfg.model_dump(exclude_unset=True, include=set(ApplicationProfile.model_fields))
     supplied['answers'] = {
         **maintained_answers(store, scope), **supplied.get('answers', {}), **profile.get('answers', {}),
@@ -176,7 +181,7 @@ def load_profile(store, scope, today=None):
         private_eeo['hispanic_or_latino'] = value
     if not profile.get('start_date') and 'start_date_offset_days' in supplied_defaults:
         profile['start_date'] = ((today or date.today()) + timedelta(days=cfg.start_date_offset_days)).isoformat()
-    profile.update(salary_expectation=None, eeo=private_eeo)
+    profile['eeo'] = private_eeo
     files = {}
     if cfg.resume_pdf:
         pdf = Path(cfg.resume_pdf)
@@ -1227,6 +1232,10 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     q = normalize(field.label).rstrip('?.: ')
     if saved := interview_draft(field, job, evidence, memories):
         return saved
+    if target := _salary(q, field, profile):
+        source, value = target
+        if (picked := _choice(field, value)) is not None:
+            return standard(picked, 'Based on your expected salary.', source)
     if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
         return prior
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):

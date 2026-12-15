@@ -9,6 +9,11 @@ EEO = {
     'hispanic_or_latino': 'Hispanic or Latino', 'veteran': 'Veteran status', 'disability': 'Disability status',
 }
 CATALOG = {
+    'Cover letters': {
+        'cover_letters': ('application.cover_letters', 'Include cover letters', 'Should Apply prepare cover letters for you?'),
+        'cover_letter_voice': ('application.cover_letter_voice', 'Cover letter voice',
+                               'Describe the style for generated letters. Warm or formal also changes the default template.'),
+    },
     'Address': {
         'location': ('identity.location', 'Home location', 'City, state or region, and country.'),
         'state': ('identity.state', 'Home state', 'Your current state or region.'),
@@ -54,6 +59,7 @@ FIELDS = {
     key: dict(group=group, label=label, description=description, kind='text', options={})
     for group, items in CATALOG.items() for key, (_, label, description) in items.items()
 }
+FIELDS['cover_letters'].update(kind='boolean')
 APP_KEYS = {key: path for items in CATALOG.values() for key, (path, _, _) in items.items()}
 _HISTORY = {path: key for key, path in APP_KEYS.items() if '.interview.' in path}
 
@@ -126,6 +132,10 @@ _URL = re.compile(r'(?:https?://)?[\w.-]+\.[a-z]{2,}(?:/\S*)?', re.I)
 
 
 def _answer(key, value):
+    if key == 'cover_letters':
+        return {'yes': True, 'no': False}.get(value.casefold())
+    if key == 'cover_letter_voice':
+        return value.casefold()
     if key.startswith('eeo_'):
         if _DECLINE.fullmatch(value):
             return DECLINE
@@ -157,7 +167,7 @@ def _facts(sentence):
             return dict(current_title=m[1], current_company=m[2])
     if m := _PREFIX.match(sentence):
         key = LABELS[m[1].casefold()]
-        if value := _answer(key, m[2]):
+        if (value := _answer(key, m[2])) is not None:
             return {key: value}
     return {}
 
@@ -209,4 +219,4 @@ def focused_answer(key, text):
     if is_reference(key) and (m := _REFERENCE.match(clean)):
         clean = clean[m.end():]
     value = _answer(key, clean)
-    return {key: value} if value else {}
+    return {key: value} if value is not None else {}
