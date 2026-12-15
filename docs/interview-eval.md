@@ -1,6 +1,6 @@
-# Text interview evaluation
+# Interview evaluation
 
-The evaluation runs each fictional candidate through résumé import, one answer per displayed question, follow-ups, confirmation, and a fresh read of the application profile. It calls the production Anthropic provider. It never sends an application.
+The evaluation sends fictional résumés through the production Anthropic provider. It saves answers, confirms the profile, and reads the application profile again. It never sends an application.
 
 ## Reproduce a run
 
@@ -8,12 +8,14 @@ Set `ANTHROPIC_API_KEY` in your shell and leave submission disabled. Use a dedic
 
 ```sh
 uv run --project backend --locked python scripts/interview_eval.py \
-  --cap 0.50 --report artifacts/interview/typed.json
+  --cap 0.50 --structured --report artifacts/interview/standard.json
 uv run --project backend --locked python scripts/interview_eval.py \
-  --cap 0.50 --dictated --report artifacts/interview/dictated.json
+  --cap 0.50 --structured --dictated --report artifacts/interview/alternate.json
 ```
 
-Use `--cases implementation nurse welder marketing analyst` for a smaller run. The script writes one record per candidate and aggregate totals. The ledger contains only generated fixtures, session state, and accounting events. Keep it local. All candidates share one ledger with distinct scopes. The script fails if any session cannot confirm or the cost on a draft differs from the charge ledger.
+To repeat the original text interview, remove `--structured` and choose new report names. With structured answers, `--dictated` changes only the résumé layout.
+
+Use `--cases implementation nurse welder marketing analyst` for a smaller run. The script writes one record per candidate and aggregate totals. The ledger contains only generated fixtures, session state, and accounting events. Keep it local. All candidates share one ledger with distinct scopes. A failed confirmation, model fallback, cost mismatch, unsupported credential claim, or unexpected disclosure fails the tap replay.
 
 For the offline checks, run the following commands.
 
@@ -26,9 +28,9 @@ The second command checks nine saved employer forms separately. Its synthetic pr
 
 ## What the numbers measure
 
-The 16 careers span healthcare, welding, marketing, analytics, implementation, teaching, logistics, design, accounting, food service, electrical work, translation, chemistry, recruiting, software, and equipment maintenance. Four answer patterns vary location, eligibility, pay, and seniority. The alternate run removes punctuation, changes résumé layouts, and adds corrections. Both runs use the same truth. Neither uses recordings.
+The 16 careers span healthcare, welding, marketing, analytics, implementation, teaching, logistics, design, accounting, food service, electrical work, translation, chemistry, recruiting, software, and equipment maintenance. Four answer patterns vary location, eligibility, pay, and seniority. The alternate run changes résumé layouts. In text mode it also removes punctuation and adds corrections. Both runs use the same answer key. Neither uses recordings.
 
-The scripts deliberately leave out two postal codes, two review targets, and one travel preference. Follow-ups use the original topic reply with the missing detail restored. The scorer stops after four total rounds or 30 questions. Every row counts, including failures. The scorer keeps the last visible draft if a request fails.
+The text scripts deliberately leave out two postal codes, two review targets, and one travel preference. Follow-ups use the original topic reply with the missing detail restored. The scorer stops after four total rounds or 30 questions. Every row counts, including failures. The scorer keeps the last visible draft if a request fails.
 
 - **Coverage** counts the 1,008 expected fields present across 16 sessions. **Correct** compares those fields to the answer key. It checks every target title in order and the order of location tiers. It accepts ties in any order, case and punctuation changes, equivalent phone and month formats, and additional skills. Extra days on month-only employment dates count as wrong.
 - **Omissions** count invented values for fields the candidate left blank, such as an employer-facing salary, a reference, a link, or an EEO answer. They earn no credit toward coverage.
@@ -36,6 +38,20 @@ The scripts deliberately leave out two postal codes, two review targets, and one
 - **Writing** awards five points per session for concise first-person prose, a distinct short summary, a named résumé skill, a measurable achievement, and no flagged filler or unexpected numerals. This proxy can penalize legitimate dates and miss unsupported claims. It cannot judge style like a reader.
 - **Adjacent** checks distinct titles against a separate, occupation-specific vocabulary. It excludes exact requests and divides matching suggestions by the number proposed, with a minimum denominator of three. The vocabulary stays out of model input. This lexical check can miss valid alternatives or credit a near-synonym. It does not measure hiring likelihood.
 - **Cost** sums the provider's reported usage at the repository's model rates, including cache reads and writes. The report separates any unsettled reservations and checks the draft cost against settled charges.
+
+## How the tap replay works
+
+The structured run uses the same résumés, scoring key, and matching rules as the text run. The model sees only the résumé. Each scripted answer uses the interview's `Turn(edits=...)` API. The script accepts up to eight suggested titles, excluding exact targets. The adjacent score covers the model suggestions. The browser also offers local suggestions.
+
+The script supplies full contact and address details, the travel limit, and the review pace on the first pass. It leaves work history, education details, résumé skills, and summary writing to the importer. Half the candidates decline every disclosure. The others leave all six blank.
+
+The report separates three checks.
+
+1. `first_correct` counts matches before review. `first_gaps` counts required fields and conflicts at that point.
+2. `reviewed_correct` counts matches after scripted edits in **Review your profile**. Each candidate adds a skill and a preferred travel limit below the maximum. Some also add a link, tie two places, or set specific extra years and a letter voice. These answers come from a fixed script. The scorer never supplies corrections.
+3. `correct` counts matches after confirmation and a fresh read. `application_checks` and `application_errors` cover the separate application profile.
+
+One question counts one scripted screen, including a skipped disclosure. Counts exclude the résumé upload and review edits. The script bypasses the browser. Measure taps and elapsed time with Playwright separately.
 
 ## Measured progress
 
@@ -90,3 +106,16 @@ Of 2,016 expected facts, 2,015 were present and 2,009 matched. The typed run mis
 ### Adjacent titles
 
 The model proposes three to five titles based on demonstrated work, skills, credentials, seniority and direction. It receives no list of occupations from the scorer. The interview keeps requested titles separate from suggestions. On each edit, Finder derives categories from the remaining titles. Exact titles outside the category list survive as custom searches. Review is the approval step. Suggestions can be removed independently before publishing.
+
+## Structured answers after the tap redesign
+
+Each row covers one run of 16 candidates with `claude-haiku-5-5`. All 32 confirmed with zero required gaps before or after review. Each layout used 452 scripted screens and 60 optional review edits.
+
+| Résumé layout | Correct before review | Correct after reload | Application checks passed | Writing | Adjacent | Total USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 948 | 1,008 | 448 | 97.5% | 96.4% | 0.0158541 |
+| Alternate | 948 | 1,008 | 448 | 97.5% | 93.2% | 0.0161455 |
+
+Across the two layouts, the last text release matched 2,009 of 2,016 expected fields and 895 of 896 application checks. The structured replay matched 2,016 fields and 896 application checks. The model processed one résumé per candidate. No disclosure, credential, or accounting check failed.
+
+Earlier trials exposed two failures. The model sometimes returned no adjacent suggestions without a target title. One alternate résumé lost a previous job and changed the current start date. The upload prompt now requests suggestions before title selection. The local parser recognizes aligned job columns. The shared evaluation ledger recorded $0.1436106 for 146 calls across all trials with no outstanding reservations.

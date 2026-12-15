@@ -304,3 +304,67 @@ def dictated(person):
         replies[key] = replies[key].lower().replace(',', '').replace('.', '')
     person.resume = person.resume.replace(' | ', '\n' if index % 2 else '    ')
     return person
+
+
+def tap_script(name):
+    """Script user choices independently of the scoring key and extracted résumé fields."""
+    job = CAREERS[name]
+    index = list(CAREERS).index(name)
+    variant = index % 4
+    targets = [job.role]
+    if name == 'implementation':
+        targets = ['Implementation', 'Onboarding', 'Forward Deployed Engineer', 'Technical Consultant']
+    places, modes = (
+        (['chicago_il', 'remote_us', 'san_francisco_bay_area', 'new_york_ny'], ['remote', 'hybrid', 'on_site']),
+        (['boston_ma'], ['on_site']),
+        (['denver_co', 'seattle_wa'], ['on_site']),
+        (['remote_us'], ['remote']),
+    )[variant]
+    city, region, postal = (
+        ('Chicago', 'IL', '60601'), ('Boston', 'MA', '02110'),
+        ('Denver', 'CO', '80202'), ('Seattle', 'WA', '98101'),
+    )[variant]
+    quote = (None, 100_000, 80_000, None)[variant]
+    status = ('us_citizen', 'us_permanent_resident', 'us_citizen', 'work_visa_holder')[variant]
+    disclosure = 'Decline to answer' if variant % 2 == 0 else None
+    screens = [
+        {'target_roles': targets},
+        {'levels.keep': ['mid_senior_level' if variant % 2 else 'associate']},
+        {'employment_types': ['full_time', 'part_time'] if variant == 1 else ['full_time']},
+        {'locations.tiers': [[place] for place in places], 'work_modes': modes},
+        {'willing_to_relocate': variant in (0, 2)},
+        {'travel.cut_above': 't11_25', 'travel.rank_lower_above': 't11_25'},
+        {'pay.minimum_annual_usd': (85_000, 90_000, 65_000, 75_000)[variant]},
+        {'salary_expectation': quote, 'salary_depends': quote is None},
+        {'start_date': (date.today() + timedelta(weeks=2)).isoformat(), 'notice_period': '2 weeks'},
+        {'work_authorization.status': status, 'authorized': None if variant == 3 else True},
+        *([{'authorized': True}] if variant == 3 else []),
+        {'work_authorization.needs_sponsorship': variant == 3},
+        {'clearance.held': 'none'},
+        {'clearance.will_obtain': variant in (0, 2)},
+        {'has_restrictive_agreement': False},
+        {'legal_name': f'{name.title()} Example', 'email': f'{name}@example.test', 'phone': f'+1 312-555-01{index:02d}',
+         'phone_country': 'United States', 'phone_country_code': '+1'},
+        {'city': city, 'street_address': f'{701 + index} Example Street', 'state': region,
+         'postal_code': postal, 'country': 'United States', 'work_countries': 'United States'},
+        {'years.experience': (2, 4, 6, 8)[variant]},
+        {'management_experience': ('none', 'managed_1_4', 'none', 'managed_5_plus')[variant]},
+        {'degree.held': 'associate' if variant == 2 else 'bachelor'},
+        {'posting_age': ('d7', 'd14', 'd3', 'd30')[variant]},
+        {'picks': (5, 15, 8, 20)[variant], 'period': 'week' if variant % 2 else 'day'},
+        {'cover_letters': variant in (0, 2)},
+        *[{'eeo_' + key: disclosure} for key in EEO],
+    ]
+    review = {
+        'travel.rank_lower_above': 't0_10',
+        'skills': [job.extra],
+    }
+    if variant == 0:
+        review['locations.tiers'] = [['chicago_il'], ['remote_us'], ['san_francisco_bay_area', 'new_york_ny']]
+        review['website'] = f'https://{name}.example.test'
+    if variant == 2:
+        review['github_url'] = f'https://github.com/synthetic-{name}'
+    if variant in (0, 2):
+        review['years.stretch'] = 3 if variant == 0 else 1
+        review['cover_letter_voice'] = 'direct and warm'
+    return screens, review

@@ -14,6 +14,12 @@ type Field = {
 };
 type Limit = { family: string; max_level: string };
 export type Intake = {
+  include_adjacent?: boolean;
+  tap_step?: string;
+  resume_warning?: string;
+  suggestions?: string[];
+  why_team?: string;
+  cover_template?: string;
   model: string | null;
   cost_usd: number;
   question: { prompt: string; keys: string[]; index: number; total: number; round: number } | null;

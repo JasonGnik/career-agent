@@ -49,6 +49,8 @@ def workplace_queries(criteria):
         # Both local modes also admit postings with an unspecified workplace.
         mode = [('work_mode', local[0].lower().replace('-', ''))] if local and len(local) == 1 else []
         # Give each metro its own cursor, grouping aliases of the same city.
+        if criteria.anywhere:
+            yield mode
         metros = {}
         for place in criteria.locations:
             metro = next((city for city, aliases in CITIES.items() if place in aliases), place)

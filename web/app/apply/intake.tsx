@@ -70,7 +70,7 @@ export function ApplicationIntake() {
         <div className="apply-fields">
           {data.answers.map(row => <EditableAnswer key={row.id} row={row}/>)}
           <EditableAnswer multiline row={{id: 'template', label: 'Cover letter template', value: data.template,
-            note: 'Use {role}, {company}, and optionally {name} to insert details.'}}/>
+            note: 'Use {role}, {company}, {why_team} and {name} to insert details.'}}/>
         </div>
       </details>}
   </section>;

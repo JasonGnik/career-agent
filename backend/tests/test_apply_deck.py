@@ -407,6 +407,7 @@ def test_preparation_keeps_default_letter_and_defers_motivation_draft(store, mon
     template = Path(__file__).parents[1] / 'letter-template.example.md'
     expected = template.read_text().strip().replace('{role}', 'Engineer').replace('{company}', 'Example Studio').replace('{name}', 'Example')
     assert card['status'] == ('needs_you' if required else 'ready') and card['cost_usd'] == 0
+    expected = expected.replace('{why_team}', 'I’d welcome a conversation about Example Studio’s priorities for the team and where my experience could help.')
     assert card['letter'] == expected
     assert expected.startswith('Dear Example Studio hiring team,')
     assert expected.endswith('Best regards,\nExample')

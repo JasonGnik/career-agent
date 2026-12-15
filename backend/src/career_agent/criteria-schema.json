@@ -497,6 +497,11 @@
      "description": "Chicago and its suburbs."
     },
     {
+     "const": "anywhere",
+     "title": "Anywhere (open to relocate)",
+     "description": "Anywhere (open to relocate)"
+    },
+    {
      "const": "remote_us",
      "title": "Remote (US)",
      "description": "Fully remote, open to people living in the US."
@@ -637,6 +642,11 @@
    "type": "string",
    "oneOf": [
     {
+     "const": "t0_0",
+     "title": "0%",
+     "description": "0%"
+    },
+    {
      "const": "t0_10",
      "title": "0–10%",
      "description": "Little or none: a few trips a year."
@@ -652,9 +662,19 @@
      "description": "Up to about two weeks a month."
     },
     {
+     "const": "t41_50",
+     "title": "Up to 50%",
+     "description": "Up to 50%"
+    },
+    {
      "const": "t41_60",
      "title": "41–60%",
      "description": "More than a third of the time away."
+    },
+    {
+     "const": "t61_75",
+     "title": "Up to 75%",
+     "description": "Up to 75%"
     },
     {
      "const": "t61_100",
@@ -871,6 +891,11 @@
   "posted_window": {
    "type": "string",
    "oneOf": [
+    {
+     "const": "d1",
+     "title": "24 hours",
+     "description": "24 hours"
+    },
     {
      "const": "d3",
      "title": "3 days",

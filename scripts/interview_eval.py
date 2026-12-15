@@ -14,7 +14,7 @@ from career_agent.applications import ApplicationProfile, get_application_profil
 from career_agent.config import HAIKU, MODEL_RATES
 from career_agent.interview_schema import FIELDS
 from career_agent.store import Store, ident
-from interview_personas import CAREERS, candidate, dictated
+from interview_personas import CAREERS, candidate, dictated, tap_script
 
 
 def normal(value):
@@ -121,7 +121,7 @@ def application_check(person, profile):
                 filled=sum(v not in ('', None, [], {}) for v in profile.values()), wrong=sorted(wrong))
 
 
-def play(store, person):
+def play(store, person, structured=False):
     from career_agent.interview_intake import Turn, interview
     from career_agent.interview_resume import import_resume
 
@@ -129,8 +129,29 @@ def play(store, person):
     result = dict(name=person.name, questions=0, followup_rounds=0, followup_keys=[], confirmed=False)
     state = {}
     try:
-        state = import_resume(store, scope, 'example.txt', person.resume.encode())
-        while question := state['question']:
+        state = import_resume(store, scope, 'example.txt', person.resume.encode(), enrich=structured)
+        if structured:
+            if state.get('resume_warning'):
+                raise RuntimeError('Résumé enrichment failed.')
+            screens, review = tap_script(person.name)
+            for edits in screens:
+                if 'target_roles' in edits:
+                    exact = {title.casefold() for title in edits['target_roles']}
+                    edits['adjacent_roles'] = [title for title in state['suggestions'] if title.casefold() not in exact][:8]
+                    result['suggestions'] = len(edits['adjacent_roles'])
+                changes = {key: value for key, value in edits.items() if state['values'].get(key) != value}
+                state = interview(store, scope, Turn(edits=changes))
+                result['questions'] += 1
+            result['first'] = score(person, state['values'])
+            result['first_gaps'] = [*state['missing'], *state['issues']]
+            result['review_edits'] = []
+            for key, value in review.items():
+                if key == 'skills':
+                    value = [*state['values'].get('skills', []), *value]
+                if state['values'].get(key) != value:
+                    state = interview(store, scope, Turn(edits={key: value}))
+                    result['review_edits'].append(key)
+        while not structured and (question := state['question']):
             if question['round'] > 4 or result['questions'] >= 30:
                 result['error'] = 'follow-up limit'
                 break
@@ -142,12 +163,16 @@ def play(store, person):
             if question['index'] == question['total'] and question['round'] == 1:
                 result['first'] = score(person, state['values'])
         result['gaps'] = [*state['missing'], *state['issues']]
-        if not state['question'] and not result['gaps']:
+        if (structured or not state['question']) and not result['gaps']:
             interview(store, scope, Turn(confirm=True))
-            result['confirmed'] = interview(store, scope)['confirmed']
+            saved = interview(store, scope)
+            result['confirmed'] = saved['confirmed']
+            if structured:
+                result['reviewed'] = score(person, state['values'])
+                state = saved
             result['application'] = application_check(person, get_application_profile(store, scope))
     except Exception as error:
-        result['error'] = type(error).__name__
+        result['error'] = 'resume_warning' if state.get('resume_warning') else type(error).__name__
     result.update(score(person, state.get('values', {})))
     with store.db() as db:
         calls, cost, held = db.execute('SELECT COUNT(*),SUM(actual),SUM(actual IS NULL) FROM charges WHERE scope=?',
@@ -168,6 +193,12 @@ def summarize(rows):
                 missing=total('expected') - total('present'), wrong=total('present') - total('correct'),
                 review_keys=total('schema'), review_size=total('schema_size'),
                 application_keys=sum(a['filled'] for a in applications), application_size=sum(a['fields'] for a in applications),
+                application_checks=sum(a['checked'] for a in applications),
+                review_edits=sum(len(r.get('review_edits', [])) for r in rows),
+                no_suggestions=sum(r.get('suggestions') == 0 for r in rows),
+                first_gaps=sum(len(r.get('first_gaps', [])) for r in rows),
+                first_correct=sum(r.get('first', {}).get('correct', 0) for r in rows),
+                reviewed_correct=sum(r.get('reviewed', {}).get('correct', 0) for r in rows),
                 application_errors=sum(len(a['wrong']) for a in applications),
                 credential_claims=total('credential_claim'),
                 unsupported=sum(len(r['unsupported']) for r in rows),
@@ -183,6 +214,7 @@ def main():
     parser.add_argument('--cap', type=float, required=True, help='Shared USD ceiling across all runs in this ledger.')
     parser.add_argument('--ledger', type=Path, default=Path('artifacts/interview/ledger'))
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--structured', action='store_true', help='Replay taps and review edits instead of text replies.')
     parser.add_argument('--dictated', action='store_true', help='Use unpunctuated corrections and alternate résumé layouts.')
     parser.add_argument('--workers', type=int, default=3)
     parser.add_argument('--cases', nargs='+', choices=list(CAREERS), default=list(CAREERS))
@@ -204,19 +236,22 @@ def main():
     people = [candidate(name) for name in args.cases]
     if args.dictated:
         people = [dictated(person) for person in people]
-    inputs = [(p.resume, p.replies, p.followups) for p in people]
+    inputs = ([(p.resume, tap_script(p.name)) for p in people] if args.structured
+              else [(p.resume, p.replies, p.followups) for p in people])
     digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     args.report.parent.mkdir(parents=True, exist_ok=True)
     rows = []
     with ThreadPoolExecutor(args.workers) as pool:
-        for row in pool.map(lambda person: play(store, person), people):
+        for row in pool.map(lambda person: play(store, person, args.structured), people):
             rows.append(row)
             print(json.dumps(row), flush=True)
             summary = summarize(rows)
-            report = dict(model=HAIKU, fixture_sha256=digest, results=rows, summary=summary, budget=store.experiment_budget())
+            report = dict(model=HAIKU, structured=args.structured, dictated=args.dictated, fixture_sha256=digest,
+                          results=rows, summary=summary, budget=store.experiment_budget())
             args.report.write_text(json.dumps(report, indent=2))
     print(json.dumps(summary))
-    if summary['confirmed'] != len(rows) or summary['errors'] or summary['cost_mismatches'] or summary['credential_claims']:
+    if (summary['confirmed'] != len(rows) or summary['errors'] or summary['cost_mismatches']
+            or summary['credential_claims'] or summary['unsupported'] or summary['first_gaps']):
         raise SystemExit(1)
 
 

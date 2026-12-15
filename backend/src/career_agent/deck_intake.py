@@ -130,8 +130,8 @@ def save_intake(store, scope, key, value):
     value = value.strip()
     if key == 'template':
         placeholders = set(re.findall(r'\{([^{}]+)\}', value))
-        if not value or LEGACY_SLOTS.search(value) or placeholders - {'role', 'company', 'name'}:
-            raise ValueError('Enter a template using only the role, company, and optional name placeholders.')
+        if not value or LEGACY_SLOTS.search(value) or placeholders - {'role', 'company', 'name', 'why_team'}:
+            raise ValueError('Enter a template using only the role, company, why_team and name placeholders.')
         atomic_write(template_path(store), value + '\n')
         return {'value': value}
 

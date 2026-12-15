@@ -70,6 +70,7 @@ def options():
 class Selections(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
     rule_profile: Profile | None = None
+    include_adjacent: bool = True
     role_list: list[Term] = Field(default_factory=lambda: list(ROLES))
     role_categories: list[Term] = Field(default_factory=list)
     custom_roles: list[Term] = Field(default_factory=list)
@@ -179,12 +180,13 @@ def search_terms(profile: Profile) -> list[str]:
 
 def with_profile(c: Criteria, profile: Profile) -> Criteria:
     keys = [k for tier in profile.locations.tiers for k in tier]
-    cities = [PLACES[k]['title'] for k in keys if not k.startswith('remote_')]
+    cities = [] if 'anywhere' in keys else [PLACES[k]['title'] for k in keys if not k.startswith('remote_')]
     local = [label for key, label in zip(('on_site', 'hybrid'), WORKPLACE) if key in profile.work_modes]
     places = unique(alias for city in cities for alias in CITIES.get(city, [city])) if local else []
     terms = search_terms(profile)
     return c.model_copy(update=dict(
-        rule_profile=profile, target_roles=c.target_roles or terms, seed_titles=unique(c.seed_titles + terms),
+        rule_profile=profile, target_roles=c.target_roles or terms,
+        seed_titles=unique(c.seed_titles + terms) if c.include_adjacent else c.target_roles,
         locations=places, local_workplace=local,
         remote_ok='remote' in profile.work_modes and (not keys or any(k.startswith('remote_') for k in keys)),
         remote_regions=[] if 'remote_worldwide' in keys else ['US'],
@@ -195,8 +197,11 @@ def with_profile(c: Criteria, profile: Profile) -> Criteria:
 
 
 def derive(s: Selections) -> Criteria:
-    roles = unique([*(ROLES[r][0] for r in s.role_categories), *s.custom_roles])
-    seeds = unique([*(title for r in s.role_categories for title in ROLES[r]), *s.custom_roles])
+    if s.include_adjacent:
+        roles = unique([*(ROLES[r][0] for r in s.role_categories), *s.custom_roles])
+        seeds = unique([*(title for r in s.role_categories for title in ROLES[r]), *s.custom_roles])
+    else:
+        roles = seeds = unique(s.role_categories + s.custom_roles)
     local = [mode for mode in s.workplace if mode != 'Remote']
     places = unique(alias for city in s.cities for alias in CITIES.get(city, [city])) if local else []
     arrangements = []
@@ -211,7 +216,7 @@ def derive(s: Selections) -> Criteria:
         guidance.append('Experience level: ' + ', '.join(s.experience_levels))
     if s.salary_min:
         guidance.append(f'Minimum annual base salary: USD ${s.salary_min:,}')
-    criteria = Criteria(target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
+    criteria = Criteria(include_adjacent=s.include_adjacent, target_roles=roles, seed_titles=seeds, locations=places, remote_ok='Remote' in s.workplace,
                     auto_apply_only=s.auto_apply_only, remote_regions=s.remote_regions, local_workplace=local,
                     individual_contributor_only=s.individual_contributor_only,
                     excluded_title_terms=s.excluded_title_terms, salary_min=s.salary_min or None,

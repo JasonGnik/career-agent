@@ -48,6 +48,8 @@ def letter_settings(store, scope):
 
 
 class Turn(StrictModel):
+    include_adjacent: bool | None = None
+    tap_step: str | None = Field(default=None, pattern=r'^[a-z_.]{1,64}$')
     answer: str | None = Field(default=None, min_length=1, max_length=16000)
     back: bool = False
     text: str = Field(default='', max_length=16000)
@@ -163,7 +165,7 @@ def _validate(key, value, field):
         project_application(_answer(key, value))
 
 
-def _save(db, store, scope, values, profile, stamp, questions):
+def _save(db, store, scope, values, profile, stamp, questions, include_adjacent):
     rules = Profile.model_validate(profile['criteria'])
     facts = profile_facts(store, scope, db=db)
     existing = known_values(facts)
@@ -205,7 +207,7 @@ def _save(db, store, scope, values, profile, stamp, questions):
             _replace(db, scope, dict(category='criteria', key=path, value=value, source_kind='interview',
                                      source_ref=path, quote=str(value), confidence=1), stamp)
     project_application(profile_facts(store, scope, db=db))
-    publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'], stamp, titles)
+    publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'], stamp, titles, include_adjacent)
 
 
 def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None, expected=None):
@@ -219,9 +221,17 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
             raise ValueError('The interview changed. Reload before continuing.')
         if session is None:
             session = {} if resume and saved.get('confirmed') else saved.get('session', {})
+            if resume and 'run_id' in resume:
+                session['run_id'] = resume['run_id']
             if resume and session.get('answers') and session.get('round', 1) > 1:
                 session.update(index=0, queue=[dict(prompt='Anything to add before I check the new résumé?',
                                                     keys=[])])
+        if turn and turn.tap_step:
+            session['tap_step'] = turn.tap_step
+        if turn and turn.include_adjacent is not None:
+            if session.get('include_adjacent', True) != turn.include_adjacent:
+                saved['confirmed'] = False
+            session['include_adjacent'] = turn.include_adjacent
         if restore := session.pop('restore', None):
             saved.update(edits=restore['edits'], invalid=restore['invalid'])
             if saved.get('resume'):
@@ -293,7 +303,10 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
                     invalid.pop(key, None)
                 if value is None:
                     changed[key] = None
-                    edits.pop(key, None)
+                    if key.startswith('eeo_'):
+                        edits[key] = None
+                    else:
+                        edits.pop(key, None)
                     continue
                 try:
                     _validate(key, value, fields[key])
@@ -319,6 +332,9 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
             if resume:
                 changed.update(imported)
         values = {**DEFAULTS, **base, **imported, **edits}
+        withheld = [key for key, value in edits.items() if key.startswith('eeo_') and value is None]
+        for key in withheld:
+            values.pop(key, None)
         for key in ('skip', 'company_history_tags'):
             values[key] = DEFAULTS[key]
             invalid.pop(key, None)
@@ -343,6 +359,9 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
         if status in AUTH and 'authorized' not in values:
             values['authorized'] = AUTH[status]
             reasons['authorized'] = 'Based on the US work status you selected. Check before confirming.'
+        include_adjacent = session.get('include_adjacent', True)
+        if turn and turn.edits.get('adjacent_roles'):
+            include_adjacent = session['include_adjacent'] = True
         issues = {**conflicts(values), **invalid}
         if status in AUTH and values['authorized'] != AUTH[status]:
             issues['authorized'] = 'Check your US work status and current authorization together.'
@@ -372,12 +391,29 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
                 if not confirmed:
                     if staged:
                         interview_resume.publish_resume(db, scope, staged, stamp)
+                        if 'summary' in imported:
+                            edits['summary'] = imported['summary']
                         staged = None
-                    _save(db, store, scope, values, profile, stamp, questions)
+                    if withheld:
+                        facts = profile_facts(store, scope, db=db)
+                        for key in withheld:
+                            fact = _answer_fact([], APP_KEYS[key], 'skip', 'interview')
+                            _save_correction(db, scope, facts, fact, stamp)
+                    _save(db, store, scope, values, profile, stamp, questions, include_adjacent)
                 edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary', 'target_roles', 'adjacent_roles', 'salary_depends')}
                 confirmed = True
         fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in fields.items()}
-        result = dict(resume_name=document.get('name'), resume_fields=list(imported),
+        from .deck_intake import template_path
+        from .deck_template import WHY_TEAM, resolved_template
+
+        try:
+            template, _ = resolved_template(template_path(store), values)
+        except ValueError:
+            template = ''
+        result = dict(include_adjacent=include_adjacent, tap_step=session.get('tap_step'), cover_template=template,
+                      resume_name=document.get('name'), resume_fields=list(imported), why_team=WHY_TEAM,
+                      suggestions=(staged or {}).get('suggestions', []),
+                      resume_warning=(staged or {}).get('warning'),
                       fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
                       confirmed=confirmed, changed=list(changed), profile=profile, turns=turns)
         session['skipped'] = [k for k in session.get('skipped', []) if k in optional and k not in issues]

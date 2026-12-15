@@ -6,7 +6,7 @@ from pydantic import BaseModel, JsonValue
 from .affinity import affinity
 from .job_key import company_slug
 from .qualifications import management_gap, skill_fit
-from .rule_profile import BUCKETS, CLEARANCES, DEGREES, LEVELS, Profile
+from .rule_profile import BUCKETS, TRAVEL_LIMITS, CLEARANCES, DEGREES, LEVELS, Profile
 
 if TYPE_CHECKING:
     from .facts import JobFacts
@@ -77,7 +77,7 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
           company and any((company_slug(name) or name.casefold()) == company for name in profile.excluded_companies))
 
     tiers = profile.locations.tiers
-    tier = next((i for i, places in enumerate(tiers) if set(job.places).intersection(places)), None)
+    tier = next((i for i, places in enumerate(tiers) if 'anywhere' in places or set(job.places).intersection(places)), None)
     check('locations', list(job.places), tiers, tiers and job.places and tier is None)
     check('work_modes', job.mode, profile.work_modes, job.mode and job.mode not in profile.work_modes)
 
@@ -101,7 +101,7 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
 
     travel = profile.travel
     percent = job.travel[0] if job.travel else None
-    bucket = sum(percent > bound for bound in (10, 25, 40, 60)) if percent is not None else None
+    bucket = sum(percent > bound for bound in TRAVEL_LIMITS[:-1]) if percent is not None else None
     check('travel', {'percent': percent, 'bucket': BUCKETS[bucket] if bucket is not None else None}, travel,
           bucket is not None and bucket > BUCKETS.index(travel.cut_above))
     preferred = BUCKETS.index(travel.rank_lower_above)
