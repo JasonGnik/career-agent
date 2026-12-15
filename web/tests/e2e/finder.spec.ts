@@ -271,6 +271,9 @@ test('family, experience and travel rules persist and allow a search without cus
   await analyst.getByRole('combobox', {name:'Match'}).selectOption('nearby');
   await page.getByLabel('Add family').selectOption('sales_engineer');
   await sales.getByRole('combobox', {name:'Match'}).selectOption('excluded');
+  await sales.getByRole('button', {name:'Remove Sales engineer'}).click();
+  await expect(sales).toHaveCount(0);
+  await page.getByLabel('Exclude family').selectOption('sales_engineer');
   await page.locator('summary').filter({hasText:'Experience and travel'}).click();
   await page.getByLabel('Years of experience').selectOption('0');
   await page.getByLabel('Extra years').selectOption('1.5');
@@ -281,6 +284,7 @@ test('family, experience and travel rules persist and allow a search without cus
   expect(state.started).toBe(false);
   await page.reload();
   await expect(analyst.getByRole('combobox', {name:'Match'})).toHaveValue('nearby');
+  await expect(sales.getByRole('combobox', {name:'Match'})).toHaveValue('excluded');
   await page.getByRole('button', {name:'Find new jobs'}).click();
   await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
   expect(state.criteria?.rule_profile).toMatchObject({

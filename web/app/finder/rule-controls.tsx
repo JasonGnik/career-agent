@@ -74,7 +74,8 @@ function Families({rules: {families, levels}, catalog, update}: Controls) {
       levels: stance === 'excluded' || !stance ? limits(family, '') : levels});
   }
   return <Group label="Job families">
-    <small>Finder checks titles and duties. Wanted families rank above nearby ones. Unknown families stay in the results.</small>
+    <small>Finder checks titles and duties. Family ranking favors wanted families, then nearby ones.
+      Among unlisted families, similar work ranks higher.</small>
     {catalog.job_family.oneOf.filter(o => selected.has(o.const)).map(({const: family, title: name}) => {
       const stance = families.wanted.includes(family) ? 'wanted' : families.nearby.includes(family) ? 'nearby'
         : families.excluded.includes(family) ? 'excluded' : '';
@@ -87,17 +88,25 @@ function Families({rules: {families, levels}, catalog, update}: Controls) {
           onChange={level => update({levels: limits(family, level)})} />}
       </div>;
     })}
-    {available.length > 0 && <Select label="Add family" options={available} value="" empty="Choose family"
-      onChange={family => move(family, 'wanted')} />}
-    <p>Unlisted and unknown families rank below nearby matches.</p>
+    {available.length > 0 && <>
+      <Select label="Add family" options={available} value="" empty="Choose family"
+        onChange={family => move(family, 'wanted')} />
+      <Select label="Exclude family" options={available} value="" empty="Optional"
+        onChange={family => move(family, 'excluded')} />
+    </>}
+    <small>Only families you exclude are filtered out. Unknown families stay in the results.</small>
   </Group>;
 }
 
-function Ranking({rules: {ranking: {order}}, catalog, update}: Controls) {
+function Ranking({rules, catalog, update}: Controls) {
+  const {order} = rules.ranking;
   const keys = catalog.rank_key.oneOf;
   const available = keys.filter(o => !order.includes(o.const));
   return <Group label="Ranking">
     <small>Sort by the first choice, then break ties with the next.</small>
+    {rules.years && <small>Experience breaks ties {order.length > 1 && order.at(-1) === 'newer_posting'
+      ? 'before Newer first' : 'after these choices'}. Jobs within your experience come first, then jobs
+      with no stated years, then stretches.</small>}
     {order.map((key, i) => {
       const name = nameFor(keys, key);
       return <div key={key} className="finder-rule-row">
