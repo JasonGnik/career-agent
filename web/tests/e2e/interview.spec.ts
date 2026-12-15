@@ -1,179 +1,33 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
-const topic = (page: Page, name: string) => page.getByLabel('Interview topic').selectOption(name);
 
-async function setup(page: Page, locations = '', saved: Record<string, string> = {}) {
-  const questions = [
-    ['legal_name', 'Legal name', 'text'], ['email', 'Email', 'email'], ['phone', 'Phone', 'phone'],
-    ['city', 'City', 'text'], ['target_roles', 'Target roles', 'list'], ['locations', 'Locations', 'list'],
-    ['workplace_types', 'Workplace', 'list'], ['salary_floor', 'Salary floor', 'salary'], ['work_authorization', 'Authorized?', 'yes_no'],
-    ['sponsorship', 'Require sponsorship?', 'yes_no'], ['start_date', 'Start date', 'date'],
-    ['daily_apply_cap', 'Daily limit', 'number'], ['autonomy_level', 'When to apply?', 'select'],
-  ].map(([id, question, type]) => ({ id, question, type, answer: saved[id] ?? (id === 'locations' ? locations : ''), fact_id: '' }));
-  let policy = { daily_apply_cap: 10, autonomy_level: 'approve_every' };
-  const documents: string[] = [];
-  const writes: string[] = [];
-  const payloads: unknown[] = [];
-  await page.route('**/api/**', async route => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname.slice(5);
-    if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
-    if (request.postData() && !path.startsWith('profile/import/')) payloads.push(request.postDataJSON());
-    if (path === 'apply-deck/missing-facts') return route.fulfill({ json: { facts: [] } });
-    if (path === 'profile/onboarding') {
-      for (const field of questions) {
-        if (field.id in policy) field.answer = String(policy[field.id as keyof typeof policy]);
-      }
-      return route.fulfill({ json: { questions, documents, policy, timezone: 'America/Chicago', submit_enabled: false, threshold: 80 } });
-    }
-    if (path.startsWith('profile/import/')) {
-      expect(request.headers()['content-type']).toContain('multipart/form-data');
-      documents.push(path.split('/').at(-1)!);
-      questions[0].answer = 'Ada Example';
-      Object.assign(questions[1], { answer: 'user@example.test', fact_id: 'email-id' });
-    } else if (path === 'profile/autonomy') {
-      policy = request.postDataJSON();
-    } else if (path === 'profile/onboarding/answers' || path === 'profile/facts/email-id') {
-      const { question_id, answer } = request.postDataJSON();
-      const field = questions.find(q => q.id === (question_id ?? 'email'))!;
-      field.answer = answer;
-    } else return route.abort();
-    return route.fulfill({ json: {} });
-  });
-  await page.goto('/interview#' + (Object.keys(saved).length || locations ? 'remaining' : 'documents'));
-  return { writes, payloads };
+async function setup(page: Page) {
+  await page.route('**/api/**', route => route.abort());
 }
 
-test('résumé prefill, quick choices and threshold policy save the profile without retyping', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-01-31T18:00:00Z'));
-  const { writes, payloads } = await setup(page);
-  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
-  await expect(page.getByText(/STAR story/)).toHaveCount(0);
-  await page.getByLabel('Resume file').setInputFiles({
-    name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('Ada Example\nuser@example.test'),
+test('daily limits and automation require an explicit save and survive reload', async ({ page }) => {
+  let policy = { daily_apply_cap: 10, autonomy_level: 'approve_every' };
+  await setup(page);
+  await page.route('**/api/profile/onboarding', route => route.fulfill({
+    json: { policy, timezone: 'America/Chicago', submit_enabled: false, threshold: 80 },
+  }));
+  await page.route('**/api/profile/autonomy', route => {
+    policy = route.request().postDataJSON();
+    return route.fulfill({ json: policy });
   });
-  await expect(page.getByRole('status')).toContainText('Imported sample.txt');
-  await click('Continue');
-  await expect(page.getByRole('heading', { name: 'Phone' })).toBeVisible();
-  await page.getByText('Saved in your profile (2)').click();
-  await expect(page.getByText('Ada Example')).toBeVisible();
-  await click('Edit Email');
-  const reply = page.getByLabel('Your answer');
-  await expect(reply).toHaveValue('user@example.test');
-  await reply.fill('edited@example.test');
-  await click('Send answer');
-  await expect(page.getByText('Saved to your profile.', { exact: true })).toBeVisible();
-  await topic(page, 'search');
-  await click('QA Engineer');
-  await click('Software Engineer');
-  await click('QA Engineer');
-  await click('Send answer');
-  await click('Chicago, IL');
-  await click('Seattle, WA');
-  await click('Send answer');
-  await click('Remote');
-  await click('Hybrid');
-  await click('Send answer');
-  await click('$100k');
-  await page.getByRole('group', { name: 'Authorized?' }).getByRole('button', { name: 'Yes' }).click();
-  await page.getByRole('group', { name: 'Require sponsorship?' }).getByRole('button', { name: 'No' }).click();
-  await click('1 month');
-  await click('20');
-  await expect(page.getByRole('radio', { name: /Approve every/ })).toBeChecked();
+  await page.goto('/interview#automation');
   await expect(page.getByText(/Draft only/)).toBeVisible();
-  await page.getByRole('radio', { name: /Auto-apply with a minimum score of 80\/100/ }).click();
-  await page.getByRole('button', { name: /Save and open/ }).click();
-  await expect(page).toHaveURL(/\/apply$/);
-  expect(writes.slice(0, 2)).toEqual(['POST profile/import/resume', 'PATCH profile/facts/email-id']);
-  expect(payloads).toEqual([
-    { answer: 'edited@example.test' },
-    { question_id: 'target_roles', answer: 'Software Engineer' },
-    { question_id: 'locations', answer: 'Chicago, IL; Seattle, WA' },
-    { question_id: 'workplace_types', answer: 'Remote; Hybrid' },
-    { question_id: 'salary_floor', answer: '100000' },
-    { question_id: 'work_authorization', answer: 'yes' },
-    { question_id: 'sponsorship', answer: 'no' },
-    { question_id: 'start_date', answer: '2026-02-28' },
-    { daily_apply_cap: 20, autonomy_level: 'auto_threshold' },
-  ]);
-  await page.goto('/interview#automation');
-  await expect(page.getByRole('button', { name: '20', pressed: true })).toBeVisible();
-  await click('20');
-  await expect(page.getByRole('radio', { name: /minimum score/ })).toBeChecked();
-  await topic(page, 'contact');
-  await click('Skip question');
-  await expect(reply).toHaveValue('edited@example.test');
-});
-
-test('custom choices and ready-card policy save and reopen', async ({ page }) => {
-  const { payloads } = await setup(page);
-  await topic(page, 'search');
-  const reply = page.getByLabel('Your answer');
-  await reply.fill('Test Lead');
-  await reply.press('Enter');
-  await expect(page.getByText('Test Lead', { exact: true }).filter({ visible: true })).toBeVisible();
-  await click(page, 'Skip question');
-  await click(page, 'Skip question');
-  await reply.fill('95000');
-  await click(page, 'Send answer');
-  await topic(page, 'automation');
-  await reply.fill('4');
-  await click(page, 'Send answer');
-  await page.getByRole('radio', { name: /Auto-apply to ready/ }).check();
-  await page.getByRole('button', { name: /Save and open/ }).click();
-  await expect(page).toHaveURL(/\/apply$/);
-  expect(payloads).toEqual([
-    { question_id: 'target_roles', answer: 'Test Lead' },
-    { question_id: 'salary_floor', answer: '95000' },
-    { daily_apply_cap: 4, autonomy_level: 'auto_ready' },
-  ]);
-  await page.goto('/interview#automation');
-  await expect(reply).toHaveValue('4');
-  await click(page, 'Send answer');
-  await expect(page.getByRole('radio', { name: /Auto-apply to ready/ })).toBeChecked();
-});
-
-test('earlier Remote locations keep workplace preferences when cities change', async ({ page }) => {
-  const { payloads } = await setup(page, 'Chicago, IL; Remote');
-  await topic(page, 'search');
-  await click(page, 'Skip question');
-  await click(page, 'Send answer');
-  await expect(page.getByRole('button', { name: 'Remote', pressed: true })).toBeVisible();
-  await click(page, 'Send answer');
-  await click(page, 'Skip question');
-  await expect(page).toHaveURL(/#eligibility$/);
-  expect(payloads).toEqual([]);
-  await topic(page, 'search');
-  await click(page, 'Skip question');
-  await click(page, 'Seattle, WA');
-  await click(page, 'Send answer');
-  await expect(page.getByRole('button', { name: 'Remote', pressed: true })).toBeVisible();
-  expect(payloads).toEqual([
-    { question_id: 'workplace_types', answer: 'Remote; Hybrid; Onsite' },
-    { question_id: 'locations', answer: 'Chicago, IL; Seattle, WA' },
-  ]);
-});
-
-test('every first-run question can be skipped without writes', async ({ page }) => {
-  const { writes } = await setup(page);
-  await click(page, 'Continue');
-  for (let index = 0; index < 13; index++) await click(page, 'Skip question');
-  await expect(page).toHaveURL(/\/apply$/);
-  expect(writes).toEqual([]);
-});
-
-test('LinkedIn import is optional and failed uploads can be retried', async ({ page }) => {
-  const { writes } = await setup(page);
-  await page.route('**/api/profile/import/linkedin', route =>
-    route.fulfill({ status: 422, json: { detail: 'Choose a readable PDF.' } }), { times: 1 });
-  const upload = page.getByLabel('LinkedIn PDF file');
-  const file = { name: 'linkedin.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fixture') };
-  await upload.setInputFiles(file);
-  await expect(page.getByRole('main').getByRole('alert')).toContainText('Choose a readable PDF.');
-  await upload.setInputFiles(file);
-  await expect(page.getByRole('status')).toContainText('Imported linkedin.pdf');
-  expect(writes).toEqual(['POST profile/import/linkedin']);
+  await page.getByLabel('Daily apply cap').fill('4');
+  const mode = page.getByRole('radio', { name: /Auto-apply with a minimum score of 80/ });
+  await mode.check();
+  expect(policy.daily_apply_cap).toBe(10);
+  await click(page, 'Save controls');
+  await expect(page.getByRole('status')).toHaveText('Application controls saved.');
+  expect(policy).toEqual({ daily_apply_cap: 4, autonomy_level: 'auto_threshold' });
+  await page.reload();
+  await expect(mode).toBeChecked();
+  await expect(page.getByLabel('Daily apply cap')).toHaveValue('4');
 });
 
 test('one fact covers two jobs, followed by a checked paragraph from raw notes', async ({ page }) => {
@@ -217,76 +71,6 @@ test('one fact covers two jobs, followed by a checked paragraph from raw notes',
     { finder_id: 7, version: 1, field_id: 'example', choice: shared.drafts[1] },
     { finder_id: 7, version: 2, field_id: 'example2', raw_thoughts: 'uh, launched a booking tool' },
   ]);
-});
-
-test('dictation previews speech and waits for confirmation before saving', async ({ page }) => {
-  await page.addInitScript(() => {
-    class Speech {
-      onresult!: (event: unknown) => void;
-      onend!: () => void;
-      start() {
-        for (const transcript of ['Test', 'Test Lead']) this.onresult({ results: [[{ transcript }]] });
-      }
-      stop() { this.onend(); }
-      abort() {}
-    }
-    Object.assign(window, { SpeechRecognition: Speech });
-  });
-  const { payloads } = await setup(page);
-  await topic(page, 'search');
-  await click(page, 'Dictate');
-  await expect(page.getByLabel('Your answer')).toHaveValue('Test Lead');
-  await expect(page.getByRole('button', { name: 'Send answer' })).toBeDisabled();
-  await click(page, 'Stop dictation');
-  expect(payloads).toEqual([]);
-  await click(page, 'Send answer');
-  await expect(page.getByRole('heading', { name: 'Locations' })).toBeVisible();
-  await expect(page.getByText('Test Lead', { exact: true }).filter({ visible: true })).toBeVisible();
-  expect(payloads).toEqual([{ question_id: 'target_roles', answer: 'Test Lead' }]);
-});
-
-test('returning users see only open questions, then missing facts from the deck', async ({ page }) => {
-  const { writes } = await setup(page, 'Chicago, IL', {
-    legal_name: 'Ada Example', email: 'ada@example.test', phone: '312-555-0123',
-    target_roles: 'Developer', workplace_types: 'Hybrid', salary_floor: '100000',
-    work_authorization: 'yes', sponsorship: 'no', start_date: '2027-04-09',
-  });
-  await page.route('**/api/apply-deck/missing-facts', route => route.fulfill({ json: { facts: [{
-    finder_id: 12, field_id: 'travel', label: 'Can you travel?', companies: ['Example Co'],
-    drafts: [], options: ['Yes', 'No'], version: 1,
-  }] } }));
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'City' })).toBeVisible();
-  const saved = page.getByText('Saved in your profile (10)');
-  await expect(saved).toBeVisible();
-  await expect(page.getByText('Ada Example')).toBeHidden();
-  await expect(page.getByText('Show my saved answer')).toHaveCount(0);
-  await saved.click();
-  await expect(page.getByText('Ada Example')).toBeVisible();
-  await expect(page.getByText('••• ••• 0123')).toBeVisible();
-  await click(page, 'Edit Phone');
-  await expect(page.getByLabel('Your answer')).toHaveValue('312-555-0123');
-  await click(page, 'Cancel edit');
-  await expect(page.getByRole('heading', { name: 'City' })).toBeVisible();
-  expect(writes).toEqual([]);
-  await page.getByLabel('Your answer').fill('Chicago');
-  await click(page, 'Send answer');
-  await expect(page.getByRole('group', { name: 'Can you travel?' })).toBeVisible();
-  await page.goto('about:blank');
-  await page.goto('/interview#remaining');
-  await expect(page.getByRole('group', { name: 'Can you travel?' })).toBeVisible();
-  await expect(page.getByText('Saved in your profile (11)')).toBeVisible();
-  expect(writes).toEqual(['POST profile/onboarding/answers']);
-});
-
-test('saved Finder workplace wins over an inferred city preference', async ({ page }) => {
-  const { writes } = await setup(page, 'Chicago, IL', { workplace_types: 'Remote' });
-  await topic(page, 'search');
-  await click(page, 'Skip question');
-  await click(page, 'Skip question');
-  await expect(page.getByRole('button', { name: 'Remote', pressed: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Onsite', pressed: false })).toBeVisible();
-  expect(writes).toEqual([]);
 });
 
 test('ranked answers show actual impact, keep skipped facts open and require explicit confirmation', async ({ page }) => {
@@ -373,7 +157,7 @@ test('a short round pauses after twenty prompts and dictation needs a save', asy
   await click(page, 'Save answer');
   await expect(page.getByText(/1 field filled · 18 left/)).toBeVisible();
   for (let i = 0; i < 18; i++) await click(page, 'Skip question');
-  await click(page, 'Continue interview');
+  await click(page, 'Continue review');
   await expect(page.getByRole('heading', { name: 'Schedule 20' })).toBeVisible();
   await click(page, 'Skip question');
   await click(page, 'Review skipped questions');
@@ -415,18 +199,6 @@ test('repeated confirmations list every job and preserve the unsaved interview r
   expect(posts).toEqual([{ token: 'notice', value: 'No' }]);
 });
 
-test('returning remote-only candidates keep their location answer', async ({ page }) => {
-  const { writes } = await setup(page, 'Remote', {
-    legal_name: 'Ada Example', email: 'ada@example.test', phone: '312-555-0123',
-    target_roles: 'Developer', city: 'New York', salary_floor: '100000',
-    work_authorization: 'yes', sponsorship: 'no', start_date: '2027-04-09',
-  });
-  await expect(page.getByRole('heading', { name: 'You’re all caught up.' })).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'You’re all caught up.' })).toBeVisible();
-  expect(writes).toEqual([]);
-});
-
 test('single-job follow-ups stay available outside the shared interview', async ({ page }) => {
   await setup(page);
   const question = {
@@ -441,8 +213,8 @@ test('single-job follow-ups stay available outside the shared interview', async 
   await page.goto('about:blank');
   await page.goto('/interview#missing');
   await expect(page.getByRole('heading', { name: 'Which degree have you completed?' })).toBeVisible();
-  await click(page, 'Job-specific questions · 1');
+  await page.getByRole('link', { name: 'Job-specific questions · 1' }).click();
   await expect(page.getByRole('heading', { name: 'Can you work the schedule for this opening?' })).toBeVisible();
-  await click(page, 'Missing facts · 1');
+  await page.getByRole('link', { name: 'Missing facts · 1' }).click();
   await expect(page.getByRole('heading', { name: 'Which degree have you completed?' })).toBeVisible();
 });

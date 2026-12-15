@@ -347,6 +347,29 @@ def _save_extraction(db, scope, record_kind, doc_id, saved, text, facts, report,
     _write(db, scope, record_kind, doc_id, {**saved, 'text': text, **report, 'withdrawn_fact_ids': withdrawn}, stamp)
 
 
+def save_original(store, original_file, data):
+    digest = original_file['sha256']
+    folder = store.app_path.parent / 'uploads'
+    folder.mkdir(mode=0o700, exist_ok=True)
+    storage_key = original_file['storage_key']
+    if not storage_key or Path(storage_key).name != storage_key:
+        raise ValueError('Invalid upload destination')
+    original = folder / storage_key
+    if original.is_symlink():
+        raise ValueError('Invalid upload destination')
+    if original.exists() and hashlib.sha256(original.read_bytes()).hexdigest() != digest:
+        raise ValueError('Stored original differs from the uploaded document')
+    if not original.exists():
+        with NamedTemporaryFile(dir=folder, delete=False) as staged:
+            try:
+                staged.write(data)
+                staged.flush()
+                os.fsync(staged.fileno())
+                os.replace(staged.name, original)
+            finally:
+                Path(staged.name).unlink(missing_ok=True)
+
+
 def import_document(store, scope, data, filename, source_kind):
     """Re-extract each upload. Reconcile against the latest rows under one writer lock."""
     from .profile_import import read_document
@@ -371,8 +394,6 @@ def import_document(store, scope, data, filename, source_kind):
         prior = existing(db)
     doc_id = prior['id'] if prior else hashlib.sha256(json.dumps([scope, source_kind, digest]).encode()).hexdigest()
     facts, report = extract(store, scope, text, source_kind, doc_id, extractor_version())
-    folder = store.app_path.parent / 'uploads'
-    folder.mkdir(mode=0o700, exist_ok=True)
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         row = existing(db)
@@ -392,23 +413,7 @@ def import_document(store, scope, data, filename, source_kind):
         if source_kind == 'resume':
             _write(db, scope, 'settings', 'finder_resume', {'document_id': doc_id, 'name': filename, 'imported_at': stamp}, stamp)
         added = [key for key in after if not before[key] and after[key]]
-        storage_key = saved['original_file']['storage_key']
-        if not storage_key or Path(storage_key).name != storage_key:
-            raise ValueError('Invalid upload destination')
-        original = folder / storage_key
-        if original.is_symlink():
-            raise ValueError('Invalid upload destination')
-        if row and original.exists() and hashlib.sha256(original.read_bytes()).hexdigest() != digest:
-            raise ValueError('Stored original differs from the uploaded document')
-        if not row or not original.exists():
-            with NamedTemporaryFile(dir=folder, delete=False) as staged:
-                try:
-                    staged.write(data)
-                    staged.flush()
-                    os.fsync(staged.fileno())
-                    os.replace(staged.name, original)
-                finally:
-                    Path(staged.name).unlink(missing_ok=True)
+        save_original(store, saved['original_file'], data)
     return {'id': doc_id, 'characters': len(text), 'autofilled_fields': added, **report}
 
 
@@ -422,6 +427,8 @@ def refresh_imports(store, scope):
     for record_kind, source_kind in [('document', 'resume'), ('profile_document', 'linkedin')]:
         for doc in store.all(scope, record_kind):
             previous = doc.get('extractor_version')
+            if previous == 'voice-v1':
+                continue  # Reviewed in the call. Never resend it to a different provider on startup.
             if previous == version or (version == OFFLINE_VERSION and doc.get('model')):
                 if source_kind == 'resume' and doc.get('text'):
                     with store.db() as db:

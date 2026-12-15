@@ -2,7 +2,7 @@
   margin: clamp(28px, 8vh, 96px) auto 48px;
   width: min(720px, 100% - 2 * var(--gutter));
 }
-.interview > header, .conversation footer, .interview-upload, .interview-mode, .reply-send, .reply-pills {
+.interview > header, .conversation footer, .interview-mode, .reply-send, .reply-pills {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -86,35 +86,17 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
 }
 .reply-compose :is(input, textarea):focus-visible { outline-offset: -2px; }
 .reply-send { padding: 0 12px 12px; flex-wrap: wrap; }
-.reply-send [type=submit] {
-  margin-left: auto;
-  height: 36px;
-  padding-inline: 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--color-ink);
-  color: var(--color-bg);
-  font-size: 14px;
-  font-weight: 500;
-  border: none;
-}
 .conversation button:disabled { opacity: .6; }
-.interview-upload, .interview-mode {
+.interview-mode {
   padding: 14px 16px;
   border: 1px solid var(--color-border);
   cursor: pointer;
   margin-bottom: 10px;
   position: relative;
 }
-.interview-upload:hover, .interview-mode:hover, .interview-mode:has(:checked) { border-color: var(--color-control-border); }
-.interview-upload:focus-within { outline: 2px solid var(--color-accent); outline-offset: 3px; }
-.interview-upload svg, .interview-mode input { flex: none; }
-.interview-upload strong { font-size: 14px; margin-left: auto; white-space: nowrap; }
-.interview-upload small, .interview-mode small { display: block; font-size: 13px; color: var(--color-muted); }
-.interview-upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.interview-mode input { width: 18px; height: 18px; margin: 0; }
-.interview-upload + .primary-button { margin-top: 10px; }
+.interview-mode:hover, .interview-mode:has(:checked) { border-color: var(--color-control-border); }
+.interview-mode small { display: block; font-size: 13px; color: var(--color-muted); }
+.interview-mode input { flex: none; width: 18px; height: 18px; margin: 0; }
 .conversation footer { border-top: 1px solid var(--color-border); padding: 12px 32px; flex-wrap: wrap; gap: 4px 20px; }
 .interview-link, .conversation footer button {
   display: inline-flex;
@@ -136,39 +118,10 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
   .interview h1 { font-size: 24px; }
   .interview select { max-width: 48%; }
   .interview-transcript { padding: 20px 16px; }
-  .interview-upload { padding: 12px; flex-wrap: wrap; }
-  .interview-upload span { flex: 1 1 140px; }
   .conversation footer { padding: 10px 16px; gap: 4px 14px; }
   .conversation footer button:last-child { margin-left: 0; }
   .reply-send { padding-inline: 8px; gap: 8px; }
 }
-.saved-profile {
-  border-top: 1px solid var(--color-border);
-  padding: 16px clamp(16px, 4vw, 32px);
-  font-size: 14px;
-}
-.saved-profile summary { cursor: pointer; color: var(--color-copy); }
-.saved-profile summary:hover { color: var(--color-ink); }
-.saved-profile > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--color-border);
-  color: var(--color-muted);
-}
-.saved-profile .interview-link { flex: none; }
-.saved-profile strong { display: block; font-weight: 500; color: var(--color-ink); }
-.voice-panel { border-left: 3px solid var(--color-success); padding: 4px 14px; }
-.voice-panel small { display: block; color: var(--color-muted); line-height: 1.5; }
-.voice-panel [role=status] { font-size: 15px; }
-.voice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.voice-actions button { display: inline-flex; gap: 8px; align-items: center; padding: 9px 12px; font-size: 14px; }
-.voice-panel .interview-bubble, .interview-transcript .name-preview { margin: 10px 0 0; }
-.saved-profile strong { white-space: pre-wrap; }
-.name-preview strong { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ranked-fact .reply { margin-bottom: 18px; }
 .ranked-fact legend { padding: 0; margin-bottom: 8px; font-weight: 500; }
 .ranked-fact small { color: var(--color-muted); font-weight: 400; }

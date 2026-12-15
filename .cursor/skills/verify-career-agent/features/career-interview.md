@@ -1,28 +1,14 @@
 # Career interview
 
-The interview collects reusable candidate facts from answers, a resume, and a LinkedIn PDF.
+Open **Start the interview** on the home page or visit `/interview`.
 
-## Sub-features
+Run `npm run test:e2e -- tests/e2e/intake.spec.ts tests/e2e/interview.spec.ts` from `web/`. These tests use a synthetic microphone and simulated APIs. The production walkthrough in `backend/scripts/provider_walkthrough.py` uses a simulated provider with real draft storage.
 
-- `answer` records an answer and advances to the next prompt.
-- `import` imports a career document and refreshes the questions.
-- `finish` offers a path to review once the questions are complete.
+1. Check the **Voice model** selection and the missing-key message. Upload a synthetic document through **Resume file**. Confirm that the filename appears.
+2. Choose **Start call**. Check the incoming caption and saved detail count. Mute, unmute, pause, reload and resume.
+3. Choose **End & review**. Confirm that **Years of experience** is 2 and **Extra years** is 3 for a candidate who will accept postings asking for five years.
+4. Edit an answer, reload, and check the saved value. Resolve required fields and conflicts. Verify that Finder has no new profile before confirmation.
+5. Choose **Confirm profile & open Apply**. Verify `/apply` opens and the reviewed answers survive reload.
+6. Check `/interview#automation` separately. Call answers must never change submission policy.
 
-## How to get to it (user POV)
-
-- Choose **Start the interview** from home or open `/interview`.
-
-## Driving it with Playwright
-
-Preconditions
-
-- Use a disposable profile with pending prompts and a sample resume or LinkedIn PDF. The test supplies both.
-
-- **Answer a prompt.** Run `npm run test:e2e -- tests/e2e/interview.spec.ts`. Fill **Your answer** and click **Send answer**. Confirm the answer appears in **Interview conversation** and a new prompt follows. If loading the next question fails, retry and confirm the saved answer remains visible.
-- **Import a document.** Open **Import a document** and select **Resume file** or **LinkedIn PDF file**. Confirm the visible import status names the chosen file and the conversation shows the updated prompt.
-- **Finish.** Submit the final answer and confirm the browser opens **Application review** at `/apply`.
-
-## Gotchas
-
-- A completed profile needs a fresh workspace or pending prompts to exercise answer entry.
-- Use sample documents for evidence. Screenshots of real transcripts can expose personal information.
+Never record a real candidate or include provider credentials in traces.
