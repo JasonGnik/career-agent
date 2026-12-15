@@ -20,6 +20,7 @@ def test_site_metadata_stays_independent_of_the_title_and_years():
     assert facts(title='Researcher', site_seniority='Mid-Senior level').level == 'mid_senior_level'
     assert facts(site_seniority='Middle').level == 'associate'
     assert facts(employment_type='Part-Time').employment_type == 'part_time'
+    assert facts(employment_type='Part-Time (20 hours/week)').employment_type == 'part_time'
     assert facts(employment_type='Part-Time (or Full-Time)').employment_type is None
 
 

@@ -164,19 +164,21 @@ def outside_us(job: JobRecord, mode: str | None) -> bool:
         if facets and all(re.fullmatch('[a-z]{2}', f) or label_country(f) == f for f in facets):
             if all(f in ISO_ALPHA2 and f != 'us' for f in facets):
                 return True
-            if len(facets) > 1:
+            if len(facets) > 1 or facets == ['United States']:
                 site = primary
     if USA.search(_words(site)) or WORLD.search(site) or STATE.search(site) or US_SUFFIX.search(site):
         return False
+    if metros(site) and re.search(r'[;/|]|\bor\b', site, re.I):
+        return False
     if re.search(r',\s*[A-Z]{2}$', site) and site[-2:].lower() in ISO_ALPHA2:
         return True
-    if metros(site) and (not OTHER_COUNTRY.search(site) or re.search(r'[;/|]|\bor\b', site, re.I)):
+    if metros(site) and not OTHER_COUNTRY.search(site):
         return False
     if OTHER_COUNTRY.search(site) or FOREIGN_REGION.search(site) or re.search(r'\bRemote - IN\b', site):
         return True
-    for part in re.split(r'[,;/|()]', REMOTE.sub('', site)):
+    for part in re.split(r'[,;/|()]|\s+[-–—]\s+', REMOTE.sub('', site)):
         name = re.sub(r'^(?:in|within) (?:the )?', '', part.strip(' -–—:'), flags=re.I)
-        country = label_country(name)
+        country = label_country(re.sub(r'\s+(?:home )?office$', '', name, flags=re.I))
         if country and country != 'United States':
             return True
     return False
@@ -307,7 +309,7 @@ def pay_ceiling(salary: str | None, text: str) -> float | None:
                 continue
             for match in MONEY.finditer(line):
                 before, after = line[:match.start()], line[match.end():]
-                qualifier = re.split(r'[,;+]|\bplus\b', after, maxsplit=1, flags=re.I)[0]
+                qualifier = re.split(r'[,;+]|\b(?:plus|and)\b', after, maxsplit=1, flags=re.I)[0]
                 if NON_PAY.search(before) or NON_PAY.search(qualifier):
                     continue
                 if not match[2] and OPEN_PAY.search(before):
@@ -355,6 +357,9 @@ def credentials(text: str) -> dict:
         elif re.fullmatch(r'(?:preferred|desired|bonus|nice to have)(?: qualifications| requirements| skills)?',
                           heading, re.I):
             section = 'preferred'
+        elif re.fullmatch(r'(?:benefits|compensation(?: and benefits)?|what we offer|responsibilities|about us)',
+                          heading, re.I):
+            section = None
         if section == 'preferred' or OPTIONAL.search(clause):
             continue
         if mandatory(citizenship_requirement('united states'), clause):
@@ -399,13 +404,13 @@ def extract(job: JobRecord, today: date) -> JobFacts:
     from .criteria import age_days
 
     places, mode = work_sites(job)
-    employment = _words(job.employment_type or '').replace(' ', '')
+    employment = re.sub(r'\(\s*\d[\d .–-]*(?:hours?|hrs?)\b[^()]*\)$', '', job.employment_type or '', flags=re.I)
     return JobFacts(
         company=job.company, places=places, mode=mode,
         years=years_required(job.description, job.experience_years_min),
         travel=travel_range(job.description + '\n' + job.location),
         families=job_families(job.title, job.description), level=site_level(job.site_seniority),
         pay=pay_ceiling(job.salary, job.description),
-        employment_type=EMPLOYMENT.get(employment), age_days=age_days(job.posted_at, today),
+        employment_type=EMPLOYMENT.get(_words(employment).replace(' ', '')), age_days=age_days(job.posted_at, today),
         **credentials(job.title + '\n' + job.description),
     )

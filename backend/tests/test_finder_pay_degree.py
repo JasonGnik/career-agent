@@ -21,6 +21,7 @@ def test_benefits_are_not_salary(line):
     'Requirements\nMasters degree in computer science, a business domain preferred',
     'Required to travel. Master’s degree in engineering.',
     'Active member of a Masters program',
+    'Requirements\n5 years of experience\nBenefits\nWe reimburse employees for a Masters program.',
     'Preferred qualifications\nMaster’s degree in mathematics',
 ])
 def test_ambiguous_or_preferred_degree(text):
@@ -35,3 +36,7 @@ def test_ambiguous_or_preferred_degree(text):
 ])
 def test_required_degree(text):
     assert credentials(text)['degree'] == 'master'
+
+
+def test_salary_followed_by_separate_benefits():
+    assert pay_ceiling(None, 'Salary $70k and benefits') == 70000

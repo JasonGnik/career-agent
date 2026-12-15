@@ -19,6 +19,9 @@ def test_listed_city_wins_over_incidental_description_locations():
     dict(location='Remote, London, UK'),
     dict(location='Remote in Toronto, Ontario, Canada'),
     dict(location='Remote within India'),
+    dict(location='EMEA - France Home Office; United States', board='freehire'),
+    dict(location='Regional - Australia Home Office; United States', board='freehire'),
+    dict(location='Remote - UK; United States', board='freehire'),
     dict(location='Mexico City, Mexico'),
     dict(location='San Jose, Costa Rica'),
     dict(location='Remote - Europe'),
@@ -43,6 +46,7 @@ def test_foreign_roles_are_not_remote_us(listing, legacy):
     dict(location='Remote - London KY'),
     dict(location='Remote - Vancouver, WA'),
     dict(location='Remote - London & San Francisco'),
+    dict(location='Remote - Chicago / Paris, FR'),
 ])
 def test_us_or_unrestricted_roles_stay_eligible(listing):
     profile = Profile(locations={'tiers': [['remote_us']]})
