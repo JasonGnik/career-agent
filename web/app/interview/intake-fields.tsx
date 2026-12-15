@@ -124,6 +124,7 @@ export function FieldEditor({ data, id, save, close, busy }: {
   return <form onSubmit={event => { event.preventDefault(); save(answer()); }}>
     <fieldset disabled={busy} className="intake-editor">
       <legend>{label}</legend>
+      {id.startsWith('eeo_') && <button type="button" onClick={() => save('Decline to answer')}>Prefer not to say</button>}
       <p>{field.description}</p>
       {kind === 'number' && field.min != null && field.max != null &&
         <small>{field.min.toLocaleString('en-US')} to {field.max.toLocaleString('en-US')}{field.step !== 1 && field.step && ' in steps of ' + field.step.toLocaleString('en-US')}</small>}

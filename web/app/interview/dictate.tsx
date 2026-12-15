@@ -52,15 +52,13 @@ export function useDictation(value: string, onChange: (value: string) => void, o
         if (speech.current !== session) return;
         const transcript = Array.from(results, result => result[0].transcript.trim()).join(' ');
         const answer = [value, transcript].filter(Boolean).join(' ');
-        if (onSend && results[results.length - 1]?.isFinal && /^stop dictation[.!?]?$/i.test(answer)) {
+        const command = onSend && results[results.length - 1]?.isFinal && answer.match(/\b(stop dictation|send answer)[.!?]?$/i);
+        if (command) {
+          const text = answer.slice(0, command.index).trim();
           finish();
           session.abort();
-          onChange('');
-        } else if (onSend && results[results.length - 1]?.isFinal && /\bsend answer[.!?]?$/i.test(answer)) {
-          const text = answer.replace(/\bsend answer[.!?]?$/i, '').trim();
-          finish();
-          session.abort();
-          if (text) onSend(text);
+          if (text && command[1].toLowerCase() === 'send answer') onSend(text);
+          else onChange(text);
         } else onChange(answer);
       };
       session.onend = () => { if (speech.current === session) finish(); };
