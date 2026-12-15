@@ -974,6 +974,7 @@ def test_preferences_use_private_file_then_scoped_facts_then_unknown(tmp_path):
     assert prefs.career_goals == ['Archivist'] and prefs.behavioral_preferences == ['Pair work']
     auth = prefs.work_authorization['united states']
     assert auth.authorized and auth.needs_sponsorship is False and auth.citizen is None
+    Store(tmp_path).put('', 'workspace', 'private_profile', {'scope': 'test'})
     (tmp_path / 'finder-preferences.json').write_text(json.dumps({
         'career_goals': ['Design databases'], 'behavioral_preferences': ['Work in small teams'],
         'work_authorization': {'US': {'needs_sponsorship': True}}}))
@@ -986,6 +987,7 @@ def test_preferences_use_private_file_then_scoped_facts_then_unknown(tmp_path):
 
 
 def test_eligibility_vetoes_before_judging_and_silent_postings_keep_marker(tmp_path):
+    Store(tmp_path).put('', 'workspace', 'private_profile', {'scope': 'test'})
     (tmp_path / 'finder-preferences.json').write_text(json.dumps({'work_authorization': {
         'US': {'citizen': False, 'needs_sponsorship': True, 'authorized': True, 'can_meet_clearance': False}}}))
     descriptions = ['Must hold an active security clearance.', 'U.S. citizens only.',
