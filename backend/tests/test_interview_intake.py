@@ -37,6 +37,7 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
         'I want QA engineer roles. Locations Chicago and Austin then Remote (US). Work modes hybrid and remote. I have five years of experience and need at least $90k.',
         'I can travel up to 25%, but prefer 10%. Extra years two. Levels Associate. Employment types Full time.',
         'I am a US citizen. I do not need sponsorship. No clearance. Willing to get clearance yes.',
+        'I worked as a tester at Example Instruments from May 2016 to June 2019.',
         'Start date 2030-06-12. Notice period two weeks. Willing to relocate no. 12 per day.',
     ]:
         data = client.post(URL, json={'text': message, 'focus': data['missing'][0]}).raise_for_status().json()

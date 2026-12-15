@@ -3,6 +3,7 @@ import re
 from datetime import date, datetime
 from functools import cache
 
+from . import application_intake
 from .interview_schema import FIELDS, SCHEMA
 from .profile_import import EMAIL, PHONE
 
@@ -276,7 +277,7 @@ def _natural(sentence):
             yield from _preferences(clause, 'travel' in said)
 
 
-LABELS = {field['label'].lower(): key for key, field in FIELDS.items()}
+LABELS = {field['label'].lower(): key for key, field in FIELDS.items() if key not in application_intake.FIELDS}
 LABEL = '|'.join(map(re.escape, sorted(LABELS, key=len, reverse=True)))
 PREFIX = re.compile(rf'^(?:my )?({LABEL})\b(?: is| are)?[ :,]+(.+)$', re.I)
 SEPARATOR = re.compile(rf'[;\n]|\.(?=\s|$)|,\s*(?=(?:my )?(?:{LABEL})\b)', re.I)
@@ -361,7 +362,8 @@ def _segment(text, focus):
         ambiguous.add(SPONSOR)
     if proposed.get(SPONSOR) and re.search(r"\bi (?:need|require) (?:visa )?sponsorship in the future\b", text, re.I) and not NEGATIVE.search(text.casefold()):
         ambiguous.discard(SPONSOR)
-    if re.search(r"\b(?:will|i'll) (?:need|require) (?:visa )?sponsorship (?:later|next year|in the future|eventually)\b", text, re.I):
+    if not UNCERTAIN.search(text.casefold()) and re.search(
+            r"\b(?:i will|i'll) (?:need|require) (?:visa )?sponsorship (?:later|next year|in the future|eventually)\b", text, re.I):
         if re.search(r"\b(?:don't|do not) need (?:visa )?sponsorship (?:right )?now\b", text, re.I):
             proposed[SPONSOR] = True
             ambiguous.discard(SPONSOR)
@@ -383,8 +385,18 @@ def _segment(text, focus):
 
 def interpret(text: str, focus: str | None = None):
     text = text.strip().replace('’', "'")
+    if focus == 'reference':
+        return application_intake.focused_answer(focus, text), set()
+    applications, conflicts, remaining = application_intake.partition(text)
+    if applications:
+        focus = None
+    text = remaining
     segments = CORRECTION.split(text)
-    proposed, ambiguous = _segment(segments[0], focus)
+    initial_focus = None if focus in application_intake.FIELDS else focus
+    proposed, ambiguous = _segment(segments[0], initial_focus)
+    if not proposed and focus in application_intake.FIELDS:
+        applications = application_intake.focused_answer(focus, text)
+    ambiguous.update(conflicts)
     for segment in segments[1:]:
         previous = next(reversed(proposed), focus)
         first = re.split(r',\s*(?!\d{3}\b)|[;\n]|\.(?=\s|$)', segment, maxsplit=1)[0]
@@ -398,6 +410,7 @@ def interpret(text: str, focus: str | None = None):
         proposed.update(updates)
         ambiguous.difference_update(updates)
         ambiguous.update(conflicts)
+    proposed.update(applications)
     return {k: v for k, v in proposed.items() if k not in ambiguous}, ambiguous
 
 

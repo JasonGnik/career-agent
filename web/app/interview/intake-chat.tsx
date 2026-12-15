@@ -145,7 +145,8 @@ export function IntakeChat() {
   function remember(result: Intake, message: string, changes: string[], feedback = '') {
     setData(result);
     setEditing(undefined);
-    setExtra(optional.filter(id => result.optional.includes(id)));
+    setExtra(result.optional.filter(id => optional.includes(id) ||
+      (optional.length && !data?.fields[id] && result.fields[id].group === group)));
     setTurns(prev => [...prev.map(turn => ({
       ...turn, changes: turn.changes.filter(key => key in result.values && !changes.includes(key)),
     })), { prompt, message, feedback, changes: changes.filter(key => key in result.values) }]);
@@ -171,7 +172,8 @@ export function IntakeChat() {
     setAnswer(text);
     if (data && ready && !editing) {
       const command = text.trim().toLowerCase().replace(/[.,!?]+$/, '');
-      const topic = data.optional.filter(id => data.fields[id].group.toLowerCase() === command);
+      const spoken = (phrase: string) => phrase.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      const topic = data.optional.filter(id => spoken(data.fields[id].group) === spoken(command));
       if (topic.length || (optional.length && ['skip', 'pass', 'back to review'].includes(command))) {
         setExtra(topic.length || command === 'back to review' ? topic : optional.slice(1));
         setAnswer('');

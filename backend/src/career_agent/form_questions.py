@@ -1,0 +1,79 @@
+"""Ask only about real outstanding controls. Bind a reply to the exact posting and question."""
+import hashlib
+import json
+import re
+from collections import Counter
+
+from .application_judgment import normalize, question_category
+from .ats_consent import human_only
+from .ats_schema import ApplicationForm
+from .posting_guard import clean_posting
+
+PREFIX = 'application.response.form_'
+
+
+def field_key(form, field, selected=''):
+    identity = [form.apply_url, form.job_id, form.title, form.country, form.locations, field.model_dump(), selected]
+    return 'form_' + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def follows_country(field):
+    return normalize(field.label).rstrip('?.: ').endswith('to work in this location')
+
+
+def _prompt(form, field):
+    if (not field.required or field.file_upload or field.alternative_group or field.survey
+            or field.type not in ('text', 'textarea', 'boolean', 'single_select', 'multi_select', 'location')
+            or normalize(field.label) in ('', 'yes', 'no', 'other') or human_only(field)
+            or question_category(field.label) in ('consent', 'demographic')
+            or re.search(r'\b(?:captcha|attention check|previous response|if yes|if no)\b', field.label, re.I)):
+        return None
+    label, flagged = clean_posting(field.label)
+    description, warning = clean_posting(field.description)
+    if flagged or warning or not label:
+        return None
+    choices = []
+    if field.type == 'boolean':
+        choices = ['Yes', 'No']
+    elif field.type in ('single_select', 'multi_select'):
+        choices = [o.label for o in field.options if o.value and o.label.strip()]
+        if not choices or len(set(map(normalize, choices))) != len(choices):
+            return None
+        if any(clean_posting(option)[1] for option in choices):
+            return None
+    context = ' · '.join(filter(None, (form.board, form.title, ', '.join(form.locations))))
+    return dict(label=label, description=f'{context}. {description}'.strip(), group=f'For {form.board} · {form.title}',
+                kind='choice' if choices else 'text', options={option: option for option in choices})
+
+
+def open_questions(store, scope, values):
+    questions = {}
+    for card in store.all(scope, 'apply_card'):
+        if (card.get('status') not in ('needs_you', 'ready') or not card.get('form')
+                or card['job'].get('posting_flag') or card['form'].get('risk_flags')):
+            continue
+        form = ApplicationForm.model_validate(card['form'])
+        labels = Counter(normalize(field.label) for field in form.fields)
+        for index, field in enumerate(form.fields):
+            answer = card['answers'].get(field.id) or {}
+            if answer.get('value') or labels[normalize(field.label)] != 1:
+                continue
+            if prompt := _prompt(form, field):
+                selected = ''
+                if follows_country(field):
+                    previous = form.fields[index - 1]
+                    if not index or normalize(previous.label).rstrip('?.: ') != 'which country do you intend to work from':
+                        continue
+                    selected = values.get(field_key(form, previous))
+                    if not selected:
+                        continue
+                    prompt['description'] = f'For {selected}. ' + prompt['description']
+                questions[field_key(form, field, selected)] = prompt
+    return questions
+
+
+def dictated_answer(field, text):
+    if not field['options']:
+        return text.strip()
+    said = normalize(text).rstrip(' .')
+    return next((value for value in field['options'] if normalize(value).rstrip(' .') == said), None)

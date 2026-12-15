@@ -4,7 +4,7 @@ import re
 
 from pydantic import Field
 
-from . import onboarding
+from . import application_intake, form_questions, onboarding
 from .applications import _write
 from .career_interview import _answer_fact, known_values
 from .finder.rule_profile import PLACES, Profile
@@ -16,8 +16,9 @@ from .profile_facts import _replace, _save_correction, profile_facts
 from .profile_projection import application_evidence, project_application, usable
 from .store import now
 
-OPTIONAL = {'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement'}
+OPTIONAL = set(application_intake.APP_KEYS) | {'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement'}
 APP_KEYS = {
+    **application_intake.APP_KEYS,
     'email': 'identity.email', 'phone': 'identity.phone', 'city': 'identity.city',
     'experience_summary': 'profile.summary', 'linkedin_url': 'identity.linkedin_url',
     'authorized': 'application.work_authorization.United States',
@@ -54,12 +55,16 @@ def _education(facts):
 
 
 def _prefill(facts, target):
-    known = known_values(facts)
+    known = {f['key']: f['value'] for f in facts if usable(f)}
     values = {k: known[path] for k, path in APP_KEYS.items() if path in known}
     if known.get('identity.first_name') and known.get('identity.last_name'):
         values['legal_name'] = known['identity.first_name'] + ' ' + known['identity.last_name']
-    if company := application_evidence(facts).get('current_company'):
-        values['current_company'] = company[0]['value']
+    if 'work_countries' in values:
+        values['work_countries'] = ', '.join(values['work_countries'])
+    evidence = application_evidence(facts)
+    for key in ('current_company', 'current_title'):
+        if rows := evidence.get(key):
+            values[key] = rows[0]['value']
     for field, key in [('salary_expectation', 'application.salary_expectation'),
                        ('pay.minimum_annual_usd', 'criteria.salary_floor')]:
         amount = known.get(key)
@@ -70,7 +75,8 @@ def _prefill(facts, target):
     if degree := _education(known):
         values['degree.held'] = degree
     if 'experience_summary' not in values:
-        details = [v for k, v in known.items() if k.startswith('experience.') and k.endswith(('.title', '.company'))]
+        details = [v for k, v in known.items() if k.startswith('experience.')
+                   and not k.startswith('experience.interview.') and k.endswith(('.title', '.company'))]
         if details:
             values['experience_summary'] = ' · '.join(details)[:4000]
     if target:
@@ -91,8 +97,7 @@ def _answer(key, value):
     return [fact]
 
 
-def _validate(key, value):
-    field = FIELDS[key]
+def _validate(key, value, field):
     if key in LABELS:
         if not VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
             raise ValueError('Check the options and limits.')
@@ -102,9 +107,9 @@ def _validate(key, value):
     elif field['kind'] == 'boolean':
         if type(value) is not bool:
             raise ValueError('Choose yes or no.')
-    elif key == 'period':
-        if value not in ('day', 'week'):
-            raise ValueError('Choose day or week.')
+    elif field['kind'] == 'choice':
+        if not isinstance(value, str) or value not in field['options']:
+            raise ValueError('Choose an offered answer.')
     elif not isinstance(value, str) or not value.strip() or len(value) > {'display_name': 80, 'summary': 300}.get(key, 4000):
         raise ValueError('Check the text and length.')
     if key == 'phone' and not 7 <= len(re.sub(r'\D', '', value)) <= 15:
@@ -113,15 +118,20 @@ def _validate(key, value):
         project_application(_answer(key, value))
 
 
-def _save(db, store, scope, values, profile, stamp):
+def _save(db, store, scope, values, profile, stamp, questions):
     rules = Profile.model_validate(profile['criteria'])
     facts = profile_facts(store, scope, db=db)
     existing = known_values(facts)
     imported = _prefill(facts, None)
+    for key in questions.keys() & values.keys():
+        path = 'application.response.' + key
+        if existing.get(path) != values[key]:
+            _replace(db, scope, dict(category='application', key=path, value=values[key], source_kind='interview',
+                                     source_ref=questions[key]['label'], quote=values[key], confidence=1), stamp)
     for key in ['legal_name', *APP_KEYS]:
         if key not in values:
             continue
-        if key in ('experience_summary', 'current_company') and values[key] == imported.get(key):
+        if key in ('experience_summary', 'current_company', *application_intake.APP_KEYS) and values[key] == imported.get(key):
             continue
         for fact in _answer(key, values[key]):
             if existing.get(fact['key']) != fact['value']:
@@ -149,8 +159,14 @@ def interview(store, scope, turn=None):
         if turn:
             db.execute('BEGIN IMMEDIATE')
         saved = store.get(scope, 'settings', 'interview') or {}
-        edits = saved.get('edits', {})
-        base = _prefill(onboarding.interview_facts(store, scope), store.get(scope, 'settings', 'weekly_target'))
+        facts = onboarding.interview_facts(store, scope)
+        base = _prefill(facts, store.get(scope, 'settings', 'weekly_target'))
+        saved_replies = {k.removeprefix('application.response.'): v for k, v in known_values(facts).items()
+                         if k.startswith(form_questions.PREFIX)}
+        questions = form_questions.open_questions(store, scope, {**saved_replies, **saved.get('edits', {})})
+        fields = {**FIELDS, **questions}
+        edits = {k: v for k, v in saved.get('edits', {}).items() if k in fields}
+        base.update({k: v for k, v in saved_replies.items() if k in questions})
         finder = store.get(scope, 'settings', 'finder_criteria') or {}
         rules = finder.get('selections', {}).get('rule_profile')
         if rules:
@@ -161,23 +177,28 @@ def interview(store, scope, turn=None):
                     value = value.get(child)
                 if value is not None and VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
                     base[key] = value
-        invalid = saved.get('invalid', {})
+        invalid = {k: v for k, v in saved.get('invalid', {}).items() if k in fields}
         deferred = saved.get('deferred', [])
         proposals = {}
         changed = {}
         if turn:
             if turn.confirm and (turn.text or turn.edits):
                 raise ValueError('Review changes before confirming.')
-            if turn.focus and turn.focus not in FIELDS:
+            if turn.focus and turn.focus not in fields:
                 raise ValueError('Choose an interview field.')
-            spoken, unclear = interpret(turn.text, turn.focus)
+            if turn.focus in questions:
+                reply = form_questions.dictated_answer(questions[turn.focus], turn.text)
+                spoken = {turn.focus: reply} if reply and not SKIP.search(turn.text) else {}
+                unclear = set()
+            else:
+                spoken, unclear = interpret(turn.text, turn.focus)
             proposals = {**spoken, **turn.edits}
             if turn.focus and (SKIP.search(turn.text) or (spoken and turn.focus not in spoken)):
                 deferred = [key for key in deferred if key != turn.focus] + [turn.focus]
             for key in unclear:
                 invalid[key] = 'I heard conflicting answers. Which should I use?'
             for key, value in proposals.items():
-                if key not in FIELDS:
+                if key not in fields:
                     raise ValueError('Unknown interview field.')
                 invalid.pop(key, None)
                 if value is None:
@@ -185,9 +206,9 @@ def interview(store, scope, turn=None):
                     edits.pop(key, None)
                     continue
                 try:
-                    _validate(key, value)
+                    _validate(key, value, fields[key])
                 except ValueError as exc:
-                    field = FIELDS[key]
+                    field = fields[key]
                     hint = field['description']
                     if field['kind'] == 'number':
                         hint = f"Choose {field['min']} to {field['max']} in steps of {field['step']}."
@@ -197,8 +218,17 @@ def interview(store, scope, turn=None):
                     continue
                 changed[key] = value
                 edits[key] = value
+        if changed.keys() & questions.keys():
+            questions = form_questions.open_questions(store, scope, {**saved_replies, **edits})
+            fields = {**FIELDS, **questions}
+            edits = {k: v for k, v in edits.items() if k in fields}
+            base = {k: v for k, v in base.items() if k in fields}
+            invalid = {k: v for k, v in invalid.items() if k in fields}
         values = {**DEFAULTS, **base, **edits}
         reasons = {k: rule[1] for k, rule in DEFAULT_RULES.items() if k not in edits and k not in base}
+        if 'experience_summary' not in values and values.get('previous_title') and values.get('previous_company'):
+            values['experience_summary'] = values['previous_title'] + ' at ' + values['previous_company']
+            reasons['experience_summary'] = 'Use your previous role until you add a longer work summary.'
         for key, source, size in [('display_name', 'legal_name', 80), ('summary', 'experience_summary', 300)]:
             if source in values and key not in values:
                 values[key] = values[source][:size]
@@ -210,11 +240,10 @@ def interview(store, scope, turn=None):
         issues = {**conflicts(values), **invalid}
         if status in AUTH and values['authorized'] != AUTH[status]:
             issues['authorized'] = 'Check your US work status and current authorization together.'
-        missing = [k for k in FIELDS if k not in values and k not in OPTIONAL]
-        missing = [k for k in missing if k not in ('display_name', 'summary')]
+        missing = [k for k in FIELDS if k not in values and k not in OPTIONAL and k not in ('display_name', 'summary')]
         if deferred:
             missing = [k for k in missing if k not in deferred] + [k for k in deferred if k in missing]
-        optional = [k for k in FIELDS if k not in values and k in OPTIONAL]
+        optional = [k for k in fields if k not in values and (k in OPTIONAL or k in questions)]
         confirmed = bool(saved.get('confirmed') and not changed and not missing and not issues)
         profile = None
         if not missing and not issues:
@@ -230,11 +259,11 @@ def interview(store, scope, turn=None):
                 if not profile:
                     raise ValueError('Finish the missing answers and resolve any conflicts first.')
                 if not confirmed:
-                    _save(db, store, scope, values, profile, stamp)
+                    _save(db, store, scope, values, profile, stamp, questions)
                 edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary')}
                 confirmed = True
             _write(db, scope, 'settings', 'interview', dict(
                 edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
-        fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in FIELDS.items()}
+        fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in fields.items()}
         return dict(fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
                     confirmed=confirmed, changed=list(changed), profile=profile)

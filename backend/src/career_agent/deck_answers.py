@@ -14,7 +14,7 @@ from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only, policy_read_confirmation, pronouns_decline_text)
-from .ats_drafting import (Answer, DECLINE_OPTIONS, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
+from .ats_drafting import (Answer, DECLINE_OPTIONS, FORM_SOURCE, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
                            draft_evidence, draft_form, memory_question, profile_label, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
@@ -31,6 +31,7 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
 from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
 from .finder.salary import AMOUNT, amount
+from .form_questions import field_key
 from .intake_claims import OFFICE_KEY, intake_key, office_preference, shared_key, valid_value
 from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
@@ -1328,9 +1329,13 @@ def selected_sponsorship_fields(form):
             and eligibility_key(field, form.board, 'United States')} if form.ats != 'workday' else {}
 
 
-def selected_sponsorship_country(form, field, answers):
+def selected_country_label(field, answers):
     chosen = (answers.get(field.id) or {}).get('value')
-    label = next((option.label for option in field.options if option.value == chosen), chosen)
+    return next((option.label for option in field.options if option.value == chosen), chosen)
+
+
+def selected_sponsorship_country(form, field, answers):
+    label = selected_country_label(field, answers)
     country = label_country(label) if isinstance(label, str) else ''
     countries = {posting_country(form), *(label_country(site) for site in form.locations)} - {''}
     return country if country in countries else ''
@@ -1342,6 +1347,10 @@ def resolve_selected_sponsorship(form, job, answers, profile, memories, *, edits
         if not (country_field := bound.get(field.id)) or field.id in edits:
             continue
         country = selected_sponsorship_country(form, country_field, answers)
+        selected = selected_country_label(country_field, answers)
+        if (country and country_field.id not in edits and not answers[country_field.id]['needs_review']
+                and answers[field.id]['source'] == 'profile.application.response.' + field_key(form, field, selected)):
+            continue
         if (answers[field.id]['source'] == 'job_answer' and country_field.id not in edits
                 and (prior_countries is None or prior_countries.get(field.id) == country)):
             continue
@@ -1501,9 +1510,18 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
     school_before = next((answers[field.id]['value'] for field in form.fields
                           if ashby_education_part(field) == 'school'), None)
     pending = []
+    confirmed = {}
+    if candidate and any(k.startswith(FORM_SOURCE) for k in evidence):
+        confirmed = profile_draft(form, job, profile, {}, evidence).answers
     for field in form.fields:
         stored = answers.get(field.id) or {}
         if stored.get('source') == 'job_answer':
+            continue
+        if stored.get('source', '').startswith(FORM_SOURCE):
+            stored = answers[field.id] = Answer().model_dump()
+        if (confirmed and confirmed[field.id].source.startswith(FORM_SOURCE)
+                and (not stored.get('value') or stored.get('needs_review'))):
+            answers[field.id] = confirmed[field.id].model_dump()
             continue
         if stored.get('source') == 'profile.eeo.hispanic_or_latino' and not required_hispanic_disclosure(field):
             answer = (Answer(reason='This field requires a personal acknowledgement or consent on the employer form.')
@@ -1650,7 +1668,7 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         if (f.survey or (category == 'demographic' and not eligibility_age)
                 or (form.ats != 'workday' and hispanic_or_latino_question(f.label))):
             a = survey_answer(f, profile, ats=form.ats, cfg=cfg)
-        elif a.source in ('saved_answer', 'memory conflict'):
+        elif a.source in ('saved_answer', 'memory conflict') or a.source.startswith(FORM_SOURCE):
             continue
         elif (resolved := resolve_screening_answer(f, job, memories, ats=form.ats, cfg=cfg, country=country,
                                                    profile=profile)) is not None:

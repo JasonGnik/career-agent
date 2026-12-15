@@ -12,8 +12,9 @@ from .ats_consent import hispanic_or_latino_question, human_only, restrictive_ag
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
 from .confirmed_memory import RESIDENCE_COMPONENTS, question_family, confirmed_question, family_matches
+from .form_questions import PREFIX, field_key, follows_country
 from .profile_import import STATE_ABBREVIATIONS
-from .profile_projection import application_evidence, country_name
+from .profile_projection import application_evidence, country_name, usable
 from .writing import check_numbers
 
 
@@ -391,6 +392,12 @@ def memory_question(field: FormField, answers: dict[str, str]) -> str | None:
     return original
 
 
+WORK_COUNTRY_QUESTIONS = {
+    'which country do you intend to work from',
+    'please select the country or countries you anticipate working in for the role in which you are applying',
+}
+
+
 def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
           reference: str | None, employer: str, *, ats: str = '') -> tuple[str, str] | None:
     q = normalize(field.label).rstrip('?.: ')
@@ -455,8 +462,7 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     if q == 'if located in the us, in what city and state do you reside':
         if country_name(profile.get('country', '')) == 'United States' and profile.get('city') and profile.get('state'):
             return 'profile.city_state', f"{profile['city']}, {profile['state']}"
-    if q in ('which country do you intend to work from',
-             'please select the country or countries you anticipate working in for the role in which you are applying'):
+    if q in WORK_COUNTRY_QUESTIONS:
         countries = profile.get('work_countries') or []
         if countries and (field.type == 'multi_select' or len(countries) == 1):
             return 'profile.work_countries', '\n'.join(countries)
@@ -591,10 +597,25 @@ def draft_evidence(facts: list[dict], profile: dict, *, resume_id: str | None = 
     for dest, parts in [('full_name', ('first_name', 'last_name')), ('city_state', ('city', 'state', 'country'))]:
         if all('profile.' + part in evidence for part in parts):
             evidence['profile.' + dest] = [f for part in parts for f in evidence['profile.' + part]]
+    for fact in facts:
+        if fact['key'].startswith(PREFIX) and usable(fact) and fact['source_kind'] == 'interview':
+            evidence['profile.' + fact['key']] = [fact]
     if resume_id:
         evidence['document.resume'] = [f for f in facts
             if f['key'] == 'document.resume.' + resume_id and f['status'] == 'active']
     return evidence
+
+
+FORM_SOURCE = 'profile.' + PREFIX
+
+
+def confirmed_form_answer(form, field, evidence, *, selected=''):
+    key = 'profile.application.response.' + field_key(form, field, selected)
+    if rows := evidence.get(key):
+        text = rows[0]['value']
+        if value := _choice(field, text):
+            return Answer(value=value, source=key, needs_review=False, evidence=rows,
+                          reason='You confirmed this answer for this job and question.')
 
 
 def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, job: dict | None = None,
@@ -615,6 +636,7 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
     labels = Counter(normalize(f.label) for f in form.fields if not f.survey and f.type != 'hidden')
     for f in form.fields:
         reference = _refers_to_selection(f.label, employer)
+        selected = prior_country if follows_country(f) else ''
         if not reference:
             prior_country = None
         answer = Answer()
@@ -646,6 +668,8 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
                 answer = Answer(value=value, source=source, needs_review=False, reason='Matched supplied answer.')
             else:
                 answer = Answer(reason='Saved answer does not uniquely match an offered option.')
+        elif fact_evidence and (confirmed := confirmed_form_answer(form, f, fact_evidence, selected=selected)):
+            answer = confirmed
         elif (f.type in ('text', 'textarea') and f.label and not f.alternative_group
               and question_category(f.label) in ('qualification', 'motivation')
               and re.search(r'\b(why|describe|tell us|what interests|what is something)\b', f.label, re.I)):
@@ -665,6 +689,9 @@ def draft_form(form: ApplicationForm, profile: dict, files: dict[str, str], *, j
                 dict(source_kind='confirmed_answer', key='application.answers.' + original, quote=text)]]
         if use_drafted_country and answer.source == 'profile.work_countries' and len(profile['work_countries']) == 1:
             prior_country = profile['work_countries'][0]
+        if (use_drafted_country and answer.source.startswith(FORM_SOURCE)
+                and normalize(f.label).rstrip('?.: ') in WORK_COUNTRY_QUESTIONS):
+            prior_country = answer.evidence[0]['value']
         answers[f.id] = answer
     if assess and prose:
         judgments = {j['question']: j for j in assess(list(dict.fromkeys(f.label for f in prose)))}
