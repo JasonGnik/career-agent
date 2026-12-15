@@ -165,7 +165,7 @@ def profile_from_legacy(c: Criteria) -> Profile:
                    work_modes=modes or list(Profile().work_modes),
                    levels={'keep': levels or list(LEVEL_KEYS)},
                    years={'experience': maximum} if maximum is not None and maximum <= 40 else None,
-                   families={'wanted': wanted, 'unlisted_action': 'cut' if wanted else 'keep_ranked_last'},
+                   families={'wanted': wanted},
                    pay={'minimum_annual_usd': min(500000, (c.salary_min or 0) // 5000 * 5000)},
                    excluded_companies=unique(c.excluded_companies)[:50],
                    posting_age=f'd{days}' if days in (3, 7, 14, 30, 60) else 'any')

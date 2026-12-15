@@ -74,8 +74,7 @@
           "additionalProperties": false,
           "required": [
             "cut_above",
-            "rank_lower_above",
-            "read_range_as"
+            "rank_lower_above"
           ],
           "properties": {
             "cut_above": {
@@ -93,11 +92,11 @@
               "x-ui": "dropdown"
             },
             "read_range_as": {
-              "$ref": "#/$defs/range_reading",
-              "description": "How to read a stated travel range such as \"10–25%\" before bucketing it.",
+              "description": "Read travel ranges at the low end.",
               "x-effect": "both",
               "x-when_missing": "keep",
-              "x-ui": "dropdown"
+              "const": "low_end",
+              "default": "low_end"
             }
           }
         },
@@ -193,8 +192,7 @@
           "required": [
             "wanted",
             "nearby",
-            "excluded",
-            "unlisted_action"
+            "excluded"
           ],
           "properties": {
             "wanted": {
@@ -235,10 +233,10 @@
             },
             "unlisted_action": {
               "$ref": "#/$defs/unlisted_action",
-              "description": "What to do with a job whose family is known but is in none of the three lists.",
-              "x-effect": "hard cut",
+              "description": "Keep unlisted and unknown families below nearby matches.",
+              "x-effect": "rank only",
               "x-when_missing": "keep (unknown family is kept and ranked last)",
-              "x-ui": "dropdown"
+              "default": "rank_lower"
             }
           },
           "description": "Match title words first. Use duties when the title has no match. If a title matches several families, the best stance wins (wanted, then nearby, then excluded). If nothing matches the family is unknown."
@@ -496,7 +494,7 @@
       {"const": "full_time", "title": "Full-time", "description": "Permanent full-time job."},
       {"const": "part_time", "title": "Part-time", "description": "Under about 30 hours a week."},
       {"const": "contract", "title": "Contract", "description": "Fixed-term contract or consulting."},
-      {"const": "temporary", "title": "Temporary", "description": "Temp or seasonal job."},
+      {"const": "temporary", "title": "Temporary", "description": "Temporary, seasonal or contract job."},
       {"const": "internship", "title": "Internship", "description": "Internship or co-op."}
     ]},
     "skip_status": {"type": "string", "oneOf": [
@@ -534,15 +532,14 @@
       {"const": "high_end", "title": "High end", "description": "Read \"2–5\" as 5."}
     ]},
     "unlisted_action": {"type": "string", "oneOf": [
-      {"const": "cut", "title": "Cut it", "description": "A job whose family is known but not listed is removed."},
-      {"const": "keep_ranked_last", "title": "Keep, rank last", "description": "A job whose family is known but not listed is kept and ranked below everything else."}
+      {"const": "rank_lower", "title": "Keep and rank lower", "description": "Only explicitly excluded families are cut."}
     ]},
     "job_family": {"type": "string", "oneOf": [
-      {"const": "forward_deployed_engineer", "title": "Forward deployed engineer", "description": "Engineer embedded with customers, building and deploying solutions for their problems.", "x-title_words": ["forward deployed", "forward-deployed", "deployment engineer", "deployment strategist", "fde"], "x-duty_words": ["embed with customers", "build custom solutions for customers", "work on site with customers"]},
+      {"const": "forward_deployed_engineer", "title": "Forward deployed engineer", "description": "Engineer embedded with customers, building and deploying solutions for their problems.", "x-title_words": ["forward deployed", "forward deployment", "applied ai engineer", "deployment engineer", "deployment strategist", "fde"], "x-duty_words": ["embed with customers", "build custom solutions for customers", "work on site with customers"]},
       {"const": "implementation_onboarding", "title": "Implementation / onboarding", "description": "Gets new customers set up and live on a product.", "x-title_words": ["implementation", "onboarding specialist", "onboarding manager", "go-live", "deployment specialist"], "x-duty_words": ["configure the product for customers", "migrate customer data", "lead go-live", "train new customers"]},
-      {"const": "solutions_technical_consulting", "title": "Solutions / technical consultant", "description": "Designs, builds or demos solutions with customers without carrying a quota.", "x-title_words": ["solutions consultant", "solution consultant", "technical consultant", "solutions engineer", "technical services consultant", "associate consultant", "professional services consultant", "integration consultant", "technical solutions"], "x-duty_words": ["advise customers on technical design", "scope and deliver customer solutions", "run discovery with customers"]},
+      {"const": "solutions_technical_consulting", "title": "Solutions / technical consultant", "description": "Designs, builds or demos solutions with customers without carrying a quota.", "x-title_words": ["solutions consultant", "solution consultant", "technical consultant", "solutions engineer", "solution engineer", "solution engineering consultant", "solutions engineering consultant", "customer support engineer", "technical services consultant", "associate consultant", "professional services consultant", "integration consultant", "technical solutions"], "x-duty_words": ["advise customers on technical design", "scope and deliver customer solutions", "run discovery with customers"]},
       {"const": "solutions_architect", "title": "Solutions architect", "description": "Designs technical architecture for customers or accounts.", "x-title_words": ["solutions architect", "solution architect", "customer architect", "cloud architect"], "x-duty_words": ["design reference architectures", "review customer architecture"]},
-      {"const": "technical_account_manager", "title": "Technical account manager", "description": "Named technical owner for a set of customer accounts.", "x-title_words": ["technical account manager", "tam", "technical customer success"], "x-duty_words": ["own the technical relationship", "escalate customer issues to engineering"]},
+      {"const": "technical_account_manager", "title": "Technical account manager", "description": "Named technical owner for a set of customer accounts.", "x-title_words": ["technical account manager", "technical engagement manager", "technical engagement account manager", "tam", "technical customer success"], "x-duty_words": ["own the technical relationship", "escalate customer issues to engineering"]},
       {"const": "customer_success", "title": "Customer success", "description": "Keeps customers adopting, renewing and growing.", "x-title_words": ["customer success", "client success", "csm", "customer experience manager", "customer onboarding"], "x-duty_words": ["drive adoption and renewals", "run business reviews", "own customer health"]},
       {"const": "customer_support", "title": "Customer / technical support", "description": "Answers and resolves customer issues.", "x-title_words": ["support engineer", "technical support", "customer support", "support specialist", "help desk", "support agent", "customer service"], "x-duty_words": ["resolve tickets", "troubleshoot customer issues"]},
       {"const": "sales_engineer", "title": "Sales engineer (pre-sales)", "description": "Technical partner to account executives in a sale.", "x-title_words": ["sales engineer", "pre-sales", "presales", "sales consultant", "customer engineer"], "x-duty_words": ["demos and proofs of concept", "answer RFPs", "partner with account executives"]},
@@ -560,8 +557,8 @@
       {"const": "business_analyst", "title": "Business / systems analyst", "description": "Gathers requirements and analyzes processes.", "x-title_words": ["business analyst", "systems analyst", "operations analyst", "solutions analyst", "implementation analyst", "functional analyst", "process analyst", "business systems"], "x-duty_words": ["gather requirements", "map processes", "work with stakeholders"]},
       {"const": "data_analyst", "title": "Data / BI analyst", "description": "Answers questions with data and dashboards.", "x-title_words": ["data analyst", "bi analyst", "business intelligence", "analytics specialist", "reporting analyst", "insights analyst", "product analyst", "analytics analyst"], "x-duty_words": ["write SQL", "build dashboards", "report on metrics"]},
       {"const": "data_engineer", "title": "Data / analytics engineer", "description": "Builds data pipelines and warehouses.", "x-title_words": ["data engineer", "analytics engineer", "data platform", "etl developer"], "x-duty_words": ["build data pipelines", "model warehouse tables"]},
-      {"const": "data_scientist_ml", "title": "Data scientist / ML engineer", "description": "Builds models and experiments.", "x-title_words": ["data scientist", "machine learning engineer", "ml engineer", "research scientist", "applied scientist", "ai engineer"], "x-duty_words": ["train and evaluate models", "run experiments"]},
-      {"const": "software_engineer_backend", "title": "Backend / platform engineer", "description": "Builds services, APIs and data stores.", "x-title_words": ["backend engineer", "back end", "back-end", "platform engineer", "api engineer", "distributed systems", "backend developer"], "x-duty_words": ["build services and APIs", "design databases", "scale systems"]},
+      {"const": "data_scientist_ml", "title": "Data scientist / ML engineer", "description": "Builds models and experiments.", "x-title_words": ["data scientist", "machine learning engineer", "software engineer machine learning", "ml engineer", "research scientist", "applied scientist", "ai research engineer", "machine learning research engineer"], "x-duty_words": ["train and evaluate models", "train models", "recommendation models", "ranking models", "run model experiments"]},
+      {"const": "software_engineer_backend", "title": "Backend / platform engineer", "description": "Builds services, APIs and data stores.", "x-title_words": ["backend engineer", "software engineer backend", "back end", "back-end", "platform engineer", "api engineer", "distributed systems", "backend developer"], "x-duty_words": ["build services and APIs", "design databases", "scale systems"]},
       {"const": "software_engineer_frontend", "title": "Frontend engineer", "description": "Builds user interfaces for the web.", "x-title_words": ["frontend engineer", "front end", "front-end", "ui engineer", "frontend developer"], "x-duty_words": ["build web interfaces"]},
       {"const": "software_engineer_fullstack", "title": "Software engineer (general / full-stack)", "description": "Includes general software engineering and full-stack work.", "x-title_words": ["software engineer", "software developer", "full stack", "fullstack", "full-stack", "application engineer", "web developer", "member of technical staff"], "x-duty_words": ["write and ship code across the stack"]},
       {"const": "mobile_engineer", "title": "Mobile engineer", "description": "Builds iOS and Android apps.", "x-title_words": ["ios engineer", "android engineer", "mobile engineer", "mobile developer"], "x-duty_words": ["build mobile apps"]},
@@ -576,7 +573,7 @@
       {"const": "finance_accounting", "title": "Finance / accounting", "description": "Books, reports and plans money.", "x-title_words": ["accountant", "financial analyst", "fp&a", "controller", "bookkeeper", "accounts payable", "finance manager"], "x-duty_words": ["close the books", "build financial models"]},
       {"const": "legal_compliance", "title": "Legal / compliance", "description": "Handles contracts, risk and rules.", "x-title_words": ["attorney", "counsel", "paralegal", "compliance analyst", "compliance manager", "contracts manager"], "x-duty_words": ["review contracts", "manage regulatory risk"]},
       {"const": "instructional_design", "title": "Instructional / learning experience design", "description": "Designs courses and learning materials for adults and employees.", "x-title_words": ["instructional designer", "learning experience designer", "learning designer", "instructional design", "elearning developer", "e-learning", "curriculum designer", "learning experience"], "x-duty_words": ["design learning objectives and storyboards", "build courses in Articulate or Storyline", "run needs analysis"]},
-      {"const": "learning_development_training", "title": "Training / L&D / enablement", "description": "Delivers training and builds programs for employees or customers.", "x-title_words": ["training specialist", "learning and development", "l&d", "enablement", "trainer", "customer education", "corporate trainer", "training manager", "learning and organizational development", "talent development"], "x-duty_words": ["deliver training", "facilitate workshops", "run an LMS"]},
+      {"const": "learning_development_training", "title": "Training / L&D / enablement", "description": "Delivers training and builds programs for employees or customers.", "x-title_words": ["training specialist", "learning and development", "l&d", "trainer", "customer education", "corporate trainer", "training manager", "learning and organizational development", "talent development"], "x-duty_words": ["deliver training", "facilitate workshops", "run an LMS"]},
       {"const": "curriculum_education_content", "title": "Curriculum / education content", "description": "Writes curriculum, assessments and education content.", "x-title_words": ["curriculum developer", "curriculum writer", "education content", "content developer", "assessment developer", "curriculum specialist", "academic content"], "x-duty_words": ["write lessons and assessments", "align content to standards"]},
       {"const": "teaching_instruction", "title": "Classroom teaching / tutoring", "description": "Teaches students directly.", "x-title_words": ["teacher", "tutor", "instructor", "professor", "lecturer", "teaching assistant", "substitute teacher", "faculty"], "x-duty_words": ["teach classes", "grade student work"]},
       {"const": "clinical_nursing", "title": "Clinical nursing / patient care", "description": "Cares for patients directly.", "x-title_words": ["registered nurse", "nurse practitioner", "licensed practical nurse", "charge nurse", "clinical nurse", "staff nurse", "rn "], "x-duty_words": ["provide direct patient care", "administer medication"]},

@@ -63,7 +63,7 @@ def test_stance_and_family_specific_level_are_resolved_together():
     assert evaluate(JobFacts(families=('ux_design',)), profile).cut.rule == 'families'
     unlisted = evaluate(JobFacts(families=('legal_compliance',)), profile)
     assert unlisted.keep and nearby.rank < unlisted.rank
-    assert profile.families.unlisted_action == 'rank_lower'
+    assert Profile().families.unlisted_action == 'rank_lower'
 
 
 def test_range_endpoints_and_soft_travel_preference():

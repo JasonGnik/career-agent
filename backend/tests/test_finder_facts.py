@@ -20,6 +20,7 @@ def test_site_metadata_stays_independent_of_the_title_and_years():
     assert facts(title='Researcher', site_seniority='Mid-Senior level').level == 'mid_senior_level'
     assert facts(site_seniority='Middle').level == 'associate'
     assert facts(employment_type='Part-Time').employment_type == 'part_time'
+    assert facts(employment_type='Part-Time (or Full-Time)').employment_type is None
 
 
 def test_families_use_title_then_strongest_duty_phrases_and_respect_word_boundaries():
@@ -101,7 +102,7 @@ def test_comparable_pay(description, expected):
 
 
 def test_mandatory_requirements_are_distinct_from_preferences():
-    job = facts(description="Must hold active Top Secret/SCI clearance. Bachelor's degree or equivalent experience. "
+    job = facts(description="Must hold active Top Secret/SCI clearance. Bachelor's degree or equivalent experience required. "
                 "Must be a US citizen or permanent resident. We cannot sponsor visas.")
     assert job.clearance == 'top_secret_sci'
     assert job.degree == 'bachelor' and job.equivalent_experience
