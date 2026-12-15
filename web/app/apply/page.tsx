@@ -63,7 +63,7 @@ export default function ApplyPage() {
   },[refresh]);
   function targetSaved(target: {limit: number; revision: number}) {
     setData(current => current?.weekly && current.weekly.revision < target.revision
-      ? {...current, weekly: {...current.weekly, ...target}} : current);
+      ? {...current, weekly: {...current.weekly, daily_limit: undefined, ...target}} : current);
     void refresh();
   }
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];

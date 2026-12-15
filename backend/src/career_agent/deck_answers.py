@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import Field, PrivateAttr, ValidationError, field_validator
 
+from .interview_schema import FIELDS as INTERVIEW_FIELDS
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, get_application_profile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
@@ -1041,6 +1042,15 @@ def deck_evidence(rows, profile, store=None, scope=None):
                                 and row['key'].endswith(('.company', '.title', '.start', '.end'))
                                 and isinstance(row['value'], str)]
     evidence['education'] = [row for row in rows if usable(row) and row['key'].startswith('education.')]
+    if store and (confirmed := store.get(scope, 'settings', 'finder_profile')):
+        criteria = confirmed['criteria']
+        evidence['interview'] = {
+            'degree.held': criteria['degree']['held'],
+            'clearance.held': criteria['clearance']['held'],
+            'clearance.will_obtain': criteria['clearance']['will_obtain'],
+            'years.experience': criteria['years']['experience'],
+            'work_authorization.status': criteria['work_authorization']['status'],
+        }
     if store and (settings := store.get(scope, 'settings', 'finder_criteria')):
         evidence['criteria'] = settings.get('selections')
     return evidence
@@ -1185,6 +1195,33 @@ def interview_draft(field, job, evidence, memories):
         return response_draft(field, row)
 
 
+def confirmed_interview_answer(field, question, values):
+    if not values or field.description or field.survey or human_only(field) or field.file_upload:
+        return None
+    key = {
+        'what is your highest degree': 'degree.held',
+        'highest level of education': 'degree.held',
+        'what security clearance do you currently hold': 'clearance.held',
+        'are you willing to obtain a security clearance': 'clearance.will_obtain',
+        'how many years of relevant experience do you have': 'years.experience',
+        'are you a us citizen': 'work_authorization.status',
+        'are you a u.s. citizen': 'work_authorization.status',
+    }.get(question)
+    if not key:
+        return None
+    value = values[key]
+    if key == 'work_authorization.status':
+        if value not in ('us_citizen', 'us_permanent_resident'):
+            return None
+        value = value == 'us_citizen'
+    if isinstance(value, bool):
+        label = 'Yes' if value else 'No'
+    else:
+        label = INTERVIEW_FIELDS[key]['options'].get(value, str(value))
+    if (answer := _choice(field, label)) is not None:
+        return standard(answer, 'Confirmed in your career interview.', 'profile.interview.' + key)
+
+
 def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country, *, authorized=False):
     q = normalize(field.label).rstrip('?.: ')
     if saved := interview_draft(field, job, evidence, memories):
@@ -1192,6 +1229,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
         return prior
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
+        return answer
+    if not job.get('posting_flag') and (answer := confirmed_interview_answer(field, q, evidence.get('interview'))):
         return answer
     if (country == 'United States' and country_name(profile.get('country') or '') == 'United States'
             and (state := normalize(profile.get('state') or '')) and state not in ('mt', 'montana')
@@ -1517,7 +1556,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 # Older cards treated absence from the profile list as a confirmed No.
                 stored = answers[field.id] = Answer(
                     reason='Your profile does not confirm your work history with this employer.').model_dump()
-            refresh_fact = (source.startswith(('profile.work_authorization.', 'profile.visa_sponsorship.')) or
+            refresh_fact = (source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
                             source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
                                        'profile.street_address', 'profile.experience_years') or citizen_source or
                             source == 'profile.education' and (field.section != 'Education' or ashby_education_part(field)) or

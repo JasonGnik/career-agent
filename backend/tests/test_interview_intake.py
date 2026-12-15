@@ -1,0 +1,111 @@
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from career_agent.api import LOCAL_SCOPE, create_app
+from career_agent.ats_schema import FormField
+from career_agent.deck_answers import deck_evidence, from_candidate_facts
+from career_agent.finder.queue import engine_criteria, saved_settings
+from career_agent.interview_schema import VALIDATOR
+
+URL = '/profile/intake'
+RESUME = Path(__file__).parent / 'fixtures' / 'profile' / 'resume.txt'
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(tmp_path)) as client:
+        yield client
+
+
+def edit(client, **values):
+    return client.post(URL, json={'edits': values}).raise_for_status().json()
+
+
+def test_confirm_required_for_finder_deck_and_application_answers(client):
+    store = client.app.state.store
+    client.post('/profile/import/resume', files={'file': ('resume.txt', RESUME.read_bytes(), 'text/plain')}).raise_for_status()
+    data = client.get(URL).json()
+    assert not set(data['missing']).intersection({'legal_name', 'city', 'experience_summary', 'phone', 'email', 'degree.held'})
+    assert data['values']['degree.held'] == 'bachelor'
+    assert data['values']['current_company'] == 'Sample Tool Company'
+    assert 'authorized' in data['missing']
+    assert data['fields']['years.read_range_as']['reason']
+    assert client.post(URL, json={'confirm': True}).status_code == 422
+    for message in [
+        'I want QA engineer roles. Locations Chicago and Austin then Remote (US). Work modes hybrid and remote. I have five years of experience and need at least $90k.',
+        'I can travel up to 25%, but prefer 10%. Extra years two. Levels Associate. Employment types Full time.',
+        'I am a US citizen. I do not need sponsorship. No clearance. Willing to get clearance yes.',
+        'Start date 2030-06-12. Notice period two weeks. Willing to relocate no. 12 per day.',
+    ]:
+        data = client.post(URL, json={'text': message, 'focus': data['missing'][0]}).raise_for_status().json()
+    assert not data['missing'] and not data['issues']
+    assert store.get(LOCAL_SCOPE, 'settings', 'finder_profile') is None
+    assert not client.get('/profile').json()['application_profile']['work_authorization']
+    confirm = {'confirm': True}
+    client.post(URL, json=confirm).raise_for_status()
+    saved = client.get(URL).json()
+    assert saved['confirmed'] and not saved['missing']
+    VALIDATOR.validate(saved['profile'])
+    assert saved['profile']['profile_version'] == '1.0.0'
+    assert saved['values']['period'] == 'day' and saved['values']['picks'] == 12
+    settings = saved_settings(store, LOCAL_SCOPE)
+    assert settings.rule_profile.model_dump() == saved['profile']['criteria']
+    engine = engine_criteria(settings)
+    engine.validate_for_run()
+    assert engine.salary_min == 90000 and engine.remote_ok
+    assert engine.profile.locations.tiers == [['chicago_il', 'austin_tx'], ['remote_us']]
+    app = client.get('/profile').json()['application_profile']
+    assert app['work_authorization'] == {'United States': True}
+    assert app['visa_sponsorship'] == {'United States': False}
+    assert app['salary_expectation'] is None and app['willing_to_relocate'] is False
+    deck = client.get('/apply-deck').json()
+    assert not deck['submit_enabled'] and deck['weekly']['limit'] == 84 and deck['weekly']['daily_limit'] == 12
+    evidence = deck_evidence([], app, store, LOCAL_SCOPE)
+    field = FormField(id='degree', name='degree', label='What is your highest degree?', type='text', raw_type='text', required=True)
+    answer = from_candidate_facts(field, {}, app, None, evidence, {}, 'greenhouse', 'United States')
+    assert answer.value == 'Bachelor’s'
+    assert not from_candidate_facts(field.model_copy(update={'label': 'What is your highest STEM degree?'}),
+                                    {}, app, None, evidence, {}, 'greenhouse', 'United States')
+    edit(client, **{'years.stretch': 1, 'picks': 100, 'period': 'week', 'salary_expectation': 112345})
+    client.post(URL, json=confirm).raise_for_status()
+    assert client.get(URL).json()['values']['salary_expectation'] == 112345
+    assert client.get('/apply-deck').json()['weekly']['limit'] == 100
+    assert client.post(URL, json=confirm).json()['profile']['profile_version'] == '1.0.1'
+
+
+@pytest.mark.parametrize('edits', [
+    {'years.experience': 3.25}, {'picks': True}, {'period': 'month'}, {'clearance.held': 'unknown'},
+    {'work_authorization.needs_sponsorship': 'maybe'}, {'pay.minimum_annual_usd': 123456},
+    {'start_date': '2027-02-30'}, {'unknown': 1}, {'email': 'no-at-sign'},
+])
+def test_invalid_edits_are_atomic(client, edits):
+    assert client.post(URL, json={'edits': {'city': 'Chicago', **edits}}).status_code == 422
+    assert 'city' not in client.get(URL).json()['values']
+
+
+def test_inconsistent_answers_remain_editable(client):
+    data = edit(client, **{'locations.tiers': [['austin_tx'], ['austin_tx']],
+                           'families.nearby': ['qa_test_engineer'], 'families.wanted': ['qa_test_engineer'],
+                           'travel.rank_lower_above': 't26_40', 'travel.cut_above': 't0_10',
+                           'authorized': False, 'work_authorization.status': 'us_citizen'})
+    assert set(data['issues']) == {'locations.tiers', 'families.nearby', 'travel.rank_lower_above', 'authorized'}
+    data = edit(client, **{'locations.tiers': [['austin_tx']], 'families.nearby': None,
+                           'travel.rank_lower_above': 't0_10', 'authorized': True})
+    assert not data['issues'] and data['values']['families.nearby'] == []
+    assert data['profile'] is None
+
+
+def test_incompatible_salary_policy_is_not_a_salary_answer(client):
+    path = client.app.state.store.app_path.parent / 'apply-profile.json'
+    path.write_text('{"salary_policy":"posting_range"}')
+    assert 'salary_expectation' in client.get(URL).raise_for_status().json()['optional']
+
+
+def test_invalid_spoken_amount_keeps_other_answers_and_requests_clarification(client):
+    body = {'text': 'I want QA engineer roles. Minimum pay $87,000.'}
+    turn = client.post(URL, json=body).raise_for_status().json()
+    assert turn['changed'] == ['families.wanted']
+    assert '5000' in client.get(URL).json()['issues']['pay.minimum_annual_usd']
+    assert not edit(client, **{'pay.minimum_annual_usd': 90000})['issues']

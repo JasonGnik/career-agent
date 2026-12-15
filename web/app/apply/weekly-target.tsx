@@ -51,6 +51,7 @@ export function WeeklyTarget({weekly, onSaved, onConflict}: {
     if (event.key === 'Escape' && !saving) close();
   }}>
     <strong aria-live="polite">{weekly.found} found · {weekly.picked} of {weekly.limit} picked this week</strong>
+    {weekly.daily_limit && <span>{weekly.daily_limit} per day{draft && ' · Saving a weekly target removes the daily limit.'}</span>}
     {draft === null
       ? <button ref={edit} onClick={() => {
           setDraft({value: String(weekly.limit), revision: weekly.revision ?? 0});

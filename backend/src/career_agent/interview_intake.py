@@ -1,0 +1,230 @@
+"""Keep proposed answers private to the interview until the candidate confirms them."""
+from datetime import date
+import re
+
+from pydantic import Field
+
+from . import onboarding
+from .applications import _write
+from .career_interview import _answer_fact, known_values
+from .finder.rule_profile import PLACES, Profile
+from .interview_adapter import publish, search_terms
+from .interview_schema import DEFAULT_RULES, DEFAULTS, FIELDS, LABELS, VALIDATOR, build_profile, conflicts, criterion
+from .interview_text import extract
+from .models import StrictModel
+from .profile_facts import _replace, _save_correction, profile_facts
+from .profile_projection import application_evidence, project_application, usable
+from .store import now
+
+OPTIONAL = {'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement'}
+APP_KEYS = {
+    'email': 'identity.email', 'phone': 'identity.phone', 'city': 'identity.city',
+    'experience_summary': 'profile.summary', 'linkedin_url': 'identity.linkedin_url',
+    'authorized': 'application.work_authorization.United States',
+    'work_authorization.needs_sponsorship': 'application.visa_sponsorship.United States',
+    'start_date': 'criteria.start_date', 'notice_period': 'application.notice_period',
+    'current_company': 'application.current_company', 'salary_expectation': 'application.salary_expectation',
+    'willing_to_relocate': 'application.willing_to_relocate',
+    'has_restrictive_agreement': 'application.has_restrictive_agreement',
+}
+AUTH = {'us_citizen': True, 'us_permanent_resident': True, 'no_us_authorization': False}
+
+
+class Turn(StrictModel):
+    text: str = Field(default='', max_length=16000)
+    focus: str | None = None
+    edits: dict = Field(default_factory=dict, max_length=len(FIELDS))
+    confirm: bool = False
+
+
+def _education(facts):
+    degrees = set()
+    for key, degree in facts.items():
+        if not key.startswith('education.') or not key.endswith('.degree'):
+            continue
+        dates = facts.get(key.removesuffix('degree') + 'dates', '')
+        end = re.search(r'(\d{4})$', dates)
+        if not end or int(end[1]) >= date.today().year or re.search('expected|pursuing|incomplete', degree + dates, re.I):
+            continue
+        for level, pattern in [('doctorate', r'ph\.?d|doctorate'), ('master', 'master|mba|ms|ma'),
+                               ('bachelor', r'bachelor|b\.?[as]'), ('associate', 'associate|aa|as')]:
+            if re.match(rf'({pattern})\b', degree, re.I):
+                degrees.add(level)
+    return next((d for d in reversed(FIELDS['degree.held']['options']) if d in degrees), None)
+
+
+def _prefill(facts, target):
+    known = known_values(facts)
+    values = {k: known[path] for k, path in APP_KEYS.items() if path in known}
+    if known.get('identity.first_name') and known.get('identity.last_name'):
+        values['legal_name'] = known['identity.first_name'] + ' ' + known['identity.last_name']
+    if company := application_evidence(facts).get('current_company'):
+        values['current_company'] = company[0]['value']
+    for field, key in [('salary_expectation', 'application.salary_expectation'),
+                       ('pay.minimum_annual_usd', 'criteria.salary_floor')]:
+        amount = known.get(key)
+        values.pop(field, None)
+        if isinstance(amount, dict) and amount.get('currency') == 'USD':
+            if field == 'salary_expectation' or VALIDATOR.evolve(schema=criterion(field)).is_valid(amount['amount']):
+                values[field] = amount['amount']
+    if degree := _education(known):
+        values['degree.held'] = degree
+    if 'experience_summary' not in values:
+        details = [v for k, v in known.items() if k.startswith('experience.') and k.endswith(('.title', '.company'))]
+        if details:
+            values['experience_summary'] = ' · '.join(details)[:4000]
+    if target:
+        period = target.get('period', 'week')
+        values.update(period=period, picks=target['limit'] // (7 if period == 'day' else 1))
+    return values
+
+
+def _answer(key, value):
+    if key == 'legal_name':
+        return onboarding.answer([], key, value)
+    text = ('yes' if value else 'no') if isinstance(value, bool) else str(value)
+    if key == 'salary_expectation':
+        text = 'USD ' + text
+    fact = _answer_fact([], APP_KEYS[key], text, 'interview')
+    if not usable(fact):
+        raise ValueError('Check the answer format.')
+    return [fact]
+
+
+def _validate(key, value):
+    field = FIELDS[key]
+    if key in LABELS:
+        if not VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
+            raise ValueError('Check the options and limits.')
+    elif field['kind'] == 'number':
+        if type(value) is not int or not field['min'] <= value <= field['max']:
+            raise ValueError(f"Enter a whole number between {field['min']} and {field['max']}.")
+    elif field['kind'] == 'boolean':
+        if type(value) is not bool:
+            raise ValueError('Choose yes or no.')
+    elif key == 'period':
+        if value not in ('day', 'week'):
+            raise ValueError('Choose day or week.')
+    elif not isinstance(value, str) or not value.strip() or len(value) > {'display_name': 80, 'summary': 300}.get(key, 4000):
+        raise ValueError('Check the text and length.')
+    if key == 'phone' and not 7 <= len(re.sub(r'\D', '', value)) <= 15:
+        raise ValueError('Include the area code and phone number.')
+    if key in APP_KEYS or key == 'legal_name':
+        project_application(_answer(key, value))
+
+
+def _save(db, store, scope, values, profile, stamp):
+    rules = Profile.model_validate(profile['criteria'])
+    facts = profile_facts(store, scope, db=db)
+    existing = known_values(facts)
+    imported = _prefill(facts, None)
+    for key in ['legal_name', *APP_KEYS]:
+        if key not in values:
+            continue
+        if key in ('experience_summary', 'current_company') and values[key] == imported.get(key):
+            continue
+        for fact in _answer(key, values[key]):
+            if existing.get(fact['key']) != fact['value']:
+                _save_correction(db, scope, facts, fact, stamp)
+    search = {
+        'target_roles': search_terms(rules),
+        'locations': list(dict.fromkeys(
+            'Remote' if place.startswith('remote_') else PLACES[place]['title']
+            for tier in rules.locations.tiers for place in tier)),
+        'remote': [mode.replace('_', '') for mode in values['work_modes']],
+        'salary_floor': dict(amount=values['pay.minimum_annual_usd'], currency='USD'),
+        'travel_limit': int(values['travel.cut_above'].split('_')[1]),
+    }
+    for key, value in search.items():
+        path = 'criteria.' + key
+        if existing.get(path) != value:
+            _replace(db, scope, dict(category='criteria', key=path, value=value, source_kind='interview',
+                                     source_ref=path, quote=str(value), confidence=1), stamp)
+    project_application(profile_facts(store, scope, db=db))
+    publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'], stamp)
+
+
+def interview(store, scope, turn=None):
+    with store.db() as db:
+        if turn:
+            db.execute('BEGIN IMMEDIATE')
+        saved = store.get(scope, 'settings', 'interview') or {}
+        edits = saved.get('edits', {})
+        base = _prefill(onboarding.interview_facts(store, scope), store.get(scope, 'settings', 'weekly_target'))
+        finder = store.get(scope, 'settings', 'finder_criteria') or {}
+        rules = finder.get('selections', {}).get('rule_profile')
+        if rules:
+            for key in LABELS:
+                parent, dot, child = key.partition('.')
+                value = rules.get(parent)
+                if dot and value is not None:
+                    value = value.get(child)
+                if value is not None and VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
+                    base[key] = value
+        invalid = saved.get('invalid', {})
+        proposals = {}
+        changed = {}
+        if turn:
+            if turn.confirm and (turn.text or turn.edits):
+                raise ValueError('Review changes before confirming.')
+            if turn.focus and turn.focus not in FIELDS:
+                raise ValueError('Choose an interview field.')
+            proposals = {**extract(turn.text, turn.focus), **turn.edits}
+            for key, value in proposals.items():
+                if key not in FIELDS:
+                    raise ValueError('Unknown interview field.')
+                invalid.pop(key, None)
+                if value is None:
+                    changed[key] = None
+                    edits.pop(key, None)
+                    continue
+                try:
+                    _validate(key, value)
+                except ValueError as exc:
+                    field = FIELDS[key]
+                    hint = field['description']
+                    if field['kind'] == 'number':
+                        hint = f"Choose {field['min']} to {field['max']} in steps of {field['step']}."
+                    if key in turn.edits:
+                        raise ValueError(field['label'] + '. ' + hint) from exc
+                    invalid[key] = hint
+                    continue
+                changed[key] = value
+                edits[key] = value
+        values = {**DEFAULTS, **base, **edits}
+        reasons = {k: rule[1] for k, rule in DEFAULT_RULES.items() if k not in edits and k not in base}
+        for key, source, size in [('display_name', 'legal_name', 80), ('summary', 'experience_summary', 300)]:
+            if source in values and key not in values:
+                values[key] = values[source][:size]
+                reasons[key] = 'Reuse your ' + FIELDS[source]['label'].lower() + ' for profile metadata.'
+        status = values.get('work_authorization.status')
+        if status in AUTH and 'authorized' not in values:
+            values['authorized'] = AUTH[status]
+            reasons['authorized'] = 'Based on the US work status you selected. Check before confirming.'
+        issues = {**conflicts(values), **invalid}
+        if status in AUTH and values['authorized'] != AUTH[status]:
+            issues['authorized'] = 'Check your US work status and current authorization together.'
+        missing = [k for k in FIELDS if k not in values and k not in OPTIONAL]
+        optional = [k for k in FIELDS if k not in values and k in OPTIONAL]
+        confirmed = bool(saved.get('confirmed') and not changed and not missing and not issues)
+        profile = None
+        if not missing and not issues:
+            previous = store.get(scope, 'settings', 'finder_profile') or {}
+            version = previous.get('profile_version', '1.0.0')
+            profile = build_profile(values, version=version)
+            if previous and any(previous.get(k) != v for k, v in profile.items()):
+                confirmed = False
+                profile['profile_version'] = '1.0.' + str(int(version.split('.')[-1]) + 1)
+        if turn and (proposals or turn.confirm):
+            stamp = now()
+            if turn.confirm:
+                if not profile:
+                    raise ValueError('Finish the missing answers and resolve any conflicts first.')
+                if not confirmed:
+                    _save(db, store, scope, values, profile, stamp)
+                edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary')}
+                confirmed = True
+            _write(db, scope, 'settings', 'interview', dict(edits=edits, invalid=invalid, confirmed=confirmed), stamp)
+        fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in FIELDS.items()}
+        return dict(fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
+                    confirmed=confirmed, changed=list(changed), profile=profile)

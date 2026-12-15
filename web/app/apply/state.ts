@@ -22,7 +22,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
 export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};
 export type SearchRun = {id:string; status:string};
 export type Deck = {version?:string; cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
-  weekly?: {monday:string; found:number; picked:number; limit:number; revision:number};
+  weekly?: {monday:string; found:number; picked:number; limit:number; daily_limit?:number; revision:number};
   found_jobs?:FoundJob[]; finder_run?:SearchRun|null; submit_enabled:boolean; placeholder_files?:boolean; workday_draft_only?:boolean};
 export function fieldSummary(fields: Field[], values: Record<string,Value>) {
   const visible = fields.filter(f => f.type !== 'hidden');

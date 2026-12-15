@@ -9,7 +9,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from pypdf import PdfReader
 from .models import Preferences, Feedback, RunRequest, QualityReview
-from . import onboarding
+from . import onboarding, interview_intake
 from .autonomy import ApplyPolicy, read_policy, save_policy
 from .deck_browser import submit_enabled
 from .settings_api import settings_router
@@ -222,6 +222,21 @@ def create_app(data_dir=None):
             raise HTTPException(404, 'Fact not found')
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+
+    @app.get('/profile/intake/status')
+    def interview_status():
+        return dict(started=bool(store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')))
+
+    @app.get('/profile/intake')
+    def interview_draft():
+        return interview_intake.interview(store, LOCAL_SCOPE)
+
+    @app.post('/profile/intake')
+    def interview_turn(body: interview_intake.Turn):
+        try:
+            return interview_intake.interview(store, LOCAL_SCOPE, body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get('/profile/onboarding')
     def setup():
