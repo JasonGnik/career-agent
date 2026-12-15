@@ -9,6 +9,8 @@ from career_agent.voice_provider import create_session
 
 @pytest.mark.parametrize('provider', ['openai', 'gemini'])
 def test_mint_short_lived_voice_token(monkeypatch, provider):
+    token_setup = {}
+
     async def post(client, url, *, headers, json):
         if provider == 'openai':
             assert url == 'https://api.openai.com/v1/realtime/client_secrets'
@@ -22,7 +24,7 @@ def test_mint_short_lived_voice_token(monkeypatch, provider):
             assert url == 'https://generativelanguage.googleapis.com/v1beta/auth_tokens'
             assert headers['x-goog-api-key'] == 'fake-secret'
             assert json['uses'] == 1
-            assert json['bidiGenerateContentSetup']['model'] == 'models/gemini-4-live'
+            token_setup.update(json['bidiGenerateContentSetup'])
         return httpx.Response(200, request=httpx.Request('POST', url),
                               json={'value': 'session', 'name': 'auth_tokens/session', 'debug': headers})
 
@@ -34,6 +36,8 @@ def test_mint_short_lived_voice_token(monkeypatch, provider):
     else:
         assert session['token'] == 'auth_tokens/session'
         setup = session['setup']
+        assert token_setup == setup
+        assert setup['model'] == 'models/gemini-4-live'
         assert setup['systemInstruction']['parts'][0]['text'] == 'Ask a question'
         assert setup['generationConfig']['responseModalities'] == ['AUDIO']
         assert setup['tools'][0]['functionDeclarations'][0]['parametersJsonSchema'] == TOOL['parameters']

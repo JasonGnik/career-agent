@@ -54,7 +54,7 @@ async def create_session(provider, key, instructions, tool):
         headers = {'x-goog-api-key': key}
         setup = gemini_setup(instructions, tool)
         result['setup'] = setup
-        payload = {'uses': 1, 'bidiGenerateContentSetup': {'model': setup['model']}}
+        payload = {'uses': 1, 'bidiGenerateContentSetup': setup}
         field = 'name'
 
     try:

@@ -138,6 +138,17 @@ test('Gemini streams audio, interrupts playback, saves notes and resumes using t
     functionResponses: [{ id: 'x', name: 'record_turn', response: { guidance: 'ask about pay' } }],
   } });
   assert.deepEqual(b.captions, ['agent How long?', 'user Two years']);
+  const silent = { serverContent: { turnComplete: true }, usageMetadata: { promptTokenCount: 42 } };
+  await socket!.receive(silent);
+  assert.equal(b.replies.length, 4);
+  await socket!.receive({ serverContent: { inputTranscription: { text: 'I live in Chicago.' } } });
+  await socket!.receive(silent);
+  assert.deepEqual(b.replies.at(-1), { realtimeInput: {
+    text: 'The candidate finished speaking. Use record_turn for this answer and ask your next question. ' +
+      'Candidate transcript: "I live in Chicago."',
+  } });
+  await socket!.receive(silent);
+  assert.equal(b.replies.length, 5);
   await socket!.receive({ sessionResumptionUpdate: { resumable: true, newHandle: 'next' } });
   socket!.close();
   await Promise.resolve();

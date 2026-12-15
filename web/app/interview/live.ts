@@ -294,7 +294,16 @@ async function gemini(call: Call, { token, setup }: Session, audio: AudioContext
           for (const part of content.modelTurn?.parts ?? []) {
             if (part.inlineData?.mimeType.startsWith('audio/pcm')) speaker.play(part.inlineData.data);
           }
-          if (content.turnComplete) flush();
+          if (content.turnComplete) {
+            if (user.trim() && !agent && !content.interrupted && !message.toolCall &&
+                message.usageMetadata && !message.usageMetadata.responseTokenCount) {
+              send({ realtimeInput: {
+                text: 'The candidate finished speaking. Use record_turn for this answer and ask your next question. ' +
+                  'Candidate transcript: ' + JSON.stringify(user.trim()),
+              } });
+            }
+            flush();
+          }
         }
         for (const id of message.toolCallCancellation?.ids ?? []) awaiting.delete(id);
         if (message.toolCall) {

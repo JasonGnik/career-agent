@@ -306,7 +306,7 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
             missing = [k for k in missing if k not in deferred] + [k for k in deferred if k in missing]
         optional = [k for k in fields if k not in values and (k in OPTIONAL or k in questions)]
         pending = voice_call.gaps(missing, issues, optional)
-        attempts = voice_call.progress(saved.get('attempts', {}), voice, pending, rejected)
+        attempts = voice_call.progress(saved.get('attempts', {}), voice, pending, rejected, optional)
         manual = [key for key in pending if attempts.get(key) == 2]
         confirmed = bool(saved.get('confirmed') and not staged and not changed and not missing and not issues)
         profile = None

@@ -137,15 +137,40 @@ The five-speaker subset improved from 96 to 98 of 98 on text and from 84 to 89 o
 
 ## Live voice checks
 
-These commands use paid APIs. Run them from the repository root with synthetic input only. They need `uv`, `espeak-ng`, and the selected provider's key in the shell. OpenAI also needs `ffmpeg`. No personal files are required.
+Run these paid checks from the repository root with synthetic inputs only. Keep the provider key in your shell. Both checks need `uv` and `ffmpeg`.
+
+### Gemini 4 Live
+
+Set `GEMINI_API_KEY`. Install Piper and a local voice outside the checkout. The short eSpeak sample can fail to trigger Gemini's speech detector.
 
 ```sh
+speech=$(mktemp -d)
+uv venv --python 3.12 "$speech/env"
+uv pip install --python "$speech/env/bin/python" piper-tts==1.9.1
+"$speech/env/bin/python" -m piper.download_voices --download-dir "$speech" en_US-lessac-medium
+export PATH="$speech/env/bin:$PATH"
+export PIPER_MODEL="$speech/en_US-lessac-medium.onnx"
 uv run --project backend --with websockets python scripts/check_gemini_live.py
+```
+
+The smoke check uses the browser's one-use credential, recruiter instructions and opening signal. It streams 16 kHz mono PCM at microphone speed, saves tool calls to a temporary profile, returns guidance and waits for spoken output. If Gemini transcribes speech and ends the turn with zero output tokens, both clients send the quoted caption back to the same session once to request a response. The smoke check compares actual experience and stretch separately.
+
+For a full call, put one spoken reply per line in a private text file. Put the expected field IDs and values under `expected` in a matching JSON file in the sibling `keys` directory. Gemini receives synthesized replies and interview guidance. The answer key stays local. Keep both files outside the repository.
+
+```sh
+uv run --project backend --with websockets python scripts/check_gemini_live.py "$PRIVATE_DIR/transcripts/rambler.txt"
+```
+
+Timing starts after synthesis and includes connection, speech and response playback time. The script estimates USD from [Gemini Live token rates](https://aistudio.google.com/docs/pricing#gemini-4-live) and reported usage. Interrupted calls can incur additional charges. The script rejects unexpected edits except exact copies of name, summary and home city in their companion fields. It checks required fields and conflicts, confirms the temporary draft and reads the values back. It ignores case, surrounding whitespace, phone formatting, order within sets, a final period on the summary and equivalent number words in notice periods.
+
+### OpenAI
+
+Set `OPENAI_API_KEY` and install `espeak-ng`.
+
+```sh
 uv run --project backend --with websockets python scripts/check_openai_live.py
 ```
 
-The Gemini check mints a one-use credential, streams synthesized speech, checks the saved experience and stretch values, and waits for response audio.
-
 The OpenAI check sends four isolated spoken replies over WebSocket. It checks a range, a pay correction, a rambling reply, and an unfamiliar job title. It compares the recorded fields with known answers and the old intake parser. A separate text model compares the two follow-ups in random order without provider labels. The command reports mismatches and estimated charges from token usage. It exits unsuccessfully on a mismatch, tie, or loss.
 
-These focused checks do not measure completion time or preference across whole calls. The OpenAI probe sets explicit turn boundaries and omits captions. Test interruption, thinking pauses, and background noise separately with a microphone. The older text evaluations above exercise the legacy parser.
+The OpenAI probe sets explicit turn boundaries and omits captions. Test interruption, thinking pauses, and background noise separately with a microphone. The older text evaluations above exercise the legacy parser.
