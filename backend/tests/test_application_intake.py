@@ -170,3 +170,11 @@ def test_country_label_scopes_a_confirmed_reply_even_when_option_values_are_code
 
 def test_status_is_not_a_job_title():
     assert extract("I'm a US citizen at the moment") == {'work_authorization.status': 'us_citizen'}
+
+
+def test_recognition_can_drop_past_tense_on_dated_jobs():
+    roles = extract('I work as a tester at Example Labs from 2020 to 2022 '
+                    'and then I work as a designer at Example Studio from 2022 to 2024.')
+    assert roles['previous_company'] == 'Example Labs'
+    assert roles['experience.interview2.company'] == 'Example Studio'
+    assert 'current_company' not in roles

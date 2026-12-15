@@ -108,7 +108,7 @@ _SPLIT = re.compile(rf'[;\n]|\.(?=\s|$)|,\s*(?=(?:my )?(?:{_CUE})\b)', re.I)
 _DECLINE = re.compile(r'(?:i )?(?:prefer not to (?:say|disclose|answer)|decline(?: to (?:answer|disclose))?)', re.I)
 _DATE = r'(?:[a-z]{3,9} )?\d{4}'
 _JOB = re.compile(
-    rf"^(?:i )?(?:also )?(?:worked as|was(?: as)?) (?:an? )?(.+?) (?:at|for) (.+?),? from ({_DATE}) (?:to|until|through) ({_DATE})$", re.I)
+    rf"^(?:i )?(?:also )?(?:work(?:ed)? as|was(?: as)?) (?:an? )?(.+?) (?:at|for) (.+?),? from ({_DATE}) (?:to|until|through) ({_DATE})$", re.I)
 _EDUCATION = re.compile(
     rf"^(?:i )?(?:also )?(?:earned|got|have) (?:an? )?(.+?) in (.+?) (?:from|at) (.+?),? (?:in|from) ({_DATE}(?: to {_DATE})?)$", re.I)
 _REFERENCE = re.compile(
@@ -116,7 +116,7 @@ _REFERENCE = re.compile(
     r'(?: (?:one|two|three|\d+))?(?: is)?[ :,]+', re.I)
 _BREAK = re.compile(
     rf'(?:,\s*|(?<!\.) and |(?<=\d{{4}}) +)(?:and )?(?=(?:then |before that,? )?'
-    rf'(?:(?:i )?(?:also )?(?:worked as|was an? |earned|got)\b|{_REFERENCE.pattern}))',
+    rf'(?:(?:i )?(?:also )?(?:work(?:ed)? as|was an? |earned|got)\b|{_REFERENCE.pattern}))',
     re.I)
 _URL = re.compile(r'(?:https?://)?[\w.-]+\.[a-z]{2,}(?:/\S*)?', re.I)
 
