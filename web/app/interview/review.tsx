@@ -13,6 +13,8 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
   const [filter, setFilter] = useState<'all' | 'required' | 'manual'>('all');
   const dialog = useRef<HTMLDialogElement>(null);
   const required = new Set([...data.missing, ...Object.keys(data.issues)]);
+  const years = data.values['years.experience'];
+  const stretch = data.values['years.stretch'];
   const query = search.trim().toLowerCase();
   const groups = new Map<string, string[]>();
   for (const [id, field] of Object.entries(data.fields)) {
@@ -92,7 +94,10 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
             onClick={() => { setError(''); setEditing(id); }}>
             <span>{field.label}</span>
             <span>{id in data.values ? displayValue(data, id) : required.has(id) ? 'Add answer' : 'Optional'}
+              {id === 'years.stretch' && typeof years === 'number' && typeof stretch === 'number' &&
+                <small>Include jobs asking for up to {years + stretch} {years + stretch === 1 ? 'year' : 'years'}.</small>}
               {issue && <small>{issue}</small>}
+              {data.resume_fields?.includes(id) && <small>From résumé</small>}
               {data.manual.includes(id) && <small>Left for review</small>}
               {field.reason && <small>Default · {field.reason}</small>}
             </span>
@@ -100,6 +105,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
           </button>;
         })}
       </section>)}
+      <button className="review-top" onClick={() => window.scrollTo(0, 0)}>Back to top</button>
     </div>
     <dialog ref={dialog} aria-label="Edit answer" onCancel={event => busy ? event.preventDefault() : close()}>
       {editing && <>

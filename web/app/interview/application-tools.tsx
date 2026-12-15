@@ -7,6 +7,7 @@ import { MissingFact, type Fact } from './missing-fact';
 import { RepeatedConfirmations } from './repeated-confirmations';
 import { RankedFact, impact, type Question, type Impact, type Entry } from './ranked-fact';
 import './interview.css';
+
 const modes = [
   ['approve_every', 'Approve every job', 'Review each card and choose Yes or No.'],
   ['auto_ready', 'Auto-apply to ready cards', 'Only when there are no open questions.'],

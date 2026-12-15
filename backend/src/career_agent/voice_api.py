@@ -6,6 +6,7 @@ from . import voice_call, voice_provider
 from .config import settings
 from .interview_intake import interview
 from .models import StrictModel
+from .voice_resume import import_resume
 
 Provider = Literal['gemini', 'openai']
 
@@ -50,7 +51,6 @@ def voice_router(store, scope):
     @router.post('/resume')
     async def resume(provider: Provider, file: UploadFile):
         key = credential(provider)
-        from .voice_resume import import_resume
         content = await file.read(5_000_001)
         if not content or len(content) > 5_000_000:
             raise HTTPException(422, 'Choose a nonempty résumé up to 5 MB.')

@@ -101,3 +101,23 @@ def test_review_is_the_only_publish_step(client):
     assert profile.years.experience == 2 and profile.years.stretch == 3
     assert profile.pay.minimum_annual_usd == 90000
     assert client.get('/profile').json()['application_profile']['salary_expectation']['amount'] == 115000
+
+
+def test_unrecognized_correction_blocks_stale_answer_until_review(client):
+    record(client, {'years.experience': 2})
+    for _ in range(2):
+        data, status = record(client, {'years.experience': 'two and a half'}, asked=['years.experience'])
+    assert 'years.experience' in status['manual_do_not_ask']
+    saved = client.get('/profile/intake').json()
+    assert 'years.experience' in saved['issues']
+    fixed = client.post('/profile/intake', json={'edits': {'years.experience': 2.5}}).json()
+    assert fixed['values']['years.experience'] == 2.5
+    assert not fixed['issues'] and not fixed['manual']
+
+
+def test_voice_key_alone_does_not_enable_other_providers(client, monkeypatch):
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic')
+    result = client.patch('/settings', json={'live_enabled': True, 'confirm_live': True})
+    result.raise_for_status()
+    assert client.get('/profile/voice').json()['openai']
+    assert not client.get('/state').json()['provider']['model_ready']

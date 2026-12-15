@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Intake } from '../../app/interview/intake-fields';
 
 test.use({
-  launchOptions: { args: ['--use-fake-device-for-media-stream'] },
+  launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
   permissions: ['microphone'],
 });
 
@@ -140,4 +140,43 @@ test('unavailable providers, failed import and denied microphone are recoverable
   await page.getByRole('link', { name: 'Review profile' }).click();
   await expect(page.getByRole('heading', { name: 'Review your profile' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
+test('review reveals follow-up fields and protects unsaved changes across a validation error', async ({ page }) => {
+  const { draft } = await setup(page);
+  const group = 'For Sample · Developer';
+  draft.fields = {
+    form_country: { ...contact, group, label: 'Work country' },
+    eeo_gender: { ...contact, group: 'Voluntary disclosures', label: 'Gender' },
+  };
+  draft.missing = [];
+  draft.optional = ['form_country', 'eeo_gender'];
+  await page.route('**/api/profile/intake', route => {
+    const edits = route.request().postDataJSON()?.edits;
+    if (edits?.form_country === '?') return route.fulfill({ status: 422, json: { detail: 'Please specify a country.' } });
+    if (edits?.form_country) {
+      draft.fields.form_sponsor = { ...contact, group, label: 'Sponsorship', description: 'For Spain.', kind: 'boolean' };
+    }
+    Object.assign(draft.values, edits);
+    return route.fulfill({ json: draft });
+  });
+  await page.goto('/interview#review');
+  await expect(page.getByText('Sponsorship')).toHaveCount(0);
+  await page.getByRole('button', { name: /Work country/ }).click();
+  const country = page.getByRole('textbox', { name: 'Work country' });
+  await country.fill('?');
+  await click(page, 'Save answer');
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('Please specify a country.');
+  await expect(country).toHaveValue('?');
+  await country.fill('Spain');
+  await click(page, 'Save answer');
+  await page.getByRole('button', { name: /Sponsorship/ }).click();
+  await expect(page.getByText('For Spain.')).toBeVisible();
+  await click(page, 'No');
+  await click(page, 'Save answer');
+  await expect(page.getByRole('button', { name: 'Sponsorship No' })).toBeVisible();
+  await page.getByRole('button', { name: 'Gender Optional' }).click();
+  await click(page, 'Prefer not to say');
+  await expect(page.getByRole('button', { name: 'Gender Decline to answer' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Confirm profile/ })).toBeEnabled();
 });

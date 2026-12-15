@@ -77,6 +77,10 @@ def test_only_reviewed_resume_reaches_finder_and_applications(client, monkeypatc
     }
     assert {k: values[k] for k in truth} == truth
     assert set(values['skills']) == {'Postman', 'SQL', 'Python'}
+    assert 'previous_duties' in client.get(INTAKE).json()['resume_fields']
+    client.post(INTAKE, json={'edits': {'previous_duties': None}}).raise_for_status()
+    assert 'previous_duties' not in client.get(INTAKE).json()['values']
+    truth.pop('previous_duties')
     assert not set(values).intersection({'authorized', 'eeo_gender', 'families.wanted'})
     assert not store.all(LOCAL_SCOPE, 'document')
     assert not store.get(LOCAL_SCOPE, 'settings', 'finder_resume')

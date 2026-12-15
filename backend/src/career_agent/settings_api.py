@@ -191,7 +191,8 @@ def settings_router(store):
                     values[key] = effective[key] = default
         if enable_live or (setup and effective.get('CAREER_ALLOW_LIVE') == '1'):
             state = readiness(resolve_settings(effective), require_search=False)
-            voice_only = effective.get('GEMINI_API_KEY') and state['missing'] in (
+            voice_key = effective.get('GEMINI_API_KEY') or effective.get('OPENAI_API_KEY')
+            voice_only = voice_key and state['missing'] in (
                 ['Anthropic API key'], ['OpenAI API key'])
             if not state['ready'] and not voice_only:
                 raise HTTPException(422, 'Check your provider settings. ' + ', '.join(state['missing']))

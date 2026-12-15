@@ -212,6 +212,9 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
         rejected = []
         if voice:
             turn.edits, rejected = voice_call.notes(voice, fields, _validate)
+            for key in rejected:
+                if key in fields:
+                    invalid[key] = 'I couldn’t save the last answer. Check this field before confirming.'
         proposals = {}
         changed = {}
         if turn:

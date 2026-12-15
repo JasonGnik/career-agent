@@ -43,12 +43,14 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
   const [status, setStatus] = useState('');
   const [caption, setCaption] = useState<{ speaker: 'user' | 'agent'; text: string }>();
   const [error, setError] = useState('');
-  const [uploaded, setUploaded] = useState('');
+  const [paused, setPaused] = useState(false);
   const current = useRef<AbortController | null>(null);
   const transcript = useRef<HTMLParagraphElement>(null);
   const ready = access?.live_enabled && access[provider];
-  const name = data.resume_name || uploaded;
+  const name = data.resume_name;
+  const returning = paused || !!data.edited?.length || !!data.manual.length;
   const count = Object.keys(data.values).filter(id => !data.fields[id]?.reason).length;
+  const saved = count + (count === 1 ? ' detail saved' : ' details saved');
   const changed = data.changed?.filter(id => data.fields[id] && id in data.values) ?? [];
 
   useEffect(() => {
@@ -84,7 +86,6 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
     body.append('file', file);
     try {
       update(await api<Intake>('/profile/voice/resume?provider=' + provider, { method: 'POST', body }));
-      setUploaded(file.name);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not read your résumé. Try again.');
     } finally {
@@ -115,7 +116,10 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
         draft: next => { if (!signal.aborted) update(next); },
         error: fail,
       }, signal);
-      if (!signal.aborted) setCall({ phase: 'connected', connection, muted: false, started: Date.now() });
+      if (!signal.aborted) {
+        setCall({ phase: 'connected', connection, muted: false, started: Date.now() });
+        setPaused(true);
+      }
     } catch (reason) {
       fail(reason instanceof Error ? reason.message : 'Could not start your call. Try again.');
     }
@@ -139,12 +143,18 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
 
   if (call.phase === 'setup' || call.phase === 'uploading') {
     const busy = call.phase === 'uploading';
+    const imported = data.resume_fields?.length ?? 0;
     return <section className="call">
       <Wave active={busy} />
       <div className="call-label">Career interview · About 10 minutes</div>
-      <h1>{data.confirmed ? 'Update your profile' : count ? 'Let’s pick up here.' : 'What’s next for you?'}</h1>
-      <p className="call-lede">{count ? count + ' details saved. We’ll pick up where you left off. You can correct anything as we go.'
-        : 'Share your résumé, then talk through what you want. I’ll ask about the gaps and draft your profile for you to review.'}</p>
+      <h1>{data.confirmed ? 'Update your profile' : returning ? 'Let’s pick up here.' : 'What’s next for you?'}</h1>
+      <p className="call-lede" aria-live="polite">
+        {returning || data.confirmed ? saved + '. We can pick up where you left off or change anything that’s out of date.'
+          : imported ? 'I found ' + imported + (imported === 1 ? ' detail' : ' details') +
+            ' in your résumé. Let’s talk about what you want next. You can correct anything as we go.'
+          : name ? 'Your résumé is attached. Let’s talk about your background and what you want next.'
+          : 'Share your résumé, then talk through what you want. I’ll ask about the gaps and draft your profile for you to review.'}
+      </p>
       <div className="call-setup">
         <label className="call-provider">Voice model
           <select aria-label="Voice model" value={provider} disabled={busy} onChange={event => {
@@ -158,8 +168,8 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
           </select>
         </label>
         {access && !ready && <p className="call-config">
-          {!access[provider] && <>Add a key in <a href="/settings">Settings</a> or set <code>{provider.toUpperCase()}_API_KEY</code> on the server. </>}
-          {!access.live_enabled && <>Enable live mode in <a href="/settings">Settings</a> or set <code>CAREER_ALLOW_LIVE=1</code>.</>}
+          In <a href="/settings">Settings</a>, {!access[provider] && <>add <code>{provider.toUpperCase()}_API_KEY</code></>}
+          {!access[provider] && !access.live_enabled && ' and '}{!access.live_enabled && 'enable live mode'}.
           {provider === 'gemini' && !access.gemini && access.openai && ' Or choose OpenAI Realtime above.'}
         </p>}
         <label className="call-upload">
@@ -178,7 +188,7 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
         {error && <p role="alert">{error} {!access && <button onClick={() => location.reload()}>Try again</button>}</p>}
         <div className="call-actions">
           <button className="primary-button" disabled={!ready || busy} onClick={connect}>
-            <Phone size={18} /> {count && (!uploaded || data.call_complete) ? 'Resume call' : 'Start call'}
+            <Phone size={18} /> {returning ? 'Resume call' : 'Start call'}
           </button>
           {!busy && <a href="#review">Review profile <ArrowRight size={15} /></a>}
         </div>
@@ -207,7 +217,7 @@ export function InterviewCall({ data, update }: { data: Intake; update: (data: I
       {connected && <button className="primary-button" onClick={() => end(true)}>End &amp; review <ArrowRight size={16} /></button>}
     </div>
     <div className="call-summary">
-      <p aria-live="polite">{data.call_complete ? 'Ready to review' : count + ' details saved'}
+      <p aria-live="polite">{data.call_complete ? 'Ready to review' : saved}
         {!!data.manual.length && ' · ' + data.manual.length + ' for manual review'}</p>
       {!!changed.length && <small>{changed.slice(0, 3).map(id => data.fields[id].label + ' · ' + displayValue(data, id)).join('  /  ')}</small>}
       {!data.call_complete && <small>Pause to disconnect. You can pick up the call later.</small>}

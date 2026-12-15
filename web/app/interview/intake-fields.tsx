@@ -17,6 +17,7 @@ export type Intake = {
   manual: string[];
   call_complete: boolean;
   resume_name?: string | null;
+  resume_fields?: string[];
   fields: Record<string, Field>;
   values: Record<string, unknown>;
   missing: string[];
@@ -152,6 +153,7 @@ export function FieldEditor({ data, id, save, close, busy }: {
           : <textarea aria-label={label} required value={String(value ?? '')} onChange={event => change(event.target.value)} />}
       <div className="intake-actions">
         <button type="submit" className="primary-button" disabled={value == null && kind !== 'list'}>Save answer</button>
+        {data.resume_fields?.includes(id) && <button type="button" onClick={() => save(null)}>Remove answer</button>}
         {data.edited?.includes(id) && <button type="button" onClick={() => save(null)}>Reset answer</button>}
         <button type="button" onClick={close}>Cancel</button>
       </div>
