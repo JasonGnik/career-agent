@@ -54,3 +54,8 @@ def test_preferred_skill_does_not_hide_a_later_required_band():
 def test_alternative_routes_do_not_lower_independent_minimum():
     job = posting('6 years in systems\n3 years in support or 2 years in consulting')
     assert job.years == (6, 6)
+
+
+@pytest.mark.parametrize('anniversary', ['10 years strong', '20 years and counting', '10 years in business'])
+def test_employer_anniversary_does_not_raise_a_requirement(anniversary):
+    assert years_required('2 years of experience\n' + anniversary) == (2, 2)

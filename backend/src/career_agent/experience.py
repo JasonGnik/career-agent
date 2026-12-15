@@ -32,7 +32,8 @@ def year_bands(part, *, for_finder=False):
             continue
         short_requirement = (for_finder and (not before or OPTIONAL.search(before))
                              and re.fullmatch(r'[\w+/& -]{1,65}[).!]*', after)
-                             and not re.match(r'(?:ago|later|old|to|for|since|until|from|might|will)\b', after, re.I))
+                             and not re.match(r'(?:ago|later|old|to|for|since|until|from|might|will|'
+                                              r'strong|and counting|running|serving|helping)\b', after, re.I))
         if not (_CONTEXT.match(after) or _PREFIX.search(before) or not (before or after) or short_requirement
                 or re.search(r'worked .+ for$', before, re.I)):
             continue

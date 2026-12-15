@@ -23,6 +23,10 @@ def rank(text, **criteria):
     ('Lead, coach, and develop a team of 5+ consultants', 5),
     ('Manage a customer success team of eight', 8),
     ('Supervise 3 employees', 3),
+    ('Manage 5 software engineers', 5),
+    ('Responsible for 5+ reports', 5),
+    ('Must have 5 direct reports and lead cross-functional teams', 5),
+    ('People-management experience required', None),
     ('You will have 6 direct reports', 6),
     ('Complete annual staff reviews and oversee team utilization', None),
     ('Experience managing a geographically dispersed team', None),
@@ -45,7 +49,7 @@ def test_management_preference_and_capacity():
 
 def test_management_is_not_project_leadership_or_headcount():
     assert not facts('Join our team of 30. Our company has 500 employees. Manage 40 accounts. '
-                     'Lead cross-functional teams by influence. No direct reports.').management
+                     'Lead cross-functional teams by influence. No direct reports. People management not required.').management
 
 
 def test_cut_uses_only_required_minimum_and_ideal_is_a_rank_penalty():

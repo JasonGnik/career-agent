@@ -14,18 +14,19 @@ class ManagementRequirement:
 NUMBER = r'(?:\d{1,3}|' + '|'.join(NUMBERS[1:]) + r')'
 SIZE = NUMBER + r'(?:\s*[-–]\s*\d+)?\+?'
 MANAGEMENT = re.compile(
-    r'\b(?:people management|staff reviews|team utilization|performance reviews for|'
+    r'\b(?:people[- ]management|staff reviews|team utilization|performance reviews for|'
     r'manag(?:e[sd]?|ing) people|direct reports?|'
     r'(?:conduct|perform|deliver|complete|own) (?:annual |team )*(?:staff |employee |performance |year.end )reviews|'
     r'(?:manage[sd]?|managing|lead(?:s|ing)?|led|supervis(?:e[sd]?|ing)|coach(?:ing)?,? and develop|'
     r'lead(?:ing) and develop(?:ing)?) (?:an? |the |our )?'
     r'(?:(?!(?:by|from|across|with|and|for|of)\b)[\w-]+ ){0,3}(?:teams?|staff|employees))\b', re.I)
 REPORTS = re.compile(
-    rf'\bteam of {SIZE}(?!\w)|\b{SIZE} direct reports?\b|'
-    rf'\b(?:manag(?:e|ing)|supervis(?:e|ing)|lead) {SIZE} (?:employees|staff|people|team members|reports)\b', re.I)
+    rf'\bteam of {SIZE}(?!\w)|\b{SIZE} direct reports?\b|\b{NUMBER}\+ reports\b|'
+    rf'\b(?:manag(?:e[sd]?|ing)|supervis(?:e[sd]?|ing)|lead(?:s|ing)?) {SIZE} (?:[\w-]+ ){{0,2}}'
+    r'(?:employees|staff|people|team members|reports|engineers|specialists|analysts|managers|consultants|reps)\b', re.I)
 COUNT = re.compile(rf'\b({NUMBER})\b', re.I)
 NON_MANAGER = re.compile(
-    r'\b(?:no direct reports?|without (?:any )?direct reports?|no (?:prior )?(?:people )?management|'
+    r'\b(?:no direct reports?|without (?:any )?direct reports?|no (?:prior )?(?:people[- ])?management|'
     r'grow into|cross.functional|project teams?|team projects?|by influence|matrixed|teams? of stakeholders)\b', re.I)
 PREFERRED = re.compile(r'(?:preferred|desired|ideal|optional|bonus|nice[ -]to[ -]have)'
                        r'(?: qualifications| experience| skills| requirements)?', re.I)
@@ -59,8 +60,9 @@ def requirements(title: str, text: str) -> tuple[tuple[ManagementRequirement, ..
         for clause in re.split(r';|(?<=[.!?])\s+|,\s+(?=ideally|preferably)', line, flags=re.I):
             preferred = bool(section == 'preferred' or OPTIONAL.search(clause))
             size = REPORTS.search(clause)
-            manages = MANAGEMENT.search(clause) or (size and not size[0].lower().startswith('team of'))
-            if manages and not NON_MANAGER.search(clause):
+            explicit = size and not size[0].lower().startswith('team of')
+            manages = explicit or (MANAGEMENT.search(clause) and not NON_MANAGER.search(clause))
+            if manages and not re.search(r'\b(?:not required|(?:no|zero|0) direct reports?)\b', clause, re.I):
                 count = None
                 if size:
                     value = COUNT.search(size[0])[1].lower()
