@@ -441,6 +441,42 @@
       "source": "asked Jason"
     },
     {
+      "id": "management_experience",
+      "section": "preferences",
+      "question": "What is the largest team you have managed directly?",
+      "why": "Finder uses this answer to rank jobs.",
+      "type": "select",
+      "profile_field": "criteria.management_experience",
+      "required": false,
+      "source": "Finder",
+      "options": [
+        "none",
+        "informal_lead",
+        "managed_1_4",
+        "managed_5_plus"
+      ]
+    },
+    {
+      "id": "skills",
+      "section": "preferences",
+      "question": "Which skills and tools have you used? Finder also uses skills from your selected résumé.",
+      "why": "Finder uses this answer to rank jobs.",
+      "type": "list",
+      "profile_field": "criteria.skills",
+      "required": false,
+      "source": "Finder"
+    },
+    {
+      "id": "domains",
+      "section": "preferences",
+      "question": "Which fields or industries have you worked in?",
+      "why": "Finder uses this answer to rank jobs.",
+      "type": "list",
+      "profile_field": "criteria.domains",
+      "required": false,
+      "source": "Finder"
+    },
+    {
       "id": "dealbreakers",
       "section": "preferences",
       "question": "Any dealbreakers (e.g. overnight shifts) or must-have skills?",

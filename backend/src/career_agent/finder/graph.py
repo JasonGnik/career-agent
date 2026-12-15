@@ -19,7 +19,7 @@ from .levels import posting_level
 from .overlap import overlap_key
 from .outcome import feed_warning, finished_outcome
 from .preferences import eligibility, load_preferences
-from .profile import profile_summary
+from .profile import profile_summary, ranking_profile
 from .ranking import prioritize_titles, signals
 from .sources import BranchBudget
 
@@ -137,7 +137,7 @@ class Branch:
             self.event('dedupe_skip', **identity, reason=skip)
             return
         stats.unique += 1
-        decision = decide(job, g.criteria, g.today)
+        decision = decide(job, g.criteria, g.today, g.profile)
         identity['rule_reasons'] = [r.model_dump() for r in decision.reasons]
         reason = source_rejection(job, g.criteria, g.today)
         if not reason and decision.cut:
@@ -246,6 +246,7 @@ class Finder:
     def run(self):
         c = self.criteria
         c.validate_for_run()
+        self.profile = ranking_profile(c.profile, self.facts)
         unknown = set(c.enabled_routes) - self.sources.keys()
         if unknown:
             raise ValueError('Unknown Finder routes: ' + ', '.join(sorted(unknown)))
@@ -280,7 +281,7 @@ class Finder:
         for branch in branches:
             routes[branch.source.route].add(branch.stats)
         self.event('rank_started')
-        ranked, trimmed = self.backlog.rank(c, self.today)
+        ranked, trimmed = self.backlog.rank(c, self.today, profile=self.profile)
         self.event('rank', ranked=[{'id': r['id'], 'rank': r['rule_rank']} for r in ranked], trimmed=trimmed)
         self.reconcile_costs(routes)
         overall = Stats()

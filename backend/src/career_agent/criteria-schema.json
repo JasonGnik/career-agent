@@ -177,6 +177,43 @@
       }
      }
     },
+    "management_experience": {
+     "$ref": "#/$defs/management_experience",
+     "description": "What is the largest team you have managed directly?",
+     "x-effect": "rank only",
+     "x-when_missing": "keep",
+     "x-ui": "dropdown"
+    },
+    "skills": {
+     "type": "array",
+     "uniqueItems": true,
+     "maxItems": 100,
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^\\S(?:.*\\S)?$"
+     },
+     "description": "Which skills and tools have you used? Finder also uses skills from your selected résumé.",
+     "x-effect": "rank only",
+     "x-when_missing": "keep",
+     "x-ui": "text_chips"
+    },
+    "domains": {
+     "type": "array",
+     "uniqueItems": true,
+     "maxItems": 100,
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^\\S(?:.*\\S)?$"
+     },
+     "description": "Which fields or industries have you worked in?",
+     "x-effect": "rank only",
+     "x-when_missing": "keep",
+     "x-ui": "text_chips"
+    },
     "levels": {
      "type": "object",
      "additionalProperties": false,
@@ -421,7 +458,7 @@
       "minLength": 1,
       "maxLength": 80
      },
-     "description": "Companies to skip, matched by name. The only free-text field.",
+     "description": "Companies to skip, matched by name.",
      "x-effect": "hard cut",
      "x-when_missing": "keep",
      "x-ui": "text_chips"
@@ -718,6 +755,31 @@
      "const": "no_us_authorization",
      "title": "No US work authorization yet",
      "description": "Needs an employer to sponsor a visa to start."
+    }
+   ]
+  },
+  "management_experience": {
+   "type": "string",
+   "oneOf": [
+    {
+     "const": "none",
+     "title": "None",
+     "description": "I have not led a team."
+    },
+    {
+     "const": "informal_lead",
+     "title": "Informal lead",
+     "description": "I led others without direct reports."
+    },
+    {
+     "const": "managed_1_4",
+     "title": "Managed 1–4 people",
+     "description": "I had one to four direct reports."
+    },
+    {
+     "const": "managed_5_plus",
+     "title": "Managed 5+ people",
+     "description": "I had at least five direct reports."
     }
    ]
   },

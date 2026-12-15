@@ -58,7 +58,7 @@ from .finder.ranking import record_feedback, review_score, review_sort_key, sign
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.queue import engine_criteria, latest_run, saved_settings
-from .finder.profile import profile_summary
+from .finder.profile import profile_summary, ranking_profile
 from .store import Store, ident, now
 
 KIND = 'apply_card'
@@ -1066,6 +1066,7 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
 def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None):
     labels = labels_for(store, scope)
     criteria = engine_criteria(saved_settings(store, scope))
+    profile = ranking_profile(criteria.profile, profile_summary(store, scope)['facts'])
     today = as_of or datetime.now(timezone.utc).date()
     with store.db() as db:
         visible = visible_job_ids(db, scope)
@@ -1078,7 +1079,7 @@ def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None):
         for job_id, posting, overall, status in rows:
             if job_id in visible and labels.get(job_id, {}).get('label') != 'no':
                 job = dict(json.loads(posting), overall=overall)
-                decision, excluded = review_decision(job, criteria, today)
+                decision, excluded = review_decision(job, criteria, today, profile)
                 if status == 'new' and excluded:
                     continue
                 job.update(review_score(job, job_id, history), rule_rank=decision.rank)
@@ -1284,6 +1285,7 @@ def cache_prepared_review(store, scope, job_id):
 def deck(store, scope):
     cards = store.all(scope, KIND)
     criteria = engine_criteria(saved_settings(store, scope))
+    profile = ranking_profile(criteria.profile, profile_summary(store, scope)['facts'])
     today = datetime.now(timezone.utc).date()
     labels = labels_for(store, scope)
     with store.db() as db:
@@ -1297,7 +1299,7 @@ def deck(store, scope):
         rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall,feedback FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
         assessments = {}
         found_jobs, outside = [], set()
-        tags = company_tags(db, scope, criteria.profile.company_history_tags)
+        tags = company_tags(db, scope, profile.company_history_tags)
         decisions = {}
         filtered = set()
         by_id = {card['finder_id']: card['job'] for card in cards}
@@ -1308,7 +1310,7 @@ def deck(store, scope):
             if job_id not in visible or job_id in rejected:
                 continue
             job = json.loads(posting)
-            decision, excluded = review_decision(job, criteria, today)
+            decision, excluded = review_decision(job, criteria, today, profile)
             if job_id in by_id:
                 decisions[job_id] = decision
                 if status == 'new' and criteria.rule_profile and decision.cut:

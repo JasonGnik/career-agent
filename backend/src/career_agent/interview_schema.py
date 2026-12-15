@@ -13,6 +13,7 @@ LABELS = {
     'travel.cut_above': 'Maximum travel', 'travel.rank_lower_above': 'Prefer travel up to',
     'travel.read_range_as': 'Travel ranges', 'years.experience': 'Years of experience',
     'years.stretch': 'Extra years', 'years.read_range_as': 'Experience ranges',
+    'management_experience': 'Management experience', 'skills': 'Skills', 'domains': 'Domains',
     'levels.keep': 'Levels', 'levels.family_limits': 'Family limits',
     'families.wanted': 'Wanted roles', 'families.nearby': 'Nearby roles',
     'families.excluded': 'Excluded roles', 'families.unlisted_action': 'Other roles',
@@ -85,7 +86,8 @@ FIELDS = {
 }
 for group, paths in (
     ('Roles', 'families.wanted families.nearby families.excluded families.unlisted_action levels.keep levels.family_limits employment_types'),
-    ('Experience', 'years.experience years.stretch years.read_range_as degree.held degree.equivalent_experience_ok'),
+    ('Experience', 'years.experience years.stretch years.read_range_as management_experience skills domains '
+                   'degree.held degree.equivalent_experience_ok'),
     ('Location and pay', 'locations.tiers work_modes pay.minimum_annual_usd travel.cut_above travel.rank_lower_above travel.read_range_as'),
     ('Eligibility', 'work_authorization.status work_authorization.needs_sponsorship clearance.held clearance.will_obtain'),
     ('Search settings', 'posting_age skip company_history_tags excluded_companies ranking.order'),
@@ -145,7 +147,7 @@ def conflicts(values):
 def build_profile(values, profile_id='local', version='1.0.0'):
     criteria = {}
     for key in LABELS:
-        if key not in values:
+        if key not in values or (key in ('skills', 'domains') and not values[key]):
             continue
         parent, sep, leaf = key.partition('.')
         if sep:

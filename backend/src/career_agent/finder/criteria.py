@@ -235,7 +235,7 @@ def record(posting: dict) -> JobRecord:
     return JobRecord(**fields)
 
 
-def decide(job: JobRecord, criteria: Criteria, today: date):
+def decide(job: JobRecord, criteria: Criteria, today: date, profile: Profile | None = None):
     from .facts import extract, remote_region_match
     from .rules import evaluate
     facts = extract(job, today.date() if isinstance(today, datetime) else today)
@@ -246,7 +246,7 @@ def decide(job: JobRecord, criteria: Criteria, today: date):
                    if facts.places != ('other',) or country_name(r).casefold() != 'united states']
         if not criteria.remote_regions or (regions and remote_region_match(job.location, regions) is not False):
             facts = replace(facts, places=('remote_us' if criteria.remote_regions else 'remote_worldwide',))
-    return evaluate(facts, criteria.profile)
+    return evaluate(facts, profile or criteria.profile)
 
 
 def rejection(job: JobRecord, criteria: Criteria, today: date):

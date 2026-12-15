@@ -16,7 +16,10 @@ from .profile_facts import _replace, _save_correction, profile_facts
 from .profile_projection import application_evidence, project_application, usable
 from .store import now
 
-OPTIONAL = set(application_intake.APP_KEYS) | {'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement'}
+OPTIONAL = set(application_intake.APP_KEYS) | {
+    'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement',
+    'management_experience', 'skills', 'domains',
+}
 APP_KEYS = {
     **application_intake.APP_KEYS,
     'email': 'identity.email', 'phone': 'identity.phone', 'city': 'identity.city',

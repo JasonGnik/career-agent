@@ -5,6 +5,7 @@ from pydantic import BaseModel, JsonValue
 
 from .affinity import affinity
 from .job_key import company_slug
+from .qualifications import management_gap, skill_fit
 from .rule_profile import BUCKETS, CLEARANCES, DEGREES, LEVELS, Profile
 
 if TYPE_CHECKING:
@@ -144,13 +145,30 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
         'level_fit': _level_distance(job, profile),
     }
     order = profile.ranking.order.copy()
+    skills = profile.skills + profile.domains
+    fit_keys = []
+    if profile.management_experience is not None:
+        ranks['management_fit'] = management_gap(job.management, profile.management_experience)
+        fit_keys.append('management_fit')
     if years:
-        # A known fit precedes missing evidence, then progressively larger stretches.
-        ranks['years_fit'] = 1 if ask is None else 0 if ask <= years.experience else 1 + ask - years.experience
+        ideal = max((r.low for r in job.year_requirements if r.preferred), default=0)
+        gap = 1 if ask is None else 0 if ask <= years.experience else 1 + ask - years.experience
+        ranks['years_fit'] = gap + max(0, ideal - max(ask or 0, years.experience)) / 2
+    if skills:
+        fit = skill_fit(job.required_skills, skills)
+        if years:
+            # Cap the credit so a long list of matches cannot erase a large experience gap.
+            ranks['qualification_fit'] = max(-3, fit) + ranks['years_fit']
+            fit_keys.extend(['qualification_fit', 'years_fit'])
+        ranks['skill_fit'] = fit
+        fit_keys.append('skill_fit')
+    elif years:
         if len(order) > 1 and order[-1] == 'newer_posting':
             order.insert(-1, 'years_fit')
         else:
             order.append('years_fit')
+    position = order.index('family_stance') + 1 if 'family_stance' in order else len(order)
+    order[position:position] = fit_keys
     for position, name in enumerate(order):
         reasons.append(Reason(rule=name, fact=ranks[name], setting={'position': position}, action='rank'))
     return Decision(rank=tuple(ranks[key] for key in order), reasons=reasons)

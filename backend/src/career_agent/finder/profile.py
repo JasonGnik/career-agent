@@ -7,9 +7,16 @@ from ..profile_facts import profile_facts
 from ..profile_import import EMAIL, PHONE
 from ..profile_projection import usable
 from ..relevance import qualifications
+from .rule_profile import Profile
 
 NO_PROFILE = 'Upload your resume first. Finder uses it to prioritize search results.'
 OTHER_PHONE = re.compile(r'(?<!\w)(?:\+\d(?:[ ().-]*\d){7,14}|\d{10,11})(?!\w)')
+
+
+def ranking_profile(profile: Profile, facts: list[dict]) -> Profile:
+    """Use selected résumé skills for this ranking without copying them into saved answers."""
+    skills = [f['value'] for f in facts if f['key'].startswith('skills.') and isinstance(f['value'], str)]
+    return profile.model_copy(update={'skills': list(dict.fromkeys(profile.skills + skills))})
 
 
 def judge_facts(rows):

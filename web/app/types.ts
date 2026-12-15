@@ -31,6 +31,9 @@ export type FinderRules = {
   work_modes: string[];
   travel: {cut_above: string; rank_lower_above: string; read_range_as: string};
   years: {experience: number; stretch: number; read_range_as: string} | null;
+  management_experience?: 'none' | 'informal_lead' | 'managed_1_4' | 'managed_5_plus';
+  skills?: string[];
+  domains?: string[];
   levels: {keep: string[]; family_limits: {family: string; max_level: string}[]};
   families: {wanted: string[]; nearby: string[]; excluded: string[]; unlisted_action: string};
   pay: {minimum_annual_usd: number};
@@ -50,7 +53,7 @@ export type FinderCriteria = {
 };
 export type RuleOption = {const: string; title: string; description?: string};
 export type RuleCatalog = Record<'place' | 'mode' | 'level' | 'travel_bucket' | 'range_reading' | 'job_family' |
-  'unlisted_action' | 'authorization_status' | 'clearance_level' | 'degree_level' | 'employment_type' |
+  'management_experience' | 'unlisted_action' | 'authorization_status' | 'clearance_level' | 'degree_level' | 'employment_type' |
   'skip_status' | 'posted_window' | 'rank_key' | 'history_tag', {oneOf: RuleOption[]}>;
 export type FinderOptions = {
   roles: Record<string, string[]>; routes: Record<string, string>;

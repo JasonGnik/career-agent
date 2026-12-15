@@ -15,6 +15,7 @@ from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
 from .ranking import record_feedback, review_score, review_sort_key, signals
 from .model import Scores, verdict_band
+from .profile import profile_summary, ranking_profile
 
 SEEN = 'already considered in this run'
 LISTED = 'already in your list'
@@ -67,9 +68,9 @@ def visible_job_ids(db, scope, *, include_history=False):
     return ids if include_history else ids - rejected_ids(db, scope)
 
 
-def review_decision(posting, criteria, today):
+def review_decision(posting, criteria, today, profile):
     job = record(posting)
-    decision = decide(job, criteria, today)
+    decision = decide(job, criteria, today, profile)
     excluded = source_rejection(job, criteria, today) or ((criteria.target_roles or criteria.rule_profile) and decision.cut)
     return decision, bool(excluded)
 
@@ -290,11 +291,13 @@ class Backlog:
             return db.execute('SELECT count(*) FROM finder_jobs WHERE scope=? AND run_id=? AND id<=?',
                               (self.scope, run_id, job_id)).fetchone()[0]
 
-    def rank(self, criteria, today, *, trim=True):
+    def rank(self, criteria, today, *, trim=True, profile=None):
+        if profile is None:
+            profile = ranking_profile(criteria.profile, profile_summary(self.store, self.scope)['facts'])
         with self.store.db() as db:
             rows = []
             visible = visible_job_ids(db, self.scope)
-            tags = company_tags(db, self.scope, criteria.profile.company_history_tags)
+            tags = company_tags(db, self.scope, profile.company_history_tags)
             history = signals(db, self.scope, today)
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                      (self.scope,)):
@@ -302,7 +305,7 @@ class Backlog:
                     continue
                 row = dict(stored)
                 posting = json.loads(row.pop('posting'))
-                decision, excluded = review_decision(posting, criteria, today)
+                decision, excluded = review_decision(posting, criteria, today, profile)
                 if row['status'] == 'new' and excluded:
                     continue
                 row.update(posting, posting_level=asdict(posting_level(posting)))
