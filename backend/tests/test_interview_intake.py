@@ -23,6 +23,25 @@ def edit(client, **values):
     return client.post(URL, json={'edits': values}).raise_for_status().json()
 
 
+def test_reload_restores_raw_replies_feedback_and_only_current_chips(client):
+    assert client.get(URL).json()['turns'] == []
+    first = {'prompt': 'Where do you live now?', 'focus': 'city', 'text': 'Well, I live in Denver.'}
+    result = client.post(URL, json=first).raise_for_status().json()
+    assert 'city' in result['turns'][0]['changes']
+    correction = {'prompt': 'Edit home city', 'edits': {'city': 'Boulder'}, 'message': 'Home city updated'}
+    client.post(URL, json=correction).raise_for_status()
+    missed = {'prompt': 'Which roles?', 'text': 'Hmm, I’m thinking.'}
+    client.post(URL, json=missed).raise_for_status()
+    assert client.post(URL, json={'edits': {'picks': -5}, 'message': 'Invalid edit'}).status_code == 422
+    saved = client.get(URL).json()
+    assert saved['values']['city'] == 'Boulder'
+    original, edit_turn, attempt = saved['turns']
+    assert original == dict(prompt=first['prompt'], message=first['text'], changes=[], feedback='')
+    assert edit_turn == dict(prompt=correction['prompt'], message=correction['message'], changes=['city'], feedback='')
+    assert attempt['message'] == missed['text']
+    assert 'didn’t catch' in attempt['feedback']
+
+
 def test_confirm_required_for_finder_deck_and_application_answers(client):
     store = client.app.state.store
     client.post('/profile/import/resume', files={'file': ('resume.txt', RESUME.read_bytes(), 'text/plain')}).raise_for_status()
@@ -48,6 +67,8 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
     client.post(URL, json=confirm).raise_for_status()
     saved = client.get(URL).json()
     assert saved['confirmed'] and not saved['missing']
+    assert saved['turns'] == data['turns']
+    assert saved['turns'][-1]['message'] == message
     VALIDATOR.validate(saved['profile'])
     assert saved['profile']['profile_version'] == '1.0.0'
     assert saved['values']['period'] == 'day' and saved['values']['picks'] == 12
@@ -123,3 +144,14 @@ def test_defer_and_clarify_without_losing_other_details(client):
     assert state['values']['city'] == 'Austin'
     result = client.post(URL, json={'focus': 'willing_to_relocate', 'text': 'Nope'}).raise_for_status().json()
     assert not result['issues'] and result['values']['willing_to_relocate'] is False
+
+
+def test_spoken_correction_after_question_advances(client):
+    for original, correction, key, expected in (
+        ('I live in Seattle.', 'Actually, make that Portland.', 'city', 'Portland'),
+        ('Minimum salary $90,000.', 'Actually make that $105,000.', 'pay.minimum_annual_usd', 105000),
+    ):
+        client.post(URL, json={'text': original}).raise_for_status()
+        result = client.post(URL, json={'text': correction, 'focus': 'legal_name'}).raise_for_status().json()
+        assert result['values'][key] == expected
+        assert 'legal_name' not in result['edited']

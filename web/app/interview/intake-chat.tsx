@@ -3,13 +3,13 @@ import { useRouter } from 'next/navigation';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { CommandBar } from '../shell';
-import { useDictation } from './dictate';
+import { useDictation, useReadAloud } from './dictate';
 import { displayValue, FieldEditor, type Intake } from './intake-fields';
 import './intake.css';
 
 const endpoint = '/profile/intake';
-type Turn = { prompt: string; message: string; changes: string[]; feedback: string };
-type Entry = { text: string; focus?: string } | { edits: Record<string, unknown> } | { confirm: true };
+type Entry = { text: string; focus?: string } | { edits: Record<string, unknown>; message: string }
+  | { confirm: true; message?: string } | { message: string; resume_changes?: string[] };
 
 function byGroup(data: Intake, keys: string[]) {
   const groups = new Map<string, string[]>();
@@ -98,7 +98,7 @@ function question(data: Intake, keys: string[]) {
 export function IntakeChat() {
   const router = useRouter();
   const [data, setData] = useState<Intake>();
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const turns = data?.turns ?? [];
   const [editing, setEditing] = useState<string>();
   const [extra, setExtra] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -125,7 +125,7 @@ export function IntakeChat() {
   }, []);
   useEffect(() => {
     if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
-  }, [editing, turns, extra, error]);
+  }, [editing, data, extra, error]);
 
   const pending = [...new Set([...Object.keys(data?.issues ?? {}), ...data?.missing ?? []])];
   const ready = !pending.length;
@@ -142,30 +142,21 @@ export function IntakeChat() {
     first && !data.issues[focus] ? 'Tell me about yourself and the job you want. You can include your contact details in the same reply.' :
     question(data, questions);
 
-  function remember(result: Intake, message: string, changes: string[], feedback = '') {
+  async function post(entry: Entry, resumeVoice = false, topic?: string[]) {
+    const result = await api<Intake>(endpoint, { method: 'POST', body: JSON.stringify({ ...entry, prompt }) });
+    if ('confirm' in entry && result.confirmed) {
+      router.push('/finder');
+      return;
+    }
+    if ('text' in entry || topic) setAnswer('');
+    listenNext.current = resumeVoice;
     setData(result);
     setEditing(undefined);
-    setExtra(result.optional.filter(id => optional.includes(id) ||
+    setExtra(topic ?? result.optional.filter(id => optional.includes(id) ||
       (optional.length && !data?.fields[id] && result.fields[id].group === group)));
-    setTurns(prev => [...prev.map(turn => ({
-      ...turn, changes: turn.changes.filter(key => key in result.values && !changes.includes(key)),
-    })), { prompt, message, feedback, changes: changes.filter(key => key in result.values) }]);
   }
-  function send(entry: Entry, message: string, resumeVoice = false) {
-    void run(async () => {
-      const result = await api<Intake>(endpoint, { method: 'POST', body: JSON.stringify(entry) });
-      if ('confirm' in entry && result.confirmed) {
-        router.push('/finder');
-        return;
-      }
-      if ('text' in entry) setAnswer('');
-      listenNext.current = resumeVoice;
-      const changes = result.changed ?? [];
-      const deferred = focus && result.missing.includes(focus) && result.missing[0] !== focus;
-      const missed = !changes.length && !Object.keys(result.issues).length;
-      const retry = deferred ? 'We can come back to that.' : 'I didn’t catch a new detail. Try naming the field or choose one below.';
-      remember(result, message, changes, missed ? retry : '');
-    });
+  function send(entry: Entry, resumeVoice = false, topic?: string[]) {
+    void run(() => post(entry, resumeVoice, topic));
   }
   function submit(text: string, resumeVoice = false) {
     if (!text.trim()) return;
@@ -175,22 +166,20 @@ export function IntakeChat() {
       const spoken = (phrase: string) => phrase.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
       const topic = data.optional.filter(id => spoken(data.fields[id].group) === spoken(command));
       if (topic.length || (optional.length && ['skip', 'pass', 'back to review'].includes(command))) {
-        setExtra(topic.length || command === 'back to review' ? topic : optional.slice(1));
-        setAnswer('');
-        listenNext.current = resumeVoice;
-        setTurns(prev => [...prev, { prompt, message: text, changes: [], feedback: '' }]);
+        send({ message: text }, resumeVoice, topic.length || command === 'back to review' ? topic : optional.slice(1));
         return;
       }
     }
-    if (ready && !editing && /^confirm profile[.,!?]?$/i.test(text.trim())) send({ confirm: true }, text);
-    else send({ text: text.trim(), focus }, text, resumeVoice);
+    if (ready && !editing && /^confirm profile[.,!?]?$/i.test(text.trim())) send({ confirm: true, message: text });
+    else send({ text, focus }, resumeVoice);
   }
-  const { mic, recording, toggle } = useDictation(answer, setAnswer, text => submit(text, handsFree));
+  const { mic, recording, toggle } = useDictation(answer, setAnswer, text => submit(text, handsFree), handsFree);
+  const { speaking, talkToMe } = useReadAloud(prompt, turns.length);
   useEffect(() => {
-    if (!listenNext.current || busy || recording) return;
+    if (!listenNext.current || busy || recording || speaking) return;
     listenNext.current = false;
     if (handsFree && !document.hidden) toggle();
-  }, [busy, handsFree, recording, toggle]);
+  }, [busy, handsFree, recording, speaking, toggle]);
   useEffect(() => {
     if (recording && input.current) input.current.scrollTop = input.current.scrollHeight;
   }, [recording, answer]);
@@ -205,8 +194,7 @@ export function IntakeChat() {
       const result = await api<Intake>(endpoint);
       const changes = Object.keys(result.values).filter(id =>
         JSON.stringify(result.values[id]) !== JSON.stringify(data?.values[id]));
-      remember(result, file.name, changes, changes.length ? 'I found these details in your résumé.' :
-        'I imported your résumé. It didn’t add any new details here.');
+      await post({ message: file.name, resume_changes: changes });
     });
   }
 
@@ -236,7 +224,7 @@ export function IntakeChat() {
         <section aria-label="Interview conversation" aria-busy={busy}>
           <div className="intake-thread" role="log" aria-label="Messages" ref={chat}>
             {turns.map((turn, index) => <Fragment key={index}>
-              <div className="intake-agent"><p>{turn.prompt}</p></div>
+              {turn.prompt && <div className="intake-agent"><p>{turn.prompt}</p></div>}
               <p className="intake-reply"><span className="sr-only">You </span><span>{turn.message}</span></p>
               {(turn.feedback || !!turn.changes.length) && <div className="intake-agent">
                 {turn.feedback && <p>{turn.feedback}</p>}
@@ -247,12 +235,12 @@ export function IntakeChat() {
               <div className="intake-byline">Career Agent <span>{group || 'Review'}</span></div>
               {editing ? <FieldEditor key={editing} data={data} id={editing} busy={locked}
                 close={() => setEditing(undefined)} save={value =>
-                  send({ edits: { [editing]: value } }, data.fields[editing].label + (value == null ? ' reset' : ' updated'))} /> : <>
+                  send({ edits: { [editing]: value }, message: data.fields[editing].label + (value == null ? ' reset' : ' updated') })} /> : <>
                 <p role={data.issues[focus] ? 'alert' : undefined}>{prompt}</p>
                 {!!questions.length && <>
                   {first && <p>Upload your résumé whenever you like. Tap any detail to edit it.</p>}
                   {focus.startsWith('eeo_') && <button className="interview-link" disabled={locked}
-                    onClick={() => send({ edits: { [focus]: 'Decline to answer' } }, 'Prefer not to say')}>Prefer not to say</button>}
+                    onClick={() => send({ edits: { [focus]: 'Decline to answer' }, message: 'Prefer not to say' })}>Prefer not to say</button>}
                   <div className="intake-options">{questions.map(chip)}</div>
                   {ready && <div className="intake-actions">
                     <button className="interview-link" disabled={locked} onClick={() => setExtra(optional.slice(1))}>Skip this question</button>
@@ -269,7 +257,7 @@ export function IntakeChat() {
                         onClick={() => setExtra(ids)}><Plus size={14} />{name}</button>)}
                     </div>
                   </>}
-                  <button className="primary-button" disabled={locked || !!answer.trim()} onClick={() => send({ confirm: true }, '')}>
+                  <button className="primary-button" disabled={locked || !!answer.trim()} onClick={() => send({ confirm: true })}>
                     Confirm profile and open Finder <ArrowRight size={16} />
                   </button>
                 </>}
@@ -305,14 +293,18 @@ export function IntakeChat() {
                     if (file) upload(file);
                   }} />
               </label>
-              {mic()}
+              {!speaking && mic()}
               <label className="intake-hands-free">
                 <input type="checkbox" checked={handsFree} disabled={recording}
                   onChange={event => setHandsFree(event.target.checked)} /> Keep listening between replies
               </label>
+              {talkToMe(recording)}
               <button type="submit" className="primary-button" disabled={recording || !answer.trim()}>Send answer <ArrowUp size={16} /></button>
             </fieldset>
-            <small role="status">{recording ? 'Listening. Say “send answer” or “stop dictation”.' :
+            <small role="status">{speaking ? 'Reading the question aloud. Uncheck Talk to me to stop.' :
+              recording && handsFree ? 'Listening. Pause for two seconds or say “next” or “send answer”. Say “stop dictation” to edit.' :
+              recording ? 'Listening. Say “send answer” or “stop dictation”.' :
+              handsFree ? 'Dictate, then pause or say “next” to send. Your browser may send audio to its speech service.' :
               'Say “send answer” to reply. Your browser may send audio to its speech service.'}</small>
           </form>
         </section>}
