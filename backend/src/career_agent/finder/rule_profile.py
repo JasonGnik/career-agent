@@ -52,7 +52,8 @@ class Locations(Settings):
 class Travel(Settings):
     cut_above: Bucket = 't61_100'
     rank_lower_above: Bucket = 't61_100'
-    read_range_as: RangeReading = 'high_end'
+    # Preserve saved interview answers on round trip. Finder always uses the low end.
+    read_range_as: RangeReading = 'low_end'
 
     @model_validator(mode='after')
     def check_order(self):
@@ -86,7 +87,7 @@ class Families(Settings):
     wanted: Choices[Family] = []
     nearby: Choices[Family] = []
     excluded: Choices[Family] = []
-    unlisted_action: Literal[*OPTIONS['unlisted_action']] = 'keep_ranked_last'
+    unlisted_action: Literal[*OPTIONS['unlisted_action'], 'cut', 'keep_ranked_last'] = 'rank_lower'
 
     @model_validator(mode='after')
     def disjoint(self):

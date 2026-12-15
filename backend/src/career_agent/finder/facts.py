@@ -53,14 +53,27 @@ def _phrases(key):
 
 TITLES = _phrases('x-title_words')
 DUTIES = _phrases('x-duty_words')
+CUSTOMER_WORK = re.compile(r' (?:customers?|partners?|clients?) facing | (?:with|for) (?:customers|partners|clients) ')
 
 
 def job_families(title: str, description: str = '') -> tuple[str, ...]:
     name = _words(title)
+    if ' program manager ' in name:
+        if ' deployment ' in name or ' onboarding ' in name:
+            return ('implementation_onboarding',)
+        if ' customer ' in name:
+            return ('customer_success',)
     matches = tuple(family for family, terms in TITLES.items() if any(term in name for term in terms))
-    if matches or not description:
+    if matches and ' applied ai engineer ' not in name:
         return matches
     body = _words(description)
+    if ' ai engineer ' in name:
+        if CUSTOMER_WORK.search(name) or CUSTOMER_WORK.search(body):
+            return ('forward_deployed_engineer',)
+        if any(term in body for term in DUTIES['data_scientist_ml']):
+            return ('data_scientist_ml',)
+    if matches or not description:
+        return matches
     scores = {family: sum(term in body for term in terms) for family, terms in DUTIES.items()}
     best = max(scores.values())
     return tuple(family for family, score in scores.items() if score == best and score)
@@ -132,6 +145,47 @@ def remote_region_match(location: str, regions: list[str]) -> bool | None:
     return False
 
 
+FOREIGN_REGION = re.compile(
+    r'\b(?:EMEA|APAC|LATAM|EU|Europe|Asia|Africa|Latin America|South America|'
+    r'London|Ontario|Vancouver,? BC|Haryana)\b', re.I)
+OTHER_COUNTRY = re.compile(r'\b(?:(?<!new )Mexico|Costa Rica|Philippines|China|Poland|Belgium)\b', re.I)
+US_SUFFIX = re.compile(r'(?<!-)\s(?:' + '|'.join(US_CODES | US_STATES) + r')$')
+
+
+def outside_us(job: JobRecord, mode: str | None) -> bool:
+    from .criteria import ISO_ALPHA2
+
+    site = job.source_location or job.location
+    if job.country_codes and 'us' not in job.country_codes:
+        return mode == 'remote' or label_country(site) != 'United States'
+    # Older Freehire records appended country facets to the employer's site label.
+    if job.source_location is None and job.board == 'freehire':
+        primary, *facets = site.split('; ')
+        if facets and all(re.fullmatch('[a-z]{2}', f) or label_country(f) == f for f in facets):
+            if all(f in ISO_ALPHA2 and f != 'us' for f in facets):
+                return True
+            if len(facets) > 1 or facets == ['United States']:
+                site = primary
+    if USA.search(_words(site)) or WORLD.search(site) or STATE.search(site) or US_SUFFIX.search(site):
+        return False
+    alternatives = re.split(r'[;/|&]|\b(?:or|and)\b', site, flags=re.I)
+    if len(alternatives) > 1 and any(
+            metros(part) or label_country(part) == 'United States' for part in alternatives):
+        return False
+    if re.search(r',\s*[A-Z]{2}$', site) and site[-2:].lower() in ISO_ALPHA2:
+        return True
+    if metros(site) and not OTHER_COUNTRY.search(site):
+        return False
+    if OTHER_COUNTRY.search(site) or FOREIGN_REGION.search(site) or re.search(r'\bRemote - IN\b', site):
+        return True
+    for part in re.split(r'[,;/|()]|\s+[-–—]\s+', REMOTE.sub('', site)):
+        name = re.sub(r'^(?:in|within) (?:the )?', '', part.strip(' -–—:'), flags=re.I)
+        country = label_country(re.sub(r'\s+(?:home )?office$', '', name, flags=re.I))
+        if country and country != 'United States':
+            return True
+    return False
+
+
 def work_sites(job: JobRecord) -> tuple[tuple[str, ...], str | None]:
     description = job.description.replace('*', '')
     location = job.location
@@ -163,6 +217,8 @@ def work_sites(job: JobRecord) -> tuple[tuple[str, ...], str | None]:
         mode = 'on_site'
     elif REMOTE.search(location) and not mode:
         mode = 'remote'
+    if outside_us(job, mode):
+        return ('other',), mode
     if mode == 'remote':
         places = metros('Remote ' + location)
         remote = tuple(p for p in places if p.startswith('remote_'))
@@ -170,11 +226,8 @@ def work_sites(job: JobRecord) -> tuple[tuple[str, ...], str | None]:
             return remote, mode
         if 'us' in job.country_codes:
             return ('remote_us',), mode
-        country = label_country(REMOTE.sub('', location).strip(' -–—(),:'))
-        if job.country_codes or country or re.search(r'\b(?:EMEA|APAC|Remote - IN)\b', location):
-            return ('other',), mode
         return (), mode
-    site = '; '.join(sites) if sites else location
+    site = '; '.join(sites) if mandatory_site or not location else location
     cities = tuple(p for p in metros(site) if not p.startswith('remote_'))
     if cities:
         return cities, mode
@@ -232,7 +285,7 @@ def travel_range(text: str) -> tuple[int, int] | None:
             if low <= high <= 100:
                 bands.append((low, high))
     if bands:
-        return max(bands, key=lambda band: band[1])
+        return max(bands)
     if re.search(r'\b(?:no travel|travel:? (?:none|not required))\b', text, re.I):
         return 0, 0
     return None
@@ -240,23 +293,31 @@ def travel_range(text: str) -> tuple[int, int] | None:
 
 MONEY = re.compile(
     rf'(?:US\$|USD|\$)\s*(?:up to\s*)?({AMOUNT})(?:\s*(?:[-–—]|to)\s*(?:US\$|USD|\$)?\s*({AMOUNT}))?', re.I)
-PAY = re.compile(r'\b(?:salary|pay|base|compensation|annual(?:ly)?|year(?:ly)?|hour(?:ly)?|hr|yr)\b', re.I)
+PAY = re.compile(r'\b(?:salary|pay|base|compensation|wages?|hourly rate)\b', re.I)
 FOREIGN = re.compile(r'\b(?:CAD|AUD|NZD|SGD|HKD|EUR|GBP)\b|(?:CA|AU|HK)\$', re.I)
-NON_PAY = re.compile(r'\b(?:bonuses|bonus|budget|stipend|allowance|coverage|benefits|revenue|funding|raised)\b', re.I)
+NON_PAY = re.compile(
+    r'\b(?:bonuses|bonus|budget|stipend|allowance|coverage|benefits?|revenue|funding|raised|'
+    r'tuition|reimbursement|education(?:al)?|relocation|insurance)\b', re.I)
 OPEN_PAY = re.compile(r'(?:starts? at|starting at|from|floor|minimum(?: of)?|at least)\s*:?\s*$', re.I)
 
 
 def pay_ceiling(salary: str | None, text: str) -> float | None:
     for source, structured in ((salary or '', True), (text, False)):
         offers = []
+        # A pay range heading often sits directly above the amounts.
+        source = re.sub(r'\b((?:salary|pay|compensation)(?: range)?[ *:]*)\n\s*(?=US\$|USD|\$)',
+                        r'\1 ', source, flags=re.I)
         for line in re.split(r'\n|(?<=[.!?])\s+', source):
             if FOREIGN.search(line) or (not structured and not PAY.search(line)):
                 continue
             for match in MONEY.finditer(line):
                 before, after = line[:match.start()], line[match.end():]
-                if NON_PAY.search(before[-40:]) or (not match[2] and OPEN_PAY.search(before)):
+                qualifier = re.split(r'[,;+]|\b(?:plus|and)\b', after, maxsplit=1, flags=re.I)[0]
+                if NON_PAY.search(before) or NON_PAY.search(qualifier):
                     continue
-                if re.match(r'\s*(?:\+|or more|and up|[mb]\b|(?:sign[- ]on )?bonus|[-–—])', after, re.I):
+                if not match[2] and OPEN_PAY.search(before):
+                    continue
+                if re.match(r'\s*(?:\+|or more|and up|[mb]\b|[-–—])', after, re.I):
                     continue
                 high = amount(match[2] or match[1])
                 if re.search(r'\b(?:hour(?:ly)?|hr)\b', after[:18] + ' ' + before[-18:], re.I):
@@ -274,13 +335,17 @@ CLEARANCE = re.compile(
 DEGREE = re.compile(r"\b(associate|bachelor|master|ph\.?d|doctoral|doctorate)(?:['’]?s)?\b", re.I)
 NEEDED = re.compile(r'\b(?:must|requires?|required|mandatory|minimum|hold|active|possess|ability to obtain)\b', re.I)
 OPTIONAL_REQUIREMENT = re.compile(r"\b(?:may|might|could|not|never|no|optional|doesn't|don't)\b", re.I)
+REQUIRED_HEADING = re.compile(
+    r'(?:requirements(?: and qualifications)?|(?:required|minimum|basic) (?:qualifications|requirements|skills))', re.I)
+DEGREE_REQUIRED = re.compile(
+    r'\b(?:must (?:have|hold|possess)|requires?|required|mandatory|minimum(?!\s+\d)|requirements?(?=:))\b', re.I)
 
 
 def credentials(text: str) -> dict:
     text = re.sub(r'\bU\.S\.(?:A\.)?', 'US', text.replace('*', ''), flags=re.I)
     facts = {}
     degrees, clearances = [], []
-    preferred = False
+    section = None
     for clause in re.split(r'\n|;|(?<=[.!?])\s+', text):
         if not clause.strip():
             continue
@@ -289,9 +354,16 @@ def credentials(text: str) -> dict:
             facts['sponsorship'] = False
         elif SPONSOR_OFFERED.fullmatch(clause.strip(' .')):
             facts['sponsorship'] = True
-        if re.fullmatch(r'\s*(?:preferred|desired|bonus|required|minimum|basic) (?:qualifications|requirements|skills):?\s*', clause, re.I):
-            preferred = bool(OPTIONAL.search(clause))
-        if preferred or OPTIONAL.search(clause):
+        heading = clause.strip(' :\t')
+        if REQUIRED_HEADING.fullmatch(heading):
+            section = 'required'
+        elif re.fullmatch(r'(?:preferred|desired|bonus|nice to have)(?: qualifications| requirements| skills)?',
+                          heading, re.I):
+            section = 'preferred'
+        elif re.fullmatch(r'(?:benefits|compensation(?: and benefits)?|what we offer|responsibilities|about us)',
+                          heading, re.I):
+            section = None
+        if section == 'preferred' or OPTIONAL.search(clause):
             continue
         if mandatory(citizenship_requirement('united states'), clause):
             facts['citizen_required'] = True
@@ -310,7 +382,7 @@ def credentials(text: str) -> dict:
                 clearances.append(level)
                 if re.search(r'\bobtain\b', clause, re.I):
                     facts['clearance_sponsored'] = True
-        if NEEDED.search(clause) or re.search(r'\bdegree\b', clause, re.I):
+        if section == 'required' or DEGREE_REQUIRED.search(clause):
             for match in DEGREE.finditer(clause):
                 tag = match[1].casefold()
                 if tag in ('associate', 'master') and not re.search(
@@ -335,13 +407,13 @@ def extract(job: JobRecord, today: date) -> JobFacts:
     from .criteria import age_days
 
     places, mode = work_sites(job)
-    employment = _words((job.employment_type or '').partition('(')[0]).replace(' ', '')
+    employment = re.sub(r'\(\s*\d[\d .–-]*(?:hours?|hrs?)\b[^()]*\)$', '', job.employment_type or '', flags=re.I)
     return JobFacts(
         company=job.company, places=places, mode=mode,
         years=years_required(job.description, job.experience_years_min),
         travel=travel_range(job.description + '\n' + job.location),
         families=job_families(job.title, job.description), level=site_level(job.site_seniority),
         pay=pay_ceiling(job.salary, job.description),
-        employment_type=EMPLOYMENT.get(employment), age_days=age_days(job.posted_at, today),
+        employment_type=EMPLOYMENT.get(_words(employment).replace(' ', '')), age_days=age_days(job.posted_at, today),
         **credentials(job.title + '\n' + job.description),
     )
