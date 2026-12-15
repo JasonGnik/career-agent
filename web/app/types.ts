@@ -25,7 +25,6 @@ export type ProfileFact = {
   created_at: string; updated_at: string;
 };
 export type CandidateProfile = { facts: ProfileFact[]; conflicts: Record<string, string[]> };
-export type InterviewQuestion = { id: string; category: string; prompt: string; needs_clarification: boolean };
 export type FinderRules = {
   locations: {tiers: string[][]};
   work_modes: string[];

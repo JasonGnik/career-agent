@@ -9,6 +9,7 @@ export type Settings = {
   codex_available: boolean;
   model_provider: keyof typeof providers | null;
   openai_model: string;
+  gemini_key_set?: boolean;
   openai_key_set: boolean;
   anthropic_key_set: boolean;
   tavily_key_set: boolean;
@@ -163,6 +164,10 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
             placeholder={settings.tavily_key_set ? 'Set' : 'Not set'} />
         </label>
       </div>
+      <label>Gemini API key · Interview only
+        <input name="gemini_api_key" type="password" autoComplete="new-password" disabled={locked('gemini_api_key')}
+          placeholder={settings.gemini_key_set ? 'Set' : 'Not set'} />
+      </label>
       <p>Keys are stored locally. Leave blank to keep a saved key. Tavily adds Greenhouse and Ashby search.</p>
       <h2>Spending limits</h2>
       <div className="settings-pair">
@@ -186,7 +191,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         ? (live ? 'Save to enable live calls.' : 'Save to pause live calls.')
         : (live ? 'Live calls are enabled.' : 'Live calls are paused.')}
         {' '}Live mode lets the model process your résumé and draft answers. It does not enable submission.</p>
-      {confirm && <p role="alert">Enable live mode for {provider && providers[provider]}? Your profile and application details may be sent to the provider. Paid calls can incur charges up to your limits.</p>}
+      {confirm && <p role="alert">Enable live mode for {provider && providers[provider]}? Your profile and application details may be sent to the provider. Interview calls and résumé extraction are billed separately outside these limits.</p>}
       <div className="settings-actions">
         <button type="submit" disabled={settings.read_only}>
           {busy === 'save' ? 'Saving…' : confirm ? 'Confirm and save' : 'Save settings'}

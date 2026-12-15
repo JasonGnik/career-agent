@@ -95,6 +95,44 @@ def find(page, store):
     ))).to_be_visible()
 
 
+def simulated_call(socket):
+    answers = {
+        'legal_name': 'Taylor Placeholder', 'email': 'taylor@example.test', 'phone': '3125550123',
+        'city': 'Chicago', 'experience_summary': 'QA Engineer', 'families.wanted': ['qa_test_engineer'],
+        'levels.keep': ['associate', 'mid_senior_level'], 'employment_types': ['full_time'],
+        'years.experience': 2, 'years.stretch': 3, 'degree.held': 'bachelor',
+        'locations.tiers': [['chicago_il', 'remote_us']], 'work_modes': ['remote', 'hybrid', 'on_site'],
+        'pay.minimum_annual_usd': 0, 'travel.cut_above': 't61_100', 'travel.rank_lower_above': 't11_25',
+        'work_authorization.status': 'us_citizen', 'work_authorization.needs_sponsorship': False,
+        'clearance.held': 'none', 'clearance.will_obtain': True, 'start_date': '2030-01-01',
+        'notice_period': 'two weeks', 'willing_to_relocate': False, 'picks': 20, 'period': 'week',
+    }
+    sent = False
+
+    def tool(number, edits, manual):
+        rows = [dict(field=k, value=v if isinstance(v, str) else json.dumps(v)) for k, v in edits.items()]
+        args = dict(answers=rows, manual=manual, asked=[])
+        call = dict(id=str(number), name='record_turn', args=args)
+        socket.send(json.dumps(dict(toolCall=dict(functionCalls=[call]))))
+
+    def receive(frame):
+        nonlocal sent
+        data = json.loads(frame)
+        if 'setup' in data:
+            socket.send('{"setupComplete":{}}')
+        if not sent and data.get('realtimeInput', {}).get('audio', {}).get('data'):
+            sent = True
+            tool(1, answers, [])
+        if 'toolResponse' in data:
+            result = data['toolResponse']['functionResponses'][0]
+            if result['id'] == '1':
+                status = json.loads(result['response']['guidance'])
+                assert not status['invalid']
+                tool(2, {}, status['remaining'])
+
+    socket.on_message(receive)
+
+
 def walkthrough(page, store, evidence):
     def click(name):
         page.get_by_role('button', name=name, exact=True).click()
@@ -124,16 +162,31 @@ def walkthrough(page, store, evidence):
         shot(f'apply-{provider}')
 
     page.set_default_timeout(6000)
-    page.goto(BASE + '/interview#documents')
-    expect(page.get_by_text('Start with your résumé')).to_be_visible()
+    page.route('**/api/profile/voice', lambda route: route.fulfill(
+        json={'gemini': True, 'openai': False, 'live_enabled': True}))
+    page.route('**/api/profile/voice/session', lambda route: route.fulfill(
+        json={'token': 'fixture', 'setup': {'model': 'models/gemini-4-live'}}))
+    page.route_web_socket('wss://generativelanguage.googleapis.com/**', simulated_call)
+    page.goto(BASE + '/interview')
+    expect(page.get_by_role('button', name='Start call')).to_be_enabled()
     shot('01-onboarding')
-    click('Continue')
-    page.get_by_label('Interview topic').select_option('search')
-    for answer in ('QA Engineer', 'Chicago, IL', 'Remote'):
-        click(answer)
-        click('Send answer')
-    expect(page.get_by_role('button', name='$100k')).to_be_visible()
-    page.get_by_role('button', name='Model and search').click()
+    click('Start call')
+    expect(page.get_by_text('Ready to review', exact=False)).to_be_visible(timeout=15000)
+    assert store.get(SCOPE, 'settings', 'finder_profile') is None
+    shot('01-call')
+    click('End & review')
+    page.get_by_role('button', name=re.compile('^Extra years')).click()
+    expect(page.get_by_label('Extra years', exact=True)).to_have_value('3')
+    page.get_by_label('Extra years', exact=True).fill('4')
+    click('Save answer')
+    page.get_by_role('dialog').wait_for(state='hidden')
+    page.reload()
+    expect(page.get_by_role('button', name=re.compile('^Extra years 4'))).to_be_visible()
+    shot('01-review')
+    click('Confirm profile & open Apply')
+    page.wait_for_url('**/apply')
+    assert store.get(SCOPE, 'settings', 'finder_profile')['criteria']['years']['stretch'] == 4
+    page.goto(BASE + '/settings')
     page.get_by_role('radio', name='Codex CLI').check()
     click('Test connection')
     expect(page.get_by_text('Codex CLI is signed in with ChatGPT.')).to_be_visible()
@@ -237,7 +290,8 @@ else:
               patch.object(httpx2.HTTPTransport, 'handle_request', anthropic_request),
               patch.object(socket.socket, 'connect', side_effect=AssertionError('Unexpected socket')),
               sync_playwright() as pw):
-            browser = pw.chromium.launch(headless=True)
+            browser = pw.chromium.launch(headless=True, args=['--use-fake-device-for-media-stream',
+                                                               '--use-fake-ui-for-media-stream'])
             page = browser.new_page(viewport={'width': 1440, 'height': 960})
             try:
                 walkthrough(page, app.state.store, evidence)

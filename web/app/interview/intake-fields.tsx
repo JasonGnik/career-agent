@@ -14,7 +14,9 @@ type Field = {
 };
 type Limit = { family: string; max_level: string };
 export type Intake = {
-  turns: { prompt: string; message: string; changes: string[]; feedback: string }[];
+  manual: string[];
+  call_complete: boolean;
+  resume_name?: string | null;
   fields: Record<string, Field>;
   values: Record<string, unknown>;
   missing: string[];
@@ -64,7 +66,7 @@ function Tiers({ field, value, change }: { field: Field; value: string[][]; chan
   const groups = value.length ? value : [[]];
   const active = Math.min(tier, groups.length - 1);
   return <>
-    <p>Places in the same tier tie. Say “Chicago and Seattle then Boston” or select places below.</p>
+    <p>Group places you like equally in the same tier.</p>
     <div className="intake-options">
       {groups.map((places, index) => <button type="button" key={index} aria-pressed={index === active}
         onClick={() => setTier(index)}>Tier {index + 1} · {places.map(id => field.options[id]).join(', ') || 'Add places'}</button>)}
@@ -143,7 +145,7 @@ export function FieldEditor({ data, id, save, close, busy }: {
             <input type="number" aria-label={label} required value={String(value ?? '')} min={field.min}
               max={field.max} step={field.step} onChange={event => change(event.target.value)} />
           : kind === 'list' ?
-            <textarea aria-label={label} placeholder="Separate companies with commas" value={Array.isArray(value) ? value.join(', ') : String(value ?? '')}
+            <textarea aria-label={label} placeholder="Separate items with commas" value={Array.isArray(value) ? value.join(', ') : String(value ?? '')}
               onChange={event => change(event.target.value)} />
           : id === 'start_date' ?
             <input type="date" required aria-label={label} value={String(value ?? '')} onChange={event => change(event.target.value)} />
