@@ -16,7 +16,7 @@ test('landing and interview', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Application review' })).toBeVisible();
   await capture(page, '01-landing');
   await page.getByRole('link', { name: 'Start the interview' }).click();
-  await expect(page.getByRole('heading', { name: 'What roles are you going after?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start with your résumé' })).toBeVisible();
   await capture(page, '02-interview');
 });
 

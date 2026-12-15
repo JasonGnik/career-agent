@@ -99,22 +99,11 @@ def find(page, store):
 
 
 def proposed_answers():
-    from career_agent.interview_schema import FIELDS
-    answers = {
+    return dict(values={
         'legal_name': 'Taylor Placeholder', 'email': 'taylor@example.test', 'phone': '3125550123',
-        'phone_country': 'United States', 'phone_country_code': '+1',
-        'state': 'IL', 'postal_code': '60601', 'street_address': '1 Example Road', 'country': 'United States',
-        'work_countries': 'United States', 'management_experience': 'none', 'has_restrictive_agreement': False,
-        'city': 'Chicago', 'experience_summary': 'QA Engineer',
-        'levels.keep': ['associate', 'mid_senior_level'], 'employment_types': ['full_time'],
-        'years.experience': 2, 'max_years_required': 5, 'target_roles': ['QA Engineer'], 'degree.held': 'bachelor',
-        'locations.tiers': [['chicago_il', 'remote_us']], 'work_modes': ['remote', 'hybrid', 'on_site'],
-        'pay.minimum_annual_usd': 0, 'max_travel_percent': 100, 'preferred_travel_percent': 25,
-        'work_authorization.status': 'us_citizen', 'work_authorization.needs_sponsorship': False,
-        'clearance.held': 'none', 'clearance.will_obtain': True, 'start_date': '2030-01-01',
-        'notice_period': 'two weeks', 'willing_to_relocate': False, 'picks': 20, 'period': 'week',
-    }
-    return dict(values=answers, skipped=sorted(FIELDS.keys() - answers.keys()))
+        'experience_summary': 'I built a sample reporting tool.', 'years.experience': 2,
+        'adjacent_roles': ['Test Engineer'],
+    }, skipped=[])
 
 
 def walkthrough(page, store, evidence):
@@ -147,11 +136,12 @@ def walkthrough(page, store, evidence):
 
     page.set_default_timeout(6000)
     page.goto(BASE + '/interview')
-    expect(page.get_by_role('heading', name='What roles are you going after?')).to_be_visible()
+    expect(page.get_by_role('heading', name='Start with your résumé')).to_be_visible()
     expect(page.get_by_role('link', name='Skip to manual')).to_be_visible()
     shot('01-no-key')
+    source = b'Taylor Placeholder\ntaylor@example.test\n3125550123\n2 years of experience\nBuilt a sample reporting tool.\nSkills: SQL'
     page.get_by_label('Resume file').set_input_files(dict(
-        name='resume.txt', mimeType='text/plain', buffer=b'Taylor Placeholder\ntaylor@example.test\n3125550123\nBuilt a sample reporting tool.\nSkills: SQL'))
+        name='resume.txt', mimeType='text/plain', buffer=source))
     expect(page.get_by_text('resume.txt')).to_be_visible()
     page.get_by_role('link', name='Skip to manual').click()
     expect(page.get_by_role('button', name=re.compile('taylor@example.test'))).to_be_visible()
@@ -163,16 +153,61 @@ def walkthrough(page, store, evidence):
     click('Save settings')
     expect(page.get_by_text('Settings saved')).to_be_visible()
     page.goto(BASE + '/interview')
-    for index, answer in enumerate(['QA Engineer', 'Chicago and remote, prefer travel up to 25%, no maximum', '2 years, up to 5', 'No minimum',
-                                    'US citizen', '1 Example Road, Chicago, IL 60601, United States', '20 per week', 'Skip missing optional details']):
-        page.locator('#reply textarea').fill(answer)
-        click('Next' if index < 7 else 'Check my answers')
-        if index < 7:
-            expect(page.locator('#reply textarea')).to_have_value('')
+    page.get_by_label('Resume file').set_input_files(dict(
+        name='updated.txt', mimeType='text/plain', buffer=source))
+    expect(page.get_by_text('updated.txt')).to_be_visible()
+
+    def advance(heading, *choices):
+        click('Next')
+        expect(page.get_by_role('heading', name=heading)).to_be_visible()
+        for choice in choices:
+            click(choice)
+
+    advance('Which roles')
+    expect(page.get_by_role('button', name='Test Engineer', exact=True)).to_be_visible()
+    page.get_by_label('Job title').fill('QA Engineer')
+    click('Add')
+    advance('Which levels', 'Associate', 'Mid-Senior level')
+    advance('Which types of work', 'Full-time')
+    advance('Where would you work', 'Chicago, IL', 'Remote')
+    advance('Would you relocate', 'No')
+    advance('How much travel')
+    page.get_by_role('slider', name='Maximum travel').press('End')
+    advance('What’s your minimum')
+    page.get_by_role('slider', name='Annual pay floor').press('Home')
+    advance('What salary', 'Decide per job')
+    advance('When can you start', 'In N weeks')
+    advance('What’s your US work status', 'US citizen')
+    advance('Will you need visa sponsorship', 'No')
+    advance('Which security clearance', 'None')
+    advance('Would you obtain', 'Yes')
+    advance('Do you have a noncompete', 'No')
+    advance('How can employers reach you')
+    expect(page.get_by_label('Email', exact=True)).to_have_value('taylor@example.test')
+    page.get_by_label('Phone', exact=True).fill('3125550123')
+    page.get_by_label('Phone country').fill('United States')
+    page.get_by_label('Calling code').fill('+1')
+    advance('What’s your home address')
+    for label, value in [('Street address', '1 Example Road'), ('Home city', 'Chicago'), ('Home state', 'IL'),
+                         ('Postal code', '60601'), ('Home country', 'United States'), ('Work countries', 'United States')]:
+        page.get_by_label(label, exact=True).fill(value)
+    advance('How many years of experience')
+    expect(page.get_by_label('Years of experience')).to_have_value('2')
+    advance('How many people', 'None')
+    advance('What’s your highest', 'Bachelor’s')
+    advance('How recent')
+    advance('How many jobs', 'Per week')
+    pace = page.get_by_role('slider', name='Jobs to review')
+    pace.press('Shift+ArrowRight')
+    pace.press('Shift+ArrowRight')
+    advance('Use this letter', 'Yes, use it')
+    for topic in ('gender', 'race', 'ethnicity', 'Hispanic or Latino', 'protected veteran', 'disability'):
+        advance(topic)
+    click('Review profile')
     expect(page.get_by_role('heading', name='Review your profile')).to_be_visible()
     assert store.get(SCOPE, 'settings', 'finder_profile') is None
     page.get_by_role('button', name=re.compile('^Extra years')).click()
-    expect(page.get_by_label('Extra years', exact=True)).to_have_value('3')
+    expect(page.get_by_label('Extra years', exact=True)).to_have_value('2')
     page.get_by_label('Extra years', exact=True).fill('4')
     click('Save answer')
     page.get_by_role('dialog').wait_for(state='hidden')
