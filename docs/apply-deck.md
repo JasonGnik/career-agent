@@ -112,7 +112,7 @@ On `/apply` and `/tracker`, each **Needs attention / manual** row names the boar
 
 ### Subscription providers and retries
 
-Anthropic remains the default. In **Settings** or **Career interview → Model and search**, select **Codex CLI** or **Claude Code CLI**, test the connection and save. Enable live mode to allow model calls. For Claude Code, sign in with `claude auth login` using your Claude subscription. The server environment equivalent is `CAREER_MODEL_PROVIDER=claude`. CLI sign-in checks do not estimate remaining usage. Token counts appear in usage events when available. There is no automatic switch to a paid API.
+Anthropic remains the default. In **Settings** or **Career interview → Model and search**, select **Codex CLI** or **Claude Code CLI**, test the connection and save. For Claude Code, sign in with `claude auth login` using your Claude subscription. The server environment equivalent is `CAREER_MODEL_PROVIDER=claude`. CLI sign-in checks do not estimate remaining usage. Token counts appear in usage events when available. There is no automatic switch to a paid API.
 
 Subscription Finder searches use your configured titles. Title, location, pay, experience and duplicate checks run before judging. A provider rate or usage error puts the affected Finder search or answer draft back in the worker queue. The worker honors a reported retry delay or reset time. Without a hint, rate errors start at five seconds and double up to fifteen minutes. Exhausted CLI usage defaults to a five-hour retry, or seven days for an explicit weekly limit. No delay applies before an error. Other work can continue. Keep the worker running or restart it to pick up queued retries.
 
@@ -124,8 +124,8 @@ To use your own ChatGPT plan for model calls, install
 the [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode) and put
 `codex` on the backend user's PATH. Sign in with `codex login` on a machine with
 a browser or `codex login --device-auth` on a headless machine. In the backend
-environment or `.env`, set `CAREER_MODEL_PROVIDER=codex` and
-`CAREER_ALLOW_LIVE=1`, then restart the backend and worker. Keep Codex's auth file
+environment or `.env`, set `CAREER_MODEL_PROVIDER=codex`,
+then restart the backend and worker. Keep Codex's auth file
 (`~/.codex/auth.json` when file storage is used) private and never commit it. [Codex authentication](https://learn.chatgpt.com/docs/auth)
 
 The adapter runs one ephemeral, read-only CLI turn per model request from a

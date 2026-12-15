@@ -143,11 +143,10 @@ test('search progress is compact and job decisions stay in Apply, including afte
   expect(state.feedbackRequests).toBe(0);
 });
 
-test('live-off state explains how to enable the disabled search', async ({page}) => {
+test('server offline state explains disabled search', async ({page}) => {
   const state = await mockFinder(page,false);
   await page.goto('/finder');
-  await expect(page.locator('p[role="alert"]')).toHaveText('Live runs are off. Enable live mode in Settings.');
-  await expect(page.getByRole('alert').getByRole('link', {name: 'Settings'})).toHaveAttribute('href', '/settings');
+  await expect(page.locator('p[role="alert"]')).toHaveText('Live runs are disabled on this server.');
   await expect(page.getByRole('button',{name:'Find new jobs'})).toBeDisabled();
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
   await page.locator('summary').filter({hasText: 'Résumé and profile'}).click();

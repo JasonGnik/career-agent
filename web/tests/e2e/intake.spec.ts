@@ -11,7 +11,9 @@ const contact = { label: 'Legal name', group: 'About you', description: '', kind
 const years = { ...contact, group: 'Experience', kind: 'number', min: 0, max: 50, step: 1 } as const;
 const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
 
-async function setup(page: Page, gemini = true) {
+const skip = (page: Page) => page.getByRole('link', { name: 'Skip the call, answer manually' });
+
+async function setup(page: Page, keys = { gemini: true, openai: true }) {
   const draft: Intake = {
     fields: {
       legal_name: contact, 'years.experience': { ...years, label: 'Years of experience' },
@@ -22,7 +24,7 @@ async function setup(page: Page, gemini = true) {
   };
   const edits: unknown[] = [];
   await page.route('**/api/**', route => route.abort());
-  await page.route('**/api/profile/voice', route => route.fulfill({ json: { gemini, openai: true, live_enabled: true } }));
+  await page.route('**/api/profile/voice', route => route.fulfill({ json: keys }));
   await page.route('**/api/profile/intake', route => {
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON();
@@ -36,6 +38,71 @@ async function setup(page: Page, gemini = true) {
   });
   return { draft, edits };
 }
+
+test('no key prompts inline and saving just the selected key enables calls', async ({ page }) => {
+  const keys = { gemini: false, openai: false };
+  await setup(page, keys);
+  await page.route('**/api/settings', route => {
+    expect(route.request().method()).toBe('PATCH');
+    expect(route.request().postDataJSON()).toEqual({ openai_api_key: 'fixture' });
+    keys.openai = true;
+    return route.fulfill({ json: { openai_key_set: true } });
+  });
+  await page.goto('/interview');
+  await expect(page.getByLabel('Gemini API key')).toHaveAttribute('type', 'password');
+  const start = page.getByRole('button', { name: 'Start call' });
+  await expect(start).toBeDisabled();
+  await expect(skip(page)).toBeVisible();
+  await page.getByLabel('Voice model').selectOption('openai');
+  await page.getByLabel('OpenAI API key').fill(' fixture ');
+  await click(page, 'Save key');
+  await expect(start).toBeEnabled();
+  await expect(page.getByLabel('OpenAI API key')).toHaveCount(0);
+  await page.reload();
+  await expect(start).toBeEnabled();
+  await expect(page.getByLabel('Voice model')).toHaveValue('openai');
+});
+
+test('an upgraded account with a Gemini key and no live flag overrides an unavailable preference', async ({ page }) => {
+  await setup(page, { gemini: true, openai: false });
+  await page.addInitScript(() => localStorage.setItem('career-voice-provider', 'openai'));
+  await page.goto('/interview');
+  await expect(page.getByRole('button', { name: 'Start call' })).toBeEnabled();
+  await expect(page.getByLabel('Voice model')).toHaveValue('gemini');
+  await expect(skip(page)).toBeVisible();
+});
+
+test('skip with no key opens every draft field and preserves résumé edits without a call', async ({ page }) => {
+  const { draft } = await setup(page, { gemini: false, openai: false });
+  await page.route('**/api/profile/voice/resume?provider=local', route => {
+    draft.values.legal_name = 'Sample Candidate';
+    draft.resume_fields = ['legal_name'];
+    draft.resume_name = sample.name;
+    draft.missing.shift();
+    return route.fulfill({ json: draft });
+  });
+  const sessions: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/voice/session')) sessions.push(request.url());
+  });
+  await page.goto('/interview');
+  await expect(page.getByLabel('Gemini API key')).toBeVisible();
+  await page.getByLabel('Resume file').setInputFiles(sample);
+  await expect(page.getByText('Résumé saved')).toBeVisible();
+  await skip(page).click();
+  await expect(page).toHaveURL(/#review$/);
+  await expect(page.getByRole('heading', { name: 'Review your profile' })).toBeVisible();
+  for (const field of Object.values(draft.fields)) {
+    await expect(page.getByRole('button', { name: new RegExp(field.label) })).toBeEnabled();
+  }
+  await page.getByRole('button', { name: /Legal name Sample Candidate From résumé/ }).click();
+  await page.getByLabel('Legal name', { exact: true }).fill('Sample Applicant');
+  await click(page, 'Save answer');
+  await expect(page.getByRole('button', { name: /Legal name Sample Applicant/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: /Legal name Sample Applicant/ })).toBeVisible();
+  expect(sessions).toEqual([]);
+});
 
 test('Gemini microphone stream, resume and manual handoff lead to a reviewed profile', async ({ page }) => {
   const { draft, edits } = await setup(page);
@@ -80,7 +147,7 @@ test('Gemini microphone stream, resume and manual handoff lead to a reviewed pro
   });
   await page.goto('/interview');
   await expect(page.getByLabel('Voice model')).toHaveValue('gemini');
-  await expect(page.getByRole('textbox')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Start call' })).toBeEnabled();
   await page.getByLabel('Resume file').setInputFiles(sample);
   await expect(page.getByText('Résumé saved')).toBeVisible();
   await click(page, 'Start call');
@@ -119,14 +186,17 @@ test('Gemini microphone stream, resume and manual handoff lead to a reviewed pro
 
 test('unavailable providers, failed import and denied microphone are recoverable on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  await setup(page, false);
+  await setup(page, { gemini: false, openai: true });
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
   });
   await page.route('**/api/profile/voice/resume?provider=openai', route =>
     route.fulfill({ status: 422, json: { detail: 'File is unreadable.' } }));
   await page.goto('/interview');
-  await expect(page.getByText('GEMINI_API_KEY')).toBeVisible();
+  await expect(page.getByLabel('Voice model')).toHaveValue('openai');
+  await expect(page.getByRole('button', { name: 'Start call' })).toBeEnabled();
+  await page.getByLabel('Voice model').selectOption('gemini');
+  await expect(page.getByLabel('Gemini API key')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start call' })).toBeDisabled();
   await page.getByLabel('Voice model').selectOption('openai');
   await page.getByLabel('Resume file').setInputFiles(sample);
@@ -137,7 +207,7 @@ test('unavailable providers, failed import and denied microphone are recoverable
   await expect(page.getByRole('main').getByRole('alert')).toContainText('Allow microphone access');
   await expect(page.getByRole('button', { name: 'Start call' })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
-  await page.getByRole('link', { name: 'Review profile' }).click();
+  await skip(page).click();
   await expect(page.getByRole('heading', { name: 'Review your profile' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });

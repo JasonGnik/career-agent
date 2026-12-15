@@ -25,12 +25,11 @@ uv run python3 -m career_agent.finder eval --dry-run
 
 ## Using the UI
 
-Connect Codex CLI or Anthropic in **Settings**. Test the connection, review your limits, enable live mode and confirm. Changes take effect without restarting. Only Greenhouse and Ashby discovery require a Tavily key.
+Connect Codex CLI or Anthropic in **Settings**. Test the connection, review your limits and save. Changes take effect without restarting. Only Greenhouse and Ashby discovery require a Tavily key.
 
 For an optional environment-managed Anthropic installation, these values in `backend/.env` override Settings. The total cap includes previous spending in this workspace.
 
 ```dotenv
-CAREER_ALLOW_LIVE=1
 CAREER_RUN_CAP_USD=1
 CAREER_TOTAL_CAP_USD=5
 ANTHROPIC_API_KEY=<your Anthropic key>
@@ -59,7 +58,7 @@ Open [Finder](http://127.0.0.1:3000/finder). The [API docs](http://127.0.0.1:800
 
 The file upload and pasted text both go to `POST /profile/import/resume`. The browser sends pasted text as `pasted-resume.txt`. The existing importer saves its cited observations in the **`profile_facts` table of `$CAREER_DATA_DIR/application.db`, under scope `local-candidate`**. The default path is `.data/application.db` under the repository root. An uploaded original stays in the local data directory. The most recent successful resume upload selects the document for Finder. Replacing it keeps older documents and their traces available locally. Usable qualifications from other sources in the same candidate profile, including user corrections, are also eligible. Conflicting or superseded observations stay in the local ledger.
 
-`GET /finder/profile` shows the current file and counts of usable facts by category. Its disclosure and the judge share one selection of qualifications and source quotes. Identity fields stay private, and Finder removes email and phone details from qualification text. A resume containing only contact details leaves **Find jobs** disabled. Live search and the web resume import require live mode. The isolated CLI dry run works without a resume.
+`GET /finder/profile` shows the current file and counts of usable facts by category. Its disclosure and the judge share one selection of qualifications and source quotes. Identity fields stay private, and Finder removes email and phone details from qualification text. A resume containing only contact details leaves **Find jobs** disabled. The isolated CLI dry run works without a resume.
 
 ## Follow one job through the graph
 

@@ -143,7 +143,10 @@ async def import_resume(store, scope, provider, key, filename, content):
     if len(name) > 255:
         raise ValueError('Use a shorter résumé filename.')
     text = await asyncio.to_thread(read_document, content, name, 'resume')
-    raw, usage = await _extract(provider, key, text)
+    if provider == 'local':
+        raw, usage = {}, {'model': 'local'}
+    else:
+        raw, usage = await _extract(provider, key, text)
     answers, current = _draft(text, raw)
     digest = hashlib.sha256(content).hexdigest()
     doc_id = hashlib.sha256(json.dumps([scope, 'resume', digest]).encode()).hexdigest()

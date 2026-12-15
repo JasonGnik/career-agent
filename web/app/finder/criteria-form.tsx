@@ -76,7 +76,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
       </fieldset>
       {showSetup && profileSection}
       {(saveError || error || warning || !status.live_enabled) && <p role="alert" className="rv-message">
-        {saveError || error || warning || <>Live runs are off. Enable live mode in <a href="/settings">Settings</a>.</>}
+        {saveError || error || warning || <>Live runs are disabled on this server.</>}
       </p>}
       <div className="rv-actions finder-submit">
         <p className="finder-muted finder-cap">{s.routes.some(route => ['greenhouse_site_search', 'ashby_site_search'].includes(route))

@@ -22,7 +22,7 @@ def voice_router(store, scope):
     def credential(provider):
         config = settings(root)
         if config['CAREER_ALLOW_LIVE'] != '1':
-            raise HTTPException(403, 'Enable live access before using a paid provider.')
+            raise HTTPException(403, 'Live calls are disabled on this server.')
         name = provider.upper() + '_API_KEY'
         if not (key := config[name].strip()):
             raise HTTPException(409, f'Configure {name} for this workspace.')
@@ -49,8 +49,8 @@ def voice_router(store, scope):
         return dict(draft=draft, guidance=voice_call.guidance(draft))
 
     @router.post('/resume')
-    async def resume(provider: Provider, file: UploadFile):
-        key = credential(provider)
+    async def resume(provider: Literal['local', 'gemini', 'openai'], file: UploadFile):
+        key = None if provider == 'local' else credential(provider)
         content = await file.read(5_000_001)
         if not content or len(content) > 5_000_000:
             raise HTTPException(422, 'Choose a nonempty résumé up to 5 MB.')

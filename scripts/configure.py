@@ -1,13 +1,9 @@
 """Interactive local setup; no API requests. Key input is hidden and never logged."""
-import argparse
 import getpass
 import json
 import os
 from pathlib import Path
 
-parser = argparse.ArgumentParser()
-parser.add_argument('--enable-after-review', action='store_true', help='Enable future UI runs after reviewing behavior and setting limits')
-args = parser.parse_args()
 root = Path(os.getenv('CAREER_DATA_DIR', Path(__file__).resolve().parents[1] / '.data'))
 root.mkdir(mode=0o700, parents=True, exist_ok=True)
 path = root / 'provider.json'
@@ -25,7 +21,7 @@ for name, prompt in [('CAREER_OPPORTUNITY_MODEL', 'Exact model ID'), ('CAREER_IN
     value = input(f'{prompt} [{values.get(name, "not set")}]: ').strip()
     if value:
         values[name] = value
-values['CAREER_ALLOW_LIVE'] = '1' if args.enable_after_review else '0'
+values.pop('CAREER_ALLOW_LIVE', None)
 # Atomically replace a private file; never put a key in shell arguments or browser state.
 temporary = root / 'provider.json.tmp'
 fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -33,7 +29,4 @@ os.fchmod(fd, 0o600)
 with os.fdopen(fd, 'w') as f:
     json.dump(values, f)
 os.replace(temporary, path)
-print('Local configuration saved. No API requests sent. Execution ' + ('enabled if configuration is valid.' if args.enable_after_review else 'remains paused.'))
-
-if (Path(__file__).resolve().parents[1] / '.env').exists():
-    print('Root .env values take precedence. If it sets CAREER_ALLOW_LIVE=0, execution stays paused regardless of this script flag.')
+print('Local configuration saved. No API requests sent. Configured providers are available by default.')

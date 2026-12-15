@@ -61,40 +61,22 @@ type Feedback = { ok: boolean; message: string };
 
 export function ProviderForm({ settings, onSettings }: { settings: Settings; onSettings: (result: Settings) => void }) {
   const [provider, setProvider] = useState(settings.model_provider);
-  const [live, setLive] = useState(settings.live_enabled);
   const [busy, setBusy] = useState<'test' | 'save'>();
-  const [confirm, setConfirm] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>();
   const locked = (name: string) => settings.locked.includes(name);
-
-  function resetFeedback() {
-    setFeedback(undefined);
-    setConfirm(false);
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const test = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'test';
-    const enable = live && !settings.live_enabled;
-    if (!test && enable && !confirm) {
-      setConfirm(true);
-      return;
-    }
-
-    const changes: Record<string, string | number | boolean> = {};
+    const changes: Record<string, string | number> = {};
     for (const [key, value] of new FormData(form)) {
       if (typeof value !== 'string' || !value.trim()) continue;
       if (test && key !== 'model_provider' && key !== 'anthropic_api_key' && key !== 'openai_api_key') continue;
       changes[key] = key.endsWith('_usd') || key.endsWith('_rate') ? Number(value) : value.trim();
     }
-    if (!test && live !== settings.live_enabled) {
-      changes.live_enabled = live;
-      if (enable) changes.confirm_live = true;
-    }
-
     setBusy(test ? 'test' : 'save');
-    resetFeedback();
+    setFeedback(undefined);
     try {
       const body = JSON.stringify(changes);
       if (test) {
@@ -106,7 +88,6 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         form.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input => { input.value = ''; });
         onSettings(result);
         setProvider(result.model_provider);
-        setLive(result.live_enabled);
         setFeedback({ ok: true, message: 'Settings saved' });
       }
     } catch (err) {
@@ -123,7 +104,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     </label>;
   }
 
-  return <form className="settings-panel" onSubmit={submit} onChange={resetFeedback}>
+  return <form className="settings-panel" onSubmit={submit} onChange={() => setFeedback(undefined)}>
     <h2>Model and search</h2>
     {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
     {!accounts && <CliStatus key={settings.model_provider} />}
@@ -182,22 +163,12 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
           {dollars('output_rate', 'Output')}
         </div>
       </details> : <p>These limits cover paid search. The selected CLI uses your account and its own limits.</p>}
-      <label className="live-mode">
-        <input type="checkbox" role="switch" checked={live} disabled={locked('live_enabled')}
-          onChange={event => setLive(event.target.checked)} />
-        Live mode
-      </label>
-      <p>{live !== settings.live_enabled
-        ? (live ? 'Save to enable live calls.' : 'Save to pause live calls.')
-        : (live ? 'Live calls are enabled.' : 'Live calls are paused.')}
-        {' '}Live mode lets the model process your résumé and draft answers. It does not enable submission.</p>
-      {confirm && <p role="alert">Enable live mode for {provider && providers[provider]}? Your profile and application details may be sent to the provider. Interview calls and résumé extraction are billed separately outside these limits.</p>}
+      <p>{settings.live_enabled
+        ? 'Your provider can use your profile to draft answers. Voice calls and résumé extraction by the interview provider are billed separately, outside these limits.'
+        : 'Your environment has disabled provider calls.'} Saving settings does not enable submission.</p>
       <div className="settings-actions">
-        <button type="submit" disabled={settings.read_only}>
-          {busy === 'save' ? 'Saving…' : confirm ? 'Confirm and save' : 'Save settings'}
-        </button>
-        {confirm ? <button type="button" onClick={resetFeedback}>Cancel</button>
-          : <button type="submit" value="test" formNoValidate>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>}
+        <button type="submit" disabled={settings.read_only}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button>
+        <button type="submit" value="test" formNoValidate>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>
       </div>
       {feedback && <p role={feedback.ok ? 'status' : 'alert'}>{feedback.message}</p>}
     </fieldset>

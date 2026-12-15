@@ -40,16 +40,3 @@
 }
 .settings-fields { display: grid; gap: 14px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .settings-fields p[role=status] { color: var(--color-success); }
-.settings-fields .live-mode { display: flex; align-items: center; gap: 10px; cursor: pointer; margin-bottom: -8px; }
-.settings-fields .live-mode input[type=checkbox] {
-  appearance: none;
-  width: 40px;
-  padding: 3px;
-  margin: 0;
-  border-radius: 20px;
-  cursor: pointer;
-}
-.live-mode input::before { display: block; content: ''; width: 16px; height: 16px; border-radius: 50%; background: var(--color-muted); }
-.settings-fields .live-mode input:checked { background: var(--color-primary); }
-.live-mode input:checked::before { transform: translateX(16px); background: var(--color-on-primary); }
-.settings-fields .live-mode input:disabled { cursor: default; opacity: .6; }

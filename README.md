@@ -58,12 +58,12 @@ retrieval. Your uploaded resume and search preferences are preserved.
 
 ## Set up your profile and application controls
 
-1. Set `GEMINI_API_KEY` or `OPENAI_API_KEY` on the server and set `CAREER_ALLOW_LIVE=1`. You can also save a key and enable **Live mode** in **Settings**. Each isolated account needs its own key.
-2. Choose **Start the interview** on localhost or HTTPS. Select **Gemini 4 Live** (default) or **OpenAI Realtime** before uploading a PDF, DOCX, TXT, or Markdown résumé up to 5 MB.
-3. Choose **Start call** and allow microphone access. Speak naturally and correct details as you go. **Mute** keeps the call open. **Pause call** disconnects. **Resume call** starts a new session with your saved draft.
-4. Choose **End & review**. Check your details, defaults, and anything marked **Left for review**. After two unsuccessful attempts the interviewer leaves a field for manual entry. You can leave optional answers blank. **Confirm profile & open Apply** publishes the reviewed profile to Finder and Apply.
+1. Choose **Start the interview**. Upload a PDF, DOCX, TXT, or Markdown résumé up to 5 MB. Without a voice key, Career Agent extracts basic details locally.
+2. Choose **Skip the call, answer manually** to edit every field in review. For a call, save a Gemini or OpenAI key on the interview page or use a key already configured in Settings or on the server. Each isolated account needs its own key.
+3. For a voice interview, choose **Start call** on localhost or HTTPS and allow microphone access. Speak naturally and correct details as you go. **Mute** keeps the call open. **Pause call** disconnects. **Resume call** starts a new session with your saved draft.
+4. After a call, choose **End & review**. If you skipped the call, you are already on the review page. Check your details, defaults, and anything marked **Left for review**. After two unsuccessful attempts the interviewer leaves a field for manual entry. You can leave optional answers blank. **Confirm profile & open Apply** publishes the reviewed profile to Finder and Apply.
 
-The selected provider receives your résumé for extraction and your audio and profile context during the call. The browser uses a short-lived session credential. Career Agent saves the uploaded document and draft answers in your workspace. It does not store call recordings or live captions. Your provider's data and billing terms apply. **Interview audio and résumé extraction are billed outside the search spending limits.**
+When a voice key is configured, the selected provider receives your résumé on upload for extraction and your audio and profile context during the call. The browser uses a short-lived session credential. Career Agent saves the uploaded document and draft answers in your workspace. It does not store call recordings or live captions. Your provider's data and billing terms apply. **Interview audio and résumé extraction are billed outside the search spending limits.**
 
 Gemini uses `gemini-4-live` and `gemini-3.5-flash-lite` for extraction. OpenAI uses `gpt-realtime-2.1-mini`, `gpt-4o-mini-transcribe` for captions, and `gpt-5.4-mini` for extraction. [Run the synthetic checks](docs/interview-eval.md#live-voice-checks).
 
@@ -74,7 +74,7 @@ Open **Settings**. Anthropic remains the default. [Subscription setup and retry 
 1. Choose **Codex CLI** if you already use Codex with ChatGPT. Install it on the server machine and sign in with `codex login --device-auth` if prompted. For **Claude Code CLI**, run `claude auth login` with a Claude subscription. For **Anthropic** or **OpenAI**, paste your own API key.
 2. Click **Test connection**. This checks CLI sign-in or access to the selected API model without generating text or saving the key.
 3. Review the editable defaults of $1 per run and $10 total. The total includes past spending in this workspace. Haiku 5.5 starts at $0.10 input and $0.50 output per million tokens. The app enforces known price floors, including higher rates above 100,000 input tokens for Haiku. Both CLIs use your subscription. OpenAI uses `CAREER_OPENAI_MODEL` (default `gpt-4.1-mini`). Update shared token prices when switching providers or models. Dollar caps still apply to paid search.
-4. Turn on **Live mode**, choose **Save settings**, then **Confirm and save**. This permits provider calls using your profile and job details. Submission stays separate. To pause, turn off live mode and save.
+4. Choose **Save settings**. Configured providers can process your profile and job details immediately. Submission stays separate.
 
 Settings apply to new runs immediately. Restart an interrupted run after changing providers or keys. Blank key fields preserve saved credentials. Keep the data directory private. Each local workspace shares one provider configuration across its browser sessions. Environment overrides take precedence and lock the corresponding fields. Gmail is optional. [Connect Gmail directly or through Composio](docs/gmail.md).
 
@@ -118,7 +118,7 @@ Use the path after `-auth` as the viewer's `XAUTHORITY` value.
 
 ## Run Finder locally
 
-Start the stack with `python3 scripts/dev.py`. Open **Finder**, add your résumé or profile facts, choose [your rules](docs/finder-rules.md), and click **Find new jobs**. Live discovery requires live mode. Freehire needs no model or search key. Greenhouse and Ashby discovery use Tavily. Filtering and ranking run locally without model calls. Résumé import and later application preparation can use separately configured providers.
+Start the stack with `python3 scripts/dev.py`. Open **Finder**, add your résumé or profile facts, choose [your rules](docs/finder-rules.md), and click **Find new jobs**. Freehire needs no model or search key. Greenhouse and Ashby discovery use Tavily. Filtering and ranking run locally without model calls. Résumé import and later application preparation can use separately configured providers.
 
 ## Configure Anthropic without running it
 
@@ -132,9 +132,7 @@ Never use a `NEXT_PUBLIC_` variable for a key. `.env` is ignored by Git.
 Set an exact model ID and its input/output prices in USD per million tokens, plus
 positive per-run and total dollar caps, before enabling execution. Blank fields are
 not configured unless the optional setup-script file supplies a value.
-Leave `CAREER_ALLOW_LIVE=0` while discussing the run. Once the model, behavior and
-spending limits are agreed, changing it to `1` permits UI-triggered runs; it does
-not start a search by itself. Total cap covers recorded installation spend, not a
+Providers are available by default. Set `CAREER_ALLOW_LIVE=0` in the environment to keep a local server offline. Existing workspaces ignore the old live switch in `provider.json`. Total cap covers recorded installation spend, not a
 weekly allowance. Finder uses the per-run default described above.
 
 Optional hidden-key terminal setup remains available:
@@ -145,9 +143,7 @@ python3 scripts/configure.py
 
 This stores configuration in ignored `.data/provider.json` with mode 0600.
 **Precedence:** process environment > nonempty `backend/.env` values > nonempty root `.env` values > provider.json.
-Use one main configuration location to avoid confusion. If `.env` sets
-`CAREER_ALLOW_LIVE=0`, the script's `--enable-after-review` flag cannot override it;
-edit that `.env` line when ready. Neither file is an encrypted credential vault.
+Use one main configuration location to avoid confusion. Neither file is an encrypted credential vault.
 The key is not included in browser responses or traces. Setup sends no API requests.
 
 API and worker read configuration when needed. After installing this `.env` loading

@@ -75,10 +75,11 @@ def find(page, store):
     from career_agent.store import now
     from career_agent.worker import tick
 
+    resume_id = store.get(SCOPE, 'settings', 'finder_resume')['document_id']
     with store.db() as db:
         db.execute("""INSERT INTO profile_facts VALUES ('sample-tool',?,'experience','experience.demo.bullet.tool',
-            '"Built a sample reporting tool"','resume','fixture','Built a sample reporting tool.',1,'active',?,?)""",
-            (SCOPE, now(), now()))
+            '"Built a sample reporting tool"','resume',?,'Built a sample reporting tool.',1,'active',?,?)""",
+            (SCOPE, resume_id, now(), now()))
     page.goto(BASE + '/finder')
     page.get_by_role('button', name='Find new jobs').click()
     progress = page.get_by_text(re.compile(r'^(Search queued|Finding jobs)'))
@@ -162,14 +163,29 @@ def walkthrough(page, store, evidence):
         shot(f'apply-{provider}')
 
     page.set_default_timeout(6000)
-    page.route('**/api/profile/voice', lambda route: route.fulfill(
-        json={'gemini': True, 'openai': False, 'live_enabled': True}))
     page.route('**/api/profile/voice/session', lambda route: route.fulfill(
         json={'token': 'fixture', 'setup': {'model': 'models/gemini-4-live'}}))
     page.route_web_socket('wss://generativelanguage.googleapis.com/**', simulated_call)
     page.goto(BASE + '/interview')
+    expect(page.get_by_label('Gemini API key')).to_be_visible()
+    expect(page.get_by_role('button', name='Start call')).to_be_disabled()
+    shot('01-no-key')
+    page.get_by_label('Resume file').set_input_files(dict(
+        name='resume.txt', mimeType='text/plain', buffer=b'Taylor Placeholder\ntaylor@example.test\nBuilt a sample reporting tool.\nSkills: SQL'))
+    expect(page.get_by_text('resume.txt')).to_be_visible()
+    page.get_by_role('link', name='Skip the call, answer manually').click()
+    expect(page.get_by_role('button', name=re.compile('taylor@example.test'))).to_be_visible()
+    assert store.get(SCOPE, 'settings', 'finder_profile') is None
+    shot('01-manual')
+    page.get_by_role('link', name='Back to call').click()
+    page.get_by_label('Gemini API key').fill('synthetic')
+    click('Save key')
     expect(page.get_by_role('button', name='Start call')).to_be_enabled()
-    shot('01-onboarding')
+    shot('01-key-only')
+    assert 'CAREER_ALLOW_LIVE' not in json.loads((store.app_path.parent / 'provider.json').read_text())
+    page.reload()
+    expect(page.get_by_role('button', name='Start call')).to_be_enabled()
+    shot('01-upgraded')
     click('Start call')
     expect(page.get_by_text('Ready to review', exact=False)).to_be_visible(timeout=15000)
     assert store.get(SCOPE, 'settings', 'finder_profile') is None
@@ -191,17 +207,12 @@ def walkthrough(page, store, evidence):
     click('Test connection')
     expect(page.get_by_text('Codex CLI is signed in with ChatGPT.')).to_be_visible()
     shot('02-cli')
-    live = page.get_by_role('switch', name='Live mode')
-    live.check()
     click('Save settings')
-    shot('03-confirm')
-    click('Confirm and save')
     expect(page.get_by_text('Settings saved')).to_be_visible()
     find(page, store)
     shot('finder-results')
     draft('codex')
     page.goto(BASE + '/settings')
-    expect(live).to_be_checked()
     page.get_by_role('radio', name='Anthropic').check()
     key = page.get_by_label('Anthropic API key')
     key.fill('invalid-fixture')
@@ -214,7 +225,6 @@ def walkthrough(page, store, evidence):
     click('Save settings')
     expect(page.get_by_text('Settings saved')).to_be_visible()
     page.reload()
-    expect(live).to_be_checked()
     expect(key).to_have_value('')
     page.get_by_text('Anthropic rates per million tokens').click()
     for label, value in [('Per run', '1'), ('Total', '10'), ('Input', '0.1'), ('Output', '0.5')]:
@@ -229,12 +239,6 @@ def walkthrough(page, store, evidence):
     assert not store.all(SCOPE, 'submission_attempt')
     assert not any(r.get('status') == 'submitted' for r in store.all(SCOPE, 'application'))
     shot('08-tracker')
-    page.goto(BASE + '/settings')
-    live.uncheck()
-    click('Save settings')
-    expect(page.get_by_text('Settings saved')).to_be_visible()
-    page.reload()
-    expect(live).not_to_be_checked()
 
 
 def run():
