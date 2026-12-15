@@ -6,11 +6,12 @@ from .finder.queue import parse_settings, stored_settings
 from .finder.rule_profile import Profile
 
 
-def publish(db, scope, profile, previous, picks, period, stamp, titles):
+def publish(db, scope, profile, previous, picks, period, stamp, titles, include_adjacent=True):
     saved = parse_settings(previous)
     settings = saved if isinstance(saved, Selections) else migrate(saved)
     rules = Profile.model_validate(profile['criteria'])
-    settings = settings.model_copy(update=dict(rule_profile=rules, role_categories=[t for t in titles if t in ROLES],
+    settings = settings.model_copy(update=dict(rule_profile=rules, include_adjacent=include_adjacent,
+                                               role_categories=[t for t in titles if t in ROLES],
                                                custom_roles=[t for t in titles if t not in ROLES],
                                                role_list=unique([*titles, *settings.role_list])))
     _write(db, scope, 'settings', 'finder_profile', profile, stamp)

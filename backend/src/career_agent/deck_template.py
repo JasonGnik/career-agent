@@ -7,6 +7,7 @@ from .deck_defaults import default_file
 from .posting_guard import clean_posting
 
 LEGACY_SLOTS = re.compile(r'\{(?:reason|proof)\}|^## Proof points[ \t]*$', re.M)
+WHY_TEAM = "I’d welcome a conversation about {company}’s priorities for the team and where my experience could help."
 VOICES = {
     'warm': """Hello {company} team,
 
@@ -38,10 +39,7 @@ def grams(text, size=5):
     return set(zip(*(words[i:] for i in range(size))))
 
 
-def template_letter(path, job, profile, fields):
-    if profile.get('cover_letters') is False:
-        return '', []
-    name = ' '.join(profile[k] for k in ('first_name', 'last_name') if profile.get(k))
+def resolved_template(path, profile):
     flags = []
     try:
         body = letter_template(path, profile).strip('\n')
@@ -50,8 +48,18 @@ def template_letter(path, job, profile, fields):
             flags.append('Cover letter uses the bundled template. Remove the legacy reason and proof slots to use your saved version.')
         if not body.strip():
             return '', ['Cover letter template is empty. Edit the saved template or enter a letter here.']
-    except (OSError, UnicodeError):
+    except (OSError, UnicodeError, ValueError):
         return '', ['Cover letter template needs review. Check the file and its UTF-8 encoding.']
+    return body, flags
+
+
+def template_letter(path, job, profile, fields):
+    if profile.get('cover_letters') is False:
+        return '', []
+    name = ' '.join(profile[k] for k in ('first_name', 'last_name') if profile.get(k))
+    body, flags = resolved_template(path, profile)
+    if not body:
+        return '', flags
 
     posting = posting_context(job)
     posting['description'], _ = clean_posting(posting['description'])
@@ -63,4 +71,5 @@ def template_letter(path, job, profile, fields):
     if '{name}' in body and not name:
         flags.append('Cover letter needs your name in the signature.')
     slots = dict(company=job['company'], role=job['title'], name=name)
-    return re.sub(r'\{(company|role|name)\}', lambda m: slots[m[1]], body), flags
+    slots['why_team'] = WHY_TEAM.format(**slots)
+    return re.sub(r'\{(company|role|name|why_team)\}', lambda m: slots[m[1]], body), flags

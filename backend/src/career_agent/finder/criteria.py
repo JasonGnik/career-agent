@@ -39,6 +39,7 @@ def upgrade_saved_routes(data):
 class Criteria(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False, hide_input_in_errors=True)
     rule_profile: Profile | None = None
+    include_adjacent: bool = True
     target_roles: list[Term] = Field(default_factory=list)
     seed_titles: list[Term] = Field(default_factory=list)
     locations: list[Term] = Field(default_factory=list)
@@ -87,8 +88,12 @@ class Criteria(BaseModel):
         from .options import profile_from_legacy
         return self.rule_profile or profile_from_legacy(self)
 
+    @property
+    def anywhere(self) -> bool:
+        return bool(self.rule_profile and any('anywhere' in tier for tier in self.rule_profile.locations.tiers))
+
     def validate_for_run(self):
-        if not self.target_roles or not (self.locations or self.remote_ok):
+        if not self.target_roles or not (self.locations or self.remote_ok or self.anywhere):
             raise ValueError('Add at least one target role and a location or remote.')
         if not self.enabled_routes:
             raise ValueError('Select at least one search route.')
@@ -223,6 +228,11 @@ def source_rejection(job, criteria, today):
         return 'demo or test employer board'
     if board_employer(job.company):
         return 'job board or aggregator employer'
+    if (criteria.rule_profile and criteria.rule_profile.posting_age == 'd1' and posting_day(job.posted_at)
+            and not within_window(job.posted_at, 1, today)):
+        return 'out-of-window or future posting date'
+    if not criteria.include_adjacent and not any(contains_term(job.title, title) for title in criteria.target_roles):
+        return 'outside selected titles'
     if TALENT_POOL.search(job.title.strip()):
         return 'talent pool or future opportunities'
     if CLOSED_NOTICE.search(job.description):

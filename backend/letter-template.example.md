@@ -1,6 +1,6 @@
 Dear {company} hiring team,
 
-I am applying for the {role} position. I would welcome a conversation about your team's priorities and where I could contribute.
+I am applying for the {role} position. {why_team}
 
 Thank you for considering my application.
 

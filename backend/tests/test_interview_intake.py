@@ -254,3 +254,35 @@ def test_manual_resume_prefers_stated_experience_to_elapsed_dates(client):
     data = client.post(URL + '/resume', files={'file': ('example.txt', content)}).raise_for_status().json()
     assert data['values']['years.experience'] == 2
     assert data['cost_usd'] == 0
+
+
+def test_tap_resume_position_and_title_mode_survive_reload(client):
+    client.post(URL, json={'tap_step': 'levels.keep', 'include_adjacent': False,
+                           'edits': {'target_roles': ['Solutions Engineer'], 'adjacent_roles': []}}).raise_for_status()
+    draft = client.get(URL).json()
+    assert draft['tap_step'] == 'levels.keep'
+    assert not draft['include_adjacent']
+    assert draft['values']['target_roles'] == ['Solutions Engineer']
+    assert not draft['confirmed']
+
+
+def test_tap_filters_reach_search_and_job_decisions():
+    from datetime import datetime, timedelta, timezone
+
+    from career_agent.finder.criteria import record, rejection
+    from career_agent.finder.freehire import workplace_queries
+    from career_agent.finder.options import Selections, derive
+
+    profile = Profile(locations={'tiers': [['anywhere']]}, work_modes=['hybrid'], posting_age='d1',
+                      travel={'cut_above': 't41_50', 'rank_lower_above': 't11_25'})
+    criteria = derive(Selections(rule_profile=profile, role_categories=['Solutions Engineer'], include_adjacent=False))
+    criteria.validate_for_run()
+    assert criteria.seed_titles == ['Solutions Engineer']
+    assert list(workplace_queries(criteria)) == [[('work_mode', 'hybrid')]]
+    now = datetime(2030, 1, 5, 12, tzinfo=timezone.utc)
+    job = dict(company='Example Instruments', title='Senior Solutions Engineer', location='Hybrid in Chicago, IL',
+               description='Travel 50%', posted_at=(now - timedelta(hours=23)).isoformat())
+    assert not rejection(record(job), criteria, now)
+    assert rejection(record(dict(job, title='Solutions Consultant')), criteria, now) == 'outside selected titles'
+    assert rejection(record(dict(job, description='Travel 51%')), criteria, now) == 'travel'
+    assert rejection(record(dict(job, posted_at=(now - timedelta(hours=25)).isoformat())), criteria, now)

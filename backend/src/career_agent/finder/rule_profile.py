@@ -16,6 +16,7 @@ LEVELS = tuple(OPTIONS['level'])
 CLEARANCES = tuple(OPTIONS['clearance_level'])
 DEGREES = tuple(OPTIONS['degree_level'])
 BUCKETS = tuple(OPTIONS['travel_bucket'])
+TRAVEL_LIMITS = tuple(int(key.split('_')[1]) for key in BUCKETS)
 
 Place = Literal[*PLACES]
 Family = Literal[*FAMILIES]

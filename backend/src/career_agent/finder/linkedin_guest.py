@@ -123,7 +123,7 @@ class LinkedInGuest:
             searches.extend((country_name(r), '2') for r in criteria.remote_regions or ['Remote'])
         if local:
             modes = ','.join({'On-site': '1', 'Hybrid': '3'}[v] for v in local)
-            searches[1:1] = [(place, modes) for place in criteria.locations[:1]]
+            searches[1:1] = [(place, modes) for place in (['Worldwide'] if criteria.anywhere else criteria.locations[:1])]
         params = {'keywords': query}
         if criteria.posted_within_days:
             params['f_TPR'] = 'r' + str(criteria.posted_within_days * 86400)

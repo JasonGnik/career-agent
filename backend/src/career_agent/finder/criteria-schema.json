@@ -462,6 +462,7 @@
   "$defs": {
     "place": {"type": "string", "oneOf": [
       {"const": "chicago_il", "title": "Chicago, IL", "description": "Chicago and its suburbs."},
+      {"const": "anywhere", "title": "Anywhere (open to relocate)", "description": "Anywhere (open to relocate)"},
       {"const": "remote_us", "title": "Remote (US)", "description": "Fully remote, open to people living in the US."},
       {"const": "remote_worldwide", "title": "Remote (anywhere)", "description": "Fully remote with no country limit."},
       {"const": "san_francisco_bay_area", "title": "San Francisco Bay Area", "description": "San Francisco, Oakland, San Jose, Palo Alto, Mountain View and nearby."},
@@ -492,10 +493,13 @@
       {"const": "remote", "title": "Remote", "description": "Works from home."}
     ]},
     "travel_bucket": {"type": "string", "oneOf": [
+      {"const": "t0_0", "title": "0%", "description": "0%"},
       {"const": "t0_10", "title": "0–10%", "description": "A few trips a year or fewer."},
       {"const": "t11_25", "title": "11–25%", "description": "Up to about one week a month."},
       {"const": "t26_40", "title": "26–40%", "description": "Up to about two weeks a month."},
+      {"const": "t41_50", "title": "Up to 50%", "description": "Up to 50%"},
       {"const": "t41_60", "title": "41–60%", "description": "More than a third of the time away."},
+      {"const": "t61_75", "title": "Up to 75%", "description": "Up to 75%"},
       {"const": "t61_100", "title": "61–100%", "description": "Mostly on the road."}
     ]},
     "level": {"type": "string", "oneOf": [
@@ -566,6 +570,7 @@
       {"const": "saved", "title": "Saved", "description": "The person saved it for later."}
     ]},
     "posted_window": {"type": "string", "oneOf": [
+      {"const": "d1", "title": "24 hours", "description": "24 hours"},
       {"const": "d3", "title": "3 days", "description": "Posted in the last 3 days."},
       {"const": "d7", "title": "7 days", "description": "Posted in the last week."},
       {"const": "d14", "title": "14 days", "description": "Posted in the last 2 weeks."},

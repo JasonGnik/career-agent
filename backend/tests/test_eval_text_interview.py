@@ -52,3 +52,34 @@ def test_skills_are_not_credentials(replay):
     after = replay.score(person, output)
     assert after['credential_claim']
     assert after['quality'] < before['quality']
+
+
+@pytest.mark.parametrize('name', ['implementation', 'nurse'])
+def test_taps_save_without_access_to_truth_or_prose(replay, tmp_path, monkeypatch, name):
+    monkeypatch.setattr('career_agent.interview_model.availability', lambda root: None)
+    person = replay.candidate(name)
+    person.resume = person.resume.replace(person.career.result + '.', '')
+    person.replies.clear()
+    person.followups.clear()
+    person.truth['picks'] = 49
+    result = replay.play(replay.Store(tmp_path), person, structured=True)
+    assert result['confirmed']
+    assert result['first_gaps'] == result['gaps'] == []
+    assert result['followup_rounds'] == 0
+    assert 'picks' in result['wrong']
+    assert 'current_duties' in result['missing']
+    assert 'skills' in result['review_edits']
+    assert not result['unsupported']
+    assert 'eeo' not in result['application']['wrong']
+    assert result['cost_mismatch']
+
+
+def test_metered_replay_rejects_model_fallback(replay, tmp_path, monkeypatch):
+    def unavailable(*args):
+        raise ValueError('Unavailable')
+
+    monkeypatch.setattr('career_agent.interview_model.availability', lambda root: 'test-model')
+    monkeypatch.setattr('career_agent.interview_model.extract', unavailable)
+    result = replay.play(replay.Store(tmp_path), replay.candidate('accounting'), structured=True)
+    assert result['error'] == 'resume_warning'
+    assert not result['confirmed']

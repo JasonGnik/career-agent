@@ -237,12 +237,12 @@ def create_app(data_dir=None):
         return body
 
     @app.post('/profile/intake/resume')
-    def intake_resume(file: UploadFile):
+    def intake_resume(file: UploadFile, enrich: bool = False):
         content = file.file.read(5_000_001)
         if not content or len(content) > 5_000_000:
             raise HTTPException(422, 'Choose a nonempty résumé up to 5 MB.')
         try:
-            return import_resume(store, LOCAL_SCOPE, file.filename or '', content)
+            return import_resume(store, LOCAL_SCOPE, file.filename or '', content, enrich=enrich)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 

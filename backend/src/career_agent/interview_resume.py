@@ -5,11 +5,12 @@ import json
 from pathlib import Path
 import re
 
-from . import application_intake
+from . import application_intake, interview_model
 from .applications import _write
 from .profile_facts import MEDIA_TYPES, _insert, _merge_observation, save_original
-from .profile_import import _slug, offline_facts, read_document
+from .profile_import import BULLET_MARKER, PERIOD, TITLE, _sections, _slug, offline_facts, read_document
 from .profile_model_import import source_span
+from .store import ident
 
 
 JOB = ('previous_company', 'previous_title', 'previous_start', 'previous_end', 'previous_duties')
@@ -58,10 +59,36 @@ def history(facts):
     return list(jobs.values()), list(schools.values())
 
 
+def _job_columns(text):
+    """Infer column order only when recognizable job titles agree across the work section."""
+    lines = _sections(text, 'resume')['experience']
+    headers = {}
+    positions = set()
+    for index, line in enumerate(lines):
+        columns = re.split(r'\s*\|\s*|\t+| {3,}', line)
+        if len(columns) != 3 or not PERIOD.fullmatch(columns[2]) or BULLET_MARKER.match(line):
+            continue
+        headers[index] = columns
+        titles = [i for i in (0, 1) if TITLE.search(columns[i])]
+        if len(titles) == 1:
+            positions.add(titles[0])
+    if len(positions) != 1:
+        return text
+    title = positions.pop()
+    replacements = {}
+    for index, columns in headers.items():
+        replacements[lines[index]] = f'{columns[title]} at {columns[1 - title]} | {columns[2]}'
+        if index + 1 < len(lines) and index + 1 not in headers:
+            duty = lines[index + 1]
+            if duty.endswith('.') and not BULLET_MARKER.match(duty) and not PERIOD.search(duty):
+                replacements[duty] = '- ' + duty
+    return '\n'.join(replacements.get(line.strip(), line) for line in text.splitlines())
+
+
 def _draft(text):
     from .interview_intake import FIELDS, _prefill, _validate
 
-    local = offline_facts(text, 'resume', 'draft')
+    local = offline_facts(_job_columns(text), 'resume', 'draft')
     answers = _prefill(local, None)
     jobs, schools = history(local)
     totals = re.findall(r'(?<![\d.])(\d+(?:\.5)?)\+?\s*(?:years?|yrs?)\s+(?:of\s+)?'
@@ -94,7 +121,43 @@ def _draft(text):
     return valid
 
 
-def import_resume(store, scope, filename, content):
+def _enrich(store, scope, resume):
+    """Use the résumé alone for suggestions. Only direct answers can set preferences."""
+    from .interview_intake import FIELDS, _validate
+
+    saved = store.get(scope, 'settings', 'interview') or {}
+    session = {} if saved.get('confirmed') else saved.get('session', {})
+    run_id = resume['run_id'] = session.get('run_id') or 'interview-' + ident()
+    text = resume['document']['text']
+    try:
+        proposal = interview_model.extract(store, scope, run_id, text, [], {}, FIELDS)
+    except ValueError:
+        resume['warning'] = 'Model unavailable. We read your résumé locally. Check the details before confirming.'
+        return
+    allowed = {'legal_name', 'email', 'phone', 'city', 'state', 'street_address', 'postal_code', 'location',
+               'current_company', 'linkedin_url', 'degree.held', 'years.experience', 'skills', 'domains',
+               'experience_summary', 'summary', 'adjacent_roles'}
+    for key, value in proposal['values'].items():
+        field = FIELDS.get(key) or application_intake.history_field(key)
+        if not field or (key not in allowed and field['group'] not in ('Work history', 'Education', 'Links')):
+            continue
+        try:
+            _validate(key, value, field)
+        except ValueError:
+            continue
+        if key == 'adjacent_roles':
+            resume['suggestions'] = value
+        elif key in ('experience_summary', 'summary', 'domains'):
+            resume['values'][key] = value
+        elif key not in resume['values']:
+            if isinstance(value, str) and key != 'degree.held':
+                literal = value.removeprefix('https://').rstrip('.')
+                if not source_span(text.casefold(), literal.casefold()):
+                    continue
+            resume['values'][key] = value
+
+
+def import_resume(store, scope, filename, content, *, enrich=False):
     from .interview_intake import interview
 
     name = Path(filename.replace('\\', '/')).name
@@ -110,6 +173,8 @@ def import_resume(store, scope, filename, content):
     document = dict(name=name, original_file=original, text=text, source_kind='resume', untrusted=True,
                     extractor_version='text-v1')
     resume = dict(id=doc_id, document=document, values=answers)
+    if enrich and interview_model.availability(store.app_path.parent):
+        _enrich(store, scope, resume)
     return interview(store, scope, resume=resume)
 
 

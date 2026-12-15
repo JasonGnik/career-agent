@@ -288,6 +288,14 @@ def _proposal(reply, fields, draft, answers, resume):
 
 
 def extract(store, scope, run_id, resume, answers, values, fields):
+    system = SYSTEM
+    if resume and not answers:
+        system += """
+This is the initial résumé upload. The applicant has not chosen target roles yet.
+Always populate adjacent_roles with 3–5 distinct, closely related job titles using their most recent
+role, demonstrated skills and domain. Exclude titles already on the résumé. Do not wait for answers
+or a stated career direction. These suggestions are optional buttons, never an inferred preference.
+In experience_summary name at least one listed skill and a concrete outcome, preserving its exact numbers."""
     asked = {k for answer in answers if answer['text'].strip() for k in answer['keys']}
     disclosures = _disclosures(answers)
     fixed = {'skip', 'company_history_tags', 'travel.read_range_as', 'years.read_range_as', 'ranking.order',
@@ -309,7 +317,7 @@ def extract(store, scope, run_id, resume, answers, values, fields):
         provider = create_provider(store, scope, run_id, model_key=MODEL_KEY)
         cost = 0
         for attempt in range(2):
-            reply = provider.generate(messages, [_tool(fields)], SYSTEM, stage='interview', output_limit=8000)
+            reply = provider.generate(messages, [_tool(fields)], system, stage='interview', output_limit=8000)
             cost += reply.cost
             try:
                 result = _proposal(reply, fields, draft, answers, resume)
