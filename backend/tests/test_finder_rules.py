@@ -61,7 +61,9 @@ def test_stance_and_family_specific_level_are_resolved_together():
     assert wanted.keep and nearby.keep and wanted.rank < nearby.rank < evaluate(JobFacts(), profile).rank
     assert evaluate(replace(mixed, level='director'), profile).cut.rule == 'levels'
     assert evaluate(JobFacts(families=('ux_design',)), profile).cut.rule == 'families'
-    assert evaluate(JobFacts(families=('legal_compliance',)), profile).cut.rule == 'families'
+    unlisted = evaluate(JobFacts(families=('legal_compliance',)), profile)
+    assert unlisted.keep and nearby.rank < unlisted.rank
+    assert profile.families.unlisted_action == 'rank_lower'
 
 
 def test_range_endpoints_and_soft_travel_preference():
@@ -70,12 +72,13 @@ def test_range_endpoints_and_soft_travel_preference():
     job = JobFacts(years=(5, 8), travel=(10, 60))
     assert evaluate(job, profile).keep
     assert evaluate(replace(job, years=(6, 6)), profile).cut.rule == 'years'
-    assert evaluate(replace(job, travel=(10, 61)), profile).cut.rule == 'travel'
+    assert evaluate(replace(job, travel=(10, 61)), profile).keep
+    assert evaluate(replace(job, travel=(61, 80)), profile).cut.rule == 'travel'
     ranks = [evaluate(replace(job, travel=band), profile).rank
              for band in [(0, 10), (11, 25), None, (26, 40), (41, 60)]]
     assert ranks == sorted(set(ranks))
     profile.years.read_range_as = 'high_end'
-    profile.travel.read_range_as = 'low_end'
+    assert profile.travel.read_range_as == 'low_end'
     assert evaluate(job, profile).cut.rule == 'years'
     assert evaluate(replace(job, years=None, travel=(10, 61)), profile).keep
 
@@ -124,3 +127,11 @@ def test_per_job_history_and_explicit_exclusions_have_independent_reasons():
     assert before.keep
     profile.company_history_tags = []
     assert evaluate(another, profile) == before
+
+
+def test_saved_preferences_keep_low_travel_ranges_and_temporary_contracts():
+    profile = Profile(travel={'cut_above': 't26_40', 'rank_lower_above': 't11_25',
+                              'read_range_as': 'high_end'}, employment_types=['temporary'])
+    job = JobFacts(travel=(25, 50), employment_type='contract')
+    assert evaluate(job, profile).keep
+    assert evaluate(replace(job, employment_type='part_time'), profile).cut.rule == 'employment_types'
