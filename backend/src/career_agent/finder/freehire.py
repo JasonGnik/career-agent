@@ -108,8 +108,10 @@ def opening(row: dict) -> JobRecord | None:
     enrichment = row.get('enrichment')
     if not isinstance(enrichment, dict):
         enrichment = {}
-    location = field_text(row.get('location')) or ', '.join(field_list(row.get('cities')))
-    countries = [country_name(c) for c in field_list(row.get('countries'))]
+    source_location = field_text(row.get('location')) or ', '.join(field_list(row.get('cities')))
+    location = source_location
+    country_codes = field_list(row.get('countries'))
+    countries = [country_name(c) for c in country_codes]
     # A long country list marks a global listing ("UK; ad; ae; ... United States"). It would
     # otherwise satisfy the US region check, so keep only the employer's own location text.
     if countries and len(countries) <= MAX_COUNTRIES:
@@ -120,6 +122,9 @@ def opening(row: dict) -> JobRecord | None:
                      employment_type=field_text(row.get('employment_type')) or None,
                      site_seniority=field_text(row.get('experience_level')),
                      skills=field_list(row.get('skills')),
+                     category=field_text(row.get('category')),
+                     department=field_text(row.get('department')),
+                     source_location=source_location, country_codes=country_codes,
                      salary=freehire_salary(row, enrichment),
                      experience_years_min=minimum_years(enrichment.get('experience_years_min')),
                      company_token=token if isinstance(token, str) else None,
