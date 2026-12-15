@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from .providers import create_provider
 from .store import now
-from .writing import checked_citations
+from .writing import LETTER_STYLE, checked_citations
 from .writing_store import writing_evidence
 from .writing_documents import (
     Documents, Review, TailoredMaterials, document_text, render_documents,
@@ -115,6 +115,9 @@ def execute_structured_writing(store,run,provider=None):
         if base_edit:
             prompt_file = 'base-letter-system.md'
         system = (ROOT / 'agents/writing' / prompt_file).read_text()
+        if snapshot.get('letter_voice'):
+            system += LETTER_STYLE
+            context['letter_voice'] = snapshot['letter_voice']
         if base_edit and fragmented_base:
             system += '\nThe PDF extraction has word-per-line whitespace. Use readable_base_letter for wording and output cover_letter paragraphs, not anchored edits. Preserve the core wording and factual content, changing employer/role references as needed. Omit the existing greeting/signature because the renderer supplies them. Cite the original evidence IDs.\n'
         guidance = 'examples.md' if tailored else 'skills/SKILL.md'

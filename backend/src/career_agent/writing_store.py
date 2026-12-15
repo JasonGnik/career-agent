@@ -112,6 +112,10 @@ def writing_inputs_changed(store, scope, run):
     snapshot = run.get('snapshot', {})
     if run.get('engineering_test'):
         return False  # Explicit test snapshots are not saved user-material versions.
+    if snapshot.get('include_cover_letter'):
+        settings = store.get(scope, 'settings', 'letter') or {}
+        if not settings.get('letter_enabled', True) or settings.get('letter_voice') != snapshot.get('letter_voice'):
+            return True
     for key in ('resume_base', 'cover_letter_base'):
         source = snapshot.get(key) or {}
         if source.get('material_id'):
@@ -168,6 +172,8 @@ def writing_snapshot(store, scope, job, *, resume_variant_id=None, cover_letter_
     else:
         document = documents[0]
         resume = document_source(document)
+    settings = store.get(scope, 'settings', 'letter') or {}
+    include_cover_letter = include_cover_letter and settings.get('letter_enabled', True)
     letter = select_material(store, scope, 'cover_letter_base', cover_letter_base_id, job, inputs['materials']) if include_cover_letter else None
     cover = ({'source_id': 'material:' + letter['revision_id'], 'text': letter['text'], 'name': letter['name'],
               'version': letter['version'], 'material_id': letter['id'], 'source_kind': 'user_cover_letter_base'} if letter else None)
@@ -198,6 +204,7 @@ def writing_snapshot(store, scope, job, *, resume_variant_id=None, cover_letter_
                         description_basis='inspected_posting' if job.get('posting_text') else 'saved_job_description')
     return {'job': selected_job, 'resume_base': resume, 'cover_letter_base': cover,
             'sources': sources, 'include_cover_letter': include_cover_letter,
+            'letter_voice': settings.get('letter_voice') if include_cover_letter else None,
             'company_evidence_ids': company_sources, 'harness_version': HARNESS_VERSION}
 
 

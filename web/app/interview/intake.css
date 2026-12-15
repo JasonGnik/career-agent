@@ -12,83 +12,79 @@
 .intake a { font-size: 14px; text-decoration: none; }
 .intake a:hover { text-decoration: underline; }
 .intake h1 { letter-spacing: -.045em; line-height: 1.1; }
-.call {
-  margin: auto;
-  text-align: center;
+.questions {
+  width: min(100%, 660px);
+  margin: 0 auto;
   min-height: calc(100svh - var(--header-height));
-  max-width: 640px;
-  padding: 28px 0 56px;
+  padding-block: 48px 84px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  align-items: center;
+  gap: 18px;
 }
-.call-wave {
-  width: 100%;
-  max-height: 15vh;
-  margin-bottom: 18px;
-  stroke: var(--color-success);
-  fill: none;
-  stroke-width: .85;
-  stroke-opacity: .55;
-  mask-image: linear-gradient(90deg, transparent, black 22%, black 78%, transparent);
-}
-.call-wave path { transform-origin: center; }
-.call-wave[data-active=true] path { animation: ripple 3s ease-in-out infinite; }
-@keyframes ripple {
-  0%, 100% { transform: scaleY(.65) translateX(-4%); }
-  50% { transform: scaleY(1.15) translateX(4%); }
-}
-.call-label {
-  color: var(--color-success);
-  font: 500 12px/1.6 var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: .09em;
-}
-.call h1 { margin: 14px 0; font-size: clamp(36px, 5vw, 54px); }
-.call-lede { font-size: clamp(16px, 1.7vw, 18px); max-width: 510px; text-wrap: balance; }
-.call-setup { width: min(100%, 470px); margin-top: 24px; text-align: left; }
-.call-provider, .call-upload, .review-search {
+.questions header, .question-actions, .resume-input, .resume-input :is(form, label, span), .questions footer, .review-search {
   display: flex;
+  gap: 12px 20px;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
   color: var(--color-copy);
 }
-.call-provider { margin-top: 12px; justify-content: space-between; font-size: 14px; }
-.call-provider select { background: var(--color-bg); border-color: transparent; padding: 8px 0; color: var(--color-ink); }
-.call-config, .call-setup [role=alert] { margin-top: 10px; font-size: 14px; }
-.call-key { display: flex; align-items: end; gap: 8px; margin-top: 8px; font-size: 14px; }
-.call-key label { flex: 1; min-width: 0; }
-.call-key input { width: 100%; margin-top: 4px; padding: 10px; }
-.call-key button { padding: 10px 14px; }
-.call-upload {
-  position: relative;
-  padding: 16px 18px;
-  background: var(--color-surface);
-  border: 1px dashed var(--color-control-border);
-  font-size: 14px;
+.questions header { justify-content: space-between; }
+.questions header span {
+  color: var(--color-success);
+  font: 500 12px/1.6 var(--font-mono), monospace;
+  text-transform: uppercase;
+  letter-spacing: .07em;
 }
-.call-upload span { flex: 1; min-width: 0; font-size: 16px; color: var(--color-ink); }
-.call-upload svg { flex: none; }
-.call-upload:has(:disabled) { opacity: .65; }
-.call-upload:has(:enabled):hover { background: var(--color-subtle); }
-.call-upload:focus-within { outline: 2px solid currentColor; }
-.call-upload input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
-.call-upload input:enabled { cursor: pointer; }
-.call-actions { margin: 22px 0 18px; display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
-.call-actions button { min-height: 48px; padding: 10px 20px; }
-.call-actions button:not(.primary-button):enabled:hover { background: var(--color-subtle); }
-.call-setup .primary-button { flex: 1; }
-.call-setup a { gap: 5px; }
-.call-actions a { min-height: 44px; padding-inline: 12px; }
-.call-setup > small { text-align: center; text-wrap: balance; }
-.in-progress .call-wave { margin: 24px 0; }
-.call-caption { width: 100%; margin: 16px 0; min-height: 148px; }
-.call-caption p { margin: 6px auto 0; max-height: 132px; overflow-y: auto; font-size: clamp(18px, 3vw, 22px); }
-.call-summary { max-width: 100%; }
-.call-summary p { color: var(--color-success); }
-.call-summary small { margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.in-progress button:nth-child(2) svg { color: var(--color-danger); }
+.questions progress {
+  appearance: none;
+  flex: 1;
+  width: auto;
+  height: 3px;
+  border: none;
+  background: var(--color-border);
+}
+.questions progress::-webkit-progress-bar { background: var(--color-border); }
+.questions progress::-webkit-progress-value { background: var(--color-success); }
+.questions progress::-moz-progress-bar { background: var(--color-success); }
+.questions h1 { font-size: clamp(32px, 4.4vw, 46px); text-wrap: balance; }
+.questions > p { font-size: 15px; }
+.questions > p a { text-decoration: underline; font-size: inherit; }
+.questions textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  border-color: var(--color-control-border);
+  padding: 18px;
+  font-size: 18px;
+}
+.questions textarea:focus { outline: 1px solid var(--color-success); outline-offset: 0; }
+.questions textarea::placeholder { font-size: 16px; }
+.questions button:not(.primary-button), .resume-input label {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 14px;
+  color: var(--color-copy);
+  min-height: 36px;
+}
+.questions button:not(.primary-button):enabled:hover, .resume-input label:hover { color: var(--color-ink); text-decoration: underline; }
+.resume-input { gap: 4px 20px; }
+.resume-input label, .resume-input span { gap: 8px; }
+.resume-input span { color: var(--color-success); font-size: 14px; }
+.resume-input label { position: relative; }
+.resume-input label:focus-within { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+.resume-input input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
+.resume-input input:enabled { cursor: pointer; }
+.resume-input form { width: 100%; }
+.resume-input small { margin-left: auto; }
+.question-actions { margin-top: 8px; }
+.question-actions .primary-button { margin-left: auto; min-width: 124px; }
+.questions footer { justify-content: space-between; border-top: 1px solid var(--color-border); padding-top: 16px; }
+.questions footer small { max-width: 390px; }
+.questions footer a { min-height: 36px; }
+.interview-cost { font-family: var(--font-mono), monospace; }
+.profile-review .interview-cost { margin-top: 10px; color: var(--color-success); }
 .profile-review {
   margin-block: clamp(28px, 6vh, 64px);
   display: grid;
@@ -106,7 +102,7 @@
 .profile-review aside a { color: var(--color-muted); }
 .profile-review h1 { font-size: 36px; margin: 24px 0 12px; }
 .profile-review p { font-size: 15px; }
-.review-search { margin-block: 24px 10px; border-bottom: 1px solid var(--color-control-border); gap: 8px; }
+.review-search { flex-wrap: nowrap; margin-block: 24px 10px; border-bottom: 1px solid var(--color-control-border); gap: 8px; }
 .review-search input { width: 100%; min-width: 0; padding: 9px 0; border: none; background: none; font-size: 14px; }
 .review-search input:focus { outline: none; }
 .review-search:focus-within { border-color: var(--color-ink); }
@@ -121,6 +117,8 @@
 }
 .review-filters button[aria-pressed=true], .review-filters button:enabled:hover { background: var(--color-subtle); }
 .review-filters span { font-family: var(--font-mono); font-size: 12px; color: var(--color-success); }
+.review-jump { width: 100%; padding: 8px; font-size: 14px; margin-bottom: 14px; }
+.profile-review section { scroll-margin-top: 24px; }
 .profile-review aside .primary-button { width: 100%; padding-inline: 10px; margin: 16px 0; }
 .profile-review section { margin-bottom: 36px; }
 .profile-review h2 { font-size: 23px; letter-spacing: -.03em; margin-bottom: 10px; }
@@ -166,13 +164,14 @@
 .intake-limit { margin-bottom: 10px; }
 .intake-limit select { flex: 1 1 140px; }
 @media (max-width: 740px) {
-  .call { min-height: calc(100svh - 86px); padding-block: 16px 36px; }
-  .call-actions button { padding-inline: 14px; }
-  .call-setup .call-actions { margin: 14px 0 8px; gap: 4px; }
-  .call-actions a { padding-inline: 4px; }
-  .call-label { font-size: 11px; }
-  .in-progress .call-wave { margin: 8px 0; }
-  .in-progress .primary-button { width: 100%; }
+  .questions { min-height: auto; padding-block: 36px; gap: 14px; }
+  .questions textarea { padding: 12px; font-size: 16px; }
+  .questions header { gap: 10px; }
+  .questions progress { flex: 1 1 100%; order: 1; }
+  .questions .interview-cost { font-size: 11px; }
+  .resume-input small { flex-basis: 100%; }
+  .question-actions { gap: 8px 16px; }
+  .question-actions .primary-button { padding-inline: 12px; min-width: 88px; }
   .profile-review { display: block; }
   .profile-review aside { position: static; max-height: none; margin-bottom: 24px; }
   .intake .review-row { grid-template-columns: 1fr auto; gap: 4px; }

@@ -78,7 +78,7 @@ def test_dictation_is_checked_saved_and_reused_without_an_approval(client, monke
     calls = stub_provider(monkeypatch, provider)
     add_card(store, 2, 'Please describe a reporting tool you built?')
     facts = client.get(FACTS).json()['facts']
-    assert len(facts) == 1 and facts[0]['count'] == 2 and facts[0]['can_dictate']
+    assert len(facts) == 1 and facts[0]['count'] == 2 and facts[0]['can_draft']
     assert set(facts[0]['companies']) == {'Studio 1', 'Studio 2'}
     scoped, = client.get(FACTS, params={'finder_id': 2}).json()['facts']
     assert scoped['finder_id'] == 2 and scoped['companies'] == ['Studio 2']
@@ -122,7 +122,7 @@ def test_answers_map_to_each_employers_option_values(client):
     for i in (1, 2):
         add_card(store, i, label, 'single_select', options=[dict(label='Yes', value=f'y{i}'), dict(label='No', value=f'n{i}')])
     fact, = client.get(FACTS).json()['facts']
-    assert not fact['can_dictate'] and fact['options'] == ['Yes', 'No']
+    assert not fact['can_draft'] and fact['options'] == ['Yes', 'No']
     assert client.post(FACTS, json={**BODY, 'choice': 'Yes'}).status_code == 200
     assert client.get(FACTS).json()['facts'] == []
     for card in details(client):

@@ -97,7 +97,7 @@ class Families(Settings):
 
 
 class Pay(Settings):
-    minimum_annual_usd: int = Field(default=0, ge=0, le=500000, multiple_of=5000)
+    minimum_annual_usd: int = Field(default=0, ge=0, le=500000, multiple_of=1)
 
 
 class Authorization(Settings):
@@ -138,7 +138,7 @@ class Profile(Settings):
     degree: Degree | None = None
     employment_types: Selection[Literal[*OPTIONS['employment_type']]] = list(OPTIONS['employment_type'])
     posting_age: Literal[*OPTIONS['posted_window']] = 'any'
-    skip: Choices[Literal[*OPTIONS['skip_status']]] = ['seen', 'declined', 'applied']
-    company_history_tags: Choices[Literal[*OPTIONS['history_tag']]] = list(OPTIONS['history_tag'])
+    skip: Choices[Literal[*OPTIONS['skip_status']]] = ['declined', 'applied']
+    company_history_tags: Choices[Literal[*OPTIONS['history_tag']]] = ["applied_before"]
     excluded_companies: Choices[Company] = Field(default_factory=list, max_length=50)
     ranking: Ranking = Ranking()

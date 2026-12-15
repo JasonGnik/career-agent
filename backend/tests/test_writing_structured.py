@@ -333,3 +333,18 @@ def test_employer_name_digits_are_not_unsupported_metrics(tmp_path):
     validate_line(line,snap,'any')
     line.text='I want to help 11:11 Systems reach 987654 customers.'
     with pytest.raises(ValueError,match='Unsupported numbers'):validate_line(line,snap,'any')
+
+
+def test_cover_letter_settings_change_the_next_draft(tmp_path):
+    store = setup(tmp_path)
+    store.put('one', 'settings', 'letter', {'letter_enabled': False, 'letter_voice': 'Use short sentences.'})
+    first = enqueue_writing(store, 'one', JOB, tailor_resume=False)
+    row = store.get_run('one', first)
+    execute_writing(store, {'id': first, 'scope': 'one', 'payload': row}, object())
+    assert store.get_run('one', first)['writing_report']['cover_letter_text'] is None
+
+    store.put('one', 'settings', 'letter', {'letter_enabled': True, 'letter_voice': 'Use short sentences.'})
+    second = enqueue_writing(store, 'one', JOB, tailor_resume=False)
+    assert second != first
+    assert store.get_run('one', second)['snapshot']['letter_voice'] == 'Use short sentences.'
+    assert not writing_snapshot(store, 'one', JOB, include_cover_letter=False)['include_cover_letter']

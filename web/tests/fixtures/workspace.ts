@@ -49,11 +49,12 @@ export async function mockWorkspace(page: Page) {
       return reply({ applications: history });
     }
     if (method === 'GET' && path === '/api/profile/intake/status') return reply({ started: false });
-    if (path === '/api/profile/voice') return reply({ gemini: true, openai: true, live_enabled: true });
     if (method === 'GET' && path === '/api/profile/intake') {
       return reply({
         fields: { legal_name: { label: 'Legal name', description: 'First and last name.', group: 'About you', kind: 'text', options: {} } },
-        values: {}, manual: [], issues: {}, missing: ['legal_name'], optional: [], confirmed: false,
+        model: "sample-model", cost_usd: 0, answers: [],
+        question: {prompt: "What roles are you going after?", keys: ["target_roles"], index: 1, round: 1, total: 8},
+        values: {}, skipped: [], issues: {}, missing: ['legal_name'], optional: [], confirmed: false,
       });
     }
     if (method === 'GET' && path === '/api/profile/onboarding') {

@@ -174,7 +174,7 @@ def missing_facts(store, scope, finder_id=None):
             required=field.required,
             finder_id=card['finder_id'], version=card['version'], field_id=field.id,
             label=clean_posting(field.label)[0], description=clean_posting(field.description)[0],
-            drafts=drafts, options=options, can_dictate=not options,
+            drafts=drafts, options=options, can_draft=not options,
             companies=[], count=0, occurrences=[]))
         if card['job']['company'] not in group['companies']:
             group['companies'].append(card['job']['company'])
@@ -184,7 +184,7 @@ def missing_facts(store, scope, finder_id=None):
     # The global interview asks only about blockers. Card review still offers optional fields.
     visible = (group for group in groups.values() if finder_id is not None or group['required'])
     return sorted(visible, key=lambda group: (not group['required'], -group['count'],
-                                                       not group['can_dictate']))
+                                                       not group['can_draft']))
 
 
 def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoughts=None):

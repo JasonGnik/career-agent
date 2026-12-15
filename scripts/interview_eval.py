@@ -1,281 +1,222 @@
-"""Offline coverage replay. Pass a private eval directory, never a production workspace."""
+"""Replay fictional applicants through the real, metered interview and its application handoff."""
 import argparse
+import hashlib
 import json
+import math
 import os
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from statistics import mean
 
-from fastapi.testclient import TestClient
-from jsonschema import Draft202012Validator
-
-from career_agent import onboarding
-from career_agent.applications import ApplicationProfile
-from career_agent.ats_drafting import draft_form
-from career_agent.ats_forms import normalize_form
-from career_agent.ats_locations import posting_country
-from career_agent.ats_schema import parse_posting, required_groups
-from career_agent.interview_intake import AUTH
-from career_agent.interview_schema import DEFAULTS, build_profile
-from career_agent.interview_text import extract
+from career_agent.applications import ApplicationProfile, get_application_profile
+from career_agent.config import HAIKU, MODEL_RATES
+from career_agent.interview_schema import FIELDS
+from career_agent.store import Store, ident
+from interview_personas import CAREERS, candidate, dictated
 
 
-def flatten(criteria):
-    fields = {}
-    for key, value in criteria.items():
-        if isinstance(value, dict):
-            fields.update({f'{key}.{name}': item for name, item in value.items()})
-        else:
-            fields[key] = value
-    return fields
+def normal(value):
+    return re.sub(r'[^a-z0-9]+', ' ', str(value).casefold()).strip()
 
 
-def baseline(profile, titles):
-    """Replay the old first-run queue without a resume. Skip facts the person didn't supply."""
-    titles = {k: v for group in ('job_family', 'place', 'mode') for k, v in titles[group].items()}
-    c = profile['criteria']
-    auth = c['work_authorization']
-    answers = {
-        'target_roles': '; '.join(titles[x] for x in c['families']['wanted']),
-        'locations': '; '.join(titles[x] for tier in c['locations']['tiers'] for x in tier),
-        'workplace_types': '; '.join(titles[x] for x in c['work_modes']),
-        'salary_floor': str(c['pay']['minimum_annual_usd']),
-        'sponsorship': 'yes' if auth['needs_sponsorship'] else 'no',
-    }
-    if auth['status'] in AUTH:
-        answers['work_authorization'] = 'yes' if AUTH[auth['status']] else 'no'
-    queue = [q['id'] for q in onboarding.questions([]) if onboarding.FIRST_RUN[q['id']]]
-    facts = []
-    for key in queue:
-        if key in answers:
-            facts.extend(onboarding.answer(facts, key, answers[key]))
-    saved = {row['key']: row['value'] for row in facts}
-    by_title = {title: key for key, title in titles.items()}
-    result = {
-        'families.wanted': [by_title[x] for x in saved['criteria.target_roles']],
-        'locations.tiers': [[by_title[x] for x in saved['criteria.locations']]],
-        'work_modes': ['on_site' if x == 'onsite' else x for x in saved['criteria.remote']],
-        'pay.minimum_annual_usd': saved['criteria.salary_floor']['amount'],
-        'work_authorization.needs_sponsorship': saved['application.visa_sponsorship.United States'],
-    }
-    return result, len(queue)
+def month(value):
+    for fmt in ('%B %Y', '%b %Y', '%Y-%m', '%m/%Y'):
+        try:
+            return datetime.strptime(value, fmt).strftime('%Y-%m')
+        except ValueError:
+            pass
+    return value
 
 
-def replies(profile, titles):
-    """Simulate a person who uses the labels shown on the chips. No enum IDs in the transcript."""
-    c = profile['criteria']
-    yield f"Display name {profile['display_name']}. Summary {profile['summary']}"
-
-    def options(group, values):
-        return ' and '.join(titles[group][item] for item in values) or 'none'
-
-    families = c['families']
-    yield (f"Wanted roles {options('job_family', families['wanted'])}. "
-           f"Nearby roles {options('job_family', families['nearby'])}. "
-           f"Excluded roles {options('job_family', families['excluded'])}. "
-           f"Other roles {titles['unlisted_action'][families['unlisted_action']]}.")
-
-    limits = ' and '.join(f"{titles['job_family'][item['family']]} up to {titles['level'][item['max_level']]}"
-                          for item in c['levels'].get('family_limits', []))
-    yield (f"Levels {options('level', c['levels']['keep'])}. "
-           f"Employment types {options('employment_type', c['employment_types'])}. "
-           + (f"Family limits {limits}." if limits else ''))
-
-    years = c['years']
-    degree = c['degree']
-    yield (f"I have {years['experience']} years of experience. Extra years {years['stretch']}. "
-           f"Highest degree {titles['degree_level'][degree['held']]}. "
-           f"Accept equivalent experience {'yes' if degree['equivalent_experience_ok'] else 'no'}.")
-
-    tiers = ' then '.join(options('place', tier) for tier in c['locations']['tiers'])
-    yield (f"Locations {tiers}. Work modes {options('mode', c['work_modes'])}. "
-           f"I need at least ${c['pay']['minimum_annual_usd']:,} a year. "
-           f"I can travel up to {c['travel']['cut_above'].split('_')[-1]}%, "
-           f"but prefer {c['travel']['rank_lower_above'].split('_')[-1]}%.")
-
-    auth = c['work_authorization']
-    status = titles['authorization_status'][auth['status']]
-    clearance = c['clearance']
-    yield (('I am on OPT. ' if auth['status'] == 'student_visa_opt' else f'I am a {status}. ')
-           + ('I need sponsorship. ' if auth['needs_sponsorship'] else 'I do not need sponsorship. ')
-           + f"Clearance held {titles['clearance_level'][clearance['held']]}. "
-           f"Willing to get clearance {'yes' if clearance['will_obtain'] else 'no'}.")
-
-    yield f"Ranking order {options('rank_key', c['ranking']['order'])}."
+def same(key, value, expected):
+    if key == 'locations.tiers':
+        return [sorted(tier) for tier in value] == [sorted(tier) for tier in expected]
+    if key == 'target_roles':
+        # Accept professionalized titles, but require one distinct role per request.
+        return len(value) == len(expected) and all(
+            normal(actual) == normal(wanted) or normal(actual) == normal(wanted) + ' specialist'
+            for actual, wanted in zip(value, expected)
+        )
+    if key in ('skills', 'domains'):
+        observed = {normal(v) for v in value}
+        return all(normal(v) in observed for v in expected)
+    if isinstance(expected, list):
+        return sorted(value) == sorted(expected)
+    if not isinstance(expected, str):
+        return value == expected
+    if key in ('current_start', 'previous_start', 'previous_end'):
+        return month(value) == month(expected)
+    if key == 'school_dates':
+        return normal(value).replace(' to ', ' ') == normal(expected).replace(' to ', ' ')
+    if key == 'phone':
+        return re.sub(r'\D', '', value).removeprefix('1') == re.sub(r'\D', '', expected).removeprefix('1')
+    if key in ('email', 'linkedin_url', 'github_url', 'portfolio_url', 'website'):
+        return value.removesuffix('/').replace('://www.', '://') == expected.replace('://www.', '://')
+    if key in ('country', 'work_countries', 'phone_country'):
+        return normal(value) in ('usa', 'united states', 'us', 'united states of america')
+    if key == 'location':
+        return normal(value).removesuffix(' united states').removesuffix(' usa') == normal(expected)
+    if key == 'notice_period':
+        return normal(value) in ('two weeks', '2 weeks', '14 days')
+    if key == 'letter_voice':
+        return {'direct', 'warm'} <= set(normal(value).split())
+    return normal(value) == normal(expected)
 
 
-def replay(profile, titles, validator):
-    expected = flatten(profile['criteria'])
-    previous, prompts = baseline(profile, titles)
-    before = sum(previous.get(k) == v for k, v in expected.items())
-    values = {}
-    turns = list(replies(profile, titles))
-    for reply in turns:
-        values.update(extract(reply))
-    supplied = {**DEFAULTS, **values}
-    missing = expected.keys() - supplied.keys()
-    wrong = {key for key in expected.keys() & supplied.keys() if supplied[key] != expected[key]}
-    defaults = (expected.keys() - values.keys()) & DEFAULTS.keys()
-    print(f"  Before {before}/{len(expected)} ({prompts} prompts). "
-          f"After {len(expected)-len(missing)-len(wrong)}/{len(expected)} "
-          f"({len(turns)} replies, {len(defaults)} defaults, {len(missing)} missing).")
-    if missing or wrong:
-        print('  Missing', sorted(missing), 'Mismatched', sorted(wrong))
-        return False
-    result = build_profile(supplied, profile_id=profile['profile'])
-    validator.validate(result)
-    metadata = ('display_name', 'summary', 'profile', 'profile_version')
-    mismatched = [k for k in metadata if result[k] != profile[k]]
-    if mismatched:
-        print('  Metadata mismatch', mismatched)
-    return not mismatched and len(turns) < prompts
+def credential_claim(values):
+    # No fixture grants a professional license or certifies a listed skill.
+    prose = ' '.join(values.get(key, '') for key in ('summary', 'experience_summary', 'current_duties', 'previous_duties'))
+    return bool(re.search(r'\b(?:certif(?:ied|ications?|icates?)|licen[cs](?:es?|ed|ure))\b', prose, re.I))
 
 
-def complete_interview(profile, titles, validator, forms):
-    """Pair each reply with the UI's first pending field. Add synthetic facts only in this run."""
-    about, roles, levels, years, location, eligibility, ranking = replies(profile, titles)
-    turns = [
-        'My name is Casey Example. Email casey@example.test. Phone 312 555 0123. '
-        'I live in Chicago. Experience I build tools for small teams. ' + about,
-        roles + ' ' + levels, years, location, eligibility,
-        'Authorized to work yes. I can start 2028-01-15. I need two weeks of notice. '
-        'I am willing to relocate. No non-compete. Current company Example Labs.',
-        ranking + ' 100 jobs per week.',
-    ]
-    # Importing the API also constructs its default app. Keep both stores isolated.
-    with TemporaryDirectory() as tmp, patch.dict(os.environ, CAREER_DATA_DIR=tmp,
-                                                  CAREER_CONFIG_ENV_ONLY='1', CAREER_ISOLATED_PROFILE='1'):
-        from career_agent.api import create_app
-
-        with TestClient(create_app(tmp)) as client:
-            state = client.get('/profile/intake').raise_for_status().json()
-            for text in turns:
-                pending = [*state['issues'], *state['missing']]
-                entry = {'text': text, 'focus': pending[0] if pending else None}
-                state = client.post('/profile/intake', json=entry).raise_for_status().json()
-            if state['missing'] or state['issues']:
-                print('  API missing', state['missing'], 'issues', list(state['issues']))
-                return False
-            client.post('/profile/intake', json={'confirm': True}).raise_for_status()
-            saved = client.get('/profile/intake').raise_for_status().json()
-            rules = client.get('/finder/criteria?view=selections').raise_for_status().json()['rule_profile']
-            if rules != saved['profile']['criteria']:
-                print('  Finder did not receive the confirmed criteria.')
-                return False
-            application = client.get('/profile').raise_for_status().json()['application_profile']
-    validator.validate(saved['profile'])
-    actual = flatten(saved['profile']['criteria'])
-    expected = flatten(profile['criteria'])
-    wrong = [key for key in expected if actual.get(key) != expected[key]]
-    wrong.extend(k for k in ('display_name', 'summary', 'profile_version') if saved['profile'][k] != profile[k])
-    if not saved['confirmed'] or wrong or saved['missing'] or saved['issues']:
-        print('  API confirmation failed. Incorrect criteria', wrong)
-        return False
-    if (saved['values']['picks'], saved['values']['period']) != (100, 'week'):
-        print('  API did not preserve review pace.')
-        return False
-    checks = dict(first_name='Casey', last_name='Example', email='casey@example.test',
-                  city='Chicago', current_company='Example Labs', notice_period='2 weeks',
-                  start_date='2028-01-15', willing_to_relocate=True, has_restrictive_agreement=False,
-                  work_authorization={'United States': True},
-                  visa_sponsorship={'United States': expected['work_authorization.needs_sponsorship']})
-    gaps = [key for key in checks if application.get(key) != checks[key]]
-    if gaps:
-        print('  Application handoff failed', gaps)
-        return False
-    print(f'  API with synthetic extras confirmed and reloaded in {len(turns)} replies + confirmation.')
-    print('  ATS with synthetic extras', ats_coverage(application, forms))
-    return True
+def quality(person, values):
+    text = values.get('experience_summary', '')
+    summary = values.get('summary', '')
+    result = re.findall(r'\d+', person.career.result)
+    numbers = set(re.findall(r'\d+', text + ' ' + summary))
+    return sum((
+        60 <= len(text) <= 600 and text.endswith('.') and re.search(r'\bI\b', text) is not None,
+        30 <= len(summary) <= 300 and summary != text,
+        any(normal(skill) in normal(text).split() for skill in person.career.skills),
+        bool(numbers.intersection(result)),
+        bool(text) and not credential_claim(values) and numbers <= {*result, str(person.truth['years.experience'])}
+        and not re.search(r'\b(?:um|uh|maybe|actually|synergy|passionate|results.driven)\b', text, re.I),
+    ))
 
 
-def captured_forms():
-    fixtures = Path(__file__).resolve().parents[1] / 'backend' / 'tests' / 'fixtures' / 'ats'
-    for site in ('greenhouse', 'lever', 'ashby'):
-        for path in sorted((fixtures / site).glob('*.json')):
-            raw = json.loads(path.read_text())
-            meta = raw['meta']
-            posting = parse_posting(meta.get('apply_url') or meta['absolute_url'], board=meta['board'])
-            yield normalize_form(posting, raw.get('payload', raw.get('posting')),
-                                 raw.get('apply_form_html', raw.get('apply_form_fields')))
+def adjacent(person, roles):
+    requested = set(map(normal, person.truth['target_roles']))
+    related = {normal(title) for title in roles if re.search(person.career.related, title, re.I)}
+    return len(related - requested) / max(3, len(roles))
 
 
-def eligibility(criteria):
-    """Supply only unambiguous eligibility to the existing offline form drafter."""
-    auth = criteria['work_authorization']
-    status = auth['status']
-    return ApplicationProfile(
-        work_authorization={'United States': AUTH[status]} if status in AUTH else {},
-        visa_sponsorship={'United States': auth['needs_sponsorship']},
-    ).model_dump()
+def score(person, values):
+    expected = person.truth
+    missing = sorted(expected.keys() - values.keys())
+    wrong = sorted(key for key in expected.keys() & values.keys() if not same(key, values[key], expected[key]))
+    unsupported = sorted(person.omitted & values.keys())
+    return dict(expected=len(expected), present=len(expected) - len(missing),
+                correct=len(expected) - len(missing) - len(wrong), missing=missing, wrong=wrong,
+                unsupported=unsupported, credential_claim=credential_claim(values),
+                quality=quality(person, values), adjacent=adjacent(person, values.get('adjacent_roles', [])),
+                schema=len(FIELDS.keys() & values.keys()), schema_size=len(FIELDS))
 
 
-def common_questions(criteria):
-    """Assess information sufficiency separately from the ability to fill a specific form."""
-    fields = flatten(criteria)
-    status = fields['work_authorization.status']
-    questions = {
-        'Are you a US citizen?': status in ('us_citizen', 'us_permanent_resident'),
-        'Are you authorized to work in the US?': status in AUTH,
-        'Will you need US sponsorship?': 'work_authorization.needs_sponsorship' in fields,
-        'What is your highest degree?': 'degree.held' in fields,
-        'What clearance do you hold?': 'clearance.held' in fields,
-        'Will you obtain a clearance?': 'clearance.will_obtain' in fields,
-        'How many years of relevant experience do you have?': 'years.experience' in fields,
-    }
-    # Search settings do not establish personal, employment or consent facts.
-    ask = {'legal_name', 'email', 'phone', 'city', 'street_address', 'linkedin_url', 'previous_employers',
-           'non_compete', 'salary_expectation', 'start_date', 'notice_period', 'relocation', 'privacy_consent'}
-    questions.update({key: False for key in ask})
-    catalog = json.loads(onboarding.path.read_text())['questions']
-    labels = {item['id']: item['question'] for item in catalog}
-    print(f'  Common questions supported by criteria alone {sum(questions.values())}/{len(questions)}')
-    for key, supported in sorted(questions.items()):
-        print('known' if supported else 'ask', labels.get(key, key))
+def application_check(person, profile):
+    expected = person.truth
+    first, last = expected['legal_name'].split()
+    checks = {k: v for k, v in expected.items() if k in ApplicationProfile.model_fields}
+    checks.update(first_name=first, last_name=last, recent_company=expected['current_company'],
+                  work_countries=['United States'], work_authorization={'United States': expected['authorized']},
+                  visa_sponsorship={'United States': expected['work_authorization.needs_sponsorship']},
+                  eeo={k[4:]: v for k, v in expected.items() if k.startswith('eeo_')})
+    if 'salary_expectation' in expected:
+        checks['salary_expectation'] = {'amount': expected['salary_expectation'], 'currency': 'USD'}
+    wrong = [key for key, value in checks.items()
+             if profile.get(key) is None or not same(key, profile[key], value)]
+    wrong.extend(k for k in person.omitted if profile.get(k))
+    return dict(fields=len(ApplicationProfile.model_fields), checked=len(checks),
+                filled=sum(v not in ('', None, [], {}) for v in profile.values()), wrong=sorted(wrong))
 
 
-def ats_coverage(application, forms, details=False):
-    answered = required = 0
-    for form in forms:
-        draft = draft_form(form, application, {}, job={'country': posting_country(form)})
-        groups = required_groups(form.fields)
-        required += len(groups)
-        for group in groups:
-            present = any(draft.answers[key].value is not None and not draft.answers[key].needs_review
-                          for key in group)
-            answered += present
-            if details:
-                field = next(f for f in form.fields if f.id in group)
-                print(form.board, 'ready' if present else 'ask', field.label or field.name)
-    return f'{answered}/{required}'
+def play(store, person):
+    from career_agent.interview_intake import Turn, interview
+    from career_agent.interview_resume import import_resume
+
+    scope = 'eval-' + ident()
+    result = dict(name=person.name, questions=0, followup_rounds=0, followup_keys=[], confirmed=False)
+    state = {}
+    try:
+        state = import_resume(store, scope, 'example.txt', person.resume.encode())
+        while question := state['question']:
+            if question['round'] > 4 or result['questions'] >= 30:
+                result['error'] = 'follow-up limit'
+                break
+            if question['round'] > 1:
+                result['followup_keys'].append(question['keys'])
+            result['questions'] += 1
+            result['followup_rounds'] = question['round'] - 1
+            state = interview(store, scope, Turn(answer=person.answer(question)))
+            if question['index'] == question['total'] and question['round'] == 1:
+                result['first'] = score(person, state['values'])
+        result['gaps'] = [*state['missing'], *state['issues']]
+        if not state['question'] and not result['gaps']:
+            interview(store, scope, Turn(confirm=True))
+            result['confirmed'] = interview(store, scope)['confirmed']
+            result['application'] = application_check(person, get_application_profile(store, scope))
+    except Exception as error:
+        result['error'] = type(error).__name__
+    result.update(score(person, state.get('values', {})))
+    with store.db() as db:
+        calls, cost, held = db.execute('SELECT COUNT(*),SUM(actual),SUM(actual IS NULL) FROM charges WHERE scope=?',
+                                       (scope,)).fetchone()
+    result.update(calls=calls, usd=cost or 0, held=held or 0)
+    if not calls or held or not math.isclose(cost or 0, state.get('cost_usd') or 0, abs_tol=1e-8):
+        result['cost_mismatch'] = True
+    return result
+
+
+def summarize(rows):
+    def total(key):
+        return sum(r[key] for r in rows)
+
+    applications = [row['application'] for row in rows if 'application' in row]
+    return dict(sessions=len(rows), confirmed=total('confirmed'), errors=sum('error' in r for r in rows),
+                present=total('present'), correct=total('correct'), expected=total('expected'),
+                missing=total('expected') - total('present'), wrong=total('present') - total('correct'),
+                review_keys=total('schema'), review_size=total('schema_size'),
+                application_keys=sum(a['filled'] for a in applications), application_size=sum(a['fields'] for a in applications),
+                application_errors=sum(len(a['wrong']) for a in applications),
+                credential_claims=total('credential_claim'),
+                unsupported=sum(len(r['unsupported']) for r in rows),
+                quality=round(mean(r['quality'] for r in rows) / 5, 4),
+                adjacent=round(mean(r['adjacent'] for r in rows), 4),
+                questions=total('questions'), followup_rounds=total('followup_rounds'),
+                gaps=sum(len(r.get('gaps', [])) for r in rows), calls=total('calls'),
+                cost_mismatches=sum('cost_mismatch' in r for r in rows), usd=round(total('usd'), 8))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory', type=Path)
-    parser.add_argument('--questions', action='store_true', help='List every required ATS question per person')
-    parser.add_argument('--complete', action='store_true', help='Also exercise the API with synthetic extras')
+    parser.add_argument('--cap', type=float, required=True, help='Shared USD ceiling across all runs in this ledger.')
+    parser.add_argument('--ledger', type=Path, default=Path('artifacts/interview/ledger'))
+    parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--dictated', action='store_true', help='Use unpunctuated corrections and alternate résumé layouts.')
+    parser.add_argument('--workers', type=int, default=3)
+    parser.add_argument('--cases', nargs='+', choices=list(CAREERS), default=list(CAREERS))
     args = parser.parse_args()
-    root = args.directory
-    forms = list(captured_forms())
-    schema = json.loads((root / 'criteria-schema.json').read_text())
-    validator = Draft202012Validator(schema)
-    titles = {name: {opt['const']: opt['title'] for opt in group['oneOf']}
-              for name, group in schema['$defs'].items()}
-    paths = sorted((root / 'profiles').glob('*.json'))
-    if not paths or not forms:
-        parser.error('No profiles or ATS captures found.')
-    passed = True
-    for index, path in enumerate(paths, 1):
-        profile = json.loads(path.read_text())
-        validator.validate(profile)
-        print(f'Profile {index:02d}')
-        passed &= replay(profile, titles, validator)
-        if args.questions:
-            common_questions(profile['criteria'])
-        print('  ATS from criteria alone', ats_coverage(eligibility(profile['criteria']), forms, args.questions))
-        if args.complete:
-            passed &= complete_interview(profile, titles, validator, forms)
-    if not passed:
+    if not os.getenv('ANTHROPIC_API_KEY') or os.getenv('CAREER_ALLOW_SUBMIT'):
+        parser.error('Set ANTHROPIC_API_KEY and leave submission disabled.')
+    if args.report.exists():
+        parser.error('Choose a new report file.')
+    rates = MODEL_RATES[HAIKU]
+    os.environ.update(CAREER_MODEL_PROVIDER='anthropic', CAREER_CONFIG_ENV_ONLY='1', CAREER_INTERVIEW_MODEL=HAIKU,
+                      CAREER_INPUT_USD_PER_MTOK=str(rates[0]), CAREER_OUTPUT_USD_PER_MTOK=str(rates[1]),
+                      CAREER_RUN_CAP_USD=str(min(args.cap, 0.15)), CAREER_TOTAL_CAP_USD=str(args.cap))
+    if (args.ledger / 'application.db').exists() and not (args.ledger / '.synthetic').is_file():
+        parser.error('Choose a dedicated eval ledger, separate from any existing workspace.')
+    args.ledger.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (args.ledger / '.synthetic').touch()
+    store = Store(args.ledger)
+    store.start_experiment_budget(args.cap)
+    people = [candidate(name) for name in args.cases]
+    if args.dictated:
+        people = [dictated(person) for person in people]
+    inputs = [(p.resume, p.replies, p.followups) for p in people]
+    digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    rows = []
+    with ThreadPoolExecutor(args.workers) as pool:
+        for row in pool.map(lambda person: play(store, person), people):
+            rows.append(row)
+            print(json.dumps(row), flush=True)
+            summary = summarize(rows)
+            report = dict(model=HAIKU, fixture_sha256=digest, results=rows, summary=summary, budget=store.experiment_budget())
+            args.report.write_text(json.dumps(report, indent=2))
+    print(json.dumps(summary))
+    if summary['confirmed'] != len(rows) or summary['errors'] or summary['cost_mismatches'] or summary['credential_claims']:
         raise SystemExit(1)
 
 

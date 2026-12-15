@@ -1,13 +1,14 @@
 """Replay the nine captured ATS forms with a synthetic interview. Never load real profile data."""
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from interview_eval import captured_forms
 from career_agent.applications import _resume
 from career_agent.ats_drafting import FORM_SOURCE, draft_evidence, draft_form
+from career_agent.ats_forms import normalize_form
 from career_agent.ats_locations import posting_country
-from career_agent.ats_schema import required_groups
+from career_agent.ats_schema import parse_posting, required_groups
 from career_agent.deck_answers import deck_evidence, draft_answers, load_profile, refresh_profile_answers
 from career_agent.deck_choices import needs_confirmation
 from career_agent.deck_writing import letter_pdf
@@ -15,6 +16,18 @@ from career_agent.interview_intake import Turn, interview
 from career_agent.profile_facts import import_document, profile_facts
 from career_agent.profile_projection import project_application
 from career_agent.store import Store
+
+
+def captured_forms():
+    fixtures = Path(__file__).resolve().parents[1] / 'backend' / 'tests' / 'fixtures' / 'ats'
+    for site in ('greenhouse', 'lever', 'ashby'):
+        for path in sorted((fixtures / site).glob('*.json')):
+            raw = json.loads(path.read_text())
+            meta = raw['meta']
+            posting = parse_posting(meta.get('apply_url') or meta['absolute_url'], board=meta['board'])
+            yield normalize_form(posting, raw.get('payload', raw.get('posting')),
+                                 raw.get('apply_form_html', raw.get('apply_form_fields')))
+
 
 SCOPE = 'synthetic-test'
 BASE = [

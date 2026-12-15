@@ -59,14 +59,12 @@ retrieval. Your uploaded resume and search preferences are preserved.
 
 ## Set up your profile and application controls
 
-1. Choose **Start the interview**. Upload a PDF, DOCX, TXT, or Markdown résumé up to 5 MB. Without a voice key, Career Agent extracts basic details locally.
-2. Choose **Skip the call, answer manually** to edit every field in review. For a call, save a Gemini or OpenAI key on the interview page or use a key already configured in Settings or on the server. Each isolated account needs its own key.
-3. For a voice interview, choose **Start call** on localhost or HTTPS and allow microphone access. Speak naturally and correct details as you go. **Mute** keeps the call open. **Pause call** disconnects. **Resume call** starts a new session with your saved draft.
-4. After a call, choose **End & review**. If you skipped the call, you are already on the review page. Check your details, defaults, and anything marked **Left for review**. After two unsuccessful attempts the interviewer leaves a field for manual entry. You can leave optional answers blank. **Confirm profile & open Apply** publishes the reviewed profile to Finder and Apply.
+1. Choose **Start the interview**. Paste your résumé or upload a PDF, DOCX, TXT or Markdown file up to 5 MB. **Skip to manual** opens the editable profile without using a model.
+2. Type one answer at a time or use your own dictation tool. At the end of each round the configured model reads your résumé and answers together. It proposes search titles, related roles and application details. Follow-up questions cover missing or conflicting details. Voluntary disclosures are optional.
+3. Check the proposed answers and remove any unwanted titles before choosing **Confirm profile & open Apply**. The minimum pay filter stays separate from the salary you authorize applications to quote. You can change letter preferences in Settings.
 
-When a voice key is configured, the selected provider receives your résumé on upload for extraction and your audio and profile context during the call. The browser uses a short-lived session credential. Career Agent saves the uploaded document and draft answers in your workspace. It does not store call recordings or live captions. Your provider's data and billing terms apply. **Interview audio and résumé extraction are billed outside the search spending limits.**
+Your document and draft answers stay in your workspace between visits. Model requests count toward the configured spending limits. The interview shows usage-based cost. See the [synthetic interview evaluation](docs/interview-eval.md).
 
-Gemini uses `gemini-4-live` and `gemini-3.5-flash-lite` for extraction. OpenAI uses `gpt-realtime-2.1-mini`, `gpt-4o-mini-transcribe` for captions, and `gpt-5.4-mini` for extraction. [Run the synthetic checks](docs/interview-eval.md#live-voice-checks).
 
 ### Configure search and drafting
 

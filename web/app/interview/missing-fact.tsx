@@ -5,12 +5,11 @@ import { Textarea } from '@ui-sdk/react/textarea';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { useDictation } from './dictate';
 
 type Occurrence = { finder_id: number; field_id: string };
 export type Fact = Occurrence & {
   version: number; required: boolean; label: string; description?: string; companies: string[]; count: number;
-  drafts: string[]; options: string[]; can_dictate: boolean; occurrences: Occurrence[];
+  drafts: string[]; options: string[]; can_draft: boolean; occurrences: Occurrence[];
 };
 const endpoint = '/apply-deck/missing-facts';
 
@@ -23,10 +22,8 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
   fact: Fact; onSaved: (answer: string) => Promise<void>; disabled: boolean; onBusy?: (busy: boolean) => void;
 }) {
   const [thoughts, setThoughts] = useState('');
-  const [writing, setWriting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const { recording, mic } = useDictation(thoughts, setThoughts);
   const { finder_id, field_id, version } = fact;
 
   async function save(input: { choice: string } | { raw_thoughts: string }) {
@@ -49,26 +46,19 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
     <legend>{fact.required && 'Required · '}{fact.label}</legend>
     {fact.description && <details><summary>Question details</summary>{fact.description}</details>}
     {fact.drafts.length > 0 && <div className="fact-drafts">
-      {fact.drafts.map((text, index) => <Button type="button" key={text} disabled={recording}
+      {fact.drafts.map((text, index) => <Button type="button" key={text}
         onClick={() => save({ choice: text })}><b>Draft {index ? 'B' : 'A'}</b>{text}</Button>)}
     </div>}
     {fact.options.length > 0 && <div className="fact-options">
-      {fact.options.map(option => <Button type="button" key={option} disabled={recording}
+      {fact.options.map(option => <Button type="button" key={option}
         onClick={() => save({ choice: option })}>{option}</Button>)}
     </div>}
-    {fact.can_dictate && <>
-      <div className="fact-actions">
-        {mic('Dictate raw thoughts', () => setWriting(true))}
-        {!writing && <Button type="button" className="fact-type" onClick={() => setWriting(true)}>Type instead</Button>}
-        <span>→ One short paragraph</span>
-      </div>
-      {writing && <div className="fact-compose">
-        <Textarea aria-label="Raw thoughts" placeholder="What happened? A few details are enough." rows={2}
-          maxLength={4000} value={thoughts} readOnly={recording} onValueChange={setThoughts} />
-        <Button type="button" disabled={recording || !thoughts.trim() || thoughts.length > 4000}
-          onClick={() => save({ raw_thoughts: thoughts.trim() })}>Draft &amp; save</Button>
-      </div>}
-    </>}
+    {fact.can_draft && <div className="fact-compose">
+      <Textarea aria-label="Raw thoughts" placeholder="What happened? A few details are enough." rows={2}
+        maxLength={4000} value={thoughts} onValueChange={setThoughts} />
+      <Button type="button" disabled={!thoughts.trim() || thoughts.length > 4000}
+        onClick={() => save({ raw_thoughts: thoughts.trim() })}>Draft &amp; save</Button>
+    </div>}
     {thoughts.length > 4000 && <p role="alert">Please shorten your thoughts to 4,000 characters.</p>}
     {saving && <p role="status">Saving your answer…</p>}
     {error && <p role="alert">{error}</p>}

@@ -203,6 +203,8 @@ def manual_materials(store, scope, card):
         values = value if isinstance(value, list) else [value]
         answers[field.label] = ', '.join(options.get(v, v) for v in values)
     name = ' '.join(profile[key] for key in ('first_name', 'last_name') if profile.get(key))
+    if not (store.get(scope, 'settings', 'letter') or {}).get('letter_enabled', True):
+        return dict(answers=answers, letter='')
     letter = card.get('letter')
     if not letter and card['job'].get('company') and card['job'].get('title'):
         letter, _ = template_letter(template_path(store), card['job'], name, fields)

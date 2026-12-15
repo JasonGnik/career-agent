@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { Transfer } from '../transfer';
+import { LetterSettings } from './letter';
 import { Gmail } from './gmail';
 import { CommandBar } from '../shell';
 import { ProviderForm, useSettings } from './provider';
@@ -24,6 +25,7 @@ export default function SettingsPage() {
         {settings && <div className="settings-columns">
           <ProviderForm settings={settings} onSettings={setSettings} />
           <aside>
+            <LetterSettings />
             <Transfer />
             <Gmail settings={settings} />
             <Link href="/preferences">Job preferences and feedback <ArrowUpRight size={17} aria-hidden /></Link>

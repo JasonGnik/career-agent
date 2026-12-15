@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .config import CLI_SETUP, readiness
+from .config import CLI_SETUP, readiness, settings
 from .providers import BudgetStop, ModelReply, ProviderLimit, forces_tool
 from .store import ident
 
@@ -85,7 +85,7 @@ class SubscriptionProvider:
     def __init__(self, store, scope, run_id, *, model_key='CAREER_OPPORTUNITY_MODEL', model=None):
         self.store, self.scope, self.run_id = store, scope, run_id
         self.readiness_model = model_key
-        state = readiness(model_key=model_key)
+        state = readiness(settings(store.app_path.parent), model_key=model_key)
         if state['model_provider'] != self.name:
             raise ValueError(f'Expected CAREER_MODEL_PROVIDER={self.name}')
         if not state['ready']:
@@ -101,7 +101,7 @@ class SubscriptionProvider:
         return self.generate(messages, tools, system)
 
     def check_configuration(self):
-        state = readiness(model_key=self.readiness_model)
+        state = readiness(settings(self.store.app_path.parent), model_key=self.readiness_model)
         if state['model_provider'] != self.name:
             raise BudgetStop('Model provider changed during this run')
         if not state['ready']:
@@ -167,6 +167,8 @@ class SubscriptionProvider:
         if (stage or '').startswith('finder_judge/'):
             from .finder.model import judge_response_trace
             response_trace = judge_response_trace(blocks)
+        elif stage == 'interview':
+            response_trace = {}
         else:
             response_trace = {'blocks': blocks}
         self.store.event(self.scope, self.run_id, 'model_response', {**meta, **response_trace, 'stop_reason': stop_reason})

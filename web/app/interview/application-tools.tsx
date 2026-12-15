@@ -149,7 +149,7 @@ export function JobQuestions({ individual }: { individual: boolean }) {
 
   return <main className="interview">
     <header><h1>{individual ? 'Job-specific questions' : 'Shared answers'}</h1>
-      <a href="/interview">Back to call</a>
+      <a href="/interview">Back to interview</a>
     </header>
     <section data-career-screen className="conversation" aria-label="Application questions" aria-busy={busy}>
       <div className="interview-transcript">

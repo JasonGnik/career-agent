@@ -27,6 +27,7 @@ def candidate(tmp_path):
 
 def test_checked_sentences_receive_map_stretch_voice_and_only_cited_evidence(candidate):
     store, resume = candidate
+    store.put('candidate', 'settings', 'letter', {'letter_voice': 'Short sentences'})
     samples = [dict(file=str(i), excerpt='Voice only', preferred=i < 2) for i in range(3)]
     skill = next(f['id'] for f in profile_facts(store, 'candidate') if f['key'].startswith('skills.'))
     resume['requirement_map'] = {'requirements': [dict(state='undersold', fact_ids=[skill], quote='using Python')]}
@@ -36,6 +37,7 @@ def test_checked_sentences_receive_map_stretch_voice_and_only_cited_evidence(can
             assert ctx['fit_tier'] == 'stretch' and ctx['stretch_evidence'] == [skill]
             assert ctx['stretch_gaps'] == ['Device calibration']
             assert ctx['requirement_map'] == resume['requirement_map'] and ctx['tailored_resume']
+            assert ctx['letter_voice'] == 'Short sentences'
             assert ctx['voice_samples'] == {'target': samples[:2], 'secondary': samples[2:]}
             assert 'undersold' in step.prompt and 'missing years' in step.prompt
         if step.name == 'check_atomic_claims_batch':
@@ -269,3 +271,10 @@ def test_posting_minimum_can_exceed_default_maximum(candidate):
     letter = build_cover_letter(store, 'candidate', dict(JOB, letter_prompt=prompt), resume, call=call)
     assert len(letter['text'].split()) >= 400
     assert not any('length' in flag for flag in letter['flags'])
+
+
+def test_disabled_letters_make_no_model_requests(candidate):
+    store, resume = candidate
+    store.put('candidate', 'settings', 'letter', {'letter_enabled': False})
+    letter = build_cover_letter(store, 'candidate', JOB, resume, call=lambda *_: pytest.fail('letter disabled'))
+    assert not letter['text'] and not letter['attempts']

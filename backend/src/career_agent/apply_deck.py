@@ -593,7 +593,9 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     name = ' '.join(profile[k] for k in ('first_name','last_name') if profile.get(k))
     letter_fields = [f for f in form.fields if writable_letter(f)]
     template = template_path(store)
-    letter, flags = template_letter(template, job, name, letter_fields)
+    letter, flags = '', []
+    if (store.get(scope, 'settings', 'letter') or {}).get('letter_enabled', True):
+        letter, flags = template_letter(template, job, name, letter_fields)
     letter_needs_review = bool(flags)
     if letter:
         for f in letter_fields:

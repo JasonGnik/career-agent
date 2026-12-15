@@ -127,6 +127,8 @@ const pay = Array.from({length: 101}, (_, i) => ({const: String(i * 5000), title
 export function RuleControls(props: Controls) {
   const {rules, catalog, update} = props;
   const {levels, years, travel, work_authorization: auth, clearance, degree, excluded_companies: companies} = rules;
+  const minimum = rules.pay.minimum_annual_usd;
+  const payOptions = minimum % 5000 === 0 ? pay : [...pay, {const: String(minimum), title: '$' + minimum.toLocaleString('en-US')}];
   const buckets = catalog.travel_bucket.oneOf;
   const index = (key: string) => buckets.findIndex(o => o.const === key);
   const exclude = (company: string) => update({excluded_companies: toggle(companies, company)});
@@ -135,7 +137,7 @@ export function RuleControls(props: Controls) {
     <Locations {...props} />
     <Chips label="Workplace" options={catalog.mode.oneOf} values={rules.work_modes} onChange={work_modes => update({work_modes})} />
     <Group label="Pay and age">
-      <Select label="Minimum annual USD" options={pay} value={String(rules.pay.minimum_annual_usd)}
+      <Select label="Minimum annual USD" options={payOptions} value={String(minimum)}
         onChange={value => update({pay: {minimum_annual_usd: Number(value)}})} />
       <Select label="Posted within" options={catalog.posted_window.oneOf} value={rules.posting_age}
         onChange={posting_age => update({posting_age})} />
@@ -144,7 +146,7 @@ export function RuleControls(props: Controls) {
       <summary>Experience and travel<span>{years ? 'Up to ' + (years.experience + years.stretch) + ' years' : 'Any experience'} · {nameFor(buckets, travel.cut_above)} max</span></summary>
       <Group label="Experience">
         <Select label="Years of experience" options={halfYears(40)} value={String(years?.experience ?? '')} empty="Any"
-          onChange={value => update({years: value ? {stretch: 0, read_range_as: 'low_end', ...years, experience: Number(value)} : null})} />
+          onChange={value => update({years: value ? {stretch: 2, read_range_as: 'low_end', ...years, experience: Number(value)} : null})} />
         {years && <>
           <Select label="Extra years" options={halfYears(10)} value={String(years.stretch)}
             onChange={value => update({years: {...years, stretch: Number(value)}})} />
@@ -189,8 +191,8 @@ export function RuleControls(props: Controls) {
     <details className="finder-more">
       <summary>Ranking and history<span>{nameFor(catalog.rank_key.oneOf, rules.ranking.order[0])}</span></summary>
       <Ranking {...props} />
-      <Chips label="Skip jobs" options={catalog.skip_status.oneOf} values={rules.skip} allowEmpty onChange={skip => update({skip})} />
-      <Chips label="Show company history" options={catalog.history_tag.oneOf} values={rules.company_history_tags} allowEmpty
+      <Chips label="Skip jobs" options={catalog.skip_status.oneOf.filter(o => ['declined', 'applied'].includes(o.const))} values={rules.skip} allowEmpty onChange={skip => update({skip})} />
+      <Chips label="Show company history" options={catalog.history_tag.oneOf.filter(o => o.const === 'applied_before')} values={rules.company_history_tags} allowEmpty
         onChange={company_history_tags => update({company_history_tags})} />
       <Group label="Exclusions">
         {companies.map(company => <RemovableChip key={company} label={company} onRemove={() => exclude(company)} />)}

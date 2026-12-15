@@ -127,7 +127,7 @@ def test_search_never_uses_model_even_with_historical_target(tmp_path, monkeypat
     rows, summary = runner.run()
     assert len(rows) == 2
     assert summary['overall']['judged'] == summary['overall']['llm_usd'] == 0
-    assert all(r['company_history_tags'] == ['1 other Orbit role in this batch'] for r in rows)
+    assert all(r['company_history_tags'] == [] for r in rows)
     assert all(r['rule_reasons'] for r in rows)
 
 
@@ -184,7 +184,7 @@ def test_new_batch_uses_prior_visits_and_applications_without_penalizing_company
     rows, _ = runner.run()
     assert len(rows) == 2
     assert rows[0]['rule_rank'] == rows[1]['rule_rank']
-    assert set(rows[1]['company_history_tags']) == {'Seen Orbit Jun 4', 'Applied to Orbit Jul 5'}
+    assert set(rows[1]['company_history_tags']) == {'Applied to this company 1 time'}
 
 
 def test_legacy_preferences_file_can_supply_a_typed_profile_for_its_owner(tmp_path):

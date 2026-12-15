@@ -13,6 +13,8 @@ CATALOG = {
         'location': ('identity.location', 'Home location', 'City, state or region, and country.'),
         'state': ('identity.state', 'Home state', 'Your current state or region.'),
         'country': ('identity.country', 'Home country', 'Your current country of residence.'),
+        'phone_country': ('identity.phone_country', 'Phone country', 'Which country issued your phone number?'),
+        'phone_country_code': ('identity.phone_country_code', 'Calling code', 'What is your international calling code?'),
         'street_address': ('identity.street_address', 'Street address', 'Your street address, including unit if any.'),
         'postal_code': ('identity.postal_code', 'Postal code', 'Your ZIP or postal code.'),
         'work_countries': ('application.work_countries', 'Work countries', 'Where do you intend to work from? Separate countries with commas.'),
@@ -24,6 +26,8 @@ CATALOG = {
     },
     'Work history': {
         'current_title': ('application.current_title', 'Current title', 'What is your current job title?'),
+        'current_start': ('experience.current.start', 'Current job start', 'When did you start this job?'),
+        'current_duties': ('experience.current.bullet.duties', 'Current duties', 'What do you do there?'),
         'previous_company': ('experience.interview.company', 'Previous employer', 'Where did you work? For each job, tell me the title, employer and dates.'),
         'previous_title': ('experience.interview.title', 'Previous title', 'What was your title there?'),
         'previous_start': ('experience.interview.start', 'Previous job start', 'When did you start? Include month and year.'),

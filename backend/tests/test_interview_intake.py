@@ -122,7 +122,7 @@ def test_ranking_questions_are_optional_and_share_finder_choices(client):
 @pytest.mark.parametrize('edits', [
     {'management_experience': 'director'}, {'skills': ['  ']}, {'domains': ['Retail', 'Retail']},
     {'years.experience': 3.25}, {'picks': True}, {'period': 'month'}, {'clearance.held': 'unknown'},
-    {'work_authorization.needs_sponsorship': 'maybe'}, {'pay.minimum_annual_usd': 123456},
+    {'work_authorization.needs_sponsorship': 'maybe'}, {'pay.minimum_annual_usd': 1234567},
     {'start_date': '2027-02-30'}, {'unknown': 1}, {'email': 'no-at-sign'},
 ])
 def test_invalid_edits_are_atomic(client, edits):
@@ -148,11 +148,11 @@ def test_incompatible_salary_policy_is_not_a_salary_answer(client):
     assert 'salary_expectation' in client.get(URL).raise_for_status().json()['optional']
 
 
-def test_invalid_spoken_amount_keeps_other_answers_and_requests_clarification(client):
+def test_exact_salary_floor_needs_no_rounding(client):
     body = {'text': 'I want QA engineer roles. Minimum pay $87,000.'}
     turn = client.post(URL, json=body).raise_for_status().json()
-    assert turn['changed'] == ['families.wanted']
-    assert '5000' in client.get(URL).json()['issues']['pay.minimum_annual_usd']
+    assert turn['values']['pay.minimum_annual_usd'] == 87000
+    assert not turn['issues']
     assert not edit(client, **{'pay.minimum_annual_usd': 90000})['issues']
 
 
@@ -178,3 +178,72 @@ def test_spoken_correction_after_question_advances(client):
         result = client.post(URL, json={'text': correction, 'focus': 'legal_name'}).raise_for_status().json()
         assert result['values'][key] == expected
         assert 'legal_name' not in result['edited']
+
+
+def test_rounds_preserve_answers_and_publish_only_reviewed_searches(client, monkeypatch):
+    from career_agent import interview_model
+
+    store = client.app.state.store
+    calls = []
+
+    def extract(store, scope, run_id, resume, answers, values, fields):
+        calls.append((run_id, answers))
+        assert 'Taylor Placeholder' in resume
+        assert answers[0]['text'] == 'Welder'
+        result = {
+            'legal_name': 'Taylor Placeholder', 'city': 'Chicago', 'state': 'IL', 'street_address': '1 Example Rd',
+            'country': 'United States', 'phone_country': 'United States', 'phone_country_code': '+1',
+            'phone': '3125550100', 'email': 'taylor@example.test', 'experience_summary': 'I fabricate steel frames.',
+            'target_roles': ['Welder'], 'adjacent_roles': ['Metal Fabricator', 'Business Analyst'],
+            'levels.keep': ['associate'], 'employment_types': ['full_time'], 'years.experience': 2,
+            'management_experience': 'none', 'degree.held': 'associate', 'work_modes': ['on_site', 'remote'],
+            'locations.tiers': [['chicago_il'], ['remote_us'], ['san_francisco_bay_area', 'new_york_ny']],
+            'pay.minimum_annual_usd': 87300, 'salary_depends': True, 'travel.cut_above': 't11_25',
+            'travel.rank_lower_above': 't0_10', 'work_authorization.status': 'us_citizen',
+            'work_authorization.needs_sponsorship': False, 'work_countries': 'United States',
+            'clearance.held': 'none', 'clearance.will_obtain': True, 'start_date': '2030-02-01',
+            'has_restrictive_agreement': False, 'willing_to_relocate': True, 'notice_period': '2 weeks',
+            'letter_enabled': False, 'letter_voice': 'Plain', 'period': 'day', 'picks': 4,
+        }
+        if len(answers) == 9:
+            result['postal_code'] = answers[-1]['text']
+        return dict(values=result, skipped=list(fields.keys() - result.keys()), issues={})
+
+    monkeypatch.setattr(interview_model, 'extract', extract)
+
+    def send(text):
+        return client.post(URL, json={'answer': text}).raise_for_status().json()
+
+    assert client.get(URL).json()['question']['prompt'] == 'What roles are you going after?'
+    send('First thought')
+    client.post(URL, json={'back': True}).raise_for_status()
+    send('Welder')
+    draft = client.post(URL + '/resume', files={'file': ('example.txt', RESUME.read_bytes())}).raise_for_status().json()
+    assert draft['question']['index'] == 2 and draft['answers'][0]['text'] == 'Welder'
+    for reply in ['Chicago', 'MIG', 'Depends on posting', 'US citizen', '1 Example Rd', '4 per day', 'No disclosures']:
+        assert not calls
+        draft = send(reply)
+    assert draft['question']['keys'] == ['postal_code']
+    assert not store.all(LOCAL_SCOPE, 'document')
+    restored = client.post(URL, json={'back': True}).raise_for_status().json()
+    assert restored['question']['round'] == 1 and 'letter_voice' not in restored['edited']
+    send('No disclosures')
+    assert client.get(URL).json()['question']['keys'] == ['postal_code']
+    draft = send('60601')
+    assert len({run for run, _ in calls}) == 1 and len(calls) == 3
+    assert draft['question'] is None and not draft['missing']
+    assert draft['values']['years.stretch'] == 2
+    edit(client, adjacent_roles=['Metal Fabricator'])
+    client.post(URL, json={'confirm': True}).raise_for_status()
+    engine = engine_criteria(saved_settings(store, LOCAL_SCOPE))
+    engine.validate_for_run()
+    assert engine.target_roles == ['Welder', 'Metal Fabricator']
+    assert 'business analyst' not in {s.casefold() for s in engine.seed_titles}
+    assert engine.profile.locations.tiers == draft['values']['locations.tiers']
+    assert engine.salary_min == 87300
+    assert client.get('/profile').json()['application_profile']['postal_code'] == '60601'
+    assert client.get(URL).json()['confirmed']
+    letter = client.get('/profile/letter').json()
+    assert letter == dict(letter_enabled=False, letter_voice='Plain')
+    client.post('/profile/letter', json={**letter, 'letter_enabled': True}).raise_for_status()
+    assert client.get(URL).json()['values']['letter_enabled']

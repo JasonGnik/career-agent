@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Pencil, Search } from 'lucide-react';
 import { api } from '../api';
-import { displayValue, FieldEditor, type Intake } from './intake-fields';
+import { displayValue, FieldEditor, InterviewCost, type Intake } from './intake-fields';
 
 export function Review({ data, update }: { data: Intake; update: (data: Intake) => void }) {
   const router = useRouter();
@@ -10,18 +10,27 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'all' | 'required' | 'manual'>('all');
+  const [filter, setFilter] = useState<'all' | 'required' | 'skipped'>('all');
   const dialog = useRef<HTMLDialogElement>(null);
   const required = new Set([...data.missing, ...Object.keys(data.issues)]);
   const years = data.values['years.experience'];
   const stretch = data.values['years.stretch'];
   const query = search.trim().toLowerCase();
   const groups = new Map<string, string[]>();
-  for (const [id, field] of Object.entries(data.fields)) {
-    if (filter === 'required' && !required.has(id) || filter === 'manual' && !data.manual.includes(id)) continue;
+  const fields = Object.entries(data.fields).filter(([id]) => {
+    if (required.has(id)) return true;
+    if (id === 'salary_expectation' && data.values.salary_depends) return false;
+    if (id === 'families.wanted' || id === 'families.nearby') return !data.values.target_roles && (data.values[id] as string[])?.length;
+    return true;
+  });
+  for (const [id, field] of fields) {
+    if (filter === 'required' && !required.has(id) || filter === 'skipped' && !data.skipped.includes(id)) continue;
     if (![field.label, field.group, displayValue(data, id)].some(item => item.toLowerCase().includes(query))) continue;
     if (!groups.has(field.group)) groups.set(field.group, []);
-    groups.get(field.group)!.push(id);
+    const ids = groups.get(field.group)!;
+    if (id === 'target_roles') ids.unshift(id);
+    else if (id === 'adjacent_roles') ids.splice(ids.includes('target_roles') ? 1 : 0, 0, id);
+    else ids.push(id);
   }
 
   useEffect(() => {
@@ -38,7 +47,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       update(next);
       if (editing) {
         setEditing(undefined);
-        if (filter === 'manual' && !next.manual.length ||
+        if (filter === 'skipped' && !next.skipped.length ||
           filter === 'required' && !next.missing.length && !Object.keys(next.issues).length) setFilter('all');
       } else if (next.confirmed) router.push('/apply');
       else setError('Your draft changed. Check the remaining fields before confirming.');
@@ -56,18 +65,19 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
 
   return <div className="profile-review">
     <aside>
-      <a href="#call"><ArrowLeft size={16} /> Back to call</a>
+      <a href="#interview"><ArrowLeft size={16} /> Back to interview</a>
       <h1>Review your profile</h1>
       <p>Check your search criteria and application answers. Confirm to use them in Finder and Apply.</p>
+      <InterviewCost data={data} />
       <label className="review-search"><Search size={16} />
         <input type="search" value={search} aria-label="Search profile" placeholder="Search profile"
           onChange={event => setSearch(event.target.value)} />
       </label>
       <div className="review-filters">
-        {(['all', 'required', 'manual'] as const).map(key => {
+        {(['all', 'required', 'skipped'] as const).map(key => {
           const [label, count] = {
-            all: ['All fields', Object.keys(data.fields).length], required: ['Needs an answer', required.size],
-            manual: ['Left for review', data.manual.length],
+            all: ['All fields', fields.length], required: ['Needs an answer', required.size],
+            skipped: ['Skipped', data.skipped.length],
           }[key];
           return <button key={key} aria-pressed={filter === key} disabled={!count} onClick={() => {
             setSearch('');
@@ -76,7 +86,12 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
           }}>{label} <span>{count}</span></button>;
         })}
       </div>
-      {!!data.manual.length && <small>The call left some details for you to fill in. Optional fields can stay blank.</small>}
+      {groups.size > 1 && <select className="review-jump" aria-label="Jump to section" value=""
+        onChange={event => document.getElementById(event.target.value)?.focus()}>
+        <option value="" disabled>Jump to section…</option>
+        {[...groups.keys()].map((group, index) => <option key={group} value={'section-' + index}>{group}</option>)}
+      </select>}
+      {!!data.skipped.length && <small>You can add skipped details here. Optional fields can stay blank.</small>}
       <button className="primary-button" disabled={busy || !!required.size} onClick={() => save()}>
         Confirm profile &amp; open Apply <ArrowRight size={16} />
       </button>
@@ -85,7 +100,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
     </aside>
     <div>
       {!groups.size && <p>No matches. Try another search or select all fields.</p>}
-      {[...groups].map(([group, ids]) => <section key={group}>
+      {[...groups].map(([group, ids], index) => <section key={group} id={'section-' + index} tabIndex={-1}>
         <h2>{group}</h2>
         {ids.map(id => {
           const field = data.fields[id];
@@ -98,7 +113,8 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
                 <small>Include jobs asking for up to {years + stretch} {years + stretch === 1 ? 'year' : 'years'}.</small>}
               {issue && <small>{issue}</small>}
               {data.resume_fields?.includes(id) && <small>From résumé</small>}
-              {data.manual.includes(id) && <small>Left for review</small>}
+              {data.skipped.includes(id) && <small>Skipped</small>}
+              {id === 'adjacent_roles' && !field.reason && <small>Suggested matches. Remove any you don’t want to search for.</small>}
               {field.reason && <small>Default · {field.reason}</small>}
             </span>
             <Pencil size={15} />

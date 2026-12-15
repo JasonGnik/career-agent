@@ -35,9 +35,13 @@ DEFAULT_RULES = {
     'families.unlisted_action': ('keep_ranked_last', 'Finder ranks unlisted roles below nearby matches.'),
     'degree.equivalent_experience_ok': (True, 'Include openings that explicitly accept equivalent experience.'),
     'posting_age': ('d30', 'Focus on recent openings.'),
-    'skip': (['seen', 'declined', 'applied'], 'Avoid showing you the same job twice.'),
-    'company_history_tags': ([o['const'] for o in SCHEMA['$defs']['history_tag']['oneOf']],
-                             'Show previous decisions and other roles at each company.'),
+    'skip': (['declined', 'applied'], 'Skip declined and applied jobs.'),
+    'company_history_tags': (['applied_before'], 'Show your application count at this company.'),
+    'years.stretch': (2, 'Include postings asking for up to two extra years.'),
+    'letter_enabled': (True, 'Use your cover letter template.'),
+    'letter_voice': ('Direct and professional', 'Writing style for generated letters.'),
+    'salary_depends': (False, 'Set this if your expectation depends on the posting.'),
+    'adjacent_roles': ([], 'Suggested related searches. Remove any you don’t want.'),
     'excluded_companies': ([], 'Only block companies you name.'),
     'ranking.order': (['family_stance', 'location_tier', 'newer_posting'],
                       'Prioritize the work, then the location, then freshness.'),
@@ -96,6 +100,11 @@ for group, paths in (
         FIELDS[path] = _criterion_field(path, group)
 
 FIELDS.update(
+    target_roles=_field('Roles', 'Target titles', 'Every role you want to search for.', 'list'),
+    adjacent_roles=_field('Roles', 'Suggested adjacent titles', 'Related searches to include.', 'list'),
+    salary_depends=_field('Applications', 'Salary depends on the posting', 'Decide separately for each posting.', 'boolean'),
+    letter_enabled=_field('Cover letter', 'Include a cover letter', 'Prepare a letter for new applications.', 'boolean'),
+    letter_voice=_field('Cover letter', 'Writing style', 'How should generated letters sound?'),
     authorized=_field('Applications', 'Authorized to work', 'Are you currently authorized to work in the US?', 'boolean'),
     start_date=_field('Applications', 'Start date', 'Earliest available date, YYYY-MM-DD.'),
     notice_period=_field('Applications', 'Notice period', 'How much notice do you need to give?'),
@@ -110,6 +119,9 @@ FIELDS.update(
 FIELDS['travel.read_range_as'].update(options={'low_end': 'Low end'}, description=DEFAULT_RULES['travel.read_range_as'][1])
 FIELDS['families.unlisted_action'].update(options={'keep_ranked_last': 'Keep and rank lower'},
                                           description=DEFAULT_RULES['families.unlisted_action'][1])
+for key in ('skip', 'company_history_tags'):
+    FIELDS[key]['options'] = {k: FIELDS[key]['options'][k] for k in DEFAULTS[key]}
+    FIELDS[key]['description'] = DEFAULT_RULES[key][1]
 FIELDS.update(application_intake.FIELDS)
 FIELDS['period']['options'] = {'day': 'Day', 'week': 'Week'}
 
@@ -124,6 +136,10 @@ def conflicts(values):
                 if seen.intersection(items):
                     issues[key] = 'Choose each option in just one group.'
                 seen.update(items)
+    if {t.casefold() for t in values.get('target_roles', [])}.intersection(t.casefold() for t in values.get('adjacent_roles', [])):
+        issues['adjacent_roles'] = 'Remove titles already in your targets.'
+    if values.get('salary_depends') and 'salary_expectation' in values:
+        issues['salary_expectation'] = 'Remove the fixed expectation or turn off posting-dependent pay.'
     limits = values.get('levels.family_limits', [])
     if len({item['family'] for item in limits}) != len(limits):
         issues['levels.family_limits'] = 'Choose one ceiling per family.'
@@ -132,7 +148,7 @@ def conflicts(values):
     preferred = values.get('travel.rank_lower_above')
     if preferred and maximum and buckets.index(preferred) > buckets.index(maximum):
         issues['travel.rank_lower_above'] = 'Preferred travel cannot exceed your maximum.'
-    if values.get('families.wanted') == [] and not values.get('families.nearby'):
+    if values.get('families.wanted') == [] and not values.get('families.nearby') and 'target_roles' not in values:
         issues['families.wanted'] = 'Choose at least one wanted or nearby role so Finder can search.'
     if modes := values.get('work_modes'):
         places = [p for tier in values.get('locations.tiers', []) for p in tier]

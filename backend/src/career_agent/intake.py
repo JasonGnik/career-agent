@@ -132,7 +132,7 @@ def summarize(group, key):
     result = dict(token=token(key, group), links=[unescape(link) for link in links], required=True, finder_id=card['finder_id'],
                 field_id=field.id, context=context, version=card['version'], title=card['job']['title'],
                 label=clean_posting(field.label)[0], description=clean_posting(field.description)[0],
-                options=[v.strip() for v in options], drafts=drafts, can_dictate=not options, format=answer_format(field),
+                options=[v.strip() for v in options], drafts=drafts, can_draft=not options, format=answer_format(field),
                 confirm=sensitive_question(field) or bool(re.search(r'policy|attest|certify|confirm', field.label, re.I)),
                 count=len(group), required_count=len(required), cards=len({r.card['finder_id'] for r in required}),
                 companies=sorted({r.card['job']['company'] for r in group}),
@@ -140,7 +140,7 @@ def summarize(group, key):
 
     if key == OFFICE_KEY:
         result.update(label=OFFICE_QUESTION, description='', context='Work preferences', links=[],
-                      options=['Yes', OFFICE_REVIEW], drafts=[], format='choice', can_dictate=False)
+                      options=['Yes', OFFICE_REVIEW], drafts=[], format='choice', can_draft=False)
     return result
 
 
@@ -194,7 +194,7 @@ def ranked(rows):
                 question = parts[0]
             else:
                 question = summarize(members, heading)
-                question.update(label=heading, description='', links=[], parts=parts, options=[], drafts=[], can_dictate=False,
+                question.update(label=heading, description='', links=[], parts=parts, options=[], drafts=[], can_draft=False,
                                 confirm=any(p['confirm'] for p in parts))
             if individual:
                 question['job_specific'] = True
