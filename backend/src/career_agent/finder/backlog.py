@@ -14,7 +14,7 @@ from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
 from .ranking import record_feedback, review_score, review_sort_key, signals
 from .model import verdict_band
-from .decision import decide, from_posting
+from .decision import decide, from_posting, source_alias
 from .preferences import load_preferences
 from .seen import seen_jobs
 from .profile import profile_summary, skill_names
@@ -204,6 +204,28 @@ class Backlog:
         with self.store.db() as db:
             return self.known(db, key, company, identity)
 
+    def merge_alias(self, key, job, criteria, today, preferences, skills):
+        """Enrich an exact URL match without replacing the original or its review state."""
+        lookup = """SELECT id,posting FROM finder_jobs
+            WHERE scope=? AND canonical_url=? AND feedback IS NOT 'no'
+              AND (status IN ('new','saved') OR (status='skipped' AND note LIKE 'recheck:%'))"""
+        with self.store.db() as db:
+            while row := db.execute(lookup, (self.scope, key)).fetchone():
+                posting = json.loads(row['posting'])
+                primary = from_posting(posting)
+                alias = source_alias(job, primary.description)
+                if alias == source_alias(primary, primary.description) or alias in primary.source_aliases:
+                    return
+                if decide(job, criteria, today, preferences, skills).decision == 'cut':
+                    return
+                posting['source_aliases'] = [*primary.source_aliases, alias]
+                # Retry against the latest aliases if another branch enriched the same URL.
+                updated = db.execute("""UPDATE finder_jobs SET posting=? WHERE id=? AND posting=?
+                    AND status!='applied' AND feedback IS NOT 'no'""",
+                    (json.dumps(posting), row['id'], row['posting']))
+                if updated.rowcount:
+                    return
+
     def save(self, run_id, job, key, company, rules=(), *, eligibility_unverified=True, employer=None,
              identity=None, decision=None):
         identity = identity or job_key(job.company, job.title, job.url, job.provider_id, location=job.location)
@@ -271,6 +293,8 @@ class Backlog:
         if skills is None:
             skills = skill_names(profile_summary(self.store, self.scope)["facts"])
         prefs = load_preferences(self.store, self.scope)
+        with self.store.db() as db:
+            self._recover(db, criteria, today, prefs, skills)
         seen = seen_jobs(self.store, self.scope)
         with self.store.db() as db:
             rows = []
@@ -288,12 +312,13 @@ class Backlog:
                 result = decide(job, criteria, today, prefs, skills)
                 if result.decision == 'cut':
                     continue
-                row.update(posting, posting_level=asdict(posting_level(posting)))
+                row.update(posting)
                 assessment = row.pop('assessment')
                 row.update(json.loads(assessment) if assessment else {
                     'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
                 row.update(result.card())
+                row['posting_level'] = asdict(posting_level(row))
                 row.update(review_score(row, row["id"], history))
                 row['location'] = display_location(row['location'])
                 row.update(scores=None, band=verdict_band(result.score), strengths=[], gaps=[])
@@ -307,19 +332,42 @@ class Backlog:
         rows.sort(key=priority)
         return rows, []
 
-    def recheck(self, criteria, today, *, apply=False):
-        """Re-run today's hard rules on unreviewed rows. With apply, rows that now fail move from new to skipped."""
-        from dataclasses import fields as dataclass_fields
+    def _recover(self, db, criteria, today, prefs, skills):
         from ..ats_schema import parse_deck_posting
-        names = {f.name for f in dataclass_fields(JobRecord)}
+
+        eligible = []
+        rows = db.execute("""SELECT id,posting FROM finder_jobs WHERE scope=? AND status='skipped'
+            AND feedback IS NULL AND note LIKE 'recheck:%'""", (self.scope,))
+        for job_id, raw in rows:
+            posting = json.loads(raw)
+            job = from_posting(posting)
+            if criteria.auto_apply_only and not parse_deck_posting(posting.get('employer_url') or job.url):
+                continue
+            if decide(job, criteria, today, prefs, skills).decision != 'cut':
+                eligible.append((job_id, raw, job))
+
+        if not eligible:
+            return
+        # Check history under the write lock and only restore the version we graded.
+        if not db.in_transaction:
+            db.execute('BEGIN IMMEDIATE')
+        seen = seen_jobs(self.store, self.scope)
+        db.executemany("""UPDATE finder_jobs SET status='new',note='' WHERE id=? AND posting=?
+            AND status='skipped' AND feedback IS NULL AND note LIKE 'recheck:%'""",
+            ((job_id, raw) for job_id, raw, job in eligible if not seen.contains(job)))
+
+    def recheck(self, criteria, today, *, apply=False):
+        """Apply can restore automatic skips and skip newly ineligible unread rows."""
+        from ..ats_schema import parse_deck_posting
         results = []
         with self.store.db() as db:
             if apply:
                 db.execute('BEGIN IMMEDIATE')
+                self._recover(db, criteria, today, load_preferences(self.store, self.scope), ())
             for row in db.execute("SELECT id,status,posting,overall FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                   (self.scope,)).fetchall():
                 posting = json.loads(row['posting'])
-                job = JobRecord(**{k: v for k, v in posting.items() if k in names})
+                job = from_posting(posting)
                 reason = rejection(job, criteria, today)
                 if not reason and criteria.auto_apply_only and not parse_deck_posting(
                         posting.get('employer_url') or job.url):
@@ -327,7 +375,8 @@ class Backlog:
                 results.append({'id': row['id'], 'status': row['status'], 'company': job.company, 'title': job.title,
                                 'overall': row['overall'], 'reason': reason})
                 if apply and reason and row['status'] == 'new':
-                    db.execute("UPDATE finder_jobs SET status='skipped', note=? WHERE id=?",
+                    db.execute("""UPDATE finder_jobs SET status='skipped', note=? WHERE id=?
+                                AND feedback IS NULL AND note=''""",
                                (f'recheck: {reason}'[:NOTE_LIMIT], row['id']))
         return results
 

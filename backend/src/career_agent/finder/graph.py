@@ -11,13 +11,13 @@ import json
 from ..job_identity import canonical_posting
 from ..providers import BudgetStop
 from ..posting_guard import clean_posting
-from .backlog import Backlog, SEEN, company_key
+from .backlog import APPLIED, Backlog, SEEN, company_key
 from .job_key import job_key
 from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
 from .criteria import JobRecord, rule_checks, title_patterns
 from .levels import posting_level
-from .decision import WORKPLACE_FIELDS, decide, from_posting
+from .decision import decide, from_posting, source_alias
 from .seen import seen_jobs, identity_keys
 from .roles import role_variants
 from .freehire import Freehire
@@ -129,6 +129,8 @@ class Branch:
         if skip:
             if g.history.contains(job):
                 self.suppressed.update(identity_keys(job))
+            if skip != APPLIED and not g.delivered.contains(job):
+                g.backlog.merge_alias(key, job, g.criteria, g.today, g.preferences, g.skills)
             self.event('dedupe_skip', **identity, reason=skip)
             return
         stats.unique += 1
@@ -251,6 +253,7 @@ class Finder:
         self.backlog = Backlog(store, scope)
         self.admissions = Admissions(self.backlog)
         self.history = seen_jobs(store, scope)
+        self.delivered = seen_jobs(store, scope, for_delivery=True) if self.history else self.history
         with store.db() as db:
             prior = db.execute('SELECT posting FROM finder_jobs WHERE scope=? AND run_id=?', (scope, run_id))
             for (posting,) in prior:
@@ -389,9 +392,7 @@ class Finder:
                 continue
             if len(group) > 1:
                 employer = {**employer, 'source_aliases': [
-                    {k: getattr(candidate[0], k) for k in (
-                        'company', 'title', 'url', 'provider_id', 'board', 'description', *WORKPLACE_FIELDS)
-                     if k != 'description' or candidate[0].description != job.description}
+                    source_alias(candidate[0], job.description)
                     for _, candidate in group if candidate is not row]}
             branch.commit(job, result, employer, aliases, *rest)
             for other, candidate in group:

@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field, replace
 from datetime import date
 
-from .constraints import _workplace, constraints
+from .constraints import RESTRICTION, _workplace, constraints
 from .criteria import Criteria, JobRecord, exclusion, level_rejection
 from .fit import fit_score
 from .levels import posting_level
@@ -30,6 +30,16 @@ class Decision:
 WORKPLACE_FIELDS = ('location', 'source_location', 'country_codes', 'remote_status')
 
 
+def source_alias(job: JobRecord, primary_description: str) -> dict:
+    alias = {key: getattr(job, key) for key in ('company', 'title', 'url', 'provider_id', 'board', *WORKPLACE_FIELDS)}
+    alias['country_codes'] = list(job.country_codes)
+    if job.posting_flag:
+        alias['posting_flag'] = True
+    if job.description != primary_description:
+        alias['description'] = job.description
+    return alias
+
+
 def decide(job: JobRecord, criteria: Criteria, today: date, preferences: FinderPreferences,
            skills: tuple[str, ...] = ()) -> Decision:
     best = _decide(job, criteria, today, preferences, skills)
@@ -43,14 +53,15 @@ def decide(job: JobRecord, criteria: Criteria, today: date, preferences: FinderP
         if not isinstance(alias, dict) or not all(key in alias for key in WORKPLACE_FIELDS):
             continue
         workplace = {key: alias[key] for key in WORKPLACE_FIELDS}
-        option = replace(job, **workplace)
-        # Retain the winning description's requirements and respect the alias's own restrictions.
-        source = replace(option, title=alias.get('title', job.title),
-                         description=alias.get('description', job.description))
-        (allowed, _), _ = _workplace(source, criteria)
-        if allowed is False:
-            continue
-        result = _decide(option, criteria, today, preferences, skills)
+        description = alias.get('description', job.description)
+        # A bare location tag cannot override an explicit residency requirement.
+        if RESTRICTION.search(job.description) and not RESTRICTION.search(description):
+            (allowed, _), _ = _workplace(replace(job, **workplace), criteria)
+            if allowed is False:
+                continue
+        workplace.update(title=alias.get('title', job.title), description=description,
+                         posting_flag=job.posting_flag or alias.get('posting_flag', False))
+        result = _decide(replace(job, **workplace), criteria, today, preferences, skills)
         if result.decision == 'keep' or (result.decision == 'maybe' and best.decision == 'cut'):
             best, selected = result, workplace
     return replace(best, workplace=selected)
