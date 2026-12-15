@@ -153,7 +153,7 @@ export PIPER_MODEL="$speech/en_US-lessac-medium.onnx"
 uv run --project backend --with websockets python scripts/check_gemini_live.py
 ```
 
-The smoke check uses the browser's one-use credential, recruiter instructions and opening signal. It streams 16 kHz mono PCM at microphone speed, saves tool calls to a temporary profile, returns guidance and waits for spoken output. It checks actual experience and stretch separately.
+The smoke check uses the browser's one-use credential, recruiter instructions and opening signal. It streams 16 kHz mono PCM at microphone speed, saves tool calls to a temporary profile, returns guidance and waits for spoken output. If Gemini transcribes speech and ends the turn with zero output tokens, both clients send the quoted caption back to the same session once to request a response. The smoke check compares actual experience and stretch separately.
 
 For a full call, put one spoken reply per line in a private text file. Put the expected field IDs and values under `expected` in a matching JSON file in the sibling `keys` directory. Gemini receives synthesized replies and interview guidance. The answer key stays local. Keep both files outside the repository.
 
@@ -161,7 +161,7 @@ For a full call, put one spoken reply per line in a private text file. Put the e
 uv run --project backend --with websockets python scripts/check_gemini_live.py "$PRIVATE_DIR/transcripts/rambler.txt"
 ```
 
-Timing starts after synthesis and includes connection, speech and response playback time. The script estimates USD from [Gemini Live token rates](https://aistudio.google.com/docs/pricing#gemini-4-live) and reported usage. Interrupted calls can incur additional charges. The script checks required fields and conflicts, confirms the temporary draft and reads the values back. It ignores case, surrounding whitespace, phone formatting, order within sets, a final period on the summary and equivalent number words in notice periods.
+Timing starts after synthesis and includes connection, speech and response playback time. The script estimates USD from [Gemini Live token rates](https://aistudio.google.com/docs/pricing#gemini-4-live) and reported usage. Interrupted calls can incur additional charges. The script rejects unexpected edits except exact copies of name, summary and home city in their companion fields. It checks required fields and conflicts, confirms the temporary draft and reads the values back. It ignores case, surrounding whitespace, phone formatting, order within sets, a final period on the summary and equivalent number words in notice periods.
 
 ### OpenAI
 

@@ -61,7 +61,7 @@ async def stream(socket, pcm):
 
 async def reply(socket, store):
     end = 0
-    heard = False
+    caption = ''
     calls = 0
     cost = 0
     async for frame in socket:
@@ -83,15 +83,16 @@ async def reply(socket, store):
             audio = part.get('inlineData', {})
             if audio.get('mimeType', '').startswith('audio/pcm') and audio.get('data'):
                 end = max(end, monotonic()) + len(b64decode(audio['data'])) / 48000
-        if content.get('inputTranscription', {}).get('text', '').strip():
-            heard = True
+        caption += content.get('inputTranscription', {}).get('text', '')
         if not content.get('turnComplete'):
             continue
-        if heard and not calls and not end and 'usageMetadata' in message and not message['usageMetadata'].get('responseTokenCount'):
-            heard = False
+        usage = message.get('usageMetadata')
+        if caption.strip() and not calls and not end and usage and not usage.get('responseTokenCount'):
             await socket.send(json.dumps({'realtimeInput': {
-                'text': 'Respond to the preceding candidate audio now. Save their answers with record_turn before your next question.',
+                'text': 'The candidate finished speaking. Use record_turn for this answer and ask your next question. '
+                        'Candidate transcript: ' + json.dumps(caption.strip()),
             }}))
+            caption = ''
         if end:
             await asyncio.sleep(end - monotonic())
             return calls, cost
@@ -158,6 +159,13 @@ def check(store, path):
     values = draft['values']
     failed = [k for k, v in expected.items() if k not in values or comparable(k, values[k]) != comparable(k, v)]
     print(f'{len(expected) - len(failed)}/{len(expected)} matched. Mismatches', failed)
+    extras = set(draft['edited']) - expected.keys()
+    for alias, source in [('display_name', 'legal_name'), ('summary', 'experience_summary'), ('location', 'city')]:
+        if alias in extras and source in expected and comparable(source, values[alias]) == comparable(source, expected[source]):
+            extras.remove(alias)
+    if path and extras:
+        print('Unexpected edits', sorted(extras))
+        return False
     if failed or draft['issues'] or (path and draft['missing']):
         print('Unresolved fields', list(draft['issues']), draft['missing'] if path else [])
         return False

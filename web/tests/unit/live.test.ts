@@ -144,7 +144,8 @@ test('Gemini streams audio, interrupts playback, saves notes and resumes using t
   await socket!.receive({ serverContent: { inputTranscription: { text: 'I live in Chicago.' } } });
   await socket!.receive(silent);
   assert.deepEqual(b.replies.at(-1), { realtimeInput: {
-    text: 'Respond to the preceding candidate audio now. Save their answers with record_turn before your next question.',
+    text: 'The candidate finished speaking. Use record_turn for this answer and ask your next question. ' +
+      'Candidate transcript: "I live in Chicago."',
   } });
   await socket!.receive(silent);
   assert.equal(b.replies.length, 5);

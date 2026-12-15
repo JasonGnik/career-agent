@@ -298,7 +298,8 @@ async function gemini(call: Call, { token, setup }: Session, audio: AudioContext
             if (user.trim() && !agent && !content.interrupted && !message.toolCall &&
                 message.usageMetadata && !message.usageMetadata.responseTokenCount) {
               send({ realtimeInput: {
-                text: 'Respond to the preceding candidate audio now. Save their answers with record_turn before your next question.',
+                text: 'The candidate finished speaking. Use record_turn for this answer and ask your next question. ' +
+                  'Candidate transcript: ' + JSON.stringify(user.trim()),
               } });
             }
             flush();

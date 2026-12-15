@@ -22,7 +22,7 @@ TOOL = {
             'asked': {'type': 'array', 'items': {'type': 'string'},
                       'description': 'Field IDs you asked about in your last spoken question.'},
             'manual': {'type': 'array', 'items': {'type': 'string'},
-                       'description': 'Only fields explicitly skipped, declined, unknown or inapplicable.'},
+                       'description': 'IDs explicitly declined or unknown. Use all_optional to skip the optional group.'},
         }, 'required': ['answers', 'asked', 'manual'],
     },
 }
@@ -39,14 +39,18 @@ class VoiceTurn(BaseModel):
     manual: list[str] = Field(default_factory=list, max_length=100)
 
 
+TRAVEL = {
+    'travel.cut_above': 'maximum travel percentage',
+    'travel.rank_lower_above': 'preferred travel percentage',
+}
+
+
 def decode(note, field):
     value = note.value
     if isinstance(value, str):
         value = value.strip()
-        if note.field in ('travel.cut_above', 'travel.rank_lower_above'):
-            for band in field['options']:
-                if value == 't' + band.split('_')[-1]:
-                    return band
+        if note.field == 'notice_period':
+            return value.replace('_', ' ')
         if field['kind'] in ('multi', 'list', 'tiers', 'limits', 'number', 'boolean'):
             try:
                 value = json.loads(value)
@@ -54,6 +58,11 @@ def decode(note, field):
                 if field['kind'] not in ('multi', 'tiers') or not value.startswith('['):
                     raise
                 value = json.loads(value.replace(r'\"', '"'))
+    if note.field in TRAVEL:
+        percent = str(value).removeprefix('t').removesuffix('%')
+        for band in field['options']:
+            if band.endswith('_' + percent):
+                return band
     if field['kind'] == 'tiers' and isinstance(value, list) and len(value) == 1 and isinstance(value[0], str):
         return [value]
     return value
@@ -95,11 +104,13 @@ def gaps(missing, issues, optional):
     return list(dict.fromkeys([*issues, *missing, *optional]))
 
 
-def progress(previous, voice, pending, rejected):
+def progress(previous, voice, pending, rejected, optional):
     attempts = {k: n for k, n in previous.items() if k in pending}
     if voice:
         for key in set(voice.asked + rejected).intersection(pending):
             attempts[key] = min(2, attempts.get(key, 0) + 1)
+        if 'all_optional' in voice.manual:
+            attempts.update(dict.fromkeys(optional, 2))
         for key in set(voice.manual).intersection(pending):
             attempts[key] = 2
     return attempts
@@ -130,7 +141,10 @@ def instructions(draft):
     catalog = {}
     for key, field in draft['fields'].items():
         spec = field['kind']
-        if field['options']:
+        if key in TRAVEL:
+            limits = ', '.join(band.split('_')[-1] for band in field['options'])
+            spec = f'{TRAVEL[key]} as digits, allowed limits: {limits}'
+        elif field['options']:
             spec += ' ' + (', '.join(field['options']) if key not in ('families.nearby', 'families.excluded')
                            else 'same codes as families.wanted')
         if field['kind'] == 'number':
@@ -157,19 +171,20 @@ Use asked for the field IDs in your last question. If they pass or don't know, p
 Respect manual_do_not_ask forever unless they volunteer a correction. Say what needs manual review and move on.
 If invalid, use the allowed codes and explain real limitations. No invented matches or silent rounding.
 Keep going until remaining is empty. Offer optional contact links, references and voluntary disclosures together
-as an opt-in near the end. Do not solicit sensitive details individually or infer them. Mark the whole group manual
-if declined. Never promise an application was sent. When done invite them to review before applying.
+as an opt-in near the end. Do not solicit sensitive details individually or infer them. If they decline the remaining optional questions,
+call record_turn with manual=["all_optional"] before inviting review. Never promise an application was sent. When done invite them to review before applying.
 
 Use exact field IDs. Values are strings. For boolean use true or false, numbers use digits, dates YYYY-MM-DD.
 multi and list use JSON arrays of strings, tiers nested arrays in preference order, limits an array of objects
 with family and max_level. Even a single city needs two levels, e.g. [["seattle_wa"]].
-Travel codes are inclusive. Select the band containing their maximum for travel.cut_above and the band
-containing their preferred limit for travel.rank_lower_above. Never select the next higher band.
+For travel send the exact percentages they said. The tool converts them to bands.
 Replace full lists, retaining earlier items unless withdrawn. Include remote_us or
 remote_worldwide in tiers when remote. Save actual experience as years.experience. When they name the highest
 job requirement they would accept, send years.maximum and let the tool compute years.stretch. Four to five
 means a ceiling of five if both acceptable. Use years.stretch directly only for EXTRA years above actual. years.read_range_as controls how to read a posting, not their history.
 Record city for their current home and locations.tiers for desired workplaces. Save both when stated, even if identical.
+Use experience_summary for their work description. Leave summary and display_name to the app unless they
+explicitly request separate profile metadata. Never include dialogue or instructions in saved values.
 Distinguish private pay.minimum_annual_usd from salary_expectation shared with employers.
 For more past jobs use experience.interview2.company, .title, .start, .end, .bullet.duties and increase
 the number for each additional job. Likewise education.interview2.school, .degree, .discipline, .dates.
