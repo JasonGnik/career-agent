@@ -121,8 +121,8 @@ def test_queue_handoff_judges_with_scoped_facts_and_reuses_decisions(tmp_path, m
                  description='SQL and customer implementations', location='Chicago') for i, title in enumerate(roles)]
     for job in jobs[1:]:
         store.put(SCOPE, 'job', job['id'], job)
-    def provider(store, scope, run_id, *, model, search_required):
-        assert model == 'claude-haiku-5-5' and scope == SCOPE and run_id == 'discovery' and not search_required
+    def provider(store, scope, run_id, *, model):
+        assert model == 'claude-haiku-5-5' and scope == SCOPE and run_id == 'discovery'
         return object()
     calls = []
     def structured(store, scope, rid, provider, tool, context, system, stage, limit):

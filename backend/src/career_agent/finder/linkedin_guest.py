@@ -103,7 +103,7 @@ class LinkedInGuest:
                 path = 'jobPosting/' + job_id
             else:
                 self.searches += 1
-                budget.event('search', credits=0, cost_usd=0)
+                budget.event('search')
                 path = 'seeMoreJobPostings/search'
             try:
                 return read_public(BASE + path, params, transport=self.transport).decode('utf-8', 'replace')

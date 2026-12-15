@@ -11,7 +11,6 @@ Task and immutable inputs → role/instructions/skill → initial retrieval → 
 
 The loop can retrieve more memory, call metered public web discovery, fetch configured
 employer boards, and retain useful memory. Up to eight model turns, three discovery calls,
-one Tavily basic search and one extraction request per discovery call,
 five memory writes, and one-to-ten returned results. Limits are independent of cost:
 provider generation reserves token/search spend before execution and settles returned usage.
 
@@ -27,9 +26,8 @@ review → manual diagnosis → code change and re-evaluation. The app shows thi
 separately from the harness. It does not equate valid references with semantic truth.
 LLM-as-judge, auto-diagnosis and automated release gates remain planned.
 
-Public web discovery defaults to Tavily basic search plus one bounded model extraction.
-An explicit legacy option uses Anthropic server search. Search credits and model
-tokens are metered separately. CLI OAuth is separate from the product API key.
+Opportunity can use Anthropic server search and checks selected postings
+against public employer feeds. Finder reads Freehire and public feeds directly.
 The adapter rejects URLs absent from actual search output. It does not locally fetch
 arbitrary URLs or use a logged-in LinkedIn session. Observed URLs do not independently
 prove extracted facts or vacancy availability. Radius/industry/free-text checks may

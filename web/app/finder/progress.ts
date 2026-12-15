@@ -2,7 +2,7 @@ import type { FinderCounts, FinderEvent, FinderRun } from '../types';
 import { levelLabel } from '../posting-level';
 
 export const routes: Record<string, string> = {
-  greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby', freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest',
+  freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest',
   ats_board_seed: 'Startup ATS boards', public_boards: 'SmartRecruiters and Workable',
 };
 export const stages = ['Starting', 'Searching', 'Ranking', 'Done'] as const;
@@ -11,7 +11,7 @@ export type Stage = typeof stages[number];
 export const active = (run: FinderRun) => run.status === 'queued' || run.status === 'running';
 export function zero(): FinderCounts {
   return { scanned: 0, judge_invalid: 0, jobs_found: 0, dedupe_skips: 0, filter_rejects: 0, judged: 0, unique: 0, passed_filter: 0,
-    good_saved: 0, llm_usd: 0, search_usd: 0, held_usd: 0 };
+    good_saved: 0, llm_usd: 0, held_usd: 0 };
 }
 type Snapshot = { route: string; title: string; counts: FinderCounts; status: string; done: boolean; updated: number };
 type Totals = { routes: Record<string, FinderCounts>; overall: FinderCounts };

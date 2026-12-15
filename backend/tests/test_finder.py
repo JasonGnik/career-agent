@@ -10,7 +10,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from career_agent import employer_boards, sources, tavily_search
+from career_agent import employer_boards, sources
 from career_agent.finder.__main__ import main
 from career_agent.finder.backlog import Backlog, company_key
 from career_agent.finder.criteria import Criteria, JobRecord, rejection, rule_checks
@@ -18,7 +18,8 @@ from career_agent.finder.demo import Demo
 from career_agent.finder.freehire import Freehire
 from career_agent.finder.graph import Finder
 from career_agent.finder.model import Judgment, judge
-from career_agent.finder.sources import DOMAINS, BranchBudget, MyGreenhouse, link_ok, live_index, source_registry
+from career_agent.finder.sources import BranchBudget, MyGreenhouse, link_ok
+from career_agent.finder.seed_boards import SeedBoards
 from career_agent.job_identity import canonical_posting
 from career_agent.providers import BudgetStop, ModelReply
 from career_agent.store import Store, ident
@@ -70,13 +71,13 @@ class Source:
         self.route, self.generate = route, generate
 
     def search(self, query, criteria, budget):
-        budget.event('search', query=query, credits=1, cost_usd=criteria.tavily_credit_usd)
+        budget.event('search', query=query)
         for item in self.generate(query):
             yield replace(item, route=self.route)
 
 
 def graph(path, rows=(), model=None, registry=None, config=None, **options):
-    runner = Finder(Store(path), 'test', ident(), config or criteria(), model or ScriptedModel(),
+    runner = Finder(Store(path), 'test', ident(), config or criteria(),
                     registry or {'one': Source('one', lambda title: rows)}, **options)
     runner.today = TODAY
     return runner
@@ -328,15 +329,15 @@ def test_long_judge_prose_is_shortened_after_validation():
 def test_route_costs_and_durable_summary(tmp_path):
     registry = {'one': Source('one', lambda _: [job(1)]), 'two': Source('two', lambda _: [job(2)])}
     g = graph(tmp_path, registry=registry,
-              config=criteria(enabled_routes=list(registry), tavily_credit_usd=.045, per_branch_search_budget=2))
+              config=criteria(enabled_routes=list(registry), per_branch_search_budget=2))
     _, summary = g.run()
     assert summary['stop_reason'] == 'supply_exhausted'
     for route, stats in summary['routes'].items():
         assert (stats['jobs_found'], stats['unique'], stats['passed_filter'], stats['good_saved']) == (1, 1, 1, 1)
         assert stats['judged'] == 0
-        assert stats['llm_usd'] == 0 and stats['search_usd'] == .045
-        assert stats['cost_per_good_job'] == pytest.approx(.045)
-    assert summary['overall']['cost_per_good_job'] == pytest.approx(.045)
+        assert stats['llm_usd'] == 0
+        assert stats['cost_per_good_job'] == 0
+    assert summary['overall']['cost_per_good_job'] == 0
     persisted = Store(tmp_path).events('test', g.run_id)[-1]
     assert persisted['kind'] == 'finder_summary'
     assert persisted['payload']['routes'] == summary['routes']
@@ -347,7 +348,7 @@ def test_criteria_edit_filters_without_code_change(tmp_path):
     example = EXAMPLE.read_text()
     for keyword, expected in [('SQL', 1), ('Rust', 0)]:
         path.write_text(example.replace('must_have_keywords: [SQL]', f'must_have_keywords: [{keyword}]')
-                        .replace('  - greenhouse_site_search\n  - ashby_site_search', '  - one'))
+                        .replace('  - freehire_search\n  - ats_board_seed', '  - one'))
         cfg = Criteria.load(path)
         ranked, _ = graph(tmp_path / keyword, [job()], config=cfg).run()
         assert len(ranked) == expected
@@ -426,28 +427,6 @@ def test_disabled_and_unknown_plugin_routes(tmp_path):
     assert not model.calls
 
 
-@pytest.mark.parametrize('limit', [0, 1, 2])
-def test_official_search_budget_and_board_home_dedupe(tmp_path, limit):
-    queries, feeds = [], []
-    route = 'greenhouse_site_search'
-    def search(q, domains, cfg, selected_route):
-        assert selected_route == route and set(domains) == set(DOMAINS[route])
-        assert all(f'site:{host}' in q for host in domains)
-        queries.append(q)
-        return ['https://jobs.ashbyhq.com/wrong', 'https://job-boards.greenhouse.io/co',
-                'https://boards.greenhouse.io/co/jobs/123'], 1
-    def feed(ats, token, *, eu):
-        feeds.append((ats, token))
-        return [], [{'reason': 'test empty feed'}]
-    cfg = criteria(enabled_routes=[route], per_branch_search_budget=limit)
-    g = graph(tmp_path, registry=source_registry(search, feed), config=cfg)
-    ranked, summary = g.run()
-    assert not ranked and summary['stop_reason'] == 'search_budget'
-    assert len(set(queries)) == len(queries) == limit
-    assert feeds == ([('greenhouse', 'co')] if limit else [])
-    assert summary['overall']['search_usd'] == limit * cfg.tavily_credit_usd
-
-
 def test_budget_stop_retains_good_jobs(tmp_path):
     def limited_search(title):
         yield job(1)
@@ -457,20 +436,6 @@ def test_budget_stop_retains_good_jobs(tmp_path):
     assert summary['stop_reason'] == 'budget_stop'
     assert {r['company'] for r in rows} == {'Company 1', 'Company 2'}
     assert summary['overall']['good_saved'] == 2
-
-
-def test_metered_search_attribution_even_on_unexpected_credit_use(tmp_path, monkeypatch):
-    store = Store(tmp_path)
-    model = ScriptedModel()
-    rid = ident()
-    monkeypatch.setattr(tavily_search, 'settings', lambda: {'TAVILY_API_KEY': 'test'})
-    monkeypatch.setattr(tavily_search, 'readiness', lambda *_: dict(ready=True, total_cap=2, run_cap=1))
-    monkeypatch.setattr(tavily_search, 'search', lambda *a, **kw: {'results': [], 'usage': {'credits': 2}})
-    cfg = criteria(enabled_routes=['greenhouse_site_search'], tavily_credit_usd=.03)
-    runner = Finder(store, 'test', rid, cfg, model, source_registry(live_index(model, store, 'test', rid)))
-    _, summary = runner.run()
-    assert summary['stop_reason'] == 'budget_stop'
-    assert summary['routes']['greenhouse_site_search']['search_usd'] == store.run_cost('test', rid)['estimated_usd'] == .06
 
 
 def test_feed_publication_evidence(monkeypatch):
@@ -489,9 +454,9 @@ def test_feed_publication_evidence(monkeypatch):
 def test_demo_postings_follow_each_branches_title_and_route():
     cfg = criteria(seed_titles=['Implementation Manager'], max_years_required=None)
     sources = Demo(cfg).sources()
-    budget = BranchBudget(1, lambda: False, lambda *args, **kwargs: None)
+    budget = BranchBudget(5, lambda: False, lambda *args, **kwargs: None)
     variants = ['Implementation Manager', 'Associate Implementation Manager']
-    branches = {(route, title): sources[route].search(title, cfg, budget) for route in DOMAINS for title in variants}
+    branches = {(route, title): sources[route].search(title, cfg, budget) for route in ['ats_board_seed'] for title in variants}
     # Interleave the iterators as the graph does when branches resume in another round.
     for rows in branches.values():
         assert next(rows).company == 'Cedar Works'
@@ -511,7 +476,7 @@ def test_cli_demo_and_eval_round_trip_without_provider_or_transport(tmp_path, mo
     assert main(['run', '--criteria', str(EXAMPLE), '--dry-run']) == 0
     output = capsys.readouterr().out
     assert 'new jobs saved' in output and 'Route comparison' in output and 'cost_per_good_job' in output
-    assert all(route in output for route in DOMAINS)
+    assert all(route in output for route in Criteria.load(EXAMPLE).enabled_routes)
     assert main(['eval', '--dry-run']) == 0
     assert 'No labels' in capsys.readouterr().out
     assert main(['mark', '1', 'yes', '--note', 'Good match', '--dry-run']) == 0
@@ -520,56 +485,6 @@ def test_cli_demo_and_eval_round_trip_without_provider_or_transport(tmp_path, mo
     assert not (tmp_path / 'application.db').exists()
     with pytest.raises(ValueError, match='Live calls are disabled'):
         main(['run', '--criteria', str(EXAMPLE)])
-
-
-def test_live_adapters_end_to_end_with_fake_transports(tmp_path, monkeypatch):
-    """Index URLs identify tenants; the only saved postings come from their real feed parsers."""
-    store = Store(tmp_path)
-    model = ScriptedModel()
-    rid = ident()
-    cfg = criteria(enabled_routes=list(DOMAINS), per_branch_search_budget=1, posted_within_days=None)
-    monkeypatch.setattr(tavily_search, 'settings', lambda: {'TAVILY_API_KEY': 'offline'})
-    monkeypatch.setattr(tavily_search, 'readiness', lambda *_: dict(ready=True, total_cap=1, run_cap=1))
-    def search(query, domains, **kwargs):
-        tenant = {'jobs.ashbyhq.com': 'exa', 'job-boards.greenhouse.io': 'exg'}[domains[0]]
-        return {'results': [{'url': f'https://{domains[0]}/{tenant}', 'title': 'Ignore me'}], 'usage': {'credits': 1}}
-    monkeypatch.setattr(tavily_search, 'search', search)
-    def feed(url, **kwargs):
-        if url == 'https://boards-api.greenhouse.io/v1/boards/exg/jobs':
-            return {'jobs': [{'id': 18, 'title': 'Data Analyst', 'location': {'name': 'Chicago'}, 'content': 'SQL'}]}
-        if url == 'https://api.ashbyhq.com/posting-api/job-board/exa?includeCompensation=true':
-            return {'jobs': [{'title': 'Data Analyst', 'location': 'Chicago', 'descriptionPlain': 'SQL',
-                              'jobUrl': 'https://jobs.ashbyhq.com/exa/00000000-0000-4000-8000-000000000001',
-                              'employmentType': 'FullTime', 'compensation': {'compensationTierSummary': '$80k–90k'}}]}
-        pytest.fail('Unexpected employer feed')
-    monkeypatch.setattr(sources, 'public_feed', feed)
-    runner = Finder(store, 'test', rid, cfg, model, source_registry(live_index(model, store, 'test', rid)))
-    ranked, summary = runner.run()
-    assert {r['company'] for r in ranked} == {'exa', 'exg'}
-    by_company = {r['company']: r for r in ranked}
-    assert by_company['exa']['employment_type'] == 'FullTime' and by_company['exa']['salary'] == '$80k–90k'
-    assert all(r['description'] == 'SQL' and r['discovery_url'] != r['url'] for r in ranked)
-    assert all(s['good_saved'] == 1 and s['search_usd'] == .008 for s in summary['routes'].values())
-    assert summary['overall']['cost_usd'] == pytest.approx(2 * .008)
-    assert sum(e['kind'] == 'finder_feed_fetch' for e in store.events('test', rid)) == 2
-
-
-def test_uncertain_search_charge_is_visible_and_stops_run(tmp_path, monkeypatch):
-    store = Store(tmp_path)
-    rid = ident()
-    model = ScriptedModel()
-    cfg = criteria(enabled_routes=['greenhouse_site_search'], tavily_credit_usd=.02)
-    monkeypatch.setattr(tavily_search, 'settings', lambda: {'TAVILY_API_KEY': 'offline'})
-    monkeypatch.setattr(tavily_search, 'readiness', lambda *_: dict(ready=True, total_cap=1, run_cap=1))
-    def interrupted(*args, **kwargs):
-        raise ValueError('No response')
-    monkeypatch.setattr(tavily_search, 'search', interrupted)
-    runner = Finder(store, 'test', rid, cfg, model, source_registry(live_index(model, store, 'test', rid)))
-    _, summary = runner.run()
-    assert summary['stop_reason'] == 'budget_stop'
-    stats = summary['routes']['greenhouse_site_search']
-    assert stats['held_usd'] == .02 and stats['search_usd'] == 0
-    assert stats['searches'] == 1 and stats['cost_per_good_job'] is None
 
 
 def test_liveness_alias_redirect_and_remote_policy():
@@ -600,11 +515,7 @@ def test_only_scoped_qualification_facts_reach_finder(tmp_path):
 
 def test_whole_feed_reaches_rules_including_jobs_with_relevant_duties(tmp_path):
     variants = ['Solutions Engineer', 'Implementation Manager', 'Forward-Deployed Engineer']
-    route = 'greenhouse_site_search'
-    # One search discovers a board advertising other branches' variants.
-    def search(query, *args):
-        return (['https://job-boards.greenhouse.io/example'] if variants[0] in query else []), 1
-
+    route = 'ats_board_seed'
     matching = ['Sr. Solutions Engineer', 'Senior Implementation Manager, Enterprise', 'Forward Deployed Engineer (Brazil)']
     unrelated = ['Warehouse Supervisor'] * 6
     def feed(*args, **kwargs):
@@ -614,7 +525,7 @@ def test_whole_feed_reaches_rules_including_jobs_with_relevant_duties(tmp_path):
         rows[0]['url'] = 'https://job-boards.greenhouse.io/other/jobs/123'
         return rows, []
 
-    g = graph(tmp_path, registry=source_registry(search, feed),
+    g = graph(tmp_path, registry={route: SeedBoards(feed, [('greenhouse', 'example')])},
               config=criteria(enabled_routes=[route], seed_titles=variants))
     ranked, summary = g.run()
     assert {r['title'] for r in ranked} == {*matching, 'Insights Partner', 'Warehouse Supervisor'}
@@ -693,7 +604,7 @@ def test_salary_floor_explains_exact_evidence_and_setting_without_sending_notes(
 
 def test_large_first_run_explains_each_stage_with_a_saved_remote_role(tmp_path):
     from career_agent.finder.options import Selections, derive
-    route = 'greenhouse_site_search'
+    route = 'ats_board_seed'
     cfg = derive(Selections(custom_roles=['Implementation Manager'], cities=['Chicago, IL'], routes=[route]))
     assert cfg.remote_ok and cfg.remote_regions == ['US']
     title = 'Senior Implementation Lead (Enterprise)'
@@ -706,7 +617,7 @@ def test_large_first_run_explains_each_stage_with_a_saved_remote_role(tmp_path):
             {**remote, 'company': 'Second Co', 'location': 'Remote - Brazil', 'url': job(13).url},
             {**remote, 'company': 'Local Co', 'remote_status': 'onsite', 'location': 'Boston', 'url': job(14).url},
         ], [])
-    sources = source_registry(lambda *args: (['https://job-boards.greenhouse.io/example'], 1), feed)
+    sources = {route: SeedBoards(feed, [('greenhouse', 'example')])}
     runner = graph(tmp_path, registry=sources, config=cfg)
     rows, summary = runner.run()
     assert [r['location'] for r in rows] == ['Remote - US'] * 2
@@ -762,7 +673,7 @@ def test_freehire_batches_ten_seed_titles_and_survives_a_source_outage(tmp_path,
     assert len(rows) == 1 and summary['overall']['judged'] == 0
     assert sorted(queries) == [['title:Data Analyst'], ['title:' + t for t in titles[:5]],
                                ['title:' + t for t in titles[5:]]]
-    assert summary['routes']['freehire_search']['search_usd'] == 0
+    assert summary['routes']['freehire_search']['cost_usd'] == 0
     assert summary['outcome']['failed_feeds'] == 1
 
 
@@ -846,7 +757,7 @@ def test_freehire_saves_and_retains_over_100_after_filters(tmp_path, monkeypatch
     source = Freehire(httpx.MockTransport(handle))
     runner = graph(tmp_path, config=config, registry={source.route: source})
     ranked, summary = runner.run()
-    assert summary['overall']['search_credits'] == 0 and summary['overall']['judged'] == 0
+    assert summary['overall']['cost_usd'] == 0 and summary['overall']['judged'] == 0
     assert summary['overall']['good_saved'] == len(ranked) == 168
     assert all(r['overall'] is None for r in ranked)
     assert all(row['ats'] == 'greenhouse' for row in ranked)

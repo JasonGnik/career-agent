@@ -40,7 +40,7 @@ test('role library distinguishes deselection, removal, adding a custom role and 
 
 test('search steps and latest decision survive incremental and overlapping polls', () => {
   const first = emptyProgress();
-  const route = 'greenhouse_site_search';
+  const route = 'freehire_search';
   assert.equal(first.stage, 'Starting');
   const search = applyEvents(first, [{ id: 1, kind: 'rewrite', titles: ['Engineer'], cost_usd: .01 }]);
   assert.equal(search.stage, 'Searching');
@@ -48,7 +48,7 @@ test('search steps and latest decision survive incremental and overlapping polls
   const counts = { ...zero(), jobs_found: 4, good_saved: 1, llm_usd: .02 };
   const event = { ...branch, id: 2, kind: 'save', company: 'Sample Co', job_title: 'Product Engineer', progress: counts };
   const view = applyEvents(search,[event,event]);
-  assert.equal(view.latest, 'Greenhouse · Engineer — saved Sample Co, Product Engineer');
+  assert.equal(view.latest, 'Freehire · Engineer — saved Sample Co, Product Engineer');
   assert.equal(routeTotals(view,[route]).routes[route].good_saved,1);
   assert.equal(routeTotals(view,[route]).overall.llm_usd,.03);
   const ranking = applyEvents(view,[{id: 3,kind: 'rank_started'}]);
@@ -78,7 +78,7 @@ test('Paper result card counts only supported criteria and distinguishes unknown
 });
 
 test('route details distinguish feed scans, title matches and unreadable judgments', () => {
-  const route = 'greenhouse_site_search';
+  const route = 'freehire_search';
   const run = { id: 'r', status: 'running' as const, message: '', target_count: 2, routes: [route] };
   const view = applyEvents(emptyProgress(), [{ id: 1, kind: 'judge_invalid', stop_reason: 'max_tokens',
     reason: 'Output limit reached', route, title_variant: 'Engineer', job_title: 'Solutions Engineer', company: 'Acme',
@@ -125,7 +125,7 @@ test('search criteria links to Apply with a compact count and hides run details 
 
 test('structured controls show the current selections and enforce profile, role, workplace and route gates', () => {
   const props = { criteria, options, profile, status: {live_enabled: true, ready: true, message: '', run_cap_usd: 1},
-    busy: false, error: '', onImport: async () => {}, onStatus() {}, onFind() {} };
+    busy: false, error: '', onImport: async () => {}, onFind() {} };
   const card = renderToStaticMarkup(createElement(CriteriaForm, props));
   assert.match(card, /aria-pressed="true">Forward Deployed Engineer/);
   assert.match(card, /Profile facts/);

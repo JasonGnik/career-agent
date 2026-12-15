@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .providers import create_provider, BudgetStop
 from .research_models import ResearchSubmission, SourceRead, ResearchMemory, known_employer
-from .research_sources import search_sources, read_sources, source_id, source_evidence, evidence_view
+from .research_sources import saved_sources, search_sources, read_sources, source_id, source_evidence, evidence_view
 from .discovery import public_url
 from .store import now
 
@@ -16,8 +16,8 @@ MAX_TURNS, MAX_SEARCHES, MAX_READS = 6, 2, 2
 QUERY = {'type': 'object', 'properties': {'query': {'type': 'string', 'minLength': 1, 'maxLength': 300}}, 'required': ['query'], 'additionalProperties': False}
 EMPTY = {'type': 'object', 'properties': {}, 'additionalProperties': False}
 TOOLS = [
-    {'name': 'search_sources', 'description': 'Search public employer information or professional recruiting profiles. One call returns a batch; at most two searches. Search results are leads, not verified claims.', 'input_schema': QUERY},
-    {'name': 'read_sources', 'description': 'Read up to five observed source IDs together. Returns bounded exact evidence excerpts with IDs; cite source_id + evidence_id instead of retyping Markdown. For contacts select excerpts covering name, professional title and employer. Shared cached pages avoid repeated reads.', 'input_schema': SourceRead.model_json_schema()},
+    {'name': 'search_sources', 'description': 'Search saved employer postings and recently cached public pages in this workspace. No live web access. Read results before citing them.', 'input_schema': QUERY},
+    {'name': 'read_sources', 'description': 'Read up to five observed source IDs together. Returns bounded exact evidence excerpts with IDs; cite source_id + evidence_id instead of retyping Markdown. For contacts select excerpts covering name, professional title and employer. Only saved pages can be read.', 'input_schema': SourceRead.model_json_schema()},
     {'name': 'retrieve_memory', 'description': 'Retrieve this specialist’s relevant prior knowledge, lessons or episode summaries when useful.', 'input_schema': QUERY},
     {'name': 'load_skill', 'description': 'Load this specialist’s procedural guidance for evidence and uncertainty.', 'input_schema': EMPTY},
     {'name': 'retain_memory', 'description': 'Save useful source-linked specialist knowledge or a procedural lesson. Cannot store candidate biography or send messages.', 'input_schema': ResearchMemory.model_json_schema()},
@@ -147,7 +147,7 @@ def assemble_report(agent, job, pages, findings, contacts, gaps, rejections=None
     if agent == 'recruiter':
         unknowns.append('Public affiliation evidence does not confirm this person owns the vacancy or is currently available; no outreach has been sent.')
         if not contacts:
-            unknowns.append('No recruiting contact met the evidence requirements in this bounded search.')
+            unknowns.append('No recruiting contact met the evidence requirements in the saved sources.')
     rejections = rejections or []
     unknowns.extend('Not included: ' + error['message'] for error in rejections)
     return {'agent': agent, 'job_id': job['id'], 'company': job['company'], 'findings': findings,
@@ -250,6 +250,7 @@ def execute_research(store, run, provider=None, source_loader=None, page_reader=
             'status': 'incomplete', 'checked_at': now()}
         summary = (f"Company research: {len(result['findings'])} supported findings." if agent == 'company'
                    else f"Recruiter research: {len(result['contacts'])} evidence-linked contacts.")
+        summary += ' Research uses saved sources only.'
         if status != 'completed': summary += ' Stopped: ' + reason.replace('_', ' ') + '.'
         evaluation = {'source_quotes': 'passed_for_accepted_items' if retained_report and (retained_report['findings'] or retained_report['contacts']) else 'no_results' if retained_report else 'not_evaluated',
                       'identity_checks': retained_report['identity'].get('status', 'unresolved') if retained_report else 'not_evaluated',
@@ -313,6 +314,10 @@ def execute_research(store, run, provider=None, source_loader=None, page_reader=
             store.event(scope, run_id, 'checkpoint_reused', {'agent': agent,
                 'reason': 'Validated terminal report recovered; no provider request'})
             finish('completed', 'checkpoint_recovered')
+            return
+        saved = saved_sources(store, scope, job)
+        if not saved and not (source_loader or page_reader or recovered):
+            finish('partial', 'no_saved_source_evidence')
             return
         provider = provider or create_provider(store, scope, run_id)
         from .harness_contracts import record_contract
@@ -389,7 +394,7 @@ def execute_research(store, run, provider=None, source_loader=None, page_reader=
                         if key not in search_cache:
                             if searches >= MAX_SEARCHES: raise ValueError('Search limit reached; use available evidence or submit unknowns')
                             searches += 1
-                            rows = source_loader(args['query'], job) if source_loader else search_sources(provider, args['query'], store, scope, run_id)
+                            rows = source_loader(args['query'], job) if source_loader else search_sources(args['query'], saved)
                             if isinstance(rows, tuple): rows = rows[0]
                             for row in rows:
                                 if not isinstance(row, dict) or not isinstance(row.get('url'), str) or not public_url(row['url']): continue
@@ -404,7 +409,8 @@ def execute_research(store, run, provider=None, source_loader=None, page_reader=
                         if pending:
                             if reads >= MAX_READS: raise ValueError('Read limit reached; submit available evidence and unknowns')
                             reads += 1
-                            fetched = page_reader(pending) if page_reader else read_sources(provider, pending, store, scope, run_id)
+                            fetched = page_reader(pending) if page_reader else read_sources(pending, saved)
+                            store.event(scope, run_id, 'source_checks', {'pages': fetched, 'purpose': 'research'})
                             allowed = {p['id']: p['url'] for p in pending}
                             for p in fetched:
                                 if allowed.get(p['id']) == p['url']: pages[p['id']] = p

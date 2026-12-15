@@ -82,11 +82,10 @@ class SubscriptionProvider:
     name: str
     billing: str
 
-    def __init__(self, store, scope, run_id, *, search_required=True, model_key='CAREER_OPPORTUNITY_MODEL', model=None):
+    def __init__(self, store, scope, run_id, *, model_key='CAREER_OPPORTUNITY_MODEL', model=None):
         self.store, self.scope, self.run_id = store, scope, run_id
-        self.search_required = search_required
         self.readiness_model = model_key
-        state = readiness(require_search=search_required, model_key=model_key)
+        state = readiness(model_key=model_key)
         if state['model_provider'] != self.name:
             raise ValueError(f'Expected CAREER_MODEL_PROVIDER={self.name}')
         if not state['ready']:
@@ -102,7 +101,7 @@ class SubscriptionProvider:
         return self.generate(messages, tools, system)
 
     def check_configuration(self):
-        state = readiness(require_search=self.search_required, model_key=self.readiness_model)
+        state = readiness(model_key=self.readiness_model)
         if state['model_provider'] != self.name:
             raise BudgetStop('Model provider changed during this run')
         if not state['ready']:

@@ -12,9 +12,6 @@ from ..job_identity import canonical_posting
 from ..search_policy import linkedin_host
 from ..store import now
 
-DOMAINS = ['boards.greenhouse.io', 'job-boards.greenhouse.io', 'boards.eu.greenhouse.io',
-           'job-boards.eu.greenhouse.io', 'jobs.lever.co', 'jobs.eu.lever.co',
-           'jobs.ashbyhq.com', 'jobs.smartrecruiters.com', 'myworkdayjobs.com']
 DEFAULT_TARGETS = {
     'roles': [*EARLY_CAREER_ROLES, 'AI implementation manager', 'technical project manager (AI)',
               'technical program manager (AI)'],

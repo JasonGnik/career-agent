@@ -22,7 +22,7 @@ def selection(**changes):
 def posting(**changes):
     return JobRecord(**{'company': 'Synthetic Co', 'title': 'Implementation Consultant', 'location': 'Chicago',
                         'remote_status': 'hybrid', 'url': 'https://example.test/opening', 'posted_at': NOW.isoformat(),
-                        'description': 'Implement dashboards.', 'route': 'ashby_site_search', 'board': 'sample', **changes})
+                        'description': 'Implement dashboards.', 'route': 'ats_board_seed', 'board': 'sample', **changes})
 
 
 def years_limit(experience, stretch=0):
@@ -92,7 +92,7 @@ def test_migration_preserves_custom_titles_and_drops_retired_controls():
     old = Criteria(target_roles=['Data Analyst', 'Insights Partner'], seed_titles=['Analytics Specialist', ' insights partner '],
                    locations=['Chicago', 'Reno'], remote_regions=['Brazil'], max_years_required=4,
                    excluded_title_terms=['chief of staff'], must_have_keywords=['SQL'], dealbreakers=['overnight shift'],
-                   candidate_notes='Flexible start.', enabled_routes=['ashby_site_search'], salary_min=125000,
+                   candidate_notes='Flexible start.', enabled_routes=['ats_board_seed'], salary_min=125000,
                    posted_within_days=9, target_count=2)
     saved = migrate(old)
     assert saved.role_categories == ['Data Analyst'] and saved.custom_roles == ['Insights Partner']
@@ -109,7 +109,7 @@ def test_previously_custom_role_that_is_now_a_preset_stays_selected():
 
 
 def test_catalog_and_validation_and_cli_yaml(tmp_path):
-    assert set(options()['routes']) == {'greenhouse_site_search', 'ashby_site_search', 'freehire_search', 'linkedin_guest_search',
+    assert set(options()['routes']) == {'freehire_search', 'linkedin_guest_search',
                                         'ats_board_seed', 'public_boards'}
     assert len(options()['roles']) == 16
     for field in ('role_categories', 'workplace', 'experience_levels', 'routes'):
@@ -139,11 +139,11 @@ def test_structured_cli_dry_run_offers_hybrid_jobs_with_no_external_transports(t
 def test_structured_cli_can_still_apply_legacy_file_settings(tmp_path):
     path = tmp_path / 'criteria.yaml'
     path.write_text('role_categories: [Data Analyst]\nworkplace: [Remote]\npreferences: [No on-call]\nnote: Example context\n'
-                    'per_branch_search_budget: 2\nbacklog_cap: 3\nrecency_bonus: 1\ntavily_credit_usd: 0.01\n')
+                    'per_branch_search_budget: 2\nbacklog_cap: 3\nrecency_bonus: 1\n')
     engine = Criteria.load(path)
     assert engine.candidate_notes == 'Example context' and engine.preference_checks == ['No on-call']
     assert engine.dealbreakers and (engine.per_branch_search_budget, engine.backlog_cap) == (2, 3)
-    assert (engine.recency_bonus, engine.tavily_credit_usd) == (1, .01)
+    assert engine.recency_bonus == 1
 
 
 def test_default_routes_cap_and_large_target_migration():

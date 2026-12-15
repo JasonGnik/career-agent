@@ -158,7 +158,7 @@ def test_model_distillation_run_visible_with_configuration_and_cost(tmp_path):
     from career_agent.consolidation import execute_distillation
     store = Store(tmp_path); confirm(store, 'first', '2 years')
     def factory(store, scope, run_id, **kwargs):
-        assert kwargs == {'search_required': False, 'model_key': 'CAREER_MEMORY_MODEL'}
+        assert kwargs == {'model_key': 'CAREER_MEMORY_MODEL'}
         assert next(r for r in store.runs(scope) if r['id'] == run_id)['status'] == 'running'
         return Distiller(selected_answer)
     result = execute_distillation(store, 'u', 'applying', model='offline-small-model', provider_factory=factory)

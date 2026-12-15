@@ -155,7 +155,7 @@ class PublicBoards:
             if ats in blocked:
                 continue
             board = f'{ats}:{token}'
-            budget.event('search', board=board, credits=0, cost_usd=0)
+            budget.event('search', board=board)
             jobs, errors = read_board(ats, token, budget.stopped, transport=self.transport)
             if any(error.get('backoff') for error in errors):
                 blocked.add(ats)

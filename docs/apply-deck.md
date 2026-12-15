@@ -6,7 +6,7 @@ Choose **Find jobs** on the home page to edit your search criteria, including ho
 
 Fresh Finder settings select Chicago, the San Francisco Bay Area and New York City in that order, with a 30-day search window. Within each label group, the deck orders prepared cards by the selected locations and gives postings within the preferred age window priority within each location. The fresh preference is seven days. Edit these settings in Finder. Startups are eligible by default and **Prefer startups** is off. Existing saved Finder criteria take precedence over these defaults.
 
-Freehire searches default to repeated Greenhouse, Ashby and Lever source filters. Turn off **Only jobs I can auto-apply to** for broader Freehire results. A Freehire source match still needs a supported employer URL. Finder resolves a single Freehire go-link, keeps the cleaned destination and ATS in the saved posting, and fills in older records on backlog read or preparation. Unresolved redirects have a short retry delay. Full-time, part-time, contract and temporary employment are eligible. Entry and Associate exclude internships.
+Freehire searches default to repeated Greenhouse, Ashby and Lever source filters. Turn off **Only jobs on supported application boards** for broader Freehire results. A Freehire source match still needs a supported employer URL. Finder resolves a single Freehire go-link, keeps the cleaned destination and ATS in the saved posting, and fills in older records on backlog read or preparation. Unresolved redirects have a short retry delay. Full-time, part-time, contract and temporary employment are eligible. Entry and Associate exclude internships.
 
 ## Private inputs
 
@@ -116,7 +116,7 @@ Anthropic remains the default. In **Settings** or **Career interview → Model a
 
 Subscription Finder searches use your configured titles. Title, location, pay, experience and duplicate checks run before judging. A provider rate or usage error puts the affected Finder search or answer draft back in the worker queue. The worker honors a reported retry delay or reset time. Without a hint, rate errors start at five seconds and double up to fifteen minutes. Exhausted CLI usage defaults to a five-hour retry, or seven days for an explicit weekly limit. No delay applies before an error. Other work can continue. Keep the worker running or restart it to pick up queued retries.
 
-The worker retries refused postings before resuming discovery. Discovery may repeat searches, including paid search if configured. Draft retries reuse completed steps for unchanged inputs under the same spending cap. Switching providers stops automatic replay under the new provider. These retries cover the app queue. Standalone model commands and explicit bulk backfills run outside it.
+The worker retries refused postings before resuming discovery. Discovery may repeat public board reads. Draft retries reuse completed steps for unchanged inputs under the same spending cap. Switching providers stops automatic replay under the new provider. These retries cover the app queue. Standalone model commands and explicit bulk backfills run outside it.
 
 ### Codex setup
 
@@ -139,10 +139,7 @@ authentication for programmatic automation.
 [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)
 
 Codex model calls need neither an Anthropic key nor Anthropic token rates.
-Tavily-backed routes still require a Tavily key and USD limits for search.
-With Codex selected, use `CAREER_SEARCH_PROVIDER=tavily` for search.
-Selecting `CAREER_SEARCH_PROVIDER=anthropic` with Codex causes workflows that
-require search to fail setup. Model-only calls still use Codex. Anthropic's
-server-side search requires the Anthropic model provider. Finder's Greenhouse and Ashby discovery routes use Tavily.
+Finder can read public employer boards with any model provider.
+Opportunity uses Anthropic server search only with the Anthropic provider.
 Use Anthropic for experiments that enforce a USD model allowance. The Codex
 adapter cannot enforce a subscription limit in dollars.

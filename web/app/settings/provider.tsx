@@ -12,7 +12,6 @@ export type Settings = {
   gemini_key_set?: boolean;
   openai_key_set: boolean;
   anthropic_key_set: boolean;
-  tavily_key_set: boolean;
   run_cap_usd: number | null;
   total_cap_usd: number | null;
   input_rate: number | null;
@@ -105,7 +104,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
   }
 
   return <form className="settings-panel" onSubmit={submit} onChange={() => setFeedback(undefined)}>
-    <h2>Model and search</h2>
+    <h2>Models and API keys</h2>
     {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
     {!accounts && <CliStatus key={settings.model_provider} />}
     {settings.locked.length > 0 && <p>Disabled fields are managed by your environment.</p>}
@@ -140,16 +139,12 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
           <input name="openai_api_key" type="password" autoComplete="new-password" disabled={locked('openai_api_key')}
             placeholder={settings.openai_key_set ? 'Set' : 'Not set'} />
         </label>}
-        <label>Tavily API key · Optional
-          <input name="tavily_api_key" type="password" autoComplete="new-password" disabled={locked('tavily_api_key')}
-            placeholder={settings.tavily_key_set ? 'Set' : 'Not set'} />
+        <label>Gemini API key · Interview only
+          <input name="gemini_api_key" type="password" autoComplete="new-password" disabled={locked('gemini_api_key')}
+            placeholder={settings.gemini_key_set ? 'Set' : 'Not set'} />
         </label>
       </div>
-      <label>Gemini API key · Interview only
-        <input name="gemini_api_key" type="password" autoComplete="new-password" disabled={locked('gemini_api_key')}
-          placeholder={settings.gemini_key_set ? 'Set' : 'Not set'} />
-      </label>
-      <p>Keys are stored locally. Leave blank to keep a saved key. Tavily adds Greenhouse and Ashby search.</p>
+      <p>Keys are stored locally. Leave blank to keep a saved key.</p>
       <h2>Spending limits</h2>
       <div className="settings-pair">
         {dollars('run_cap_usd', 'Per run')}
@@ -162,7 +157,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
           {dollars('input_rate', 'Input')}
           {dollars('output_rate', 'Output')}
         </div>
-      </details> : <p>These limits cover paid search. The selected CLI uses your account and its own limits.</p>}
+      </details> : <p>These limits apply to API providers. The selected CLI uses your account limits.</p>}
       <p>{settings.live_enabled
         ? 'Your provider can use your profile to draft answers. Voice calls and résumé extraction by the interview provider are billed separately, outside these limits.'
         : 'Your environment has disabled provider calls.'} Saving settings does not enable submission.</p>

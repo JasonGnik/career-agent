@@ -7,16 +7,19 @@ from functools import partial
 from ..providers import ModelReply
 from .criteria import JobRecord
 from .options import ROUTES
-from .sources import DOMAINS, BoardSource, MyGreenhouse
+from .sources import MyGreenhouse
+from .seed_boards import SeedBoards
 
 
 class DemoSource:
     def __init__(self, route, demo):
         self.route, self.demo = route, demo
+        if route == SeedBoards.route:
+            self.pages_per_search = SeedBoards.pages_per_search
 
     def search(self, query, criteria, budget):
         # Bind the branch title to its synthetic employer feed.
-        if self.route not in DOMAINS:
+        if self.route != SeedBoards.route:
             location = criteria.locations[0] if criteria.locations else 'Remote, US'
             count = 20 if self.route == 'freehire_search' else 5
             return (JobRecord(f'Sample {self.route.split("_")[0]} {i}', query, location,
@@ -24,7 +27,8 @@ class DemoSource:
                               'Synthetic job. ' + ' '.join(criteria.must_have_keywords), self.route, self.route,
                               remote_status='remote' if not criteria.locations else 'hybrid') for i in range(count))
         feed = partial(self.demo.feed, title=query)
-        return BoardSource(self.route, self.demo.search, feed).search(query, criteria, budget)
+        seeds = [('greenhouse', board) for board in self.demo.boards(query)]
+        return SeedBoards(feed, seeds).search(query, criteria, budget)
 
 
 class Demo:
@@ -59,21 +63,14 @@ class Demo:
                      'employment_type': None, 'salary': None}
         return ModelReply([{'type': 'text', 'text': json.dumps(value)}])
 
-    def search(self, query, domains, criteria, route):
+    def boards(self, query):
         prefix = hashlib.sha256(query.encode()).hexdigest()[:6]
-        boards = [f'demo-cedar-{prefix}', *(f'demo-{prefix}-{i}' for i in range(4))]
-        return [f'https://{domains[0]}/{board}' for board in boards], 0
+        return [f'demo-cedar-{prefix}', *(f'demo-{prefix}-{i}' for i in range(4))]
 
-    def feed(self, ats, board, *, title, eu=False):
-        host = DOMAINS[ats + '_site_search'][0]
-        path, senior_path = {
-            'greenhouse': ('jobs/1234', 'jobs/1235'),
-            'ashby': ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'),
-        }[ats]
-        team, sectors = {
-            'greenhouse': ('Operations', ('Supply', 'Logistics', 'Energy', 'Transit')),
-            'ashby': ('Product', ('Studio', 'Labs', 'Software', 'Analytics')),
-        }[ats]
+    def feed(self, ats, board, *, title):
+        host = 'job-boards.greenhouse.io'
+        path, senior_path = 'jobs/1234', 'jobs/1235'
+        team, sectors = 'Operations', ('Supply', 'Logistics', 'Energy', 'Transit')
         names = ('Alder', 'Copperleaf', 'Juniper', 'Kestrel', 'Linden', 'Northwind', 'Tandem', 'Willow')
         digest = hashlib.sha256(board.encode()).digest()
         company = ('Cedar Works' if board.startswith('demo-cedar-')

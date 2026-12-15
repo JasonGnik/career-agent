@@ -167,7 +167,7 @@ def main(argv=None):
     try:
         cases = load_cases(args.fixtures)
         configure(args.cap_usd, out / 'data', ceiling=None)
-        if not paid_readiness(require_search=False)['ready']:
+        if not paid_readiness()['ready']:
             raise ConfigurationError('Live model configuration is incomplete.')
         with locked_output(out):
             if any(out.iterdir()):

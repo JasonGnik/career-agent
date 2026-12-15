@@ -229,7 +229,7 @@ def execute(args):
     cap, _ = configure_limits(args.cap_usd, out / 'data')
     configure_rates({HAIKU})
     os.environ['CAREER_JUDGMENT_MODEL'] = HAIKU
-    ready = paid_readiness(require_search=False, model_key='CAREER_JUDGMENT_MODEL')
+    ready = paid_readiness(model_key='CAREER_JUDGMENT_MODEL')
     if not ready['ready']:
         raise ConfigurationError('Live configuration incomplete: ' + ', '.join(ready['missing']))
     with locked_output(out):

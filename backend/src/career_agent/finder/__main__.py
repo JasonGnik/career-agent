@@ -32,7 +32,7 @@ def report(ranked, summary):
     table(columns, [[row[key] for key in columns] for row in ranked])
     print('\nRoute comparison (USD)')
     columns = ('scanned', 'jobs_found', 'unique', 'passed_filter', 'judged', 'judge_invalid', 'good_saved',
-               'llm_usd', 'search_usd', 'held_usd', 'cost_per_good_job')
+               'llm_usd', 'held_usd', 'cost_per_good_job')
     rows = []
     for route, stats in [*summary['routes'].items(), ('overall', summary['overall'])]:
         rows.append([route, *[f'{stats[k]:.5f}' if isinstance(stats[k], float) else stats[k] for k in columns]])

@@ -668,7 +668,7 @@ DRAFT_ERROR = 'The model could not draft this answer. Enter your own answer.'
 def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=False, run_id=None):
     result = dict(draftable=0, drafted=0, unavailable=0)
     if not dry_run:
-        if not readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']:
+        if not readiness(model_key='CAREER_COVER_MODEL')['ready']:
             return result
         lock_path = private_apply_path(store, 'apply-documents', app_id(job_id), 'answer-draft.lock')
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1137,8 +1137,7 @@ def queue_found_jobs(store, scope, *, run_id=None):
             job = json.loads(row['posting'])
             if row['route'] == 'fixture':
                 return run_id is None or row['run_id'] == run_id
-            if run_id is not None and row['run_id'] == run_id and (job.get('detail_verified') is True or
-                    (row['route'] in ('greenhouse_site_search', 'ashby_site_search') and job.get('discovery_url'))):
+            if run_id is not None and row['run_id'] == run_id and job.get('detail_verified') is True:
                 return True
             return enabled and posting_live(client, job.get('employer_url') or job['url'])
 
@@ -1179,7 +1178,7 @@ def digest(*inputs):
 
 
 def can_draft():
-    return readiness(require_search=False, model_key='CAREER_COVER_MODEL')['ready']
+    return readiness(model_key='CAREER_COVER_MODEL')['ready']
 
 
 def project_reviews(store, scope, cards, criteria, assessments, applications):

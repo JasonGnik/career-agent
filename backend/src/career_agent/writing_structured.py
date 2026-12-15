@@ -81,7 +81,7 @@ def execute_structured_writing(store,run,provider=None):
             store.event(scope, rid, 'run_finished', {'cost': store.run_cost(scope, rid), 'artifacts_created': False})
             return
 
-        provider = provider or create_provider(store, scope, rid, search_required=False, model_key='CAREER_WRITING_MODEL')
+        provider = provider or create_provider(store, scope, rid, model_key='CAREER_WRITING_MODEL')
         from .harness_contracts import record_contract
         record_contract(store,scope,rid,'writing',base_edit=base_edit,model=getattr(provider,'model','test'))
         base_text = (snapshot.get('cover_letter_base') or {}).get('text', '')

@@ -41,7 +41,7 @@ Provide the smallest supporting quote for each field, preserving case and punctu
 
 
 def extractor_version():
-    return MODEL_VERSION if readiness(require_search=False, model_key=MODEL_KEY)['ready'] else OFFLINE_VERSION
+    return MODEL_VERSION if readiness(model_key=MODEL_KEY)['ready'] else OFFLINE_VERSION
 
 
 def source_span(text, quote):
@@ -246,7 +246,7 @@ def extract(store, scope, text, kind, doc_id, version):
                            extraction_attempts=[], coverage=None, truncated=False)
 
     run_id = 'profile-import-' + ident()
-    provider = create_provider(store, scope, run_id, search_required=False, model_key=MODEL_KEY)
+    provider = create_provider(store, scope, run_id, model_key=MODEL_KEY)
     store.event(scope, run_id, 'profile_import_started', {'document_id': doc_id, 'source_kind': kind})
     candidates = candidate_lines(text)
     missing = candidates

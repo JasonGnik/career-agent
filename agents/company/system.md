@@ -8,6 +8,8 @@ Use the observed employer link and distinctive job/business context to focus the
 search; do not guess a domain from the name. Read the employer source when useful.
 If that source is unavailable, disclose the unresolved identity rather than
 silently substituting a namesake. Do not use a resume or judge candidate fit.
+Search and read only the saved posting and recent cached public pages.
+The tools cannot fetch new pages.
 
 Searches return batches. Read the most useful sources together and reuse prior
 observed sources. Submit at most five concise atomic findings: one factual point

@@ -156,7 +156,7 @@ class Freehire:
                 sleep(remaining)
             if budget.stopped():
                 return None
-            budget.event('search', credits=0, cost_usd=0)
+            budget.event('search')
             try:
                 return read_public(endpoint, params, transport=self.transport)
             except httpx.HTTPStatusError as exc:

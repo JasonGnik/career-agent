@@ -7,9 +7,8 @@ import { active, type Progress, routes, routeTotals, stages, recentBranches } fr
 function dollars(n: number) { return '$' + n.toFixed(4); }
 
 function CostRow({ name, c, showJudgments }: { name: string; c: FinderCounts; showJudgments: boolean }) {
-  const cost = c.llm_usd + c.search_usd;
   return <tr><th scope="row">{name}</th>{[c.scanned ?? '—',c.jobs_found,c.unique,c.passed_filter,
-    ...(showJudgments ? [c.judged,c.judge_invalid ?? '—'] : []),c.good_saved,dollars(cost),c.good_saved ? dollars(cost / c.good_saved) : '—'].map((v,i) => <td key={i}>{v}</td>)}</tr>;
+    ...(showJudgments ? [c.judged,c.judge_invalid ?? '—'] : []),c.good_saved,dollars(c.llm_usd),c.good_saved ? dollars(c.llm_usd / c.good_saved) : '—'].map((v,i) => <td key={i}>{v}</td>)}</tr>;
 }
 
 type RunView = { run: FinderRun; view: Progress };
@@ -57,7 +56,7 @@ export function RunProgress({ run, view }: RunView) {
         <small>{b.counts.jobs_found} found{b.counts.judged > 0 && ' · ' + b.counts.judged + ' judged'} · {b.counts.good_saved} saved</small>
       </li>)}</ul>}
     <details className="finder-details"><summary>Details</summary>
-      <p>Spent {dollars(totals.overall.llm_usd + totals.overall.search_usd)}{totals.overall.held_usd > 0 &&
+      <p>Spent {dollars(totals.overall.llm_usd)}{totals.overall.held_usd > 0 &&
         ' · ' + dollars(totals.overall.held_usd) + ' reserved'}</p>
       <div className="finder-table"><table aria-label="Route comparison"><thead><tr>
         {['Route','Scanned','Found','Unique','Passed',...(showJudgments ? ['Judged','Invalid'] : []),'Saved','Cost','Cost / saved'].map(v => <th key={v}>{v}</th>)}

@@ -188,8 +188,6 @@ Dates by source:
 | Lever | `createdAt` | Millisecond timestamp; now converted to ISO. Was previously unread. |
 | SmartRecruiters | `releasedDate` | Used if that route is enabled. |
 
-Tavily board search, when that route is on, also passes 1 / 7 / 30 day windows to the index.
-
 ## 8. Spend caps for live Jason runs
 
 The shared live environment file is `logs/e2e-overnight/env.sh` (not committed with secrets; it

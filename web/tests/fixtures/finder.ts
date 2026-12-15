@@ -6,7 +6,7 @@ function choices(values: Record<string, string>) {
 
 export const options: FinderOptions = {
   roles: {'Forward Deployed Engineer': ['Forward Deployed Engineer', 'Deployment Engineer'], 'Data Analyst': ['Data Analyst']},
-  routes: {greenhouse_site_search: 'Greenhouse', ashby_site_search: 'Ashby',
+  routes: {ats_board_seed: 'Startup ATS boards',
     freehire_search: 'Freehire', linkedin_guest_search: 'LinkedIn guest'},
   rule_schema: {$defs: {
     place: choices({chicago_il:'Chicago, IL', new_york_ny:'New York, NY', austin_tx:'Austin, TX', remote_us:'Remote (US)'}),

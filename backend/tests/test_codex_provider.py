@@ -22,7 +22,7 @@ def config(monkeypatch):
 
 def test_default_provider_is_anthropic(config, monkeypatch, tmp_path):
     assert settings()['CAREER_MODEL_PROVIDER'] == 'anthropic'
-    assert 'Anthropic API key' in readiness(require_search=False)['missing']
+    assert 'Anthropic API key' in readiness()['missing']
     monkeypatch.setattr(providers, 'AnthropicProvider', lambda *args, **kwargs: 'anthropic constructor')
     assert providers.create_provider(Store(tmp_path), 'one', 'run') == 'anthropic constructor'
 
@@ -47,10 +47,10 @@ def test_codex_reply_uses_existing_tool_blocks_and_subscription_trace(config, mo
         return subprocess.CompletedProcess(command, 0, json.dumps(dict(type='turn.completed', usage=usage)))
 
     monkeypatch.setattr(codex_provider.subprocess, 'run', run)
-    assert readiness(require_search=False)['ready']
-    assert live_status({'lever'})['ready']
+    assert readiness()['ready']
+    assert live_status()['ready']
     store = Store(tmp_path)
-    provider = providers.create_provider(store, 'one', 'run', search_required=False)
+    provider = providers.create_provider(store, 'one', 'run')
     reply = provider.generate([], [{'name': 'judge', 'input_schema': {'type': 'object'}}], 'Judge.', stage='rubric')
     assert reply.blocks == [{'type': 'tool_use', 'id': reply.blocks[0]['id'], 'name': 'judge', 'input': {'score': 4}}]
     assert reply.blocks[0]['id'] and reply.stop_reason == 'tool_use' and reply.cost == 0
@@ -75,7 +75,7 @@ def test_claude_reports_usage_and_does_not_treat_text_as_errors(config, monkeypa
 
     monkeypatch.setattr(subprocess, 'run', run)
     store = Store(tmp_path)
-    reply = providers.create_provider(store, 'one', 'run', search_required=False).generate([], [], 'Draft.')
+    reply = providers.create_provider(store, 'one', 'run').generate([], [], 'Draft.')
     assert reply.blocks[0]['text'] == 'I fixed rate limit errors.'
     assert reply.input_tokens == 400 and reply.output_tokens == 100
     assert reply.cache_read_input_tokens == 500 and reply.cache_creation_input_tokens == 150
@@ -115,7 +115,7 @@ def test_cli_limit_signals_worker_without_exposing_diagnostics(config, monkeypat
     monkeypatch.setattr(codex_provider.shutil, 'which', lambda name: '/fake/' + name)
     monkeypatch.setattr(subprocess, 'run', run)
     store = Store(tmp_path)
-    cli = providers.create_provider(store, 'one', 'run', search_required=False)
+    cli = providers.create_provider(store, 'one', 'run')
     with pytest.raises(providers.ProviderLimit) as error:
         cli.generate([], [], 'Draft.')
     assert error.value.retry_after == delay
@@ -140,20 +140,17 @@ def test_codex_missing_or_signed_out_explains_setup(config, monkeypatch, tmp_pat
 
     monkeypatch.setattr(codex_provider.subprocess, 'run', signed_out)
     with pytest.raises(ValueError, match='Install Codex CLI and run codex login --device-auth'):
-        provider = providers.create_provider(Store(tmp_path), 'one', 'run', search_required=False)
+        provider = providers.create_provider(Store(tmp_path), 'one', 'run')
         provider.generate([], [], 'Write a reply.')
 
 
 def test_codex_rejects_anthropic_search_without_switching(config, monkeypatch, tmp_path):
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'codex')
-    monkeypatch.setenv('CAREER_SEARCH_PROVIDER', 'anthropic')
     monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
     monkeypatch.setattr(providers, 'AnthropicProvider', lambda *a, **kw: pytest.fail('Switched to Anthropic'))
     store = Store(tmp_path)
-    with pytest.raises(ValueError, match='Anthropic server-side search requires'):
-        providers.create_provider(store, 'one', 'run', search_required=True)
     assert readiness()['model'] == 'Codex CLI'
-    provider = providers.create_provider(store, 'one', 'run', search_required=False)
+    provider = providers.create_provider(store, 'one', 'run')
     assert isinstance(provider, codex_provider.CodexProvider)
     with pytest.raises(ValueError, match='Server-side search tools require'):
         provider.generate([], [{'type': 'web_search_20250305', 'name': 'web_search'}], '')
@@ -166,7 +163,7 @@ def test_existing_provider_stops_after_selection_changes(config, monkeypatch, tm
     for key in ('CAREER_RUN_CAP_USD', 'CAREER_TOTAL_CAP_USD', 'CAREER_INPUT_USD_PER_MTOK', 'CAREER_OUTPUT_USD_PER_MTOK'):
         monkeypatch.setenv(key, '1')
     monkeypatch.setattr(codex_provider.shutil, 'which', lambda _: '/fake/codex')
-    provider = providers.create_provider(Store(tmp_path), 'one', 'run', search_required=False)
+    provider = providers.create_provider(Store(tmp_path), 'one', 'run')
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', replacement)
     with pytest.raises(providers.BudgetStop, match='Model provider changed'):
         provider.generate([], [], 'Offline fixture.')

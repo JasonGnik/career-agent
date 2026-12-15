@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from ..filters import contains_term
 from ..profile_import import US_CODES, US_STATES
 from ..profile_projection import country_name
-from ..tavily_search import BASIC_CREDIT_USD
 from .job_key import board_employer, company_slug
 from .employer_url import demo_board
 from .rule_profile import Profile
@@ -18,6 +17,23 @@ from .yaml_config import read_mapping
 
 NOTE_LIMIT = 4000
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+def upgrade_saved_routes(data):
+    """Map legacy board searches to the direct employer feeds in saved settings."""
+    key = 'enabled_routes' if 'enabled_routes' in data else 'routes'
+    routes = data.get(key)
+    if not isinstance(routes, list):
+        return data
+    upgraded = []
+    for route in routes:
+        if isinstance(route, str) and route.endswith('_site_search'):
+            route = 'ats_board_seed'
+        if route != 'ats_board_seed' or route not in upgraded:
+            upgraded.append(route)
+    settings = {k: v for k, v in data.items() if not k.endswith('_credit_usd')}
+    settings[key] = upgraded
+    return settings
 
 
 class Criteria(BaseModel):
@@ -57,7 +73,6 @@ class Criteria(BaseModel):
     preferred_posting_days: int | None = Field(default=None, ge=1)
     backlog_cap: int = Field(default=120, gt=0)  # Accepted for legacy settings only.
     recency_bonus: float = Field(default=5, ge=0)
-    tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
     enabled_routes: list[Term]
 
     @field_validator('enabled_routes', 'seed_titles')
@@ -83,7 +98,7 @@ class Criteria(BaseModel):
     @classmethod
     def load(cls, path: Path):
         from .options import FileSelections, derive_file, with_profile
-        data = read_mapping(path.read_text(encoding='utf-8'))
+        data = upgrade_saved_routes(read_mapping(path.read_text(encoding='utf-8')))
         if 'enabled_routes' in data:
             config = cls.model_validate(data)
             return with_profile(config, config.rule_profile) if config.rule_profile else config

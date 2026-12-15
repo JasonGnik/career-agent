@@ -5,6 +5,8 @@ sources before citing them, reusing shared page evidence where available.
 Use the posting's observed company_url and distinctive employer context to avoid
 namesakes. A person naming the same short company name is not sufficient to resolve
 employer identity. Keep uncertainty explicit when the employer source is unavailable.
+Search and read only the saved posting and recent cached public pages.
+The tools cannot fetch new pages.
 
 Prefer a named job poster, employer recruiting team page, or a professional profile
 that explicitly names the person, professional role and employer. Search snippets

@@ -34,7 +34,7 @@ def main(argv=None):
     try:
         configure_limits(args.cap_usd, out / 'data')
         configure_rates({settings()[MODEL_KEY]})
-        state = paid_readiness(require_search=False, model_key=MODEL_KEY)
+        state = paid_readiness(model_key=MODEL_KEY)
         if not state['ready']:
             raise ConfigurationError(', '.join(state['missing']))
         with locked_output(out):
@@ -69,7 +69,7 @@ def main(argv=None):
     print('Drop reasons', json.dumps(reasons))
     for drop in sorted(dropped, key=lambda drop: drop['reason']):
         diagnostic = json.dumps(redact(drop), ensure_ascii=True)
-        for key in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'TAVILY_API_KEY'):
+        for key in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY'):
             if secret := os.getenv(key):
                 diagnostic = diagnostic.replace(secret, '[redacted]')
         print(diagnostic)

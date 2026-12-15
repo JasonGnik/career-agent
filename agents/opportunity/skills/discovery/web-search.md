@@ -1,7 +1,7 @@
-# Indexed web search
-Tavily returns public indexed results. Domain and date filters are source hints;
-they are not the job board's salary, experience, location, or availability filters.
-Phrase queries using the role and a useful location/workplace cue. No fixed query
-recipe is required. Google operators may not behave identically here.
-For the web source, read_postings fetches selected pages through Tavily Extract. A blocked page
-is reported as unreadable; it is not silently accepted or retried indefinitely.
+# Web search
+Start with a role and a location or workplace preference. The first search checks
+known employer boards. Anthropic server search can supply additional leads.
+Prefer Greenhouse, Ashby, Lever, and SmartRecruiters posting URLs.
+Use read_postings to check selected leads against the employer's public feed.
+A missing or unsupported posting stays unreadable. Never cite the search
+summary as evidence of an opening.

@@ -1,7 +1,6 @@
 """Finder controls, their public vocabulary, and the translation to engine settings."""
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
-from ..tavily_search import BASIC_CREDIT_USD
 from .levels import LEVELS
 from .rule_profile import Profile, PLACES, FAMILIES, SCHEMA, LEVELS as LEVEL_KEYS
 from .criteria import NOTE_LIMIT, Criteria, Term
@@ -40,14 +39,13 @@ CITIES = {
 WORKPLACE = ['On-site', 'Hybrid', 'Remote']
 REGIONS = {'US': ['US'], 'US & Canada': ['US', 'Canada'], 'Anywhere': []}
 POSTED = {'Any time': None, 'Past 24 hours': 1, 'Past 3 days': 3, 'Past week': 7, 'Past 2 weeks': 14, 'Past month': 30}
-ROUTES = {'greenhouse_site_search': 'Greenhouse', 'ashby_site_search': 'Ashby',
-          'freehire_search': 'Freehire', 'linkedin_guest_search': 'LinkedIn guest',
+ROUTES = {'freehire_search': 'Freehire', 'linkedin_guest_search': 'LinkedIn guest',
           'ats_board_seed': 'Startup ATS boards', 'public_boards': 'SmartRecruiters and Workable (manual only)'}
 DEFAULT_ROUTES = ('freehire_search',)
 DEFAULT_CITIES = ('Chicago, IL', 'San Francisco Bay Area', 'New York, NY')
 DEFAULT_POSTED_WITHIN_DAYS = 30
 
-UI_LIMITS = dict(per_branch_search_budget=3, backlog_cap=120, recency_bonus=5, tavily_credit_usd=BASIC_CREDIT_USD)
+UI_LIMITS = dict(per_branch_search_budget=3, backlog_cap=120, recency_bonus=5)
 RETIRED_CONTROLS = {'preferences', 'note', *UI_LIMITS}
 
 # Legacy structured CLI files can still use these presets.
@@ -131,7 +129,6 @@ class FileSelections(Selections):
     per_branch_search_budget: int = Field(default=2, ge=0)
     backlog_cap: int = Field(default=120, gt=0)
     recency_bonus: float = Field(default=5, ge=0)
-    tavily_credit_usd: float = Field(default=BASIC_CREDIT_USD, gt=0)
 
     @field_validator('preferences')
     @classmethod

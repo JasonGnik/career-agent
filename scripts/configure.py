@@ -11,10 +11,6 @@ values = json.loads(path.read_text()) if path.exists() else {}
 key = getpass.getpass('Anthropic API key (hidden; blank keeps existing): ').strip()
 if key:
     values['ANTHROPIC_API_KEY'] = key
-tavily_key = getpass.getpass('Tavily API key (hidden; blank keeps existing): ').strip()
-if tavily_key:
-    values['TAVILY_API_KEY'] = tavily_key
-values.setdefault('CAREER_SEARCH_PROVIDER', 'tavily')
 for name, prompt in [('CAREER_OPPORTUNITY_MODEL', 'Exact model ID'), ('CAREER_INPUT_USD_PER_MTOK', 'Input USD per million tokens'),
                      ('CAREER_OUTPUT_USD_PER_MTOK', 'Output USD per million tokens'), ('CAREER_RUN_CAP_USD', 'Per-run spending limit USD'),
                      ('CAREER_TOTAL_CAP_USD', 'Total experiment spending limit USD')]:

@@ -58,7 +58,7 @@ def test_coverage_counts_all_relevant_jobs_once_even_with_unavailable_schemas(mo
                 field('optional', 'Notes', required=False)])
     monkeypatch.setattr(ats_forms, 'read_form', schema)
     hits = [{'identity': k, 'observed': j} for k, j in jobs.items()]
-    finder = dict(verified=jobs, observations={'boards': hits, 'tavily': hits[:1]},
+    finder = dict(verified=jobs, observations={'boards': [*hits, hits[0]]},
                   judgments={str(i): {'tier': 'fit', 'score': 2} for i in range(5)})
     result = forms.dry_run(finder, {'facts': [], 'document': None})
     assert (result['found'], result['relevant'], result['supported']) == (6, 5, 0)
@@ -79,7 +79,7 @@ def test_measured_weak_points():
 def test_projection_counts_outstanding_reservations_and_pending_stages(tmp_path, capsys):
     store = Store(tmp_path)
     store.reserve(SCOPE, 'uncertain', .99, 1, 1)
-    state = dict(cap_usd=1., targets={'roles':['engineer'], 'locations':['US'], 'boards':{}})
+    state = dict(cap_usd=1., targets={'roles':['engineer'], 'locations':['US'], 'boards':{'lever': ['a', 'b', 'c', 'd']}})
     config = dict(CAREER_OPPORTUNITY_MODEL='claude-haiku-5-5', CAREER_INPUT_USD_PER_MTOK='.1',
                   CAREER_OUTPUT_USD_PER_MTOK='.5')
     with pytest.raises(BudgetStop, match='Projected spend'):

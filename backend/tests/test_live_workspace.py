@@ -18,7 +18,6 @@ def isolate_configuration(monkeypatch, tmp_path):
     for key in KEYS:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv('CAREER_DATA_DIR', str(tmp_path))
-    monkeypatch.setenv('CAREER_SEARCH_PROVIDER', 'anthropic')
 
 
 def test_dotenv_is_server_only_allowlisted_and_has_explicit_precedence(tmp_path, monkeypatch):
@@ -247,7 +246,7 @@ def test_budget_stop_inside_search_is_terminal(tmp_path):
     from career_agent.harness import execute
     from career_agent.providers import BudgetStop
     class Provider:
-        name = 'test'
+        name = 'anthropic'
         calls = 0
         def respond(self, *args):
             self.calls += 1

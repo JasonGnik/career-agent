@@ -113,7 +113,7 @@ export type FinderRun = {
 export type FinderCounts = {
   scanned: number; judge_invalid: number; jobs_found: number; dedupe_skips: number; filter_rejects: number; judged: number; unique: number;
   passed_filter: number; good_saved: number;
-  llm_usd: number; search_usd: number; held_usd: number;
+  llm_usd: number; held_usd: number;
 };
 export type FinderEvent = {
   posting_level?: PostingLevel;

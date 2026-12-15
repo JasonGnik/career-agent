@@ -7,7 +7,7 @@ import { ProviderForm, type Settings } from '../../app/settings/provider';
 const settings: Settings = {
   openai_model: "gpt-4.1-mini", openai_key_set: false,
   model_provider: 'anthropic', model: 'sample-model', codex_available: false,
-  anthropic_key_set: true, tavily_key_set: false, live_enabled: true, submit_enabled: false,
+  anthropic_key_set: true, live_enabled: true, submit_enabled: false,
   run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
   locked: [], read_only: false, gmail_connected: false, gmail_configured: false,
   gmail_provider: 'direct', composio_configured: false,

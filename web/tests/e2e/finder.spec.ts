@@ -3,7 +3,7 @@ import { criteria, opening, profile, options } from '../fixtures/finder';
 import { zero } from '../../app/finder/progress';
 import type { FinderCriteria, FinderEvent, FinderRun } from '../../app/types';
 
-async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvailable = true) {
+async function mockFinder(page: Page, live: boolean, loaded = true) {
   const state = { backlogRequests: 0, started: false, finish: false, showSkip: false, feedbackRequests: 0, criteria: null as FinderCriteria | null };
   const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.routes };
   const counts = { ...zero(), good_saved: 1, jobs_found: 3, unique: 2, passed_filter: 2 };
@@ -19,7 +19,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvaila
   let currentProfile = loaded ? profile : { ...profile, resume_name: null, imported_at: null, facts: [], counts: {} };
   let storedCriteria = loaded ? criteria : {...criteria, role_categories: [], rule_profile: {...criteria.rule_profile, locations: {tiers: [['remote_us']]}}};
   function visibleCriteria(body: FinderCriteria) {
-    for (const key of ['per_branch_search_budget', 'backlog_cap', 'recency_bonus', 'tavily_credit_usd', 'preferences', 'note'])
+    for (const key of ['per_branch_search_budget', 'backlog_cap', 'recency_bonus', 'preferences', 'note'])
       expect(body).not.toHaveProperty(key);
     return body;
   }
@@ -38,9 +38,8 @@ async function mockFinder(page: Page, live: boolean, loaded = true, tavilyAvaila
     expect(searchParams.has('dry_run')).toBe(false);
     if (pathname.endsWith('/profile')) return route.fulfill({json: currentProfile});
     if (pathname.endsWith('/status')) {
-      const needsTavily = !tavilyAvailable && storedCriteria.routes.some(r => ['greenhouse_site_search', 'ashby_site_search'].includes(r));
-      return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length && !needsTavily,
-        run_cap_usd: .75, message: needsTavily ? 'Greenhouse and Ashby discovery require a Tavily API key' : '' } });
+      return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length,
+        run_cap_usd: .75, message: '' } });
     }
     if (pathname.endsWith('/options')) return route.fulfill({json: options});
     if (pathname.endsWith('/criteria')) {
@@ -154,17 +153,17 @@ test('server offline state explains disabled search', async ({page}) => {
   expect(state.started).toBe(false);
 });
 
-test('switching to Freehire alone unlocks Find new jobs without Tavily', async ({page}) => {
-  const state = await mockFinder(page, true, true, false);
+test('search requires at least one source and uses the selected location order', async ({page}) => {
+  const state = await mockFinder(page, true);
   await page.goto('/finder');
   const find = page.getByRole('button', {name: 'Find new jobs'});
   await expect(find).toBeEnabled();
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
-  for (const name of ['Greenhouse', 'Ashby', 'LinkedIn guest'])
+  for (const name of ['Startup ATS boards', 'LinkedIn guest'])
     await expect(page.getByRole('button', {name, exact: true})).toHaveAttribute('aria-pressed', 'false');
-  await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
+  await page.getByRole('button', {name: 'Freehire', exact: true}).click();
   await expect(find).toBeDisabled();
-  await page.getByRole('button', {name: 'Greenhouse', exact: true}).click();
+  await page.getByRole('button', {name: 'Freehire', exact: true}).click();
   await expect(find).toBeEnabled();
   await page.getByLabel('Add to tier 1').selectOption('new_york_ny');
   await page.getByLabel('Add next tier').selectOption('austin_tx');
@@ -250,12 +249,12 @@ for (const mode of ['file', 'paste']) {
     await expect(page.getByRole('button',{name:'Remote',exact:true})).toHaveAttribute('aria-pressed', 'true');
 
     await page.locator('summary').filter({hasText: 'Search settings'}).click();
-    await page.getByRole('button',{name:'Ashby',exact:true}).click();
+    await page.getByRole('button',{name:'Startup ATS boards',exact:true}).click();
     await expect(find).toBeEnabled();
     await find.click();
     await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
     expect(state.criteria).toMatchObject({role_categories: ['Data Analyst'], rule_profile: {locations: {tiers:[['remote_us']]}},
-      routes: ['freehire_search', 'ashby_site_search']});
+      routes: ['freehire_search', 'ats_board_seed']});
   });
 }
 

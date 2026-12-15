@@ -6,6 +6,7 @@ from time import sleep
 
 from .. import employer_boards
 from .criteria import JobRecord
+from .freehire import field_list, field_text, minimum_years, workplace
 from .job_key import readable_company
 
 SEED_FILE = Path(__file__).with_name('seed_boards.txt')
@@ -51,7 +52,6 @@ class SeedBoards:
         self.history = history
 
     def search(self, query, criteria, budget):
-        titles = (query,) if isinstance(query, str) else query
         seeds = self.seeds if self.seeds is not None else load_seeds(
             criteria, known=self.history() if self.history else ())
         paused = set()
@@ -61,11 +61,18 @@ class SeedBoards:
             if ats in paused:
                 continue
             sleep(.15)
-            budget.event('search', board=f'{ats}:{token}', credits=0, cost_usd=0)
+            budget.event('search', board=f'{ats}:{token}')
             rows, errors = self.feed(ats, token)
             if any(error.get('reason') == 'HTTP 429' for error in errors):
                 paused.add(ats)
-            matches = rows
+            for error in errors:
+                reason = error['reason']
+                status = reason.removeprefix('HTTP ')
+                budget.event('feed_error', board=f'{ats}:{token}', board_token=token, reason=reason,
+                             http_status=int(status) if reason.startswith('HTTP ') and status.isdigit() else None,
+                             error_type=error.get('error_type'))
+            matches = [row for row in rows if isinstance(row, dict)
+                       and all(field_text(row.get(key)) for key in ('url', 'title', 'company'))]
             budget.event('feed_fetch', board=f'{ats}:{token}', listed=len(rows), scanned=len(rows),
                          title_matches=len(matches), errors=errors)
             jobs = []
@@ -78,10 +85,13 @@ class SeedBoards:
                                  url=row.get('url'), reason='feed posting identity mismatch')
                     continue
                 jobs.append(JobRecord(company=readable_company(row['company'], token=row['company'] == token),
-                                company_token=token, title=row['title'], location=row['location'],
+                                company_token=token, title=row['title'], location=field_text(row.get('location')),
                                 url=row['url'], posted_at=row.get('source_posted_at'),
-                                description=row['description'], route=self.route, board=f'{ats}:{token}',
-                                remote_status=row.get('remote_status', 'unknown'), apply_url=row['url'],
+                                description=field_text(row.get('description')), route=self.route, board=f'{ats}:{token}',
+                                remote_status=workplace(row.get('remote_status')), apply_url=row['url'],
                                 posting_flag=bool(row.get('posting_flag')), employment_type=row.get('employment_type'),
-                                salary=row.get('salary'), detail_verified=True))
+                                salary=row.get('salary'), detail_verified=True,
+                                site_seniority=field_text(row.get('site_seniority')),
+                                experience_years_min=minimum_years(row.get('experience_years_min')),
+                                skills=field_list(row.get('skills'))))
             yield from budget.ordered(jobs)

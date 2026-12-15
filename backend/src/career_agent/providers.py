@@ -44,7 +44,7 @@ def token_rates(model, input_rate, output_rate, tokens):
     return max(input_rate, minimum_in), max(output_rate, minimum_out)
 
 
-def create_provider(store, scope, run_id, *, search_required=True, **options):
+def create_provider(store, scope, run_id, **options):
     provider = AnthropicProvider
     selected = model_provider(settings())
     if selected in ('codex', 'claude'):
@@ -53,7 +53,7 @@ def create_provider(store, scope, run_id, *, search_required=True, **options):
     elif selected == 'openai':
         from .openai_provider import OpenAIProvider
         provider = OpenAIProvider
-    return provider(store, scope, run_id, search_required=search_required, **options)
+    return provider(store, scope, run_id, **options)
 
 
 def forces_tool(stage):
@@ -66,15 +66,14 @@ def forces_tool(stage):
 class PaidProvider:
     name: str
 
-    def __init__(self, store, scope, run_id, *, search_required=True, model_key="CAREER_OPPORTUNITY_MODEL", model=None):
-        self.search_required = search_required
+    def __init__(self, store, scope, run_id, *, model_key="CAREER_OPPORTUNITY_MODEL", model=None):
         config = settings()
         if config.get('CAREER_MODEL_PROVIDER') == 'muse-ember':
             raise NotImplementedError('Muse Ember is a reserved provider slot. No client or pricing is implemented.')
         if model_provider(config) != self.name:
             raise ValueError('Unknown model provider')
         self.readiness_model = model_key if config.get(model_key) else 'CAREER_OPPORTUNITY_MODEL'
-        state = readiness(config, require_search=search_required, model_key=self.readiness_model)
+        state = readiness(config, model_key=self.readiness_model)
         if not state["ready"]:
             raise ValueError("Live calls are disabled: " + "; ".join(state["missing"]))
         self.total_cap = float(config["CAREER_TOTAL_CAP_USD"])
@@ -90,7 +89,7 @@ class PaidProvider:
 
     def check_configuration(self):
         config = settings()
-        current = readiness(config, require_search=self.search_required, model_key=self.readiness_model)
+        current = readiness(config, model_key=self.readiness_model)
         if current['model_provider'] != self.name:
             raise BudgetStop('Model provider changed during this run')
         if not current["ready"]:

@@ -5,7 +5,6 @@ from math import ceil
 
 from ..employer_boards import board_plan
 from ..providers import BudgetStop, token_rates
-from ..tavily_search import BASIC_CREDIT_USD
 from ..claim_checker import HAIKU
 from . import SCOPE
 from .materials import qualifications
@@ -65,10 +64,8 @@ def forecast(stages, config, targets, profile, n, posting_chars=10000, *, board_
         if stage in stages:
             estimate[stage] = n * relevance_cost
     if 'finder' in stages:
-        q = len(targets['roles']) * len(targets['locations'])
         boards = board_count if board_count is not None else sum(map(len, targets['boards'].values()))
-        estimate['finder'] = q * (BASIC_CREDIT_USD + model_cost(config.get('CAREER_FINDER_MODEL') or HAIKU, 4000, 1400))
-        estimate['finder'] += (5*q + 5*boards) * relevance_cost
+        estimate['finder'] = 5 * boards * relevance_cost
     if 'tailor' in stages:
         estimate['tailor'] = n * sum(s['usd'] for s in application_forecast(config, profile, posting_chars).values())
     if 'compare' in stages:

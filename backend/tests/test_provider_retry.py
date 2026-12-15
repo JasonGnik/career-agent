@@ -71,7 +71,7 @@ def test_finder_runs_without_subscription_or_retry(tmp_path, monkeypatch):
 
     def execute(store, scope, run_id, criteria):
         provider = Limited(criteria)
-        return Finder(store, scope, run_id, criteria, provider, provider.sources()).run()
+        return Finder(store, scope, run_id, criteria, provider.sources()).run()
 
     monkeypatch.setattr('career_agent.finder.queue.run_live', execute)
     monkeypatch.setattr(apply_deck, 'queue_found_jobs', lambda *a, **kw: None)

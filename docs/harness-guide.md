@@ -11,7 +11,7 @@ The application deck uses the saved résumé and cover letter template. Its answ
 | Step | Code entry | Default model and override | Tools or returned schema | What must pass | What it writes | Approximate USD |
 | --- | --- | --- | --- | --- | --- | --- |
 | Import profile | [`profile_facts.py` · `import_document`][import] | Haiku, `CAREER_PROFILE_IMPORT_MODEL`. Local parser when live is off | `extract_profile_facts` | Find the quote and verify the value | Original file, document record, scoped `profile_facts`, coverage | Offline $0. Live unmeasured, ~$0.0051 forecast per resume |
-| Find postings | [`harness.py` · `execute`][opportunity], [`live_eval/finder.py` · `benchmark`][finder] | Haiku, `CAREER_OPPORTUNITY_MODEL` for the product loop, `CAREER_FINDER_MODEL` for benchmark extraction | Search, read postings, memory, local `submit_jobs`. Benchmark uses `DiscoveredJobs` | Observed source and checked posting in the product. Employer verification in the benchmark | Job records and checkpoints. Benchmark `finder.json` | v2 ~$0.16 per **selected** job including relevance. Small v3 finder scenario ~$0.02–0.03 total |
+| Find postings | [`harness.py` · `execute`][opportunity], [`live_eval/finder.py` · `benchmark`][finder] | `CAREER_OPPORTUNITY_MODEL` for Opportunity, Haiku for benchmark relevance | Search, read postings, memory, local `submit_jobs` | Employer board listings | Job records and benchmark `finder.json` | Public board reads are free. See `costs.json` for judgment costs. |
 | Rate and select | [`relevance.py` · `queue_candidates`][relevance], [`judge_missing`, `select`][finder] | Haiku fixed in product. Benchmark sets `CAREER_JUDGMENT_MODEL` to Haiku | `rate_posting` → `Relevance` | Fit or stretch tier. Stretch needs cited overlap and gaps | Tier, reason, fact IDs on job. Benchmark `select.json` | Included in finder. Live unit cost unmeasured |
 | Tailor resume | [`tailoring.py` · `tailor_resume`][tailor], [`tailoring_agent.py` · `run_agent`][resume-agent] | Map fixed Haiku. Writer Haiku, `CAREER_TAILOR_MODEL` | `map_requirements`, `propose_resume_edits` | Source-bound edit, eligible facts, checked wording and valid role order | Grounded lines, requirement map, diff. Benchmark `resume.json` and text | v2 ~$0.10/resume with checks. v3 unmeasured |
 | Write letter | [`cover_letter.py` · `build_cover_letter`][letter] | Instructions fixed Haiku. Writer Haiku, `CAREER_COVER_MODEL` | `read_letter_instructions`, `write_cover_letter`, `revise_cover_sentence` | Employer allows drafting. Each surviving sentence passes | Instructions, paragraphs, attempts and flags. Benchmark `cover.json` and text | v2 ~$0.25/letter with checks. v3 unmeasured |
@@ -30,7 +30,7 @@ The application deck uses the saved résumé and cover letter template. Its answ
 
 For an initial target of up to five jobs, the limits are eight model turns, three searches and three read batches. Larger targets and explicit campaign resumes change the window. Look at `execution_limits` for the actual run. An invalid tool argument can return an error to the model. Truncated tool arguments are discarded, with one recovery prompt. Two consecutive replies without tools can end the run. A spending stop preserves accepted work. [`execute`][opportunity] · [`resume_campaign`][campaign]
 
-**Finder in the benchmark.** Python controls the sequence. It scans public employer boards, then runs one Tavily search per role/location pair. New results can go through one Haiku extraction into JSON. Python validates `DiscoveredJobs`, removes unobserved URLs and reuses known identities. The product's default Tavily lead search returns raw leads to its own loop. In the benchmark, `BoardIndex.verify` ties a hit to employer evidence. The checkpoint records board-read failures and how each observation was verified. A URL alone cannot enter the verified selection. Public-index observations and uploaded LinkedIn files require no account access. The applying code rejects LinkedIn destinations. [`benchmark`][finder] · [`web_jobs`, `search_leads`][tavily] · [`BoardIndex.verify`][boards] · [`destination`][applying]
+**Finder in the benchmark.** Python scans configured and previously observed employer boards. It filters public listings by title and location, then judges each verified identity once. The checkpoint records observations and board failures. [`benchmark`][finder] · [`destination`][applying]
 
 **Relevance.** One forced `rate_posting` call considers posting duties, location, seniority preferences and qualification facts. A reported mandatory graduation-date conflict forces `out`. A stretch needs at least one valid fact ID and a gap. Invalid benchmark judgments stay unjudged. A later `--continue --rejudge` can retry missing tiers. The product caches a handoff judgment by input hash. Selection takes fits first, then stretches with more distinct overlap. The supplementary 0–3 relevance field describes fit. Writing quality uses additive points. [`Relevance.check_citations`, `queue_candidates`][relevance] · [`judge_missing`, `select`][finder]
 
@@ -61,7 +61,7 @@ For a letter, exact conventional courtesies can pass in code. Other sentences ca
 
 In the browser loop, `model_tools` builds several preparation tools, including `fill_fields`, `resolve_answers`, `attach_materials`, `advance_step` and `report_blocker`. In `AnthropicProvider.generate`, the second `tool_choice` assignment for `application_navigation` overwrites automatic selection and forces the first offered tool. Actions that Python chooses directly skip this model call. With the default tool list, the forced tool is `advance_step`. The approval check still runs in the executor. [`model_tools`][app-tools] · [`execute_application`][applying] · [`AnthropicProvider.generate`][provider]
 
-**Company and Recruiter research.** Both take a selected job and use the Opportunity model setting (default Haiku). Each can search and read public sources, recall its own memory and save cited findings or gaps. Recruiter can return zero contacts. Each has six turns, two searches, two read batches and one correction for rejected report items. Neither has an outreach tool. Live cost is unmeasured. [`execute_research`][research] · [`tick`][worker]
+**Company and Recruiter research.** Both take a selected job and use the Opportunity model setting (default Haiku). Each can search the saved posting and recent cached public pages, recall its own memory and save cited findings or gaps. Recruiter can return zero contacts. Each has six turns, two searches, two read batches and one correction for rejected report items. Neither has an outreach tool. Live cost is unmeasured. [`execute_research`][research] · [`tick`][worker]
 
 **Standalone writing.** The structured writer uses `CAREER_WRITING_MODEL` with Opportunity as its fallback. It takes frozen source excerpts and calls `submit_documents`. It can retry an invalid draft and, outside base-letter editing, use `assess_documents` and an editorial revision. It saves a writing report and any rendered files for human review. Its source checks differ from the benchmark claim checks below. Its live cost is unmeasured. [`execute_structured_writing`][standalone] · [`tick`][worker]
 
@@ -108,7 +108,7 @@ For a saved product run, `GET /runs/{id}/trace` downloads the run, its cost and 
 | `model_request`, `token_count_started`, `token_count` | The request was built and its input counted. A model request event alone does not establish a paid generation. |
 | `request_started` / `request_blocked` | A reservation succeeded and generation is about to start, or the cap blocked dispatch. |
 | `model_response`, `usage` | Visible response blocks and stop reason, then token counts, cache, latency, rates and settled estimate. |
-| `request_error` | Read `phase`. Token counting can fail before generation. Generation or accounting failures can leave money held. For Tavily inspect `search_request_error`, `search_request_started` and `search_usage`. |
+| `request_error` | Read `phase`. Token counting can fail before generation. Generation or accounting failures can leave money held. |
 | `invalid_structured_response` | On instrumented writer/grader paths, the returned structure failed a check or hit its output limit. Inspect the tool, stage, reason and subsequent attempt. A model can also return a well-formed factual rejection. Its reason lives in the document's attempts. |
 
 **Try it on a saved run.** From the repository root, enter `backend` once. Set `RUN` to the private output containing `data/`. The examples open SQLite in read-only mode and print metadata. No key is needed. The first example lists recent IDs, takes the last 20 events for one run, then finds every model or search request error in the scope. Set `RID` to a listed ID to choose another run. [`Store.events`, `Store.run_cost`][store] · [`AnthropicProvider.generate`][provider]
@@ -140,7 +140,7 @@ with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as
         print(event_id, kind, p.get("tool"), p.get("call_id"), p.get("charge_id"))
     for rid, kind, payload in db.execute("""
         SELECT run_id, kind, payload FROM events
-        WHERE scope=? AND kind IN ('request_error','search_request_error') ORDER BY id
+        WHERE scope=? AND kind='request_error' ORDER BY id
     """, (scope,)):
         p = json.loads(payload)
         print(rid, kind, p.get("phase"), p.get("error_type"), p.get("charge_id"))
@@ -191,7 +191,7 @@ PYTHON
 
 ## 4. Follow the money and recover a stopped run
 
-**Before a paid generation.** The operator sets `CAREER_ALLOW_LIVE=1`, `ANTHROPIC_API_KEY`, and positive, finite `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD`. Benchmark search also needs `TAVILY_API_KEY`. The run cap applies to a provider run ID. The total cap counts all scopes in that database. Example scripts clamp caps to `--cap-usd`. The live pipeline and standalone rubric CLI also impose a $10 ceiling. Configuration for live evals comes from the environment. For known models the scripts supply default rates. The product readiness check also requires positive input/output rates and a run limit within the total. [`configure_limits`, `configure_rates`][runner] · [`readiness`][config] · [`Store.reserve`][reserve]
+**Before a paid generation.** The operator sets `CAREER_ALLOW_LIVE=1`, `ANTHROPIC_API_KEY`, and positive, finite `CAREER_RUN_CAP_USD` and `CAREER_TOTAL_CAP_USD`. The run cap applies to a provider run ID. The total cap counts all scopes in that database. Example scripts clamp caps to `--cap-usd`. The live pipeline and standalone rubric CLI also impose a $10 ceiling. Configuration for live evals comes from the environment. For known models the scripts supply default rates. The product readiness check also requires positive input/output rates and a run limit within the total. [`configure_limits`, `configure_rates`][runner] · [`readiness`][config] · [`Store.reserve`][reserve]
 
 **Prediction, reservation and settlement answer different questions.** The live pipeline forecasts all remaining requested paid stages before each paid stage. The provider then counts the actual request, including tool schemas. It rechecks readiness and caps before generation. For a model request use the following formulas. Rates are USD per million tokens. The input tier for the reservation uses the padded input bound. [`preflight`, `forecast`][projection] · [`token_rates`, `AnthropicProvider.generate`][provider]
 
@@ -208,7 +208,7 @@ settled USD = ((uncached input + 1.25 × cache creation + 0.10 × cache reads) �
 
 For example, 1,000 counted input tokens and a 500-token output limit reserve $0.0004724 at the short-context Haiku floor without search or caching. The input bound is 2,224 tokens. The actual charge uses returned usage. [`generate`][provider]
 
-Haiku floors are $0.10 input / $0.50 output through 100,000 input tokens and $0.50 / $2.50 above. Sonnet 4.6 (`claude-sonnet-4-6`) floors are $3 / $15. A higher configured `CAREER_INPUT_USD_PER_MTOK` or `CAREER_OUTPUT_USD_PER_MTOK` wins independently. Settlement selects the tier on uncached + creation + read input. The cache rule looks for an identical prefix seen within five minutes for the same store, scope and model. At 4,096 repeated serialized bytes it can measure eligibility. It needs at least 4,096 tokens (plus eight for a system-only count). One write and one read cost 1.35 ordinary inputs for two uses. `CAREER_PROMPT_CACHE=0` disables automatic admission. Inspect `usage.cache_savings_usd` for the signed saving after premiums. Tavily separately reserves $0.008 per basic search credit on the same ledger. [`prepare_cache`, `generate`][provider] · [`web_jobs`, `read_postings`][tavily]
+Haiku floors are $0.10 input / $0.50 output through 100,000 input tokens and $0.50 / $2.50 above. Sonnet 4.6 (`claude-sonnet-4-6`) floors are $3 / $15. A higher configured `CAREER_INPUT_USD_PER_MTOK` or `CAREER_OUTPUT_USD_PER_MTOK` wins independently. Settlement selects the tier on uncached + creation + read input. The cache rule looks for an identical prefix seen within five minutes for the same store, scope and model. At 4,096 repeated serialized bytes it can measure eligibility. It needs at least 4,096 tokens (plus eight for a system-only count). One write and one read cost 1.35 ordinary inputs for two uses. `CAREER_PROMPT_CACHE=0` disables automatic admission. Inspect `usage.cache_savings_usd` for the signed saving after premiums. [`prepare_cache`, `generate`][provider]
 
 **When money is held.** `Store.reserve` uses `BEGIN IMMEDIATE` so two callers cannot spend the same remaining balance. Committed spend is the sum of `COALESCE(actual,reserved)`. A cap failure raises `BudgetStop` before generation. The SDK has zero automatic retries. A generation error can leave the reservation held and pause a configured shared experiment. Invalid usage also retains the hold. If usage costs more than the reservation, the provider settles that cost and stops the run for pricing review. The optional experiment allowance is an additional database-wide check. Repeating its initialization cannot unpause it. After billing review an operator can explicitly authorize a new milestone on that ledger. Holds still count. A pricing-review pause blocks this operation. [`generate`][provider] · [`reserve`, `settle`, `authorize_milestone`][store] · [`tick`][worker]
 
@@ -231,7 +231,7 @@ export RUN="$WORK/live-test/2026-11-20-v2" INPUTS="$WORK/live-inputs"
 export OUT="$WORK/career-eval/ca12-guide-01" HOLDOUT="$WORK/evals-heldout"
 export CAREER_RUBRIC_CACHE="$OUT/posting-cache"
 export CONFIGS="haiku-all,haiku-write+sonnet-check,sonnet-write+haiku-check"
-# Supply ANTHROPIC_API_KEY privately for paid runs and TAVILY_API_KEY for finder.
+# Supply ANTHROPIC_API_KEY privately for paid runs.
 export CAREER_ALLOW_LIVE=1 CAREER_RUN_CAP_USD=.50 CAREER_TOTAL_CAP_USD=.50
 ```
 
@@ -292,7 +292,7 @@ CAREER_RUN_CAP_USD=1 CAREER_TOTAL_CAP_USD=1 \
   uv run python scripts/live_test.py --stages finder --inputs "$INPUTS" --out "$OUT/finder" --cap-usd 1
 ```
 
-Use a private `targets.json` with one role, one location and a small board list for the first measurement. The ~$0.02–0.03 finder forecast assumes one query, one board, ten verified jobs and a small profile. Fresh finder also schedules ingest if a resume is supplied. The runner prints a forecast based on your role and board counts. It assumes five verified jobs per query and five per planned board. `--max-postings` limits the later selection. It does not shrink the finder search grid. Read the source observations first, then the fit/stretch/out judgments. Look for more verified relevant jobs per lookup and per dollar. Also inspect unverified and unjudged counts. `costs.json.finder_usd_per_verified_job` uses **all unique verified identities** as its denominator. A repeat finder pass on the same ledger adds spend to that numerator. [`benchmark`, `select`][finder] · [`source_metrics`][metrics] · [`report`][report] · [Small-run examples](live-test.md#repeat-a-finder-run-with-discovered-boards)
+Use a private `targets.json` with one role, one location and a small board list for the first measurement. The forecast assumes five verified jobs per planned board. Fresh runs also schedule ingest when you supply a resume. `--max-postings` limits the later selection. Read the source observations first, then the fit/stretch/out judgments. Look for more verified relevant jobs per lookup and per dollar. Also inspect unverified and unjudged counts. `costs.json.finder_usd_per_verified_job` uses **all unique verified identities** as its denominator. A repeat finder pass on the same ledger adds spend to that numerator. [`benchmark`, `select`][finder] · [`source_metrics`][metrics] · [`report`][report] · [Small-run examples](live-test.md#repeat-a-finder-run-with-discovered-boards)
 
 ## 6. Learning Python through this repo
 
@@ -331,7 +331,6 @@ Run the offline suite from the repository root with `cd backend && uv run pytest
 [tracker]: ../backend/src/career_agent/applications.py#L252
 [extract]: ../backend/src/career_agent/profile_model_import.py
 [campaign]: ../backend/src/career_agent/campaigns.py#L175
-[tavily]: ../backend/src/career_agent/tavily_search.py
 [boards]: ../backend/src/career_agent/live_eval/boards.py#L48
 [usable]: ../backend/src/career_agent/profile_projection.py#L61
 [grounded-run]: ../backend/src/career_agent/grounded_writing.py

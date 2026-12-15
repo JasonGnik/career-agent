@@ -18,7 +18,6 @@ def no_live_calls(monkeypatch, tmp_path):
     monkeypatch.setattr('career_agent.config.ROOT', tmp_path)
     monkeypatch.setenv("CAREER_ALLOW_LIVE", "0")
     monkeypatch.setenv("CAREER_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("CAREER_SEARCH_PROVIDER", "anthropic")
 
 
 @pytest.fixture

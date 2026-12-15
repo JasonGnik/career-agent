@@ -108,7 +108,7 @@ def revert_reasons(resume):
 def write_materials(store, job, folder, profile, *, run_id=None):
     rid = run_id or f'writing-{folder.name}-{ident()}'
     identity = job['identity']
-    if not readiness(require_search=False, model_key='CAREER_TAILOR_MODEL')['ready']:
+    if not readiness(model_key='CAREER_TAILOR_MODEL')['ready']:
         raise ValueError('Live benchmark writers unavailable')
     with grounded_run(store, SCOPE, job, profile['document']['id'], rid, result_type='writing_benchmark',
                       summary='Generated proposals for grounding checks') as call:

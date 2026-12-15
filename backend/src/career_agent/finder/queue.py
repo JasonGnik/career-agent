@@ -5,7 +5,7 @@ from ..store import ident, now
 from ..config import settings as provider_settings
 from ..providers import ProviderLimit
 from ..provider_retry import retry
-from .criteria import Criteria
+from .criteria import Criteria, upgrade_saved_routes
 from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive, with_profile
 from .sources import MyGreenhouse
 from .preferences import private_preferences
@@ -25,8 +25,8 @@ def parse_settings(saved):
     if not saved:
         return Selections(cities=list(DEFAULT_CITIES), posted_within_days=DEFAULT_POSTED_WITHIN_DAYS, preferred_posting_days=7)
     if 'selections' in saved:
-        return Selections.model_validate(saved['selections'])
-    data = saved['criteria']
+        return Selections.model_validate(upgrade_saved_routes(saved['selections']))
+    data = upgrade_saved_routes(saved['criteria'])
     routes = [r for r in data['enabled_routes'] if r in ROUTES or r == MyGreenhouse.route]
     return Criteria.model_validate({**data, 'enabled_routes': routes})
 
@@ -50,7 +50,7 @@ def enqueue(store, scope, submitted=None):
     require_profile(store, scope)
     settings = submitted or saved_settings(store, scope)
     criteria = engine_criteria(settings)
-    require_live(criteria.enabled_routes)
+    require_live()
     budget = store.experiment_budget()
     if budget and (budget['status'] == 'paused' or budget['remaining_usd'] <= 0):
         raise ValueError('Shared experiment allowance paused or exhausted')
@@ -93,7 +93,7 @@ def execute_finder(store, run):
             return
         if payload.get('retry_provider') and payload['retry_provider'] != provider:
             raise ValueError('Provider changed. Start a new search.')
-        _, summary = run_live(store, scope, run_id, Criteria.model_validate(payload['criteria']))
+        _, summary = run_live(store, scope, run_id, Criteria.model_validate(upgrade_saved_routes(payload['criteria'])))
         reason = summary['stop_reason']
         status = {'budget_stop': 'partial', 'failed': 'failed'}.get(reason, 'completed')
         message = {'budget_stop': 'Search paused before the next paid request. Check the budget and provider status.',

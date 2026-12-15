@@ -3,7 +3,6 @@ from collections import Counter, defaultdict
 from itertools import combinations
 
 from ..relevance import TIERS
-from .finder import observation_source
 from .materials import table
 
 
@@ -31,11 +30,8 @@ def tier_counts(judgments, identities):
 def source_metrics(finder, costs):
     groups = defaultdict(list)
     scans = Counter(b.get('source', f"{b['ats']}/{b['board']}") for b in finder['boards'])
-    scans.update('Tavily LinkedIn identify' if q['domains'] == ['linkedin.com'] else 'Tavily ATS'
-                 for q in finder['queries'])
-    for arm, hits in finder['observations'].items():
-        for hit in hits:
-            groups[observation_source(arm, hit)].append(hit['identity'])
+    for hit in finder['observations']['boards']:
+        groups[hit.get('source') or hit['origin']].append(hit['identity'])
     identities = {s: set(groups[s]) for s in scans}
     overlaps = [{'sources': [a, b], 'identities': sorted(identities[a] & identities[b])}
                 for a, b in combinations(scans, 2) if identities[a] & identities[b]]
@@ -60,12 +56,12 @@ def source_metrics(finder, costs):
 def discovery_sections(metrics):
     sources = metrics['sources']
     ranked = sorted(sources.items(), key=lambda kv: -kv[1]['relevant_per_lookup'])
-    return [table(['Source', 'Queries / boards', 'Found', 'Unique', 'Open', 'Judged', 'Fit', 'Stretch', 'Out', 'Score only', 'Relevant',
+    return [table(['Source', 'Board reads', 'Found', 'Unique', 'Open', 'Judged', 'Fit', 'Stretch', 'Out', 'Score only', 'Relevant',
                    'Relevant / judged', 'Relevant / unique', 'USD', 'USD / relevant'], (
         [s, r['calls'], r['found'], r['unique'], r['open'], r['judged'], *[r['tier_counts'][t] for t in (*TIERS, 'score_only')], r['relevant'],
          pct(r['relevance_rate']), pct(r['relevant_share_of_unique']), number(r['usd'], 5), number(r['usd_per_relevant'], 5)]
         for s, r in sources.items())), '### Which sources scale (top five by relevant jobs per lookup)',
-        table(['Source', 'Relevant per query or board', 'Relevant per USD'],
+        table(['Source', 'Relevant per board read', 'Relevant per USD'],
               ([s, number(r['relevant_per_lookup'], 2), number(r['relevant_per_usd'], 2)] for s, r in ranked[:5])),
         '### Overlap across sources', table(['Source pair', 'Shared unique postings'],
               [(' and '.join(p['sources']), len(p['identities'])) for p in metrics['overlaps']])

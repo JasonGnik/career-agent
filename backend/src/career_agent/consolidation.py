@@ -266,7 +266,7 @@ def execute_distillation(store, scope, agent, *, model, provider_factory=None):
     store.event(scope, run_id, 'harness_configuration', configuration)
     started = time.monotonic()
     try:
-        provider = provider_factory(store, scope, run_id, search_required=False, model_key='CAREER_MEMORY_MODEL')
+        provider = provider_factory(store, scope, run_id, model_key='CAREER_MEMORY_MODEL')
         result = distill_pending(store, scope, agent, provider, allow_model=True)
         summary = f"Memory distillation: {result['facts']} selected facts, {result['procedures']} proposed procedures"
         store.finish(scope, run_id, 'completed', {'summary': summary, 'result': result, 'finished_at': now(),

@@ -5,8 +5,7 @@ from career_agent.providers import ModelReply, BudgetStop
 from career_agent.store import Store
 from career_agent.research import execute_research, validate_report
 from career_agent.research_models import ResearchSubmission
-from career_agent.research_sources import source_id, checked_source, search_sources, read_sources
-from career_agent import research_sources
+from career_agent.research_sources import source_id, checked_source, saved_sources, search_sources, read_sources
 
 JOB = {'id': 'job:1', 'title': 'Implementation Project Manager', 'company': 'Acme Systems',
        'url': 'https://acme.example/jobs/1', 'location': 'Chicago', 'description': 'Coordinate implementation projects.'}
@@ -174,50 +173,55 @@ def test_company_dependency_is_background_not_automatically_verified(tmp_path):
     assert result['report']['contacts'] == []
 
 
-def configure_sources(monkeypatch):
-    monkeypatch.setattr(research_sources, 'settings', lambda: {'TAVILY_API_KEY': 'test'})
-    monkeypatch.setattr(research_sources, 'readiness', lambda *a: {'ready': True, 'run_cap': 1, 'total_cap': 2})
-
-
-def test_general_source_search_keeps_professional_profiles_and_shares_cache(tmp_path, monkeypatch):
-    configure_sources(monkeypatch)
+def test_research_cites_saved_posting_without_live_search(tmp_path):
     store = Store(tmp_path)
-    calls = []
-    def search(query, domains, **kwargs):
-        calls.append((query, domains))
-        return {'results': [{'url': PERSON_URL, 'title': 'Jane Example', 'content': PERSON_TEXT}], 'usage': {'credits': 1}}
-    monkeypatch.setattr(research_sources.tavily_search, 'search', search)
-    first = search_sources(object(), 'Acme Systems recruiter', store, 'one', 'company-run')
-    second = search_sources(object(), 'acme  systems recruiter', store, 'one', 'recruiter-run')
-    assert first == second and len(calls) == 1 and calls[0][1] == []
-    assert first[0]['url'] == PERSON_URL
-    assert store.run_cost('one', 'company-run')['estimated_usd'] == .008
-    assert store.run_cost('one', 'recruiter-run')['estimated_usd'] == 0
+    job = {**JOB, 'posting_text': TEXT, 'availability': 'page_checked', 'last_checked_at': '2026-01-01'}
+    sid = source_id(job['url'])
+    claim = finding()
+    claim['citations'][0]['source_id'] = sid
+    store.enqueue_research('one', job, ['company'])
+    model = Model([('search_sources', {'query': 'Acme'}),
+                   ('read_sources', {'source_ids': [sid]}),
+                   ('submit_research', {'findings': [claim]})])
+    execute_research(store, store.claim(), model)
+    run = store.runs('one')[0]
+    assert run['status'] == 'completed'
+    assert run['report']['findings'][0]['citations'][0]['url'] == job['url']
+    assert 'saved sources only' in run['summary']
 
 
-def test_shared_page_cache_avoids_repeated_paid_extraction(tmp_path, monkeypatch):
-    configure_sources(monkeypatch)
+def test_research_stops_before_model_when_no_saved_evidence(tmp_path):
     store = Store(tmp_path)
-    calls = []
-    def extract(urls, **kwargs):
-        calls.append(urls)
-        return {'results': [{'url': URL, 'raw_content': TEXT}], 'usage': {'credits': 1}}
-    monkeypatch.setattr(research_sources.tavily_search, 'extract', extract)
-    first = read_sources(object(), [row()], store, 'one', 'company-run')
-    second = read_sources(object(), [row()], store, 'one', 'recruiter-run')
-    assert len(calls) == 1 and first[0]['content'] == second[0]['content']
-    assert store.run_cost('one', 'recruiter-run')['estimated_usd'] == 0
+    store.enqueue_research('one', JOB, ['company'])
+    model = Model([])
+    execute_research(store, store.claim(), model)
+    assert model.calls == 0
+    assert store.runs('one')[0]['stop_reason'] == 'no_saved_source_evidence'
 
 
-def test_failed_source_read_preserves_reservation_and_has_no_retry(tmp_path, monkeypatch):
-    configure_sources(monkeypatch)
+def test_research_uses_checked_postings_without_exposing_other_scopes(tmp_path):
     store = Store(tmp_path)
-    def fail(*a, **k): raise RuntimeError('Test failure')
-    monkeypatch.setattr(research_sources.tavily_search, 'extract', fail)
-    with pytest.raises(RuntimeError, match='reservation retained'):
-        read_sources(object(), [row()], store, 'one', 'run')
-    assert store.run_cost('one', 'run')['reserved_usd'] == .008
-    assert store.run_cost('one', 'run')['unsettled_calls'] == 1
+    job = {**JOB, 'posting_text': TEXT, 'availability': 'page_checked', 'last_checked_at': '2026-01-01'}
+    store.put('other', 'research_source', source_id(PERSON_URL), checked_source(row(PERSON_URL), PERSON_TEXT))
+    store.put('one', 'job', 'unread', {**job, 'url': URL, 'availability': 'indexed_unverified'})
+    saved = saved_sources(store, 'one', job)
+    hits = search_sources('Acme', saved)
+    assert [hit['url'] for hit in hits] == [job['url']]
+    pages = read_sources([*hits, row(PERSON_URL), row()], saved)
+    assert [p['read_status'] for p in pages] == ['page_checked', 'unreadable', 'unreadable']
+    assert pages[0]['content'] == TEXT and pages[0]['fetched_at'] == job['last_checked_at']
+    assert pages[1]['content'] == pages[2]['content'] == ''
+
+
+def test_research_reuses_only_recent_cached_public_pages(tmp_path):
+    store = Store(tmp_path)
+    page = checked_source(row(PERSON_URL), PERSON_TEXT)
+    store.put('one', 'research_source', page['id'], page)
+    store.put('one', 'research_source', source_id(URL), {**checked_source(row(), TEXT), 'fetched_at': '2000-01-01T00:00:00+00:00'})
+    saved = saved_sources(store, 'one', JOB)
+    hits = search_sources('Acme recruiter', saved)
+    assert [hit['url'] for hit in hits] == [PERSON_URL]
+    assert read_sources(hits, saved)[0]['content'] == PERSON_TEXT
 
 
 @pytest.mark.parametrize('phrase', ['was Talent Acquisition Partner at', 'worked as Talent Acquisition Partner for', 'served as Talent Acquisition Partner with'])
@@ -246,15 +250,6 @@ def test_agency_requires_connection_not_merely_two_company_names():
     page = {**row(PERSON_URL, text), 'read_status': 'page_checked'}
     with pytest.raises(ValueError, match='explicit agency'):
         validate_report(ResearchSubmission(contacts=[person]), 'recruiter', JOB, {source_id(PERSON_URL): page})
-
-
-def test_malformed_search_urls_are_skipped(tmp_path, monkeypatch):
-    configure_sources(monkeypatch)
-    monkeypatch.setattr(research_sources.tavily_search, 'search', lambda *a, **k: {
-        'results': [{'url': 123, 'content': TEXT}, {'url': ['bad'], 'content': TEXT},
-                    {'url': URL, 'title': 'Acme', 'content': TEXT}], 'usage': {'credits': 1}})
-    result = search_sources(object(), 'Acme company', Store(tmp_path), 'one', 'run')
-    assert [r['url'] for r in result] == [URL]
 
 
 def test_company_name_match_does_not_claim_identity_verified():
