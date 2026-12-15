@@ -64,7 +64,7 @@ test('Paper result card counts only supported criteria and distinguishes unknown
     { job, counter: '1 of 2', busy: false, error: '', onDecide() {} }));
   const html = render(opening);
   assert.match(html, /Level unknown/);
-  assert.match(render({...opening, company_history_tags:['Applied before']}), /Applied before/);
+  assert.match(render({...opening, company_history_tags:['You’ve applied to this company 2 times']}), /You’ve applied to this company 2 times/);
   assert.match(render({...opening, posting_level: {level: 'Mid-Senior', evidence: '5-7 years required', people_manager: false}}),
     /Mid-Senior · 5-7 years required/);
   for (const text of ['Overall 82/100', 'Strong Fit', 'Career alignment', 'Technical skills', 'Experience', 'Behavioral / culture',

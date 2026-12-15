@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Pencil, Search } from 'lucide-react';
 import { api } from '../api';
+import { CallCost } from './call-cost';
 import { displayValue, FieldEditor, type Intake } from './intake-fields';
 
 export function Review({ data, update }: { data: Intake; update: (data: Intake) => void }) {
@@ -17,7 +18,11 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
   const stretch = data.values['years.stretch'];
   const query = search.trim().toLowerCase();
   const groups = new Map<string, string[]>();
+  let count = 0;
   for (const [id, field] of Object.entries(data.fields)) {
+    if (id === 'skip' || id === 'company_history_tags') continue;
+    if (id === 'cover_letter_voice' && data.values.cover_letters !== true) continue;
+    count++;
     if (filter === 'required' && !required.has(id) || filter === 'manual' && !data.manual.includes(id)) continue;
     if (![field.label, field.group, displayValue(data, id)].some(item => item.toLowerCase().includes(query))) continue;
     if (!groups.has(field.group)) groups.set(field.group, []);
@@ -58,6 +63,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
     <aside>
       <a href="#call"><ArrowLeft size={16} /> Back to call</a>
       <h1>Review your profile</h1>
+      <CallCost />
       <p>Check your search criteria and application answers. Confirm to use them in Finder and Apply.</p>
       <label className="review-search"><Search size={16} />
         <input type="search" value={search} aria-label="Search profile" placeholder="Search profile"
@@ -65,15 +71,15 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       </label>
       <div className="review-filters">
         {(['all', 'required', 'manual'] as const).map(key => {
-          const [label, count] = {
-            all: ['All fields', Object.keys(data.fields).length], required: ['Needs an answer', required.size],
+          const [label, total] = {
+            all: ['All fields', count], required: ['Needs an answer', required.size],
             manual: ['Left for review', data.manual.length],
           }[key];
-          return <button key={key} aria-pressed={filter === key} disabled={!count} onClick={() => {
+          return <button key={key} aria-pressed={filter === key} disabled={!total} onClick={() => {
             setSearch('');
             setFilter(key);
             window.scrollTo(0, 0);
-          }}>{label} <span>{count}</span></button>;
+          }}>{label} <span>{total}</span></button>;
         })}
       </div>
       {!!data.manual.length && <small>The call left some details for you to fill in. Optional fields can stay blank.</small>}
@@ -93,7 +99,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
           return <button key={id} disabled={busy} className="review-row" data-required={required.has(id)}
             onClick={() => { setError(''); setEditing(id); }}>
             <span>{field.label}</span>
-            <span>{id in data.values ? displayValue(data, id) : required.has(id) ? 'Add answer' : 'Optional'}
+            <span>{id in data.values || id === 'salary_expectation' ? displayValue(data, id) : required.has(id) ? 'Add answer' : 'Optional'}
               {id === 'years.stretch' && typeof years === 'number' && typeof stretch === 'number' &&
                 <small>Include jobs asking for up to {years + stretch} {years + stretch === 1 ? 'year' : 'years'}.</small>}
               {issue && <small>{issue}</small>}

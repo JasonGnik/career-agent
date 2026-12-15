@@ -180,3 +180,12 @@
   .review-row span + span { grid-column: 1; }
   .review-row svg { grid-area: 1 / 2 / 3; }
 }
+
+.call-cost { margin-bottom: 12px; }
+.call-cost summary { cursor: pointer; font-weight: 600; }
+.call-cost p { margin: 10px 0; }
+
+.call-link { display: flex; gap: 8px; flex-wrap: wrap; max-width: 100%; margin: 0 auto 18px; }
+.call-link input, .call-link select, .call-link button { padding: 10px; }
+.call-link input { flex: 1; min-width: 110px; }
+.call-link small { flex-basis: 100%; }

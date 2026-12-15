@@ -115,18 +115,16 @@ def test_clearance_degree_and_sponsorship_require_explicit_conflicts():
 
 
 def test_per_job_history_and_explicit_exclusions_have_independent_reasons():
-    profile = Profile(excluded_companies=['Example Works'], skip=['applied'])
+    profile = Profile(excluded_companies=['Example Works'], skip=['seen', 'saved', 'declined', 'applied'])
     job = JobFacts(company='Example Works Inc.', history=('applied',))
     decision = evaluate(job, profile)
     assert [reason.model_dump() for reason in decision.reasons if reason.action == 'cut'] == [
-        {'rule': 'skip', 'fact': ['applied'], 'setting': ['applied'], 'action': 'cut'},
+        {'rule': 'skip', 'fact': ['applied'], 'setting': ['declined', 'applied'], 'action': 'cut'},
         {'rule': 'excluded_companies', 'fact': job.company, 'setting': ['Example Works'], 'action': 'cut'},
     ]
-    another = replace(job, history=('seen',), company='Sample Works')
-    before = evaluate(another, profile)
-    assert before.keep
-    profile.company_history_tags = []
-    assert evaluate(another, profile) == before
+    another = replace(job, history=('seen', 'saved'), company='Sample Works')
+    assert evaluate(another, profile).keep
+    assert evaluate(replace(another, history=('declined',)), profile).cut.rule == 'skip'
 
 
 def test_saved_preferences_keep_low_travel_ranges_and_temporary_contracts():

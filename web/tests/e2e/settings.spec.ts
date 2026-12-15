@@ -24,6 +24,11 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await page.route('**/api/settings/gmail/connect', route =>
     route.fulfill({ json: { url: 'https://accounts.google.com/fixture' } }));
   await page.route('**/api/settings/gmail/check', route => route.fulfill({ json: { connected: true } }));
+  let letters = { cover_letters: true, cover_letter_voice: 'warm' };
+  await page.route('**/api/apply-deck/cover-letters', route => {
+    if (route.request().method() === 'PUT') letters = route.request().postDataJSON();
+    return route.fulfill({ json: letters });
+  });
 
   await page.goto('/');
   await page.getByRole('link', { name: 'Settings' }).click();
@@ -43,8 +48,14 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await expect(page.getByRole('switch', { name: 'Live mode' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Settings saved')).toBeVisible();
+  const voice = page.getByLabel('For new applications');
+  await expect(voice).toHaveValue('warm');
+  await voice.selectOption('off');
+  await page.getByRole('button', { name: 'Save cover letters' }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   await expect(key).toHaveValue('');
   await page.reload();
+  await expect(voice).toHaveValue('off');
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
   await expect(gemini).toHaveValue('');
   await expect(gemini).toHaveAttribute('placeholder', 'Set');
@@ -79,6 +90,8 @@ test('onboarding checks CLI installation and sign-in again without saving or res
     expect(route.request().postDataJSON()).toEqual({ model_provider: 'codex' });
     return route.fulfill({ json: checks.shift() });
   });
+  await page.route('**/api/apply-deck/cover-letters', route =>
+    route.fulfill({ json: { cover_letters: false, cover_letter_voice: 'direct' } }));
   await page.goto('/interview#provider');
   await page.getByRole('radio', { name: 'Codex CLI' }).check();
   const check = page.getByRole('button', { name: 'Test connection' });

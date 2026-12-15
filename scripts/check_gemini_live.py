@@ -25,6 +25,7 @@ from career_agent.interview_text import _digits
 from career_agent.store import Store
 from career_agent.voice_call import TOOL, VoiceTurn, guidance, instructions
 from career_agent.voice_provider import create_session
+from career_agent.voice_usage import Gemini
 
 
 def speech(text):
@@ -33,19 +34,6 @@ def speech(text):
     pcm = subprocess.check_output(['ffmpeg', '-loglevel', 'error', '-i', '-', '-ar', '16000', '-ac', '1',
                                    '-f', 's16le', '-'], input=wav, timeout=15)
     return bytes(16000) + pcm + bytes(48000)
-
-
-def price(usage):
-    # https://aistudio.google.com/docs/pricing#gemini-4-live
-    def audio_tokens(kind):
-        return sum(item['tokenCount'] for item in usage.get(kind + 'TokensDetails', [])
-                   if item['modality'] == 'AUDIO')
-
-    incoming = audio_tokens('prompt')
-    outgoing = audio_tokens('response')
-    text_in = usage['promptTokenCount'] - incoming
-    text_out = usage.get('responseTokenCount', 0) - outgoing + usage.get('thoughtsTokenCount', 0)
-    return (text_in * .75 + incoming * 3 + text_out * 4.50 + outgoing * 12) / 1e6
 
 
 async def stream(socket, pcm):
@@ -67,7 +55,10 @@ async def reply(socket, store):
     async for frame in socket:
         message = json.loads(frame)
         if 'usageMetadata' in message:
-            cost += price(message['usageMetadata'])
+            _, _, price = Gemini.model_validate(message['usageMetadata']).totals()
+            if price is None:
+                raise SystemExit('Missing token breakdown for pricing.')
+            cost += price
         if 'toolCall' in message:
             responses = []
             for call in message['toolCall']['functionCalls']:

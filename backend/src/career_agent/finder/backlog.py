@@ -2,7 +2,7 @@
 import json
 import time
 from dataclasses import asdict
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import httpx
@@ -75,57 +75,39 @@ def review_decision(posting, criteria, today, profile):
     return decision, bool(excluded)
 
 
-def company_tags(db, scope, enabled):
-    batches = Counter()
-    history = defaultdict(lambda: defaultdict(dict))
-    jobs = {}
-    for row in db.execute("""SELECT id, run_id, normalized_company, status, feedback,
-            coalesce(feedback_at,created_at),json_extract(posting,'$.company')
-            FROM finder_jobs WHERE scope=?""", (scope,)):
-        job_id, batch, key, status, feedback, stamp, name = row
-        key = key or company_key(name)
-        jobs[job_id] = (batch, key, name)
-        batches[batch, key] += 1
-        action = 'declined' if feedback == 'no' else status if status in ('saved', 'applied') else 'seen'
-        if key and action + '_before' in enabled:
-            visits = history[key][action]
-            ref = batch if action == 'seen' else job_id
-            visits[ref] = max(stamp, visits.get(ref, ''))
-    for row in db.execute("SELECT payload FROM records WHERE scope=? AND kind='application'", (scope,)):
-        app = json.loads(row[0])
+def applied_records(db, scope):
+    rows = db.execute("""SELECT id,payload FROM records WHERE scope=? AND kind='application' AND
+        (nullif(json_extract(payload,'$.submitted_at'),'') IS NOT NULL OR
+         json_extract(payload,'$.status') IN ('applied','submitted','interview','offer','accepted','rejected'))""",
+                      (scope,))
+    for app_id, payload in rows:
+        yield app_id, json.loads(payload)
+
+
+def company_applications(db, scope):
+    """Unify Finder marks with their tracker records by application ID."""
+    applications = defaultdict(set)
+    for job_id, company in db.execute("""SELECT id,json_extract(posting,'$.company')
+            FROM finder_jobs WHERE scope=? AND status='applied'""", (scope,)):
+        applications[company_key(company)].add(f'finder-{job_id}')
+    for app_id, app in applied_records(db, scope):
         key = company_key((app.get('job') or {}).get('company', ''))
-        stamp = app.get('submitted_at')
-        if not stamp and app.get('status') in ('submitted', 'applied', 'interview', 'offer', 'accepted', 'rejected'):
-            stamp = app.get('updated_at') or app.get('created_at')
-        if key and stamp and 'applied_before' in enabled:
-            visits = history[key]['applied']
-            ref = app.get('finder_id') or app.get('id')
-            visits[ref] = max(stamp, visits.get(ref, ''))
-    tags = {}
-    for job_id, (batch, key, name) in jobs.items():
-        labels = []
-        for action, visits in history[key].items():
-            current = batch if action == 'seen' else job_id
-            stamp = max((day for ref, day in visits.items() if ref != current), default=None)
-            if not stamp:
-                continue
-            verb = 'Applied to' if action == 'applied' else action.title()
-            try:
-                day = datetime.fromisoformat(stamp).strftime(' %b %-d')
-            except ValueError:
-                day = ''
-            labels.append(f'{verb} {name}{day}')
-        n = batches[batch, key] - 1
-        if key and n and 'other_roles_in_batch' in enabled:
-            labels.append(f"{n} other {name} role{'s' if n > 1 else ''} in this batch")
-        tags[job_id] = labels
-    return tags
+        applications[key].add(f"finder-{app['finder_id']}" if app.get('finder_id') else app_id)
+    return applications
+
+
+def company_tags(applications, company, job_id):
+    key = company_key(company)
+    previous = applications.get(key, ()) if key else ()
+    count = len(previous) - (f'finder-{job_id}' in previous)
+    if not count:
+        return []
+    return [f"You’ve applied to this company {count} {'time' if count == 1 else 'times'}"]
 
 
 class Backlog:
-    def __init__(self, store, scope, *, skip=('seen', 'declined', 'applied')):
+    def __init__(self, store, scope):
         self.store, self.scope = store, scope
-        self.skip = set(skip)
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             columns = {row['name']: row for row in db.execute('PRAGMA table_info(finder_jobs)')}
@@ -213,26 +195,19 @@ class Backlog:
                            expired)
 
     def known(self, db, key, company, identity=None):
-        matches = db.execute("""SELECT status, canonical_url, employer_key FROM finder_jobs
+        matches = db.execute("""SELECT status, canonical_url, employer_key, feedback, note FROM finder_jobs
             WHERE scope=? AND (canonical_url=? OR employer_key=? OR job_key=?)
             ORDER BY status='applied' DESC, (status='skipped' AND feedback IS 'no') DESC, status='skipped'
             """, (self.scope, key, key, identity))
         prior = None
-        for status, canonical, employer in matches:
-            state = {'new': 'seen', 'skipped': 'declined', 'applied': 'applied', 'saved': 'saved'}[status]
-            if key in (canonical, employer) or state in self.skip or 'seen' in self.skip:
-                if status == 'applied':
-                    return APPLIED
-                prior = prior or (SKIPPED if status == 'skipped' else LISTED)
-        if 'applied' not in self.skip:
-            return prior
-        # A prepared application or an approval is not evidence of submission.
-        applied = db.execute("""SELECT payload FROM records WHERE scope=? AND kind='application' AND
-            (nullif(json_extract(payload,'$.submitted_at'),'') IS NOT NULL OR
-             json_extract(payload,'$.status') IN ('applied','submitted','interview','offer','accepted','rejected'))""",
-                             (self.scope,))
-        for row in applied:
-            record = json.loads(row['payload'])
+        for status, canonical, employer, feedback, note in matches:
+            if status == 'applied':
+                return APPLIED
+            if status == 'skipped' and (feedback == 'no' or not note.startswith('recheck:')):
+                prior = prior or SKIPPED
+            elif status != 'skipped' or key in (canonical, employer):
+                prior = prior or LISTED
+        for _, record in applied_records(db, self.scope):
             job = record.get('job') or {}
             urls = (record.get('url'), job.get('url'), job.get('application_url'), job.get('employer_url'))
             if any(canonical_posting(url) == key for url in urls if url):
@@ -297,7 +272,7 @@ class Backlog:
         with self.store.db() as db:
             rows = []
             visible = visible_job_ids(db, self.scope)
-            tags = company_tags(db, self.scope, profile.company_history_tags)
+            applications = company_applications(db, self.scope)
             history = signals(db, self.scope, today)
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
                                      (self.scope,)):
@@ -315,7 +290,7 @@ class Backlog:
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
                 row.update(review_score(row, row['id'], history))
                 row.update(rule_rank=decision.rank, rule_reasons=[r.model_dump() for r in decision.reasons],
-                           company_history_tags=tags[row['id']])
+                           company_history_tags=company_tags(applications, row['company'], row['id']))
                 row['location'] = display_location(row['location'])
                 row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
                 row['band'] = verdict_band(row['overall']) if row['scores'] else None

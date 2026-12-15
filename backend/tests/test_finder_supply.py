@@ -127,7 +127,7 @@ def test_search_never_uses_model_even_with_historical_target(tmp_path, monkeypat
     rows, summary = runner.run()
     assert len(rows) == 2
     assert summary['overall']['judged'] == summary['overall']['llm_usd'] == 0
-    assert all(r['company_history_tags'] == ['1 other Orbit role in this batch'] for r in rows)
+    assert all(r['company_history_tags'] == [] for r in rows)
     assert all(r['rule_reasons'] for r in rows)
 
 
@@ -171,20 +171,48 @@ def test_restore_only_documented_recent_trims_preserving_user_decisions_and_rech
             assert db.execute("SELECT count(*) FROM finder_jobs WHERE status='skipped'").fetchone()[0] == 7
 
 
-def test_new_batch_uses_prior_visits_and_applications_without_penalizing_company(tmp_path):
+def test_new_batch_counts_only_prior_applications_without_penalizing_company(tmp_path):
     from career_agent.finder.rule_profile import Profile
 
     prior = search(tmp_path, opening(1))
-    prior.run()
-    with prior.store.db() as db:
-        db.execute("UPDATE finder_jobs SET created_at='2025-06-04'")
-    prior.store.put('candidate', 'application', 'a', {
-        'job': {'company': 'Orbit', 'title': 'Researcher'}, 'submitted_at': '2025-07-05'})
-    runner = search(tmp_path, opening(2, title='Data Analyst II'), rule_profile=Profile())
+    (first,), _ = prior.run()
+    prior.backlog.mark(first['id'], 'yes', '', 'applied')
+    prior.store.put('candidate', 'application', 'linked', {
+        'job': {'company': 'Orbit, Inc.'}, 'finder_id': first['id'], 'submitted_at': '2025-07-05'})
+    prior.store.put('candidate', 'application', 'separate', {'job': {'company': 'Orbit'}, 'status': 'interview'})
+    prior.store.put('candidate', 'application', 'draft', {'job': {'company': 'Orbit'}, 'status': 'dry_run_filled'})
+    prior.store.put('other', 'application', 'submitted', {'job': {'company': 'Orbit'}, 'status': 'submitted'})
+    runner = search(tmp_path, opening(2, title='Data Analyst II'), opening(3, company='Other'), rule_profile=Profile())
     rows, _ = runner.run()
     assert len(rows) == 2
     assert rows[0]['rule_rank'] == rows[1]['rule_rank']
-    assert set(rows[1]['company_history_tags']) == {'Seen Orbit Jun 4', 'Applied to Orbit Jul 5'}
+    assert {row['company']: row['company_history_tags'] for row in rows} == {
+        'Orbit': ['You’ve applied to this company 2 times'], 'Other': []}
+
+
+def test_legacy_history_choices_keep_seen_jobs_and_allow_fresh_reposts_after_expiry(tmp_path):
+    from datetime import date
+    from career_agent.finder.rule_profile import Profile
+
+    prior = search(tmp_path, opening(1, posted_at='2026-05-01'), opening(2, title='Data Analyst II'))
+    prior.run()
+    profile = Profile(skip=['seen', 'declined', 'applied'], company_history_tags=['seen_before'])
+    later = search(tmp_path, opening(3, posted_at='2026-06-01'), rule_profile=profile, posted_within_days=7)
+    later.today = date(2026, 6, 1)
+    rows, _ = later.run()
+    assert {row['url'] for row in rows} == {opening(2).url, opening(3).url}
+    assert all(row['company_history_tags'] == [] for row in rows)
+
+
+def test_location_ranking_keeps_remote_between_chicago_and_coastal_cities(tmp_path):
+    from career_agent.finder.rule_profile import Profile
+
+    profile = Profile(locations={'tiers': [['chicago_il'], ['remote_us'], ['san_francisco_bay_area', 'new_york_ny']]})
+    locations = ['New York, NY', 'San Francisco, CA', 'Remote - US', 'Chicago, IL']
+    jobs = [opening(n, company=f'Orbit {n}', location=location) for n, location in enumerate(locations, 1)]
+    rows, _ = search(tmp_path, *jobs, rule_profile=profile).run()
+    assert [row['location'] for row in rows] == ['Chicago, IL', 'Remote - US', 'New York, NY', 'San Francisco, CA']
+    assert rows[2]['rule_rank'] == rows[3]['rule_rank']
 
 
 def test_legacy_preferences_file_can_supply_a_typed_profile_for_its_owner(tmp_path):

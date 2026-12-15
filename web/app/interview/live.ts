@@ -12,7 +12,9 @@ type Call = Events & {
   signal: AbortSignal;
   track: MediaStreamTrack;
   ready: () => void;
-  record: (args: unknown) => Promise<string>;
+  onPaste: (notify: (text: string) => void) => void;
+  record: (args: { asked?: string[] }, transcript?: string) => Promise<string>;
+  usage: (data: unknown, eventId?: string, transcription?: boolean) => void;
 };
 
 const lost = 'The call disconnected. Check your draft and resume the call.';
@@ -55,18 +57,21 @@ export async function startCall(provider: 'gemini' | 'openai', events: Events, s
     };
     track.onended = () => error('Microphone disconnected. Reconnect it and resume your call.');
     events.status('Connecting…');
-    timer = setTimeout(() => error('The call timed out. Check your connection and try again.'), 25000);
+    timer = setTimeout(() => error('The call timed out. Check your connection and try again.'), 85000);
     const session = await api<Session>('/profile/voice/session', {
       method: 'POST', body: JSON.stringify({ provider }), signal: lifetime,
     });
     lifetime.throwIfAborted();
 
-    const record = (args: unknown) => {
+    const record = (args: { asked?: string[]; answers?: unknown[] }, transcript?: string) => {
+      const checkList = transcript && args.asked?.some(field =>
+        field === 'families.wanted' || field === 'locations.tiers');
+      const body = JSON.stringify(checkList ? { ...args, transcript } : args);
       events.status('Saving…');
       // Finish accepted turns in order even if the caller hangs up during a save.
       const save = pending.then(async () => {
         const result = await api<{ draft: Intake; guidance: string }>('/profile/voice/turn', {
-          method: 'POST', body: JSON.stringify(args), signal: AbortSignal.timeout(15000),
+          method: 'POST', body, signal: AbortSignal.timeout(15000),
         });
         if (!signal.aborted) events.draft(result.draft);
         return result.guidance;
@@ -75,9 +80,27 @@ export async function startCall(provider: 'gemini' | 'openai', events: Events, s
       return save;
     };
 
+    const call_id = crypto.randomUUID();
+    const received = new Set<string>();
+    let sequence = 0;
+    let receipts = Promise.resolve();
+    const usage: Call['usage'] = (data, eventId, transcription = false) => {
+      if (eventId && received.has(eventId)) return;
+      if (eventId) received.add(eventId);
+      const body = JSON.stringify({ call_id, provider, sequence: sequence++, usage: data, transcription });
+      const save = () => api<void>('/profile/voice/usage', {
+        method: 'POST', body, keepalive: true, signal: AbortSignal.timeout(3000),
+      });
+      receipts = receipts.then(save).catch(save).catch(() => {
+        try { sessionStorage.setItem('incomplete-call-cost', call_id); } catch {}
+      });
+    };
+    let notifyPaste: (text: string) => void;
+    const onPaste: Call['onPaste'] = notify => { notifyPaste = notify; };
     await new Promise<void>((resolve, reject) => {
       lifetime.addEventListener('abort', () => reject(lifetime.reason));
-      const call = { ...events, error, signal: lifetime, ready: resolve, track, record };
+      const ready = () => { usage(null); resolve(); };
+      const call = { ...events, error, signal: lifetime, ready, track, record, usage, onPaste };
       const connection = audio ? gemini(call, session, audio) : openai(call, session);
       connection.catch(() => error('Couldn’t connect to the voice provider. Try starting another call.'));
     });
@@ -86,10 +109,19 @@ export async function startCall(provider: 'gemini' | 'openai', events: Events, s
     running = true;
     events.status('Listening');
     return {
+      async paste(field: string, value: string) {
+        const guidance = await record({ answers: [{ field, value }] });
+        if (lifetime.aborted) return;
+        events.status('Listening');
+        const { invalid, next, ask_ids } = JSON.parse(guidance);
+        if (invalid.includes(field)) throw new Error('Check the link and try again.');
+        notifyPaste('A link was saved in the call form. Continue with the next question. ' +
+          JSON.stringify({ next, ask_ids }));
+      },
       mute(muted: boolean) { track.enabled = !muted; },
       async stop() {
         cancel();
-        await pending;
+        await Promise.all([pending, receipts]);
         if (failed) throw new Error(unsaved);
       },
     };
@@ -121,6 +153,12 @@ async function openai(call: Call, { token }: Session) {
   peer.addTrack(call.track);
   const channel = peer.createDataChannel('oai-events');
   const send = (value: object) => channel.send(JSON.stringify(value));
+  call.onPaste(text => {
+    send({ type: 'conversation.item.create', item: {
+      type: 'message', role: 'user', content: [{ type: 'input_text', text }],
+    } });
+    send({ type: 'response.create' });
+  });
   channel.onopen = () => {
     call.ready();
     send({ type: 'response.create' });
@@ -129,18 +167,22 @@ async function openai(call: Call, { token }: Session) {
 
   // Only the response that still owns the floor may ask a follow-up.
   let turn = 0;
+  let spoken = '';
   channel.onmessage = async event => {
     if (call.signal.aborted) return;
     try {
-      const { type, transcript, response } = JSON.parse(event.data);
+      const { type, transcript, response, usage, item_id } = JSON.parse(event.data);
       switch (type) {
         case 'input_audio_buffer.speech_started':
+          spoken = '';
           turn++;
           call.status('Listening');
           break;
         case 'output_audio_buffer.started': call.status('Speaking'); break;
         case 'output_audio_buffer.stopped': call.status('Listening'); break;
         case 'conversation.item.input_audio_transcription.completed':
+          if (usage) call.usage(usage, item_id, true);
+          spoken = transcript || '';
           if (transcript) call.caption('user', transcript);
           break;
         case 'response.output_audio_transcript.done':
@@ -148,13 +190,14 @@ async function openai(call: Call, { token }: Session) {
           break;
         case 'response.created': turn++; break;
         case 'response.done': {
+          if (response.usage) call.usage(response.usage, response.id);
           if (response.status === 'failed') return call.error(lost);
           if (response.status !== 'completed') return;
           const current = turn;
           const results = [];
           for (const item of response.output) {
             if (item.type !== 'function_call' || item.name !== 'record_turn') continue;
-            results.push({ id: item.call_id, saved: call.record(JSON.parse(item.arguments)) });
+            results.push({ id: item.call_id, saved: call.record(JSON.parse(item.arguments), spoken) });
           }
           for (const { id, saved } of results) {
             const output = await saved;
@@ -234,8 +277,10 @@ async function gemini(call: Call, { token, setup }: Session, audio: AudioContext
     socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
     const send = (value: object) => socket.send(JSON.stringify(value));
+    call.onPaste(text => send({ realtimeInput: { text } }));
     let resume = '';
     let user = '';
+    let retryTranscript = '';
     let agent = '';
     let active = false;
     let streaming = false;
@@ -270,6 +315,7 @@ async function gemini(call: Call, { token, setup }: Session, audio: AudioContext
       if (call.signal.aborted) return;
       try {
         const message = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
+        if (message.usageMetadata) call.usage(message.usageMetadata);
         if (message.error) return call.error(lost);
         if (message.setupComplete) {
           active = true;
@@ -285,6 +331,7 @@ async function gemini(call: Call, { token, setup }: Session, audio: AudioContext
         const content = message.serverContent;
         if (content) {
           if (content.interrupted) {
+            retryTranscript = '';
             speaker.interrupt();
             flush();
             call.status('Listening');
@@ -297,23 +344,27 @@ async function gemini(call: Call, { token, setup }: Session, audio: AudioContext
           if (content.turnComplete) {
             if (user.trim() && !agent && !content.interrupted && !message.toolCall &&
                 message.usageMetadata && !message.usageMetadata.responseTokenCount) {
+              retryTranscript = user.trim();
               send({ realtimeInput: {
                 text: 'The candidate finished speaking. Use record_turn for this answer and ask your next question. ' +
                   'Candidate transcript: ' + JSON.stringify(user.trim()),
               } });
             }
-            flush();
+            if (!message.toolCall) flush();
           }
         }
         for (const id of message.toolCallCancellation?.ids ?? []) awaiting.delete(id);
         if (message.toolCall) {
+          const transcript = user.trim() || retryTranscript;
+          retryTranscript = '';
           flush();
           resume = '';
           const results = [];
           for (const { name, id, args } of message.toolCall.functionCalls) {
             if (name !== 'record_turn') throw new Error();
             awaiting.add(id);
-            results.push(call.record(args).then(guidance => ({ name, id, response: { guidance } })));
+            const saved = call.record(args, transcript);
+            results.push(saved.then(guidance => ({ name, id, response: { guidance } })));
           }
           const functionResponses = (await Promise.all(results)).filter(reply => awaiting.delete(reply.id));
           if (!call.signal.aborted && functionResponses.length) {

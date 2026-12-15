@@ -7,12 +7,14 @@ from pydantic import Field
 from . import application_intake, form_questions, onboarding, voice_call, voice_resume
 from .applications import _write
 from .career_interview import _answer_fact, known_values
+from .finder.options import search_terms
 from .finder.rule_profile import PLACES, Profile
-from .interview_adapter import publish, search_terms
+from .interview_adapter import publish
 from .interview_schema import DEFAULT_RULES, DEFAULTS, FIELDS, LABELS, VALIDATOR, build_profile, conflicts, criterion
 from .interview_text import CORRECTION, SKIP, interpret
 from .models import StrictModel
-from .profile_facts import _replace, _save_correction, profile_facts
+from .profile_facts import _manual_fact, _replace, _save_correction, profile_facts
+from .profile_import import _slug
 from .profile_projection import application_evidence, project_application, usable
 from .store import now
 
@@ -122,6 +124,8 @@ def _answer(key, value):
 
 
 def _validate(key, value, field):
+    if key == 'salary_expectation' and value == 'posting':
+        return
     if key in LABELS:
         if not VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
             raise ValueError('Check the options and limits.')
@@ -147,6 +151,12 @@ def _save(db, store, scope, values, profile, stamp, questions):
     facts = profile_facts(store, scope, db=db)
     existing = known_values(facts)
     imported = _prefill(facts, None)
+    recorded = {fact['key'] for fact in facts if fact['status'] != 'superseded'}
+    for skill in values.get('skills', []):
+        path = 'skills.' + _slug(skill)
+        if path not in recorded:
+            _replace(db, scope, dict(category='skills', key=path, value=skill, source_kind='interview',
+                                     source_ref='skills', quote=skill, confidence=1), stamp)
     for key in questions.keys() & values.keys():
         path = 'application.response.' + key
         if existing.get(path) != values[key]:
@@ -156,6 +166,10 @@ def _save(db, store, scope, values, profile, stamp, questions):
         if key not in values:
             continue
         if key in ('experience_summary', 'current_company', *application_intake.APP_KEYS) and values[key] == imported.get(key):
+            continue
+        if key == 'salary_expectation' and values[key] == 'posting':
+            if APP_KEYS[key] in existing:
+                _replace(db, scope, _manual_fact(APP_KEYS[key], None), stamp)
             continue
         for fact in _answer(key, values[key]):
             if existing.get(fact['key']) != fact['value']:
@@ -212,7 +226,7 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
         rejected = []
         new_ceiling = None
         if voice:
-            turn.edits, rejected, new_ceiling = voice_call.notes(voice, fields, _validate)
+            turn.edits, rejected, new_ceiling = voice_call.notes(voice, fields, _validate, {**base, **imported, **edits})
             for key in rejected:
                 if key in fields:
                     invalid[key] = 'I couldn’t save the last answer. Check this field before confirming.'
@@ -270,11 +284,17 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
             edits = {k: v for k, v in edits.items() if k in fields}
             base = {k: v for k, v in base.items() if k in fields}
             invalid = {k: v for k, v in invalid.items() if k in fields}
+        if resume and 'skills' in imported:
+            prior = edits.get('skills', base.get('skills', []))
+            if prior:
+                edits['skills'] = voice_call.union(prior, imported['skills'])[:100]
         if staged:
             voice_resume.reconcile(imported, {**base, **edits, **changed})
             if resume:
                 changed.update(imported)
         values = {**DEFAULTS, **base, **imported, **edits}
+        for key in ('skip', 'company_history_tags'):
+            values[key] = DEFAULTS[key]
         ceiling = None if 'years.stretch' in changed else saved.get('years_maximum')
         if new_ceiling is not None:
             ceiling = new_ceiling
@@ -298,6 +318,10 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
         if status in AUTH and 'authorized' not in values:
             values['authorized'] = AUTH[status]
             reasons['authorized'] = 'Based on the US work status you selected. Check before confirming.'
+        for key in ('skip', 'company_history_tags'):
+            invalid.pop(key, None)
+        if values.get('cover_letters') is False:
+            invalid.pop('cover_letter_voice', None)
         issues = {**conflicts(values), **invalid}
         if status in AUTH and values['authorized'] != AUTH[status]:
             issues['authorized'] = 'Check your US work status and current authorization together.'
@@ -305,8 +329,24 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
         if deferred:
             missing = [k for k in missing if k not in deferred] + [k for k in deferred if k in missing]
         optional = [k for k in fields if k not in values and (k in OPTIONAL or k in questions)]
+        ask_skills = saved.get('ask_skills', 'skills' in imported)
+        if resume:
+            ask_skills = 'skills' in values
+        elif 'skills' in changed or (voice and 'skills' in voice.asked and 'skills' not in rejected
+                                     and 'skills' not in voice.manual):
+            ask_skills = False
+        if ask_skills and 'skills' not in optional:
+            optional.append('skills')
+        disclosures = saved.get('disclosures', False)
+        if voice and voice.disclosures is not None:
+            disclosures = voice.disclosures
+        if values.get('cover_letters') is not True and 'cover_letter_voice' in optional:
+            optional.remove('cover_letter_voice')
+        for key in ('posting_age', 'families.nearby'):
+            if key in reasons:
+                optional.append(key)
         pending = voice_call.gaps(missing, issues, optional)
-        attempts = voice_call.progress(saved.get('attempts', {}), voice, pending, rejected, optional)
+        attempts = voice_call.progress(saved.get('attempts', {}), voice, pending, issues, optional)
         manual = [key for key in pending if attempts.get(key) == 2]
         confirmed = bool(saved.get('confirmed') and not staged and not changed and not missing and not issues)
         profile = None
@@ -325,16 +365,18 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
                     raise ValueError('Finish the missing answers and resolve any conflicts first.')
                 if not confirmed:
                     if staged:
-                        voice_resume.publish_resume(db, scope, staged, stamp)
+                        voice_resume.publish_resume(db, scope, staged, stamp, values.get('skills', []))
                         staged = None
                     _save(db, store, scope, values, profile, stamp, questions)
-                edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary')}
+                edits = {k: v for k, v in edits.items()
+                         if k in ('display_name', 'summary') or (k == 'salary_expectation' and v == 'posting')}
                 confirmed = True
             _write(db, scope, 'settings', 'interview', dict(
                 resume=staged, years_maximum=ceiling,
-                attempts=attempts, turns=turns, edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
+                ask_skills=ask_skills, disclosures=disclosures, attempts=attempts, turns=turns,
+                edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
         fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in fields.items()}
-        return dict(years_maximum=ceiling, resume_name=document.get('name'), resume_fields=list(imported),
+        return dict(disclosures=disclosures, years_maximum=ceiling, resume_name=document.get('name'), resume_fields=list(imported),
                     manual=manual, call_complete=len(pending) == len(manual), rejected=rejected,
                     fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
                     confirmed=confirmed, changed=list(changed), profile=profile, turns=turns)

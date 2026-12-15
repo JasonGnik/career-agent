@@ -1,6 +1,6 @@
 """Local dictation parser. Return proposed answers only, never write profile facts."""
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import cache
 
 from . import application_intake
@@ -29,6 +29,7 @@ ALIASES = {
     WANTED: {f['const']: list(f['x-title_words']) for f in SCHEMA['$defs']['job_family']['oneOf']},
 }
 for family, aliases in {
+    'implementation_onboarding': ['onboarding'],
     'software_engineer_fullstack': ['software engineering'],
     'qa_test_engineer': ['qa', 'quality assurance'],
     'customer_support': ['tech support'],
@@ -63,8 +64,9 @@ def _choices(key, text):
 
 
 def _tiers(text):
-    tiers = [_choices(PLACES, group) for group in re.split(r'\b(?:then|followed by|next)\b|>', text, flags=re.I)]
-    return tiers if all(tiers) else None
+    tiers = [['remote_us'] if _words(group) == 'remote' else _choices(PLACES, group)
+             for group in re.split(r'\b(?:then|followed by|next)\b|>', text, flags=re.I)]
+    return tiers if all(tiers) and (len(tiers) > 1 or _words(text) != 'remote') else None
 
 
 def _limits(text):
@@ -97,6 +99,8 @@ def _digits(text):
 def _start(text):
     if text.lower() in ('today', 'immediately', 'right away'):
         return date.today().isoformat()
+    if m := re.fullmatch(r'(?:in )?(\d{1,3}) (day|week)s?(?: from (?:now|today))?', _digits(text.lower())):
+        return (date.today() + timedelta(days=int(m[1]) * (7 if m[2] == 'week' else 1))).isoformat()
     for fmt in ('%Y-%m-%d', '%B %d %Y', '%b %d %Y'):
         try:
             return datetime.strptime(text.replace(',', ''), fmt).date().isoformat()
@@ -267,7 +271,7 @@ def _natural(sentence):
         ('current_company', r'(?:(?:i )?work (?:at|for)|(?:my )?(?:current )?(?:company|employer) is)'),
         ('start_date', r'(?:i (?:can|could) start|available(?: to start)?)(?: on)?'),
     ):
-        if m := re.search(rf"\b{cue} (.+?)(?:,(?! \d{{4}})|\b(?:and|i|with|but|my|now|just|email|phone|actually)\b|$)", sentence, re.I):
+        if m := re.search(rf"\b{cue} (.+?)(?:,(?! \d{{4}})|\b(?:and|i|with|but|my|(?<!from )now|just|email|phone|actually)\b|$)", sentence, re.I):
             if key in ('legal_name', 'city') and ('@' in m[1] or len(m[1].split()) > 5):
                 continue
             yield key, _answer(key, m[1])
