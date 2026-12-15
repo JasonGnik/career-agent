@@ -168,7 +168,9 @@ def outside_us(job: JobRecord, mode: str | None) -> bool:
                 site = primary
     if USA.search(_words(site)) or WORLD.search(site) or STATE.search(site) or US_SUFFIX.search(site):
         return False
-    if metros(site) and re.search(r'[;/|]|\bor\b', site, re.I):
+    alternatives = re.split(r'[;/|&]|\b(?:or|and)\b', site, flags=re.I)
+    if len(alternatives) > 1 and any(
+            metros(part) or label_country(part) == 'United States' for part in alternatives):
         return False
     if re.search(r',\s*[A-Z]{2}$', site) and site[-2:].lower() in ISO_ALPHA2:
         return True

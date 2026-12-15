@@ -47,6 +47,8 @@ def test_foreign_roles_are_not_remote_us(listing, legacy):
     dict(location='Remote - Vancouver, WA'),
     dict(location='Remote - London & San Francisco'),
     dict(location='Remote - Chicago / Paris, FR'),
+    dict(location='Remote - Mexico & San Francisco'),
+    dict(location='Remote - Texas / Canada'),
 ])
 def test_us_or_unrestricted_roles_stay_eligible(listing):
     profile = Profile(locations={'tiers': [['remote_us']]})
