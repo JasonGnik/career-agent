@@ -58,10 +58,9 @@ retrieval. Your uploaded resume and search preferences are preserved.
 
 ## Set up your profile and application controls
 
-Choose **Start the interview** to upload a résumé and an optional LinkedIn PDF.
-Review your contact details, search preferences, eligibility, and start date.
-Leave fields blank to skip them. Return to any step to edit saved answers.
-**Optional · Later** holds work stories and skill evidence.
+Choose **Start the interview** to type, dictate or upload a résumé. The interview saves sent replies and questions in your workspace. Reload to resume, or select a saved detail to correct it. For several past jobs, describe each title, employer and date range in a separate sentence. Give the degree, subject, school and dates for each education entry. Say “my reference is” before each contact.
+
+Enable **Keep listening between replies**, then choose **Dictate**. Pause for two seconds after a final transcript or say “send answer” or “next”. Say “stop dictation” to edit before sending. **Talk to me** reads questions aloud before the microphone reopens. Browser recognition may send audio to a speech service. Review names, numbers and email addresses before confirming.
 
 Choose **Model and search** in the interview or open **Settings**. Anthropic remains the default. [Subscription setup and retry behavior](docs/apply-deck.md#subscription-providers-and-retries) cover Codex and Claude Code.
 

@@ -10,7 +10,7 @@ from .career_interview import _answer_fact, known_values
 from .finder.rule_profile import PLACES, Profile
 from .interview_adapter import publish, search_terms
 from .interview_schema import DEFAULT_RULES, DEFAULTS, FIELDS, LABELS, VALIDATOR, build_profile, conflicts, criterion
-from .interview_text import SKIP, interpret
+from .interview_text import CORRECTION, SKIP, interpret
 from .models import StrictModel
 from .profile_facts import _replace, _save_correction, profile_facts
 from .profile_projection import application_evidence, project_application, usable
@@ -36,6 +36,29 @@ class Turn(StrictModel):
     focus: str | None = None
     edits: dict = Field(default_factory=dict, max_length=len(FIELDS))
     confirm: bool = False
+    prompt: str = Field(default='', max_length=16000)
+    message: str = Field(default='', max_length=16000)
+    resume_changes: list[str] | None = Field(default=None, max_length=len(FIELDS))
+
+
+def _conversation(turns, turn, changed, values, missing, issues):
+    if turn and (turn.text or turn.message):
+        feedback = ''
+        if turn.resume_changes is not None:
+            changes = list(dict.fromkeys(turn.resume_changes))
+            feedback = ('I found these details in your résumé.' if changes else
+                        'I imported your résumé. It didn’t add any new details here.')
+        else:
+            changes = list(changed)
+            if turn.text and not changes and not issues:
+                feedback = ('We can come back to that.' if turn.focus in missing[1:] else
+                            'I didn’t catch a new detail. Try naming the field or choose one below.')
+        turns.append(dict(prompt=turn.prompt, message=turn.text or turn.message, changes=changes, feedback=feedback))
+    available = set(values)
+    for item in reversed(turns):
+        item['changes'] = [key for key in item['changes'] if key in available]
+        available.difference_update(item['changes'])
+    return turns
 
 
 def _education(facts):
@@ -47,16 +70,14 @@ def _education(facts):
         end = re.search(r'(\d{4})$', dates)
         if not end or int(end[1]) >= date.today().year or re.search('expected|pursuing|incomplete', degree + dates, re.I):
             continue
-        for level, pattern in [('doctorate', r'ph\.?d|doctorate'), ('master', 'master|mba|ms|ma'),
-                               ('bachelor', r'bachelor|b\.?[as]'), ('associate', 'associate|aa|as')]:
-            if re.match(rf'({pattern})\b', degree, re.I):
-                degrees.add(level)
+        degrees.add(application_intake.degree_level(degree))
     return next((d for d in reversed(FIELDS['degree.held']['options']) if d in degrees), None)
 
 
 def _prefill(facts, target):
     known = {f['key']: f['value'] for f in facts if usable(f)}
     values = {k: known[path] for k, path in APP_KEYS.items() if path in known}
+    values.update({path: known[path] for path in application_intake.history_fields(known)})
     if known.get('identity.first_name') and known.get('identity.last_name'):
         values['legal_name'] = known['identity.first_name'] + ' ' + known['identity.last_name']
     if 'work_countries' in values:
@@ -76,7 +97,7 @@ def _prefill(facts, target):
         values['degree.held'] = degree
     if 'experience_summary' not in values:
         details = [v for k, v in known.items() if k.startswith('experience.')
-                   and not k.startswith('experience.interview.') and k.endswith(('.title', '.company'))]
+                   and not k.startswith('experience.interview') and k.endswith(('.title', '.company'))]
         if details:
             values['experience_summary'] = ' · '.join(details)[:4000]
     if target:
@@ -91,7 +112,7 @@ def _answer(key, value):
     text = ('yes' if value else 'no') if isinstance(value, bool) else str(value)
     if key == 'salary_expectation':
         text = 'USD ' + text
-    fact = _answer_fact([], APP_KEYS[key], text, 'interview')
+    fact = _answer_fact([], APP_KEYS.get(key, key), text, 'interview')
     if not usable(fact):
         raise ValueError('Check the answer format.')
     return [fact]
@@ -114,7 +135,7 @@ def _validate(key, value, field):
         raise ValueError('Check the text and length.')
     if key == 'phone' and not 7 <= len(re.sub(r'\D', '', value)) <= 15:
         raise ValueError('Include the area code and phone number.')
-    if key in APP_KEYS or key == 'legal_name':
+    if key in APP_KEYS or key == 'legal_name' or application_intake.history_field(key):
         project_application(_answer(key, value))
 
 
@@ -128,7 +149,7 @@ def _save(db, store, scope, values, profile, stamp, questions):
         if existing.get(path) != values[key]:
             _replace(db, scope, dict(category='application', key=path, value=values[key], source_kind='interview',
                                      source_ref=questions[key]['label'], quote=values[key], confidence=1), stamp)
-    for key in ['legal_name', *APP_KEYS]:
+    for key in ['legal_name', *APP_KEYS, *application_intake.history_fields(values)]:
         if key not in values:
             continue
         if key in ('experience_summary', 'current_company', *application_intake.APP_KEYS) and values[key] == imported.get(key):
@@ -164,7 +185,8 @@ def interview(store, scope, turn=None):
         saved_replies = {k.removeprefix('application.response.'): v for k, v in known_values(facts).items()
                          if k.startswith(form_questions.PREFIX)}
         questions = form_questions.open_questions(store, scope, {**saved_replies, **saved.get('edits', {})})
-        fields = {**FIELDS, **questions}
+        history = application_intake.history_fields({**base, **saved.get('edits', {})})
+        fields = {**FIELDS, **history, **questions}
         edits = {k: v for k, v in saved.get('edits', {}).items() if k in fields}
         base.update({k: v for k, v in saved_replies.items() if k in questions})
         finder = store.get(scope, 'settings', 'finder_criteria') or {}
@@ -191,7 +213,16 @@ def interview(store, scope, turn=None):
                 spoken = {turn.focus: reply} if reply and not SKIP.search(turn.text) else {}
                 unclear = set()
             else:
-                spoken, unclear = interpret(turn.text, turn.focus)
+                focus = turn.focus
+                if CORRECTION.match(turn.text.strip()) and saved.get('turns'):
+                    previous = saved['turns'][-1]['changes']
+                    if len(previous) == 1 and previous[0] in FIELDS:
+                        field = previous[0]
+                        if field in ('city', 'phone', 'email', 'locations.tiers') or FIELDS[field]['kind'] == 'number':
+                            focus = field
+                spoken, unclear = interpret(turn.text, focus, {**base, **edits})
+                history.update(application_intake.history_fields([*spoken, *unclear]))
+                fields.update(history)
             proposals = {**spoken, **turn.edits}
             if turn.focus and (SKIP.search(turn.text) or (spoken and turn.focus not in spoken)):
                 deferred = [key for key in deferred if key != turn.focus] + [turn.focus]
@@ -220,7 +251,7 @@ def interview(store, scope, turn=None):
                 edits[key] = value
         if changed.keys() & questions.keys():
             questions = form_questions.open_questions(store, scope, {**saved_replies, **edits})
-            fields = {**FIELDS, **questions}
+            fields = {**FIELDS, **history, **questions}
             edits = {k: v for k, v in edits.items() if k in fields}
             base = {k: v for k, v in base.items() if k in fields}
             invalid = {k: v for k, v in invalid.items() if k in fields}
@@ -253,7 +284,8 @@ def interview(store, scope, turn=None):
             if previous and any(previous.get(k) != v for k, v in profile.items()):
                 confirmed = False
                 profile['profile_version'] = '1.0.' + str(int(version.split('.')[-1]) + 1)
-        if turn and (proposals or turn.confirm or unclear or deferred):
+        turns = _conversation(saved.get('turns', []), turn, changed, values, missing, issues)
+        if turn:
             stamp = now()
             if turn.confirm:
                 if not profile:
@@ -263,7 +295,7 @@ def interview(store, scope, turn=None):
                 edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary')}
                 confirmed = True
             _write(db, scope, 'settings', 'interview', dict(
-                edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
+                turns=turns, edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
         fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in fields.items()}
         return dict(fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
-                    confirmed=confirmed, changed=list(changed), profile=profile)
+                    confirmed=confirmed, changed=list(changed), profile=profile, turns=turns)

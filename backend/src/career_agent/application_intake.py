@@ -24,21 +24,21 @@ CATALOG = {
     },
     'Work history': {
         'current_title': ('application.current_title', 'Current title', 'What is your current job title?'),
-        'previous_company': ('experience.interview.company', 'Previous employer', 'Who was your most recent previous employer?'),
+        'previous_company': ('experience.interview.company', 'Previous employer', 'Where did you work? For each job, tell me the title, employer and dates.'),
         'previous_title': ('experience.interview.title', 'Previous title', 'What was your title there?'),
         'previous_start': ('experience.interview.start', 'Previous job start', 'When did you start? Include month and year.'),
         'previous_end': ('experience.interview.end', 'Previous job end', 'When did you leave? Include month and year.'),
         'previous_duties': ('experience.interview.bullet.duties', 'Previous duties', 'What did you do there?'),
     },
     'Education': {
-        'school': ('education.interview.school', 'School', 'Which school did you attend?'),
+        'school': ('education.interview.school', 'School', 'For each school, tell me the degree, subject, school and dates.'),
         'credential': ('education.interview.degree', 'Credential', 'What degree or certificate did you earn?'),
         'major': ('education.interview.discipline', 'Major', 'What did you study?'),
         'school_dates': ('education.interview.dates', 'School dates', 'Include start and end month and year, or expected graduation.'),
     },
     'References': {
         'reference': ('references.interview.contact', 'Professional reference',
-                      'With their permission, give a name, relationship and contact details. Review before sharing.'),
+                      'With permission, say “my reference is” before each name, relationship and contact details. Review before sharing.'),
     },
     'Voluntary disclosures': {
         'eeo_' + key: ('application.eeo.' + key, label,
@@ -51,6 +51,54 @@ FIELDS = {
     for group, items in CATALOG.items() for key, (_, label, description) in items.items()
 }
 APP_KEYS = {key: path for items in CATALOG.values() for key, (path, _, _) in items.items()}
+_HISTORY = {path: key for key, path in APP_KEYS.items() if '.interview.' in path}
+
+
+def history_field(path):
+    """Row one keeps the original chip IDs. Later chips use their profile paths directly."""
+    if m := re.fullmatch(r'(\w+\.interview)([0-9]+)(\..+)', path):
+        if key := _HISTORY.get(m[1] + m[3]):
+            template = FIELDS[key]
+            return dict(template, label=f"{template['label']} {m[2]}")
+
+
+def history_fields(keys):
+    return {path: field for path in keys if (field := history_field(path))}
+
+
+def degree_level(degree):
+    for level, pattern in [('doctorate', r'ph\.?d|doctorate'), ('master', r'master(?:s)?|mba|m\.?[as]'),
+                           ('bachelor', r'bachelor(?:s)?|b\.?[as]'), ('associate', 'associate|aa|as')]:
+        if re.match(rf'({pattern})\b', degree, re.I):
+            return level
+
+
+def _row_key(key, row):
+    if row == 1:
+        return key
+    return APP_KEYS[key].replace('.interview.', f'.interview{row}.')
+
+
+def _row(fields, existing, answers, active):
+    """Reuse matching rows and attach follow-up labels to this turn's last entry."""
+    if not fields or APP_KEYS.get(next(iter(fields))) not in _HISTORY:
+        return fields
+    group = FIELDS[next(iter(fields))]['group']
+    anchor = next((k for k in ('previous_company', 'school', 'reference') if k in fields), None)
+    if not anchor:
+        return {_row_key(k, active.get(group, 1)): v for k, v in fields.items()}
+    row = 1
+    while True:
+        entry = {_row_key(key, row): value for key, value in fields.items()}
+        saved = {key: answers.get(key, existing.get(key)) for key in entry}
+        if not saved[_row_key(anchor, row)] or all(
+            not saved[key] or saved[key].casefold() == value.casefold() for key, value in entry.items()
+        ):
+            active[group] = row
+            return entry
+        row += 1
+
+
 LABELS = {spec['label'].casefold(): key for key, spec in FIELDS.items()}
 LABELS.update({'zip code': 'postal_code', 'current job title': 'current_title', 'reference': 'reference',
                'previous company': 'previous_company', 'country of residence': 'country'})
@@ -60,9 +108,16 @@ _SPLIT = re.compile(rf'[;\n]|\.(?=\s|$)|,\s*(?=(?:my )?(?:{_CUE})\b)', re.I)
 _DECLINE = re.compile(r'(?:i )?(?:prefer not to (?:say|disclose|answer)|decline(?: to (?:answer|disclose))?)', re.I)
 _DATE = r'(?:[a-z]{3,9} )?\d{4}'
 _JOB = re.compile(
-    rf"^(?:i )?(?:worked|was) as (?:an? )?(.+?) (?:at|for) (.+?) from ({_DATE}) (?:to|until|through) ({_DATE})$", re.I)
+    rf"^(?:i )?(?:also )?(?:work(?:ed)? as|was(?: as)?) (?:an? )?(.+?) (?:at|for) (.+?),? from ({_DATE}) (?:to|until|through) ({_DATE})$", re.I)
 _EDUCATION = re.compile(
-    rf"^(?:i )?(?:earned|got|have) (?:an? )?(.+?) in (.+?) from (.+?) (?:in|from) ({_DATE}(?: to {_DATE})?)$", re.I)
+    rf"^(?:i )?(?:also )?(?:earned|got|have) (?:an? )?(.+?) in (.+?) (?:from|at) (.+?),? (?:in|from) ({_DATE}(?: to {_DATE})?)$", re.I)
+_REFERENCE = re.compile(
+    r'(?:my )?(?:(?:first|second|third|other|next|another) )?(?:professional )?reference'
+    r'(?: (?:one|two|three|\d+))?(?: is)?[ :,]+', re.I)
+_BREAK = re.compile(
+    rf'(?:,\s*|(?<!\.) and |(?<=\d{{4}}) +)(?:and )?(?=(?:then |before that,? )?'
+    rf'(?:(?:i )?(?:also )?(?:work(?:ed)? as|was an? |earned|got)\b|{_REFERENCE.pattern}))',
+    re.I)
 _URL = re.compile(r'(?:https?://)?[\w.-]+\.[a-z]{2,}(?:/\S*)?', re.I)
 
 
@@ -103,19 +158,31 @@ def _facts(sentence):
     return {}
 
 
-def partition(text):
+def partition(text, existing):
     """Keep references and other scoped answers out of candidate identity matching."""
     answers = {}
     conflicts = set()
     remaining = []
-    for part in _SPLIT.split(text):
-        sentence = re.sub(r'^(?:(?:um+|uh+|okay|so)[ ,]+)+', '', part.strip(), flags=re.I)
-        if 'reference' in answers and re.match(r"(?:his|her|their|you can reach (?:her|him|them))\b", sentence, re.I):
-            answers['reference'] += '. ' + sentence
+    reference = None
+    active = {}
+    for part in _SPLIT.split(_BREAK.sub(';', text)):
+        if not part.strip():
             continue
-        fields = _facts(sentence)
-        if 'credential' in fields and 'school' in fields:
-            remaining.append('I have a ' + fields['credential'])
+        sentence = re.sub(r'^(?:(?:um+|uh+|okay|so|then|before that|and)[ ,]+)+', '', part.strip(), flags=re.I)
+        if reference and re.match(r"(?:his|her|their|you can reach (?:her|him|them))\b", sentence, re.I):
+            answers[reference] += '. ' + sentence
+            continue
+        if m := _REFERENCE.match(sentence):
+            contact = sentence[m.end():]
+            if not contact:
+                continue
+            if reference and re.fullmatch(r'\S+@\S+', contact) and re.fullmatch(r'\S+@\S+', answers[reference]):
+                conflicts.add(reference)
+                continue
+            fields = _row({'reference': contact}, existing, answers, active)
+            reference = next(iter(fields))
+        else:
+            fields = _row(_facts(sentence), existing, answers, active)
         if not fields and re.search(r'\breferences?\b', sentence, re.I):
             continue
         if not fields:
@@ -127,11 +194,15 @@ def partition(text):
     return answers, conflicts, '. '.join(remaining)
 
 
+def is_reference(key):
+    return key == 'reference' or (key or '').startswith('references.interview')
+
+
 def focused_answer(key, text):
     clean = text.strip(' .')
     if not clean or clean.casefold() in ('skip', 'pass', 'later'):
         return {}
-    if key == 'reference':
-        clean = re.sub(r'^(?:my )?(?:professional )?reference(?: is)?[ :,]+', '', clean, flags=re.I)
+    if is_reference(key) and (m := _REFERENCE.match(clean)):
+        clean = clean[m.end():]
     value = _answer(key, clean)
     return {key: value} if value else {}

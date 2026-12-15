@@ -104,3 +104,33 @@ Use a private JSON file per case. Supply `messages` and `followups` as separate 
 The runner confirms the profile, ranks both fixtures with the saved Finder rules, saves the top job, prepares and accepts its review card, then calls the browser dry run on loopback. The replicas contain selected controls from archived forms. The browser uses placeholder attachments and verifies readback. No external provider or submission is needed.
 
 All three interviews used five initial replies. The career changer needed another reply about experience, levels and travel. The visa holder needed contact, experience and availability details. The student needed two more replies, including a firm pay floor and start date. Each run kept one job and dropped the other. All cards needed a résumé. Airbnb also needed motivation and postgraduate experience. Spotify needed product ownership and an example. The browser verified 7, 5 and 5 controls respectively on Airbnb, Spotify and OpenAI.
+
+## Local speech replay
+
+Use Python 3.12 and eSpeak NG 1.52. Install the optional speech dependencies in a separate environment. Download the public model once. The replay runs with local files only and needs no API credentials. Keep both directories outside the checkout and use synthetic speakers only.
+
+```sh
+umask 077
+speech=$(mktemp -d)
+uv venv --python 3.12 "$speech/env"
+python="$speech/env/bin/python"
+timeout 180 uv pip install --python "$python" faster-whisper==1.2.1 av==16.1.0 ctranslate2==4.9.3
+timeout 300 "$python" -c 'from faster_whisper.utils import download_model; download_model("small.en")'
+timeout 1200 "$python" scripts/interview_audio.py "$PRIVATE_DIR" "$speech/replay"
+ln -s "$(realpath "$PRIVATE_DIR/keys")" "$speech/replay/keys"
+timeout 90 uv run --project backend --locked python scripts/adversarial_eval.py "$speech/replay" --report "$speech/audio.json"
+timeout 90 uv run --project backend --locked python scripts/adversarial_eval.py "$PRIVATE_DIR" --report "$speech/clean.json"
+```
+
+Run once per directory. The three groups contain 12, 4 and 5 speakers. Each group starts the voice rotation again. The last five speakers were blind in the prior round. Their errors informed this revision, so these are regression results. All 21 speakers and 94 reply lines count once.
+
+The renderer expands phone digits, email punctuation and salary shorthand. It keeps the original fillers and corrections. It cycles through three eSpeak voices at 150, 165 and 180 words per minute. Whisper small.en transcribes each WAV independently on CPU with float32, greedy decoding and temperature zero. An empty result counts as an inaudible turn. No prompts or answer keys go to Whisper. Reuse the same transcripts and check the scorer hashes across extractor revisions.
+
+| Input | Extractor | Correct / 421 | Wrong | Missing | Extras | Corrections / 23 | Repeated focus |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Text | bae1dd2 | 410 | 1 | 10 | 0 | 21 | 0 |
+| Text | Round 3 | 412 | 0 | 9 | 0 | 22 | 0 |
+| Speech | bae1dd2 | 343 | 20 | 58 | 0 | 17 | 27 |
+| Speech | Round 3 | 362 | 10 | 49 | 0 | 21 | 0 |
+
+The five-speaker subset improved from 96 to 98 of 98 on text and from 84 to 89 on speech. Missing or substituted names, digits and email separators still require review. This measures field recovery on synthetic speech in quiet conditions. Browser microphone quality, background noise and human accents remain unmeasured.

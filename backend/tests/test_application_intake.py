@@ -25,6 +25,62 @@ def control(label, kind='boolean', **kwargs):
     return FormField(id=label, name=label, label=label, required=True, type=kind, raw_type=kind, **kwargs)
 
 
+def fill_required(send):
+    for message in [
+        'My name is Sample Candidate. Email sample@example.test. Phone 312 555 0199. '
+        'I live in Chicago, Illinois, United States. Experience I test software.',
+        'I want QA engineer roles. Locations Chicago. Work modes hybrid. I have five years of experience and need at least $90k.',
+        'I can travel up to 25%, but prefer 10%. Extra years two. Levels Associate. Employment types Full time.',
+        'I am a US citizen. I do not need sponsorship. No clearance. Willing to get clearance yes.',
+        'Start date 2030-06-12. Notice period two weeks. Willing to relocate no. 12 per day. Highest degree Bachelor.',
+    ]:
+        send(text=message)
+
+
+def test_dictated_history_keeps_entries_separate_through_edit_confirm_and_reload(tmp_path):
+    store = Store(tmp_path)
+
+    def send(**kwargs):
+        return interview(store, 'synthetic', Turn(**kwargs))
+
+    fill_required(send)
+    jobs = ('I worked as a tester at Example Labs from May 2020 to June 2022 '
+            'and then I worked as an analyst at Example Systems from March 2023 to April 2025.')
+    send(text=jobs)
+    send(text=jobs)
+    send(text='I earned an MS in Physics from Example State in April 2022. '
+              'I also earned a BS in Science from Sample College in May 2019.')
+    send(focus='reference', text='My reference is Sample Colleague, mentor, mentor@example.test. '
+         'My second reference is Example Manager. Their email is boss@example.test.')
+    draft = interview(store, 'synthetic')
+    assert not draft['issues'] and not draft['missing']
+    assert not profile_facts(store, 'synthetic')
+    assert draft['fields']['experience.interview2.title']['label'] == 'Previous title 2'
+    assert 'experience.interview3.title' not in draft['fields']
+    send(focus='experience.interview2.title', text='Senior analyst')
+    send(edits={'education.interview2.discipline': 'Computer Science'})
+    send(confirm=True)
+    state = interview(store, 'synthetic')
+    assert state['confirmed']
+    values = state['values']
+    assert values['previous_title'] == 'tester'
+    assert values['experience.interview2.title'] == 'Senior analyst'
+    assert values['experience.interview2.end'] == 'April 2025'
+    assert values['school'] == 'Example State'
+    assert values['degree.held'] == 'master'
+    assert values['education.interview2.school'] == 'Sample College'
+    assert values['education.interview2.discipline'] == 'Computer Science'
+    assert values['reference'] == 'Sample Colleague, mentor, mentor@example.test'
+    assert values['references.interview2.contact'] == 'Example Manager. Their email is boss@example.test'
+    assert values['email'] == 'sample@example.test'
+    assert project_application(profile_facts(store, 'synthetic'))['recent_company'] == 'Example Systems'
+    more = send(text='Before that, I worked as an intern at Example Studio from 2017 to 2019. '
+                'Another reference is Sample Peer, peer@example.test.')
+    assert more['values']['experience.interview3.company'] == 'Example Studio'
+    assert more['values']['references.interview3.contact'] == 'Sample Peer, peer@example.test'
+    assert not more['confirmed']
+
+
 def test_scoped_replies_require_confirmation_and_match_only_the_unchanged_question(tmp_path):
     store = Store(tmp_path)
     scope = 'synthetic'
@@ -44,17 +100,9 @@ def test_scoped_replies_require_confirmation_and_match_only_the_unchanged_questi
     def send(**kwargs):
         return interview(store, scope, Turn(**kwargs))
 
-    for message in [
-        'My name is Sample Candidate. Email sample@example.test. Phone 312 555 0199. '
-        'I live in Chicago, Illinois, United States. Experience I test software.',
-        'I want QA engineer roles. Locations Chicago. Work modes hybrid. I have five years of experience and need at least $90k.',
-        'I can travel up to 25%, but prefer 10%. Extra years two. Levels Associate. Employment types Full time.',
-        'I am a US citizen. I do not need sponsorship. No clearance. Willing to get clearance yes.',
-        'Start date 2030-06-12. Notice period two weeks. Willing to relocate no. 12 per day. Highest degree Bachelor.',
-        'I worked as a tester at Example Labs from May 2020 to June 2022. '
-        'I earned a BS in Science from Sample College in May 2019. Gender prefer not to say.',
-    ]:
-        state = send(text=message)
+    fill_required(send)
+    state = send(text='I worked as a tester at Example Labs from May 2020 to June 2022. '
+                 'I earned a BS in Science from Sample College in May 2019. Gender prefer not to say.')
     assert not state['missing'] and not state['issues']
     address, language_key = field_key(form, where), field_key(form, language)
     assert [k for k in state['optional'] if k.startswith('form_')] == [address, language_key]
@@ -122,3 +170,11 @@ def test_country_label_scopes_a_confirmed_reply_even_when_option_values_are_code
 
 def test_status_is_not_a_job_title():
     assert extract("I'm a US citizen at the moment") == {'work_authorization.status': 'us_citizen'}
+
+
+def test_recognition_can_drop_past_tense_on_dated_jobs():
+    roles = extract('I work as a tester at Example Labs from 2020 to 2022 '
+                    'and then I work as a designer at Example Studio from 2022 to 2024.')
+    assert roles['previous_company'] == 'Example Labs'
+    assert roles['experience.interview2.company'] == 'Example Studio'
+    assert 'current_company' not in roles

@@ -14,6 +14,7 @@ type Field = {
 };
 type Limit = { family: string; max_level: string };
 export type Intake = {
+  turns: { prompt: string; message: string; changes: string[]; feedback: string }[];
   fields: Record<string, Field>;
   values: Record<string, unknown>;
   missing: string[];

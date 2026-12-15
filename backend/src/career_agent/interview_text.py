@@ -5,6 +5,7 @@ from functools import cache
 
 from . import application_intake
 from .interview_schema import FIELDS, SCHEMA
+from .interview_speech import normalize_speech
 from .profile_import import EMAIL, PHONE
 
 WANTED = 'families.wanted'
@@ -88,6 +89,8 @@ def _digits(text):
     text = re.sub(rf'\b({NUMBER})\b', lambda m: str(NUMBERS[m[1]]), text)
     text = re.sub(r'\b([2-9])0[ -]([1-9])\b', r'\1\2', text)
     text = re.sub(r'\b(\d) hundred\b', r'\g<1>00', text)
+    text = re.sub(r'\b([1-9]00)(?: and)? (\d{1,2})(?= *(?:thousand|k)\b)',
+                  lambda m: str(int(m[1]) + int(m[2])), text)
     return re.sub(r'\b(\d+) and a half\b', r'\1.5', text)
 
 
@@ -103,9 +106,7 @@ def _start(text):
 
 def _contact(key, text):
     if key == 'email':
-        address = re.sub(r'\s+at\s+', '@', text, flags=re.I)
-        address = re.sub(r'\s+dot\s+', '.', address, flags=re.I)
-        if m := EMAIL.search(address):
+        if m := EMAIL.search(text):
             return m[0]
     if key == 'phone':
         if m := PHONE.search(text):
@@ -134,6 +135,8 @@ def _answer(key, text):
     if key in ('email', 'phone', 'linkedin_url'):
         return _contact(key, clean)
     if kind == 'text':
+        if key == 'legal_name' and (len(clean.split()) < 2 or re.search(r'\w+\.\w{2,}', clean)):
+            return None
         return clean
     if kind == 'number':
         match = re.fullmatch(r'(?:usd *|\$ *)?(\d{1,9}(?:\.\d+)?) *(k|thousand)? *(?:years?|dollars?|jobs?)?', _digits(said))
@@ -168,14 +171,14 @@ NEGATIONS = {
     SPONSOR: r"no (?:visa )?sponsorship|(?:don't|do not|won't|will not|never) (?:need|require) (?:visa )?sponsorship|sponsorship (?:is )?not (?:needed|required)",
     'authorized': r'not authorized to work in (?:the )?(?:us|usa|united states)|no us work authorization',
     'willing_to_relocate': r"(?:won't|cannot|can't|not willing to|not open to|unwilling to) (?:move|relocate)|no (?:relocation|moving)",
-    'clearance.will_obtain': r"(?:won't|not willing to|unwilling to) (?:get|obtain) (?:a )?clearance",
+    'clearance.will_obtain': r"(?:won't|not willing to|unwilling to) (?:get|obtain) (?:a )?(?:higher )?clearance",
     'has_restrictive_agreement': r'no (?:non[ -]?compete|restrictive agreement)',
 }
 AFFIRMATIONS = {
     SPONSOR: r'(?:need|require) (?:visa )?sponsorship',
     'authorized': r'authorized to work (?:in )?(?:the )?(?:us|usa|united states)',
     'willing_to_relocate': r"(?:willing to|open to|can|will|i'd|i'll) (?:move|relocate|relocation|relocating)",
-    'clearance.will_obtain': r'(?:willing to|can|will) (?:get|obtain) (?:a )?clearance',
+    'clearance.will_obtain': r'(?:willing to|can|will) (?:get|obtain) (?:a )?(?:higher )?clearance',
     'has_restrictive_agreement': r'(?:have|signed|under) (?:a )?(?:non[ -]?compete|restrictive agreement)',
 }
 
@@ -229,7 +232,7 @@ def _preferences(clause, travel):
             yield 'travel.cut_above', _answer('travel.cut_above', m[1])
     if travel and (m := re.search(r'\bprefer (?:travel )?(?:up to |under )?(\d+) *(?:%|percent)', clause)):
         yield 'travel.rank_lower_above', _answer('travel.rank_lower_above', m[1])
-    if re.search(r'\b(?:forget|my current|used to|previously|i work|worked|my last|i was|my previous|i live|based in)\b', clause):
+    if re.search(r'\b(?:forget|my current|my clients?|used to|previously|i work|worked|my last|i was|my previous|i live|based in)\b', clause):
         return
     if re.search(r'\b(?:in|near|around|prefer|locations?|work|then|priority|tied|only|hybrid|remote|onsite|or)\b', clause):
         yield PLACES, _tiers(clause)
@@ -257,8 +260,9 @@ def _natural(sentence):
     for key in ('email', 'phone', 'linkedin_url'):
         if value := _contact(key, sentence):
             yield key, value
+    sentence = EMAIL.sub(',', sentence)
     for key, cue in (
-        ('legal_name', r"(?:my (?:legal )?name is|(?:the |my )?name's|call me)"),
+        ('legal_name', r"(?:my (?:legal )?name is|(?:the |my )?name's|call me(?! (?:at\b|on\b|\d)))"),
         ('city', r"(?:i live in|based in|my city is|home's)"),
         ('current_company', r'(?:(?:i )?work (?:at|for)|(?:my )?(?:current )?(?:company|employer) is)'),
         ('start_date', r'(?:i (?:can|could) start|available(?: to start)?)(?: on)?'),
@@ -268,8 +272,13 @@ def _natural(sentence):
                 continue
             yield key, _answer(key, m[1])
     said = _digits(sentence.casefold())
+    said = re.sub(r',\s*or (?=[^.,]*\bsame priority\b)', ' or ', said)
+    said = re.sub(r',\s*and (?=([a-z ]+),? tied\b)', ' and ', said)
+    said = re.sub(r',\s*(?=then\b|followed by\b)', ' ', said)
+    said = re.sub(r'(?<=\d)-(?=weeks?\b|years?\b)', ' ', said)
     said = re.sub(r"^(?:(?:oh|um+|uh+|yeah|okay|so|well|like)[ ,]+)+", '', said)
     yield from _families(said)
+    said = re.sub(r'\b(requires?|must have) ([^,]+),\s+(?=(?:an? )?active )', r'\1 \2 and ', said)
     for clause in re.split(r",|\bbut\b|\band (?=i\b|need|want|no\b|can\b|will|won't|don't|do not|prefer|open to)", said):
         clause = clause.strip()
         if not UNCERTAIN.search(clause) and not REQUIREMENT.search(clause):
@@ -310,6 +319,9 @@ def _proposals(text, focus):
         return '. '
 
     text = RUN_ON.sub(boundary, text)
+    text = re.sub(r'\b(years? of (?:relevant )?experience) (?=it is\b|maybe\b)', r'\1. ', text, flags=re.I)
+    text = re.sub(r'\b(travel[^.!?]{0,40}(?:%|percent))\.\s+(?=prefer\b)', r'\1, ', text, flags=re.I)
+    text = re.sub(r'\b(i can start)[.,] +(?=\d|[a-z]+ \d)', r'\1 ', text, flags=re.I)
     sentences = [s.strip() for s in SEPARATOR.split(re.sub(r'\bu\.s\.', 'US', text, flags=re.I)) if s.strip()]
     for sentence in sentences:
         if m := PREFIX.match(sentence):
@@ -317,6 +329,10 @@ def _proposals(text, focus):
             value = _answer(key, m[2])
             if value is not None:
                 yield key, value
+                if key in ('email', 'phone'):
+                    other = 'phone' if key == 'email' else 'email'
+                    if contact := _contact(other, m[2]):
+                        yield other, contact
                 continue
         if focus in FIELDS and len(sentences) == 1:
             field = FIELDS[focus]
@@ -336,8 +352,8 @@ def _proposals(text, focus):
 
 SKIP = re.compile(r"\b(?:skip|pass|rather not|come back|prefer not to answer|later please)\b", re.I)
 CORRECTION = re.compile(
-    r"\b(?:wait no (?!make that)|actually nah |(?:sorry )?(?:i misheard you|wrong one)[ ,]+|"
-    r"(?:(?:actually|wait|sorry)[ ,]+(?:no[ ,]+)?)?(?:make that|scratch that|correction|i meant)\b)[ ,:]*",
+    r"\b(?:wait no (?!make that)|actually nah |(?:sorry )?(?:i misheard you|wrong one)[ ,.!]+|"
+    r"(?:(?:actually|wait|sorry)[ ,]+(?:no[ ,]+)?)?(?:make that|scratch that|correction|i meant)\b)[ ,:.!]*",
     re.I,
 )
 
@@ -383,14 +399,22 @@ def _segment(text, focus):
     return {k: v for k, v in proposed.items() if v is not None}, ambiguous
 
 
-def interpret(text: str, focus: str | None = None):
-    text = text.strip().replace('’', "'")
-    if focus == 'reference':
+def interpret(text: str, focus: str | None = None, existing=None):
+    text = normalize_speech(text.strip().replace('’', "'"))
+    existing = existing or {}
+    applications, conflicts, remaining = application_intake.partition(text, existing)
+    if application_intake.is_reference(focus):
+        contacts = {key: value for key, value in applications.items() if application_intake.is_reference(key)}
+        if len(contacts) > 1 or conflicts:
+            return {k: v for k, v in contacts.items() if k not in conflicts}, conflicts.intersection(contacts)
         return application_intake.focused_answer(focus, text), set()
-    applications, conflicts, remaining = application_intake.partition(text)
+    if focus and application_intake.history_field(focus):
+        return application_intake.focused_answer(focus, text), set()
     if applications:
         focus = None
     text = remaining
+    text = re.sub(r'\b(years? of experience) (?:away|wait),? no,? only (?=\d+ years?)',
+                  r'\1. make that ', text, flags=re.I)
     segments = CORRECTION.split(text)
     initial_focus = None if focus in application_intake.FIELDS else focus
     proposed, ambiguous = _segment(segments[0], initial_focus)
@@ -410,7 +434,20 @@ def interpret(text: str, focus: str | None = None):
         proposed.update(updates)
         ambiguous.difference_update(updates)
         ambiguous.update(conflicts)
+    if match := re.search(r'\bmake (?:my |the )?(first|second|third|fourth) choice (?:to )?([^.,;!?]+)', text, re.I):
+        rank = ('first', 'second', 'third', 'fourth').index(match[1].lower())
+        tiers = list(proposed.get(PLACES, existing.get(PLACES, [])))
+        places = _choices(PLACES, match[2])
+        if places and rank < len(tiers) and not UNCERTAIN.search(text.casefold()) and not NEGATIVE.search(match[2].casefold()):
+            tiers[rank] = places
+            proposed[PLACES] = tiers
     proposed.update(applications)
+    if 'degree.held' not in proposed:
+        levels = {application_intake.degree_level(value) for key, value in applications.items()
+                  if key == 'credential' or key.endswith('.degree')}
+        if levels - {None}:
+            levels.add(existing.get('degree.held'))
+            proposed['degree.held'] = next(d for d in reversed(FIELDS['degree.held']['options']) if d in levels)
     return {k: v for k, v in proposed.items() if k not in ambiguous}, ambiguous
 
 

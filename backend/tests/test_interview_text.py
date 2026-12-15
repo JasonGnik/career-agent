@@ -140,3 +140,39 @@ def test_speech_boundaries_preserve_uncertainty_and_history():
     assert extract('I want hybrid in Austin. I live in Chicago actually make that Denver') == {
         'city': 'Denver', 'locations.tiers': [['austin_tx']], 'work_modes': ['hybrid'],
     }
+
+
+def test_dictated_contact_boundaries_and_irregular_digit_groups():
+    assert extract('I live in Tampa pat dot lee at example dot org and my number is 81 35550124') == {
+        'city': 'Tampa', 'email': 'pat.lee@example.org', 'phone': '8135550124',
+    }
+    assert extract('Call me at eight one three five five five oh one two four.') == {'phone': '8135550124'}
+    assert not extract('My number is eight one three five five five.')
+    assert not extract('I work at example.org.').get('email')
+
+
+def test_asr_breaks_and_commas_preserve_ranking_pay_and_dates():
+    assert extract('Hybrid in Austin, then Chicago, then Denver.')['locations.tiers'] == [
+        ['austin_tx'], ['chicago_il'], ['denver_co']]
+    assert extract('Minimum pay one hundred and thirty five thousand dollars.') == {'pay.minimum_annual_usd': 135000}
+    assert extract('Minimum pay $95,000. Actually, make that. $105,000.') == {'pay.minimum_annual_usd': 105000}
+    assert extract('I can start. May 2, 2030. I need two-weeks notice.') == {
+        'start_date': '2030-05-02', 'notice_period': '2 weeks'}
+
+
+def test_rank_correction_retains_other_tiers_and_ignores_clients_locations():
+    reply = ('My client in Miami wants a designer. Austin first, then Denver. '
+             'Make my second choice Chicago.')
+    assert extract(reply)['locations.tiers'] == [['austin_tx'], ['chicago_il']]
+    assert extract('Remote US, or hybrid in Denver same priority.')['locations.tiers'] == [
+        ['remote_us', 'denver_co']]
+
+
+def test_clearance_requirements_and_willingness_are_separate_from_current_status():
+    reply = ('The job requires US citizenship, an active secret clearance. '
+             'I have no clearance. I am willing to obtain a higher clearance.')
+    assert extract(reply) == {'clearance.held': 'none', 'clearance.will_obtain': True}
+
+
+def test_asr_hyphen_before_another_label_preserves_the_phone():
+    assert extract('My number is 312-555-0102-email-pat-at-example.org')['phone'] == '3125550102'

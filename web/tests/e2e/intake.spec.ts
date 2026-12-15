@@ -1,4 +1,17 @@
 import { expect, test } from '@playwright/test';
+import type { Intake } from '../../app/interview/intake-fields';
+
+function thread() {
+  const turns: Intake['turns'] = [];
+  return (body: { prompt: string; text?: string; message?: string; resume_changes?: string[] } | null, changes: string[]) => {
+    if (body) {
+      const keys = body.resume_changes ?? changes;
+      for (const turn of turns) turn.changes = turn.changes.filter(id => !keys.includes(id));
+      turns.push({ prompt: body.prompt, message: body.text ?? body.message ?? '', changes: keys, feedback: '' });
+    }
+    return turns;
+  };
+}
 
 test('résumé, multi-field dictation, chip correction and explicit confirmation lead to Finder', async ({ page }) => {
   await page.addInitScript(() => {
@@ -19,6 +32,7 @@ test('résumé, multi-field dictation, chip correction and explicit confirmation
     skip: { label: 'Skip jobs', group: 'Search settings', kind: 'multi', options: { seen: 'Seen' }, reason: 'Avoid duplicates.' },
   };
   const values: Record<string, unknown> = { skip: ['seen'] };
+  const history = thread();
   const requests: unknown[] = [];
   await page.route('**/api/profile/import/resume', route => {
     values.legal_name = 'Ada Example';
@@ -31,7 +45,7 @@ test('résumé, multi-field dictation, chip correction and explicit confirmation
     Object.assign(values, updates);
     return route.fulfill({ json: {
       fields, values, issues: {}, optional: [], missing: Object.keys(fields).filter(id => !(id in values)),
-      changed: Object.keys(updates), confirmed: !!body?.confirm,
+      changed: Object.keys(updates), confirmed: !!body?.confirm, turns: history(body, Object.keys(updates)),
     } });
   });
   await page.goto('/interview');
@@ -48,11 +62,16 @@ test('résumé, multi-field dictation, chip correction and explicit confirmation
   await conversation.getByRole('button', { name: 'Save answer' }).click();
   await expect(conversation.getByRole('button', { name: /Work modes.*Hybrid, Remote/ })).toBeVisible();
   await page.reload();
+  await expect(conversation.getByText('sample.txt')).toBeVisible();
+  await expect(conversation.getByText('I want hybrid jobs, 20 per week.')).toBeVisible();
+  await expect(conversation.getByText('Work modes updated')).toBeVisible();
+  await expect(conversation.getByRole('button', { name: /Work modes.*Hybrid, Remote/ })).toHaveCount(1);
   await conversation.getByText(/Review defaults/).click();
   await expect(conversation.getByText('Avoid duplicates.')).toBeVisible();
   await conversation.getByRole('button', { name: /Confirm profile/ }).click();
   await expect(page).toHaveURL(/\/finder$/);
-  expect(requests).toEqual([
+  expect(requests).toMatchObject([
+    { message: 'sample.txt', resume_changes: ['legal_name'] },
     { text: 'I want hybrid jobs, 20 per week.', focus: 'work_modes' },
     { edits: { work_modes: ['hybrid', 'remote'] } },
     { confirm: true },
@@ -85,7 +104,7 @@ test('hands-free dictation waits for the next prompt and stops after spoken conf
   await page.getByLabel('Keep listening between replies').check();
   await page.getByRole('button', { name: 'Dictate' }).click();
   await expect(page).toHaveURL(/\/finder$/);
-  expect(requests).toEqual([{ text: '100 per week,', focus: 'picks' }, { confirm: true }]);
+  expect(requests).toMatchObject([{ text: '100 per week,', focus: 'picks' }, { confirm: true }]);
 });
 
 test('the thread keeps earlier prompts and corrections while the mic previews speech before sending', async ({ page }) => {
@@ -110,6 +129,7 @@ test('the thread keeps earlier prompts and corrections while the mic previews sp
     eeo_gender: { label: 'Gender', group: 'Voluntary disclosures', kind: 'text', options: {} },
   };
   const values: Record<string, unknown> = {};
+  const history = thread();
   const requests: unknown[] = [];
   await page.route('**/api/profile/intake', route => {
     const body = route.request().postDataJSON();
@@ -119,6 +139,7 @@ test('the thread keeps earlier prompts and corrections while the mic previews sp
     return route.fulfill({ json: {
       fields, values: { period: 'week', ...values }, issues: {}, optional: ['eeo_race', 'eeo_gender'].filter(id => !(id in values)),
       missing: ['city', 'picks'].filter(id => !(id in values)), changed: Object.keys(updates), confirmed: false,
+      turns: history(body, Object.keys(updates)),
     } });
   });
   await page.goto('/interview');
@@ -149,8 +170,13 @@ test('the thread keeps earlier prompts and corrections while the mic previews sp
   await log.getByRole('button', { name: 'Prefer not to say' }).click();
   await expect(log.getByRole('button', { name: /Gender Decline to answer/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send answer' })).toBeInViewport();
-  expect(requests).toHaveLength(4);
-  expect(requests.at(-1)).toEqual({ edits: { eeo_gender: 'Decline to answer' } });
+  expect(requests).toHaveLength(5);
+  expect(requests.at(-1)).toMatchObject({ edits: { eeo_gender: 'Decline to answer' } });
+  await page.reload();
+  await expect(log.getByText('Where do you live now?')).toBeVisible();
+  await expect(log.getByText('Actually Denver.')).toBeVisible();
+  await expect(log.getByRole('button', { name: /Home city Boulder/ })).toHaveCount(1);
+  await expect(log.getByRole('paragraph').filter({ hasText: 'You Voluntary disclosures' })).toBeVisible();
 });
 
 test('a country reply brings up the new sponsorship question for that opening', async ({ page }) => {
@@ -160,7 +186,7 @@ test('a country reply brings up the new sponsorship question for that opening', 
     form_sponsor: { label: 'Will you require sponsorship?', description: 'For Spain.', group, kind: 'text', options: {} },
   };
   await page.route('**/api/profile/intake', route => {
-    const answered = !!route.request().postDataJSON();
+    const answered = !!route.request().postDataJSON()?.text;
     return route.fulfill({ json: {
       fields: answered ? fields : { form_country: fields.form_country },
       values: answered ? { form_country: 'Spain' } : {}, issues: {}, missing: [],
