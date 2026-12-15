@@ -46,7 +46,7 @@ def test_unknown_facts_never_trigger_cuts():
     )
     decision = evaluate(JobFacts(), profile)
     assert decision.keep and decision.cut is None
-    assert {r.rule for r in decision.reasons if r.action == 'rank'} == set(profile.ranking.order)
+    assert {r.rule for r in decision.reasons if r.action == 'rank'} == {*profile.ranking.order, 'years_fit'}
 
 
 def test_stance_and_family_specific_level_are_resolved_together():
@@ -135,3 +135,50 @@ def test_saved_preferences_keep_low_travel_ranges_and_temporary_contracts():
     job = JobFacts(travel=(25, 50), employment_type='contract')
     assert evaluate(job, profile).keep
     assert evaluate(replace(job, employment_type='part_time'), profile).cut.rule == 'employment_types'
+
+
+def test_affinity_orders_keeps_without_overriding_an_explicit_exclusion():
+    profile = Profile(families={'wanted': ['technical_account_manager'], 'nearby': ['customer_success']})
+    jobs = [JobFacts(families=(family,)) for family in (
+        'technical_account_manager', 'customer_success', 'customer_support', 'marketing')]
+    decisions = [evaluate(job, profile) for job in jobs]
+    assert all(d.keep for d in decisions)
+    ranks = [d.rank for d in decisions]
+    assert ranks == sorted(set(ranks))
+    fact = next(r.fact for r in decisions[-1].reasons if r.rule == 'families')
+    assert fact['stance'] == 'unlisted' and fact['affinity']['tier'] == 'far'
+    profile.families.excluded.append('customer_support')
+    assert evaluate(jobs[2], profile).cut.rule == 'families'
+
+
+def test_location_then_travel_then_years_fit_before_final_recency():
+    profile = Profile(locations={'tiers': [['chicago_il'], ['remote_us'], ['new_york_ny', 'san_francisco_bay_area']]},
+                      travel={'rank_lower_above': 't11_25', 'cut_above': 't26_40'},
+                      years={'experience': 4, 'stretch': 2})
+    remote = JobFacts(places=('remote_us',), travel=(25, 50), years=(4, 7), age_days=7)
+    jobs = [
+        replace(remote, places=('chicago_il',), travel=(40, 40)),
+        replace(remote, travel=(10, 10)),
+        replace(remote, age_days=1), remote,
+        replace(remote, years=None),
+        replace(remote, years=(5, 5), age_days=1),
+        replace(remote, years=(6, 6)),
+        replace(remote, travel=None),
+        replace(remote, travel=(26, 40)),
+        replace(remote, places=('new_york_ny',)),
+    ]
+    decisions = [evaluate(job, profile) for job in jobs]
+    assert all(d.keep for d in decisions)
+    ranks = [d.rank for d in decisions]
+    assert ranks == sorted(set(ranks))
+    assert evaluate(replace(remote, places=('san_francisco_bay_area',)), profile).rank == ranks[-1]
+    profile.ranking.order = ['newer_posting', 'location_tier']
+    assert evaluate(jobs[5], profile).rank < evaluate(remote, profile).rank
+    profile.ranking.order = ['newer_posting']
+    assert evaluate(jobs[5], profile).rank < evaluate(remote, profile).rank
+
+
+def test_unknown_travel_follows_every_preferred_bucket():
+    profile = Profile(travel={'rank_lower_above': 't41_60', 'cut_above': 't61_100'})
+    assert evaluate(JobFacts(travel=(60, 60)), profile).rank < evaluate(JobFacts(), profile).rank
+    assert evaluate(JobFacts(), profile).rank < evaluate(JobFacts(travel=(61, 61)), profile).rank

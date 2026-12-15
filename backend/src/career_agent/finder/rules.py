@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, JsonValue
 
+from .affinity import affinity
 from .job_key import company_slug
 from .rule_profile import BUCKETS, CLEARANCES, DEGREES, LEVELS, Profile
 
@@ -80,8 +81,12 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
     check('work_modes', job.mode, profile.work_modes, job.mode and job.mode not in profile.work_modes)
 
     stance, families = _family(job, profile)
-    check('families', {'matched': list(job.families), 'stance': stance}, profile.families,
-          stance == 'excluded')
+    family_fact = {'matched': list(job.families), 'stance': stance}
+    family_rank = {'wanted': 0, 'nearby': 1, 'unlisted': 3, 'unknown': 3, 'excluded': 5}[stance]
+    if stance == 'unlisted' and (match := affinity(families, profile.families)):
+        family_fact['affinity'] = match
+        family_rank = {'close': 2, 'related': 3, 'far': 4}[match['tier']]
+    check('families', family_fact, profile.families, stance == 'excluded')
     limits = {limit.family: limit.max_level for limit in profile.levels.family_limits}
     over_limit = job.level and families and all(
         family in limits and LEVELS.index(job.level) > LEVELS.index(limits[family]) for family in families
@@ -101,7 +106,7 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
     preferred = BUCKETS.index(travel.rank_lower_above)
     # The preferred limit separates normal travel from a penalty, with unknown travel between.
     if bucket is None:
-        travel_rank = min(preferred + 0.5, BUCKETS.index(travel.cut_above) / 2 + 0.5)
+        travel_rank = preferred + 0.5
     else:
         travel_rank = bucket + int(bucket > preferred)
     minimum = profile.pay.minimum_annual_usd
@@ -130,7 +135,7 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
           job.age_days is not None and days is not None and job.age_days > days)
 
     ranks = {
-        'family_stance': {'wanted': 0, 'nearby': 1, 'unknown': 2, 'unlisted': 2, 'excluded': 3}[stance],
+        'family_stance': family_rank,
         'location_tier': tier if tier is not None else len(tiers),
         'less_travel': travel_rank,
         'newer_posting': job.age_days if job.age_days is not None else (days or 60) / 2,
@@ -138,7 +143,14 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
         'sponsorship_offered': {True: 0, None: 1, False: 2}[job.sponsorship],
         'level_fit': _level_distance(job, profile),
     }
-    order = profile.ranking.order
+    order = profile.ranking.order.copy()
+    if years:
+        # A known fit precedes missing evidence, then progressively larger stretches.
+        ranks['years_fit'] = 1 if ask is None else 0 if ask <= years.experience else 1 + ask - years.experience
+        if len(order) > 1 and order[-1] == 'newer_posting':
+            order.insert(-1, 'years_fit')
+        else:
+            order.append('years_fit')
     for position, name in enumerate(order):
         reasons.append(Reason(rule=name, fact=ranks[name], setting={'position': position}, action='rank'))
     return Decision(rank=tuple(ranks[key] for key in order), reasons=reasons)
