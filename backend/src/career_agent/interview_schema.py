@@ -26,12 +26,12 @@ LABELS = {
     'ranking.order': 'Ranking order',
 }
 DEFAULT_RULES = {
-    'travel.read_range_as': ('high_end', 'Use the upper end to avoid exceeding your limit.'),
+    'travel.read_range_as': ('low_end', 'Finder compares the lower end of a travel range with your limit.'),
     'years.read_range_as': ('low_end', 'Use the minimum experience the employer accepts.'),
     'levels.family_limits': ([], 'Use the same levels for every role unless you set exceptions.'),
     'families.nearby': ([], 'Only add adjacent roles you name.'),
     'families.excluded': ([], 'Only exclude roles you name.'),
-    'families.unlisted_action': ('keep_ranked_last', 'Keep unexpected matches for review.'),
+    'families.unlisted_action': ('keep_ranked_last', 'Finder ranks unlisted roles below nearby matches.'),
     'degree.equivalent_experience_ok': (True, 'Include openings that explicitly accept equivalent experience.'),
     'posting_age': ('d30', 'Focus on recent openings.'),
     'skip': (['seen', 'declined', 'applied'], 'Avoid showing you the same job twice.'),
@@ -105,6 +105,9 @@ FIELDS.update(
     picks=_field('Review pace', 'Jobs to review', 'How many jobs should Finder look for each day or week?', 'number', min=1, max=1000, step=1),
     period=_field('Review pace', 'Review period', 'Choose a daily or weekly target.', 'choice'),
 )
+FIELDS['travel.read_range_as'].update(options={'low_end': 'Low end'}, description=DEFAULT_RULES['travel.read_range_as'][1])
+FIELDS['families.unlisted_action'].update(options={'keep_ranked_last': 'Keep and rank lower'},
+                                          description=DEFAULT_RULES['families.unlisted_action'][1])
 FIELDS.update(application_intake.FIELDS)
 FIELDS['period']['options'] = {'day': 'Day', 'week': 'Week'}
 

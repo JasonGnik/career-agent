@@ -75,7 +75,8 @@ def _prefill(facts, target):
     if degree := _education(known):
         values['degree.held'] = degree
     if 'experience_summary' not in values:
-        details = [v for k, v in known.items() if k.startswith('experience.') and k.endswith(('.title', '.company'))]
+        details = [v for k, v in known.items() if k.startswith('experience.')
+                   and not k.startswith('experience.interview.') and k.endswith(('.title', '.company'))]
         if details:
             values['experience_summary'] = ' · '.join(details)[:4000]
     if target:
@@ -225,6 +226,9 @@ def interview(store, scope, turn=None):
             invalid = {k: v for k, v in invalid.items() if k in fields}
         values = {**DEFAULTS, **base, **edits}
         reasons = {k: rule[1] for k, rule in DEFAULT_RULES.items() if k not in edits and k not in base}
+        if 'experience_summary' not in values and values.get('previous_title') and values.get('previous_company'):
+            values['experience_summary'] = values['previous_title'] + ' at ' + values['previous_company']
+            reasons['experience_summary'] = 'Use your previous role until you add a longer work summary.'
         for key, source, size in [('display_name', 'legal_name', 80), ('summary', 'experience_summary', 300)]:
             if source in values and key not in values:
                 values[key] = values[source][:size]
