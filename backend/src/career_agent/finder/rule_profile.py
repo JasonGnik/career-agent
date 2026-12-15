@@ -23,6 +23,7 @@ Level = Literal[*LEVELS]
 Bucket = Literal[*BUCKETS]
 RangeReading = Literal[*OPTIONS['range_reading']]
 Company = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Specialty = Annotated[str, StringConstraints(min_length=1, max_length=120, pattern=r'^\S(?:.*\S)?$')]
 
 
 def distinct(items):
@@ -125,6 +126,10 @@ class Profile(Settings):
     work_modes: Selection[Literal[*OPTIONS['mode']]] = list(OPTIONS['mode'])
     travel: Travel = Travel()
     years: Years | None = None
+    management_experience: Literal[*OPTIONS['management_experience']] | None = Field(
+        default=None, exclude_if=lambda value: value is None)
+    skills: Choices[Specialty] = Field(default_factory=list, max_length=100, exclude_if=lambda values: not values)
+    domains: Choices[Specialty] = Field(default_factory=list, max_length=100, exclude_if=lambda values: not values)
     levels: Levels = Levels()
     families: Families = Families()
     pay: Pay = Pay()

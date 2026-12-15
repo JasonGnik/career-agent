@@ -13,6 +13,7 @@ from ..profile_import import US_CODES, US_STATES
 from ..profile_projection import country_name
 from .preferences import (ALTERNATIVE_STATUS, AUTH_REQUIRED, NO_SPONSOR, SPONSOR_OFFERED,
                           citizenship_requirement, mandatory)
+from .qualifications import ManagementRequirement, requirements
 from .rule_profile import CLEARANCES, DEGREES, FAMILIES, LEVELS, PLACES
 from .salary import AMOUNT, amount
 
@@ -21,11 +22,22 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class YearRequirement:
+    low: int
+    high: int
+    preferred: bool
+    quote: str
+
+
+@dataclass(frozen=True)
 class JobFacts:
     company: str = ''
     places: tuple[str, ...] = ()
     mode: str | None = None
     years: tuple[float, float] | None = None
+    management: tuple[ManagementRequirement, ...] = ()
+    required_skills: tuple[str, ...] = ()
+    year_requirements: tuple[YearRequirement, ...] = ()
     travel: tuple[int, int] | None = None
     families: tuple[str, ...] = ()
     level: str | None = None
@@ -252,7 +264,7 @@ def site_level(tag: str) -> str | None:
     return LEVEL_TAGS.get(_words((tag or '').partition('(')[0]).strip())
 
 
-def years_required(text: str, source: int | None = None) -> tuple[int, int] | None:
+def _years(text: str, source: int | None) -> tuple[tuple[int, int] | None, tuple[YearRequirement, ...]]:
     # Separate requirements add constraints. Alternative levels are independent entry points.
     clean = re.sub(r'\*+', '', text)
     clean = re.sub(r'(?im)^([^\n:]+ (?:[1-9]|[ivx]+))\s*\n(?=\d+\+? years)', r'\1: ', clean)
@@ -261,12 +273,17 @@ def years_required(text: str, source: int | None = None) -> tuple[int, int] | No
     clean = LEVEL_LINE.sub('Required: ', clean)
     clean = re.sub(r'\byears? operating\b', 'years working on', clean, flags=re.I)
     rows = experience_evidence({'description': clean}, for_finder=True)
-    bands = [(row['years'], row['upper']) for row in rows if not row.get('uncertain')]
-    if bands:
-        return min(bands) if multi else max(bands)
+    requirements = tuple(YearRequirement(row['years'], row['upper'], row['preferred'], row['quote'])
+                         for row in rows if not row.get('uncertain'))
+    bands = [(r.low, r.high) for r in requirements if not r.preferred]
     if not rows and source is not None and not OPTIONAL.search(text) and not NON_EXPERIENCE.search(text):
-        return source, source
-    return None
+        return (source, source), ()
+    select = min if multi else max
+    return select(bands, default=None), requirements
+
+
+def years_required(text: str, source: int | None = None) -> tuple[int, int] | None:
+    return _years(text, source)[0]
 
 
 PERCENT = re.compile(r'(?<![\d.])(\d{1,3})(?:\s*%?\s*(?:[-–—]|to)\s*(\d{1,3}))?\s*(?:%|percent\b)', re.I)
@@ -407,10 +424,13 @@ def extract(job: JobRecord, today: date) -> JobFacts:
     from .criteria import age_days
 
     places, mode = work_sites(job)
+    management, required_skills = requirements(job.title, job.description)
+    years, year_requirements = _years(job.description, job.experience_years_min)
     employment = re.sub(r'\(\s*\d[\d .–-]*(?:hours?|hrs?)\b[^()]*\)$', '', job.employment_type or '', flags=re.I)
     return JobFacts(
         company=job.company, places=places, mode=mode,
-        years=years_required(job.description, job.experience_years_min),
+        management=management, required_skills=required_skills,
+        years=years, year_requirements=year_requirements,
         travel=travel_range(job.description + '\n' + job.location),
         families=job_families(job.title, job.description), level=site_level(job.site_seniority),
         pay=pay_ceiling(job.salary, job.description),

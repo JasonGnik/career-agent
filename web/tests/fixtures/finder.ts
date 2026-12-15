@@ -12,6 +12,8 @@ export const options: FinderOptions = {
     place: choices({chicago_il:'Chicago, IL', new_york_ny:'New York, NY', austin_tx:'Austin, TX', remote_us:'Remote (US)'}),
     mode: choices({on_site:'On-site', hybrid:'Hybrid', remote:'Remote'}),
     level: choices({entry_level:'Entry level', associate:'Associate'}),
+    management_experience: choices({none:'None', informal_lead:'Informal lead',
+      managed_1_4:'Managed 1–4 people', managed_5_plus:'Managed 5+ people'}),
     travel_bucket: choices({t0_10:'0–10%', t11_25:'11–25%', t41_60:'41–60%', t61_100:'61–100%'}),
     range_reading: choices({low_end:'Low end', high_end:'High end'}),
     job_family: choices({data_analyst:'Data analyst', sales_engineer:'Sales engineer'}),

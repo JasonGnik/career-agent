@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from career_agent.api import LOCAL_SCOPE, create_app
-from career_agent.apply_deck import decide, deck
+from career_agent.apply_deck import decide, deck, saved_ids
 from career_agent.finder.backlog import Backlog
 from career_agent.finder.criteria import Criteria
 from career_agent.store import Store, now
@@ -27,6 +27,19 @@ def add(store, n, title='Data Analyst', score=70, scope=LOCAL_SCOPE, **overrides
             VALUES (?,?,'fixture',?,?,'fixture',?,?,?)""",
                    (n, scope, job['url'], job['company'], json.dumps(job), now(), score))
     return job
+
+
+def test_weekly_picks_and_backlog_use_selected_resume_without_changing_answers(store, tmp_path):
+    client = TestClient(create_app(tmp_path))
+    add(store, 1, description='Experience with Python required.')
+    add(store, 2, description='Experience with SQL required.')
+    assert saved_ids(store, LOCAL_SCOPE, include_new=True) == [1, 2]
+    for skill, expected in [('SQL', [2, 1]), ('Python', [1, 2])]:
+        resume = f'Example Candidate\nSkills\n{skill}\n'.encode()
+        client.post('/profile/import/resume', files={'file': ('resume.txt', resume, 'text/plain')}).raise_for_status()
+        assert saved_ids(store, LOCAL_SCOPE, include_new=True) == expected
+        assert [row['id'] for row in client.get('/finder/backlog').json()] == expected
+        assert 'skills' not in client.get('/profile/intake').json()['values']
 
 
 def test_no_reorders_close_matches_only_and_fades_without_changing_model_grade(store, tmp_path):

@@ -7,7 +7,9 @@ from career_agent.api import LOCAL_SCOPE, create_app
 from career_agent.ats_schema import FormField
 from career_agent.deck_answers import deck_evidence, from_candidate_facts
 from career_agent.finder.queue import engine_criteria, saved_settings
-from career_agent.interview_schema import VALIDATOR
+from career_agent.finder.rule_profile import SCHEMA, Profile
+from career_agent.interview_schema import VALIDATOR, criterion
+from career_agent.onboarding import PROMPTS
 
 URL = '/profile/intake'
 RESUME = Path(__file__).parent / 'fixtures' / 'profile' / 'resume.txt'
@@ -91,13 +93,34 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
     assert not from_candidate_facts(field.model_copy(update={'label': 'What is your highest STEM degree?'}),
                                     {}, app, None, evidence, {}, 'greenhouse', 'United States')
     edit(client, **{'years.stretch': 1, 'picks': 100, 'period': 'week', 'salary_expectation': 112345})
+    edit(client, management_experience='managed_1_4', skills=['Regression testing'], domains=['Healthcare IT'])
     client.post(URL, json=confirm).raise_for_status()
     assert client.get(URL).json()['values']['salary_expectation'] == 112345
+    rules = saved_settings(store, LOCAL_SCOPE).rule_profile
+    assert rules.management_experience == 'managed_1_4'
+    assert rules.skills == ['Regression testing'] and rules.domains == ['Healthcare IT']
     assert client.get('/apply-deck').json()['weekly']['limit'] == 100
     assert client.post(URL, json=confirm).json()['profile']['profile_version'] == '1.0.1'
 
 
+def test_ranking_questions_are_optional_and_share_finder_choices(client):
+    state = client.get(URL).raise_for_status().json()
+    for key in ('management_experience', 'skills', 'domains'):
+        assert key in state['optional'] and key not in state['values']
+        assert criterion(key) == SCHEMA['properties']['criteria']['properties'][key]
+        assert PROMPTS[key]['question'] == state['fields'][key]['description']
+    options = state['fields']['management_experience']['options']
+    assert list(options) == PROMPTS['management_experience']['options']
+    assert all(Profile(management_experience=option).management_experience == option for option in options)
+    for key, reply, expected in [('management_experience', 'Informal lead', 'informal_lead'),
+                                 ('skills', 'Python, SQL', ['Python', 'SQL']),
+                                 ('domains', 'Health IT', ['Health IT'])]:
+        data = client.post(URL, json={'focus': key, 'text': reply}).raise_for_status().json()
+        assert data['values'][key] == expected
+
+
 @pytest.mark.parametrize('edits', [
+    {'management_experience': 'director'}, {'skills': ['  ']}, {'domains': ['Retail', 'Retail']},
     {'years.experience': 3.25}, {'picks': True}, {'period': 'month'}, {'clearance.held': 'unknown'},
     {'work_authorization.needs_sponsorship': 'maybe'}, {'pay.minimum_annual_usd': 123456},
     {'start_date': '2027-02-30'}, {'unknown': 1}, {'email': 'no-at-sign'},
