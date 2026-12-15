@@ -210,8 +210,9 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
         invalid = {k: v for k, v in saved.get('invalid', {}).items() if k in fields}
         deferred = saved.get('deferred', [])
         rejected = []
+        new_ceiling = None
         if voice:
-            turn.edits, rejected = voice_call.notes(voice, fields, _validate, {**base, **imported, **edits})
+            turn.edits, rejected, new_ceiling = voice_call.notes(voice, fields, _validate)
             for key in rejected:
                 if key in fields:
                     invalid[key] = 'I couldn’t save the last answer. Check this field before confirming.'
@@ -274,6 +275,17 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
             if resume:
                 changed.update(imported)
         values = {**DEFAULTS, **base, **imported, **edits}
+        ceiling = None if 'years.stretch' in changed else saved.get('years_maximum')
+        if new_ceiling is not None:
+            ceiling = new_ceiling
+        if ceiling is not None and 'years.experience' in values and (new_ceiling is not None or 'years.experience' in changed):
+            stretch = ceiling - values['years.experience']
+            if 0 <= stretch <= FIELDS['years.stretch']['max']:
+                changed['years.stretch'] = edits['years.stretch'] = values['years.stretch'] = stretch
+                invalid.pop('years.stretch', None)
+            else:
+                invalid['years.stretch'] = 'Check the job requirement against your years of experience.'
+                rejected.append('years.stretch')
         reasons = {k: rule[1] for k, rule in DEFAULT_RULES.items() if k not in edits and k not in base}
         if 'experience_summary' not in values and values.get('previous_title') and values.get('previous_company'):
             values['experience_summary'] = values['previous_title'] + ' at ' + values['previous_company']
@@ -319,10 +331,10 @@ def interview(store, scope, turn=None, *, voice=None, resume=None):
                 edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary')}
                 confirmed = True
             _write(db, scope, 'settings', 'interview', dict(
-                resume=staged,
+                resume=staged, years_maximum=ceiling,
                 attempts=attempts, turns=turns, edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
         fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in fields.items()}
-        return dict(resume_name=document.get('name'), resume_fields=list(imported),
+        return dict(years_maximum=ceiling, resume_name=document.get('name'), resume_fields=list(imported),
                     manual=manual, call_complete=len(pending) == len(manual), rejected=rejected,
                     fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
                     confirmed=confirmed, changed=list(changed), profile=profile, turns=turns)

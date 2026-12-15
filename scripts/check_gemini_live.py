@@ -8,13 +8,16 @@ import io
 import json
 import os
 import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import quote
 import wave
 
 from websockets.asyncio.client import connect
 
-from career_agent.interview_intake import FIELDS, _validate
-from career_agent.voice_call import TOOL, VoiceTurn, instructions, notes
+from career_agent.interview_intake import FIELDS, interview
+from career_agent.store import Store
+from career_agent.voice_call import TOOL, VoiceTurn, instructions
 from career_agent.voice_provider import create_session
 
 
@@ -27,7 +30,7 @@ def synthetic_reply():
         return wav.getframerate(), wav.readframes(wav.getnframes())
 
 
-async def check():
+async def check(store):
     rate, audio = synthetic_reply()
     expected = {'years.experience': 2, 'years.stretch': 3}
     prompt = instructions(dict(fields=FIELDS, values={}, missing=list(expected),
@@ -53,8 +56,7 @@ async def check():
                 replies = []
                 for call in message['toolCall']['functionCalls']:
                     turn = VoiceTurn.model_validate(call['args'])
-                    edits, _ = notes(turn, FIELDS, _validate)
-                    captured.update(edits)
+                    captured = interview(store, 'synthetic', voice=turn)['values']
                     replies.append({'id': call['id'], 'name': call['name'],
                                     'response': {'guidance': 'Saved. Invite review in one sentence.'}})
                 await socket.send(json.dumps({'toolResponse': {'functionResponses': replies}}))
@@ -71,6 +73,7 @@ if __name__ == '__main__':
     if not os.getenv('GEMINI_API_KEY'):
         raise SystemExit('Set GEMINI_API_KEY in your shell to run this paid check.')
     try:
-        asyncio.run(asyncio.wait_for(check(), 45))
+        with TemporaryDirectory() as root:
+            asyncio.run(asyncio.wait_for(check(Store(Path(root))), 45))
     except Exception as exc:
         raise SystemExit(f'Gemini Live smoke failed ({type(exc).__name__}). Check model access, audio and tool output.') from None

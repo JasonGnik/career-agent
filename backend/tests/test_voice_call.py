@@ -144,3 +144,16 @@ def test_job_requirement_is_a_ceiling_not_years_to_add(client):
     assert draft['values']['years.stretch'] == 2.5
     draft, _ = record(client, {'years.maximum': 1})
     assert 'years.stretch' in draft['issues']
+
+
+def test_ceiling_survives_corrections_until_candidate_specifies_extra_years(client):
+    record(client, {'years.maximum': 5})
+    draft, _ = record(client, {'years.experience': 2})
+    assert draft['values']['years.stretch'] == 3
+    draft, _ = record(client, {'years.experience': 3})
+    assert draft['values']['years.stretch'] == 2
+    corrected = client.post('/profile/intake', json={'edits': {'years.experience': 4}}).json()
+    assert corrected['values']['years.stretch'] == 1
+    record(client, {'years.stretch': 3})
+    draft, _ = record(client, {'years.experience': 5})
+    assert draft['values']['years.stretch'] == 3

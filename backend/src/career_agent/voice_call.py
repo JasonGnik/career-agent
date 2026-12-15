@@ -48,7 +48,7 @@ def decode(note, field):
     return value
 
 
-def notes(turn, fields, validate, existing=None):
+def notes(turn, fields, validate):
     edits, rejected = {}, []
     latest = {note.field: note for note in turn.answers}
     maximum = latest.pop('years.maximum', None)
@@ -66,22 +66,18 @@ def notes(turn, fields, validate, existing=None):
             edits[key] = value
         except (TypeError, ValueError, OverflowError, RecursionError):
             rejected.append(key)
+    ceiling = None
     if maximum:
-        key = 'years.stretch'
         try:
-            ceiling = decode(maximum, fields[key])
-            actual = edits.get('years.experience', (existing or {}).get('years.experience'))
-            if 'years.experience' in rejected or type(ceiling) not in (int, float):
+            value = decode(maximum, fields['years.stretch'])
+            limit = fields['years.experience']['max'] + fields['years.stretch']['max']
+            if type(value) not in (int, float) or not 0 <= value <= limit or value % .5:
                 raise ValueError
-            stretch = ceiling - actual
-            validate(key, stretch, fields[key])
-            edits[key] = stretch
-            if key in rejected:
-                rejected.remove(key)
+            ceiling = value
         except (TypeError, ValueError, OverflowError, RecursionError):
-            edits.pop(key, None)
-            rejected.append(key)
-    return edits, rejected
+            rejected.append('years.stretch')
+        edits.pop('years.stretch', None)
+    return edits, rejected, ceiling
 
 
 def gaps(missing, issues, optional):
@@ -110,6 +106,7 @@ def guidance(draft):
         'private_saved': [k for k in draft['changed'] if not shareable(k)],
         'employer_questions': {k: draft['fields'][k] for k in remaining if k.startswith('form_')},
         'invalid': draft.get('rejected', []),
+        'job_requirement_ceiling': draft.get('years_maximum'),
         'conflicts': draft['issues'],
         'manual_do_not_ask': draft['manual'],
         'remaining': remaining,
