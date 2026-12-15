@@ -89,8 +89,7 @@ function Families({rules: {families, levels}, catalog, update}: Controls) {
     })}
     {available.length > 0 && <Select label="Add family" options={available} value="" empty="Choose family"
       onChange={family => move(family, 'wanted')} />}
-    <Select label="Other known families" options={catalog.unlisted_action.oneOf} value={families.unlisted_action}
-      onChange={unlisted_action => update({families: {...families, unlisted_action}})} />
+    <p>Unlisted and unknown families rank below nearby matches.</p>
   </Group>;
 }
 
@@ -152,8 +151,7 @@ export function RuleControls(props: Controls) {
             rank_lower_above: index(travel.rank_lower_above) > index(cut_above) ? cut_above : travel.rank_lower_above}})} />
         <Select label="Rank lower above" options={buckets.slice(0, index(travel.cut_above) + 1)} value={travel.rank_lower_above}
           onChange={rank_lower_above => update({travel: {...travel, rank_lower_above}})} />
-        <Select label="Travel range" options={catalog.range_reading.oneOf} value={travel.read_range_as}
-          onChange={read_range_as => update({travel: {...travel, read_range_as}})} />
+        <p>Travel ranges use the low end. A range of 25–50% counts as 25%.</p>
       </Group>
     </details>
     <details className="finder-more">

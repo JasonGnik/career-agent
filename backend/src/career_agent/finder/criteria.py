@@ -242,7 +242,9 @@ def decide(job: JobRecord, criteria: Criteria, today: date):
     if criteria.rule_profile is None and criteria.remote_ok and (facts.mode == 'remote' or (
             facts.mode is None and {country_name(part.strip()).casefold() for part in job.location.split(";")} <=
             {country_name(r).casefold() for r in criteria.remote_regions})):
-        if not criteria.remote_regions or remote_region_match(job.location, criteria.remote_regions) is not False:
+        regions = [r for r in criteria.remote_regions
+                   if facts.places != ('other',) or country_name(r).casefold() != 'united states']
+        if not criteria.remote_regions or (regions and remote_region_match(job.location, regions) is not False):
             facts = replace(facts, places=('remote_us' if criteria.remote_regions else 'remote_worldwide',))
     return evaluate(facts, criteria.profile)
 

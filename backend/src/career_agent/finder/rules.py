@@ -81,7 +81,7 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
 
     stance, families = _family(job, profile)
     check('families', {'matched': list(job.families), 'stance': stance}, profile.families,
-          stance == 'excluded' or (stance == 'unlisted' and profile.families.unlisted_action == 'cut'))
+          stance == 'excluded')
     limits = {limit.family: limit.max_level for limit in profile.levels.family_limits}
     over_limit = job.level and families and all(
         family in limits and LEVELS.index(job.level) > LEVELS.index(limits[family]) for family in families
@@ -94,7 +94,7 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
           ask is not None and ask > years.experience + years.stretch)
 
     travel = profile.travel
-    percent = job.travel[int(travel.read_range_as == 'high_end')] if job.travel else None
+    percent = job.travel[0] if job.travel else None
     bucket = sum(percent > bound for bound in (10, 25, 40, 60)) if percent is not None else None
     check('travel', {'percent': percent, 'bucket': BUCKETS[bucket] if bucket is not None else None}, travel,
           bucket is not None and bucket > BUCKETS.index(travel.cut_above))
@@ -120,8 +120,11 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
           degree and job.degree and DEGREES.index(job.degree) > DEGREES.index(degree.held)
           and not (degree.equivalent_experience_ok and job.equivalent_experience))
 
+    accepted = set(profile.employment_types)
+    if 'temporary' in accepted:
+        accepted.add('contract')
     check('employment_types', job.employment_type, profile.employment_types,
-          job.employment_type and job.employment_type not in profile.employment_types)
+          job.employment_type and job.employment_type not in accepted)
     days = int(profile.posting_age[1:]) if profile.posting_age != 'any' else None
     check('posting_age', job.age_days, profile.posting_age,
           job.age_days is not None and days is not None and job.age_days > days)

@@ -506,7 +506,7 @@ def test_structured_controls_round_trip_and_freeze_derived_rules_in_queued_run(w
     assert len(catalog['rule_schema']['$defs']['job_family']['oneOf']) == 44
     profile = {**migrated['rule_profile'], 'locations': {'tiers': [['boston_ma'], ['remote_us']]},
                'work_modes': ['hybrid', 'remote'], 'years': {'experience': 1, 'stretch': 1.5, 'read_range_as': 'low_end'},
-               'families': {'wanted': ['implementation_onboarding'], 'nearby': [], 'excluded': [], 'unlisted_action': 'cut'}}
+               'families': {'wanted': ['implementation_onboarding'], 'nearby': [], 'excluded': [], 'unlisted_action': 'rank_lower'}}
     selection = {**migrated, 'role_categories': ['Implementation Manager / Consultant'], 'custom_roles': ['Field Partner'],
                  'role_list': [*migrated['role_list'], 'Field Partner'], 'rule_profile': profile}
     assert client.put('/finder/criteria', json=selection).json() == selection

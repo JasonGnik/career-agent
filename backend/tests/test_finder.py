@@ -617,14 +617,14 @@ def test_whole_feed_reaches_rules_including_jobs_with_relevant_duties(tmp_path):
     g = graph(tmp_path, registry=source_registry(search, feed),
               config=criteria(enabled_routes=[route], seed_titles=variants))
     ranked, summary = g.run()
-    assert {r['title'] for r in ranked} == {*matching, 'Insights Partner'}
+    assert {r['title'] for r in ranked} == {*matching, 'Insights Partner', 'Warehouse Supervisor'}
     stats = summary['routes'][route]
-    assert (stats['scanned'], stats['jobs_found'], stats['filter_rejects'], stats['judged']) == (9, 9, 5, 0)
+    assert (stats['scanned'], stats['jobs_found'], stats['filter_rejects'], stats['judged']) == (9, 9, 1, 0)
     events = g.store.events('test', g.run_id)
     fetch, = [e['payload'] for e in events if e['kind'] == 'finder_feed_fetch']
     assert (fetch['scanned'], fetch['title_matches']) == (9, 9)
     rejected = [e['payload'] for e in events if e['kind'] == 'finder_filter_reject']
-    assert sum(r['reason'] == 'families' for r in rejected) == 4
+    assert all(r['reason'] != 'families' for r in rejected)
 
 
 @pytest.mark.parametrize('location', [

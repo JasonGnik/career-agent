@@ -287,7 +287,7 @@ test('family, experience and travel rules persist and allow a search without cus
     families: {wanted: [], nearby: ['data_analyst'], excluded: ['sales_engineer']},
     levels: {keep: ['associate'], family_limits: [{family:'data_analyst', max_level:'associate'}]},
     years: {experience:0, stretch:1.5, read_range_as:'low_end'},
-    travel: {cut_above:'t41_60', rank_lower_above:'t0_10', read_range_as:'high_end'}
+    travel: {cut_above:'t41_60', rank_lower_above:'t0_10', read_range_as:'low_end'}
   });
 });
 
