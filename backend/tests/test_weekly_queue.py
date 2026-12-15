@@ -515,3 +515,30 @@ def test_weekly_partial_identity_and_different_specializations_stay_eligible(sto
         office(db, 5, 'Remote', title='C# Developer', company='示例')
         db.execute("UPDATE finder_jobs SET status='applied' WHERE id IN (1,3)")
     assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [2, 5]
+
+
+@pytest.mark.parametrize('path, eligible', [
+    ('/careers/search/?utm_source=board', True),
+    ('/jobs/search', True),
+    ('/careers/search?jobId=42', False),
+    ('/careers/search/42', False),
+])
+def test_weekly_distinguishes_shared_search_from_vacancy_links(store, path, eligible):
+    url = 'https://example.test' + path
+    with store.db() as db:
+        office(db, 1, title='Chef', apply_url=url)
+        office(db, 2, title='Accountant', apply_url=url)
+        db.execute("UPDATE finder_jobs SET status='applied' WHERE id=1")
+    result = queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)
+    assert result['picked'] == ([2] if eligible else [])
+
+
+def test_weekly_workday_requisition_survives_locale_and_slug_changes_per_tenant(store):
+    host = 'https://acme.wd1.myworkdayjobs.com'
+    path = '/fr-CA/External/job/Austin/Head-Cook_JR42'
+    with store.db() as db:
+        office(db, 1, title='Chef', url=host + '/en-US/External/job/Austin/Chef_JR42')
+        office(db, 2, title='Head Cook', url=host + path)
+        office(db, 3, title='Cook', url='https://other.wd1.myworkdayjobs.com' + path)
+        db.execute("UPDATE finder_jobs SET status='applied' WHERE id=1")
+    assert queue_weekly_jobs(store, SCOPE, as_of=SUNDAY, verify_live=lambda _: True)['picked'] == [3]

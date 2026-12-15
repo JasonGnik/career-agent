@@ -48,8 +48,17 @@ def _posting(value: str) -> Key | None:
         return None
     if key.startswith(('http:', 'https:')):
         url = urlsplit(key)
-        if not url.query and url.path.casefold() in {'', '/jobs', '/careers', '/apply', '/openings'}:
+        path = url.path.casefold()
+        if not url.query and path in {
+            '', '/jobs', '/careers', '/apply', '/openings', '/search',
+            '/jobs/search', '/careers/search', '/openings/search',
+        }:
             return None
+        host = url.hostname or ''
+        if host.endswith('.myworkdayjobs.com') and '/job/' in path:
+            requisition = re.search(r'_(jr[0-9]+)(?:/apply)?$', path)
+            if requisition:
+                return ('workday', host, requisition[1])
     return ('posting', key)
 
 
