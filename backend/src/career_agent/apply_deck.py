@@ -42,6 +42,7 @@ from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
 from .finder.criteria import level_rejection
 from .finder.levels import posting_level
+from .finder.seen import WeeklyHistory
 from .finder.snapshot import apply_posting_details
 from .finder.dossier import dossier
 from .deck_writing import letter_pdf, write_materials
@@ -229,15 +230,18 @@ class WeeklyLimit(ValueError):
 
 
 def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note=None, refresh=False,
-                 from_review=False, monday=None, clock=None):
-    with store.db() as db:
+                 from_review=False, monday=None, clock=None, weekly=None):
+    with (weekly.db if weekly else store.db()) as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM finder_jobs WHERE scope=? AND id=?', (scope, job_id)).fetchone()
         existing = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
                               (scope, KIND, app_id(job_id))).fetchone()
         current = json.loads(existing[0]) if existing else None
-        if monday is not None and (existing or not row or row['feedback'] == 'no'):
-            raise ValueError('Job already prepared or unavailable.')
+        if monday is not None or weekly:
+            if existing or not row or row['feedback'] == 'no':
+                raise ValueError('Job already prepared or unavailable.')
+            weekly = weekly or WeeklyHistory(db, scope)
+            delivery_keys = weekly.check(row)
         upgrade = bool(from_review and current and legacy_workday_draft(current))
         # Finder's backlog cap can archive a previously approved dry run. Restore
         # only positive feedback when upgrading it. A user skip remains a skip.
@@ -292,6 +296,8 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         if job.get('ats') == 'workday':
             card['workday_on_approval'] = True
         transition(db, scope, card, 'preparing', reason='')
+        if weekly:
+            weekly.keys.update(delivery_keys)
         return card
 
 
@@ -1064,28 +1070,30 @@ def _queue_weekly_jobs(store, scope, today, clock, verify_live):
     ids = saved_ids(store, scope, include_new=True, as_of=today)
     with store.db() as db:
         used = weekly_ids(db, scope, monday)
-    ids = [job_id for job_id in ids if job_id not in used]
-    picked = []
-    for job_id in ids:
-        # Avoid checking more postings once full. enqueue_prep rechecks under the write lock.
-        with store.db() as db:
+        weekly = WeeklyHistory(db, scope)
+        candidates = weekly.candidates(ids)
+        picked = []
+        for job_id in ids:
+            if job_id not in candidates or not weekly.refresh().isdisjoint(candidates[job_id]):
+                continue
             if len(used) + len(picked) >= weekly_target(db, scope)['limit']:
                 break
-        try:
-            if verify_live(job_id) is not True:
+            try:
+                if verify_live(job_id) is not True:
+                    continue
+            except Exception:
+                # Unavailable verification is not evidence of an open posting.
                 continue
-        except Exception:
-            # Unavailable verification is not evidence of an open posting.
-            continue
-        try:
-            enqueue_prep(store, scope, job_id, from_finder=True, from_review=True, monday=monday, clock=clock)
-        except WeeklyLimit:
-            break
-        except ValueError:
-            # Another request can prepare, skip or label this job after the snapshot.
-            continue
-        picked.append(job_id)
-    return {'total': len(ids), 'picked': picked}
+            try:
+                enqueue_prep(store, scope, job_id, from_finder=True, from_review=True, monday=monday,
+                             clock=clock, weekly=weekly)
+            except WeeklyLimit:
+                break
+            except ValueError:
+                # Another request can prepare, skip or label this job after the snapshot.
+                continue
+            picked.append(job_id)
+    return {'total': len(candidates), 'picked': picked}
 
 
 def queue_found_jobs(store, scope, *, run_id=None):
