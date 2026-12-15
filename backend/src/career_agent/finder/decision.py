@@ -1,8 +1,8 @@
 """One posting decision for discovery, review and delivery."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date
 
-from .constraints import constraints
+from .constraints import _workplace, constraints
 from .criteria import Criteria, JobRecord, exclusion, level_rejection
 from .fit import fit_score
 from .levels import posting_level
@@ -16,14 +16,48 @@ class Decision:
     score: int
     reason: str
     matches: tuple[str, ...] = ()
+    workplace: dict | None = field(default=None, hash=False, compare=False)
 
     def card(self) -> dict:
-        return dict(decision=self.decision, overall=self.score, rank_score=self.score,
-                    rank_reason=self.reason, match_reason=self.reason, matched_criteria=list(self.matches))
+        card = dict(decision=self.decision, overall=self.score, rank_score=self.score,
+                    rank_reason=self.reason, match_reason=self.reason, matched_criteria=list(self.matches),
+                    eligibility_unverified=self.decision == 'maybe')
+        if self.workplace:
+            card.update(self.workplace)
+        return card
+
+
+WORKPLACE_FIELDS = ('location', 'source_location', 'country_codes', 'remote_status')
 
 
 def decide(job: JobRecord, criteria: Criteria, today: date, preferences: FinderPreferences,
            skills: tuple[str, ...] = ()) -> Decision:
+    best = _decide(job, criteria, today, preferences, skills)
+    if not job.source_aliases:
+        return best
+    selected = {key: getattr(job, key) for key in WORKPLACE_FIELDS}
+    for alias in job.source_aliases:
+        if best.decision == 'keep':
+            break
+        # Legacy identity-only aliases lack enough evidence to change eligibility.
+        if not isinstance(alias, dict) or not all(key in alias for key in WORKPLACE_FIELDS):
+            continue
+        workplace = {key: alias[key] for key in WORKPLACE_FIELDS}
+        option = replace(job, **workplace)
+        # Retain the winning description's requirements and respect the alias's own restrictions.
+        source = replace(option, title=alias.get('title', job.title),
+                         description=alias.get('description', job.description))
+        (allowed, _), _ = _workplace(source, criteria)
+        if allowed is False:
+            continue
+        result = _decide(option, criteria, today, preferences, skills)
+        if result.decision == 'keep' or (result.decision == 'maybe' and best.decision == 'cut'):
+            best, selected = result, workplace
+    return replace(best, workplace=selected)
+
+
+def _decide(job: JobRecord, criteria: Criteria, today: date, preferences: FinderPreferences,
+            skills: tuple[str, ...]) -> Decision:
     def cut(reason: str) -> Decision:
         return Decision('cut', 0, 'Cut: ' + ' '.join(reason.split()))
 

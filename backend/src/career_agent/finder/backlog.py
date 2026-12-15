@@ -9,7 +9,7 @@ import httpx
 from ..job_identity import canonical_posting
 from ..store import now
 from .levels import posting_level
-from .criteria import level_rejection, CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, within_window
+from .criteria import level_rejection, CLOSED_NOTICE, TALENT_POOL, NOTE_LIMIT, JobRecord, age_days, display_location, location_match, rejection, within_window
 from .employer_url import demo_board, destination
 from .job_key import company_slug, job_key
 from .ranking import record_feedback, review_score, review_sort_key, signals
@@ -79,6 +79,8 @@ def outside_review(posting, criteria, today):
     if not criteria.target_roles or not {'description', 'board', 'route', 'posted_at'} <= posting.keys():
         return False
     job = JobRecord(**{k: v for k, v in posting.items() if k in JobRecord.__dataclass_fields__})
+    if job.source_aliases:
+        return bool(rejection(job, criteria, today))
     return not location_match(job, criteria)
 
 
@@ -133,7 +135,6 @@ class Backlog:
     def restore_trimmed(self, db, today):
         """Only undo score-based overflow documented by the old worker, in the same migration transaction."""
         from ..ats_schema import parse_deck_posting
-        from .criteria import rejection
         from .preferences import eligibility, load_preferences
         from .queue import engine_criteria, saved_settings
 
@@ -310,7 +311,6 @@ class Backlog:
         """Re-run today's hard rules on unreviewed rows. With apply, rows that now fail move from new to skipped."""
         from dataclasses import fields as dataclass_fields
         from ..ats_schema import parse_deck_posting
-        from .criteria import JobRecord, rejection
         names = {f.name for f in dataclass_fields(JobRecord)}
         results = []
         with self.store.db() as db:

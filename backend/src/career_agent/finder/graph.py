@@ -17,7 +17,7 @@ from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
 from .criteria import JobRecord, rule_checks, title_patterns
 from .levels import posting_level
-from .decision import decide, from_posting
+from .decision import WORKPLACE_FIELDS, decide, from_posting
 from .seen import seen_jobs, identity_keys
 from .roles import role_variants
 from .freehire import Freehire
@@ -389,7 +389,9 @@ class Finder:
                 continue
             if len(group) > 1:
                 employer = {**employer, 'source_aliases': [
-                    {k: getattr(candidate[0], k) for k in ('company', 'title', 'location', 'url', 'provider_id', 'board')}
+                    {k: getattr(candidate[0], k) for k in (
+                        'company', 'title', 'url', 'provider_id', 'board', 'description', *WORKPLACE_FIELDS)
+                     if k != 'description' or candidate[0].description != job.description}
                     for _, candidate in group if candidate is not row]}
             branch.commit(job, result, employer, aliases, *rest)
             for other, candidate in group:

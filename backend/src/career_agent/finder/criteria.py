@@ -1,6 +1,6 @@
 """Private Finder settings and deterministic checks on employer-supplied evidence."""
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -135,6 +135,7 @@ class JobRecord:
     skills: tuple[str, ...] = ()
     country_codes: tuple[str, ...] = ()
     source_location: str | None = None
+    source_aliases: tuple[dict, ...] = field(default=(), hash=False)
 
 
 def posting_day(posted_at):
