@@ -1,5 +1,6 @@
 """Finder-only scoring preferences and country-specific eligibility evidence."""
 import re
+from collections import defaultdict
 from functools import lru_cache
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -8,7 +9,8 @@ from ..ats_locations import label_country
 from ..career_interview import known_values
 from ..profile_facts import profile_facts
 from ..profile_import import US_CODES
-from ..profile_projection import country_name
+from ..profile_projection import country_name, usable
+from ..store import Store
 
 
 class WorkAuthorization(BaseModel):
@@ -17,6 +19,10 @@ class WorkAuthorization(BaseModel):
     citizen: bool | None = None
     needs_sponsorship: bool | None = None
     can_meet_clearance: bool | None = None
+
+
+def _consensus(values: set[bool]) -> bool | None:
+    return next(iter(values)) if len(values) == 1 else None
 
 
 class FinderPreferences(BaseModel):
@@ -28,23 +34,63 @@ class FinderPreferences(BaseModel):
 
     @field_validator('work_authorization')
     @classmethod
-    def normalize_countries(cls, countries):
-        return {country_name(k).casefold(): v for k, v in countries.items()}
+    def normalize_countries(cls, countries: dict[str, WorkAuthorization]) -> dict[str, WorkAuthorization]:
+        normalized = {}
+        citizenship: dict[str, set[bool]] = defaultdict(set)
+        for key, auth in countries.items():
+            country = country_name(key).casefold()
+            if auth.citizen is not None:
+                citizenship[country].add(auth.citizen)
+            normalized[country] = auth.model_copy(update={'citizen': _consensus(citizenship[country])})
+        return normalized
 
 
-def load_preferences(store, scope):
+def _citizenship(facts: list[dict]) -> dict[str, bool | None]:
+    confirmations: dict[str, set[bool]] = defaultdict(set)
+    for fact in facts:
+        if fact['source_kind'] not in ('user_edit', 'interview') or not usable(fact):
+            continue
+        key, value = fact['key'], fact['value']
+        if key.startswith('application.citizenship.') and type(value) is bool:
+            country = country_name(key.removeprefix('application.citizenship.')).casefold()
+            if country:
+                confirmations[country].add(value)
+        elif key.startswith('application.answers.') and isinstance(value, str):
+            question = ' '.join(key.removeprefix('application.answers.').casefold().split())
+            question = question.replace('u.s.a.', 'usa').replace('u.s.', 'us').rstrip(' ?')
+            if question in ('are you a us citizen', 'are you a usa citizen',
+                            'are you a united states citizen', 'are you a citizen of the united states'):
+                answer = value.strip().casefold()
+                if answer in ('yes', 'no'):
+                    confirmations['united states'].add(answer == 'yes')
+    return {country: _consensus(values) for country, values in confirmations.items()}
+
+
+def _private_preferences(store: Store, scope: str) -> FinderPreferences | None:
+    owner = store.get('', 'workspace', 'private_profile')
+    if scope != (owner['scope'] if owner else 'local-candidate'):
+        return None
     path = store.app_path.parent / 'finder-preferences.json'
     try:
         return FinderPreferences.model_validate_json(path.read_text(encoding='utf-8'))
     except FileNotFoundError:
-        pass
+        return None
     except (ValidationError, UnicodeError):
         raise ValueError('Invalid finder-preferences.json. Check the documented Finder preferences format.') from None
 
-    values = known_values(profile_facts(store, scope))
+
+def load_preferences(store: Store, scope: str) -> FinderPreferences:
+    facts = profile_facts(store, scope)
+    prefs = _private_preferences(store, scope) or _fact_preferences(known_values(facts))
+    for country, citizen in _citizenship(facts).items():
+        prefs.work_authorization.setdefault(country, WorkAuthorization()).citizen = citizen
+    return prefs
+
+
+def _fact_preferences(values: dict) -> FinderPreferences:
     countries = {}
     fields = {'work_authorization': 'authorized', 'visa_sponsorship': 'needs_sponsorship',
-              'citizenship': 'citizen', 'can_meet_clearance': 'can_meet_clearance'}
+              'can_meet_clearance': 'can_meet_clearance'}
     for key, value in values.items():
         category, _, field = key.partition('.')
         name, _, country = field.partition('.')

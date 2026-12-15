@@ -187,7 +187,7 @@ A silent posting or unknown eligibility evidence can be scored and carries an **
 
 ### Private Finder preferences
 
-Finder looks for `$CAREER_DATA_DIR/finder-preferences.json` beside its SQLite database when the run starts. The optional file takes precedence as a whole. Its fields are optional. Work-authorization entries apply to the named country. Use the following shape in the private data directory.
+Finder looks for `$CAREER_DATA_DIR/finder-preferences.json` beside its SQLite database when the run starts. The private file belongs to its workspace owner. Direct citizenship confirmations from that user take precedence over this file. Conflicting current answers leave citizenship unknown. Other accounts use their own profile facts. Its fields are optional. Work-authorization entries apply to the named country. Use the following shape in the private data directory.
 
 ```json
 {
