@@ -356,9 +356,12 @@ def test_site_seniority_precedes_title_and_description_but_does_not_erase_requir
     assert rejection(junior, engine, NOW) is None
     senior = posting(title='Junior Implementation Consultant', site_seniority='Director',
                      description='Seniority level: Entry')
-    assert rejection(senior, engine, NOW) == 'Director: site says Director'
+    assert rejection(senior, engine, NOW) is None
+    assert rejection(senior, derive(selection(strict_seniority=True)), NOW)
     experienced = posting(site_seniority='Associate', description='Requires 5–8 years of experience.')
-    assert rejection(experienced, engine, NOW) == 'requires 5 years (maximum 3)'
+    assert rejection(experienced, engine, NOW) is None
+    explicit = derive(selection(experience_years=1, years_tolerance=2))
+    assert rejection(experienced, explicit, NOW) == 'requires 5 years (maximum 3)'
 
 
 @pytest.mark.parametrize('title', [

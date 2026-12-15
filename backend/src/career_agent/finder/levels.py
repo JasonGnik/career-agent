@@ -109,9 +109,35 @@ def posting_level(job: object) -> PostingLevel:
                   field('site_seniority') or '')
 
 
+def years_stage(years: int) -> str:
+    return next(level for level in ('Entry', 'Associate', 'Mid-Senior', 'Director')
+                if LEVELS[level] is None or years <= LEVELS[level])
+
+
+_STRATEGY = re.compile(
+    r'\b(?:own|define|set|direct) (?:the |our )?(?:company|enterprise|organi[sz]ation)[- ]wide '
+    r'(?:(?:business|product|clinical|operational|financial|technology) )?(?:strategy|vision)\b', re.I)
+
+
+def secondary_levels(job: object) -> Iterable[PostingLevel]:
+    """Read the title and the stated role independently of the site's tag."""
+    for name in ('title', 'description'):
+        text = job.get(name) if isinstance(job, dict) else getattr(job, name, None)
+        if text:
+            evidence = _infer(text if name == 'title' else '', text if name == 'description' else '',
+                              None, rank_only=True)
+            if evidence.stated_level:
+                yield evidence
+            # Executive scope can dispute a junior tag. Managing people alone cannot.
+            if name == 'description' and (scope := _STRATEGY.search(text)):
+                if not re.search(r'\b(?:not|never|no) $', text[max(0, scope.start()-10):scope.start()], re.I):
+                    yield PostingLevel('Director', 'posting says ' + scope[0], False, None)
+
+
 @lru_cache(maxsize=2048)
-def _infer(title: str, description: str, source_years: int | None, site_seniority: str = '') -> PostingLevel:
-    band = required_band(description, source_years)
+def _infer(title: str, description: str, source_years: int | None, site_seniority: str = '',
+           *, rank_only: bool = False) -> PostingLevel:
+    band = None if rank_only else required_band(description, source_years)
     years = band[0] if band else None
 
     def result(level: str, evidence: str = '') -> PostingLevel:
@@ -148,11 +174,11 @@ def _infer(title: str, description: str, source_years: int | None, site_seniorit
                           r'(?:senior|mid|staff|principal)[- ](?:level )?(?:role|position|individual contributor)|IC[5-9])\b',
                           text, re.I):
         return result('Mid-Senior', f'posting says {match[0]}')
+    if match := re.search(r'\b(?:entry[- ]level|junior|early[- ]career) (?:role|position|opportunity)\b', text, re.I):
+        return result('Entry', f'posting says {match[0]}')
     if years is None:
         return PostingLevel('Unknown', '', False, None)
-    level = next(level for level in ('Entry', 'Associate', 'Mid-Senior', 'Director')
-                 if LEVELS[level] is None or years <= LEVELS[level])
-    return result(level)
+    return result(years_stage(years))
 
 
 _SOFT = re.compile(

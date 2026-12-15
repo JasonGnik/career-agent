@@ -310,3 +310,24 @@ test('pay, excluded titles and employer preferences persist without running a se
   expect(state.criteria).toMatchObject({salary_min: 125000, require_published_floor: true, excluded_title_terms: ['Night shift'],
     excluded_companies: ['Snowy Peaks'], preferred_companies: ['Paper Kite']});
 });
+
+test('uncertain matches stay visible unless the candidate opts out', async ({page}) => {
+  const state = await mockFinder(page, true);
+  await page.goto('/finder');
+  const settings = page.locator('summary').filter({hasText: 'Search settings'});
+  await settings.click();
+  const seniority = page.getByRole('button', {name: 'Exclude conflicting seniority signals'});
+  const region = page.getByRole('button', {name: 'Exclude uncertain regional eligibility'});
+  for (const choice of [seniority, region]) {
+    await expect(choice).toHaveAttribute('aria-pressed', 'false');
+    const saved = page.waitForResponse(r => r.url().endsWith('/finder/criteria') && r.request().method() === 'PUT');
+    await choice.click();
+    expect((await saved).ok()).toBe(true);
+  }
+  await page.reload();
+  await settings.click();
+  await expect(seniority).toHaveAttribute('aria-pressed', 'true');
+  await expect(region).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole("button", {name: "Find new jobs"}).click();
+  await expect.poll(() => state.criteria).toMatchObject({strict_seniority: true, strict_territory: true});
+});

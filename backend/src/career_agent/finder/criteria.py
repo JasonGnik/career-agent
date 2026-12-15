@@ -15,7 +15,7 @@ from ..profile_projection import country_name
 from ..tavily_search import BASIC_CREDIT_USD
 from .job_key import board_employer, company_slug
 from .employer_url import demo_board
-from .levels import LEVELS, RANK, highest, posting_level
+from .levels import LEVELS, RANK, highest, posting_level, secondary_levels, years_stage
 from .salary import annual_maximum, annual_minimum
 from .yaml_config import read_mapping
 
@@ -53,6 +53,8 @@ class Criteria(BaseModel):
     prefer_startups: bool = False
     preferred_companies: list[Term] = Field(default_factory=list)
     excluded_companies: list[Term] = Field(default_factory=list)
+    strict_seniority: bool = False
+    strict_territory: bool = False
     require_published_floor: bool = False
     salary_min: int | None = Field(default=None, ge=0)
     # Optional. Entry/Associate searches can veto a pay band that *starts* at or above this.
@@ -325,18 +327,52 @@ def years_limit(criteria: Criteria) -> int | None:
     return min((n for n in (maximum, criteria.max_years_required) if n is not None), default=None)
 
 
+def level_conflict(job, criteria: Criteria) -> str | None:
+    """Only dispute a native rank when at least one reading fits the search."""
+    selected = RANK.keys() & criteria.experience_levels
+    if not selected:
+        return None
+    native = posting_level(job)
+    if not native.evidence.startswith('site says '):
+        return None
+    accepts_tag = native.matches_selection(selected, '', ())
+    cap = LEVELS[native.level]
+    years = native.years
+    if years is not None:
+        stage = years_stage(years)
+        above_tag = cap is not None and years > cap and (accepts_tag or stage in selected)
+        early_floor = (not accepts_tag and native.level == 'Mid-Senior' and
+                       stage in {'Entry', 'Associate'} and
+                       (stage in selected or stage == 'Entry' and 'Associate' in selected))
+        if above_tag or early_floor:
+            return f'Site says {native.level}, minimum {years} year{"s" if years != 1 else ""}'
+    for other in secondary_levels(job):
+        alternate = other.level in selected or (other.level == 'Entry' and 'Associate' in selected)
+        if other.level != native.level and (accepts_tag or alternate):
+            return f'Site says {native.level}, {other.evidence.split(" · ")[0]}'
+    return None
+
+
 def level_rejection(job, criteria: Criteria) -> str | None:
     selected = RANK.keys() & criteria.experience_levels
     if not (criteria.experience_years is not None or selected or criteria.max_years_required is not None):
         return None
     assessment = posting_level(job)
+    limit = years_limit(criteria)
+    exceeds = limit is not None and assessment.years is not None and assessment.years > limit
+    # Personal numeric limits are independent of defaults inferred from a stage.
+    explicit = criteria.experience_years is not None or criteria.max_years_required not in (
+        None, LEVELS.get(highest(selected)))
+    if exceeds and explicit:
+        return f'requires {assessment.years} years (maximum {limit})'
+    if conflict := level_conflict(job, criteria):
+        return conflict if criteria.strict_seniority else None
     title = job.get('title') if isinstance(job, dict) else getattr(job, 'title', '')
     if not assessment.matches_selection(selected, title or '', [*criteria.target_roles, *criteria.seed_titles]):
         if assessment.level == 'Internship':
             return 'excluded employment type: internship'
         return f'{assessment.level}: {assessment.evidence}'
-    limit = years_limit(criteria)
-    if limit is not None and assessment.years is not None and assessment.years > limit:
+    if exceeds:
         return f'requires {assessment.years} years (maximum {limit})'
     return None
 
@@ -348,15 +384,21 @@ def rule_checks(job, criteria, today):
         checks.append(CriterionCheck(criterion=label, met=met, note=note[:240], source='rules'))
 
     if is_remote(job):
-        met = criteria.remote_ok and remote_region_match(job.location, criteria.remote_regions)
-        add('Location and remote work', met, 'Remote · hiring region unstated' if met is None else display_location(job.location) or 'Remote')
+        from .constraints import _workplace
+
+        (met, note), sites = _workplace(job, criteria)
+        if met is None and not any(site.country or site.region for site in sites):
+            note = 'Remote · hiring region unstated'
+        add('Location and remote work', met, note)
     else:
         known = job.location.strip().casefold() not in ('', 'unknown')
         met = location_match(job, criteria) if known else None
         if met is False and not site_named(job.location) and not onsite_evidence(job):
             met = None
         add('Location and remote work', met, display_location(job.location) or 'Location not stated')
-    if (limit := years_limit(criteria)) is not None:
+    if conflict := level_conflict(job, criteria):
+        add('Seniority', False if criteria.strict_seniority else None, conflict)
+    elif (limit := years_limit(criteria)) is not None:
         years = posting_level(job).years
         add(f'Up to {limit} years required',
             None if years is None else years <= limit,

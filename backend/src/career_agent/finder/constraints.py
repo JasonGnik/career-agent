@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from ..ats_locations import label_country
 from ..profile_import import STATE_ABBREVIATIONS, US_CODES
 from ..profile_projection import country_name
-from .criteria import OFFICE_DAYS, Criteria, JobRecord
+from .criteria import OFFICE_DAYS, Criteria, JobRecord, level_conflict
 from .preferences import (
     ALTERNATIVE_STATUS, AUTH_REQUIRED, CLEARANCE_REQUIRED, COUNTRY_ALIASES, NO_SPONSOR,
     SPONSOR_OFFERED, FinderPreferences, WorkAuthorization, citizenship_requirement, mandatory,
@@ -58,6 +58,15 @@ ISO_REGIONS = {
 }
 ISO_COUNTRIES = {code: name for region in ISO_REGIONS.values() for code, name in region.items()}
 ISO_COUNTRIES.update(il='israel', za='south africa', eg='egypt', ae='united arab emirates', ng='nigeria')
+# Keep dependent territories distinct from both a nationwide offer and a foreign location.
+TERRITORIES = {
+    'pr': ('puerto rico', US), 'gu': ('guam', US), 'vi': ('us virgin islands', US),
+    'as': ('american samoa', US), 'mp': ('northern mariana islands', US),
+    'gi': ('gibraltar', 'united kingdom'), 'bm': ('bermuda', 'united kingdom'),
+    'gp': ('guadeloupe', 'france'), 're': ('réunion', 'france'), 'mq': ('martinique', 'france'),
+}
+ISO_COUNTRIES.update({code: name for code, (name, _) in TERRITORIES.items()})
+PARENT = {name: parent for name, parent in TERRITORIES.values()}
 REGIONS = {name: set(region.values()) for name, region in ISO_REGIONS.items()}
 REGIONS['european union'] = REGIONS['europe'] - {
     'united kingdom', 'switzerland', 'norway', 'ukraine', 'serbia'}
@@ -102,7 +111,9 @@ class Place:
 
 def _country(token: str) -> str:
     name = COUNTRY_ALIASES_GEO.get(token, country_name(token).lower())
-    return name if name in COUNTRIES else ''
+    if token in TERRITORIES:
+        return ISO_COUNTRIES[token]
+    return name if name in COUNTRIES or name in PARENT else ''
 
 
 def _state(token: str) -> str:
@@ -145,7 +156,7 @@ def _place(parts: list[str]) -> Place:
 def _sites(text: str, codes: tuple[str, ...] = ()) -> list[Place]:
     """Consume city, subdivision and country together before reading the next office."""
     text = text.lower().replace('.', '')
-    text = re.sub(r'\b(?:work )?from anywhere (?:in|within)\b', '', text)
+    text = re.sub(r'\b(?:(?:work )?from )?anywhere (?:in|within)\b', '', text)
     text = re.sub(r'\s*\((?:(?:eastern|central|mountain|pacific) time|[ecmp][ds]?t|ce[st]+|gmt|bst)\)', '', text)
     text = re.sub(r'\b(united kingdom|united states)\s*\((?:uk|us|usa)\)', r'\1', text)
     text = re.sub(r'\b(?:fully remote|no remote|not remote|remote|hybrid|on[- ]?site|in[- ]office|work from home|'
@@ -204,10 +215,15 @@ def _posting_sites(location: str, codes: tuple[str, ...]) -> list[Place]:
     detailed = {s.country for s in sites if s.country and (s.city or s.state)}
     sites = [s for s in sites if s.country not in detailed or s.city or s.state]
     if codes:
+        # A parent country added by a feed does not widen a territory restriction.
+        parents = {PARENT[s.country] for s in sites if s.country in PARENT}
         # An unresolved office can be anywhere within the listed countries.
         known = [site for site in sites if site.country or site.region]
         represented = {site.country for site in known} if len(known) == len(sites) else set()
         countries = [ISO_COUNTRIES.get(code, code) for code in codes]
+        # A feed's list of hiring countries narrows a regional label.
+        known = [s for s in known if not s.region or s.region == 'world']
+        represented.update(parents)
         sites = known + [Place(country) for country in countries if country not in represented]
     return sites
 
@@ -239,12 +255,16 @@ def _overlap(site: Place, target: Place, remote: bool) -> bool | None:
 
 RESTRICTION = re.compile(
     r'\b(?:only available to candidates (?:residing|located|based) in|'
-    r'(?:must|required to) work from|work remotely from anywhere in|'
+    r'(?:must|required to) work (?:from|in)|work remotely from anywhere in|'
     r'(?:must|required to) (?:currently )?(?:live|reside|be (?:located|based)) (?:in|within)|'
+    r'(?:candidates|applicants) (?:must be )?(?:based|located) only in|'
+    r'(?:remote work|hiring|employment) (?:is )?(?:restricted|limited) to|'
+    r'remote\s*[-–—:](?=\s+[^.!;\n]{1,60}\bonly\b)|'
+    r'(?:we )?(?:can |are )?only hir(?:e|ing) (?:candidates |applicants )?(?:based |located )?in|'
     r'(?:open only to candidates (?:based |located )?in|only (?:hiring|open to candidates)|remote (?:only )?(?:within|in)|hiring (?:only in|limited to))'
     r'(?: in)?|(?:location|eligible states)\s*:)\s+(?:the )?([^.!;\n]{1,100})', re.I)
 EXCLUDED = re.compile(
-    r'\b(?:except(?: for)?|excluding|(?:cannot|do not|unable to) hire (?:candidates )?in|'
+    r'\b(?:except(?: for)?|excluding|(?:cannot|do not|unable to) hire (?:candidates )?(?:in|from)|'
     r'not (?:available|open) (?:to candidates )?in)\s+([^.!;\n)]{1,100})', re.I)
 OFFICE_SITE = re.compile(
     r'\b(?:hybrid in|based (?:in|out of|at)|work from) (?:our |the |an? )?'
@@ -332,15 +352,25 @@ def _arrangement(job: JobRecord, c: Criteria) -> tuple[Check, list[Place]]:
     location = ALTERNATIVES.sub('', job.location)
     codes = job.country_codes
     sites = _sites(location, codes)
+    restricted = bool(re.search(r'\bonly\b', location, re.I))
+    if restricted:
+        # Do not let a secondary country code widen an explicit “only” label.
+        explicit_sites = _sites(location)
+        if any(site.country or site.region for site in explicit_sites):
+            codes = ()
     if remote or not any(place.city for place in sites):
         for restriction in RESTRICTION.finditer(description):
+            if re.search(r'\b(?:not|never|no) $', description[max(0, restriction.start()-10):restriction.start()], re.I):
+                continue
             candidate = re.split(r'\s+(?:and (?:be|have|work)|to be|for this|at the time)\b',
                                  restriction[1], flags=re.I)[0]
             candidate = re.sub(r'^following states:\s*', '', candidate, flags=re.I)
             # Generic wording such as "must work from home" supplies no geography.
             if any(place.country or place.region for place in _sites(candidate)):
                 location, codes = candidate, ()
-                break
+                restricted = True
+                if not restriction[0].lower().startswith(('location', 'remote in', 'remote within')):
+                    break
     if not remote and not any(place.city for place in sites):
         office_site = OFFICE_SITE.search(description) or re.search(
             r'\b(?:role|position|job) is based in (?!our |the )([^.!;\n]{1,65})', description, re.I)
@@ -394,13 +424,28 @@ def _arrangement(job: JobRecord, c: Criteria) -> tuple[Check, list[Place]]:
             targets.append(Place(US, STATES[place.lower()]))
         else:
             targets.extend(_sites(place))
+    excluded = []
     if exclusion:
         excluded = _sites(exclusion[1])
-        if targets and all(any(_overlap(target, banned, False) for banned in excluded) for target in targets):
+        allowed = [t for t in targets if not any(_overlap(t, banned, False) for banned in excluded)]
+        if targets and not allowed:
             return (False, f'{note} · excludes {exclusion[1]}'), sites
-    results = [_overlap(site, target, remote) for site in sites for target in targets]
+        targets = allowed
+    results = []
+    territory = None
+    for site in sites:
+        for target in targets:
+            country_search = target.country and not (target.city or target.state)
+            overlap = _overlap(site, target, remote)
+            if country_search and PARENT.get(site.country) == target.country and not restricted:
+                territory = site.country
+            else:
+                results.append(overlap)
     if True in results:
         return (None if ambiguous else True, note), sites
+    if territory:
+        label = territory.upper() if len(territory) == 2 else territory.title()
+        return (False if c.strict_territory else None, f'Country eligibility unclear · {label}'), sites
     if not results or None in results or (not remote and c.open_to_relocation):
         return (None, note), sites
     return (False, note), sites
@@ -433,8 +478,9 @@ def _employment(job: JobRecord, requested: list[str]) -> Check:
 
 
 BASE = re.compile(r'\b(?:base (?:salary|pay|compensation)|salary)\b', re.I)
-VARIABLE_PAY = re.compile(r'\b(?:ote|on[- ]target earnings|total compensation)\b', re.I)
-EXTRA = re.compile(r'\b(?:ote|on[- ]target earnings|total compensation|bonus(?:es)?|equity|benefits?|'
+VARIABLE_PAY = re.compile(r'\b(?:ote|on[- ]target earnings|total (?:cash )?comp(?:ensation)?|'
+                          r'total pay|compensation package|all[- ]in (?:pay|compensation))\b', re.I)
+EXTRA = re.compile(VARIABLE_PAY.pattern + r'|\b(?:bonus(?:es)?|equity|benefits?|'
                    r'commission|stipend|allowance|insurance|401k)\b', re.I)
 
 
@@ -468,15 +514,13 @@ def _pay(job: JobRecord, us: bool) -> tuple[float | None, float | None]:
         return [clause for line in joined for clause in re.split(r';|(?<=[.!?])\s+', line)]
 
     bands = []
-    variable_only = False
+    variable = VARIABLE_PAY.search(job.description) or VARIABLE_PAY.search(job.salary or '')
     for line in lines(job.description):
         if not re.search(r'[$€£]|\bUSD\b', line, re.I):
             continue
         if BASE.search(line):
             bands.append(line)
-        elif VARIABLE_PAY.search(line):
-            variable_only = True
-    use_structured = not bands and not variable_only
+    use_structured = not bands and not variable
     for line in lines(job.salary or ''):
         if BASE.search(line) or use_structured:
             bands.append(line)
@@ -618,6 +662,8 @@ def _eligibility(job: JobRecord, sites: list[Place], prefs: FinderPreferences) -
 def constraints(job: JobRecord, criteria: Criteria, preferences: FinderPreferences) -> list[tuple[bool | None, str]]:
     workplace, sites = _workplace(job, criteria)
     checks = [workplace]
+    if conflict := level_conflict(job, criteria):
+        checks.append((False if criteria.strict_seniority else None, conflict))
     if requested := getattr(criteria, 'employment_types', []):
         checks.append(_employment(job, requested))
     ceiling = criteria.associate_pay_ceiling if criteria.entry_or_associate_only else None
@@ -630,8 +676,13 @@ def constraints(job: JobRecord, criteria: Criteria, preferences: FinderPreferenc
             else:
                 checks.append((low >= floor, f'Annual USD base minimum ${low:,.0f} · floor ${floor:,}'))
         elif criteria.salary_min:
-            checks.append((None, 'Annual USD base maximum unclear') if high is None else
-                          (high >= criteria.salary_min, f'Annual USD base maximum ${high:,.0f} · floor ${criteria.salary_min:,}'))
+            if high is None:
+                variable = VARIABLE_PAY.search(job.salary or '') or VARIABLE_PAY.search(job.description)
+                checks.append((None, 'Total compensation listed, base unclear' if variable else
+                               'Annual USD base maximum unclear'))
+            else:
+                checks.append((high >= criteria.salary_min,
+                               f'Annual USD base maximum ${high:,.0f} · floor ${criteria.salary_min:,}'))
         if ceiling:
             checks.append((None, 'Annual USD base minimum unclear') if low is None else
                           (low < ceiling, f'Annual USD base starts at ${low:,.0f} · ceiling ${ceiling:,}'))

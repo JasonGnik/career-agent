@@ -87,6 +87,8 @@ class Selections(BaseModel):
     excluded_title_terms: list[Term] = Field(default_factory=list)
     excluded_companies: list[Term] = Field(default_factory=list)
     preferred_companies: list[Term] = Field(default_factory=list)
+    strict_seniority: bool = False
+    strict_territory: bool = False
     require_published_floor: bool = False
     salary_min: int = Field(default=0, ge=0, le=300000)
     posted_within_days: int | None = Field(default=None, ge=0)
@@ -176,6 +178,7 @@ def derive(s: Selections) -> Criteria:
                     experience_years=s.experience_years, years_tolerance=s.years_tolerance,
                     employment_types=s.employment_types, open_to_relocation=s.open_to_relocation,
                     excluded_title_terms=s.excluded_title_terms, salary_min=s.salary_min or None,
+                    strict_seniority=s.strict_seniority, strict_territory=s.strict_territory,
                     require_published_floor=s.require_published_floor,
                     excluded_companies=s.excluded_companies, preferred_companies=s.preferred_companies, prefer_startups=s.prefer_startups,
                     experience_levels=s.experience_levels, selection_guidance=guidance,
@@ -227,6 +230,7 @@ def migrate(c: Criteria) -> Selections:
                       excluded_title_terms=unique(c.excluded_title_terms), excluded_companies=unique(c.excluded_companies),
                       preferred_companies=unique(c.preferred_companies),
                       auto_apply_only=c.auto_apply_only, prefer_startups=c.prefer_startups, salary_min=salary,
+                      strict_seniority=c.strict_seniority, strict_territory=c.strict_territory,
                       require_published_floor=c.require_published_floor,
                       posted_within_days=c.posted_within_days, preferred_posting_days=c.preferred_posting_days,
                       routes=[r for r in c.enabled_routes if r in ROUTES])

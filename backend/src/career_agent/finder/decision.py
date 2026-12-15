@@ -3,7 +3,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 
 from .constraints import RESTRICTION, _workplace, constraints
-from .criteria import Criteria, JobRecord, exclusion, level_rejection
+from .criteria import Criteria, JobRecord, exclusion, level_conflict, level_rejection
 from .fit import fit_score
 from .levels import posting_level
 from .preferences import FinderPreferences
@@ -82,7 +82,7 @@ def _decide(job: JobRecord, criteria: Criteria, today: date, preferences: Finder
         (matches if matched else unknowns).append(evidence)
     if reason := level_rejection(job, criteria):
         return cut(reason)
-    if criteria.experience_levels or criteria.experience_years is not None:
+    if (criteria.experience_levels or criteria.experience_years is not None) and not level_conflict(job, criteria):
         level = posting_level(job)
         if level.evidence:
             matches.append(level.evidence)

@@ -24,9 +24,12 @@ def search(*levels: str, **settings) -> Criteria:
     (('Entry', 'Director'), 'Internship', False),
     ((), 'Executive', True),
 ])
-def test_selected_levels_follow_the_site_even_when_title_conflicts(levels, tag, fits):
+def test_site_level_or_conflicting_title_can_make_a_role_plausible(levels, tag, fits):
     job = dict(title='Senior Engineer', site_seniority=tag)
-    assert (level_rejection(job, search(*levels)) is None) is fits
+    dispute = levels == ('Mid-Senior',) and tag in ('Junior', 'Director')
+    assert (level_rejection(job, search(*levels)) is None) is (fits or dispute)
+    if dispute:
+        assert level_rejection(job, search(*levels, strict_seniority=True))
 
 
 @pytest.mark.parametrize(('title', 'description', 'level'), [

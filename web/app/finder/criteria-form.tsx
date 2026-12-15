@@ -126,6 +126,13 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
                 if (e.target.validity.valid) update('years_tolerance', e.target.value === '' ? undefined : e.target.valueAsNumber);
               }} /></label>
         </Group>
+        <Group label="Unclear requirements">
+          <small className="finder-muted">Show uncertain matches as Maybe unless you exclude them here.</small>
+          <Chip label="Exclude conflicting seniority signals" pressed={!!s.strict_seniority}
+            onClick={() => persist({...s, strict_seniority: !s.strict_seniority})} />
+          <Chip label="Exclude uncertain regional eligibility" pressed={!!s.strict_territory}
+            onClick={() => persist({...s, strict_territory: !s.strict_territory})} />
+        </Group>
         <Group label="Minimum pay">
           {amounts.map(pay => <Chip key={pay} label={payLabel(pay)} pressed={pay === s.salary_min}
             onClick={() => { setCustomPay(false); void persist({...s, salary_min: pay}); }} />)}
