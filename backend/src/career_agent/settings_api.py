@@ -26,6 +26,7 @@ FIELDS = {
     'model_provider': 'CAREER_MODEL_PROVIDER',
     'live_enabled': 'CAREER_ALLOW_LIVE',
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
+    'gemini_api_key': 'GEMINI_API_KEY',
     'openai_api_key': 'OPENAI_API_KEY',
     'tavily_api_key': 'TAVILY_API_KEY',
     'run_cap_usd': 'CAREER_RUN_CAP_USD',
@@ -40,6 +41,7 @@ class Changes(StrictModel):
     live_enabled: StrictBool | None = None
     confirm_live: StrictBool = False
     anthropic_api_key: SecretStr | None = None
+    gemini_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
     run_cap_usd: Amount | None = None
@@ -54,6 +56,7 @@ class PublicSettings(StrictModel):
     model: str
     openai_model: str
     anthropic_key_set: bool
+    gemini_key_set: bool
     openai_key_set: bool
     tavily_key_set: bool
     run_cap_usd: float | None
@@ -145,6 +148,7 @@ def settings_router(store):
             model=values['CAREER_OPPORTUNITY_MODEL'],
             openai_model=values['CAREER_OPENAI_MODEL'],
             anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),
+            gemini_key_set=bool(values['GEMINI_API_KEY'].strip()),
             openai_key_set=bool(values['OPENAI_API_KEY'].strip()),
             tavily_key_set=bool(values['TAVILY_API_KEY'].strip()),
             run_cap_usd=amount(values['CAREER_RUN_CAP_USD']),
@@ -187,7 +191,9 @@ def settings_router(store):
                     values[key] = effective[key] = default
         if enable_live or (setup and effective.get('CAREER_ALLOW_LIVE') == '1'):
             state = readiness(resolve_settings(effective), require_search=False)
-            if not state['ready']:
+            voice_only = effective.get('GEMINI_API_KEY') and state['missing'] in (
+                ['Anthropic API key'], ['OpenAI API key'])
+            if not state['ready'] and not voice_only:
                 raise HTTPException(422, 'Check your provider settings. ' + ', '.join(state['missing']))
         run = amount(effective.get('CAREER_RUN_CAP_USD', ''))
         total = amount(effective.get('CAREER_TOTAL_CAP_USD', ''))

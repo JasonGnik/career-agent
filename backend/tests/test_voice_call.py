@@ -1,0 +1,103 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from career_agent.api import LOCAL_SCOPE, create_app
+from career_agent import voice_provider, config
+from career_agent.finder.queue import saved_settings
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'ROOT', tmp_path)
+    for key in (*config.KEYS, 'CAREER_CONFIG_ENV_ONLY'):
+        monkeypatch.delenv(key, raising=False)
+    with TestClient(create_app(tmp_path)) as client:
+        yield client
+
+
+def record(client, answers=None, asked=(), manual=()):
+    rows = [{'field': k, 'value': v if isinstance(v, str) else json.dumps(v)} for k, v in (answers or {}).items()]
+    result = client.post('/profile/voice/turn', json=dict(answers=rows, asked=asked, manual=manual))
+    result.raise_for_status()
+    data = result.json()
+    return data['draft'], json.loads(data['guidance'])
+
+
+def test_live_consent_server_only_key_and_resume_prompt(client, monkeypatch):
+    route = '/profile/voice/session'
+    payload = dict(provider='gemini')
+    assert client.post(route, json=payload).status_code == 403
+    result = client.patch('/settings', json=dict(gemini_api_key='fixture-private', live_enabled=True, confirm_live=True))
+    assert result.status_code == 200 and 'fixture-private' not in result.text
+    assert client.get('/profile/voice').json() == dict(live_enabled=True, gemini=True, openai=False)
+    assert client.post(route, json=dict(provider='openai')).status_code == 409
+    record(client, {'years.experience': 2}, manual=['phone'])
+
+    async def connect(provider, key, prompt, tool):
+        assert provider == 'gemini' and key == 'fixture-private'
+        assert tool['name'] == 'record_turn'
+        assert '"years.experience": 2' in prompt and '"manual_do_not_ask": ["phone"]' in prompt
+        return dict(token='short-lived')
+
+    monkeypatch.setattr(voice_provider, 'create_session', connect)
+    assert client.post(route, json=payload).json() == dict(token='short-lived')
+    assert client.post(route, json=payload, headers={'Origin': 'https://example.org'}).status_code == 403
+
+
+def test_handoff_survives_pause_and_accepts_late_answer(client):
+    data, status = record(client, {'years.experience': 2, 'years.stretch': 3, 'picks': -1}, asked=['picks'])
+    assert status['saved'] == {'years.experience': 2, 'years.stretch': 3}
+    assert status['invalid'] == ['picks'] and not data['manual']
+    data, status = record(client, asked=['picks'], manual=['phone'])
+    assert 'picks' not in status['remaining']
+    assert set(client.get('/profile/intake').json()['manual']) == {'phone', 'picks'}
+    data, status = record(client, {'picks': 5, 'years.experience': 2.5, 'years.stretch': 2.5})
+    assert data['manual'] == ['phone']
+    assert data['values']['years.experience'] == 2.5
+    assert not data['turns'] and not data['confirmed']
+    assert client.post('/profile/intake', json={'confirm': True}).status_code == 422
+
+
+def test_conflicting_answers_require_review_even_after_handoff(client):
+    values = {'travel.cut_above': 't0_10', 'travel.rank_lower_above': 't26_40'}
+    for _ in range(2):
+        data, status = record(client, values, asked=list(values))
+    assert 'travel.rank_lower_above' in data['issues']
+    assert 'travel.rank_lower_above' in status['manual_do_not_ask']
+    corrected = client.post('/profile/intake', json={'edits': {'travel.rank_lower_above': 't0_10'}}).json()
+    assert not corrected['manual'] and not corrected['issues']
+
+
+def test_review_is_the_only_publish_step(client):
+    store = client.app.state.store
+    truth = {
+        'legal_name': 'River Example', 'email': 'river@example.org', 'phone': '3125550198',
+        'city': 'Chicago', 'experience_summary': 'I test web applications.',
+        'families.wanted': ['qa_test_engineer'], 'levels.keep': ['associate'],
+        'employment_types': ['full_time'], 'years.experience': 2, 'years.stretch': 3,
+        'degree.held': 'none', 'locations.tiers': [['remote_us'], ['chicago_il']],
+        'work_modes': ['remote', 'hybrid'], 'pay.minimum_annual_usd': 90000,
+        'travel.cut_above': 't11_25', 'travel.rank_lower_above': 't0_10',
+        'work_authorization.status': 'us_citizen', 'work_authorization.needs_sponsorship': False,
+        'clearance.held': 'none', 'clearance.will_obtain': True, 'start_date': '2030-06-12',
+        'notice_period': 'two weeks', 'willing_to_relocate': False, 'picks': 10, 'period': 'week',
+        'salary_expectation': 110000, 'management_experience': 'none', 'skills': ['SQL'], 'domains': ['Retail'],
+    }
+    data, status = record(client, truth)
+    assert not data['missing'] and not data['issues'] and not data['rejected']
+    assert not data['call_complete'] and status['remaining']
+    data, status = record(client, manual=status['remaining'])
+    assert data['call_complete'] and not status['remaining']
+    assert not store.get(LOCAL_SCOPE, 'settings', 'finder_profile')
+    assert not client.get('/profile').json()['application_profile']['salary_expectation']
+    client.post('/profile/intake', json={'edits': {'salary_expectation': 115000}}).raise_for_status()
+    client.post('/profile/intake', json={'confirm': True}).raise_for_status()
+    result = client.get('/profile/intake').json()
+    truth['salary_expectation'] = 115000
+    assert {k: result['values'].get(k) for k in truth} == truth
+    profile = saved_settings(store, LOCAL_SCOPE).rule_profile
+    assert profile.years.experience == 2 and profile.years.stretch == 3
+    assert profile.pay.minimum_annual_usd == 90000
+    assert client.get('/profile').json()['application_profile']['salary_expectation']['amount'] == 115000

@@ -4,7 +4,7 @@ import re
 
 from pydantic import Field
 
-from . import application_intake, form_questions, onboarding
+from . import application_intake, form_questions, onboarding, voice_call, voice_resume
 from .applications import _write
 from .career_interview import _answer_fact, known_values
 from .finder.rule_profile import PLACES, Profile
@@ -178,17 +178,22 @@ def _save(db, store, scope, values, profile, stamp, questions):
     publish(db, scope, profile, store.get(scope, 'settings', 'finder_criteria'), values['picks'], values['period'], stamp)
 
 
-def interview(store, scope, turn=None):
+def interview(store, scope, turn=None, *, voice=None, resume=None):
+    if voice or resume:
+        turn = Turn()
     with store.db() as db:
         if turn:
             db.execute('BEGIN IMMEDIATE')
         saved = store.get(scope, 'settings', 'interview') or {}
+        staged = resume or saved.get('resume')
+        document = staged['document'] if staged else store.get(scope, 'settings', 'finder_resume') or {}
         facts = onboarding.interview_facts(store, scope)
         base = _prefill(facts, store.get(scope, 'settings', 'weekly_target'))
         saved_replies = {k.removeprefix('application.response.'): v for k, v in known_values(facts).items()
                          if k.startswith(form_questions.PREFIX)}
         questions = form_questions.open_questions(store, scope, {**saved_replies, **saved.get('edits', {})})
-        history = application_intake.history_fields({**base, **saved.get('edits', {})})
+        imported = staged['values'] if staged else {}
+        history = application_intake.history_fields({**base, **imported, **saved.get('edits', {})})
         fields = {**FIELDS, **history, **questions}
         edits = {k: v for k, v in saved.get('edits', {}).items() if k in fields}
         base.update({k: v for k, v in saved_replies.items() if k in questions})
@@ -204,6 +209,9 @@ def interview(store, scope, turn=None):
                     base[key] = value
         invalid = {k: v for k, v in saved.get('invalid', {}).items() if k in fields}
         deferred = saved.get('deferred', [])
+        rejected = []
+        if voice:
+            turn.edits, rejected = voice_call.notes(voice, fields, _validate)
         proposals = {}
         changed = {}
         if turn:
@@ -223,8 +231,8 @@ def interview(store, scope, turn=None):
                         field = previous[0]
                         if field in ('city', 'phone', 'email', 'locations.tiers') or FIELDS[field]['kind'] == 'number':
                             focus = field
-                spoken, unclear = interpret(turn.text, focus, {**base, **edits})
-                history.update(application_intake.history_fields([*spoken, *unclear]))
+                spoken, unclear = interpret(turn.text, focus, {**base, **imported, **edits})
+                history.update(application_intake.history_fields([*spoken, *unclear, *turn.edits]))
                 fields.update(history)
             proposals = {**spoken, **turn.edits}
             if turn.focus and (SKIP.search(turn.text) or (spoken and turn.focus not in spoken)):
@@ -258,7 +266,11 @@ def interview(store, scope, turn=None):
             edits = {k: v for k, v in edits.items() if k in fields}
             base = {k: v for k, v in base.items() if k in fields}
             invalid = {k: v for k, v in invalid.items() if k in fields}
-        values = {**DEFAULTS, **base, **edits}
+        if staged:
+            voice_resume.reconcile(imported, {**base, **edits, **changed})
+            if resume:
+                changed.update(imported)
+        values = {**DEFAULTS, **base, **imported, **edits}
         reasons = {k: rule[1] for k, rule in DEFAULT_RULES.items() if k not in edits and k not in base}
         if 'experience_summary' not in values and values.get('previous_title') and values.get('previous_company'):
             values['experience_summary'] = values['previous_title'] + ' at ' + values['previous_company']
@@ -278,7 +290,10 @@ def interview(store, scope, turn=None):
         if deferred:
             missing = [k for k in missing if k not in deferred] + [k for k in deferred if k in missing]
         optional = [k for k in fields if k not in values and (k in OPTIONAL or k in questions)]
-        confirmed = bool(saved.get('confirmed') and not changed and not missing and not issues)
+        pending = voice_call.gaps(missing, issues, optional)
+        attempts = voice_call.progress(saved.get('attempts', {}), voice, pending, rejected)
+        manual = [key for key in pending if attempts.get(key) == 2]
+        confirmed = bool(saved.get('confirmed') and not staged and not changed and not missing and not issues)
         profile = None
         if not missing and not issues:
             previous = store.get(scope, 'settings', 'finder_profile') or {}
@@ -294,11 +309,17 @@ def interview(store, scope, turn=None):
                 if not profile:
                     raise ValueError('Finish the missing answers and resolve any conflicts first.')
                 if not confirmed:
+                    if staged:
+                        voice_resume.publish_resume(db, scope, staged, stamp)
+                        staged = None
                     _save(db, store, scope, values, profile, stamp, questions)
                 edits = {k: v for k, v in edits.items() if k in ('display_name', 'summary')}
                 confirmed = True
             _write(db, scope, 'settings', 'interview', dict(
-                turns=turns, edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
+                resume=staged,
+                attempts=attempts, turns=turns, edits=edits, invalid=invalid, confirmed=confirmed, deferred=[k for k in deferred if k in missing]), stamp)
         fields = {k: dict(v, reason=reasons[k]) if k in reasons else v for k, v in fields.items()}
-        return dict(fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
+        return dict(resume_name=document.get('name'), resume_fields=list(imported),
+                    manual=manual, call_complete=len(pending) == len(manual), rejected=rejected,
+                    fields=fields, edited=list(edits), values=values, missing=missing, optional=optional, issues=issues,
                     confirmed=confirmed, changed=list(changed), profile=profile, turns=turns)
