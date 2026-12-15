@@ -172,3 +172,7 @@ def test_clearance_requirements_and_willingness_are_separate_from_current_status
     reply = ('The job requires US citizenship, an active secret clearance. '
              'I have no clearance. I am willing to obtain a higher clearance.')
     assert extract(reply) == {'clearance.held': 'none', 'clearance.will_obtain': True}
+
+
+def test_asr_hyphen_before_another_label_preserves_the_phone():
+    assert extract('My number is 312-555-0102-email-pat-at-example.org')['phone'] == '3125550102'

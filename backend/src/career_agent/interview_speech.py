@@ -33,6 +33,7 @@ def _email(match):
 def normalize_speech(text):
     text = re.sub(r'\b(?:reach|email|contact) me at (?=\S+ at )', 'email ', text, flags=re.I)
     text = re.sub(r"\b(?:i'm|i am) at (?=\S+ at )", '', text, flags=re.I)
+    text = re.sub(r'(?<=\d)-(?=email\b|phone\b|address\b)', '. ', text, flags=re.I)
     text = ADDRESS.sub(_email, text)
     text = re.sub(r'\b(salary),\s+(expectation)\b', r'\1 \2', text, flags=re.I)
     text = re.sub(r'\b(minimum salary|salary expectation|minimum pay|expected salary)[.,] +(?=\$?\d)',

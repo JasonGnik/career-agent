@@ -131,6 +131,6 @@ The renderer expands phone digits, email punctuation and salary shorthand. It ke
 | Text | bae1dd2 | 410 | 1 | 10 | 0 | 21 | 0 |
 | Text | Round 3 | 412 | 0 | 9 | 0 | 22 | 0 |
 | Speech | bae1dd2 | 343 | 20 | 58 | 0 | 17 | 27 |
-| Speech | Round 3 | 361 | 10 | 50 | 0 | 21 | 0 |
+| Speech | Round 3 | 362 | 10 | 49 | 0 | 21 | 0 |
 
 The five-speaker subset improved from 96 to 98 of 98 on text and from 84 to 89 on speech. Missing or substituted names, digits and email separators still require review. This measures field recovery on synthetic speech in quiet conditions. Browser microphone quality, background noise and human accents remain unmeasured.
