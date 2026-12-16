@@ -21,15 +21,22 @@ export default function SettingsPage() {
       </CommandBar>
       <main className="settings-page">
         <h1>Settings</h1>
-        {!settings && <p role={error ? 'alert' : 'status'}>{error || 'Loading settings…'}</p>}
+        {error && <p role="alert">{error} <button onClick={() => location.reload()}>Try again</button></p>}
+        {!settings && !error && <p role="status">Loading settings…</p>}
+        {settings && <nav className="settings-links" aria-label="Settings sections">
+          <a href="#models">Models &amp; spending</a>
+          <a href="#letters">Cover letter</a>
+          <a href="#gmail">Gmail</a>
+          <Link href="/interview#review">Profile answers <ArrowUpRight size={16} aria-hidden /></Link>
+          <Link href="/preferences">Job preferences and feedback <ArrowUpRight size={16} aria-hidden /></Link>
+          <Link href="/interview#automation">Daily apply cap and automation <ArrowUpRight size={16} aria-hidden /></Link>
+        </nav>}
         {settings && <div className="settings-columns">
           <ProviderForm settings={settings} onSettings={setSettings} />
           <aside>
             <LetterSettings />
             <Transfer />
             <Gmail settings={settings} />
-            <Link href="/preferences">Job preferences and feedback <ArrowUpRight size={17} aria-hidden /></Link>
-            <Link href="/interview#automation">Daily apply cap and automation <ArrowUpRight size={17} aria-hidden /></Link>
           </aside>
         </div>}
       </main>

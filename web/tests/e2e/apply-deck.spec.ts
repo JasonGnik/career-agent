@@ -3,7 +3,7 @@ import type {Card} from '../../app/apply/state';
 
 test.beforeEach(async ({page}) => {
   await page.route('**/api/apply-deck/missing-facts*', r => r.fulfill({json:{facts:[]}}));
-  await page.route('**/api/state', r => r.fulfill({json:{applications:[]}}));
+  await page.route('**/api/applications/history', r => r.fulfill({json:{applications:[]}}));
   await page.route('**/api/apply-deck/intake', r => r.fulfill({json:{answers:[], template:'Dear {company}'}}));
   await page.route('**/api/apply-deck/*/manual-materials', r => r.fulfill({json:{answers:{}, letter:''}}));
 });
@@ -222,7 +222,7 @@ test('Workday email verification displays the pause and resumes without a second
   await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:card.status}}));
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Yes — Apply',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Yes, fill only',exact:true})).toHaveCount(0);
   await expect(page.getByRole('alert').filter({hasText:'Verification required'})).toContainText(reason);
   card.status = 'filling';
   card.reason = '';
@@ -316,7 +316,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(proposal.getByRole('heading',{name:'City'})).toBeVisible();
   await expect(posting).toBeHidden();
   await expect(page.getByRole('region',{name:'Application pipeline'})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Yes — Apply',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Yes, fill only',exact:true})).toBeDisabled();
   await expect(proposal.getByRole('heading',{name:'Travel availability'})).toBeVisible();
   await proposal.getByText('Review notes', {exact:true}).last().click();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
@@ -328,7 +328,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await proposal.getByRole('button',{name:'Back to questions'}).click();
   await proposal.getByRole('textbox', {name:'City', exact:true}).fill('Sample City');
   await expect(page.getByRole('meter')).toHaveCount(0);
-  await page.getByRole('button',{name:'Yes — Apply',exact:true}).click();
+  await page.getByRole('button',{name:'Yes, fill only',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
   await expect(page.getByText('1 of 1')).toBeInViewport();
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveCount(0);
@@ -438,7 +438,7 @@ test('tracker separates dry runs, unconfirmed attempts and confirmed submissions
     {id:'second',status:submitted ? 'submitted' : 'filling',job:{title:'Engineer',company:'Sample Studio',ats:'ashby'}},
     uncertain,
   ]}}));
-  await page.route('**/api/state', r => r.fulfill({json:{
+  await page.route('**/api/applications/history', r => r.fulfill({json:{
     application_tracker:{daily:[{date:'2026-06-01',submitted:0,dry_run_filled:1},{date:'2026-06-03',submitted:1,dry_run_filled:0}],cost_usd:.024},
     applications:[{id:'demo',job_id:'demo',job:{title:'Analyst',company:'Example Studio'},status:'dry_run_filled',
       cost_usd:.012,events:[],screenshot:'/apply-deck/1/screenshot'},
@@ -593,12 +593,12 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
     cards.find(c => c.finder_id === id)!.status = body.action === 'accept' ? 'filling' : 'rejected_by_user';
     return r.fulfill({json:{status:'ok'}});
   });
-  await page.route('**/api/state', r => r.fulfill({json:{applications:[]}}));
+  await page.route('**/api/applications/history', r => r.fulfill({json:{applications:[]}}));
   await page.goto('/apply');
   await expect(page.getByRole('heading', {name:'No cards to review.'})).toBeVisible();
   await expect(page.getByText('An old job')).toHaveCount(0);
   await expect(page.getByRole('meter')).toHaveCount(0);
-  const yes = page.getByRole('button', {name:'Yes — Apply', exact:true});
+  const yes = page.getByRole('button', {name:'Yes, fill only', exact:true});
   await expect(yes).toHaveCount(0);
   releasePrep();
   await expect(page.getByText('Preparing your applications…')).toBeVisible();
@@ -632,7 +632,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(page.getByRole('heading',{name:'Fill in progress (2)'})).toBeVisible();
   await expect(page).toHaveURL(/\/tracker$/);
   await expect(pipeline).toBeVisible();
-  expect(await theme()).toBe('#0c0c0c');
+  expect(await theme()).toBe('#0b0b0c');
 });
 
 test('manual application waits for Yes before drafting', async ({page}) => {
@@ -804,7 +804,7 @@ test('Y requests the draft immediately and keeps it for review before applying',
   await expect(page.getByRole('button', {name:'Yes, draft answers'})).toBeVisible();
   expect(drafts).toBe(0);
   await page.keyboard.press('y');
-  await expect(page.getByRole('button', {name:/Yes .* Apply/})).toBeVisible();
+  await expect(page.getByRole('button', {name:/Yes, fill only/})).toBeVisible();
   expect(drafts).toBe(1);
   expect(decisions).toBe(0);
 });
@@ -907,7 +907,7 @@ test('weekly target rejects a stale tab after polling and requires reopening to 
     return route.fulfill({json:{limit:weekly.limit, revision:weekly.revision}});
   });
   await second.route('**/api/apply-deck/missing-facts*', r => r.fulfill({json:{facts:[]}}));
-  await second.route('**/api/state', r => r.fulfill({json:{applications:[]}}));
+  await second.route('**/api/applications/history', r => r.fulfill({json:{applications:[]}}));
   await second.route('**/api/apply-deck/intake', r => r.fulfill({json:{answers:[], template:''}}));
 
   for (const tab of [page, second]) {

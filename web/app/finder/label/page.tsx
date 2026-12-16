@@ -56,7 +56,7 @@ export default function LabelPage() {
 
   return <>
     <TopBar context={<><span>Label jobs{total ? ' · ' + counter : ''}</span>
-      <nav className="home-nav"><Link href="/finder">Finder</Link></nav></>} />
+      <nav className="home-nav"><Link href="/finder?view=applications">Back to search plan</Link></nav></>} />
     <main className="rv-stage">
       {!batch && <div className="rv-card" role="status">{error || 'Loading labeling deck…'} {error &&
         <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}

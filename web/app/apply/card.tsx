@@ -154,9 +154,10 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   useImperativeHandle(canLeave, () => () => !busy && (!dirty || window.confirm('Discard unsaved edits to this card?')));
   const unanswered = questions.filter(f => !values[f.id] ||
     (!Object.hasOwn(edits,f.id) && card.answers?.[f.id]?.source === 'choice proposal'));
-  const missing = new Set([...summary.missing, ...unanswered].map(f => f.alternative_group || f.id)).size;
+  const missing = new Set(summary.missing.map(f => f.alternative_group || f.id)).size;
   const answerLabel = summary.filled + (summary.filled === 1 ? ' answer drafted' : ' answers drafted');
-  const missingLabel = missing + (missing === 1 ? ' missing fact' : ' missing facts');
+  const missingLabel = missing ? missing + (missing === 1 ? ' missing fact' : ' missing facts')
+    : unanswered.length ? unanswered.length + ' to review' : 'No missing facts';
   const needsDraft = card.draft_pending && !dirty;
   function approve() {
     if (needsDraft) {
@@ -331,7 +332,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           </div>
           {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
           <Button className="graphite-yes" disabled={busy || requiresLive || (!needsDraft && !!panel && !!summary.missing.length)} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
-            {needsDraft ? 'Yes, draft answers' : waiting ? 'Continue application' : 'Yes — Apply'} <kbd aria-hidden="true">Y</kbd></Button>
+            {needsDraft ? 'Yes, draft answers' : waiting ? 'Continue application' : live ? 'Yes — Apply' : 'Yes, fill only'} <kbd aria-hidden="true">Y</kbd></Button>
         </div>}
     </footer>
   </article>;

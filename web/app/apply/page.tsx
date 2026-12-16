@@ -45,11 +45,19 @@ export default function ApplyPage() {
     } catch (e) {if (id === generation.current) setError(e instanceof Error ? e.message : 'Could not load deck.');}
   },[]);
   const refresh = useCallback(() => load(), [load]);
+  const awaitingWork = !!(data?.counts.preparing || data?.counts.filling ||
+    ['queued', 'running'].includes(data?.finder_run?.status ?? '') ||
+    data?.pipeline?.some(item => ['preparing', 'filling'].includes(item.status)));
   useEffect(() => {
     setSelectedId(Number(new URLSearchParams(location.search).get('card')) || undefined);
     const initial = setTimeout(() => void refresh(), 0);
+    return () => {clearTimeout(initial); generation.current++;};
+  }, [refresh]);
+  useEffect(() => {
+    let checking = false;
     const timer = setInterval(async () => {
-      if (deciding.current) return;
+      if (checking || deciding.current || document.hidden) return;
+      checking = true;
       const start = generation.current;
       try {
         const result = await api<{version:string}>('/apply-deck/version');
@@ -58,10 +66,12 @@ export default function ApplyPage() {
         else setError(message => message === 'Could not check for queue updates.' ? '' : message);
       } catch {
         if (start === generation.current) setError('Could not check for queue updates.');
+      } finally {
+        checking = false;
       }
-    }, 4000);
-    return () => {clearTimeout(initial); clearInterval(timer); generation.current++;};
-  },[refresh]);
+    }, awaitingWork ? 750 : 4000);
+    return () => clearInterval(timer);
+  }, [refresh, awaitingWork]);
   function targetSaved(target: {limit: number; revision: number}) {
     setData(current => current?.weekly && current.weekly.revision < target.revision
       ? {...current, weekly: {...current.weekly, daily_limit: undefined, ...target}} : current);
@@ -154,7 +164,7 @@ export default function ApplyPage() {
           <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
           {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved} onConflict={refresh}/>}
           {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
-          {card && <span>N no · Y apply · A answers · M missing fact · J full posting · Esc close</span>}
+          {card && <span>N no · Y yes · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}
         {!!receipts.length && <Link className="review-receipts" href="/tracker">{receipts.length} awaiting email verification ↗</Link>}
       </div>

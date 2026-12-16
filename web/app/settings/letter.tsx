@@ -30,7 +30,7 @@ export function LetterSettings() {
     }
   }
 
-  return <form className="settings-panel" onChange={() => setSaved(false)} onSubmit={event => {
+  return <form id="letters" className="settings-panel" onChange={() => setSaved(false)} onSubmit={event => {
     event.preventDefault();
     void save();
   }}>

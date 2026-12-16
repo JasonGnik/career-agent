@@ -70,7 +70,7 @@ function Resume({ data, upload }: { data: Intake; upload: (file: File) => void }
       </label>
       <button className="pill" onClick={() => show(true)}><Clipboard size={17}/>Paste résumé</button>
     </div>}
-    <small>PDF, DOCX, TXT or Markdown · Up to 5 MB</small>
+    <small>PDF, DOCX, TXT or Markdown · Up to 5 MB. Use PDF for application attachments.</small>
   </>;
 }
 
@@ -200,6 +200,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
               : <Choice {...control} id={id} />}
             {id === 'willing_to_relocate' && values.willing_to_relocate === false && places.includes('anywhere') &&
               <p role="alert">Go back and replace Anywhere with the places you can work without moving.</p>}
+            {id.startsWith('eeo_') && <small>Optional. Skipping keeps any answers you already saved.</small>}
             {optional && !id.startsWith('eeo_') && <small>Optional · Next skips this question.</small>}
           </CurrentQuestion>
         </motion.fieldset>
@@ -211,6 +212,8 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
           {busy || (last ? 'Review profile' : 'Next')} <ArrowRight size={18}/>
         </button>
       </div>
+      {id.startsWith('eeo_') && !last &&
+        <button className="text-action" disabled={!!busy} onClick={() => send('review')}>Skip remaining disclosures</button>}
       <footer><small>1–9 to pick · Enter to continue</small><a href="#review">Skip to manual</a></footer>
     </section>
   </MotionConfig>;

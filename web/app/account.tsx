@@ -22,6 +22,8 @@ export function AccountMenu() {
 export function AccountGate({ children }: { children: ReactNode }) {
   const [user, setUser] = useState('');
   const [profile, setProfile] = useState<Account>();
+  const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [register, setRegister] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -49,6 +51,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
     <form className="account-form" onSubmit={async event => {
       event.preventDefault();
       const values = Object.fromEntries(new FormData(event.currentTarget));
+      setSubmitting(true);
       setBusy(true);
       setError('');
       try {
@@ -59,18 +62,22 @@ export function AccountGate({ children }: { children: ReactNode }) {
         setError(e instanceof Error ? e.message : 'Could not sign in.');
       } finally {
         setBusy(false);
+        setSubmitting(false);
       }
     }}>
       <span className="brand"><span className="brand-mark" aria-hidden />Career Agent</span>
       <h1>{action}</h1>
       <p>{hosted ? 'Use your email and password to open a private workspace.' : register ? 'Your profile, files and job history stay on this computer.' : 'Open your local workspace.'}</p>
       <label>{hosted ? 'Email' : 'Username'}<input type={hosted ? 'email' : 'text'} required name="name" autoComplete="username" autoCapitalize="none" maxLength={hosted ? 254 : 64} /></label>
-      <label>Password<input required name="password" type="password" minLength={12} maxLength={256}
+      {register && !hosted && <p>Start with a lowercase letter or number. You can also use hyphens and underscores.</p>}
+      <label>Password<input required name="password" type={showPassword ? 'text' : 'password'} minLength={12} maxLength={256}
         autoComplete={register ? 'new-password' : 'current-password'} /></label>
+      <label className="reveal-password"><input type="checkbox" checked={showPassword}
+        onChange={e => setShowPassword(e.target.checked)} /> Show password</label>
       {register && <p>Use at least 12 characters. Save this password in your password manager.</p>}
       {error && <p role="alert">{error}</p>}
-      <button className="primary-button" disabled={busy}>{action}</button>
-      <button type="button" disabled={busy} onClick={() => { setError(''); setRegister(!register); }}>
+      <button className="primary-button" disabled={busy}>{submitting ? register ? 'Creating account…' : 'Signing in…' : action}</button>
+      <button type="button" disabled={busy} onClick={() => { setError(''); setShowPassword(false); setRegister(!register); }}>
         {register ? 'Back to sign in' : 'Create account'}
       </button>
     </form>

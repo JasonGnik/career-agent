@@ -18,11 +18,11 @@ export function TopBar({ context }: { context: ReactNode }) {
 }
 
 const destinations = {
-  Interview: '/interview', Plan: '/finder?view=applications', Apply: '/apply',
+  Interview: '/interview', 'Find jobs': '/finder?view=applications', Review: '/apply',
   Tracker: '/tracker', Settings: '/settings',
 };
 
-export function CommandBar({current, children}: {current: keyof typeof destinations; children?: ReactNode}) {
+export function CommandBar({current, children}: {current?: keyof typeof destinations; children?: ReactNode}) {
   return <header className="command-bar">
     <Brand/>
     <nav aria-label="Primary">
