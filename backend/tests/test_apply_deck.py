@@ -2690,3 +2690,72 @@ def test_profile_draft_keeps_the_original_bullet_until_evidence_changes(store):
     with store.db() as db:
         db.execute("UPDATE profile_facts SET quote='Updated work.' WHERE id='sample-tool'")
     assert not deck(store, SCOPE)['cards'][0]['answers'][question]['value']
+
+
+def test_retry_approved_ashby_card_with_new_resume_and_saved_answers(store):
+    from career_agent.profile_facts import import_document
+
+    url = 'https://jobs.ashbyhq.com/example/00000000-0000-0000-0000-000000000001/application'
+    with store.db() as db:
+        job = json.loads(db.execute('SELECT posting FROM finder_jobs WHERE id=1').fetchone()[0])
+        job.update(url=url, employer_url=url, ats='ashby')
+        db.execute('UPDATE finder_jobs SET posting=?,canonical_url=? WHERE id=1', (json.dumps(job), url))
+
+    def schema(posting):
+        return fixture_schema(posting).model_copy(update={'ats': 'ashby', 'fields': [
+            FormField(id='_systemfield_resume', name='_systemfield_resume', label='Resume',
+                      type='file', raw_type='File', required=True, file_upload=True),
+            field('Candidate note', 'textarea', required=False),
+        ]})
+
+    def missing_resume(*args, **kwargs):
+        return dict(status='needs_manual', reason='Required answers are blank or approved values differ on readback.',
+                    submit_clicked=False)
+
+    enqueue_prep(store, SCOPE, 1)
+    stale = execute_deck(store, store.claim(), reader=schema)
+    assert stale['answers']['_systemfield_resume']['value'] is None
+    decide(store, SCOPE, 1, action='accept', version=stale['version'], anyway=True,
+           edits={'Candidate note': 'My saved answer.'}, letter='My saved letter.')
+    failed = execute_deck(store, store.claim(), reader=schema, filler=missing_resume)
+    assert failed['accepted_at'] and failed['status'] == 'needs_manual'
+    resume = b'Example Candidate\nSynthetic resume for the Ashby fixture.\n'
+    import_document(store, SCOPE, resume, 'resume.txt', 'resume')
+    client = TestClient(create_app(store.app_path.parent))
+    response = client.post('/apply-deck/1/retry')
+    assert response.status_code == 202, response.json()
+    assert client.post('/apply-deck/1/retry').status_code == 409
+    fresh = execute_deck(store, store.claim(), reader=schema)
+    assert fresh['status'] == 'ready' and fresh['accepted_at'] is None
+    assert fresh['apply_run_id'] is None and not fresh['authorized_submit']
+    assert fresh['answers']['Candidate note']['value'] == 'My saved answer.'
+    assert fresh['letter'] == 'My saved letter.'
+    assert fresh['answers']['_systemfield_resume']['value'] == 'resume'
+    assert Path(fresh['files']['resume']).read_bytes() == resume
+    assert not store.claim() and not store.all(SCOPE, 'submission_attempt')
+
+
+def test_saved_salary_expectation_matches_an_employer_hint(store):
+    from career_agent.profile_facts import record_answer
+
+    record_answer(store, SCOPE, 'criteria.salary_floor', 'USD 70000')
+    hint = '<p>Kindly indicate your salary expectation in USD for full year base salary</p>'
+    fields = [
+        field('Amount', 'number', description=hint),
+        field('Current salary', 'number', description=hint),
+        field('Other', 'number', description='Expected annual base salary (CAD)'),
+    ]
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': fields})
+    job = {'company': 'Example'}
+
+    def answers():
+        profile, files, cfg = load_profile(store, SCOPE)
+        return draft_answers(store, SCOPE, form, job, profile, files, cfg)[0]
+
+    assert not any(a.value for a in answers().values())
+    record_answer(store, SCOPE, 'application.salary_expectation', 'USD 95000')
+    drafted = answers()
+    assert drafted['Amount'].value == '95000'
+    assert drafted['Amount'].source == 'profile.salary_expectation'
+    assert drafted['Current salary'].value is None
+    assert drafted['Other'].value is None

@@ -53,7 +53,8 @@ def greenhouse_fields(payload: dict) -> list[FormField]:
                     kind = name
                 fields.append(FormField(id=name, name=name, label=q['label'].strip(), type=kind, raw_type=raw,
                     required=q['required'], file_upload=kind == 'file', section=section, survey=survey,
-                    description=q.get('description') or '', options=[Option(value=str(o['value']), label=o['label'])
+                    description=q.get('description') or '', placeholder=control.get('placeholder') or '',
+                    options=[Option(value=str(o['value']), label=o['label'])
                     for o in control.get('values', [])], alternative_group=q['fields'][0]['name'] if len(q['fields']) > 1 else ''))
     for q in (payload.get('demographic_questions') or {}).get('questions', []):
         key = str(q['id'])
@@ -80,7 +81,8 @@ def ashby_fields(payload: dict) -> list[FormField]:
                     raw_type=raw, required=entry['isRequired'], file_upload=raw == 'File',
                     survey=survey, section=section.get('title') or ('Survey' if survey else 'Application'),
                     options=[Option(value=str(o['value']), label=o['label']) for o in control.get('selectableValues') or []],
-                    description=entry.get('descriptionHtml') or control.get('descriptionHtml') or ''))
+                    description=entry.get('descriptionHtml') or control.get('descriptionHtml') or '',
+                    placeholder=control.get('placeholder') or ''))
     counts = Counter(f.name for f in fields)
     for f in fields:
         if counts[f.name] > 1:

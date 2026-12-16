@@ -79,8 +79,6 @@ def web_fill_supported(job, form=None, answers=None):
         return posting is not None
     if form.get('ats') != posting.ats or form.get('apply_url') != posting.apply_url:
         return False
-    if form.get('greenhouse_embedded') and submit_enabled():
-        return False
     fields = form.get('fields', [])
     if posting.ats == 'workday':
         return form.get('job_id') == posting.job_id and not fields
@@ -161,13 +159,23 @@ def submission_identity(url):
     return posting.apply_url
 
 
-def check_prior_attempt(db, scope, card):
+def retryable_card(card, tracked):
+    return (card['status'] == 'needs_manual' and not card.get('submit_clicked') and not tracked.get('submitted_at')
+            and tracked.get('status') in (None, 'needs_manual')
+            and (not card.get('accepted_at') and not card.get('authorized_submit')
+                 or card.get('authorized_submit') is False
+                 or card.get('submit_clicked') is False))
+
+
+def check_prior_attempt(db, scope, card, *, retrying=False):
     identity = submission_identity(card['job'].get('employer_url') or card['job'].get('url'))
     rows = db.execute("""SELECT id,payload FROM records WHERE scope=? AND kind='application'
         AND (json_extract(payload,'$.submitted_at') IS NOT NULL OR json_extract(payload,'$.status')
         IN ('submitted','applied','interview','offer','accepted','filling','awaiting_answer',
             'awaiting_verification','captcha_pending','verification_pending','submission_unconfirmed','needs_manual'))""", (scope,))
     for key, payload in rows:
+        if retrying and key == app_id(card['finder_id']):
+            continue
         record = json.loads(payload)
         if not record.get('submitted_at') and record.get('status') in (
                 *ACTIVE_FILL, 'needs_manual'):
@@ -282,7 +290,7 @@ class WeeklyLimit(ValueError):
 
 
 def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note=None, refresh=False,
-                 from_review=False, monday=None, clock=None, weekly=None):
+                 from_review=False, retry=False, monday=None, clock=None, weekly=None):
     with (weekly.db if weekly else store.db()) as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM finder_jobs WHERE scope=? AND id=?', (scope, job_id)).fetchone()
@@ -296,6 +304,15 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
             weekly = weekly or WeeklyHistory(db, scope, search_id)
             delivery_keys = weekly.check(row)
         upgrade = bool(from_review and current and legacy_workday_draft(current))
+        if retry:
+            tracked = db.execute("SELECT payload FROM records WHERE scope=? AND kind='application' AND id=?",
+                                 (scope, app_id(job_id))).fetchone()
+            attempted = db.execute("SELECT 1 FROM records WHERE scope=? AND kind='submission_attempt' AND id=?",
+                                   (scope, app_id(job_id))).fetchone()
+            record = json.loads(tracked[0]) if tracked else {}
+            if not current or attempted or not (upgrade or retryable_card(current, record)):
+                raise ValueError('Only interrupted or failed preparations can be retried.')
+            offline = current.get('offline', False)
         # Finder's backlog cap can archive a previously approved dry run. Restore
         # only positive feedback when upgrading it. A user skip remains a skip.
         restore = (upgrade and row and row['status'] == 'skipped' and row['feedback'] == 'yes'
@@ -319,14 +336,14 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
                         current['status'] not in ('ready','needs_you','needs_manual','dry_run_filled') and not
                         (current['status'] == 'unsupported' and current['job'].get('ats') == 'workday')):
                     raise ValueError('Only reviewable cards and finished dry-run attempts can be refreshed.')
-            elif not upgrade and (from_finder or current['status'] != 'needs_manual' or current.get('accepted_at')):
+            elif not retry and not upgrade and (from_finder or current['status'] != 'needs_manual' or current.get('accepted_at')):
                 if not from_review and current['status'] == 'preparing':
                     db.execute("UPDATE runs SET payload=json_set(payload,'$.priority',1) WHERE id=? AND status='queued'",
                                (current['prep_run_id'],))
                 return current
         job = json.loads(row['posting'])
         if (existing and upgrade) or submission_identity(job.get('employer_url') or job.get('url')):
-            check_prior_attempt(db, scope, {'finder_id': job_id, 'job': job})
+            check_prior_attempt(db, scope, {'finder_id': job_id, 'job': job}, retrying=retry and not upgrade)
         assessment = json.loads(row['assessment'] or '{}')
         job.update({k: assessment[k] for k in ('salary','employment_type') if not job.get(k) and assessment.get(k)})
         job.update(overall=row['overall'], band=verdict_band(row['overall']) if row['overall'] is not None else None)
@@ -352,6 +369,11 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
         card.update(finder_id=job_id, job=job, prep_run_id=rid, offline=offline)
         if job.get('ats') == 'workday':
             card['workday_on_approval'] = True
+        if retry or refresh:
+            card.update(accepted_at=None, apply_run_id=None, authorized_submit=False, automatic=False,
+                        submit_clicked=None, screenshot=None, readback=[], workday_draft_only=False)
+            for key in ('captcha', 'security_code', 'evidence', 'deferred_at'):
+                card.pop(key, None)
         transition(db, scope, card, 'preparing', reason='')
         if weekly:
             weekly.keys.update(delivery_keys)
@@ -558,6 +580,35 @@ def run_workday(store, scope, card, form):
     return result
 
 
+def restore_preparation(card, form, answers, files, hashes):
+    if not card.get('form'):
+        return
+    old = ApplicationForm.model_validate(card['form'])
+    if (old.ats, old.apply_url, old.job_id) != (form.ats, form.apply_url, form.job_id):
+        return
+    prior = {field.id: (i, field) for i, field in enumerate(old.fields)}
+    for i, field in enumerate(form.fields):
+        saved = card['answers'].get(field.id)
+        if not saved or saved['source'] != 'job_answer' or field.id not in prior:
+            continue
+        index, previous = prior[field.id]
+        if not reviewed_form(form.model_copy(update={'fields': [previous]}), form.model_copy(update={'fields': [field]})):
+            continue
+        if adjacent_follow_up(field) or visa_details_follow_up(field):
+            if not i or not index or old.fields[index - 1] != form.fields[i - 1]:
+                continue
+        role = saved['value']
+        if field.file_upload and role and role != 'cover_letter':
+            digest = card.get('hashes', {}).get(role)
+            if digest and (path := card.get('files', {}).get(role)) and Path(path).is_file():
+                if hashlib.sha256(Path(path).read_bytes()).hexdigest() != digest:
+                    continue
+                files[role], hashes[role] = path, digest
+            else:
+                continue
+        answers[field.id] = saved
+
+
 def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     job = card['job']
     resolved = Backlog(store, scope).resolve(card['finder_id'], transport=transport)
@@ -613,8 +664,18 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         form = ApplicationForm(ats=posting.ats, board=posting.board, job_id=posting.job_id, title=job['title'],
                                locations=parsed, country=country, source_url=posting.source_url,
                                apply_url=posting.apply_url, fields=[])
+        profile, _, _ = load_profile(store, scope)
+        letter, letter_flags = template_letter(template_path(store), job, profile, [])
+        if card.get('letter_edited'):
+            letter, letter_flags = card['letter'], []
+        saved = dict(card.get('workday_saved', {}))
+        for field in (card.get('form') or {}).get('fields', []):
+            answer = card.get('answers', {}).get(field['id'])
+            if answer and answer['source'] == 'job_answer' and not field['file_upload']:
+                saved[field['id']] = {'field': field, 'answer': answer}
         return 'ready', dict(job=job, form=form.model_dump(), answers={}, missing=[], files={}, hashes={},
-                             letter='', flags=flags, workday_on_approval=True)
+                             letter=letter, flags=flags + letter_flags, letter_needs_review=bool(letter_flags),
+                             workday_on_approval=True, workday_saved=saved)
     else:
         try:
             form = normalize_deck_form(reader(posting))
@@ -630,6 +691,8 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     letter_fields = [f for f in form.fields if writable_letter(f)]
     template = template_path(store)
     letter, flags = template_letter(template, job, profile, letter_fields)
+    if card.get('letter_edited') or any(a['reason'] == 'Reviewed letter.' for a in card.get('answers', {}).values()):
+        letter, flags = card['letter'], []
     letter_needs_review = bool(flags)
     if letter:
         for f in letter_fields:
@@ -637,6 +700,8 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
                                      'Candidate cover letter template.', 'letter template')
             answers[f.id].needs_review = letter_needs_review
     values = {k: a.model_dump() for k, a in answers.items()}
+    hashes = {k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k, v in files.items()}
+    restore_preparation(card, form, values, files, hashes)
     questions = draft_questions(form, dict(job=job, answers=values))
     citations = []
     if questions:
@@ -644,7 +709,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         values.update({key: proposal.model_dump() for key, proposal in proposals.items()})
     blanks = missing(form, values)
     return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), answers=values,
-        files=files, hashes={k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()},
+        files=files, hashes=hashes,
         letter=letter, letter_field_ids=[f.id for f in letter_fields], letter_needs_review=letter_needs_review,
         citations=citations, flags=form.risk_flags + flags, missing=blanks)
 
@@ -901,6 +966,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             raise ValueError('The proposed answers changed. Review the latest answers before approving.')
         if letter is not None and letter != card['letter']:
             card['letter'] = letter.strip()
+            card['letter_edited'] = True
             card['letter_needs_review'] = False
             card['flags'] = [flag for flag in card.get('flags', []) if not flag.startswith('Cover letter')]
             card['files'].pop('cover_letter', None)
@@ -1024,7 +1090,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
         if draft_only:
             card.update(workday_step=None, screenshot=None, readback=[], submit_clicked=False)
         transition(db, scope, card, 'filling', accepted_at=now(), apply_run_id=rid, missing=blanks,
-                   authorized_submit=live and not blanks, workday_draft_only=draft_only, automatic=automatic)
+                   authorized_submit=live and not blanks, workday_draft_only=draft_only, automatic=automatic,
+                   submit_clicked=None)
         return card
 
 
@@ -1345,7 +1412,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
         card['can_prepare_workday'] = legacy_workday_draft(card)
-        for key in ('hashes','citations','proof_id','workday_draft_id','answer_fact_inputs'):
+        for key in ('hashes','citations','proof_id','workday_draft_id','workday_saved','answer_fact_inputs'):
             card.pop(key, None)
         if card['status'] not in (*REVIEW, 'awaiting_answer'):
             for key in ('form','answers','letter','attachments'):
@@ -1441,6 +1508,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
         item = {key: card.get(key) for key in ('id', 'finder_id', 'status', 'reason',
                                                'missing_labels', 'screenshot', 'accepted_at', 'readback',
                                                'can_prepare_workday', 'captcha')}
+        if retryable_card(card, record):
+            item['can_retry_preparation'] = True
         if search_id != DEFAULT_SEARCH:
             item['search_id'] = search_id
         item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats', 'web_fill_supported')}

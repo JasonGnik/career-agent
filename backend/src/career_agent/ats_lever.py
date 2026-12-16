@@ -74,7 +74,7 @@ def lever_field(row: dict) -> FormField:
     return FormField(id=key, name=name, control_id=row.get('id', ''), data_qa=row.get('data_qa', ''),
         label=row['label'], raw_type=raw, type=kind, file_upload=kind == 'file', required=row['required'],
         options=row.get('options', []), accept=row.get('accept', ''), section=row.get('section', ''),
-        survey=row.get('survey', False))
+        description=row.get('description', ''), placeholder=row.get('placeholder', ''), survey=row.get('survey', False))
 
 
 def parse_lever_html(html: str) -> list[FormField]:
@@ -91,6 +91,7 @@ def parse_lever_html(html: str) -> list[FormField]:
         if key:
             controls[key].append(node)
     labels = {n.get('for'): n for n in tree.root.iter('label') if n.get('for')}
+    elements = {n.get('id'): n for n in tree.root.iter() if n.get('id')}
     fields = []
     for key, nodes in controls.items():
         # A hidden default and visible checkbox together represent one submitted name.
@@ -124,6 +125,8 @@ def parse_lever_html(html: str) -> list[FormField]:
             field_id = node.get('id') if len(groups) > 1 and raw == 'text' else key
             fields.append(lever_field(dict(key=field_id, name=name, id=node.get('id', ''), data_qa=node.get('data-qa', ''),
                 type=raw, accept=node.get('accept', ''), options=options, section=heading,
+                placeholder=node.get('placeholder', ''),
+                description=' '.join(_text(elements.get(ref)) for ref in node.get('aria-describedby', '').split()).strip(),
                 survey=name.startswith(('eeo[', 'surveysResponses[')) or 'demographic' in heading.lower()
                     or key in ('customPronounsOption', 'customPronounsTextField', 'pronouns'),
                 required=any('required' in n.attrib for n in group) or

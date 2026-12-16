@@ -53,8 +53,22 @@ def supplement(form, markup):
     labels = {n.get('for'): ''.join(n.itertext()).strip() for n in dom.root.iter('label')}
     controls = {n.get('id'): n for n in dom.root.iter() if n.tag in ('input','select','textarea')
                 and n.get('id') and dom.closest(n, hidden) is None}
+    elements = {n.get('id'): n for n in dom.root.iter() if n.get('id')}
+
+    def hints(node):
+        description = ' '.join(''.join(elements[key].itertext()).strip()
+                               for key in node.get('aria-describedby', '').split() if key in elements)
+        return dict(description=description, placeholder=node.get('placeholder', ''))
+
     known = {name for f in form.fields for name in (f.id, f.name, f.control_id, f.id.removesuffix('[]')) if name}
-    fields = list(form.fields)
+    fields = []
+    for field in form.fields:
+        node = next((controls[key] for key in (field.control_id, field.id, field.name) if key in controls), None)
+        if node is not None:
+            details = hints(node)
+            field = field.model_copy(update={key: value for key, value in details.items()
+                                            if value and not getattr(field, key)})
+        fields.append(field)
     for key, node in controls.items():
         tag, attrs = node.tag, node.attrib
         required = attrs.get('aria-required') == 'true' or 'required' in attrs
@@ -71,7 +85,7 @@ def supplement(form, markup):
         fields.append(FormField(id=key,name=key,control_id=key,required=required,type=kind,
                                 raw_type='phone_country' if phone_country else raw,
                                 label='Phone country' if phone_country else label,
-                                options=options, section='Education' if education else 'Employer form'))
+                                options=options, section='Education' if education else 'Employer form', **hints(node)))
     flags = ['The employer uses reCAPTCHA. Verification may be required at submission.'] if re.search(
         r'grecaptcha-badge|recaptcha(?:\.net|/enterprise\.js|/api\.js)', markup, re.I) else []
     return normalize_hosted_form(form.model_copy(update={'fields':fields, 'risk_flags':flags}))

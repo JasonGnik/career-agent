@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout, sync_playwright
 
@@ -15,7 +15,7 @@ from .autonomy import PolicyBlocked
 from .application_submission import confirmation, verification_required
 from .verification_inbox import VerificationInbox
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, has_invalid_controls, prepare_route, readback
-from .ats_schema import required_groups
+from .ats_schema import GREENHOUSE, required_groups
 from .deck_writing import letter_pdf
 
 HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account to (?:apply|continue)|'
@@ -220,8 +220,9 @@ def submit_hosts(form):
     """Hosts that may receive the armed submission and serve its receipt."""
     netloc = urlsplit(form.apply_url).netloc
     # Greenhouse's job-boards page posts the application to the legacy boards host, same path.
-    if form.ats == 'greenhouse' and netloc in ('job-boards.greenhouse.io', 'boards.greenhouse.io'):
-        return {'job-boards.greenhouse.io', 'boards.greenhouse.io'}
+    if form.ats == 'greenhouse' and netloc in GREENHOUSE:
+        legacy = netloc.removeprefix('job-')
+        return {legacy, 'job-' + legacy}
     return {netloc}
 
 
@@ -230,6 +231,8 @@ def submit_destination(request, form):
     # Greenhouse's job-boards page posts the application to the legacy boards host, same path.
     if p.scheme != expected.scheme or p.netloc not in submit_hosts(form) or request.method != 'POST':
         return False
+    if form.greenhouse_embedded:
+        return p.path == '/embed' + expected.path
     # Tenant-hosted forms use the reviewed job path or Ashby’s GraphQL submission operation.
     if form.ats == 'ashby' and p.path == '/api/non-user-graphql':
         try:
@@ -242,6 +245,17 @@ def submit_destination(request, form):
             return False
     return p.path.rstrip('/') in {expected.path.rstrip('/'), expected.path.rstrip('/') + '/submit',
                                    expected.path.removesuffix('/apply')}
+
+
+def submission_confirmed(form, text, company, url):
+    if not form.greenhouse_embedded:
+        return confirmation(text, company, url, form.apply_url)
+    actual, embedded = urlsplit(url), urlsplit(form.browser_url)
+    query = parse_qs(actual.query)
+    return (actual.scheme == embedded.scheme and actual.netloc in submit_hosts(form)
+            and actual.path == embedded.path + '/confirmation'
+            and all(query.get(key) == value for key, value in parse_qs(embedded.query).items())
+            and confirmation(text, company, form.apply_url, form.apply_url))
 
 
 def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized=False, verify_schema=None,
@@ -262,8 +276,6 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
         if current is None:
             return {**result, 'reason': 'Employer form changed since review.'}
         form = current
-    if can_submit and form.greenhouse_embedded:
-        return {**result, 'reason': 'Continue manually on the employer site.'}
     browser_url = form.browser_url
     uploads = {f.id for f in form.fields if f.file_upload and draft.answers[f.id].value}
     placeholders = dry_run_placeholder_files()
@@ -409,7 +421,8 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                         # Ashby's hosted form has no <form> element; its submit is a styled button.
                         button = page.locator('button.ashby-application-form-submit-button:visible')
                     else:
-                        button = page.locator('form button:is([type=submit],:not([type])):visible, form input[type=submit]:visible')
+                        root = 'form#application-form' if form.greenhouse_embedded else 'form'
+                        button = page.locator(f'{root} button:is([type=submit],:not([type])):visible, {root} input[type=submit]:visible')
                         if form.ats == 'lever':
                             # Lever also binds a script to its named application button.
                             lever = page.locator('form#application-form button[data-qa="btn-submit"][type=button]:visible')
@@ -472,7 +485,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                             continue
                         # Local fixture uses the same URL and an explicit company receipt.
                         local = urlsplit(form.apply_url).hostname in ('127.0.0.1', 'localhost')
-                        if sent and (confirmation(text, company, page.url, form.apply_url) or
+                        if sent and (submission_confirmed(form, text, company, page.url) or
                                 local and page.url == form.apply_url and confirmation(text, company)):
                             if code:
                                 text = text.replace(code, '[redacted]')

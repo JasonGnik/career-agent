@@ -6,8 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Response, U
 from fastapi.responses import FileResponse
 from pydantic import Field
 
-from .apply_deck import (KIND, app_id, attachment, decide, enqueue_prep,
-                         legacy_workday_draft, queue_found_jobs, save_weekly_target)
+from .apply_deck import (KIND, app_id, attachment, decide, enqueue_prep, queue_found_jobs, save_weekly_target)
 from .finder.queue import refill
 from .finder.searches import DEFAULT_SEARCH, job_search_id, require_search, searches, setting_key
 from .deck_views import summary
@@ -243,11 +242,8 @@ def deck_router(store, scope, views):
 
     @router.post('/{job_id}/retry', status_code=202)
     def retry(job_id: int):
-        card = store.get(scope, KIND, app_id(job_id))
-        if not card or not (legacy_workday_draft(card) or card['status'] == 'needs_manual' and not card.get('accepted_at')):
-            raise HTTPException(409, 'Only interrupted or failed preparations can be retried.')
         try:
-            card = enqueue_prep(store, scope, job_id, offline=card.get('offline', False), from_review=True)
+            card = enqueue_prep(store, scope, job_id, from_review=True, retry=True)
             return {'status': card['status']}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc

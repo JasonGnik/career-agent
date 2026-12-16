@@ -16,6 +16,7 @@ from .ats_filler import _attr
 from .ats_schema import FormField, Option, coverage
 from .deck_answers import draft_answers, policy_answer, standard, writable_letter
 from .deck_browser import dry_run_attachments
+from .deck_writing import letter_pdf
 from .employment_history import previous_employer_answer
 from .workday_dom import SCAN
 
@@ -532,7 +533,8 @@ def write_control(control, field, answer, paths, hashes, *, originals):
         control.blur()
 
 
-def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *, originals, written):
+def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder, placeholders, *,
+              originals, written, letter_path=None):
     job = card['job']
     profile = dict(profile, _employer=job.get('company') or '')
     seen = {key:row[0] for key,row in written.items()}
@@ -570,6 +572,11 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                         field.raw_type != 'prompt' and prior['options'] != [o.model_dump() for o in field.options]):
                     raise ValueError('Workday questions changed since review.')
             saved = card.get('answers', {}).get(key)
+            if not saved and (retained := card.get('workday_saved', {}).get(key)):
+                previous = FormField.model_validate(retained['field'])
+                if previous == field.model_copy(update={'id': key, 'required': previous.required}):
+                    saved = retained['answer']
+                    prior = retained['field']
             if prior and saved and saved['source'] == 'job_answer':
                 answers[field.id] = Answer.model_validate(saved)
             elif field.file_upload and 'resume' in documents and not human_only(field) and re.search(
@@ -581,7 +588,12 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         draft = Draft(answers=answers, **coverage(batch, set()))
         if originals:
             paths = {k: Path(v) for k, v in card['files'].items()}
-            hashes = card['hashes']
+            hashes = dict(card['hashes'])
+            if letter_path and any(f.file_upload and answers[f.id].value == 'cover_letter' for f in batch):
+                if not letter_path.exists():
+                    letter_path.write_bytes(letter_pdf(card['letter']))
+                paths['cover_letter'] = letter_path
+                hashes['cover_letter'] = hashlib.sha256(letter_path.read_bytes()).hexdigest()
         else:
             directory = folder / str(attempt)
             directory.mkdir()
