@@ -127,6 +127,7 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
     while last['has_more']:
         last = client.get(url, params={'after': last['events'][-1]['id']}).json()
     assert last['run']['status'] == 'completed' and last['run']['target_count'] == 200
+    assert last['run']['pool_count'] is None
     final = last['events'][-1]
     assert final['kind'] == 'summary' and final['overall']['judged'] == 0
     assert final['routes']['ats_board_seed']['cost_usd'] == 0

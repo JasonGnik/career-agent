@@ -19,6 +19,12 @@ def active_ids(db, scope):
     return eligible_ids(db, scope, json.loads(row[0])['ids'])
 
 
+def progress_count(pool, status):
+    if pool is None:
+        return 0 if status in ('queued', 'running') else None
+    return len(pool)
+
+
 def eligible_ids(db, scope, ids):
     return {r[0] for r in db.execute("""
         SELECT f.id FROM json_each(?) p JOIN finder_jobs f ON f.id=p.value

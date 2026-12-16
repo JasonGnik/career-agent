@@ -9,7 +9,7 @@ from ..provider_retry import retry
 from .criteria import Criteria, upgrade_saved_routes
 from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive, with_profile
 from .sources import MyGreenhouse
-from .pool import active_ids, pace
+from .pool import active_ids, pace, progress_count
 from .preferences import private_preferences
 from .runtime import require_live, require_profile, run_live
 
@@ -88,7 +88,7 @@ def latest_run(db, scope):
 
     if row:
         return {**dict(row), 'target_count': row['target_count'] or 2 * pace(db, scope),
-                'pool_count': len(active_ids(db, scope) or ())}
+                'pool_count': progress_count(active_ids(db, scope), row['status'])}
 
 
 def refill(store, scope, *, weekly=False, lost=False):

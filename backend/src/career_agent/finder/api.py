@@ -15,7 +15,7 @@ from .dossier import dossier
 from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
 from .options import ROUTES, Selections, migrate, options
-from .pool import active_ids, pace
+from .pool import active_ids, pace, progress_count
 from .queue import refill, engine_criteria, enqueue, latest_run, saved_settings, stored_settings
 from .labels import batch_view, default_csv, load_batch, record_label
 from .ranking import preferences_view, toggle_signal
@@ -74,7 +74,8 @@ def run_view(store, scope, row):
             message = notice if row['status'] == 'completed' else ' '.join(filter(None, (message, notice)))
     return {'id': row['id'], 'status': row['status'], 'message': message, 'outcome': outcome,
             'preview': preview, 'preparation': row.get('preparation'),
-            'pool_count': len(pool or ()), 'target_count': target, 'target_roles': row['criteria']['target_roles'],
+            'pool_count': progress_count(pool, row['status']), 'target_count': target,
+            'target_roles': row['criteria']['target_roles'],
             'routes': row['criteria']['enabled_routes']}
 
 
