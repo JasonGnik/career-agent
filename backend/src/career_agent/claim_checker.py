@@ -84,9 +84,10 @@ def metered_calls(store, scope, run_id, *, job_id=None, replies=None):
         try:
             provider = providers[key]
             name, model = getattr(provider, 'name', None), getattr(provider, 'model', None)
-            reuse = bool(name and model and step.model_key in ('CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL'))
+            identity = (name, model) if all(isinstance(v, str) and v for v in (name, model)) else None
+            reuse = identity is not None and step.model_key in ('CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL')
             if reuse or replies is not None:
-                signature = json.dumps([tool, system, context, key, name, model, date.today().isoformat(),
+                signature = json.dumps([tool, system, context, key, identity, date.today().isoformat(),
                                         step.stage, step.limit], sort_keys=True)
                 digest = hashlib.sha256(signature.encode()).hexdigest()
             cached = store.get(scope, 'claim_response', digest) if reuse else None

@@ -2617,3 +2617,27 @@ def test_review_resume_upload_keeps_greenhouse_slot_and_hash(store):
     saved = store.get(SCOPE, 'apply_card', 'finder-1')
     assert saved['hashes']['resume'] == hashlib.sha256(pdf.read_bytes()).hexdigest()
     assert saved['status'] == 'dry_run_filled'
+
+
+def test_profile_draft_keeps_the_original_bullet_until_evidence_changes(store):
+    question = 'Why this role?'
+    quote = '• I reviewed inventory discrepancies with SQL.'
+
+    def schema(posting):
+        form = fixture_schema(posting)
+        form.fields.append(field(question, 'textarea'))
+        return form
+
+    with store.db() as db:
+        db.execute("UPDATE profile_facts SET value=?, quote=? WHERE id='sample-tool'", (json.dumps(quote), quote))
+        db.execute("UPDATE finder_jobs SET posting=json_set(posting, '$.description', ?) WHERE id=1",
+                   ('You will analyze inventory discrepancies.',))
+    enqueue_prep(store, SCOPE, 1)
+    execute_deck(store, store.claim(), reader=schema)
+    answer = deck(store, SCOPE)['cards'][0]['answers'][question]
+    assert answer['source'] == 'profile draft' and answer['needs_review']
+    assert answer['evidence'][0]['quote'] == quote
+    assert answer['value'].endswith(quote[2:])
+    with store.db() as db:
+        db.execute("UPDATE profile_facts SET quote='Updated work.' WHERE id='sample-tool'")
+    assert not deck(store, SCOPE)['cards'][0]['answers'][question]['value']
