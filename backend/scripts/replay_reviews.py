@@ -87,7 +87,7 @@ def replay(cases, replies, store, run_id):
     provider = SimpleNamespace(name='anthropic', model='offline-replay')
     with patch.object(claim_checker, 'create_provider', return_value=provider), \
             patch.object(claim_checker, 'structured_result', respond):
-        call = claim_checker.metered_calls(store, 'test', run_id)
+        call = claim_checker.metered_calls(store, 'test', run_id, replies={})
         for c in cases:
             result = claim_checker.check_line(call, c['line'], c['cited_ids'], c['facts'], c['allowed_ids'],
                                               original_line=c['original'], cover_letter=c['kind'] == 'cover')

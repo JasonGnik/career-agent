@@ -85,7 +85,7 @@ def test_review_cache_is_bound_to_evidence_model_and_scope(tmp_path, monkeypatch
     for scope, quote, model in [('a', 'tested', 'one'), ('a', 'tested', 'one'), ('b', 'tested', 'one'),
                                 ('b', 'tested', 'two'), ('b', 'designed', 'two')]:
         provider.model = model
-        call = claim_checker.metered_calls(store, scope, 'test')
+        call = claim_checker.metered_calls(store, scope, 'test', replies={})
         call(claim_checker.ANALYZE, dict(line='I tested it.', cited_facts=[dict(id='f', quote=quote)]))
     assert len(calls) == 4
 
