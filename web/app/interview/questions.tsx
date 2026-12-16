@@ -70,7 +70,7 @@ function Resume({ data, upload }: { data: Intake; upload: (file: File) => void }
       </label>
       <button className="pill" onClick={() => show(true)}><Clipboard size={17}/>Paste résumé</button>
     </div>}
-    <small>PDF, DOCX, TXT or Markdown · Up to 5 MB. Use PDF for application attachments.</small>
+    <small>PDF, DOCX, TXT or Markdown · Up to 5 MB. Attach TXT on Ashby and Greenhouse. Use PDF for other job boards.</small>
   </>;
 }
 
