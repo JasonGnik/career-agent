@@ -133,6 +133,22 @@ def test_standard_answers_require_the_right_fact_and_units():
     assert answer('What is your notice period?').value == 'Four weeks'
 
 
+@pytest.mark.parametrize(('instruction', 'kind', 'expected'), [
+    ('Kindly indicate your salary expectation in USD for full year base salary', 'text', '150000'),
+    ('Kindly indicate your salary expectation in CAD for full year base salary', 'text', None),
+    ('Please indicate your hourly rate in USD', 'text', None),
+    ('Include total compensation in USD.', 'text', None),
+    ('Enter your previous base salary in USD.', 'text', None),
+    ('Enter an amount without commas.', 'text', '150000 USD'),
+    ('Enter an amount without commas.', 'number', None),
+])
+def test_salary_expectation_respects_employer_instructions(instruction, kind, expected):
+    form = single_field('Salary expectation', kind)
+    form.fields[0].description = f'<p>{instruction}</p>'
+    draft = draft_form(form, {'salary_expectation': {'amount': 150000, 'currency': 'USD'}}, {})
+    assert draft.answers['response'].value == expected
+
+
 def test_relative_eligibility_requires_an_answered_country_selection():
     _, _, form = load_form(next(f for f in CASES if f.stem.startswith('stripe-')))
     selection, auth, sponsor = [f for f in form.fields if 'countries you anticipate' in f.label
