@@ -103,7 +103,7 @@ def find(page, store):
 
 def proposed_answers():
     return dict(values={
-        'legal_name': 'Taylor Placeholder', 'email': 'taylor@example.test', 'phone': '3125550123',
+        'legal_name': 'Taylor Placeholder', 'email': 'taylor@example.com', 'phone': '3125550123',
         'experience_summary': 'I built a sample reporting tool.', 'years.experience': 2,
         'adjacent_roles': ['Test Engineer'],
     }, skipped=[])
@@ -136,7 +136,7 @@ def review_matches(page, store, shot, started):
     print(f'Home to first prepared match: {elapsed:.1f}s', flush=True)
     assert elapsed < 180
     shot('05-application')
-    for label, action in [('No', 'reject'), ('Yes — Apply', 'accept')]:
+    for label, action in [('No', 'reject'), ('Yes, fill only', 'accept')]:
         with page.expect_response(re.compile(r'/decision$')) as response:
             article.get_by_role('button', name=label, exact=True).click()
         assert response.value.ok
@@ -146,7 +146,7 @@ def review_matches(page, store, shot, started):
         shot('06-' + action)
     page.reload()
     page.get_by_role('button', name='Review tools').click()
-    expect(page.get_by_label('Email', exact=True)).to_have_value('taylor@example.test')
+    expect(page.get_by_label('Email', exact=True)).to_have_value('taylor@example.com')
     shot('07-setup')
     page.get_by_text(re.compile('^Interview answers ·')).click()
     shot('08-answers')
@@ -188,7 +188,7 @@ def walkthrough(page, store, evidence, flow):
         shot(f'apply-{provider}')
 
     page.set_default_timeout(6000)
-    source = b'Taylor Placeholder\ntaylor@example.test\n3125550123\n2 years of experience\nBuilt a sample reporting tool.\nSkills: SQL'
+    source = b'Taylor Placeholder\ntaylor@example.com\n3125550123\n2 years of experience\nBuilt a sample reporting tool.\nSkills: SQL'
     if not flow:
         page.goto(BASE + '/interview')
         expect(page.get_by_role('heading', name='Start with your résumé')).to_be_visible()
@@ -198,7 +198,7 @@ def walkthrough(page, store, evidence, flow):
             name='resume.txt', mimeType='text/plain', buffer=source))
         expect(page.get_by_text('resume.txt')).to_be_visible()
         page.get_by_role('link', name='Skip to manual').click()
-        expect(page.get_by_role('button', name=re.compile('taylor@example.test'))).to_be_visible()
+        expect(page.get_by_role('button', name=re.compile('taylor@example.com'))).to_be_visible()
         assert store.get(SCOPE, 'settings', 'finder_profile') is None
         shot('01-manual')
     page.goto(BASE + '/settings')
@@ -243,7 +243,7 @@ def walkthrough(page, store, evidence, flow):
     advance('Would you obtain', 'Yes')
     advance('Do you have a noncompete', 'No')
     advance('How can employers reach you')
-    expect(page.get_by_label('Email', exact=True)).to_have_value('taylor@example.test')
+    expect(page.get_by_label('Email', exact=True)).to_have_value('taylor@example.com')
     page.get_by_label('Phone', exact=True).fill('3125550123')
     page.get_by_label('Phone country').fill('United States')
     page.get_by_label('Calling code').fill('+1')
@@ -324,7 +324,7 @@ def walkthrough(page, store, evidence, flow):
     shot('06-finder')
     draft('anthropic')
     page.goto(BASE + '/tracker')
-    expect(page.get_by_role('heading', name='What’s moving.')).to_be_visible()
+    expect(page.get_by_role('heading', name='Applications', exact=True, level=1)).to_be_visible()
     assert not store.all(SCOPE, 'submission_attempt')
     assert not any(r.get('status') == 'submitted' for r in store.all(SCOPE, 'application'))
     shot('08-tracker')
