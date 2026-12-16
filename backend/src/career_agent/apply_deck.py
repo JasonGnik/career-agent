@@ -671,8 +671,15 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         saved = dict(card.get('workday_saved', {}))
         for field in (card.get('form') or {}).get('fields', []):
             answer = card.get('answers', {}).get(field['id'])
-            if answer and answer['source'] == 'job_answer' and not field['file_upload']:
-                saved[field['id']] = {'field': field, 'answer': answer}
+            if not answer or answer['source'] != 'job_answer':
+                continue
+            retained = {'field': field, 'answer': answer}
+            if field['file_upload'] and (role := answer['value']) and role != 'cover_letter':
+                path, digest = card.get('files', {}).get(role), card.get('hashes', {}).get(role)
+                if not path or not digest:
+                    continue
+                retained.update(path=path, sha256=digest)
+            saved[field['id']] = retained
         return 'ready', dict(job=job, form=form.model_dump(), answers={}, missing=[], files={}, hashes={},
                              letter=letter, flags=flags + letter_flags, letter_needs_review=bool(letter_flags),
                              workday_on_approval=True, workday_saved=saved)

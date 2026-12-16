@@ -564,6 +564,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             break
         dynamic = form.model_copy(update={'fields':batch})
         answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True)
+        paths = {k: Path(v) for k, v in card['files'].items()}
+        hashes = dict(card['hashes'])
         for field in batch:
             key = step + '/' + field.id
             prior = reviewed.get(key)
@@ -579,6 +581,12 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 if previous.model_dump(exclude=excluded) == current.model_dump(exclude=excluded):
                     saved = retained['answer']
                     prior = retained['field']
+                    if retained.get('path'):
+                        path, digest = Path(retained['path']), retained['sha256']
+                        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+                            paths[saved['value']], hashes[saved['value']] = path, digest
+                        else:
+                            saved = None
             if prior and saved and saved['source'] == 'job_answer':
                 answers[field.id] = Answer.model_validate(saved)
             elif field.file_upload and 'resume' in documents and not human_only(field) and re.search(
@@ -589,8 +597,6 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                                              'Candidate cover letter template.', 'letter template')
         draft = Draft(answers=answers, **coverage(batch, set()))
         if originals:
-            paths = {k: Path(v) for k, v in card['files'].items()}
-            hashes = dict(card['hashes'])
             if letter_path and any(f.file_upload and answers[f.id].value == 'cover_letter' for f in batch):
                 if not letter_path.exists():
                     letter_path.write_bytes(letter_pdf(card['letter']))
