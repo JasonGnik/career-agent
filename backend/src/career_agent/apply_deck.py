@@ -600,11 +600,16 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
                                      'Candidate cover letter template.', 'letter template')
             answers[f.id].needs_review = letter_needs_review
     values = {k: a.model_dump() for k, a in answers.items()}
+    questions = draft_questions(form, dict(job=job, answers=values))
+    citations = []
+    if questions:
+        _, proposals, citations, _ = write_materials(None, job, facts, questions, include_letter=False)
+        values.update({key: proposal.model_dump() for key, proposal in proposals.items()})
     blanks = missing(form, values)
     return ('needs_you' if blanks else 'ready'), dict(job=job, form=form.model_dump(), answers=values,
         files=files, hashes={k: hashlib.sha256(Path(v).read_bytes()).hexdigest() for k,v in files.items()},
         letter=letter, letter_field_ids=[f.id for f in letter_fields], letter_needs_review=letter_needs_review,
-        citations=[], flags=form.risk_flags + flags, missing=blanks)
+        citations=citations, flags=form.risk_flags + flags, missing=blanks)
 
 
 def attachment(store, job_id, field_id, content):
@@ -701,7 +706,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
                 _, proposals, citations, _ = write_materials(
-                    call, job, facts, questions, voice_sample=voice, include_letter=False,
+                    call, job, facts, questions, voice_sample=voice, include_letter=False, cache=(store, scope),
                     motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])
         except ProviderLimit:
             raise
@@ -914,7 +919,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             raise ValueError('Complete required fields or explicitly accept anyway.')
         if approving and (reviewed_snapshot is None or reviewed_answers is None):
             sources = {answer['source'] for answer in answers.values() if answer['value'] and answer['needs_review']}
-            if sources.intersection({'model draft', 'profile.response', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
+            if sources.intersection({'model draft', 'profile draft', 'profile.response', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
                 raise ValueError('Review the proposed answers or enter your own answers before approving.')
         company = card['job']['company']
         country = eligibility_country(form, card['job'])

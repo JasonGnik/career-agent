@@ -1,4 +1,6 @@
 """Draft, audit with targeted repairs, and recheck revised units within one prep run."""
+import hashlib
+import json
 import re
 from io import BytesIO
 from xml.sax.saxutils import escape
@@ -17,6 +19,7 @@ from .deck_template import grams
 from .finder.snapshot import apply_posting_details
 from .models import StrictModel
 from .posting_guard import clean_posting
+from .profile_prose import MOTIVATION, profile_prose
 from .quantities import quantities
 from .writing import check_numbers
 
@@ -128,8 +131,7 @@ DENIAL = re.compile(
 
 def motivation_example(question, text, ids, evidence):
     """Pair a prospective opening with the writer's chosen first-person example."""
-    if not re.fullmatch(r'why (?:us|(?:this|our) (?:role|company|position)|(?:do you want|are you interested in) '
-                        r'(?:this|our) (?:role|position|opportunity))[?.!]?', question, re.I):
+    if not MOTIVATION.fullmatch(question):
         return text
     if len(ids) != 1 or ids[0] not in evidence:
         return text
@@ -187,7 +189,7 @@ def prohibits_writing(description, questions):
 
 
 def write_materials(call, job, facts, questions, applicant_name='', *, include_letter=True, voice_sample='',
-                    motivation_ids=()):
+                    motivation_ids=(), cache=None):
     posting = posting_context(job)
     description, flagged = clean_posting(posting['description'])
     posting['description'] = description[:7500]
@@ -200,6 +202,72 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         return '', {}, [], []
     if flagged or job.get('posting_flag') or not facts or prohibits_writing(description, safe_questions.values()):
         return '', {}, [], ['Writing needs review because posting or profile evidence is unavailable or flagged.']
+
+    def batch(labels, source, text):
+        return _write_batch(call, job, facts, questions, applicant_name, include_letter, voice_sample,
+                            motivation_ids, source, text, labels)
+
+    if include_letter:
+        return batch(safe_questions, posting, description)
+
+    resolved = profile_prose(posting, facts, safe_questions)
+    pending = {k: v for k, v in safe_questions.items() if k not in resolved}
+    citations = []
+    if call is not None and cache and pending:
+        store, scope = cache
+        groups = {}
+        profile = hashlib.sha256(json.dumps([facts, voice_sample], sort_keys=True).encode()).hexdigest()
+        for field in questions:
+            if field.id in pending and field.id not in motivation_ids and reusable_question(field):
+                label = ' '.join(field.label.split()).rstrip('?. ').casefold()
+                key = hashlib.sha256(f'{profile}:{field.type}:{label}'.encode()).hexdigest()
+                groups.setdefault(key, []).append(field.id)
+                del pending[field.id]
+        misses = {}
+        for key, targets in groups.items():
+            saved = store.get(scope, 'experience_draft_v1', key)
+            if saved:
+                resolved[targets[0]] = Answer.model_validate(saved['answer'])
+            else:
+                misses[targets[0]] = safe_questions[targets[0]]
+        if misses:
+            _, proposals, refs, _ = batch(misses, {'description': ''}, '')
+            resolved.update(proposals)
+            citations.extend(row for row in refs if row['target'] not in proposals)
+        for key, (first, *duplicates) in groups.items():
+            if first in resolved:
+                if first in misses:
+                    store.put(scope, 'experience_draft_v1', key, {'answer': resolved[first].model_dump()})
+                for target in duplicates:
+                    resolved[target] = resolved[first].model_copy(deep=True)
+
+    answers = {}
+    for target, answer in resolved.items():
+        if answer.value:
+            answers[target] = answer
+        citations.append(dict(target=target, text=answer.value or '', fact_ids=[f['id'] for f in answer.evidence],
+                              review_issue='' if answer.value else answer.reason))
+    if pending and call is not None:
+        _, proposals, refs, _ = batch(pending, posting, description)
+        answers.update(proposals)
+        citations.extend(refs)
+    return '', answers, citations, []
+
+
+def reusable_question(field):
+    return (not field.description and not field.section and not field.options and not field.survey
+            and question_category(field.label) == 'qualification'
+            and re.fullmatch(r'(?:(?:describe|tell us about) your (?:experience|background|skills|work)'
+                             r'|share an example of|tell us about a time) [\w +#-]{3,120}[?.]?',
+                             field.label.strip(), re.I)
+            and not re.search(r'\b(?:would|our|us at|here|this|above|previous|role|position|company|recent|last|'
+                              r'current|today|now|if|why|requirements?|job|years?|months?|most impactful)\b',
+                              field.label, re.I))
+
+
+def _write_batch(call, job, facts, questions, applicant_name, include_letter, voice_sample,
+                 motivation_ids, posting, description, safe_questions):
+    answers, citations = {}, []
     # Only a truncated claim-check prompt needs extra excerpts from the full posting.
     if not include_letter and len(description) > CLAIM_POSTING_LIMIT:
         _, brief = apply_posting_details({**job, 'description': description})
@@ -349,7 +417,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
                     issues[i] = 'Rewritten wording still needs evidence review. ' + issues[i]
 
     paragraphs = [[] for _ in draft.paragraphs]
-    answers, citations, flags = {}, [], []
+    flags = []
     for row in rows:
         i, target, text = row['index'], row['target'], row['text']
         issue = issues[i]

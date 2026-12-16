@@ -1555,6 +1555,10 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         stored = answers.get(field.id) or {}
         if stored.get('source') == 'job_answer':
             continue
+        if stored.get('source') == 'profile draft' and not any(
+                current['id'] == cited['id'] and current['quote'] == cited['quote']
+                for current in evidence.get('experience', []) for cited in stored.get('evidence', [])):
+            stored = answers[field.id] = Answer().model_dump()
         if stored.get('source', '').startswith(FORM_SOURCE):
             stored = answers[field.id] = Answer().model_dump()
         if (confirmed and confirmed[field.id].source.startswith(FORM_SOURCE)

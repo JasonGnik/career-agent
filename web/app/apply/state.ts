@@ -65,7 +65,7 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'acknowledgement proposal') return 'Review employer acknowledgement';
   if (['choice proposal','export status proposal','export follow-up proposal'].includes(a.source)) return 'Proposed choice';
   if (a.source === 'model draft') return 'Model draft';
-  if (a.source === 'experience draft' || a.source === 'profile.experience_years' && a.needs_review) return 'Draft from your background';
+  if (a.source === 'profile draft' || a.source === 'experience draft' || a.source === 'profile.experience_years' && a.needs_review) return 'Draft from your background';
   if (a.source === 'letter template') return 'Letter template';
   return 'Standard answer';
 }

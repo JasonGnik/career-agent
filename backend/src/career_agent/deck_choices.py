@@ -12,7 +12,7 @@ CHOICE_PROPOSAL = 'choice proposal'
 
 SENSITIVE_PROPOSALS = {
     'eligibility proposal', 'export status proposal', 'export follow-up proposal',
-    'work history proposal', 'experience draft', 'salary proposal', 'acknowledgement proposal',
+    'work history proposal', 'experience draft', 'profile draft', 'salary proposal', 'acknowledgement proposal',
 }
 PERSONAL_FACT = re.compile(
     r'\b(?:employment|employer|employers|employed|employees?|contractors?|'
