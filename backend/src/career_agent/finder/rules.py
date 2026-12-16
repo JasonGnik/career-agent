@@ -22,6 +22,7 @@ class Reason(BaseModel):
 class Decision(BaseModel):
     rank: tuple[float, ...]
     reasons: list[Reason]
+    location_tier: int | None = None
 
     @property
     def cut(self) -> Reason | None:
@@ -171,4 +172,4 @@ def evaluate(job: 'JobFacts', profile: Profile) -> Decision:
     order[position:position] = fit_keys
     for position, name in enumerate(order):
         reasons.append(Reason(rule=name, fact=ranks[name], setting={'position': position}, action='rank'))
-    return Decision(rank=tuple(ranks[key] for key in order), reasons=reasons)
+    return Decision(rank=tuple(ranks[key] for key in order), reasons=reasons, location_tier=tier)

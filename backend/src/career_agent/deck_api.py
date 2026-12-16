@@ -2,12 +2,13 @@ from functools import lru_cache
 from threading import Lock
 from typing import Literal
 
-from fastapi import APIRouter, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .apply_deck import (KIND, app_id, attachment, decide, enqueue_prep,
                          legacy_workday_draft, queue_found_jobs, save_weekly_target)
+from .finder.queue import refill
 from .deck_views import summary
 from .deck_freshness import check_queue
 from .company_intake import draft_companies, is_company_prompt
@@ -190,9 +191,16 @@ def deck_router(store, scope, views):
     def activity():
         return tracker_summary(store, scope)
 
+    def replace_missing(tasks):
+        if store.get(scope, 'settings', 'finder_pool') and not refill(store, scope):
+            tasks.add_task(queue_found_jobs, store, scope)
+
     @router.post('/freshness')
-    def freshness(finder_id: int | None = None):
-        return check_queue(store, scope, finder_id)
+    def freshness(tasks: BackgroundTasks, finder_id: int | None = None):
+        result = check_queue(store, scope, finder_id)
+        if result['counts'].get('closed'):
+            replace_missing(tasks)
+        return result
 
     @router.post('/prepare', status_code=202)
     def batch():
@@ -203,9 +211,11 @@ def deck_router(store, scope, views):
         return draft(store, scope, job_id)
 
     @router.post('/{job_id}/decision')
-    def decision(job_id: int, body: Decision):
+    def decision(job_id: int, body: Decision, tasks: BackgroundTasks):
         try:
             card = decide(store, scope, job_id, **body.model_dump(exclude={'remember'}))
+            if body.action == 'reject':
+                replace_missing(tasks)
             return {'status': card['status']}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc

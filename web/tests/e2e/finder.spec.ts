@@ -5,7 +5,7 @@ import type { FinderCriteria, FinderEvent, FinderRun } from '../../app/types';
 
 async function mockFinder(page: Page, live: boolean, loaded = true) {
   const state = { backlogRequests: 0, started: false, finish: false, showSkip: false, feedbackRequests: 0, criteria: null as FinderCriteria | null };
-  const run: FinderRun = { id: 'search', status: 'running', target_count: 2, message: 'Searching', routes: criteria.routes };
+  const run: FinderRun = { id: 'search', status: 'running', pool_count: 39, target_count: 40, message: 'Searching', routes: criteria.routes };
   const counts = { ...zero(), good_saved: 1, jobs_found: 3, unique: 2, passed_filter: 2 };
   const posting_level = {level: 'Associate', evidence: '2-3 years required', people_manager: false};
   const events: FinderEvent[] = [
@@ -51,12 +51,14 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
       state.criteria = visibleCriteria(req.postDataJSON().criteria);
       state.started = true;
       run.status = 'running';
+      run.pool_count = 39;
       delete run.outcome;
       return route.fulfill({ status: 202, json: { ...run, status: 'queued' } });
     }
     if (pathname.endsWith('/events') || pathname.endsWith('/latest')) {
       if (state.started && state.finish) {
         run.status = 'completed';
+        run.pool_count = 40;
         run.preview = {company: opening.company, title: opening.title, posting_level};
         run.outcome = { scanned: 5, title_matched: 3, reason_counts: {'title outside selected roles': 2}, judged: 0, saved: 2, cost_usd: .03, feeds: 3, failed_feeds: 0, top_reasons: ['title outside selected roles'] };
       }
@@ -79,7 +81,7 @@ test('application search stays editable after a run and links to the review deck
   state.started = state.finish = true;
   await page.route('**/api/apply-deck', route => route.fulfill({json: {cards: [], counts: {}, unprepared: 0, submit_enabled: false, cost_usd: 0, weekly: {limit: 140, daily_limit: 20}}}));
   await page.goto('/finder?view=applications');
-  await expect(page.getByText('saved last search')).toContainText('2');
+  await expect(page.getByText('of 40 found')).toContainText('40 of 40 found');
   await expect(page.getByText('reviews per day')).toContainText('20');
   await expect(page.getByText('Freehire', {exact:false}).first()).toBeVisible();
   await page.getByRole('button', {name:'Edit criteria'}).click();
@@ -99,7 +101,7 @@ test('application search stays editable after a run and links to the review deck
   await page.getByRole('button', {name:'Back to plan'}).click();
   await expect(page.getByText(/sources? selected/)).toBeVisible();
   await page.getByRole('button', {name:'Start search'}).click();
-  await expect(page.getByText('matches so far')).toContainText('1');
+  await expect(page.getByText('of 40 found')).toContainText('39 of 40 found');
   expect(state.criteria?.rule_profile.years?.experience).toBe(4.5);
   state.finish = true;
   await expect(page).toHaveURL(/\/apply$/);
@@ -112,11 +114,11 @@ test('search progress is compact and job decisions stay in Apply, including afte
   await page.locator('summary').filter({hasText: 'Search settings'}).click();
   await expect(page.getByText('Max jobs to score')).toHaveCount(0);
   await page.getByRole('button',{name:'Find new jobs'}).click();
-  await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
+  await expect(page.getByText('Finding jobs · 39 of 40 found')).toBeVisible();
   expect(state.criteria).toEqual(criteria);
   await expect(page.getByRole('button', {name:'Find new jobs'})).toBeDisabled();
   await expect(page.getByText('Freehire · 1',{exact:true})).toBeHidden();
-  await page.getByText('Finding jobs · 1 job saved').click();
+  await page.getByText('Finding jobs · 39 of 40 found').click();
   await expect(page.getByText('Freehire · 1',{exact:true})).toBeVisible();
   await expect(page.getByRole('status').filter({hasText: /Sample Co/})).toContainText('saved Sample Co, Forward Deployed Engineer');
   await expect(page.getByRole('status').filter({hasText: /Sample Co/})).toContainText('Associate · 2-3 years required');
@@ -124,15 +126,16 @@ test('search progress is compact and job decisions stay in Apply, including afte
   await expect(branches).toContainText('Freehire · Engineer');
   await expect(branches).toContainText('saved +1');
   state.showSkip = true;
-  await expect(page.getByRole('status').filter({hasText: /Sample Co/})).toContainText('already considered in this run');
-  await expect(page.getByRole('status').filter({hasText: /Sample Co/})).not.toContainText('duplicate');
+  const skipped = page.getByRole('status').filter({hasText: 'already considered in this run'});
+  await expect(skipped).toBeVisible();
+  await expect(skipped).not.toContainText(/duplicate|Sample Co/);
   await expect(page.getByRole('table')).toHaveCount(0);
   await page.getByText('Details',{exact:true}).click();
   await expect(page.getByRole('table',{name:'Route comparison'})).toBeVisible();
   state.finish = true;
-  const summary = page.getByText('Last search · 2 jobs saved');
+  const summary = page.getByText('Last search · 40 of 40 found');
   await expect(summary).toBeVisible();
-  await expect(page.getByText(/Scanned 5 jobs · 3 found · 2 saved/)).toBeVisible();
+  await expect(page.getByText(/Scanned 5 jobs · 3 listings · 2 saved/)).toBeVisible();
   await page.reload();
   await expect(summary).toBeVisible();
   await expect(page.getByText('Sample Co · Forward Deployed Engineer · Associate · 2-3 years required')).toBeVisible();
@@ -177,7 +180,7 @@ test('search requires at least one source and uses the selected location order',
   await expect(page.getByLabel('Add to tier 1')).toHaveCount(0);
   await page.getByRole('button', {name:'Move up tier 3'}).click();
   await find.click();
-  await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
+  await expect(page.getByText('Finding jobs · 39 of 40 found')).toBeVisible();
   expect(state.criteria).toMatchObject({routes: ['freehire_search'], rule_profile: {
     locations: {tiers: [['chicago_il', 'new_york_ny'], ['austin_tx'], ['remote_us']]} }});
 });
@@ -214,7 +217,7 @@ test('custom discovery terms and fixed location choices persist with workplace a
   await page.getByLabel('Posted within').selectOption('d7');
   await page.getByLabel('Minimum annual USD').selectOption('95000');
   await page.getByRole('button',{name:'Find new jobs'}).click();
-  await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
+  await expect(page.getByText('Finding jobs · 39 of 40 found')).toBeVisible();
   expect(state.criteria).toMatchObject({role_categories: [], role_list: ['Data Analyst', 'Field Enablement Lead'],
     custom_roles: ['Field Enablement Lead'], routes: [...criteria.routes, 'linkedin_guest_search'],
     rule_profile: {pay: {minimum_annual_usd: 95000}, posting_age: 'd7', work_modes: ['on_site','hybrid'],
@@ -259,7 +262,7 @@ for (const mode of ['file', 'paste']) {
     await page.getByRole('button',{name:'Startup ATS boards',exact:true}).click();
     await expect(find).toBeEnabled();
     await find.click();
-    await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
+    await expect(page.getByText('Finding jobs · 39 of 40 found')).toBeVisible();
     expect(state.criteria).toMatchObject({role_categories: ['Data Analyst'], rule_profile: {locations: {tiers:[['remote_us']]}},
       routes: ['freehire_search', 'ats_board_seed']});
   });
@@ -293,7 +296,7 @@ test('family, experience and travel rules persist and allow a search without cus
   await expect(analyst.getByRole('combobox', {name:'Match'})).toHaveValue('nearby');
   await expect(sales.getByRole('combobox', {name:'Match'})).toHaveValue('excluded');
   await page.getByRole('button', {name:'Find new jobs'}).click();
-  await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
+  await expect(page.getByText('Finding jobs · 39 of 40 found')).toBeVisible();
   expect(state.criteria?.rule_profile).toMatchObject({
     families: {wanted: [], nearby: ['data_analyst'], excluded: ['sales_engineer']},
     levels: {keep: ['associate'], family_limits: [{family:'data_analyst', max_level:'associate'}]},
@@ -326,7 +329,7 @@ test('qualifications, history, ranking and excluded companies persist independen
   await page.locator('summary').filter({hasText:'Ranking and history'}).click();
   await expect(page.getByRole('group', {name: 'Exclusions'})).toContainText('Paper Kite');
   await page.getByRole('button', {name:'Find new jobs'}).click();
-  await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
+  await expect(page.getByText('Finding jobs · 39 of 40 found')).toBeVisible();
   expect(state.criteria?.rule_profile).toMatchObject({
     excluded_companies:['Paper Kite'], company_history_tags:['applied_before'], skip:['declined','applied'],
     employment_types:['full_time'], ranking:{order:['family_stance','higher_pay','location_tier']},

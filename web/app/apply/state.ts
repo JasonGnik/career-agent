@@ -1,4 +1,4 @@
-import type { JobSnapshot, PostingLevel, Ranking, Skill } from '../types';
+import type { FinderRun, JobSnapshot, PostingLevel, Ranking, Skill } from '../types';
 
 export type Value = string | string[] | null;
 export type Field = {id: string; name?:string; label: string; type: string; raw_type?:string; required: boolean; alternative_group?: string;
@@ -20,7 +20,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
   captcha?: 'image_challenge' | 'image_challenge_cleared' | 'none_visible' | null;
   accepted_at?:string; missing_labels?:string[][]; readback?: {id:string; label:string; status:string; value:Value}[]};
 export type FoundJob = {id:number; company:string; title:string; status:string; excluded?:boolean};
-export type SearchRun = {id:string; status:string};
+export type SearchRun = Pick<FinderRun, 'id' | 'status' | 'pool_count' | 'target_count'>;
 export type Deck = {version?:string; cards: Card[]; pipeline?: PipelineItem[]; counts: Record<string,number>; cost_usd:number; unprepared:number;
   weekly?: {monday:string; found:number; picked:number; limit:number; daily_limit?:number; revision:number};
   found_jobs?:FoundJob[]; finder_run?:SearchRun|null; submit_enabled:boolean; placeholder_files?:boolean; workday_draft_only?:boolean};

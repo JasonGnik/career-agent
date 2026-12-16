@@ -411,7 +411,7 @@ def test_link_check_offline_never_follows_unrelated_redirect(raw, expected):
 
 def test_dead_link_filtered_before_saving(tmp_path):
     model = ScriptedModel()
-    _, summary = graph(tmp_path, [job()], model, check_link=lambda _: False).run()
+    _, summary = graph(tmp_path, [job()], model, verify=lambda _: False).run()
     assert not model.calls and summary['overall']['good_saved'] == 0
 
 
@@ -959,3 +959,21 @@ def test_explicit_company_exclusions_still_apply(tmp_path):
     ranked, summary = runner.run()
     assert {r['company'] for r in ranked} == {'Snowy Peaks Inc.', 'Winter Sun', 'Fall Leaves'}
     assert summary['overall']['filter_rejects'] == 1
+
+
+def test_concurrent_branches_share_one_pool_and_stop_before_next_page(tmp_path):
+    barrier = threading.Barrier(4)
+
+    def rows(title):
+        barrier.wait(timeout=5)
+        offset = 100 * int(title[-1])
+        for i in range(8):
+            yield job(offset + i)
+        pytest.fail('read past the shared target')
+
+    config = criteria(target_roles=[f'Variant {n}' for n in range(4)], seed_titles=[])
+    Store(tmp_path).put('test', 'settings', 'weekly_target', {'limit': 3})
+    runner = graph(tmp_path, registry={'one': Source('one', rows)}, config=config, verify=lambda _: True)
+    ranked, summary = runner.run()
+    assert len(ranked) == summary['overall']['good_saved'] == summary['target_count'] == 6
+    assert summary['stop_reason'] == 'target_reached'

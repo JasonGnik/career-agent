@@ -3,7 +3,7 @@ import { ArrowRight, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { reviewable, type Deck } from '../apply/state';
 import { CheckPostings } from '../apply/check-postings';
 import type { FinderCriteria, FinderOptions, FinderRun, RuleCatalog } from '../types';
-import { active, routeTotals, type Progress } from './progress';
+import { active, type Progress } from './progress';
 import { RunProgress } from './run-progress';
 import { RunOutcome } from './run-outcome';
 
@@ -31,21 +31,21 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
 }) {
   const weekly = deck?.weekly;
   const saved = run?.outcome?.saved;
-  const daily = weekly && (weekly.daily_limit ?? weekly.limit / 7);
+  const pace = weekly?.daily_limit ?? weekly?.limit;
   const searching = run && active(run);
   const reviewing = deck?.cards.some(reviewable);
   const preparing = !!deck?.counts.preparing;
-  const count = searching ? routeTotals(view, run.routes).overall.good_saved : saved;
   return <section className="search-plan">
     <div className="flow-label">Your search plan</div>
     <h1>{searching ? 'Finding jobs…' : 'Here’s what I’ll do.'}</h1>
     {searching ? <p>I’ll rank the matches and open your applications when they’re ready.</p> :
       <p>I’ll find matching jobs and prepare the best fits first. You choose yes or no on each one.</p>}
     <div className="plan-numbers">
-      <div><strong>{count ?? criteria.routes.length}</strong>{searching ? 'matches so far' : saved != null ? 'saved last search' : criteria.routes.length === 1 ? 'source selected' : 'sources selected'}</div>
+      <div aria-live="polite"><strong>{run?.pool_count ?? saved ?? criteria.routes.length}</strong>
+        {run?.pool_count != null ? ` of ${run.target_count} found` : saved != null ? 'saved last search' : criteria.routes.length === 1 ? 'source selected' : 'sources selected'}</div>
       <ArrowRight aria-hidden="true"/>
-      <div><strong>{daily != null ? daily.toLocaleString('en-US', {maximumFractionDigits: 1}) : '…'}</strong>
-        {weekly?.daily_limit ? 'reviews per day' : 'reviews per day on average'}</div>
+      <div><strong>{pace?.toLocaleString('en-US') ?? '…'}</strong>
+        {weekly?.daily_limit ? 'reviews per day' : 'reviews per week'}</div>
     </div>
     {searching ? <>
       <RunProgress run={run} view={view}/>
@@ -56,7 +56,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
       {warning && <p role="alert">{warning}</p>}
       {run && <div className="plan-result">
         {run.status !== 'completed' || !!run.outcome?.failed_feeds ? <p role="alert">{run.message || 'Search stopped. Try again.'}</p> : null}
-        {saved === 0 && <p>No new matches. Try widening your locations or posting dates.</p>}
+        {(run.pool_count ?? saved) === 0 && <p>No new matches. Try widening your locations or posting dates.</p>}
         <RunOutcome run={run}/>
       </div>}
       <div className="plan-actions">

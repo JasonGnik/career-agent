@@ -53,11 +53,11 @@ flowchart TD
     C["Saved UI criteria or private criteria.yaml"] --> V["Validate settings"]
     V --> F["Group titles for each enabled source"]
     F --> E["Read known employer boards"]
-    F --> DIRECT["Search Freehire or LinkedIn guest"]
+    F --> DIRECT["Search Freehire by tier"]
     DIRECT --> J["Normalize the job and clean the posting text"]
     E --> J
     J --> D["Check posting identity"]
-    D --> R["Check criteria and optional link"]
+    D --> R["Grade with local rules and verify the posting"]
     R --> A["Save immediately with unique keys"]
     A --> Q["SQLite backlog"]
     Q --> K["Rank by saved priorities"]
@@ -71,7 +71,7 @@ flowchart TD
 | Criteria and source record | `finder/criteria.py` defines the fields and checks. `finder/yaml_config.py` reads the file. |
 | Profile | `api.py` accepts the upload. `profile_facts.py` stores the facts and `finder/profile.py` selects and redacts them. |
 | Branch creation, admission and stopping | `finder/graph.py` owns the thread pool, per-branch work and trace events. |
-| Search, board discovery, public feed and normalization | `finder/sources.py` registers `finder/seed_boards.py` for direct reads through `employer_boards.py`. `finder/freehire.py` and `finder/linkedin_guest.py` read direct public results with `finder/public_search.py`. `posting_guard.py` extracts visible text and flags unusual instructions. |
+| Search, board discovery, public feed and normalization | `finder/sources.py` registers `finder/seed_boards.py` for direct reads through `employer_boards.py`. `finder/freehire.py` reads direct public results with `finder/public_search.py`. `posting_guard.py` extracts visible text and flags unusual instructions. |
 | Identity and rules | `job_identity.py` identifies equivalent posting URLs. `finder/job_key.py` identifies matching company/title pairs across sources. `finder/backlog.py` checks both identities in SQLite. `finder/criteria.py` uses the shared experience parser in `experience.py`. |
 | Immediate save, rank, labels and agreement | `finder/backlog.py` owns the Finder table. `store.py` supplies the existing scoped database, event log and spending ledger. |
 | Reports and demo | `finder/graph.py` builds the route summary. `finder/__main__.py` prints both tables and handles commands. `finder/demo.py` supplies the offline responses. |
@@ -80,7 +80,7 @@ flowchart TD
 
 Up to 12 workers search in parallel. Workers check posting URLs, then apply the hard rules and check requisitions, company/title keys and long-form mirrors. SQLite checks identity again under a write lock. Multiple openings at the same employer can coexist.
 
-Each branch has a source request limit. Finder saves eligible jobs immediately and ranks the backlog locally.
+Each branch has a source request limit. Finder requests locations in profile tier order. It grades each fetched page with local rules, checks the newest qualifying postings first and uses rule rank to break date ties. Direct employer boards cover several locations at once. Finder holds later tiers from those boards until needed. It stops requesting pages once the shared pool fills. Requests already in flight can finish.
 
 ## Edit the criteria
 
@@ -96,8 +96,8 @@ Use `routes` in saved selections or `enabled_routes` in the example CLI format. 
 | --- | --- |
 | Startup ATS boards (`ats_board_seed`) | Finder reads public Greenhouse, Ashby, and Lever feeds directly. It checks configured seeds, `$CAREER_DATA_DIR/finder-seed-boards.txt`, recent workspace posting URLs, and the bundled list, in that order. |
 | SmartRecruiters and Workable (`public_boards`) | Finder reads the public listings for supported employers. These jobs require manual applications. |
-| Freehire | Public, unauthenticated `GET /api/v1/agent/jobs/search` on `https://freehire.me`. Set the process environment variable `FREEHIRE_API_URL` for another instance. Each request asks for text descriptions and up to five `title:` alternatives. Finder pages local and remote searches in rotation, using selected cities for local jobs and hiring countries or regions for remote jobs. When enabled, seniority and posting age filters apply to both. The web budget allows 24 pages of 100 results per title batch, within a 10,000-result window per query. All Freehire branches in a run share a 500 ms delay between requests. HTTP 429 stops further Freehire requests for that run. When a result has no employer URL, Finder uses the public Freehire job page (`/jobs/<slug>`). |
-| LinkedIn guest | An opt-in, read-only adapter calls the public `jobs-guest` search and detail endpoints. Across a run it allows eight search requests and 20 detail requests, with up to two result pages and 20 cards per title. Requests are serialized and spaced at least 1.5 seconds apart. Each GET uses a fresh client with redirects disabled and sends no cookies or account credentials. HTTP 429, 999 and access denials stop further guest requests. Empty or unavailable responses leave a `feed_error`; other routes can continue. |
+| Freehire | Public, unauthenticated `GET /api/v1/agent/jobs/search` on `https://freehire.me`. Set the process environment variable `FREEHIRE_API_URL` for another instance. Each request asks for text descriptions and up to five `title:` alternatives. Finder rotates requests within a location tier, using selected cities for local jobs and hiring countries or regions for remote jobs. When enabled, seniority and posting age filters apply to both. The web budget allows 24 pages of 100 results per title batch, within a 10,000-result window per query. All Freehire branches in a run share a 500 ms delay between requests. HTTP 429 stops further Freehire requests for that run. Finder validates supported external IDs to reach the ATS directly. For a masked URL it can resolve one Freehire redirect. |
+| LinkedIn guest | Disabled for live searches. Older settings can still refer to this route. |
 
 Freehire’s search results can carry employer type and salary currency, period and bounds in the posting enrichment. [Freehire API reference](https://freehire.me/docs/api)
 
@@ -135,7 +135,9 @@ Without the file, Finder reads usable facts in the candidate scope. It reads cou
 
 Finder ranks jobs by your saved priorities. Feedback can break ties. Historical scores do not determine the order. See [Finder rules](finder-rules.md).
 
-The backlog has no size limit. Older settings can still contain `backlog_cap`. On upgrade, Finder checks the job IDs recorded as trimmed in previous ranking events. It restores eligible postings from the last 30 days with no feedback, note or negative evaluation label. It preserves explicit decisions.
+Finder keeps twice the review pace in the visible backlog. A pace of 50 per week means 100 verified jobs. A pace of 10 per day means 20. A skip releases the review slot for the next ranked job. When the count falls below pace, the worker searches with the saved settings. If supply runs out, it waits for another change or the weekly check before trying again.
+
+Every seven days the running worker checks the backlog, replaces unavailable jobs and ranks the result. It also checks overdue work on startup. The database retains prior decisions outside the visible pool. A job can close between checks.
 
 ## Reading a large scan with few saves
 
@@ -175,7 +177,7 @@ CAREER_ALLOW_LIVE=1 \
   uv run python3 -m career_agent.finder run --criteria criteria.yaml
 ```
 
-The optional `--check-links` makes a public HTTP request for listings without verified details and requires a successful response. It checks Greenhouse and Ashby posting links and follows only redirects that preserve the posting identity. A feed listing or successful response describes availability at the time of the check.
+Live Finder always verifies postings. The CLI still accepts `--check-links` for compatibility. Up to eight checks run concurrently. Finder prefers the public ATS API and can check an individual employer page when status is unavailable. Redirects, closed pages and inconclusive checks stay out of the pool.
 
 ## Evaluate your labels
 
@@ -191,3 +193,24 @@ Agreement is the percentage of labeled recommendations you marked yes. For examp
 ## Add a source
 
 A new adapter can implement `JobSource.search(query, criteria, budget)` and register under its route name. The same admission and storage rules then apply.
+
+## Verified pool benchmark
+
+Five alternating runs per version compared the Finder graph at `75f8535` with the verified pool. Each used fresh SQLite storage, a synthetic 50/week profile, 300 Chicago postings followed by 200 US remote postings, the normal Freehire page delay and simulated HTTP responses. Every fifth job failed the experience rule. IDs ending in 1 returned 404. Times exclude application preparation.
+
+| Measurement | Before | Verified pool |
+| --- | ---: | ---: |
+| Median time to return ranked results | 3.388 s | 0.863 s |
+| Range | 3.306 to 3.771 s | 0.839 to 0.886 s |
+| Median time to persist 100 live jobs by fixture truth | 0.805 s | 0.791 s |
+| Range | 0.772 to 0.878 s | 0.773 to 0.817 s |
+| Pages and postings fetched | 5 / 500 | 2 / 200 |
+| Dead jobs caught / checks | 0 / 0 | 15 / 115 |
+| Live jobs shown | 350/400 | 100/100 |
+| Source errors | 0 | 0 |
+
+The time ranges for the first 100 live inserts overlap. Stopping early saved three page requests and the SQLite writes for surplus results. SQLite commits and connection closes dominated the branch profile.
+
+A separate read-only replay of 50 human labels across three profiles gave mean NDCG@10 of 0.899651 on both versions. Yes, maybe and no scored 2, 1 and 0. The ideal ranking used every label, and the actual ranking used jobs kept by the rules. Agreement on definite labels was 34/38 on both. This tests ranking on fixed inputs. It cannot measure jobs missed by stopping discovery early.
+
+A small live check used four historical public Greenhouse links and one board with 119 listings. With a target of two, Finder rejected three API 404s that also redirected to board homepages. Both shown jobs returned 200 on the API and hosted pages. The board returns all listings in one response, so both versions fetched the same number. Network timing on this sample varied.

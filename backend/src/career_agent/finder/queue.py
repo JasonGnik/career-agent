@@ -1,5 +1,6 @@
 """Finder jobs in the shared worker queue. Inputs are frozen at enqueue time."""
 import json
+from datetime import datetime, timedelta, timezone
 
 from ..store import ident, now
 from ..config import settings as provider_settings
@@ -8,6 +9,7 @@ from ..provider_retry import retry
 from .criteria import Criteria, upgrade_saved_routes
 from .options import DEFAULT_CITIES, DEFAULT_POSTED_WITHIN_DAYS, ROUTES, UI_LIMITS, Selections, derive, with_profile
 from .sources import MyGreenhouse
+from .pool import active_ids, pace, progress_count
 from .preferences import private_preferences
 from .runtime import require_live, require_profile, run_live
 
@@ -70,7 +72,7 @@ def enqueue(store, scope, submitted=None):
                           DO UPDATE SET payload=excluded.payload""", (scope, 'settings', 'finder_criteria',
                           json.dumps(stored_settings(criteria if isinstance(settings, Criteria) else settings)), now()))
         run_id = ident()
-        payload = {'agent': 'finder', 'result_type': 'finder', 'criteria': criteria.model_dump(),
+        payload = {'agent': 'finder', 'result_type': 'finder', 'pool_target': 2 * pace(db, scope), 'criteria': criteria.model_dump(),
                    'summary': 'Waiting for the local worker'}
         if isinstance(settings, Selections):
             payload['selections'] = settings.model_dump()
@@ -79,9 +81,42 @@ def enqueue(store, scope, submitted=None):
 
 
 def latest_run(db, scope):
-    return db.execute("""SELECT id,status FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='finder'
+    row = db.execute("""SELECT id,status,json_extract(payload,'$.pool_target') AS target_count
+        FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='finder'
         AND coalesce(json_extract(payload,'$.dry_run'),0)=0 ORDER BY created_at DESC, id DESC LIMIT 1""",
                       (scope,)).fetchone()
+
+    if row:
+        return {**dict(row), 'target_count': row['target_count'] or 2 * pace(db, scope),
+                'pool_count': progress_count(active_ids(db, scope), row['status'])}
+
+
+def refill(store, scope, *, weekly=False, lost=False):
+    pool = store.get(scope, 'settings', 'finder_pool')
+    if not pool:
+        return
+    with store.db() as db:
+        count = len(active_ids(db, scope))
+        low = count < pace(db, scope) and (lost or count < len(pool['ids']))
+        latest = latest_run(db, scope)
+    if not latest or latest['status'] in ('queued', 'running'):
+        return
+    if not low and not weekly and pool['run_id'] is not None:
+        return
+    try:
+        return enqueue(store, scope)
+    except ValueError:
+        # Offline, paused, or missing a profile. Keep the decision and retry on the next check.
+        return
+
+
+def maintain_pools(store, *, at=None):
+    cutoff = (at or datetime.now(timezone.utc)) - timedelta(days=7)
+    with store.db() as db:
+        pools = db.execute("""SELECT scope,created_at FROM records
+            WHERE kind='settings' AND id='finder_pool'""").fetchall()
+    for scope, stamp in pools:
+        refill(store, scope, weekly=datetime.fromisoformat(stamp) <= cutoff)
 
 
 def execute_finder(store, run):

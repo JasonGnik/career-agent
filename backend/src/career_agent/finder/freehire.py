@@ -8,6 +8,7 @@ from time import monotonic, sleep
 
 import httpx
 
+from ..ats_schema import parse_deck_posting
 from ..discovery import public_url
 from .employer_url import SUPPORTED
 from .criteria import JobRecord
@@ -67,6 +68,26 @@ def country_name(code):
     return {'us': 'United States', 'ca': 'Canada', 'gb': 'United Kingdom'}.get(code.lower(), code)
 
 
+def ats_url(row):
+    """Use a validated public posting identity without the per-job redirect."""
+    source = row.get('source')
+    board, _, key = field_text(row.get('external_id')).partition(':')
+    if not board or not key:
+        return ''
+    if source == 'greenhouse':
+        url = f'https://job-boards.greenhouse.io/{board}/jobs/{key}'
+    elif source == 'lever':
+        url = f'https://jobs.lever.co/{board}/{key}'
+    elif source == 'ashby':
+        url = f'https://jobs.ashbyhq.com/{board}/{key}'
+    elif source == 'workday':
+        url = f'https://{board}{key}'
+    else:
+        return ''
+    posting = parse_deck_posting(url)
+    return url if posting and posting.ats == source else ''
+
+
 def posting_url(row):
     # Guest search often omits the employer URL; the public Freehire job page still identifies the posting.
     url = row.get('url') if isinstance(row.get('url'), str) else ''
@@ -100,11 +121,14 @@ def workplace(value: object, remote: object = None) -> str:
 
 
 def opening(row: dict) -> JobRecord | None:
+    if row.get('closed_at') or row.get('source') == 'linkedin':
+        return None
     token = row.get('company_slug')
     company = employer_name(row.get('company_display_name'), row.get('employer_name'), row.get('employer'),
                             row.get('company_name'), row.get('company'), token)
     display = company if company == row.get('company_display_name') else readable_company(company, token=company == token)
-    title, url = row.get('title'), posting_url(row)
+    direct = ats_url(row)
+    title, url = row.get('title'), direct or posting_url(row)
     if not all(isinstance(value, str) and value.strip() for value in (title, company, url)) or not public_url(url):
         return None
     enrichment = row.get('enrichment')
@@ -132,7 +156,7 @@ def opening(row: dict) -> JobRecord | None:
                      company_token=token if isinstance(token, str) else None,
                      company_type=enrichment.get('company_type'), company_size=enrichment.get('company_size'),
                      apply_url=row.get('apply_url') if isinstance(row.get('apply_url'), str) else '',
-                     direct_apply=row.get('direct_apply') is True,
+                     direct_apply=bool(direct) or row.get('direct_apply') is True,
                      provider_id='freehire:' + str(row['public_slug']) if row.get('public_slug') else '')
 
 

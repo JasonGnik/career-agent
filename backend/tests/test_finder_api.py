@@ -83,7 +83,8 @@ def test_direct_run_executes_without_credentials(workspace, configured, monkeypa
     started = client.post('/finder/runs', json={})
     assert started.status_code == 202
     assert tick(store) == (True, True)
-    assert client.get('/finder/runs/' + started.json()['id']).json()['status'] == 'completed'
+    expected = 'partial' if route == 'linkedin_guest_search' else 'completed'
+    assert client.get('/finder/runs/' + started.json()['id']).json()['status'] == expected
 
 
 def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_runner):
@@ -125,7 +126,8 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
     assert all(e['id'] > cursor for e in last['events'])
     while last['has_more']:
         last = client.get(url, params={'after': last['events'][-1]['id']}).json()
-    assert last['run']['status'] == 'completed' and last['run']['target_count'] == 3
+    assert last['run']['status'] == 'completed' and last['run']['target_count'] == 200
+    assert last['run']['pool_count'] is None
     final = last['events'][-1]
     assert final['kind'] == 'summary' and final['overall']['judged'] == 0
     assert final['routes']['ats_board_seed']['cost_usd'] == 0
@@ -439,6 +441,7 @@ Bachelor of Science
     model = Demo(Criteria(**settings))
     assert runtime.require_profile(store, LOCAL_SCOPE) == visible['facts']
     monkeypatch.setattr(runtime, 'source_registry', lambda **kwargs: model.sources())
+    monkeypatch.setattr(runtime, 'is_live', lambda job: True)
     started = client.post('/finder/runs', json={'criteria': settings})
     assert started.status_code == 202
     assert tick(store) == (True, True)
@@ -552,3 +555,73 @@ def test_company_exclusions_and_display_preferences_persist_and_reach_finder(wor
     frozen = store.get_run(LOCAL_SCOPE, run['id'])['criteria']
     assert frozen['rule_profile'] == profile
     assert frozen['excluded_companies'] == ['Snowy Peaks']
+
+
+@pytest.mark.parametrize('period,limit', [('day', 14), ('week', 2)])
+def test_verified_pool_refills_only_below_pace_and_refreshes_weekly(workspace, configured, monkeypatch, period, limit):
+    from datetime import timedelta
+
+    from career_agent.finder.freehire import Freehire, opening
+    from career_agent.finder.queue import maintain_pools
+
+    client, store = workspace
+    store.put(LOCAL_SCOPE, 'settings', 'weekly_target', dict(period=period, limit=limit))
+    calls, probes, closed = [], [], {1}
+    def search(self, query, criteria, budget):
+        calls.append(criteria.rule_profile.locations.tiers)
+        remote = criteria.remote_ok
+        ids = [6, 4, 5, 7, 8, 9, 10] if remote else [3, 1, 2]
+        jobs = [opening(dict(company=f'Company {i}', title='Data Analyst', work_mode='remote' if remote else 'hybrid',
+                             location='Remote - US' if remote else 'Chicago, IL', countries=['us'],
+                             posted_at=f'2026-01-{20-i:02}', source='greenhouse', external_id=f'board{i}:{i}',
+                             apply_url='https://freehire.me/api/v1/go/example')) for i in ids]
+        budget.event('feed_fetch', board='test', scanned=len(ids), title_matches=len(ids))
+        yield from budget.ordered(jobs)
+        if not budget.stopped():
+            assert not remote, 'fetched past a full pool'
+
+    def verify(job):
+        assert job.url.startswith('https://job-boards.greenhouse.io/board')
+        number = int(job.url.split('/')[-1])
+        probes.append(number)
+        return number not in closed
+
+    monkeypatch.setattr(Freehire, 'search', search)
+    monkeypatch.setattr(runtime, 'is_live', verify)
+    monkeypatch.setattr('career_agent.apply_deck.queue_found_jobs', lambda *a, **kw: None)
+    criteria = dict(custom_roles=['Data Analyst'], include_adjacent=False, routes=['freehire_search'],
+                    rule_profile={'locations': {'tiers': [['chicago_il'], ['remote_us'], ['new_york_ny']]}})
+    started = client.post('/finder/runs', json={'criteria': criteria}).json()
+    assert started['target_count'] == 4
+    assert tick(store) == (True, True)
+
+    def backlog():
+        return client.get('/finder/backlog').json()
+
+    def latest():
+        return client.get('/finder/runs/latest').json()
+
+    assert latest()['status'] == 'completed' and latest()['pool_count'] == 4
+    assert calls == [[['chicago_il']], [['remote_us']]]
+    assert sorted(probes) == [1, 2, 3, 4, 5]
+    assert [j['company'] for j in backlog()] == [f'Company {i}' for i in [2, 3, 4, 5]]
+    for job in backlog()[:3]:
+        assert latest()['status'] == 'completed'
+        assert client.post(f"/finder/jobs/{job['id']}/feedback", json={'feedback': 'no'}).is_success
+    queued = latest()
+    assert queued['status'] == 'queued' and queued['pool_count'] == 1
+    maintain_pools(store)
+    assert latest()['id'] == queued['id']
+    assert tick(store) == (True, True)
+    assert {j['company'] for j in backlog()} == {f'Company {i}' for i in [5, 6, 7, 8]}
+
+    closed.add(5)
+    probes.clear()
+    maintain_pools(store, at=datetime.now(timezone.utc) + timedelta(days=6))
+    assert latest()['status'] == 'completed'
+    maintain_pools(store, at=datetime.now(timezone.utc) + timedelta(days=8))
+    assert latest()['status'] == 'queued'
+    assert tick(store) == (True, True)
+    assert {5, 6, 7, 8, 9} <= set(probes)
+    assert {j['company'] for j in backlog()} == {f'Company {i}' for i in [6, 7, 8, 9]}
+    assert latest()['pool_count'] == 4 and latest()['outcome']['saved'] == 1

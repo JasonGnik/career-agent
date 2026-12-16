@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { levelLabel } from '../posting-level';
 import { ReasonCounts, RunOutcome } from './run-outcome';
 import type { FinderCounts, FinderRun } from '../types';
-import { active, type Progress, routes, routeTotals, stages, recentBranches } from './progress';
+import { active, poolProgress, type Progress, routes, routeTotals, stages, recentBranches } from './progress';
 
 function dollars(n: number) { return '$' + n.toFixed(4); }
 
@@ -15,13 +15,15 @@ type RunView = { run: FinderRun; view: Progress };
 
 export function SearchSummary({ run, view }: RunView) {
   const running = active(run);
-  const count = running ? routeTotals(view, run.routes).overall.good_saved : run.outcome?.saved;
+  const saved = run.outcome?.saved;
+  const count = poolProgress(run) ?? (saved != null ? `${saved} ${saved === 1 ? 'job' : 'jobs'} saved` : null);
   const label = {
     queued: 'Search queued', running: 'Finding jobs', completed: 'Last search',
     partial: 'Partial results', failed: 'Search failed', interrupted: 'Search interrupted',
   }[run.status];
-  const summary = <span aria-live="polite">{label}{count != null && ` · ${count} ${count === 1 ? 'job' : 'jobs'} saved`}
-    {!running && run.preparation && ` · ${run.preparation.found} found across searches · ${run.preparation.picked} picked for preparation`}
+  const summary = <span aria-live="polite">{label}{count && ` · ${count}`}
+    {!running && run.preparation && run.pool_count == null && ` · ${run.preparation.found} found across searches`}
+    {!running && run.preparation && ` · ${run.preparation.picked} picked for preparation`}
   </span>;
   const warning = !running && (run.status !== 'completed' || !!run.outcome?.failed_feeds) && run.message;
   return <>
@@ -53,13 +55,13 @@ export function RunProgress({ run, view }: RunView) {
     {Object.keys(view.branches).length > 0 && <ul className="finder-branches" aria-label="Recent search branches">
       {recentBranches(view).map(b => <li key={b.route + '/' + b.title} data-done={b.done}>
         <span>{routes[b.route]} · {b.title}</span><small>{b.status}</small>
-        <small>{b.counts.jobs_found} found{b.counts.judged > 0 && ' · ' + b.counts.judged + ' judged'} · {b.counts.good_saved} saved</small>
+        <small>{b.counts.jobs_found} {b.counts.jobs_found === 1 ? 'listing' : 'listings'}{b.counts.judged > 0 && ' · ' + b.counts.judged + ' judged'} · {b.counts.good_saved} saved</small>
       </li>)}</ul>}
     <details className="finder-details"><summary>Details</summary>
       <p>Spent {dollars(totals.overall.llm_usd)}{totals.overall.held_usd > 0 &&
         ' · ' + dollars(totals.overall.held_usd) + ' reserved'}</p>
       <div className="finder-table"><table aria-label="Route comparison"><thead><tr>
-        {['Route','Scanned','Found','Unique','Passed',...(showJudgments ? ['Judged','Invalid'] : []),'Saved','Cost','Cost / saved'].map(v => <th key={v}>{v}</th>)}
+        {['Route','Scanned','Listings','Unique','Passed',...(showJudgments ? ['Judged','Invalid'] : []),'Saved','Cost','Cost / saved'].map(v => <th key={v}>{v}</th>)}
       </tr></thead><tbody>{Object.entries(totals.routes).map(([r,c]) => <CostRow showJudgments={showJudgments} key={r} name={routes[r] || r} c={c} />)}</tbody>
       <tfoot><CostRow showJudgments={showJudgments} name="Overall" c={totals.overall} /></tfoot></table></div>
       <ReasonCounts counts={view.reasons} />

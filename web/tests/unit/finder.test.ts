@@ -59,6 +59,23 @@ test('search steps and latest decision survive incremental and overlapping polls
   assert.deepEqual(routeTotals(final,[route]).overall,counts);
 });
 
+test('deferred listings count toward later tiers only once verified', () => {
+  const route = 'freehire_search';
+  const first = {route, title_variant:'Engineer · Tier 1'};
+  const second = {route, title_variant:'Engineer · Tier 2'};
+  const view = applyEvents(emptyProgress(), [
+    {...first, id:1, kind:'found', company:'Unverified', job_title:'Engineer'},
+    {...first, id:2, kind:'branch_stop', progress:{...zero(), jobs_found:2}},
+  ]);
+  assert.doesNotMatch(view.latest, /Unverified/);
+  assert.equal(routeTotals(view, [route]).overall.good_saved, 0);
+  const next = applyEvents(view, [
+    {...first, id:3, kind:'save', progress:{...zero(), jobs_found:2, good_saved:1}},
+    {...second, id:4, kind:'save', progress:{...zero(), jobs_found:4, good_saved:2}},
+  ]);
+  assert.equal(routeTotals(next, [route]).overall.good_saved, 3);
+});
+
 test('Paper result card counts only supported criteria and distinguishes unknown evidence', () => {
   const render = (job: typeof opening) => renderToStaticMarkup(createElement(JobCard,
     { job, counter: '1 of 2', busy: false, error: '', onDecide() {} }));
@@ -88,7 +105,7 @@ test('route details distinguish feed scans, title matches and unreadable judgmen
   assert.equal(totals.routes[route].judge_invalid, 1);
   assert.deepEqual(view.reasons, {});
   const html = renderToStaticMarkup(createElement(RunProgress, { run, view }));
-  for (const text of ['Scanned', 'Found', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable judgment for Acme'])
+  for (const text of ['Scanned', 'Listings', 'Judged', 'Invalid', '<td>340</td><td>6</td>', 'unreadable judgment'])
     assert.ok(html.includes(text), text);
 });
 
@@ -156,7 +173,7 @@ test('public route chips, branch snapshots, and skip text reflect actual evidenc
   assert.match(view.latest, /already considered in this run/);
   assert.doesNotMatch(view.latest, /duplicate|applied/i);
   const html = renderToStaticMarkup(createElement(RunProgress, {run, view}));
-  for (const text of ['Recent search branches', 'Freehire · Integration Lead', '9 found · 2 judged · 1 saved',
+  for (const text of ['Recent search branches', 'Freehire · Integration Lead', '9 listings · 2 judged · 1 saved',
     'Reasons jobs were passed over']) assert.ok(html.includes(text), text);
   const stopped = applyEvents(view, [{...branch, id: 4, kind: 'branch_error', error_type: 'TimeoutError'},
     {...branch, id: 5, kind: 'found', progress}]);
@@ -168,7 +185,7 @@ test('a positive result still explains which titles and locations were passed ov
     top_reasons: ['title outside selected roles'], reason_counts: {'title outside selected roles': 30976}};
   const run = {id:'r', status:'completed' as const, routes:criteria.routes, target_count:10, message:'', outcome};
   const text = renderToStaticMarkup(createElement(RunOutcome, {run})).replace(/<[^>]+>/g,'');
-  assert.match(text, /6 found · 1 judged · 1 saved/);
+  assert.match(text, /6 listings · 1 judged · 1 saved/);
   assert.match(text, /title outside selected roles \(30,976\)/);
   const card = renderToStaticMarkup(createElement(JobCard, {job: {...opening, posting_flag: true},
     counter:'1 of 1', busy:false, error:'', onDecide() {}}));

@@ -104,6 +104,7 @@ export type FinderOutcome = {
   feeds: number; failed_feeds: number; top_reasons: string[];
 };
 export type FinderRun = {
+  pool_count?: number | null;
   preview?: Pick<FinderJob, 'company' | 'title' | 'posting_level'> | null;
   preparation?: {found:number; picked:number} | null;
   outcome?: FinderOutcome | null;

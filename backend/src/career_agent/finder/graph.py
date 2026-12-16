@@ -3,8 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timezone
 from hashlib import sha256
-from itertools import batched, zip_longest
-from threading import Event, Lock
+from itertools import batched, islice, zip_longest
+from threading import Event, RLock
+from typing import NamedTuple
+
 import httpx
 
 from ..job_identity import canonical_posting
@@ -14,7 +16,8 @@ from .backlog import APPLIED, SKIPPED, Backlog, SEEN, company_key
 from .job_key import job_key
 from ..ats_schema import parse_deck_posting
 from .employer_url import demo_board, destination
-from .criteria import decide, source_rejection, checks_for
+from .rules import Decision
+from .criteria import JobRecord, record, decide, source_rejection, checks_for
 from .levels import posting_level
 from .overlap import overlap_key
 from .outcome import feed_warning, finished_outcome
@@ -22,6 +25,8 @@ from .preferences import eligibility, load_preferences
 from .profile import profile_summary, ranking_profile
 from .ranking import prioritize_titles, signals
 from .sources import BranchBudget
+from .pool import active_ids, eligible_ids, pace, replace_pool
+from .widening import search_tiers
 
 
 @dataclass
@@ -30,6 +35,7 @@ class Stats:
     jobs_found: int = 0
     dedupe_skips: int = 0
     filter_rejects: int = 0
+    unavailable: int = 0
     judged: int = 0
     judge_invalid: int = 0
     unique: int = 0
@@ -53,7 +59,8 @@ class Admissions:
     """Deduplicate postings and alternate requisition URLs across workers."""
     def __init__(self, backlog):
         self.backlog = backlog
-        self.lock = Lock()
+        self.lock = RLock()
+        self.count = 0
         self.stop = Event()
         self.seen = set()
         self.saved_aliases = set()
@@ -82,13 +89,26 @@ class Admissions:
             return True
 
 
+class Candidate(NamedTuple):
+    job: JobRecord
+    key: str
+    company: str
+    stable_key: str
+    decision: Decision
+    unverified: bool
+    identity: dict
+
+
 class Branch:
     def __init__(self, graph, title, source):
         self.graph, self.query, self.source = graph, title, source
         self.title = ' / '.join(title) if isinstance(title, tuple) else title
+        if len(graph.tiers) > 1:
+            self.title += f' · Tier {graph.tier + 1}'
         self.stats = Stats()
         self.stop_reason = None
         self.source_counts_feed = False
+        self.pending = []
 
     def event(self, kind, **payload):
         if kind == 'feed_fetch':
@@ -122,7 +142,8 @@ class Branch:
         description, flagged = clean_posting(job.description)
         job = replace(job, description=description, posting_flag=flagged or job.posting_flag)
         identity = {'posting_flag': job.posting_flag, 'company': job.company, 'job_title': job.title, 'url': job.url}
-        self.event('found', **identity)
+        if not g.verify:
+            self.event('found', **identity)
         key, company = canonical_posting(job.url), company_key(job.company)
         if not key or not company or job.route != self.source.route:
             self.event('filter_reject', **identity, reason='invalid source identity')
@@ -140,11 +161,21 @@ class Branch:
             reason = decision.cut.rule
         if not reason:
             reason, unverified = eligibility(job, g.preferences, g.criteria.rule_profile)
-        if not reason and g.check_link and not job.detail_verified and not g.check_link(job.url):
-            reason = 'posting link unavailable'
         if reason:
             self.event('filter_reject', **identity, location=job.location, reason=reason)
             return
+        candidate = Candidate(job, key, company, stable_key, decision, unverified, identity)
+        if g.verify:
+            tier = decision.location_tier if decision.location_tier is not None else len(g.tiers) - 1
+            if tier > g.tier:
+                g.deferred[tier].append((self, candidate))
+                return
+            if self.source_counts_feed:
+                self.pending.append(candidate)
+                return
+        self.save(candidate, self.resolve(job))
+
+    def resolve(self, job):
         try:
             employer = destination(job.url, job.apply_url, transport=getattr(self.source, 'transport', None),
                                    direct_apply=job.direct_apply)
@@ -152,25 +183,60 @@ class Branch:
             employer = {}
         url = employer.get('employer_url', '')
         if demo_board(url=url):
-            self.event('filter_reject', **identity, reason='demo or test employer board')
+            return None
+        if self.graph.verify:
+            if not url or (self.graph.criteria.auto_apply_only and not parse_deck_posting(url)):
+                return None
+            if not self.graph.verify(replace(job, url=url)):
+                return None
+        return employer
+
+    def flush(self):
+        g = self.graph
+        pending, self.pending = self.pending, []
+        pending.sort(key=lambda c: (-g.timestamp(c.job), c.decision.rank))
+        candidates = iter(pending)
+        while not g.admissions.stop.is_set():
+            size = min(8, g.target - g.admissions.count)
+            batch = list(islice(candidates, size))
+            if not batch:
+                break
+            for candidate, employer in zip(batch, g.probes.map(self.resolve, (c.job for c in batch))):
+                self.save(candidate, employer)
+
+    def save(self, candidate, employer):
+        g, stats = self.graph, self.stats
+        job, key, company, stable_key, decision, unverified, identity = candidate
+        if employer is None:
+            stats.unavailable += 1
+            self.event('filter_reject', **identity, reason='posting link unavailable')
             return
+        url = employer.get('employer_url', '')
+        if g.verify:
+            job = replace(job, detail_verified=True)
         employer_key = canonical_posting(url)
-        if employer_key and (reason := g.backlog.duplicate_reason(employer_key, company, stable_key)):
+        if employer_key and employer_key != key and (reason := g.backlog.duplicate_reason(employer_key, company, stable_key)):
             self.event('dedupe_skip', **identity, reason=reason)
             return
         if (g.criteria.auto_apply_only and job.route in ('freehire_search', 'linkedin_guest_search')
                 and not parse_deck_posting(url)):
             self.event('filter_reject', **identity, reason='No verified auto-apply destination')
             return
-        # Only claim aliases after checks, so an ineligible location cannot suppress a remote opening.
-        if not g.admissions.admit(stable_key, requisition_key(url) or employer_key, mirror_key(job)):
-            self.event('dedupe_skip', **identity, reason=SEEN)
-            return
-        saved = g.backlog.save(g.run_id, job, key, company, checks_for(decision),
-                               eligibility_unverified=unverified, employer=employer, identity=stable_key)
-        if saved is None:
-            self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
-            return
+        with g.admissions.lock:
+            if g.admissions.stop.is_set():
+                return
+            # Only claim aliases after checks, so an ineligible location cannot suppress a remote opening.
+            if not g.admissions.admit(stable_key, requisition_key(url) or employer_key, mirror_key(job)):
+                self.event('dedupe_skip', **identity, reason=SEEN)
+                return
+            saved = g.backlog.save(g.run_id, job, key, company, checks_for(decision),
+                                   eligibility_unverified=unverified, employer=employer, identity=stable_key)
+            if saved is None:
+                self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
+                return
+            g.admissions.count += 1
+            if g.admissions.count >= g.target:
+                g.admissions.halt('target_reached')
         stats.passed_filter += 1
         stats.good_saved += 1
         self.event('save', **identity, job_id=saved, posting_level=asdict(posting_level(job)),
@@ -183,11 +249,13 @@ class Branch:
             if g.admissions.stop.is_set():
                 return
             self.event('branch_start', search_budget=limit)
-            budget = BranchBudget(limit, g.admissions.stop.is_set, self.event, priority=g.priority)
-            rows = iter(self.source.search(self.query, g.criteria, budget)) if limit else iter(())
+            budget = BranchBudget(limit, g.admissions.stop.is_set, self.event, priority=None if g.verify else g.priority,
+                                  page_done=self.flush)
+            rows = iter(self.source.search(self.query, g.tiers[g.tier], budget)) if limit else iter(())
             while not g.admissions.stop.is_set():
                 job = next(rows, None)
                 if job is None:
+                    self.flush()
                     if not g.admissions.stop.is_set():
                         self.stop_reason = budget.end_reason or ('search_budget' if self.stats.searches >= limit else 'supply_exhausted')
                     break
@@ -223,10 +291,17 @@ def requisition_key(url):
 
 
 class Finder:
-    def __init__(self, store, scope, run_id, criteria, sources, *, check_link=None, facts=None):
+    def __init__(self, store, scope, run_id, criteria, sources, *, facts=None, verify=None):
         self.store, self.scope, self.run_id = store, scope, run_id
         self.criteria, self.sources = criteria, sources
-        self.check_link = check_link
+        self.verify = verify
+        with store.db() as db:
+            self.target = pace(db, scope) * 2
+        run = store.get_run(scope, run_id)
+        if run and run.get('pool_target'):
+            self.target = run['pool_target']
+        self.tiers = search_tiers(criteria) if verify else [criteria]
+        self.deferred = [[] for _ in self.tiers]
         self.preferences = load_preferences(store, scope)
         self.today = datetime.now(timezone.utc)
         if criteria.local_workplace is None:  # Legacy criteria use UTC calendar days.
@@ -235,6 +310,47 @@ class Finder:
         self.admissions = Admissions(self.backlog)
         self.facts = facts if facts is not None else profile_summary(store, scope)['facts']
         self.priority = overlap_key(self.facts, self.preferences)
+
+    @staticmethod
+    def timestamp(job):
+        try:
+            posted = datetime.fromisoformat(job.posted_at)
+            stamp = (posted if posted.tzinfo else posted.replace(tzinfo=timezone.utc)).timestamp()
+        except (TypeError, ValueError, OverflowError):
+            stamp = 0
+        return stamp
+
+    def refresh(self):
+        rows, _ = self.backlog.rank(self.criteria, self.today, profile=self.profile, inventory=True)
+        with self.store.db() as db:
+            eligible = eligible_ids(db, self.scope, [row['id'] for row in rows])
+            rows = [row for row in rows if row['id'] in eligible]
+            if active_ids(db, self.scope) is None:
+                replace_pool(db, self.scope, [], self.run_id)
+        kept = []
+
+        def live(row):
+            job = record(row)
+            url = row.get('employer_url') or job.url
+            if eligibility(job, self.preferences, self.criteria.rule_profile)[0]:
+                return False
+            if self.criteria.auto_apply_only and not parse_deck_posting(url):
+                return False
+            return self.verify(replace(job, url=url))
+
+        for batch in batched(rows, 8):
+            if len(kept) >= self.target:
+                break
+            for row, ok in zip(batch, self.probes.map(live, batch)):
+                if ok:
+                    kept.append(row['id'])
+                else:
+                    self.event('unavailable', job_id=row['id'])
+        with self.store.db() as db:
+            replace_pool(db, self.scope, kept[:self.target], self.run_id)
+            self.admissions.count = len(active_ids(db, self.scope))
+        if self.admissions.count >= self.target:
+            self.admissions.halt('target_reached')
 
     def event(self, kind, **payload):
         self.store.event(self.scope, self.run_id, 'finder_' + kind, {'cost_usd': 0, **payload})
@@ -261,13 +377,28 @@ class Finder:
                 titles = list(dict.fromkeys(c.seed_titles + c.target_roles))
                 with self.store.db() as db:
                     titles = prioritize_titles(titles, signals(db, self.scope, self.today))
-                # Interleave routes so direct searches can start alongside the board searches.
-                queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
-                           for source in active]
-                branches = [Branch(self, query, source) for group in zip_longest(*queries)
-                            for source, query in zip(active, group) if query is not None]
                 self.backlog.archive_expired(c, self.today)
-                self.fan_out(branches)
+                with ThreadPoolExecutor(max_workers=8) as self.probes:
+                    if self.verify:
+                        self.refresh()
+                    for self.tier, deferred in enumerate(self.deferred):
+                        if self.admissions.stop.is_set():
+                            break
+                        for branch, candidate in deferred:
+                            branch.pending.append(candidate)
+                        for branch in branches:
+                            branch.flush()
+                        if self.admissions.stop.is_set():
+                            break
+                        sources = [source for source in active if not self.tier or
+                                   source.route not in ('ats_board_seed', 'public_boards')]
+                        queries = [batched(titles, source.batch_size) if hasattr(source, 'batch_size') else titles
+                                   for source in sources]
+                        current = [Branch(self, query, source) for group in zip_longest(*queries)
+                                   for source, query in zip(sources, group) if query is not None]
+                        branches.extend(current)
+                        if current:
+                            self.fan_out(current)
             except BudgetStop as exc:
                 self.admissions.halt('budget_stop')
                 self.event('budget_stop', reason=str(exc))
@@ -290,7 +421,7 @@ class Finder:
                 stopped = 'search_budget'
             else:
                 stopped = 'supply_exhausted'
-        summary = {'run_id': self.run_id, 'stop_reason': stopped, 'target_count': 0,
+        summary = {'run_id': self.run_id, 'stop_reason': stopped, 'target_count': self.target, 'pool_count': len(ranked),
                    'rewrite_usd': 0, 'routes': {r: s.report() for r, s in routes.items()},
                    'overall': overall.report(), 'disabled_routes': disabled}
         if stopped == 'sources_disabled':

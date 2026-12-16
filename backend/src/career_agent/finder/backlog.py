@@ -9,6 +9,7 @@ import httpx
 
 from ..job_identity import canonical_posting
 from ..store import now
+from .pool import active_ids
 from .levels import posting_level
 from .criteria import decide, record, source_rejection, NOTE_LIMIT, age_days, display_location, within_window
 from .employer_url import demo_board, destination
@@ -49,7 +50,7 @@ def rejected_ids(db, scope):
 
 
 
-def visible_job_ids(db, scope, *, include_history=False):
+def visible_job_ids(db, scope, *, include_history=False, inventory=False):
     """Keep one reviewable row per resolved requisition without deleting feedback or tracker history."""
     seen, ids = set(), set()
     rows = db.execute("""SELECT id,status,employer_key,json_extract(posting,'$.company') AS company,
@@ -65,6 +66,11 @@ def visible_job_ids(db, scope, *, include_history=False):
         seen.add(key)
         if include_history or row['status'] != 'applied':
             ids.add(row['id'])
+    if not inventory and (pool := active_ids(db, scope)) is not None:
+        if include_history:
+            pool.update(r[0] for r in db.execute(
+                "SELECT id FROM finder_jobs WHERE scope=? AND status IN ('applied','skipped')", (scope,)))
+        ids.intersection_update(pool)
     return ids if include_history else ids - rejected_ids(db, scope)
 
 
@@ -148,6 +154,15 @@ class Backlog:
                     identity = job_key(job['company'], job['title'], job['url'], job.get('provider_id', ''))
                     db.execute('UPDATE finder_jobs SET job_key=?,normalized_company=? WHERE id=?',
                                (identity, company_key(job['company']), row['id']))
+
+            db.execute("""INSERT OR IGNORE INTO records
+                SELECT DISTINCT f.scope,'settings','finder_pool','{"ids":[],"run_id":null}',?
+                FROM finder_jobs f JOIN runs r ON f.scope=r.scope AND f.run_id=r.id
+                WHERE f.scope=? AND f.status IN ('new','saved')
+                AND f.route IN ('freehire_search','ats_board_seed','public_boards','linkedin_guest_search')
+                AND json_extract(r.payload,'$.agent')='finder' AND json_extract(r.payload,'$.pool_target') IS NULL
+                AND coalesce(json_extract(r.payload,'$.dry_run'),0)=0 AND r.status IN ('completed','partial')""",
+                (now(), scope))
 
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='finder_active_company'").fetchone():
                 db.execute('DROP INDEX finder_active_company')
@@ -240,7 +255,11 @@ class Backlog:
                  employer_key) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
                 (self.scope, run_id, key, company, company, identity, job.route,
                  json.dumps({**asdict(job), **(employer or {})}), now(), json.dumps(assessment), employer_key)).fetchone()
-            return row[0] if row else None
+            if row:
+                db.execute("""UPDATE records SET payload=json_insert(payload,'$.ids[#]',?)
+                    WHERE scope=? AND kind='settings' AND id='finder_pool'
+                    AND json_extract(payload,'$.run_id')=?""", (row[0], self.scope, run_id))
+                return row[0]
 
     def resolve(self, job_id, *, transport=None):
         with self.store.db() as db:
@@ -266,12 +285,12 @@ class Backlog:
             return db.execute('SELECT count(*) FROM finder_jobs WHERE scope=? AND run_id=? AND id<=?',
                               (self.scope, run_id, job_id)).fetchone()[0]
 
-    def rank(self, criteria, today, *, trim=True, profile=None):
+    def rank(self, criteria, today, *, trim=True, profile=None, inventory=False):
         if profile is None:
             profile = ranking_profile(criteria.profile, profile_summary(self.store, self.scope)['facts'])
         with self.store.db() as db:
             rows = []
-            visible = visible_job_ids(db, self.scope)
+            visible = visible_job_ids(db, self.scope, inventory=inventory)
             applications = company_applications(db, self.scope)
             history = signals(db, self.scope, today)
             for stored in db.execute("SELECT * FROM finder_jobs WHERE scope=? AND status IN ('new','saved')",
@@ -281,7 +300,7 @@ class Backlog:
                 row = dict(stored)
                 posting = json.loads(row.pop('posting'))
                 decision, excluded = review_decision(posting, criteria, today, profile)
-                if row['status'] == 'new' and excluded:
+                if (inventory or row['status'] == 'new') and excluded:
                     continue
                 row.update(posting, posting_level=asdict(posting_level(posting)))
                 assessment = row.pop('assessment')

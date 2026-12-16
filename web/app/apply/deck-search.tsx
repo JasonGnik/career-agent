@@ -1,6 +1,7 @@
 import { CheckPostings } from './check-postings';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { api } from '../api';
+import { poolProgress } from '../finder/progress';
 import { type Deck, type SearchRun } from './state';
 
 export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
@@ -11,6 +12,7 @@ export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
   const [prepError, setPrepError] = useState(false);
   const preparing = useRef(false);
   const runStatus = deck.finder_run?.status;
+  const progress = !starting && deck.finder_run && poolProgress(deck.finder_run);
   const searching = starting || runStatus === 'queued' || runStatus === 'running';
   const prepare = useCallback(async () => {
     if (preparing.current) return;
@@ -51,7 +53,8 @@ export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
     <button disabled={searching} onClick={find}>Find with saved criteria</button>
     <p role="status">{searching ? 'Searching with your saved criteria…'
       : runStatus === 'failed' || runStatus === 'interrupted' ? 'Search stopped. See your plan for details.'
-      : runStatus === 'partial' ? 'Search ended early. Review the available applications.' : ''}</p>
+      : runStatus === 'partial' ? 'Search ended early. Review the available applications.'
+      : progress ? 'Search complete' : ''}{progress && ` · ${progress}`}</p>
     <CheckPostings refresh={refresh} canRefresh={canRefresh} searching={searching}/>
     {searchError && <p role="alert">{searchError} <a href="/finder?view=applications">Open plan</a></p>}
     {prepError && <p role="alert">Could not queue preparation. <button onClick={prepare}>Retry preparation</button></p>}
