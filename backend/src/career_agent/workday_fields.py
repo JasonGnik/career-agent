@@ -564,8 +564,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             break
         dynamic = form.model_copy(update={'fields':batch})
         answers, _ = draft_answers(store, scope, dynamic, job, profile, documents, cfg, facts, authorized=True)
-        paths = {k: Path(v) for k, v in card['files'].items()}
-        hashes = dict(card['hashes'])
+        paths = {k: Path(v) for k, v in card.get('files', {}).items()} if originals else {}
+        hashes = dict(card.get('hashes', {})) if originals else {}
         for field in batch:
             key = step + '/' + field.id
             prior = reviewed.get(key)
@@ -581,7 +581,7 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
                 if previous.model_dump(exclude=excluded) == current.model_dump(exclude=excluded):
                     saved = retained['answer']
                     prior = retained['field']
-                    if retained.get('path'):
+                    if originals and retained.get('path'):
                         path, digest = Path(retained['path']), retained['sha256']
                         if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
                             paths[saved['value']], hashes[saved['value']] = path, digest
