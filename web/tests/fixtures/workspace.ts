@@ -45,7 +45,7 @@ export async function mockWorkspace(page: Page) {
     const reply = (json: unknown) => route.fulfill({ json });
     if (!['GET', 'HEAD'].includes(method)) writes.push(rawPath);
 
-    if (method === 'GET' && path === '/api/state') {
+    if (method === 'GET' && path === '/api/applications/history') {
       return reply({ applications: history });
     }
     if (method === 'GET' && path === '/api/profile/intake/status') return reply({ started: false });

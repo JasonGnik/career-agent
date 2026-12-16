@@ -39,9 +39,9 @@
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: 999px;
   padding-inline: 12px;
-  height: 32px;
+  min-height: 44px;
   gap: 8px;
   font: 500 13px/1 var(--font-body);
   background: transparent;
@@ -57,8 +57,8 @@
 button.tracker-chip:hover { border-color: var(--color-muted); color: var(--color-ink); }
 .tracker-filters button[aria-pressed="true"] {
   color: var(--color-bg);
-  background: var(--color-ink);
-  border-color: var(--color-ink);
+  background: var(--mint);
+  border-color: var(--mint);
 }
 .tracker-notice { margin-bottom: 16px; }
 .tracker-chart, .tracker-message {
@@ -96,7 +96,7 @@ button.tracker-chip:hover { border-color: var(--color-muted); color: var(--color
 .tracker-source a { color: inherit; text-decoration: none; text-underline-offset: 3px; }
 .tracker-source a:is(:hover, :focus-visible) { text-decoration: underline; }
 .tracker-status .tracker-chip {
-  height: 28px;
+  min-height: 44px;
   padding-inline: 10px;
   border: none;
   color: var(--color-on-primary);
@@ -136,4 +136,18 @@ figure.tracker-chart svg { display: block; max-height: 280px; width: 100%; fill:
   .tracker-table .tracker-date { grid-area: date; }
   .tracker-table .tracker-status { grid-area: status; justify-self: end; }
   .tracker-table .tracker-source { grid-area: source; justify-self: end; }
+}
+.tracker-search { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 16px; }
+.tracker-search input { min-height: 44px; min-width: 0; flex: 1 1 220px; border-radius: 999px; padding-inline: 18px; }
+.tracker-actions { gap: 12px; color: var(--color-muted); font-size: 14px; }
+.tracker-actions a { text-decoration: none; color: var(--mint); }
+.tracker-notice[role=status] { color: var(--mint); }
+.tracker-chart, .tracker-message { margin-top: 28px; border-radius: 16px; }
+.tracker-message .primary-button { margin-top: 16px; }
+.tracker .application-pipeline { scroll-margin-top: 24px; }
+.tracker .application-pipeline summary { min-height: 44px; padding: 10px 8px; border-radius: 12px; }
+.tracker .application-pipeline details[open] { border-radius: 16px; padding-bottom: 16px; background: var(--color-surface); }
+@media (max-width: 700px) {
+  .tracker-filters { display: grid; width: 100%; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .tracker-filters button { padding-inline: 4px; justify-content: center; gap: 4px; }
 }

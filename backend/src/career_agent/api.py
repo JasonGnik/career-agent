@@ -126,6 +126,11 @@ def create_app(data_dir=None):
     def health():
         return {"status": "ok", "mode": "local-only"}
 
+    @app.get("/applications/history")
+    def history():
+        from .applications import tracker_history
+        return tracker_history(store, LOCAL_SCOPE)
+
     @app.get("/state")
     def state(developer: bool = False):
         from .google_tools import GoogleTools
@@ -225,7 +230,9 @@ def create_app(data_dir=None):
 
     @app.get('/profile/intake/status')
     def interview_status():
-        return dict(started=bool(store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')))
+        interview = store.get(LOCAL_SCOPE, 'settings', 'interview') or {}
+        return dict(started=bool(store.get(LOCAL_SCOPE, 'settings', 'finder_criteria')),
+                    resume_step=None if interview.get('confirmed') else interview.get('session', {}).get('tap_step'))
 
     @app.get('/profile/letter')
     def letter_settings():

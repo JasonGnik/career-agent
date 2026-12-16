@@ -40,7 +40,7 @@ export function TrackerChart({ rows, noResponse }: { rows: TrackerRow[]; noRespo
       <div className="tracker-chart-heading">
         <div>
           <h2 id="tracker-chart-title">{title}</h2>
-          <p>How this hunt branched.</p>
+          <p>Outcomes across all recorded applications.</p>
         </div>
         <ul className="tracker-legend" aria-label="Current outcomes">
           {Object.entries(current).filter(([, count]) => count > 0).map(([label, count]) =>

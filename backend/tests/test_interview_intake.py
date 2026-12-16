@@ -261,6 +261,7 @@ def test_tap_resume_position_and_title_mode_survive_reload(client):
                            'edits': {'target_roles': ['Solutions Engineer'], 'adjacent_roles': []}}).raise_for_status()
     draft = client.get(URL).json()
     assert draft['tap_step'] == 'levels.keep'
+    assert client.get(URL + '/status').json()['resume_step'] == 'levels.keep'
     assert not draft['include_adjacent']
     assert draft['values']['target_roles'] == ['Solutions Engineer']
     assert not draft['confirmed']

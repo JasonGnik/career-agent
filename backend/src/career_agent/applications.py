@@ -374,11 +374,30 @@ def list_applications(store, scope):
     return store.all(scope, 'application')
 
 
-def tracker_summary(store, scope, no_response_days=14):
+def tracker_history(store, scope):
+    rows = list_applications(store, scope)
+    applications = []
+    for row in rows:
+        item = {key: row[key] for key in ('id', 'job_id', 'status', 'version', 'cost_usd',
+                                           'submitted_at', 'updated_at', 'created_at') if key in row}
+        job = row.get('job') or {}
+        item['job'] = {key: job.get(key) or '' for key in ('company', 'title')}
+        item['events'] = []
+        for event in row.get('events', []):
+            entry = {key: event.get(key) for key in ('id', 'status', 'occurred_at', 'origin')}
+            if evidence := event.get('evidence'):
+                entry['evidence'] = {key: evidence.get(key) for key in ('kind', 'url')}
+            item['events'].append(entry)
+        applications.append(item)
+    return dict(applications=applications, application_tracker=tracker_summary(store, scope, rows=rows))
+
+
+def tracker_summary(store, scope, no_response_days=14, *, rows=None):
     """Cumulative first milestones, plus age-based no response (never rejection)."""
     if not isinstance(no_response_days, int) or not 1 <= no_response_days <= 365:
         raise ValueError('No-response window must be 1–365 days')
-    rows = list_applications(store, scope)
+    if rows is None:
+        rows = list_applications(store, scope)
     totals = {k: 0 for k in MILESTONES}
     current, increments = {}, {}
     instant = datetime.now(timezone.utc)
