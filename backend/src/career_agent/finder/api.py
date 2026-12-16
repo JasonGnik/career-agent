@@ -2,10 +2,10 @@
 import json
 from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import Field, StrictBool
+from pydantic import Field, StrictBool, StringConstraints
 
 from ..models import StrictModel
 from .backlog import Backlog, skip_label
@@ -20,6 +20,7 @@ from .queue import refill, engine_criteria, enqueue, latest_run, saved_settings,
 from .labels import batch_view, default_csv, load_batch, record_label
 from .ranking import preferences_view, toggle_signal
 from .runtime import live_status
+from .searches import DEFAULT_SEARCH, require_search, save_search, searches, setting_key
 from .sources import MyGreenhouse
 
 
@@ -30,6 +31,10 @@ class SignalSwitch(StrictModel):
 
 class StartRun(StrictModel):
     criteria: Criteria | Selections | None = None
+
+
+class SearchName(StrictModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 
 class Label(StrictModel):
@@ -43,12 +48,13 @@ class EvalLabel(StrictModel):
 
 
 def run_view(store, scope, row):
+    search_id = row.get('search_id', DEFAULT_SEARCH)
     message = {'interrupted': 'The worker stopped before the run finished', 'running': 'Searching'}.get(
         row['status'], row['summary'])
     outcome = preview = None
     with store.db() as db:
-        pool = active_ids(db, scope)
-        target = row.get('pool_target') or 2 * pace(db, scope)
+        pool = active_ids(db, scope, search_id)
+        target = row.get('pool_target') or 2 * pace(db, scope, search_id)
     if row['status'] not in ('queued', 'running'):
         with store.db() as db:
             ids = json.dumps(list(pool)) if pool is not None else None
@@ -57,7 +63,8 @@ def run_view(store, scope, row):
                                   ORDER BY id DESC LIMIT 1""", (scope, row['id'], ids, ids)).fetchone()
             if saved:
                 job = json.loads(saved['posting'])
-                if not rejection(record(job), engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()):
+                criteria = engine_criteria(saved_settings(store, scope, search_id))
+                if not rejection(record(job), criteria, datetime.now(timezone.utc).date()):
                     preview = dict(title=job['title'], company=job['company'], posting_level=asdict(posting_level(job)))
             event = db.execute('''SELECT payload FROM events WHERE scope=? AND run_id=?
                 AND kind='finder_summary' ORDER BY id DESC LIMIT 1''', (scope, row['id'])).fetchone()
@@ -72,7 +79,7 @@ def run_view(store, scope, row):
                         message = message.replace(' Available matches were kept.', '')
         if outcome and (notice := feed_warning(outcome)) and notice not in message:
             message = notice if row['status'] == 'completed' else ' '.join(filter(None, (message, notice)))
-    return {'id': row['id'], 'status': row['status'], 'message': message, 'outcome': outcome,
+    return {'id': row['id'], 'search_id': search_id, 'status': row['status'], 'message': message, 'outcome': outcome,
             'preview': preview, 'preparation': row.get('preparation'),
             'pool_count': progress_count(pool, row['status']), 'target_count': target,
             'target_roles': row['criteria']['target_roles'],
@@ -86,19 +93,36 @@ def finder_router(store, scope):
             raise HTTPException(422, 'Finder UI endpoints accept live records only')
 
     router = APIRouter(prefix='/finder', dependencies=[Depends(reject_legacy_mode)])
-    backlog = Backlog(store, scope)
+    Backlog(store, scope)
+
+    def selected_search(search_id: str = DEFAULT_SEARCH):
+        return require_search(store, scope, search_id)
+
+    SearchId = Annotated[str, Depends(selected_search)]
+
+    @router.get('/searches')
+    def list_searches():
+        return searches(store, scope)
+
+    @router.post('/searches', status_code=201)
+    def create_search(body: SearchName):
+        return save_search(store, scope, body.name)
+
+    @router.patch('/searches/{search_id}')
+    def rename_search(search_id: str, body: SearchName):
+        return save_search(store, scope, body.name, search_id)
 
     @router.get('/preferences')
-    def preferences():
-        return preferences_view(store, scope)
+    def preferences(search_id: SearchId):
+        return preferences_view(store, scope, search_id)
 
     @router.put('/preferences/signals/{job_id}')
-    def update_signal(job_id: int, body: SignalSwitch):
+    def update_signal(job_id: int, body: SignalSwitch, search_id: SearchId):
         try:
-            toggle_signal(store, scope, job_id, body.enabled)
+            toggle_signal(store, scope, job_id, body.enabled, search_id)
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
-        return preferences_view(store, scope)
+        return preferences_view(store, scope, search_id)
 
     @router.get('/status')
     def configuration():
@@ -130,8 +154,8 @@ def finder_router(store, scope):
         return options()
 
     @router.get('/criteria')
-    def criteria(view: Literal['engine', 'selections'] = 'engine'):
-        saved = saved_settings(store, scope)
+    def criteria(search_id: SearchId, view: Literal['engine', 'selections'] = 'engine'):
+        saved = saved_settings(store, scope, search_id)
         if view == 'selections':
             if isinstance(saved, Criteria):
                 return migrate(saved)
@@ -139,27 +163,27 @@ def finder_router(store, scope):
         return engine_criteria(saved)
 
     @router.put('/criteria')
-    def save(body: Criteria | Selections):
+    def save(body: Criteria | Selections, search_id: SearchId):
         engine = engine_criteria(body)
         validate_routes(engine)
         settings = engine if isinstance(body, Criteria) else body
-        store.put(scope, 'settings', 'finder_criteria', stored_settings(settings))
+        store.put(scope, 'settings', setting_key('finder_criteria', search_id), stored_settings(settings))
         return settings
 
     @router.post('/runs', status_code=202)
-    def start(body: StartRun = StartRun()):
+    def start(search_id: SearchId, body: StartRun = StartRun()):
         try:
             if body.criteria is not None:
                 validate_routes(engine_criteria(body.criteria))
-            run_id = enqueue(store, scope, body.criteria)
+            run_id = enqueue(store, scope, body.criteria, search_id=search_id)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return run_view(store, scope, run_row(run_id))
 
     @router.get('/runs/latest')
-    def latest():
+    def latest(search_id: SearchId):
         with store.db() as db:
-            row = latest_run(db, scope)
+            row = latest_run(db, scope, search_id)
         return run_view(store, scope, run_row(row['id'])) if row else None
 
     @router.get('/runs/{run_id}')
@@ -192,23 +216,26 @@ def finder_router(store, scope):
         return {'run': run_view(store, scope, row), 'events': items, 'has_more': len(batch) > 200}
 
     @router.get('/backlog')
-    def jobs():
-        criteria, today = engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()
-        rows, _ = backlog.rank(criteria, today, trim=False)
+    def jobs(search_id: SearchId):
+        backlog = Backlog(store, scope, search_id)
+        criteria = engine_criteria(saved_settings(store, scope, search_id))
+        today = datetime.now(timezone.utc).date()
+        rows, _ = backlog.rank(criteria, today, trim=False, annotate_saved=True)
         fields = ('id', 'rule_reasons', 'company_history_tags', 'posting_level', 'company', 'company_token', 'title', 'location', 'url', 'posted_at', 'route', 'overall', 'band',
                   'rank_score', 'rank_reason', 'scores', 'strengths', 'gaps', 'eligibility_unverified', 'status', 'feedback', 'criteria_checks', 'mismatch_flag', 'summary',
-                  'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url')
+                  'employment_type', 'salary', 'remote_status', 'posting_flag', 'ats', 'employer_url', 'saved_in_other_searches')
         resolved_new = False
         for row in rows:
             if not row.get('ats'):
                 resolved = backlog.resolve(row['id'])
                 resolved_new |= bool(resolved.get('employer_url'))
         if resolved_new:
-            rows, _ = backlog.rank(criteria, today, trim=False)
+            rows, _ = backlog.rank(criteria, today, trim=False, annotate_saved=True)
         return [{**{k: r.get(k) for k in fields}, **dossier(r, r['strengths'], r['gaps'], r.get('description'))} for r in rows]
 
     @router.post('/jobs/{job_id}/feedback')
-    def feedback(job_id: int, body: Label):
+    def feedback(job_id: int, body: Label, search_id: SearchId):
+        backlog = Backlog(store, scope, search_id)
         status = 'saved' if body.feedback == 'yes' else 'skipped'
         try:
             if body.feedback == 'yes':
@@ -216,7 +243,7 @@ def finder_router(store, scope):
                 save_finder_job(backlog, job_id, body.note)
             else:
                 backlog.mark(job_id, body.feedback, body.note, status, backlog_only=True)
-                refill(store, scope)
+                refill(store, scope, search_id=search_id)
         except ValueError as exc:
             raise HTTPException(404, 'Job is no longer in this Finder backlog') from exc
         return {'id': job_id, 'status': status, 'feedback': body.feedback}

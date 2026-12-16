@@ -4,12 +4,13 @@ import { api } from '../api';
 import { AddChoice, Chip, Group, RemovableChip } from './criteria-controls';
 import { RuleControls } from './rule-controls';
 import { ProfileSection } from './profile-section';
+import { searchPath } from './search-path';
 import { addRole, removeRole, resetRoles, selectionWarning, toggle } from './selections';
 
-export function CriteriaForm({criteria, options, onBack, status, profile, busy, onFind, onImport, error, children}: {
+export function CriteriaForm({criteria, options, onBack, status, profile, busy, onFind, onImport, error, children, searchId}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
   onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; error: string;
-  children?: ReactNode; onBack?: (criteria: FinderCriteria) => void;
+  children?: ReactNode; onBack?: (criteria: FinderCriteria) => void; searchId?: string;
 }) {
   const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
@@ -24,7 +25,7 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
     writePending.current = true;
     setSaving(true); setSaved(false); setSaveError('');
     try {
-      const current = await api<FinderCriteria>('/finder/criteria', {method: 'PUT', body: JSON.stringify(next)});
+      const current = await api<FinderCriteria>(searchPath('/finder/criteria', searchId), {method: 'PUT', body: JSON.stringify(next)});
       set(current); setSaved(true);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save your changes.');

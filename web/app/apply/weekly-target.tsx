@@ -1,11 +1,14 @@
 import {useRef, useState, type FormEvent} from 'react';
 import {api, ApiError} from '../api';
 import type {Deck} from './state';
+import {searchPath} from '../finder/search-path';
 
-export function WeeklyTarget({weekly, onSaved, onConflict}: {
+export function WeeklyTarget({weekly, onSaved, onConflict, searchId, showProgress = true}: {
   weekly: NonNullable<Deck['weekly']>;
   onSaved: (target: {limit: number; revision: number}) => void;
   onConflict: () => Promise<void>;
+  searchId?: string;
+  showProgress?: boolean;
 }) {
   const [draft, setDraft] = useState<{value: string; revision: number} | null>(null);
   const [saving, setSaving] = useState(false);
@@ -29,7 +32,7 @@ export function WeeklyTarget({weekly, onSaved, onConflict}: {
     setSaving(true);
     setError('');
     try {
-      const saved = await api<{limit: number; revision: number}>('/apply-deck/weekly-target', {
+      const saved = await api<{limit: number; revision: number}>(searchPath('/apply-deck/weekly-target', searchId), {
         method: 'PUT', body: JSON.stringify({limit, revision: draft.revision}),
       });
       onSaved(saved);
@@ -50,8 +53,8 @@ export function WeeklyTarget({weekly, onSaved, onConflict}: {
     event.stopPropagation();
     if (event.key === 'Escape' && !saving) close();
   }}>
-    <strong aria-live="polite">{weekly.found} found · {weekly.picked} of {weekly.limit} picked this week</strong>
-    {weekly.daily_limit && <span>{weekly.daily_limit} per day{draft && ' · Saving a weekly target removes the daily limit.'}</span>}
+    {showProgress && <strong aria-live="polite">{weekly.found} found · {weekly.picked} of {weekly.limit} picked this week</strong>}
+    {weekly.daily_limit && (showProgress || draft) && <span>{weekly.daily_limit} per day{draft && ' · Saving a weekly target removes the daily limit.'}</span>}
     {draft === null
       ? <button ref={edit} onClick={() => {
           setDraft({value: String(weekly.limit), revision: weekly.revision ?? 0});

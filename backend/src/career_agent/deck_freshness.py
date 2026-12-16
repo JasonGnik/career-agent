@@ -4,10 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from .apply_deck import (KIND, _card, cache_prepared_review, can_write_drafts, form_changes, normalize_prepared_card,
-                         reconcile_form, transition)
+from .apply_deck import (_card, cache_prepared_review, can_write_drafts, form_changes, normalize_prepared_card,
+                         reconcile_form, search_cards, transition)
 from .ats_forms import PostingClosed, normalize_form, posting_payload
 from .ats_schema import parse_deck_posting
+from .finder.searches import DEFAULT_SEARCH
 
 
 def public_payload(client, posting):
@@ -86,9 +87,9 @@ def check_card(client, card):
     return 'refreshed', changes
 
 
-def check_queue(store, scope, finder_id=None, *, transport=None):
+def check_queue(store, scope, finder_id=None, *, search_id=DEFAULT_SEARCH, transport=None):
     with store.db() as db:
-        cards = [card for card in store.all(scope, KIND)
+        cards = [card for card in search_cards(db, scope, search_id)
                  if (finder_id is None or card['finder_id'] == finder_id)
                  and card['status'] in ('ready', 'needs_you') and not card.get('accepted_at')
                  and can_write_drafts(db, scope, card)]

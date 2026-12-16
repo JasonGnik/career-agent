@@ -52,13 +52,14 @@ from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
-from .finder.backlog import Backlog, company_applications, company_tags, review_decision, rejected_ids, visible_job_ids
+from .finder.backlog import Backlog, company_applications, company_tags, review_decision, rejected_ids, saved_elsewhere, visible_job_ids
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.pool import active_ids, remove_unavailable
 from .finder.queue import engine_criteria, latest_run, refill, saved_settings
 from .finder.profile import profile_summary, ranking_profile
+from .finder.searches import DEFAULT_SEARCH, job_search_id, setting_key
 from .store import Store, ident, now
 
 KIND = 'apply_card'
@@ -90,6 +91,14 @@ def _card(db, scope, job_id):
     if not row:
         raise ValueError('Apply card not found.')
     return json.loads(row[0])
+
+
+def search_cards(db, scope, search_id):
+    rows = db.execute("""SELECT r.id,r.payload,r.created_at FROM records r
+        LEFT JOIN finder_jobs f ON f.scope=r.scope AND f.id=json_extract(r.payload,'$.finder_id')
+        WHERE r.scope=? AND r.kind='apply_card' AND coalesce(f.search_id,'default')=?
+        ORDER BY r.created_at DESC""", (scope, search_id))
+    return [{'id': row['id'], **json.loads(row['payload']), 'created_at': row['created_at']} for row in rows]
 
 
 def transition(db, scope, card, status, **changes):
@@ -183,9 +192,9 @@ def chicago_today():
     return datetime.now(CHICAGO).date()
 
 
-def weekly_target(db, scope):
-    row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='settings' AND id='weekly_target'",
-                     (scope,)).fetchone()
+def weekly_target(db, scope, search_id=DEFAULT_SEARCH):
+    row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='settings' AND id=?",
+                     (scope, setting_key('weekly_target', search_id))).fetchone()
     target = json.loads(row[0]) if row else {'limit': DEFAULT_WEEKLY_LIMIT}
     result = {'limit': target['limit'], 'revision': target.get('revision', 0)}
     if target.get('period') == 'day':
@@ -193,51 +202,57 @@ def weekly_target(db, scope):
     return result
 
 
-def released_picks(db, scope):
+def released_picks(db, scope, search_id=DEFAULT_SEARCH):
     """A declined or unavailable job no longer occupies a review slot."""
-    active = active_ids(db, scope)
+    active = active_ids(db, scope, search_id)
     if active is None:
         return set()
     return {job_id for job_id, status in db.execute("""
-        SELECT json_extract(payload,'$.finder_id'),json_extract(payload,'$.status')
-        FROM records WHERE scope=? AND kind='apply_card'
-        AND coalesce(json_extract(payload,'$.accepted_at'),'')=''""", (scope,))
+        SELECT json_extract(r.payload,'$.finder_id'),json_extract(r.payload,'$.status')
+        FROM records r LEFT JOIN finder_jobs f
+          ON f.scope=r.scope AND f.id=json_extract(r.payload,'$.finder_id')
+        WHERE r.scope=? AND r.kind='apply_card' AND coalesce(f.search_id,'default')=?
+        AND coalesce(json_extract(r.payload,'$.accepted_at'),'')=''""", (scope, search_id))
         if job_id not in active and status in (*PENDING_REVIEW, 'closed', 'rejected_by_user')}
 
 
-def daily_capacity_used(db, scope, target, today):
+def daily_capacity_used(db, scope, target, today, search_id=DEFAULT_SEARCH):
     if 'daily_limit' not in target:
         return False
     start = datetime.combine(today, datetime.min.time(), CHICAGO)
     end = start + timedelta(days=1)
     # Only the first preparation counts. Refreshing a card on a later day is free.
-    used = db.execute("""SELECT json_extract(payload,'$.finder_id'), min(unixepoch(created_at)) AS first_prep
+    used = db.execute("""WITH first_preparations AS (
+        SELECT json_extract(payload,'$.finder_id') AS finder_id, min(unixepoch(created_at)) AS first_prep
         FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='apply_deck'
           AND json_extract(payload,'$.stage')='prepare'
           AND coalesce(json_extract(payload,'$.offline'),0)=0
         GROUP BY json_extract(payload,'$.finder_id')
-        HAVING first_prep >= ? AND first_prep < ?""",
-        (scope, start.timestamp(), end.timestamp()))
-    return len({row[0] for row in used} - released_picks(db, scope)) >= target['daily_limit']
+        HAVING first_prep >= ? AND first_prep < ?
+        )
+        SELECT p.finder_id FROM first_preparations p LEFT JOIN finder_jobs f ON f.scope=? AND f.id=p.finder_id
+        WHERE coalesce(f.search_id,'default')=?""", (scope, start.timestamp(), end.timestamp(), scope, search_id))
+    return len({row[0] for row in used} - released_picks(db, scope, search_id)) >= target['daily_limit']
 
 
-def save_weekly_target(store, scope, limit, revision=None):
+def save_weekly_target(store, scope, limit, revision=None, *, search_id=DEFAULT_SEARCH):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
-        current = weekly_target(db, scope)['revision']
+        current = weekly_target(db, scope, search_id)['revision']
         if revision is not None and revision != current:
             return None
         saved = {'limit': limit, 'revision': current + 1}
-        _write(db, scope, 'settings', 'weekly_target', saved, now())
+        _write(db, scope, 'settings', setting_key('weekly_target', search_id), saved, now())
         return saved
 
 
-def weekly_ids(db, scope, monday):
+def weekly_ids(db, scope, monday, search_id=DEFAULT_SEARCH):
     # Old workspaces have prepare runs but no picks. A refresh in a later week
     # belongs to the original preparation, even if the card has since changed.
     start = datetime.fromisoformat(monday).replace(tzinfo=CHICAGO)
     end = start + timedelta(days=7)
     rows = db.execute("""
+        WITH picks AS (
         SELECT finder_id FROM weekly_picks WHERE scope=? AND monday=?
         UNION
         SELECT json_extract(payload,'$.finder_id') AS finder_id FROM runs
@@ -249,8 +264,11 @@ def weekly_ids(db, scope, monday):
               SELECT finder_id FROM weekly_picks WHERE scope=?)
         GROUP BY finder_id
         HAVING min(unixepoch(created_at)) >= ? AND min(unixepoch(created_at)) < ?
-        """, (scope, monday, scope, scope, start.timestamp(), end.timestamp()))
-    return {row[0] for row in rows} - released_picks(db, scope)
+        )
+        SELECT p.finder_id FROM picks p LEFT JOIN finder_jobs f ON f.scope=? AND f.id=p.finder_id
+        WHERE coalesce(f.search_id,'default')=?
+        """, (scope, monday, scope, scope, start.timestamp(), end.timestamp(), scope, search_id))
+    return {row[0] for row in rows} - released_picks(db, scope, search_id)
 
 
 def week_start(day):
@@ -266,20 +284,21 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
     with (weekly.db if weekly else store.db()) as db:
         db.execute('BEGIN IMMEDIATE')
         row = db.execute('SELECT * FROM finder_jobs WHERE scope=? AND id=?', (scope, job_id)).fetchone()
+        search_id = row['search_id'] if row else DEFAULT_SEARCH
         existing = db.execute('SELECT payload FROM records WHERE scope=? AND kind=? AND id=?',
                               (scope, KIND, app_id(job_id))).fetchone()
         current = json.loads(existing[0]) if existing else None
         if monday is not None or weekly:
             if existing or not row or row['feedback'] == 'no':
                 raise ValueError('Job already prepared or unavailable.')
-            weekly = weekly or WeeklyHistory(db, scope)
+            weekly = weekly or WeeklyHistory(db, scope, search_id)
             delivery_keys = weekly.check(row)
         upgrade = bool(from_review and current and legacy_workday_draft(current))
         # Finder's backlog cap can archive a previously approved dry run. Restore
         # only positive feedback when upgrading it. A user skip remains a skip.
         restore = (upgrade and row and row['status'] == 'skipped' and row['feedback'] == 'yes'
                    and current['status'] == 'dry_run_filled')
-        if not row or (row['status'] not in ('new', 'saved') and not restore) or job_id in rejected_ids(db, scope):
+        if not row or (row['status'] not in ('new', 'saved') and not restore) or job_id in rejected_ids(db, scope, search_id):
             raise ValueError('Choose an active Finder job.')
         if from_review or not existing:
             require_review_label(db, scope, job_id)
@@ -315,11 +334,11 @@ def enqueue_prep(store, scope, job_id, *, offline=False, from_finder=False, note
             if monday is not None and monday != current_week:
                 raise WeeklyLimit('Preparation week changed.')
             monday = current_week
-            used = weekly_ids(db, scope, monday)
+            used = weekly_ids(db, scope, monday, search_id)
             if job_id in used:
                 raise ValueError('Preparation already queued.')
-            target = weekly_target(db, scope)
-            if daily_capacity_used(db, scope, target, today):
+            target = weekly_target(db, scope, search_id)
+            if daily_capacity_used(db, scope, target, today, search_id):
                 raise WeeklyLimit('Daily preparation limit reached.')
             if len(used) >= target['limit']:
                 raise WeeklyLimit('Weekly preparation limit reached.')
@@ -805,7 +824,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             return card
         if action not in ('accept','save') or card['status'] == 'unsupported':
             raise ValueError('This card requires a manual application.')
-        if action == 'accept' and (job_id in rejected_ids(db, scope) or not db.execute(
+        if action == 'accept' and (job_id in rejected_ids(db, scope, job_search_id(db, scope, job_id)) or not db.execute(
                 "SELECT 1 FROM finder_jobs WHERE scope=? AND id=? AND status IN ('new','saved')",
                 (scope, job_id)).fetchone()):
             raise ValueError('This Finder job is no longer active.')
@@ -1079,18 +1098,19 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
     return current
 
 
-def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None):
+def saved_ids(store, scope, *, include_new=False, run_id=None, as_of=None, search_id=DEFAULT_SEARCH):
     labels = labels_for(store, scope)
-    criteria = engine_criteria(saved_settings(store, scope))
+    criteria = engine_criteria(saved_settings(store, scope, search_id))
     profile = ranking_profile(criteria.profile, profile_summary(store, scope)['facts'])
     today = as_of or datetime.now(timezone.utc).date()
     with store.db() as db:
-        visible = visible_job_ids(db, scope)
+        visible = visible_job_ids(db, scope, search_id=search_id)
         rows = db.execute("""SELECT id, posting, overall, status FROM finder_jobs f
-            WHERE scope=? AND feedback IS NOT 'no' AND (status='saved' OR (? AND status='new')) AND (? IS NULL OR run_id=?)
+            WHERE scope=? AND search_id=? AND feedback IS NOT 'no' AND (status='saved' OR (? AND status='new'))
+            AND (? IS NULL OR run_id=?)
             AND NOT EXISTS (SELECT 1 FROM records r WHERE r.scope=f.scope AND r.kind=? AND r.id='finder-'||f.id)
-            """, (scope, include_new, run_id, run_id, KIND))
-        history = signals(db, scope, today)
+            """, (scope, search_id, include_new, run_id, run_id, KIND))
+        history = signals(db, scope, today, search_id)
         jobs = []
         for job_id, posting, overall, status in rows:
             if job_id in visible and labels.get(job_id, {}).get('label') != 'no':
@@ -1108,20 +1128,20 @@ def queue_weekly_jobs(store, scope, *, as_of: date, verify_live):
     return _queue_weekly_jobs(store, scope, as_of, lambda: as_of, verify_live)
 
 
-def _queue_weekly_jobs(store, scope, today, clock, verify_live):
+def _queue_weekly_jobs(store, scope, today, clock, verify_live, search_id=DEFAULT_SEARCH):
     monday = week_start(clock())
-    ids = saved_ids(store, scope, include_new=True, as_of=today)
+    ids = saved_ids(store, scope, include_new=True, as_of=today, search_id=search_id)
     with store.db() as db:
-        used = weekly_ids(db, scope, monday)
-        weekly = WeeklyHistory(db, scope)
+        used = weekly_ids(db, scope, monday, search_id)
+        weekly = WeeklyHistory(db, scope, search_id)
         candidates = weekly.candidates(ids)
         picked = []
         for job_id in ids:
             if job_id not in candidates or not weekly.refresh().isdisjoint(candidates[job_id]):
                 continue
-            target = weekly_target(db, scope)
+            target = weekly_target(db, scope, search_id)
             if len(used) + len(picked) >= target['limit'] or (
-                    'daily_limit' in target and daily_capacity_used(db, scope, target, clock())):
+                    'daily_limit' in target and daily_capacity_used(db, scope, target, clock(), search_id)):
                 break
             try:
                 if verify_live(job_id) is not True:
@@ -1141,14 +1161,16 @@ def _queue_weekly_jobs(store, scope, today, clock, verify_live):
     return {'total': len(candidates), 'picked': picked}
 
 
-def queue_found_jobs(store, scope, *, run_id=None):
+def queue_found_jobs(store, scope, *, run_id=None, search_id=DEFAULT_SEARCH):
     from .deck_freshness import posting_live
 
     enabled = settings()['CAREER_ALLOW_LIVE'] == '1'
     from .finder.criteria import record
     from .finder.probe import is_live
 
-    pool = store.get(scope, 'settings', 'finder_pool')
+    if run_id:
+        search_id = (store.get_run(scope, run_id) or {}).get('search_id', search_id)
+    pool = store.get(scope, 'settings', setting_key('finder_pool', search_id))
     unavailable = False
     with httpx.Client(timeout=6, follow_redirects=False) as client:
         def verify_live(job_id):
@@ -1166,7 +1188,7 @@ def queue_found_jobs(store, scope, *, run_id=None):
                     return True
                 if is_live(record({**job, 'url': job.get('employer_url') or job['url']})):
                     return True
-                remove_unavailable(store, scope, job_id, pool['run_id'])
+                remove_unavailable(store, scope, job_id, pool['run_id'], search_id)
                 unavailable = True
                 return False
             if run_id is not None and row['run_id'] == run_id and job.get('detail_verified') is True:
@@ -1174,9 +1196,9 @@ def queue_found_jobs(store, scope, *, run_id=None):
             return enabled and posting_live(client, job.get('employer_url') or job['url'])
 
         # Finder evaluates posting windows in UTC. Only the weekly quota rolls over in Chicago.
-        result = _queue_weekly_jobs(store, scope, datetime.now(timezone.utc).date(), chicago_today, verify_live)
+        result = _queue_weekly_jobs(store, scope, datetime.now(timezone.utc).date(), chicago_today, verify_live, search_id)
     if unavailable:
-        refill(store, scope, lost=True)
+        refill(store, scope, search_id=search_id, lost=True)
     return result
 
 
@@ -1187,7 +1209,7 @@ def save_finder_job(backlog, job_id, note):
     backlog.mark(job_id, 'yes', note, 'saved', backlog_only=True)
     card = store.get(scope, KIND, app_id(job_id))
     if not card:
-        if job_id not in queue_found_jobs(store, scope)['picked']:
+        if job_id not in queue_found_jobs(store, scope, search_id=backlog.search_id)['picked']:
             return
         card = store.get(scope, KIND, app_id(job_id))
     if not card or card['status'] != 'preparing' or card.get('answers') or card.get('offline'):
@@ -1310,35 +1332,38 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
 def cache_prepared_review(store, scope, job_id):
     card = store.get(scope, KIND, app_id(job_id))
     with store.db() as db:
-        row = db.execute("SELECT assessment,strengths,gaps FROM finder_jobs WHERE scope=? AND id=?",
+        row = db.execute("SELECT search_id,assessment,strengths,gaps FROM finder_jobs WHERE scope=? AND id=?",
                          (scope, job_id)).fetchone()
-    project_reviews(store, scope, [card], engine_criteria(saved_settings(store, scope)),
-                    {job_id: tuple(row)} if row else {}, {card['id']: store.get(scope, 'application', card['id'])})
+    criteria = engine_criteria(saved_settings(store, scope, row['search_id'] if row else DEFAULT_SEARCH))
+    project_reviews(store, scope, [card], criteria, {job_id: tuple(row)[1:]} if row else {},
+                    {card['id']: store.get(scope, 'application', card['id'])})
 
 
-def deck(store, scope):
-    cards = store.all(scope, KIND)
-    criteria = engine_criteria(saved_settings(store, scope))
+def deck(store, scope, search_id=DEFAULT_SEARCH):
+    criteria = engine_criteria(saved_settings(store, scope, search_id))
     profile = ranking_profile(criteria.profile, profile_summary(store, scope)['facts'])
     today = datetime.now(timezone.utc).date()
     labels = labels_for(store, scope)
     with store.db() as db:
-        history = signals(db, scope, today)
-        run = latest_run(db, scope)
-        pool = active_ids(db, scope)
+        cards = search_cards(db, scope, search_id)
+        history = signals(db, scope, today, search_id)
+        run = latest_run(db, scope, search_id)
+        pool = active_ids(db, scope, search_id)
         monday = week_start(chicago_today())
-        used = weekly_ids(db, scope, monday)
-        target = weekly_target(db, scope)
-        visible = visible_job_ids(db, scope, include_history=True)
-        rejected = rejected_ids(db, scope)
-        rows = db.execute("SELECT id,status,posting,assessment,strengths,gaps,overall,feedback FROM finder_jobs WHERE scope=? ORDER BY id DESC", (scope,))
+        used = weekly_ids(db, scope, monday, search_id)
+        target = weekly_target(db, scope, search_id)
+        visible = visible_job_ids(db, scope, search_id=search_id, include_history=True)
+        rejected = rejected_ids(db, scope, search_id)
+        rows = db.execute("""SELECT id,status,posting,assessment,strengths,gaps,overall,feedback,canonical_url,employer_key
+            FROM finder_jobs WHERE scope=? AND search_id=? ORDER BY id DESC""", (scope, search_id)).fetchall()
         assessments = {}
         found_jobs, outside = [], set()
         applied = company_applications(db, scope)
         decisions = {}
         filtered = set()
         by_id = {card['finder_id']: card['job'] for card in cards}
-        for job_id, status, posting, assessment, strengths, gaps, overall, feedback in rows:
+        recognized = saved_elsewhere(db, scope, search_id, (row for row in rows if row['id'] in by_id))
+        for job_id, status, posting, assessment, strengths, gaps, overall, feedback, _, _ in rows:
             if job_id in by_id and overall is not None:
                 by_id[job_id].update(overall=overall, band=verdict_band(overall))
             assessments[job_id] = (assessment, strengths, gaps)
@@ -1355,7 +1380,8 @@ def deck(store, scope):
                 outside.add(job_id)
             found_jobs.append(dict(id=job_id, status=status, title=job.get('title'), company=job.get('company'),
                                    excluded=feedback == 'no' or job_id in outside or labels.get(job_id, {}).get('label') == 'no'))
-        skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND status='skipped'", (scope,))}
+        skipped = {row[0] for row in db.execute("SELECT id FROM finder_jobs WHERE scope=? AND search_id=? AND status='skipped'",
+                                               (scope, search_id))}
     scores = {c['finder_id']: review_score(c['job'], c['finder_id'], history) for c in cards}
 
     for job_id, decision in decisions.items():
@@ -1379,12 +1405,16 @@ def deck(store, scope):
     for card in cards:
         job_id = card['finder_id']
         card['job'].update(scores[job_id], company_history_tags=company_tags(applied, card['job']['company'], job_id))
+        if job_id in recognized:
+            card['job']['saved_in_other_searches'] = recognized[job_id]
     pipeline = []
     for card in [*cards, *skipped_cards]:
         record = applications.get(card['id'], {})
         item = {key: card.get(key) for key in ('id', 'finder_id', 'status', 'reason',
                                                'missing_labels', 'screenshot', 'accepted_at', 'readback',
                                                'can_prepare_workday', 'captcha')}
+        if search_id != DEFAULT_SEARCH:
+            item['search_id'] = search_id
         item['job'] = {key: card['job'].get(key) for key in ('company', 'title', 'url', 'employer_url', 'ats', 'web_fill_supported')}
         if record.get('submitted_at'):
             item['status'] = 'submitted'
@@ -1396,7 +1426,7 @@ def deck(store, scope):
     weekly_review_ids = review_ids(ranked_picks, pipeline)
     card_ids = {card['id'] for card in pipeline}
     for record in applications.values():
-        if record['id'] in card_ids or record['id'].startswith('finder-'):
+        if search_id != DEFAULT_SEARCH or record['id'] in card_ids or record['id'].startswith('finder-'):
             continue
         job = record.get('job') or {}
         status = 'submitted' if record.get('submitted_at') or record['status'] == 'applied' else record['status']

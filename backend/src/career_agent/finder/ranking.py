@@ -11,6 +11,7 @@ from .criteria import age_days
 from .job_key import company_slug
 from .levels import RANK, posting_level
 from .salary import stated_maximum
+from .searches import DEFAULT_SEARCH
 
 
 HALF_LIFE_DAYS = 60
@@ -91,7 +92,7 @@ def feature_value(job, feature, *, remembered_level=None):
     return roles(job['title'])
 
 
-def feedback_rows(db, scope):
+def feedback_rows(db, scope, search_id=DEFAULT_SEARCH):
     rows = db.execute("""SELECT j.id,j.feedback,j.note,j.posting,coalesce(j.feedback_at,j.created_at) stamp,
         m.id IS NULL enabled, json_extract(f.value,'$.deprioritize') preferences,
         json_extract(f.value,'$.deprioritize_from_level') seniority
@@ -99,7 +100,8 @@ def feedback_rows(db, scope):
         LEFT JOIN records m ON m.scope=j.scope AND m.kind='muted_feedback' AND m.id=cast(j.id AS TEXT)
         LEFT JOIN profile_facts f ON f.scope=j.scope AND f.key='preferences.rejection.'||j.id
             AND f.status='active' AND j.feedback='no'
-        WHERE j.scope=? AND j.feedback IS NOT NULL ORDER BY stamp DESC, j.id DESC""", (scope,))
+        WHERE j.scope=? AND j.search_id=? AND j.feedback IS NOT NULL ORDER BY stamp DESC, j.id DESC""",
+        (scope, search_id))
     for row in rows:
         job = json.loads(row['posting'])
         reason = '' if row['feedback'] == 'yes' else skip_reason(row['note'])
@@ -109,21 +111,21 @@ def feedback_rows(db, scope):
         yield row, job, reason, feature, json.loads(row['preferences'] or '[]')
 
 
-def preferences_view(store, scope):
+def preferences_view(store, scope, search_id=DEFAULT_SEARCH):
     with store.db() as db:
         db.execute('BEGIN')
         items = [dict(id=row['id'], title=job['title'], company=job['company'], feedback=row['feedback'],
                       note=row['note'] or '', recorded_at=row['stamp'], enabled=bool(row['enabled']),
                       features=sorted({feature, *preferences}))
-                 for row, job, _, feature, preferences in feedback_rows(db, scope)]
+                 for row, job, _, feature, preferences in feedback_rows(db, scope, search_id)]
         return dict(signals=items)
 
 
-def toggle_signal(store, scope, job_id, enabled):
+def toggle_signal(store, scope, job_id, enabled, search_id=DEFAULT_SEARCH):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
-        if not db.execute('SELECT 1 FROM finder_jobs WHERE scope=? AND id=? AND feedback IS NOT NULL',
-                          (scope, job_id)).fetchone():
+        if not db.execute('SELECT 1 FROM finder_jobs WHERE scope=? AND search_id=? AND id=? AND feedback IS NOT NULL',
+                          (scope, search_id, job_id)).fetchone():
             raise ValueError('No feedback for that job.')
         if enabled:
             db.execute("DELETE FROM records WHERE scope=? AND kind='muted_feedback' AND id=?", (scope, str(job_id)))
@@ -131,10 +133,10 @@ def toggle_signal(store, scope, job_id, enabled):
             _write(db, scope, 'muted_feedback', str(job_id), {'source': 'user_edit'}, now())
 
 
-def signals(db, scope, today):
+def signals(db, scope, today, search_id=DEFAULT_SEARCH):
     preferences = set()
     result = []
-    history = [entry for entry in feedback_rows(db, scope) if entry[0]['enabled']]
+    history = [entry for entry in feedback_rows(db, scope, search_id) if entry[0]['enabled']]
     support = defaultdict(set)
     for _, job, _, feature, explicit in history:
         if feature == 'similar roles' and not explicit:

@@ -3,6 +3,7 @@ import { levelLabel } from '../posting-level';
 import { ReasonCounts, RunOutcome } from './run-outcome';
 import type { FinderCounts, FinderRun } from '../types';
 import { active, poolProgress, type Progress, routes, routeTotals, stages, recentBranches } from './progress';
+import { searchPath } from './search-path';
 
 function dollars(n: number) { return '$' + n.toFixed(4); }
 
@@ -13,7 +14,7 @@ function CostRow({ name, c, showJudgments }: { name: string; c: FinderCounts; sh
 
 type RunView = { run: FinderRun; view: Progress };
 
-export function SearchSummary({ run, view }: RunView) {
+export function SearchSummary({ run, view, searchId }: RunView & {searchId?: string}) {
   const running = active(run);
   const saved = run.outcome?.saved;
   const count = poolProgress(run) ?? (saved != null ? `${saved} ${saved === 1 ? 'job' : 'jobs'} saved` : null);
@@ -28,7 +29,7 @@ export function SearchSummary({ run, view }: RunView) {
   const warning = !running && (run.status !== 'completed' || !!run.outcome?.failed_feeds) && run.message;
   return <>
     <div className="finder-summary">
-      <Link href="/apply">Review jobs <span aria-hidden>→</span></Link>
+      <Link href={searchPath('/apply', searchId)}>Review jobs <span aria-hidden>→</span></Link>
       {running || run.outcome ? <details key={run.id}>
         <summary>{summary}</summary>
         {running ? <RunProgress run={run} view={view} /> : <RunOutcome run={run} />}
@@ -36,6 +37,7 @@ export function SearchSummary({ run, view }: RunView) {
       {!running && run.preview && <p className="finder-run-summary">
         {run.preview.company} · <strong>{run.preview.title}</strong> · {levelLabel(run.preview.posting_level)}
       </p>}
+      {!running && <div className="finder-search-links"><Link href={searchPath('/finder?view=results', searchId)}>Browse results</Link></div>}
     </div>
     {warning && <p role="alert" className="rv-message">{warning}</p>}
   </>;

@@ -36,7 +36,8 @@ export function JobCard({ job, counter, busy, error, onDecide, children, mode = 
   const ats = job.ats && (['greenhouse','ashby','lever','workday'].includes(job.ats) ? job.ats : 'Apply manually: ' + job.ats);
   const snapshot = labeling ? job.snapshot : undefined;
   const pay = snapshot?.pay || (!labeling && job.salary) || null;
-  const chips = [...(job.company_history_tags ?? []), ats, job.employment_type && (employment[job.employment_type] || job.employment_type), pay, location, posted && Number.isFinite(+posted)
+  const savedElsewhere = job.saved_in_other_searches?.map(name => `Saved in ${name}`) ?? [];
+  const chips = [...savedElsewhere, ...(job.company_history_tags ?? []), ats, job.employment_type && (employment[job.employment_type] || job.employment_type), pay, location, posted && Number.isFinite(+posted)
     ? 'Posted ' + posted.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : null].filter(Boolean);
   const scores = job.scores ?? null;
   const checks = job.criteria_checks ?? [];

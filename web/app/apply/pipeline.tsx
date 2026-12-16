@@ -78,7 +78,7 @@ function ManualMaterials({path, draftId}: {path: string; draftId?: number}) {
 
 function PipelineRow({item, status, manual, retry, review}: {
   item: PipelineItem; status: string; manual: boolean; retry?: (id: number) => Promise<void>;
-  review?: (id: number) => void;
+  review?: (id: number, searchId?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [readback, setReadback] = useState(item.readback);
@@ -103,7 +103,7 @@ function PipelineRow({item, status, manual, retry, review}: {
     <summary><span>{item.job.company || 'Company unavailable'} · {item.job.title || 'Role unavailable'} · {boardName(item.job)} · {status}</span>
       {(manual || unconfirmed) && <small className="manual-step">{followUpStep(item)}</small>}</summary>
     {canReview && <p>Review the questions and proposed answers.</p>}
-    {canReview && review && <button className="finder-new" onClick={() => review(id)}>Open review card</button>}
+    {canReview && review && <button className="finder-new" onClick={() => review(id, item.search_id)}>Open review card</button>}
     {item.reason && !verifying && <p>{item.reason}</p>}
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
@@ -122,7 +122,7 @@ function PipelineRow({item, status, manual, retry, review}: {
 }
 
 export function ApplicationPipeline({items, retry, review, cost}: {
-  items: PipelineItem[]; retry?: (id: number) => Promise<void>; review?: (id: number) => void; cost?: number;
+  items: PipelineItem[]; retry?: (id: number) => Promise<void>; review?: (id: number, searchId?: string) => void; cost?: number;
 }) {
   const rows = items.flatMap(item => {
     const stage = pipelineStage(item);

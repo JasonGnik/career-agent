@@ -26,6 +26,7 @@ from .profile import profile_summary, ranking_profile
 from .ranking import prioritize_titles, signals
 from .sources import BranchBudget
 from .pool import active_ids, eligible_ids, pace, replace_pool
+from .searches import DEFAULT_SEARCH
 from .widening import search_tiers
 
 
@@ -295,18 +296,17 @@ class Finder:
         self.store, self.scope, self.run_id = store, scope, run_id
         self.criteria, self.sources = criteria, sources
         self.verify = verify
+        run = store.get_run(scope, run_id) or {}
+        self.search_id = run.get('search_id', DEFAULT_SEARCH)
         with store.db() as db:
-            self.target = pace(db, scope) * 2
-        run = store.get_run(scope, run_id)
-        if run and run.get('pool_target'):
-            self.target = run['pool_target']
+            self.target = run.get('pool_target') or pace(db, scope, self.search_id) * 2
         self.tiers = search_tiers(criteria) if verify else [criteria]
         self.deferred = [[] for _ in self.tiers]
         self.preferences = load_preferences(store, scope)
         self.today = datetime.now(timezone.utc)
         if criteria.local_workplace is None:  # Legacy criteria use UTC calendar days.
             self.today = self.today.date()
-        self.backlog = Backlog(store, scope)
+        self.backlog = Backlog(store, scope, self.search_id)
         self.admissions = Admissions(self.backlog)
         self.facts = facts if facts is not None else profile_summary(store, scope)['facts']
         self.priority = overlap_key(self.facts, self.preferences)
@@ -323,10 +323,10 @@ class Finder:
     def refresh(self):
         rows, _ = self.backlog.rank(self.criteria, self.today, profile=self.profile, inventory=True)
         with self.store.db() as db:
-            eligible = eligible_ids(db, self.scope, [row['id'] for row in rows])
+            eligible = eligible_ids(db, self.scope, [row['id'] for row in rows], self.search_id)
             rows = [row for row in rows if row['id'] in eligible]
-            if active_ids(db, self.scope) is None:
-                replace_pool(db, self.scope, [], self.run_id)
+            if active_ids(db, self.scope, self.search_id) is None:
+                replace_pool(db, self.scope, [], self.run_id, self.search_id)
         kept = []
 
         def live(row):
@@ -347,8 +347,8 @@ class Finder:
                 else:
                     self.event('unavailable', job_id=row['id'])
         with self.store.db() as db:
-            replace_pool(db, self.scope, kept[:self.target], self.run_id)
-            self.admissions.count = len(active_ids(db, self.scope))
+            replace_pool(db, self.scope, kept[:self.target], self.run_id, self.search_id)
+            self.admissions.count = len(active_ids(db, self.scope, self.search_id))
         if self.admissions.count >= self.target:
             self.admissions.halt('target_reached')
 
@@ -376,7 +376,7 @@ class Finder:
             try:
                 titles = list(dict.fromkeys(c.seed_titles + c.target_roles))
                 with self.store.db() as db:
-                    titles = prioritize_titles(titles, signals(db, self.scope, self.today))
+                    titles = prioritize_titles(titles, signals(db, self.scope, self.today, self.search_id))
                 self.backlog.archive_expired(c, self.today)
                 with ThreadPoolExecutor(max_workers=8) as self.probes:
                     if self.verify:

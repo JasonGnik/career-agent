@@ -1,12 +1,15 @@
 'use client';
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '../api';
 import { DeckSearch } from './deck-search';
 import { WeeklyTarget } from './weekly-target';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
 import { ApplicationIntake } from './intake';
+import { SearchPicker } from '../finder/search-picker';
+import { defaultSearch, searchPath } from '../finder/search-path';
 import { followUpStep, pipelineStage, reviewStack, type Card, type Deck, type PipelineItem } from './state';
 import '../job-card.css';
 import '../finder/finder.css';
@@ -18,6 +21,16 @@ function filtered(all: Card[], filter: Filter) {
 }
 
 export default function ApplyPage() {
+  return <Suspense><ApplyWorkspace /></Suspense>;
+}
+
+function ApplyWorkspace() {
+  const searchId = useSearchParams().get('search_id') || defaultSearch;
+  return <Apply key={searchId} searchId={searchId} />;
+}
+
+function Apply({searchId}: {searchId: string}) {
+  const router = useRouter();
   const [data,setData] = useState<Deck|null>(null);
   const [opened, setOpened] = useState(false);
   const [detail, setDetail] = useState<Card>();
@@ -33,7 +46,7 @@ export default function ApplyPage() {
   const load = useCallback(async (cursor?: {position:number; filter:Filter}) => {
     const id = ++generation.current;
     try {
-      const snapshot = await api<Deck>('/apply-deck');
+      const snapshot = await api<Deck>(searchPath('/apply-deck', searchId));
       if (id !== generation.current) return;
       version.current = snapshot.version;
       if (cursor) {
@@ -43,7 +56,7 @@ export default function ApplyPage() {
       setData(snapshot);
       setError('');
     } catch (e) {if (id === generation.current) setError(e instanceof Error ? e.message : 'Could not load deck.');}
-  },[]);
+  }, [searchId]);
   const refresh = useCallback(() => load(), [load]);
   const awaitingWork = !!(data?.counts.preparing || data?.counts.filling ||
     ['queued', 'running'].includes(data?.finder_run?.status ?? '') ||
@@ -135,9 +148,12 @@ export default function ApplyPage() {
     }
   }
   return <main className="graphite">
-    <ReviewBar position={position} total={cards.length} selected={selected} filter={filter}
+    <ReviewBar position={position} total={cards.length} selected={selected} filter={filter} searchId={searchId}
       counts={{All:all.length, Ready:prepared, 'Missing facts':questions.length}}
       next={cards.length > 1 ? next : undefined} tools={() => {setOpened(true); tools.current?.showModal();}}/>
+      <SearchPicker searchId={searchId} onSelect={id => {
+        if (!card || canLeave.current?.()) router.push(searchPath('/apply', id));
+      }}/>
       {!!pauses.length && <div className="graphite-pauses">
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
           <strong>{item.status === 'captcha_pending' ? 'CAPTCHA needs you' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
@@ -157,12 +173,12 @@ export default function ApplyPage() {
             {data && !pauses.length && <p>{preparing || searching ? 'Your first match will appear here automatically.' : data.counts.filling ? 'Approved applications are being filled.'
               : data.weekly && data.weekly.picked >= data.weekly.limit ? 'Weekly limit reached. Preparation resumes Monday.'
               : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : manual ? 'Open Tracker to finish applications on the employer’s site.' : 'Start a search to bring new matches here.'}</p>}
-            {data && !preparing && !searching && <Link className="primary-button" href={showTracker ? '/tracker' : '/finder?view=applications'}>
+            {data && !preparing && !searching && <Link className="primary-button" href={showTracker ? '/tracker' : searchPath('/finder?view=applications', searchId)}>
               {showTracker ? 'Open Tracker' : 'See search plan'} →</Link>}
           </section>}
         {data && <div className="review-hint">
           <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
-          {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved} onConflict={refresh}/>}
+          {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved} onConflict={refresh} searchId={searchId}/>}
           {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
           {card && <span>N no · Y yes · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}
@@ -175,12 +191,12 @@ export default function ApplyPage() {
       </header>
       <div className="graphite-support">
         <div className="setup-status">
-          <Link href="/finder?view=applications">Search plan →</Link>
+          <Link href={searchPath('/finder?view=applications', searchId)}>Search plan →</Link>
           <Link href="/finder/label">Label jobs</Link>
           {data && !live && !workdayDraft && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}
           {!!data?.cost_usd && <span>${data.cost_usd.toFixed(4)} spent</span>}
         </div>
-        {data && <DeckSearch deck={data} refresh={refresh} canRefresh={() => !card || !!canLeave.current?.()} searchStarted={run => {
+        {data && <DeckSearch deck={data} refresh={refresh} searchId={searchId} canRefresh={() => !card || !!canLeave.current?.()} searchStarted={run => {
           generation.current++;
           setData(previous => previous && {...previous, finder_run:run});
         }}/>}

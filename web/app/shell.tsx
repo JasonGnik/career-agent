@@ -1,6 +1,7 @@
 import { AccountMenu } from './account';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
+import { searchPath } from './finder/search-path';
 
 export function Brand() {
   return <Link href="/" className="brand" aria-label="Career Agent home">
@@ -22,12 +23,13 @@ const destinations = {
   Tracker: '/tracker', Settings: '/settings',
 };
 
-export function CommandBar({current, children}: {current?: keyof typeof destinations; children?: ReactNode}) {
+export function CommandBar({current, children, searchId}: {current?: keyof typeof destinations; children?: ReactNode; searchId?: string}) {
   return <header className="command-bar">
     <Brand/>
     <nav aria-label="Primary">
       {Object.entries(destinations).map(([name, href]) =>
-        <Link key={name} href={href} aria-current={name === current ? 'page' : undefined}>{name}</Link>)}
+        <Link key={name} href={name === 'Find jobs' || name === 'Review' ? searchPath(href, searchId) : href}
+          aria-current={name === current ? 'page' : undefined}>{name}</Link>)}
     </nav>
     {children}
     <AccountMenu />

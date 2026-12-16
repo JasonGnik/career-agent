@@ -6,6 +6,7 @@ from threading import Lock
 from .deck_answers import profile_filename
 from .apply_deck import (can_draft, chicago_today, deck, digest, dry_run_placeholder_files, submit_enabled,
                          workday_draft_only_enabled)
+from .finder.searches import DEFAULT_SEARCH
 
 
 class DeckViews:
@@ -13,7 +14,7 @@ class DeckViews:
         self.store = store
         self.scope = scope
         self.lock = Lock()
-        self.current = None
+        self.current = {}
         with store.db() as db:
             db.execute("CREATE TABLE IF NOT EXISTS deck_versions (scope TEXT PRIMARY KEY, revision INTEGER NOT NULL)")
             for table in ('records', 'profile_facts', 'finder_jobs', 'runs'):
@@ -37,12 +38,13 @@ class DeckViews:
                       datetime.now(timezone.utc).date(), can_draft(), submit_enabled(),
                       dry_run_placeholder_files(), workday_draft_only_enabled())
 
-    def read(self):
+    def read(self, search_id=DEFAULT_SEARCH):
         with self.lock:
             version = self.version()
-            if not self.current or self.current['version'] != version:
-                self.current = dict(deck(self.store, self.scope), version=version)
-            return self.current
+            current = self.current.get(search_id)
+            if not current or current['version'] != version:
+                current = self.current[search_id] = dict(deck(self.store, self.scope, search_id), version=version)
+            return current
 
 
 def summary(view):
@@ -52,7 +54,8 @@ def summary(view):
         cards.append(dict(finder_id=card['finder_id'], version=card.get('version'), status=card['status'],
                           offline=card.get('offline', False), deferred_at=card.get('deferred_at'),
                           has_form=bool((card.get('form') or {}).get('fields')),
-                          job={k: job.get(k) for k in ('company', 'title', 'posting_level', 'company_history_tags', 'ats', 'overall', 'rank_score', 'web_fill_supported')}))
+                          job={k: job.get(k) for k in ('company', 'title', 'posting_level', 'company_history_tags', 'ats', 'overall',
+                                                       'rank_score', 'web_fill_supported', 'saved_in_other_searches')}))
     pipeline = [{k: v for k, v in item.items() if k != 'readback' and v is not None and v != []}
                 for item in view['pipeline']]
     for row, item in zip(pipeline, view['pipeline']):

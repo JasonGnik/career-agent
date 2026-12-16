@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { api } from '../api';
+import { searchPath } from '../finder/search-path';
 
-export function CheckPostings({refresh, canRefresh, searching}: {
-  refresh: () => Promise<void>; canRefresh?: () => boolean; searching?: boolean
+export function CheckPostings({refresh, canRefresh, searching, searchId}: {
+  refresh: () => Promise<void>; canRefresh?: () => boolean; searching?: boolean; searchId?: string;
 }) {
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState('');
@@ -10,7 +11,7 @@ export function CheckPostings({refresh, canRefresh, searching}: {
     if (canRefresh && !canRefresh()) return;
     setChecking(true);
     try {
-      const {counts} = await api<{counts:Record<string,number>}>('/apply-deck/freshness', {method:'POST'});
+      const {counts} = await api<{counts:Record<string,number>}>(searchPath('/apply-deck/freshness', searchId), {method:'POST'});
       const labels: Record<string,string> = {
         needs_you: 'need answers', availability_only: 'checked for availability only',
         changed: 'with other form changes', unavailable: 'could not be checked',

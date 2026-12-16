@@ -12,10 +12,11 @@ from .sources import MyGreenhouse
 from .pool import active_ids, pace, progress_count
 from .preferences import private_preferences
 from .runtime import require_live, require_profile, run_live
+from .searches import DEFAULT_SEARCH, setting_key
 
 
-def saved_settings(store, scope):
-    settings = parse_settings(store.get(scope, 'settings', 'finder_criteria'))
+def saved_settings(store, scope, search_id=DEFAULT_SEARCH):
+    settings = parse_settings(store.get(scope, 'settings', setting_key('finder_criteria', search_id)))
     if settings.rule_profile is None:
         private = private_preferences(store, scope)
         if private and private.rule_profile:
@@ -48,9 +49,9 @@ def engine_criteria(value):
                                     'preference_checks': [], 'selection_guidance': []})
 
 
-def enqueue(store, scope, submitted=None):
+def enqueue(store, scope, submitted=None, *, search_id=DEFAULT_SEARCH):
     require_profile(store, scope)
-    settings = submitted or saved_settings(store, scope)
+    settings = submitted or saved_settings(store, scope, search_id)
     criteria = engine_criteria(settings)
     require_live()
     budget = store.experiment_budget()
@@ -63,16 +64,17 @@ def enqueue(store, scope, submitted=None):
             AND json_extract(payload,'$.agent')='finder' AND json_extract(payload,'$.retry_provider')!=?""",
             (scope, provider_settings()['CAREER_MODEL_PROVIDER']))
         active = db.execute("""SELECT id FROM runs WHERE scope=? AND status IN ('queued','running')
-            AND json_extract(payload,'$.agent')='finder' AND coalesce(json_extract(payload,'$.dry_run'),0)=0""",
-                            (scope,)).fetchone()
+            AND json_extract(payload,'$.agent')='finder' AND coalesce(json_extract(payload,'$.dry_run'),0)=0
+            AND coalesce(json_extract(payload,'$.search_id'),'default')=?""", (scope, search_id)).fetchone()
         if active:
             return active['id']
         if submitted is not None:
             db.execute("""INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(scope,kind,id)
-                          DO UPDATE SET payload=excluded.payload""", (scope, 'settings', 'finder_criteria',
+                          DO UPDATE SET payload=excluded.payload""", (scope, 'settings', setting_key('finder_criteria', search_id),
                           json.dumps(stored_settings(criteria if isinstance(settings, Criteria) else settings)), now()))
         run_id = ident()
-        payload = {'agent': 'finder', 'result_type': 'finder', 'pool_target': 2 * pace(db, scope), 'criteria': criteria.model_dump(),
+        payload = {'agent': 'finder', 'result_type': 'finder', 'search_id': search_id,
+                   'pool_target': 2 * pace(db, scope, search_id), 'criteria': criteria.model_dump(),
                    'summary': 'Waiting for the local worker'}
         if isinstance(settings, Selections):
             payload['selections'] = settings.model_dump()
@@ -80,31 +82,32 @@ def enqueue(store, scope, submitted=None):
     return run_id
 
 
-def latest_run(db, scope):
+def latest_run(db, scope, search_id=DEFAULT_SEARCH):
     row = db.execute("""SELECT id,status,json_extract(payload,'$.pool_target') AS target_count
         FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='finder'
-        AND coalesce(json_extract(payload,'$.dry_run'),0)=0 ORDER BY created_at DESC, id DESC LIMIT 1""",
-                      (scope,)).fetchone()
+        AND coalesce(json_extract(payload,'$.dry_run'),0)=0
+        AND coalesce(json_extract(payload,'$.search_id'),'default')=?
+        ORDER BY created_at DESC, id DESC LIMIT 1""", (scope, search_id)).fetchone()
 
     if row:
-        return {**dict(row), 'target_count': row['target_count'] or 2 * pace(db, scope),
-                'pool_count': progress_count(active_ids(db, scope), row['status'])}
+        return {**dict(row), 'target_count': row['target_count'] or 2 * pace(db, scope, search_id),
+                'pool_count': progress_count(active_ids(db, scope, search_id), row['status'])}
 
 
-def refill(store, scope, *, weekly=False, lost=False):
-    pool = store.get(scope, 'settings', 'finder_pool')
+def refill(store, scope, *, search_id=DEFAULT_SEARCH, weekly=False, lost=False):
+    pool = store.get(scope, 'settings', setting_key('finder_pool', search_id))
     if not pool:
         return
     with store.db() as db:
-        count = len(active_ids(db, scope))
-        low = count < pace(db, scope) and (lost or count < len(pool['ids']))
-        latest = latest_run(db, scope)
+        count = len(active_ids(db, scope, search_id))
+        low = count < pace(db, scope, search_id) and (lost or count < len(pool['ids']))
+        latest = latest_run(db, scope, search_id)
     if not latest or latest['status'] in ('queued', 'running'):
         return
     if not low and not weekly and pool['run_id'] is not None:
         return
     try:
-        return enqueue(store, scope)
+        return enqueue(store, scope, search_id=search_id)
     except ValueError:
         # Offline, paused, or missing a profile. Keep the decision and retry on the next check.
         return
@@ -113,10 +116,11 @@ def refill(store, scope, *, weekly=False, lost=False):
 def maintain_pools(store, *, at=None):
     cutoff = (at or datetime.now(timezone.utc)) - timedelta(days=7)
     with store.db() as db:
-        pools = db.execute("""SELECT scope,created_at FROM records
-            WHERE kind='settings' AND id='finder_pool'""").fetchall()
-    for scope, stamp in pools:
-        refill(store, scope, weekly=datetime.fromisoformat(stamp) <= cutoff)
+        pools = db.execute("""SELECT scope,id,created_at FROM records
+            WHERE kind='settings' AND (id='finder_pool' OR id GLOB 'finder_pool:*')""").fetchall()
+    for scope, key, stamp in pools:
+        refill(store, scope, search_id=key.partition(':')[2] or DEFAULT_SEARCH,
+               weekly=datetime.fromisoformat(stamp) <= cutoff)
 
 
 def execute_finder(store, run):

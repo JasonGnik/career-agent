@@ -2,10 +2,12 @@ import Link from 'next/link';
 import { ArrowRight, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { reviewable, type Deck } from '../apply/state';
 import { CheckPostings } from '../apply/check-postings';
+import { WeeklyTarget } from '../apply/weekly-target';
 import type { FinderCriteria, FinderOptions, FinderRun, RuleCatalog } from '../types';
 import { active, type Progress } from './progress';
 import { RunProgress } from './run-progress';
 import { RunOutcome } from './run-outcome';
+import { searchPath } from './search-path';
 
 function Criteria({criteria, options}: {criteria: FinderCriteria; options: FinderOptions}) {
   const rules = criteria.rule_profile;
@@ -25,9 +27,10 @@ function Criteria({criteria, options}: {criteria: FinderCriteria; options: Finde
   </dl>;
 }
 
-export function SearchPlan({criteria, options, run, view, deck, busy, warning, error, start, edit, refresh}: {
+export function SearchPlan({criteria, options, run, view, deck, busy, warning, error, start, edit, refresh, searchId}: {
   criteria: FinderCriteria; options: FinderOptions; run: FinderRun | null; view: Progress; deck?: Deck;
   busy: boolean; warning: string; error: string; start: () => void; edit: () => void; refresh: () => Promise<void>;
+  searchId: string;
 }) {
   const weekly = deck?.weekly;
   const saved = run?.outcome?.saved;
@@ -49,7 +52,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
     </div>
     {searching ? <>
       <RunProgress run={run} view={view}/>
-      <div className="plan-links"><Link href="/apply">Open review queue <ArrowRight size={16}/></Link>
+      <div className="plan-links"><Link href={searchPath('/apply', searchId)}>Open review queue <ArrowRight size={16}/></Link>
         <small>Search continues in the background.</small></div>
     </> : <>
       <Criteria criteria={criteria} options={options}/>
@@ -61,7 +64,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
       </div>}
       <div className="plan-actions">
         {(reviewing || preparing) &&
-          <Link className="primary-button" href="/apply">{reviewing ? 'Review jobs' : 'View preparation'} <ArrowRight size={17}/></Link>}
+          <Link className="primary-button" href={searchPath('/apply', searchId)}>{reviewing ? 'Review jobs' : 'View preparation'} <ArrowRight size={17}/></Link>}
         <button className={reviewing || preparing ? undefined : 'primary-button'} disabled={busy || !!warning} onClick={start}>
           {run ? <RotateCcw size={17}/> : <Play size={16} fill="currentColor"/>}
           {busy ? 'Starting…' : run ? 'Restart search' : 'Start search'}
@@ -69,10 +72,11 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
         <button onClick={edit} disabled={busy}><SlidersHorizontal size={16}/>Edit criteria</button>
       </div>
       <div className="plan-links">
+        {run && <Link href={searchPath('/finder?view=results', searchId)}>Browse results</Link>}
         <Link href="/finder/label">Label jobs</Link>
         <Link href="/interview#review">Review profile</Link>
-        {weekly && <Link href="/apply">Applications · {weekly.limit} per week</Link>}
-        <CheckPostings refresh={refresh}/>
+        {weekly && <WeeklyTarget weekly={weekly} onSaved={refresh} onConflict={refresh} searchId={searchId} showProgress={false}/>}
+        <CheckPostings refresh={refresh} searchId={searchId}/>
       </div>
     </>}
     {error && <p role="alert">{error}</p>}
