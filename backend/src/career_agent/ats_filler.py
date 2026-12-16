@@ -7,7 +7,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 import re
 
-from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route
+from playwright.sync_api import Error as PlaywrightError, Locator, Page, Route, TimeoutError as PlaywrightTimeout
 
 from . import greenhouse_guard
 from .ats_consent import pronouns_decline_text
@@ -510,12 +510,25 @@ def _set(page: Page, controls: Locator, kind: str, field: FormField, value: str 
     return observed
 
 
+def wait_for_greenhouse_controls(page: Page):
+    """The server renders inputs before the phone formatter and dropdowns are interactive."""
+    phone = page.locator('#application-form.application--form input#phone[type=tel]')
+    if phone.count():
+        try:
+            phone.and_(page.locator('[data-intl-tel-input-id]')).wait_for(state='attached', timeout=4000)
+        except PlaywrightTimeout:
+            # Some boards use a plain telephone input. Normal readback still applies.
+            pass
+
+
 def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str, Path],
                 *, file_hashes: dict[str, str] | None = None, alternate_text: set[str] | None = None,
                 allow_private_eeo: bool = False) -> dict:
     if page.url.split('#')[0] != form.apply_url:
         raise ValueError('Active tab differs from the application URL.')
     page.evaluate('() => {' + SUBMIT_GUARD + '}')
+    if form.ats == 'greenhouse':
+        wait_for_greenhouse_controls(page)
     filled: set[str] = set()
     verified_values = {}
     failures = {}
