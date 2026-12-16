@@ -5,10 +5,11 @@ import re
 from collections import defaultdict
 from html import unescape
 
+from .answer_facts import FACT_PREFIX
 from .application_judgment import normalize
 from .apply_deck import _card, can_write_drafts, decide, missing, transition
 from .company_intake import is_company_prompt
-from .deck_answers import eligibility_country, remembered_choice, response_draft
+from .deck_answers import eligibility_country, remembered_choice, response_draft, response_storage_key
 from .deck_choices import sensitive_question
 from .deck_facts import FactError, open_fields
 from .intake_claims import OFFICE_KEY, OFFICE_QUESTION, OFFICE_REVIEW, answer_format, history_slot, shared_key, valid_value
@@ -221,12 +222,19 @@ def save_entries(store, scope, entries, *, rows=None):
                 raise FactError('This question changed. Reload the interview.')
             key, group = match
             value = entry['value'].strip()
+            storage = {response_storage_key(row.field, row.card['job'], key, value, value) for row in group}
+            if len(storage) != 1 or None in storage:
+                raise FactError('Save this company-specific answer on its application card.')
+            key, = storage
             if db.execute("SELECT 1 FROM profile_facts WHERE scope=? AND key=? AND status IN ('active','conflict')",
                           (scope, key)).fetchone():
                 raise FactError('Review the existing answer in your profile.')
             if key == OFFICE_KEY and value not in ('Yes', OFFICE_REVIEW):
                 raise FactError('Choose a work preference.')
             prompt = OFFICE_QUESTION if key == OFFICE_KEY else group[0].field.label
+            if key.startswith(FACT_PREFIX):
+                first = group[0]
+                prompt = f"finder-{first.card['finder_id']}/{first.field.id}"
             fact = _replace(db, scope, dict(category='application', key=key, value=value, quote=value,
                                            source_kind='interview', source_ref=prompt,
                                            confidence=1.0), now())

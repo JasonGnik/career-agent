@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import ValidationError
 
+from .answer_fact_matching import match_answer_facts, matchable_questions
+from .answer_facts import portable_value
 from .application_judgment import normalize
 from .applications import _write
 from .ats_drafting import Answer, Draft
@@ -673,6 +675,14 @@ def draft_questions(form, card):
     return questions
 
 
+def answer_fact_inputs(form, card, candidate):
+    rows = candidate[2].get('answer_facts', {}) if candidate else {}
+    facts = sorted((f for f in rows.values() if portable_value(f['value'], card['job']['company'])),
+                   key=lambda f: (f['updated_at'], f['id']), reverse=True)[:16]
+    fingerprint = digest([f['id'] for f in facts], form.fields) if facts else ''
+    return facts, fingerprint, matchable_questions(form, card, facts, fingerprint)
+
+
 def prepared_review_form(card, job, candidate, memories):
     form = normalize_prepared_card(card)
     if form.ats != 'workday':
@@ -718,30 +728,40 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         with store.db() as db:
             if not can_write_drafts(db, scope, card):
                 return result
-        form = prepared_review_form(card, card['job'], lambda: review_profile(store, scope),
-                                    lambda: answer_memory(store, scope))
+        candidate = review_profile(store, scope)
+        form = prepared_review_form(card, card['job'], lambda: candidate, lambda: answer_memory(store, scope))
         answers, job = card['answers'], card['job']
         if retry_failed:
             for answer in answers.values():
                 if answer.get('source') == 'draft unavailable' and answer.get('reason') == DRAFT_ERROR:
                     answer['source'] = ''
         questions = draft_questions(form, card)
-        result['draftable'] = len(questions)
-        if dry_run or not questions:
+        observations, fingerprint, targets = answer_fact_inputs(form, card, candidate)
+        field_ids = {f.id for f in questions} | targets.keys()
+        result['draftable'] = len(field_ids)
+        if dry_run or not field_ids:
             return result
         run_id = run_id or ident()
         unavailable = Answer(source='draft unavailable',
                              reason='The saved facts and posting did not support a draft. Enter your own answer.')
+        matched = False
         try:
-            facts = profile_summary(store, scope)['facts']
             with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
-                _, proposals, citations, _ = write_materials(
-                    call, job, facts, questions, include_letter=False, cache=(store, scope),
-                    motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])
+                proposals = match_answer_facts(call, job, form.fields, targets, observations)
+                matched = bool(targets)
+                citations = []
+                remaining = [f for f in questions if f.id not in proposals]
+                if remaining:
+                    _, drafts, citations, _ = write_materials(
+                        call, job, profile_summary(store, scope)['facts'], remaining,
+                        include_letter=False, cache=(store, scope),
+                        motivation_ids=[f.id for f in remaining if motivation_question(f, job['company'])])
+                    proposals.update(drafts)
         except ProviderLimit:
             raise
         except Exception as exc:
+            matched = False
             store.event(scope, run_id, 'answer_draft_error', {'error_type': type(exc).__name__})
             proposals, citations = {}, []
             unavailable = Answer(source='draft unavailable', reason=DRAFT_ERROR)
@@ -754,17 +774,23 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         omissions = {row['target']: row['review_issue'] for row in citations
                      if not row.get('text') and row.get('review_issue')}
         updated = {}
-        for field in questions:
-            answer = proposals.get(field.id, unavailable)
-            if field.id in omissions:
-                answer = Answer(source='draft unavailable', reason=omissions[field.id][:500] + ' Enter your own answer.')
-            updated[field.id] = answer.model_dump()
+        for field_id in field_ids:
+            answer = proposals.get(field_id, unavailable)
+            if field_id in omissions:
+                answer = Answer(source='draft unavailable', reason=omissions[field_id][:500] + ' Enter your own answer.')
+            updated[field_id] = answer.model_dump()
         cost = store.run_cost(scope, run_id)
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             current = _card(db, scope, job_id)
             if current['version'] != card['version'] or not can_write_drafts(db, scope, current):
                 return result
+            if matched:
+                ids = {f['id'] for f in observations}
+                active = {r['id'] for r in profile_facts(store, scope, db=db) if r['status'] == 'active'}
+                if not ids <= active:
+                    return result
+                current['answer_fact_inputs'] = fingerprint
             current['answers'].update(updated)
             blanks = missing(ApplicationForm.model_validate(current['form']), current['answers'])
             status = current['status']
@@ -950,7 +976,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             raise ValueError('Complete required fields or explicitly accept anyway.')
         if approving and (reviewed_snapshot is None or reviewed_answers is None):
             sources = {answer['source'] for answer in answers.values() if answer['value'] and answer['needs_review']}
-            if sources.intersection({'model draft', 'profile draft', 'profile.response', CHOICE_PROPOSAL, 'export status proposal', 'export follow-up proposal'}):
+            if sources.intersection({'model draft', 'profile draft', 'profile.response', 'answer memory', CHOICE_PROPOSAL,
+                                     'export status proposal', 'export follow-up proposal'}):
                 raise ValueError('Review the proposed answers or enter your own answers before approving.')
         company = card['job']['company']
         country = eligibility_country(form, card['job'])
@@ -1253,7 +1280,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-v7', profile, supplied, memories(), criteria.locations, drafting, submit_enabled())
+        return digest('review-v8', profile, supplied, memories(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
@@ -1282,7 +1309,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         form_to_review = None
         if card['status'] == 'needs_manual' and eligible and drafting:
             form = prepared_review_form(card, job, candidate, memories)
-            if draft_questions(form, {**card, 'job': job}):
+            draft_card = {**card, 'job': job}
+            if draft_questions(form, draft_card) or answer_fact_inputs(form, draft_card, candidate())[2]:
                 card['draft_pending'] = True
         if card['status'] in ('ready','needs_you','awaiting_answer'):
             form_to_review = card.get('form') or {}
@@ -1304,7 +1332,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             if form.ats != 'workday':
                 card['status'] = 'needs_you' if card['missing'] else 'ready'
             questions = draft_questions(form, {**card, 'job': job}) if eligible else []
-            if questions and drafting:
+            if drafting and eligible and (questions or answer_fact_inputs(form, {**card, 'job': job}, candidate())[2]):
                 card['draft_pending'] = True
             elif questions:
                 for field in questions:
@@ -1317,7 +1345,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
         card['can_prepare_workday'] = legacy_workday_draft(card)
-        for key in ('hashes','citations','proof_id','workday_draft_id'):
+        for key in ('hashes','citations','proof_id','workday_draft_id','answer_fact_inputs'):
             card.pop(key, None)
         if card['status'] not in (*REVIEW, 'awaiting_answer'):
             for key in ('form','answers','letter','attachments'):

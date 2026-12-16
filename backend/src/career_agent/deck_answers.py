@@ -2,6 +2,7 @@
 import hashlib
 import html
 from dataclasses import astuple
+from functools import cache
 import re
 from datetime import date, timedelta
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Literal
 
 from pydantic import Field, PrivateAttr, ValidationError, field_validator
 
+from .answer_facts import FACT_PREFIX, company_context, fact_key, fact_value, semantic_question
 from .interview_schema import FIELDS as INTERVIEW_FIELDS
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, _original, _write
@@ -36,7 +38,7 @@ from .intake_claims import OFFICE_KEY, intake_key, office_preference, shared_key
 from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
-from .profile_facts import _replace, profile_facts
+from .profile_facts import _replace, profile_facts, response_origin
 from .profile_projection import country_name, project_application, usable
 
 CONFIRMED_MEMORY_VERSION = 6
@@ -367,7 +369,7 @@ def memory_key(field, company, requisition='', *, country='', reuse_eligibility=
         return answer_key(key)
     if human_only(field):
         return None
-    if (company and re.search(rf'\b{re.escape(normalize(company))}\b', q)
+    if (company_context(field.label, company)
             or question_context(field)
             or question_category(q) in ('legal', 'motivation', 'salary') or motivation_question(field, company)
             or re.search(r'\b(why|here|us at|(?:this|our) (?:company|employer|organi[sz]ation)|this role|this position|'
@@ -589,12 +591,21 @@ def answer_memory(store, scope):
     memories = {row['id']: row for row in store.all(scope, 'apply_answer')}
     legacy = {}
     for row in list(memories.values()):
-        if normalize(row['answer']) not in ('yes', 'no') or not row.get('finder_id'):
+        if not row.get('finder_id'):
+            continue
+        yes_no = normalize(row['answer']) in ('yes', 'no')
+        exact = row['id'] == label_key(normalize(row['question']).rstrip('?.: '))
+        if not yes_no and not exact:
             continue
         card = store.get(scope, 'apply_card', f"finder-{row['finder_id']}")
         if not card or not card.get('form'):
             continue
         job = card['job']
+        company, requisition = job['company'], requisition_key(job)
+        contextual = exact and (company_context(row['question'], company)
+                                or company_context(row['answer'], company, answer=True))
+        if not (yes_no or contextual):
+            continue
         try:
             form = ApplicationForm.model_validate(card['form'])
         except ValidationError:
@@ -604,8 +615,11 @@ def answer_memory(store, scope):
         for field in form.fields:
             if field.label != row['question']:
                 continue
-            company = job['company']
-            requisition = requisition_key(job)
+            if contextual and not screening_key(field, company):
+                memories.pop(row['id'], None)
+                if requisition:
+                    memories.setdefault(requisition_answer_key(field, company, requisition), row)
+                continue
             if (requisition and (screen := screening_key(field, company))
                     and screen.startswith((FULL_TIME_DEGREE_ENROLLMENT + '\n', 'previous-interview:'))
                     and row['id'] == requisition_answer_key(field, company, requisition)):
@@ -643,6 +657,12 @@ def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country='
     labels = {option.value: option.label for option in field.options}
     selected = value if isinstance(value, list) else [value]
     text = '\n'.join(labels.get(choice, choice) for choice in selected)
+    if fact_value(field, job, text):
+        identity = intake_key(field, job, response_key(field, job))
+        if (observation := fact_key(field, job, identity)) and db.execute(
+                "SELECT 1 FROM profile_facts WHERE scope=? AND key=? AND status='active' AND json_extract(value, '$')=?",
+                (scope, observation, text)).fetchone():
+            return
     legal_field = contextual_eligibility(field, profile or {})
     legal_key = eligibility_key(legal_field, company, country)
     if legal_key and legal_key.endswith(':limited'):
@@ -653,6 +673,11 @@ def remember_answer(db, scope, field, job, value, *, finder_id, stamp, country='
                        if normalize(text) == choice.lower() or eligibility_choice(field, legal_key, choice) == value), None)
     key = (answer_key(legal_key) if binary else
            memory_key(field, company, requisition_key(job), country=country, reuse_eligibility=False))
+    if (key and not binary and not screening_key(field, company)
+            and field.type in ('text', 'textarea', 'single_select', 'multi_select')
+            and company_context(text, company, answer=True)):
+        requisition = requisition_key(job)
+        key = requisition_answer_key(field, company, requisition) if requisition else None
     if not key:
         return
     memory = dict(question=field.label, answer=binary or text, finder_id=finder_id, approved_at=stamp)
@@ -784,7 +809,11 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
             if (value := eligibility_choice(field, legal_key, text)) is not None:
                 return standard(value, 'Matched your work eligibility profile.', 'profile.' + legal_key.replace(':', '.'))
         return None
-    memory = memories.get(memory_key(field, company, requisition_key(job), reuse_eligibility=False))
+    memory = None
+    if field.type in ('text', 'textarea', 'single_select', 'multi_select') and (requisition := requisition_key(job)):
+        memory = memories.get(requisition_answer_key(field, company, requisition))
+    if not memory:
+        memory = memories.get(memory_key(field, company, requisition_key(job), reuse_eligibility=False))
     if not memory and key:
         if key.startswith((FULL_TIME_DEGREE_ENROLLMENT + '\n', 'previous-interview:')) and (requisition := requisition_key(job)):
             memory = memories.get(requisition_answer_key(field, company, requisition))
@@ -995,6 +1024,21 @@ def response_key(field, job, *, legacy=False):
     return 'application.response.text-' + key
 
 
+def scoped_response_key(field, job, key):
+    requisition = requisition_key(job)
+    if key and requisition:
+        return 'application.response.scoped-' + answer_key(requisition_answer_key(field, job['company'], requisition) + key)
+
+
+def response_storage_key(field, job, key, text, quote):
+    if field.type in ('text', 'textarea', 'single_select') and (
+            company_context(text, job['company'], answer=True) or company_context(quote, job['company'], answer=True)):
+        return scoped_response_key(field, job, key)
+    if key and (not text or fact_value(field, job, text)):
+        return fact_key(field, job, key) or key
+    return key
+
+
 def record_card_edit(db, scope, card, field, value, stamp):
     if field.file_upload or field.type == 'file' or cover_field(field):
         return
@@ -1004,6 +1048,7 @@ def record_card_edit(db, scope, card, field, value, stamp):
     job = card['job']
     reference = f"finder-{card['finder_id']}/{field.id}"
     key = intake_key(field, job, response_key(field, job))
+    key = response_storage_key(field, job, key, text, text)
     if not key or text and not valid_value(field, text):
         record = dict(finder_id=card['finder_id'], field_id=field.id, question=field.label,
                       source_kind='card_edit', source_ref=reference, quote=text, value=value)
@@ -1019,8 +1064,13 @@ def response_draft(field, fact):
         return Answer(source=REVIEW_REQUIRED, reason='Your work preference is to decide separately for each job.')
     if value := remembered_choice(field, fact['value']):
         citation = {k: fact[k] for k in ('id', 'source_kind', 'source_ref', 'key')}
-        if fact['source_kind'] == 'interview':
+        observation = fact['key'].startswith(FACT_PREFIX)
+        if fact['source_kind'] == 'interview' and not observation:
             citation['original_question'] = fact['source_ref']
+        if observation:
+            citation['quote'] = fact['quote']
+            return Answer(value=value, source='answer memory', needs_review=True,
+                          reason='Matched a fact you saved for your profile.', evidence=[citation])
         reason = 'From your saved card edit.' if fact['source_kind'] == 'card_edit' else 'From your saved interview answer.'
         return Answer(value=value, source='profile.response', needs_review=fact['key'] != OFFICE_KEY, reason=reason,
                       evidence=[citation])
@@ -1061,6 +1111,19 @@ def deck_evidence(rows, profile, store=None, scope=None):
     if profile.get('answers'):
         evidence['confirmed_memory_version'] = CONFIRMED_MEMORY_VERSION
     evidence['responses'] = {r['key']: r for r in rows if r['key'].startswith('application.response.') and usable(r)}
+    if store and evidence['responses']:
+        by_id = {r['id']: r for r in rows}
+
+        @cache
+        def origin_job(card_id):
+            card = store.get(scope, 'apply_card', card_id) if card_id else None
+            return card['job'] if card else {}
+
+        for key, row in evidence['responses'].items():
+            job = origin_job(response_origin(row, by_id))
+            if job and company_context(row['value'], job['company'], answer=True):
+                evidence['responses'][key] = {**row, 'reuse_job': requisition_key(job)}
+    evidence['answer_facts'] = {r['key']: r for r in rows if r['key'].startswith(FACT_PREFIX) and usable(r)}
     evidence['experience'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
                               and '.bullet.' in row['key'] and isinstance(row['value'], str)]
     evidence['work_history'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
@@ -1200,12 +1263,20 @@ def salary_answer(f, q, job, cfg, *, approved=False):
 
 
 def interview_draft(field, job, evidence, memories):
-    responses = evidence.get('responses')
-    if not responses or not (key := response_key(field, job)):
+    if not (key := response_key(field, job)):
         return None
-    row = (responses.get(intake_key(field, job, key)) or responses.get(key)
+    identity = intake_key(field, job, key)
+    responses = evidence.get('responses', {})
+    if scoped := responses.get(scoped_response_key(field, job, identity)):
+        return response_draft(field, scoped) if valid_value(field, scoped['value']) else None
+    facts = evidence.get('answer_facts', {})
+    row = facts.get(fact_key(field, job, identity))
+    if row and fact_value(field, job, row['value']) and valid_value(field, row['value']):
+        if answer := response_draft(field, row):
+            return answer
+    row = (responses.get(identity) or responses.get(key)
            or responses.get(response_key(field, job, legacy=True)) or responses.get(shared_key(field, job, key)))
-    if row and valid_value(field, row['value']):
+    if row and ('reuse_job' not in row or row['reuse_job'] == requisition_key(job)) and valid_value(field, row['value']):
         if memories:
             prior = memories.get(memory_key(field, job['company'], requisition_key(job)))
             if prior and (row['source_kind'] != 'card_edit' or row['updated_at'] <= prior['approved_at']):
@@ -1586,11 +1657,19 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
-            if (candidate and evidence.get('responses')
+            if (candidate
                     and (source in ('profile.response', 'workplace proposal', 'answer memory') or not stored.get('value'))
                     and (saved := interview_draft(field, job, evidence, memories))):
                 answers[field.id] = saved.model_dump()
                 continue
+            if source == 'answer memory':
+                facts = evidence.get('answer_facts', {})
+                if semantic_question(field, job) and any(
+                        (fact := facts.get(c.get('key'))) and fact['id'] == c['id'] and fact_value(field, job, fact['value'])
+                        for c in stored.get('evidence', [])):
+                    continue
+                stored = answers[field.id] = Answer().model_dump()
+                source = ''
             if candidate and source == 'candidate memory':
                 stored = answers[field.id] = Answer().model_dump()
             if candidate and source in ('saved_answer', 'memory conflict'):
