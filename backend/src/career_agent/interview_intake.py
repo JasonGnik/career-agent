@@ -126,6 +126,41 @@ def _prefill(facts, target):
     return values
 
 
+def _rule_values(rules):
+    for key in LABELS:
+        parent, dot, child = key.partition('.')
+        value = rules.get(parent)
+        if dot and value is not None:
+            value = value.get(child)
+        if value is not None and VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
+            yield key, value
+
+
+def _published_edits(saved):
+    return saved.get('edits', {}) if saved.get('confirmed') else saved.get('published_edits', {})
+
+
+def published_values(store, scope, facts):
+    """Read confirmed answers, even while the candidate is editing a new draft."""
+    published = store.get(scope, 'settings', 'finder_profile')
+    if not published:
+        return {}
+    values = _prefill(facts, store.get(scope, 'settings', 'weekly_target'))
+    values.update(_rule_values(published['criteria']))
+    saved = store.get(scope, 'settings', 'interview') or {}
+    approved = _published_edits(saved)
+    for key in ('target_roles', 'adjacent_roles', 'salary_depends'):
+        if key in approved:
+            values[key] = approved[key]
+    if published.get('display_name') and published['display_name'] != values.get('legal_name'):
+        values['display_name'] = published['display_name']
+    if published.get('summary') and published['summary'] != values.get('experience_summary', '')[:300]:
+        values['summary'] = published['summary']
+    if 'target_roles' not in values:
+        values['target_roles'] = known_values(facts).get('criteria.target_roles', [])
+    return values
+
+
 def _answer(key, value):
     if key == 'legal_name':
         return onboarding.answer([], key, value)
@@ -217,6 +252,7 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
         if turn:
             db.execute('BEGIN IMMEDIATE')
         saved = store.get(scope, 'settings', 'interview') or {}
+        published_edits = _published_edits(saved)
         if expected is not None and saved != expected:
             raise ValueError('The interview changed. Reload before continuing.')
         if session is None:
@@ -251,13 +287,7 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
         finder = store.get(scope, 'settings', 'finder_criteria') or {}
         rules = finder.get('selections', {}).get('rule_profile')
         if rules:
-            for key in LABELS:
-                parent, dot, child = key.partition('.')
-                value = rules.get(parent)
-                if dot and value is not None:
-                    value = value.get(child)
-                if value is not None and VALIDATOR.evolve(schema=criterion(key)).is_valid(value):
-                    base[key] = value
+            base.update(_rule_values(rules))
         for key in ('skip', 'company_history_tags'):
             if key in base:
                 base[key] = DEFAULTS[key]
@@ -423,6 +453,7 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
         if turn:
             _write(db, scope, 'settings', 'interview', dict(
                 resume=staged, session=session, turns=turns, edits=edits, invalid=invalid, confirmed=confirmed,
+                published_edits={} if confirmed else published_edits,
                 deferred=[k for k in deferred if k in missing]), stamp)
         cost = store.run_cost(scope, session['run_id']) if 'run_id' in session else {}
         return dict(**result, question=None if confirmed else interview_rounds.question(session, values),

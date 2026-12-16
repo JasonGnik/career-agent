@@ -6,10 +6,10 @@ import { RuleControls } from './rule-controls';
 import { ProfileSection } from './profile-section';
 import { addRole, removeRole, resetRoles, selectionWarning, toggle } from './selections';
 
-export function CriteriaForm({criteria, options, status, profile, busy, onFind, onImport, error, children}: {
+export function CriteriaForm({criteria, options, onBack, status, profile, busy, onFind, onImport, error, children}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
   onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; error: string;
-  children?: ReactNode;
+  children?: ReactNode; onBack?: (criteria: FinderCriteria) => void;
 }) {
   const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
@@ -41,7 +41,7 @@ export function CriteriaForm({criteria, options, status, profile, busy, onFind, 
     <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
   </details>;
   return <article className="rv-card finder-form">
-    <header><h1>Search criteria</h1>
+    <header>{onBack && <button type="button" disabled={saving || uploading} onClick={() => onBack(s)}>← Back to plan</button>}<h1>Search criteria</h1>
       <span role="status">{saving ? 'Saving…' : saved ? 'Saved ✓' : 'Saved criteria'}</span>
     </header>
     {children}

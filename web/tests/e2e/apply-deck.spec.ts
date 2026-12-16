@@ -472,6 +472,7 @@ test('edit intake and copy a manual iCIMS proposal without submitting', async ({
   await page.route('**/api/apply-deck/intake', r => {
     if (r.request().method() === 'POST') {
       const {id, value} = r.request().postDataJSON() as {id: keyof typeof saved; value: string};
+      expect(value).not.toEqual(saved[id]);
       saved[id] = value;
       return r.fulfill({json:{value}});
     }
@@ -484,6 +485,7 @@ test('edit intake and copy a manual iCIMS proposal without submitting', async ({
   await page.goto('/apply');
   await page.getByRole('button',{name:'Review tools'}).click();
   await expect(page.getByLabel('Email', {exact:true})).toHaveValue('sample@example.invalid');
+  await page.getByLabel('Email', {exact:true}).press('Enter');
   await page.getByLabel('Email', {exact:true}).fill('changed@example.invalid');
   await page.getByRole('button',{name:'Save Email',exact:true}).click();
   await expect(page.getByText('Saved', {exact:true})).toBeVisible();
@@ -599,7 +601,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   const yes = page.getByRole('button', {name:'Yes — Apply', exact:true});
   await expect(yes).toHaveCount(0);
   releasePrep();
-  await expect(page.getByText('Preparing Finder jobs.')).toBeVisible();
+  await expect(page.getByText('Preparing your applications…')).toBeVisible();
   await page.getByRole('button',{name:'Review tools'}).click();
   await expect(yes).toHaveCount(0);
   const find = page.getByRole('button', {name:'Find with saved criteria'});

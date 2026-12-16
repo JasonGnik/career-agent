@@ -92,14 +92,14 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
     assert answer.value == 'Bachelor’s'
     assert not from_candidate_facts(field.model_copy(update={'label': 'What is your highest STEM degree?'}),
                                     {}, app, None, evidence, {}, 'greenhouse', 'United States')
-    edit(client, **{'years.stretch': 1, 'picks': 100, 'period': 'week', 'salary_expectation': 112345})
+    edit(client, **{'years.stretch': 1, 'picks': 1000, 'period': 'week', 'salary_expectation': 112345})
     edit(client, management_experience='managed_1_4', skills=['Regression testing'], domains=['Healthcare IT'])
     client.post(URL, json=confirm).raise_for_status()
     assert client.get(URL).json()['values']['salary_expectation'] == 112345
     rules = saved_settings(store, LOCAL_SCOPE).rule_profile
     assert rules.management_experience == 'managed_1_4'
     assert rules.skills == ['Regression testing'] and rules.domains == ['Healthcare IT']
-    assert client.get('/apply-deck').json()['weekly']['limit'] == 100
+    assert client.get('/apply-deck').json()['weekly']['limit'] == 1000
     assert client.post(URL, json=confirm).json()['profile']['profile_version'] == '1.0.1'
 
 

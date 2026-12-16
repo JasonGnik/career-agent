@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, X } from 'lucide-r
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
+import { LetterImport } from '../letter-import';
 import type { FinderOptions } from '../types';
 import type { Control } from './choices';
 import './animated.css';
@@ -241,13 +242,23 @@ export function Recency({ data, set }: Control) {
 
 export function Pace({ data, set }: Control) {
   const value = Number(data.values.picks);
+  const { min = 1, max = 1000, description } = data.fields.picks;
   const display = value + (value === 1 ? ' job' : ' jobs');
   return <>
-    <div className="tap-amount" aria-hidden>{display}</div>
-    <Range label="Jobs to review" value={value} display={display} min={1} max={50}
-      ticks={['1', '50']} onChange={picks => set({ picks })} />
+    <div className="tap-stepper">
+      <button type="button" aria-label="One fewer job" disabled={value <= min} onClick={() => set({ picks: value - 1 })}>
+        <Minus size={18} />
+      </button>
+      <span className="tap-amount" aria-live="polite">{display}</span>
+      <button type="button" aria-label="One more job" disabled={value >= max} onClick={() => set({ picks: value + 1 })}>
+        <Plus size={18} />
+      </button>
+    </div>
+    <Range label="Jobs to review" value={value} display={display} min={min} max={max}
+      ticks={[String(min), String(max)]} onChange={picks => set({ picks })} />
     <Segment options={{ day: 'Per day', week: 'Per week' }} value={String(data.values.period)}
       onChange={period => set({ period })} />
+    <small>{description}</small>
   </>;
 }
 
@@ -311,7 +322,7 @@ export function Start({ data, set }: Control) {
     {mode === 'date' && <Calendar date={date} onChange={day => set({
       start_date: isoDate(day), notice_period: 'Available ' + format(day, 'MMMM d, yyyy'),
     })} />}
-    {mode === 'weeks' && <div className="week-stepper">
+    {mode === 'weeks' && <div className="tap-stepper">
       <button type="button" aria-label="One week less" disabled={weeks <= 1} onClick={() => chooseWeeks(weeks - 1)}>
         <Minus size={18} />
       </button>
@@ -332,6 +343,7 @@ const samples = [
 ];
 
 export function Letter({ data, set }: Control) {
+  const [template, setTemplate] = useState(data.cover_template);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const reduced = useReducedMotion();
@@ -352,9 +364,14 @@ export function Letter({ data, set }: Control) {
         {paused ? <Play size={16} /> : <Pause size={16} />}
       </button>}
     </div>
+    <LetterImport onSaved={value => {
+      setTemplate(value);
+      setIndex(0);
+      set({ cover_letters: true });
+    }} />
     <div className="letter-preview">
-      {!data.cover_template?.trim() && 'No letter template available. Edit your template in Application setup.'}
-      {data.cover_template?.trim().split(/\{(company|role|name|why_team)\}/).map((text, i) => {
+      {!template?.trim() && 'Import a letter to get started.'}
+      {template?.trim().split(/\{(company|role|name|why_team)\}/).map((text, i) => {
         if (!(i % 2)) return text;
         if (text === 'name') return String(data.values.legal_name ?? '{Name}');
         const replacement = sample[text as keyof typeof sample];

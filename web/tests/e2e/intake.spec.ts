@@ -115,8 +115,28 @@ test('paste a résumé, select roles, go back, resume, decline disclosure and co
   await expect(page.getByRole('button', { name: /Suggested adjacent titles None/ })).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: /Confirm profile/ }).click();
-  await expect(page).toHaveURL(/\/apply$/);
+  await expect(page).toHaveURL(/\/finder\?view=applications$/);
   expect(posts.at(-1)).toEqual({ confirm: true });
+});
+
+test('a weekly pace above 50 can be adjusted one job at a time on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const { draft } = await setup(page);
+  draft.fields.picks = { ...years, label: 'Jobs to review', min: 1, max: 1000 };
+  draft.tap_step = 'picks';
+  draft.values = { picks: 140, period: 'week' };
+  await page.goto('/interview');
+  const slider = page.getByRole('slider', { name: 'Jobs to review' });
+  await expect(slider).toHaveAttribute('aria-valuenow', '140');
+  await slider.press('End');
+  await expect(slider).toHaveAttribute('aria-valuenow', '1000');
+  await expect(page.getByRole('button', { name: 'One more job' })).toBeDisabled();
+  await click(page, 'One fewer job');
+  await click(page, 'Next');
+  await expect.poll(() => draft.values.picks).toBe(999);
+  await click(page, 'Back');
+  await expect(slider).toHaveAttribute('aria-valuenow', '999');
+  await expect(page.getByRole('button', { name: 'Per week' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('recoverable upload and save errors preserve the answer on mobile', async ({ page }) => {
@@ -177,4 +197,52 @@ test('review reveals follow-up fields and protects unsaved changes across a vali
   await click(page, 'Prefer not to say');
   await expect(page.getByRole('button', { name: 'Gender Decline to answer' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Confirm profile/ })).toBeEnabled();
+});
+
+test('a letter gets one proposal, then only the reviewed template is saved', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const { draft } = await setup(page);
+  draft.tap_step = 'cover_letters';
+  draft.cover_template = 'Dear {company} team,';
+  const source = 'Dear Canopy, I am applying for Designer.';
+  const template = 'Dear {company}, I am applying for {role}.';
+  let calls = 0;
+  const saves: string[] = [];
+  await page.route('**/api/apply-deck/cover-letters/import*', route => {
+    expect(route.request().url()).toContain('detect=true');
+    expect(route.request().postDataBuffer()?.toString()).toContain(source);
+    calls++;
+    return route.fulfill({ json: { source, template, cost_usd: 0.006 } });
+  });
+  await page.route('**/api/apply-deck/intake', route => {
+    const { id, value } = route.request().postDataJSON();
+    expect(id).toBe('template');
+    saves.push(value);
+    draft.cover_template = value;
+    return route.fulfill({ json: { value } });
+  });
+  await page.goto('/interview');
+  await click(page, 'Import my letter');
+  await page.getByLabel('Your letter').fill(source);
+  await click(page, 'Find swaps');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('{company}', { exact: true })).toBeVisible();
+  expect(saves).toHaveLength(0);
+  await click(page, 'Edit swaps');
+  const editor = page.getByLabel('Proposed template');
+  await expect(editor).toHaveValue(template);
+  await editor.press('Control+End');
+  await editor.press('Enter');
+  await click(page, '{name}');
+  await click(page, 'Preview swaps');
+  await expect(dialog.getByText('{name}', { exact: true })).toBeVisible();
+  expect(await dialog.evaluate(el => el.scrollWidth === el.clientWidth)).toBe(true);
+  await click(page, 'Confirm template');
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await click(page, 'Show next sample job');
+  await expect(page.getByText('Canopy', { exact: true })).toBeVisible();
+  expect(saves).toEqual([template + '\n{name}']);
+  expect(calls).toBe(1);
 });

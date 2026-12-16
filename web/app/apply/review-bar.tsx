@@ -18,6 +18,6 @@ export function ReviewBar({position, total, counts, selected, filter, next, tool
       {(Object.keys(counts) as Filter[]).map(name => <button key={name} aria-pressed={selected === name}
         onClick={() => filter(name)}>{name} ({counts[name]})</button>)}
     </div>
-    <button className="review-tools" aria-label="Review tools" title="Review tools" onClick={tools}>•••</button>
+    <button className="review-tools" aria-label="Review tools" title="Review tools" onClick={tools}>Setup</button>
   </CommandBar>;
 }

@@ -1,6 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { SearchPlan } from './plan';
+import type { Deck } from '../apply/state';
+import { selectionWarning } from './selections';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { CommandBar } from '../shell';
 import type { FinderCriteria, FinderOptions, FinderEvents, FinderProfile, FinderRun, FinderStatus } from '../types';
@@ -13,6 +17,17 @@ import './finder.css';
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'Could not reach Finder.';
 
 export default function FinderPage() {
+  return <Suspense><Finder/></Suspense>;
+}
+
+function Finder() {
+  const router = useRouter();
+  const plan = useSearchParams().get('view') === 'applications';
+  const [editing, setEditing] = useState(false);
+  const [deck, setDeck] = useState<Deck>();
+  async function refreshDeck() {
+    setDeck(await api<Deck>('/apply-deck'));
+  }
   const [criteria, setCriteria] = useState<FinderCriteria | null>(null);
   const [options, setOptions] = useState<FinderOptions | null>(null);
   const [profile, setProfile] = useState<FinderProfile | null>(null);
@@ -29,13 +44,13 @@ export default function FinderPage() {
     const opts = { signal: ctrl.signal };
     Promise.all([api<FinderCriteria>('/finder/criteria?view=selections',opts), api<FinderStatus>('/finder/status',opts),
       api<FinderRun | null>('/finder/runs/latest',opts), api<FinderProfile>('/finder/profile',opts),
-      api<FinderOptions>('/finder/options',opts)])
-      .then(([c, s, latest, loadedProfile, catalog]) => {
+      api<FinderOptions>('/finder/options',opts), plan ? api<Deck>('/apply-deck', opts) : undefined])
+      .then(([c, s, latest, loadedProfile, catalog, queue]) => {
         if (ctrl.signal.aborted) return;
-        setOptions(catalog); setProfile(loadedProfile); setCriteria(c); setStatus(s); setRun(latest); setError('');
+        setDeck(queue); setOptions(catalog); setProfile(loadedProfile); setCriteria(c); setStatus(s); setRun(latest); setError('');
       }).catch(err => { if (!ctrl.signal.aborted) setError(errorText(err)); });
     return () => ctrl.abort();
-  }, [retry]);
+  }, [retry, plan]);
 
   const runId = run && active(run) ? run.id : null;
   useEffect(() => {
@@ -48,7 +63,12 @@ export default function FinderPage() {
         const batch = await api<FinderEvents>(`/finder/runs/${runId}/events?after=${progress.cursor}`, { signal: ctrl.signal });
         if (ctrl.signal.aborted) return;
         progress = applyEvents(progress, batch.events);
-        setView(progress); setRun(batch.run); setError('');
+        setView(progress); setError('');
+        if (plan && !active(batch.run) && (batch.run.outcome?.saved || batch.run.preparation?.picked)) {
+          router.push('/apply');
+          return;
+        }
+        setRun(batch.run);
         if (batch.has_more || active(batch.run)) timer = setTimeout(poll, batch.has_more ? 0 : 1000);
       } catch (err) {
         if (!ctrl.signal.aborted) { setError(errorText(err)); timer = setTimeout(poll, 3000); }
@@ -56,7 +76,7 @@ export default function FinderPage() {
     }
     void poll();
     return () => { ctrl.abort(); clearTimeout(timer); };
-  }, [runId]);
+  }, [runId, plan, router]);
 
   async function refreshProfile() {
     const [loaded, current] = await Promise.all([api<FinderProfile>('/finder/profile'), api<FinderStatus>('/finder/status')]);
@@ -67,16 +87,21 @@ export default function FinderPage() {
     locked.current = true; setBusy(true); setError('');
     try {
       const started = await api<FinderRun>('/finder/runs', { method: 'POST', body: JSON.stringify({criteria: next}) });
-      setCriteria(next); setRun(started); setView(emptyProgress());
+      setEditing(false); window.scrollTo(0,0); setCriteria(next); setRun(started); setView(emptyProgress());
     } catch (err) { setError(errorText(err)); }
     finally { locked.current = false; setBusy(false); }
   }
-  return <><CommandBar current="Search criteria" />
+  return <><CommandBar current="Plan" />
     <main className="rv-stage">
       {options && criteria && status && profile ?
-        <CriteriaForm options={options} profile={profile} onImport={refreshProfile} criteria={criteria}
+        plan && !editing ?
+          <SearchPlan criteria={criteria} options={options} run={run} view={view} deck={deck}
+            busy={busy} error={error} refresh={refreshDeck}
+            warning={selectionWarning(criteria, !!profile.facts.length) || status.message || (!status.ready ? 'Live runs are disabled on this server.' : '')}
+            edit={() => {setEditing(true); window.scrollTo(0,0);}} start={() => find(criteria)} /> :
+        <CriteriaForm onBack={plan ? next => {setCriteria(next); setEditing(false); window.scrollTo(0,0);} : undefined} options={options} profile={profile} onImport={refreshProfile} criteria={criteria}
           status={status} busy={busy || !!runId} onFind={find} error={error}>
-          {run && <SearchSummary run={run} view={view} />}
+          {!plan && run && <SearchSummary run={run} view={view} />}
         </CriteriaForm> :
         <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&
           <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}

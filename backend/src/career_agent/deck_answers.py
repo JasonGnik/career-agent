@@ -1022,6 +1022,21 @@ def response_draft(field, fact):
                       evidence=[citation])
 
 
+def confirmed_criteria(store, scope):
+    confirmed = store.get(scope, 'settings', 'finder_profile')
+    if not confirmed:
+        return {}
+    criteria = confirmed['criteria']
+    return {
+        'degree.held': criteria['degree']['held'],
+        'clearance.held': criteria['clearance']['held'],
+        'clearance.will_obtain': criteria['clearance']['will_obtain'],
+        'years.experience': criteria['years']['experience'],
+        'work_authorization.status': criteria['work_authorization']['status'],
+        'travel.cut_above': criteria['travel']['cut_above'],
+    }
+
+
 def deck_evidence(rows, profile, store=None, scope=None):
     if store:
         rows = [row for row in rows if row['scope'] == scope]
@@ -1048,15 +1063,8 @@ def deck_evidence(rows, profile, store=None, scope=None):
                                 and row['key'].endswith(('.company', '.title', '.start', '.end'))
                                 and isinstance(row['value'], str)]
     evidence['education'] = [row for row in rows if usable(row) and row['key'].startswith('education.')]
-    if store and (confirmed := store.get(scope, 'settings', 'finder_profile')):
-        criteria = confirmed['criteria']
-        evidence['interview'] = {
-            'degree.held': criteria['degree']['held'],
-            'clearance.held': criteria['clearance']['held'],
-            'clearance.will_obtain': criteria['clearance']['will_obtain'],
-            'years.experience': criteria['years']['experience'],
-            'work_authorization.status': criteria['work_authorization']['status'],
-        }
+    if store and (criteria := confirmed_criteria(store, scope)):
+        evidence['interview'] = criteria
     if store and (settings := store.get(scope, 'settings', 'finder_criteria')):
         evidence['criteria'] = settings.get('selections')
     return evidence
@@ -1205,18 +1213,36 @@ def confirmed_interview_answer(field, question, values):
     if not values or field.description or field.survey or human_only(field) or field.file_upload:
         return None
     key = {
+        'degree': 'degree.held',
         'what is your highest degree': 'degree.held',
         'highest level of education': 'degree.held',
         'what security clearance do you currently hold': 'clearance.held',
+        'do you currently hold a security clearance': 'clearance.held',
         'are you willing to obtain a security clearance': 'clearance.will_obtain',
+        'what percentage of travel are you available for': 'travel.cut_above',
         'how many years of relevant experience do you have': 'years.experience',
+        'how many years of experience do you have': 'years.experience',
+        'years of experience': 'years.experience',
         'are you a us citizen': 'work_authorization.status',
         'are you a u.s. citizen': 'work_authorization.status',
     }.get(question)
-    if not key:
+    travel = re.fullmatch(r'(?:can you|are you willing to) travel up to (\d{1,2}|100)\s*%', question)
+    if travel:
+        key = 'travel.cut_above'
+    if key not in values:
         return None
     value = values[key]
-    if key == 'work_authorization.status':
+    if key == 'travel.cut_above':
+        maximum = int(value.split('_')[1])
+        if travel:
+            value = maximum >= int(travel[1])
+        else:
+            value = str(maximum) if field.type == 'number' else f'{maximum}%'
+    elif key == 'clearance.held' and question == 'do you currently hold a security clearance':
+        if value == 'public_trust':
+            return None
+        value = value != 'none'
+    elif key == 'work_authorization.status':
         if value not in ('us_citizen', 'us_permanent_resident'):
             return None
         value = value == 'us_citizen'
@@ -1225,6 +1251,9 @@ def confirmed_interview_answer(field, question, values):
     else:
         label = INTERVIEW_FIELDS[key]['options'].get(value, str(value))
     if (answer := _choice(field, label)) is not None:
+        if travel:
+            return Answer(value=answer, source='profile.interview.' + key, needs_review=True,
+                          reason=f'Confirm this trip frequency against your {maximum}% travel limit.')
         return standard(answer, 'Confirmed in your career interview.', 'profile.interview.' + key)
 
 

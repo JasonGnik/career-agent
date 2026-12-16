@@ -46,7 +46,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
       if (req.method() === 'PUT') storedCriteria = visibleCriteria(req.postDataJSON());
       return route.fulfill({json: storedCriteria});
     }
-    if (pathname.endsWith('/latest')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(state.started ? run : null) });
+
     if (pathname.endsWith('/runs')) {
       state.criteria = visibleCriteria(req.postDataJSON().criteria);
       state.started = true;
@@ -54,12 +54,13 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
       delete run.outcome;
       return route.fulfill({ status: 202, json: { ...run, status: 'queued' } });
     }
-    if (pathname.endsWith('/events')) {
-      if (state.finish) {
+    if (pathname.endsWith('/events') || pathname.endsWith('/latest')) {
+      if (state.started && state.finish) {
         run.status = 'completed';
         run.preview = {company: opening.company, title: opening.title, posting_level};
         run.outcome = { scanned: 5, title_matched: 3, reason_counts: {'title outside selected roles': 2}, judged: 0, saved: 2, cost_usd: .03, feeds: 3, failed_feeds: 0, top_reasons: ['title outside selected roles'] };
       }
+      if (pathname.endsWith('/latest')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(state.started ? run : null) });
       return route.fulfill({ json: { run, events: events.filter(e => e.id > Number(searchParams.get('after'))
         && (state.finish || e.id <= (state.showSkip ? 3 : 2))), has_more: false } });
     }
@@ -76,9 +77,13 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
 test('application search stays editable after a run and links to the review deck', async ({page}) => {
   const state = await mockFinder(page, true);
   state.started = state.finish = true;
+  await page.route('**/api/apply-deck', route => route.fulfill({json: {cards: [], counts: {}, unprepared: 0, submit_enabled: false, cost_usd: 0, weekly: {limit: 140, daily_limit: 20}}}));
   await page.goto('/finder?view=applications');
+  await expect(page.getByText('saved last search')).toContainText('2');
+  await expect(page.getByText('reviews per day')).toContainText('20');
+  await expect(page.getByText('Freehire', {exact:false}).first()).toBeVisible();
+  await page.getByRole('button', {name:'Edit criteria'}).click();
   await expect(page.getByRole('heading', {name:'Search criteria'})).toBeVisible();
-  await expect(page.getByText('Last search · 2 jobs saved')).toBeVisible();
   await page.locator('summary').filter({hasText: 'Experience and travel'}).click();
   const years = page.getByLabel('Years of experience');
   await years.selectOption('4.5');
@@ -88,14 +93,16 @@ test('application search stays editable after a run and links to the review deck
   expect((await saved).ok()).toBe(true);
   state.started = state.finish = false;
   await page.reload();
+  await page.getByRole('button', {name:'Edit criteria'}).click();
   await page.locator('summary').filter({hasText: 'Experience and travel'}).click();
   await expect(years).toHaveValue('4.5');
-  await page.getByRole('button', {name:'Find new jobs'}).click();
-  await expect(page.getByText('Finding jobs · 1 job saved')).toBeVisible();
+  await page.getByRole('button', {name:'Back to plan'}).click();
+  await expect(page.getByText('estimated matches')).toBeVisible();
+  await page.getByRole('button', {name:'Start search'}).click();
+  await expect(page.getByText('matches so far')).toContainText('1');
   expect(state.criteria?.rule_profile.years?.experience).toBe(4.5);
   state.finish = true;
-  await expect(page.getByText('Last search · 2 jobs saved')).toBeVisible();
-  await expect(page.getByRole('link', {name:'Review jobs'})).toHaveAttribute('href', '/apply');
+  await expect(page).toHaveURL(/\/apply$/);
 });
 
 test('search progress is compact and job decisions stay in Apply, including after reload', async ({page}) => {
@@ -260,7 +267,7 @@ for (const mode of ['file', 'paste']) {
 
 test('family, experience and travel rules persist and allow a search without custom terms', async ({page}) => {
   const state = await mockFinder(page, true);
-  await page.goto('/finder?view=applications');
+  await page.goto('/finder');
   await page.getByRole('button', {name: 'Reset roles'}).click();
   await page.getByLabel('Add family').selectOption('data_analyst');
   const analyst = page.getByRole('group', {name:'Data analyst', exact:true});

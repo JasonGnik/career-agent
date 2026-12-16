@@ -111,7 +111,7 @@ FIELDS.update(
     current_company=_field('Applications', 'Current company', 'Your employer, if any.'),
     salary_expectation=_field('Applications', 'Expected salary', 'Annual USD amount to report to employers, separate from your search minimum.', 'number', min=0, max=10000000, step=1),
     linkedin_url=_field('Applications', 'LinkedIn URL', 'Your public profile URL, if any.'),
-    picks=_field('Review pace', 'Jobs to review', 'How many jobs should Finder look for each day or week?', 'number', min=1, max=1000, step=1),
+    picks=_field('Review pace', 'Jobs to review', 'I’ll save every match. Choose how many applications to prepare per day or week.', 'number', min=1, max=1000, step=1),
     period=_field('Review pace', 'Review period', 'Choose a daily or weekly target.', 'choice'),
 )
 FIELDS['travel.read_range_as'].update(options={'low_end': 'Low end'}, description=DEFAULT_RULES['travel.read_range_as'][1])

@@ -239,7 +239,17 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
     {publicWorkday && <p className="review-note">Workday questions open after Yes{requiresLive && ' · Enable live submission to continue'}</p>}
     <div className="dossier-body">
-      <div aria-hidden={!!panel} inert={!!panel}><Dossier job={card.job}/></div>
+      <div aria-hidden={!!panel} inert={!!panel}>
+        <Dossier job={card.job}/>
+        {!card.job.required_skills?.length && !card.job.preferred_skills?.length && !publicWorkday && !waiting &&
+          <section className="dossier-row next-step">
+            <h2 className="g-label">Next step</h2>
+            <p>{needsDraft ? 'Choose Yes to draft answers for your review.' :
+              summary.missing.length ? 'Choose Yes to review the questions that still need answers.' :
+              live ? 'Check your answers before approving this application.' :
+              'Choose Yes to fill the form without submitting it.'} Choose No to skip this job.</p>
+          </section>}
+      </div>
       {panel && <div className="dossier-panel" key={panel}>
         <header className="g-label">
           <Button autoFocus disabled={factBusy} onClick={() => {toggle(panel); article.current?.focus();}}>

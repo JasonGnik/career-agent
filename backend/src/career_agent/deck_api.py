@@ -14,7 +14,9 @@ from .company_intake import draft_companies, is_company_prompt
 from .deck_facts import FactError, missing_facts, open_fields, save_fact
 from .intake import confirm_jobs, ranked, repeated_confirmations, save_entries
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
+from .letter_import import import_letter
 from .models import StrictModel
+from .profile_import import MAX_FILE_BYTES, read_document
 from .provider_retry import draft
 from .applications import LetterVoice, get_application_profile, letter_tone, save_letter_settings, tracker_summary
 
@@ -146,6 +148,18 @@ def deck_router(store, scope, views):
     def edit_letters(body: LetterSettings):
         save_letter_settings(store, scope, body.model_dump())
         return body
+
+    @router.post('/cover-letters/import')
+    def propose_template(file: UploadFile, response: Response, detect: bool = False):
+        response.headers['Cache-Control'] = 'no-store'
+        try:
+            source = read_document(file.file.read(MAX_FILE_BYTES + 1), file.filename or '',
+                                   'cover_letter', preserve_layout=True).strip()
+        except ValueError:
+            raise HTTPException(422, 'Choose a readable PDF, DOCX, TXT or Markdown letter up to 5 MB.') from None
+        if len(source) > 12000:
+            raise HTTPException(422, 'Shorten the letter to 12,000 characters or fewer.')
+        return import_letter(store, scope, source, detect)
 
     @router.post('/intake')
     def edit_intake(body: IntakeEdit):
