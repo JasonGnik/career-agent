@@ -30,8 +30,9 @@ Sincerely,
 
 def letter_template(path, profile):
     if path.is_file():
-        return path.read_text(encoding='utf-8')
-    return VOICES.get(letter_tone(profile.get('cover_letter_voice'))) or default_file('letter-template.md').read_text(encoding='utf-8')
+        return path.read_text(encoding='utf-8').removesuffix('\n')
+    return (VOICES.get(letter_tone(profile.get('cover_letter_voice')))
+            or default_file('letter-template.md').read_text(encoding='utf-8').strip('\n'))
 
 
 def grams(text, size=5):
@@ -42,7 +43,7 @@ def grams(text, size=5):
 def resolved_template(path, profile):
     flags = []
     try:
-        body = letter_template(path, profile).strip('\n')
+        body = letter_template(path, profile)
         if LEGACY_SLOTS.search(body):
             body = default_file('letter-template.md').read_text(encoding='utf-8').strip('\n')
             flags.append('Cover letter uses the bundled template. Remove the legacy reason and proof slots to use your saved version.')

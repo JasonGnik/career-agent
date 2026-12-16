@@ -37,7 +37,6 @@ from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
 from .deck_choices import CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal, needs_confirmation
-from .deck_defaults import default_file
 from .deck_template import template_letter
 from .deck_intake import private_apply_path, template_path
 from .finder.levels import posting_level
@@ -710,15 +709,11 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         unavailable = Answer(source='draft unavailable',
                              reason='The saved facts and posting did not support a draft. Enter your own answer.')
         try:
-            template = template_path(store)
-            template = template if template.is_file() else default_file('letter-template.md')
-            with template.open(encoding='utf-8') as stream:
-                voice = stream.read(6000)
             facts = profile_summary(store, scope)['facts']
             with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
                 _, proposals, citations, _ = write_materials(
-                    call, job, facts, questions, voice_sample=voice, include_letter=False, cache=(store, scope),
+                    call, job, facts, questions, include_letter=False, cache=(store, scope),
                     motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])
         except ProviderLimit:
             raise

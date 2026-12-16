@@ -181,14 +181,15 @@ def intake(store, scope):
 
 
 def save_intake(store, scope, key, value):
-    value = value.strip()
     if key == 'template':
+        value = value.replace('\r\n', '\n').replace('\r', '\n')
         placeholders = set(re.findall(r'\{([^{}]+)\}', value))
-        if not value or LEGACY_SLOTS.search(value) or placeholders - {'role', 'company', 'name', 'why_team'}:
+        if not value.strip() or LEGACY_SLOTS.search(value) or placeholders - {'role', 'company', 'name', 'why_team'}:
             raise ValueError('Enter a template using only the role, company, why_team and name placeholders.')
         atomic_write(template_path(store), value + '\n')
         return {'value': value}
 
+    value = value.strip()
     path = profile_path(store, scope)
     with private_apply_path(store, 'apply-profile.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

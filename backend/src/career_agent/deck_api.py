@@ -154,10 +154,14 @@ def deck_router(store, scope, views):
     def propose_template(file: UploadFile, response: Response, detect: bool = False):
         response.headers['Cache-Control'] = 'no-store'
         try:
-            source = read_document(file.file.read(MAX_FILE_BYTES + 1), file.filename or '',
-                                   'cover_letter', preserve_layout=True).strip()
+            filename = file.filename or ''
+            source = read_document(file.file.read(MAX_FILE_BYTES + 1), filename,
+                                   'cover_letter', preserve_layout=True)
         except ValueError:
             raise HTTPException(422, 'Choose a readable PDF, DOCX, TXT or Markdown letter up to 5 MB.') from None
+        source = source.replace('\r\n', '\n').replace('\r', '\n')
+        if filename.lower().endswith('.pdf'):
+            source = source.rstrip('\n')
         if len(source) > 12000:
             raise HTTPException(422, 'Shorten the letter to 12,000 characters or fewer.')
         return import_letter(store, scope, source, detect)

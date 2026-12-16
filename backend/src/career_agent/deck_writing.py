@@ -72,7 +72,7 @@ WRITE = Step('draft_apply_card', Materials,
     'Cite each factual claim about the applicant, including claims in the opening and close. ' + STYLE,
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
 WRITE_ANSWERS = Step('draft_apply_answers', Responses,
-    'Use plain first person and the saved letter for style only. Answer each supported field, including optional '
+    'Use plain first person. Use any supplied style sample for tone only. Answer each supported field, including optional '
     'ones. Omit the field entirely if the premise lacks evidence. Never infer no experience from missing evidence '
     'or offer an unrelated example. Answer a supported part without inventing the rest. '
     'Use two to four sentences unless asked otherwise. For why questions use two sentences totaling 25 to 45 '
