@@ -1,4 +1,4 @@
-"""Paid, synthetic-only review-card benchmark. No employer requests or submissions."""
+"""Synthetic review-card benchmark. No employer requests or submissions."""
 import argparse
 from dataclasses import asdict, replace
 from datetime import date
@@ -64,7 +64,7 @@ def run(store, index, title, duty, quote, question='Why do you want this role?',
     rid = f'application-{index}'
     with grounded_run(store, 'synthetic', job, '', rid, result_type='answer_draft', summary=title) as call:
         _, answers, _, _ = write_materials(call, job, facts, questions, include_letter=False,
-                                          voice_sample=template.read_text())
+                                          voice_sample=template.read_text(), cache=(store, 'synthetic'))
     cost = store.run_cost('synthetic', rid)
     assert not cost['unsettled_calls']
     answer = answers.get('why')
@@ -78,23 +78,29 @@ def run(store, index, title, duty, quote, question='Why do you want this role?',
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--live', action='store_true', required=True, help='Allow paid Anthropic calls')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--live', action='store_true', help='Allow paid Anthropic calls')
+    mode.add_argument('--offline', action='store_true', help='Require all questions to resolve without a provider')
+    parser.add_argument('--repeat', type=int, default=1, choices=range(1, 11))
     parser.add_argument('--holdout', action='store_true', help='Use four additional prompts and résumé styles')
     args = parser.parse_args()
-    if os.getenv('CAREER_ALLOW_SUBMIT') or not os.getenv('ANTHROPIC_API_KEY'):
-        parser.error('Requires an Anthropic key and submission disabled.')
+    if os.getenv('CAREER_ALLOW_SUBMIT') or args.live and not os.getenv('ANTHROPIC_API_KEY'):
+        parser.error('Disable submission. Live runs also require an Anthropic key.')
     for key in KEYS:
-        if key != 'ANTHROPIC_API_KEY':
+        if args.offline or key != 'ANTHROPIC_API_KEY':
             os.environ.pop(key, None)
     input_rate, output_rate = MODEL_RATES[HAIKU]
-    os.environ.update(CAREER_CONFIG_ENV_ONLY='1', CAREER_MODEL_PROVIDER='anthropic', CAREER_ALLOW_LIVE='1',
+    os.environ.update(CAREER_CONFIG_ENV_ONLY='1', CAREER_MODEL_PROVIDER='anthropic', CAREER_ALLOW_LIVE=str(int(args.live)),
                       CAREER_INPUT_USD_PER_MTOK=str(input_rate), CAREER_OUTPUT_USD_PER_MTOK=str(output_rate),
                       CAREER_RUN_CAP_USD='.05', CAREER_TOTAL_CAP_USD='.25')
     with TemporaryDirectory() as root:
         os.environ['CAREER_DATA_DIR'] = root
         store = Store(Path(root))
         try:
-            for index, case in enumerate(HOLDOUT if args.holdout else CASES):
-                print(json.dumps(run(store, index, *case)), flush=True)
+            for index, case in enumerate((HOLDOUT if args.holdout else CASES) * args.repeat):
+                result = run(store, index, *case)
+                print(json.dumps(result), flush=True)
+                if args.offline:
+                    assert result['calls'] == 0 and result['cited_for_review'] and result['unsupported_withheld']
         finally:
-            print(json.dumps(dict(model=HAIKU, **store.usage('synthetic'))), flush=True)
+            print(json.dumps(dict(model=HAIKU if args.live else None, **store.usage('synthetic'))), flush=True)

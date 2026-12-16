@@ -397,8 +397,6 @@ def choose_prompt(page, control, field, answer_for, fallbacks=()):
                 if child is not None:
                     break
                 child = closest_option(preferred, names)
-            if child is None and len(nested) == 1:
-                child = 0
             if child is None:
                 close_popups(page)
                 field.options = [Option(value=x[1], label=x[1]) for x in nested]

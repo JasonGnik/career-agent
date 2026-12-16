@@ -238,15 +238,17 @@ def wait_for_card(store, statuses):
     pytest.fail(f"Timed out waiting for {statuses}, last status {card['status']}")
 
 
-@pytest.mark.parametrize('mode', ['draft_redirect', 'retry_save', 'review_unconfirmed'])
+@pytest.mark.parametrize('mode', ['draft_redirect', 'retry_save', 'review_unconfirmed', 'choices'])
 @pytest.mark.timeout(90)
 def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
     monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
     monkeypatch.setenv('CAREER_WORKDAY_DRAFT_ONLY', '1')
     pdf = store.app_path.parent / 'candidate.pdf'
     pdf.write_bytes(letter_pdf('Fixture resume'))
-    configure(store, resume_pdf=str(pdf))
-    account = WorkdayAccount(store.app_path.parent, HOST, 'candidate@example.invalid')
+    configure(store, resume_pdf=str(pdf), email='casey@example.com', use_example_answers=False,
+              previous_employers=['Northern Studio'],
+              standard_answers=[dict(match=['how did you hear about us'], answer='Career Fair')])
+    account = WorkdayAccount(store.app_path.parent, HOST, 'casey@example.com')
     account.fill_password([], creating=True)
     account.mark('signed_in')
 
@@ -275,7 +277,19 @@ def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
         assert result['screenshot']
         assert not result['submit_clicked']
         assert ('POST', '/en-US/Careers/login') in requests
-        if mode == 'draft_redirect':
+        if mode == 'choices':
+            digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
+            assert ('file_sha256', digest) in requests
+            expected = {
+                'Given Name': 'Example', 'Email': 'casey@example.com',
+                'Resume/CV': f'candidate-{digest[:16]}.pdf',
+                'Previously employed here?': 'No', 'How Did You Hear About Us?': 'Career Fair',
+                'Veteran status': 'I do not wish to answer', 'Disability status': 'I do not want to answer',
+            }
+            filled = {r['label']: r['value'] for r in result['readback'] if r['status'] == 'filled'}
+            assert filled == expected
+            assert all(value in result['readback'][-1]['value'] for value in expected.values())
+        elif mode == 'draft_redirect':
             assert ('GET', '/en-US/Careers/userHome') in requests
         elif mode == 'retry_save':
             assert requests.count(('GET', workday_offline.JOB_PATH)) == 2
@@ -283,7 +297,8 @@ def test_workday_yes_saves_draft_and_stops_at_review(store, monkeypatch, mode):
             assert result['workday_draft_id'] == 'fictional'
         else:
             assert ('POST', '/wday/cxs/example/jobapplication/fictional/workexperiences') in requests
-        assert requests.count(('POST', '/wday/cxs/example/jobpostings/fictional/jobapplications')) == 1
+        if mode != 'choices':
+            assert requests.count(('POST', '/wday/cxs/example/jobpostings/fictional/jobapplications')) == 1
         assert not any(path.endswith(('/register', '/finalize')) for _, path in requests)
         assert not store.get(SCOPE, 'application', 'finder-2').get('submitted_at')
 
@@ -544,3 +559,29 @@ def test_captcha_interruption_does_not_replay(store, monkeypatch):
     assert result['status'] == 'needs_manual'
     assert 'interrupted' in result['reason']
     assert store.claim() is None
+
+
+def test_workday_never_guesses_a_single_unrelated_source():
+    from playwright.sync_api import sync_playwright
+
+    from career_agent.ats_drafting import Answer
+    from career_agent.ats_schema import FormField
+    from career_agent.workday_fields import choose_prompt
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content("""
+            <button data-career-field="source" onclick="menu.hidden=false">Select One</button>
+            <div id="menu" hidden>
+                <button role="option" onclick="this.hidden=true;child.hidden=false">Job Board</button>
+                <button id="child" role="option" hidden onclick="document.title='selected'">Other Network</button>
+            </div>
+        """)
+        field = FormField(id='source', name='source', label='How did you hear about us?',
+                          type='single_select', raw_type='prompt', required=True)
+        answer = choose_prompt(page, page.locator('[data-career-field=source]'), field,
+                               lambda _: Answer(value='Job Board', needs_review=False), ['Campus Jobs'])
+        assert page.title() == ''
+        assert not answer.value and answer.needs_review
+        browser.close()

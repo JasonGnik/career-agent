@@ -123,7 +123,7 @@ function step(n) {
       +'<div data-automation-id="multiselectInputContainer" aria-required="true"><input role=combobox></div></div>');
     const container=root.querySelector('[data-automation-id=multiselectInputContainer]');
     container.querySelector('input').onclick=()=>{const o=document.createElement('div');o.setAttribute('role','option');
-      o.textContent='Career Fair';o.onclick=()=>{o.remove();container.innerHTML='<span data-automation-id=promptSelectionLabel>Career Fair</span>';};
+      o.textContent='Career Fair';o.onclick=()=>{values.source=o.textContent;o.remove();container.innerHTML='<span data-automation-id=promptSelectionLabel>Career Fair</span>';};
       root.appendChild(o);};
   }
   if(n===3) {

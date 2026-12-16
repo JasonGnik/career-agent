@@ -4,6 +4,7 @@ import json
 import hashlib
 from collections import defaultdict
 from copy import deepcopy
+from datetime import date
 from functools import lru_cache
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -81,16 +82,31 @@ def metered_calls(store, scope, run_id, *, job_id=None, replies=None):
                         'wording change within the following rules. ')
         system = boundary + step.prompt
         try:
-            if replies is not None:
-                signature = json.dumps([tool, system, context, key], sort_keys=True)
+            provider = providers[key]
+            name, model = getattr(provider, 'name', None), getattr(provider, 'model', None)
+            reuse = bool(name and model and step.model_key in ('CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL'))
+            if reuse or replies is not None:
+                signature = json.dumps([tool, system, context, key, name, model, date.today().isoformat(),
+                                        step.stage, step.limit], sort_keys=True)
                 digest = hashlib.sha256(signature.encode()).hexdigest()
-            if replies is not None and digest in replies:
+            cached = store.get(scope, 'claim_response', digest) if reuse else None
+            if cached:
+                raw = cached['response']
+                store.event(scope, run_id, 'claim_cache_hit', dict(tool=step.name, digest=digest))
+            elif replies is not None and digest in replies:
                 raw = replies[digest]
             else:
-                raw = structured_result(store, scope, run_id, providers[key], tool, context, system,
+                raw = structured_result(store, scope, run_id, provider, tool, context, system,
                                         step.stage, step.limit)
                 if replies is not None:
                     replies[digest] = raw
+                if reuse:
+                    try:
+                        step.schema.model_validate(raw)
+                    except ValidationError:
+                        pass
+                    else:
+                        store.put(scope, 'claim_response', digest, {'response': raw})
             # Batch rows are validated independently below so an invalid sibling cannot
             # force a second generation for rows that already passed.
             if step.schema in BATCH_ROWS or step.schema is StrictReview:
