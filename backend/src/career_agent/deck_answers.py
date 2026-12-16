@@ -1263,13 +1263,13 @@ def salary_answer(f, q, job, cfg, *, approved=False):
 
 
 def interview_draft(field, job, evidence, memories):
-    if not (key := response_key(field, job)):
+    facts = evidence.get('answer_facts', {})
+    responses = evidence.get('responses', {})
+    if not (facts or responses) or not job.get('company') or not (key := response_key(field, job)):
         return None
     identity = intake_key(field, job, key)
-    responses = evidence.get('responses', {})
     if scoped := responses.get(scoped_response_key(field, job, identity)):
         return response_draft(field, scoped) if valid_value(field, scoped['value']) else None
-    facts = evidence.get('answer_facts', {})
     row = facts.get(fact_key(field, job, identity))
     if row and fact_value(field, job, row['value']) and valid_value(field, row['value']):
         if answer := response_draft(field, row):
