@@ -68,11 +68,9 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
   gap: 6px;
   align-items: center;
   padding: 7px 14px;
-  border-radius: var(--radius-full);
   font-size: 14px;
   border-color: var(--color-control-border);
 }
-.reply-pills button:hover { background: var(--color-subtle); }
 .reply-pills button[aria-pressed=true] { border-color: var(--color-success); color: var(--color-success); }
 .reply-compose { margin-top: 24px; border: 1px solid var(--color-control-border); background: var(--color-bg); }
 .reply-compose:focus-within { border-color: var(--color-ink); }
@@ -93,7 +91,7 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
   margin-bottom: 10px;
   position: relative;
 }
-.interview-mode:hover, .interview-mode:has(:checked) { border-color: var(--color-control-border); }
+.interview-mode:has(:checked) { border-color: var(--color-control-border); }
 .interview-mode small { display: block; font-size: 13px; color: var(--color-muted); }
 .interview-mode input { flex: none; width: 18px; height: 18px; margin: 0; }
 .conversation footer { border-top: 1px solid var(--color-border); padding: 12px 32px; flex-wrap: wrap; gap: 4px 20px; }
@@ -111,7 +109,6 @@ p.interview-confirm { color: var(--color-success); font-size: 14px; gap: 6px; }
 .interview > .interview-link { margin-top: 18px; }
 .conversation footer button { min-height: 34px; font-size: 13px; text-decoration: none; color: var(--color-muted); }
 .conversation footer button:last-child { margin-left: auto; }
-.conversation footer button:hover, .interview-link:hover { color: var(--color-ink); }
 @media (max-width: 580px) {
   .interview { width: calc(100% - 32px); }
   .interview h1 { font-size: 24px; }

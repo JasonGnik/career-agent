@@ -6,10 +6,9 @@
   width: fit-content;
   min-height: 44px;
   padding: 8px 14px;
-  border: 1px solid #404146;
+  border: 1px solid var(--color-control-border);
   background: transparent;
   color: inherit;
-  border-radius: 999px;
   cursor: pointer;
   font: inherit;
 }
@@ -18,10 +17,9 @@ dialog.letter-import {
   width: min(620px, 100% - 24px);
   max-height: calc(100dvh - 32px);
   padding: clamp(18px, 4vw, 32px);
-  background: #141416;
-  color: #f4f4f5;
-  border: 1px solid #26272b;
-  border-radius: 16px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border: 1px solid var(--color-border);
   overflow-wrap: anywhere;
 }
 .letter-import::backdrop { background: rgb(0 0 0 / 75%); }
@@ -33,24 +31,22 @@ dialog.letter-import {
 }
 body:has(.letter-import[open]) { overflow: hidden; }
 .letter-import p { color: var(--color-copy); font-size: 15px; }
-.letter-import summary { min-height: 44px; line-height: 44px; color: #9fe6c3; }
+.letter-import summary { min-height: 44px; line-height: 44px; color: var(--color-ink); }
 .letter-import details p { white-space: pre-wrap; }
 .letter-import textarea {
   width: 100%;
-  background: #0b0b0c;
-  border: 1px solid #404146;
-  border-radius: 16px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-control-border);
   padding: 14px;
   resize: vertical;
   font-size: 16px;
 }
-.letter-import .primary-button { background: #9fe6c3; color: #0b0b0c; margin-left: auto; }
+.letter-import .primary-button { background: var(--color-ink); color: var(--color-bg); margin-left: auto; }
 .letter-options { display: flex; flex-wrap: wrap; gap: 8px; }
-.letter-options:not(:last-child) button { font: 500 14px var(--font-mono), monospace; color: #9fe6c3; }
+.letter-options:not(:last-child) button { font: 500 14px var(--font-mono), monospace; color: var(--color-ink); }
 .letter-import :disabled { opacity: .5; cursor: default; }
-.letter-import [role=alert] { color: #ff6b5a; }
+.letter-import [role=alert] { color: var(--color-danger); }
 .letter-import input[type=file] { max-width: 100%; border: 0; padding: 2px; }
-.letter-import ::file-selector-button:hover { box-shadow: 0 0 0 1px #9fe6c3; }
 @media (max-width: 500px) {
   .letter-import[open] { gap: 10px; }
   .letter-options:last-child { display: grid; grid-template-columns: auto 1fr; }
@@ -58,14 +54,13 @@ body:has(.letter-import[open]) { overflow: hidden; }
   .letter-options .primary-button { grid-column: 1 / -1; }
 }
 .letter-proof {
-  background: #0b0b0c;
-  border-radius: 16px;
+  background: var(--color-bg);
   padding: 18px;
   white-space: pre-wrap;
   line-height: 1.65;
 }
 .letter-proof mark {
-  color: #9fe6c3;
+  color: var(--color-ink);
   background: transparent;
   text-decoration: underline;
   text-underline-offset: 4px;

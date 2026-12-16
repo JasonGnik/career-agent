@@ -45,7 +45,7 @@
   background: none;
   border: 0;
 }
-.review-filters button[aria-pressed=true], .review-filters button:enabled:hover { background: var(--color-subtle); }
+.review-filters button[aria-pressed=true] { background: var(--color-subtle); }
 .review-filters span { font-family: var(--font-mono); font-size: 12px; color: var(--color-success); }
 .review-jump { width: 100%; padding: 8px; font-size: 14px; margin-bottom: 14px; }
 .profile-review section { scroll-margin-top: 24px; }
@@ -66,7 +66,6 @@
   white-space: pre-wrap;
 }
 .review-top { padding: 8px 12px; }
-.review-row:hover, .intake-editor button:not(.primary-button):enabled:hover { background: var(--color-subtle); }
 .review-row span:first-child, .review-row svg { color: var(--color-muted); }
 .review-row svg { align-self: center; }
 .review-row small { margin-top: 6px; }
@@ -88,7 +87,7 @@
 .intake-actions { margin-top: 20px; }
 .intake-editor button:not(.primary-button) { font-size: 14px; padding: 7px 12px; }
 .intake-options { max-height: 33dvh; overflow-y: auto; padding: 4px; margin-inline: -4px; }
-.intake-options button { max-width: 100%; border-radius: 18px; text-align: left; }
+.intake-options button { max-width: 100%; text-align: left; }
 .intake-options svg { flex: none; }
 .intake-options button[aria-pressed=true] { color: var(--color-success); border-color: currentColor; }
 .intake-limit { margin-bottom: 10px; }

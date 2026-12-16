@@ -162,9 +162,9 @@ export function Roles({ data, set }: Control) {
   </LayoutGroup>;
 }
 
-function Range({ label, value, display, min, max, step = 1, ticks, glow = 0, onChange }: {
+function Range({ label, value, display, min, max, step = 1, ticks, onChange }: {
   label: string; value: number; display: string; min: number; max: number; step?: number;
-  ticks: string[]; glow?: number; onChange: (value: number) => void;
+  ticks: string[]; onChange: (value: number) => void;
 }) {
   const thumb = useRef<HTMLSpanElement>(null);
   const reduced = useReducedMotion();
@@ -184,7 +184,7 @@ function Range({ label, value, display, min, max, step = 1, ticks, glow = 0, onC
         }
       }}>
       <Slider.Track className="tap-track">
-        <Slider.Range style={{ boxShadow: `0 0 ${6 + 18 * glow}px rgb(159 230 195 / ${.15 + .6 * glow})` }} />
+        <Slider.Range />
       </Slider.Track>
       <Slider.Thumb ref={thumb} className="tap-thumb" aria-label={label} aria-valuetext={display} />
     </Slider.Root>
@@ -211,7 +211,7 @@ export function Pay({ data, set }: Control) {
       </span>)}
     </div>
     <Range label="Annual pay floor" value={value} display={display} min={40000} max={250000} step={5000}
-      glow={Math.max(0, (value - 150000) / 100000)} ticks={['$40k', '$250k']}
+      ticks={['$40k', '$250k']}
       onChange={amount => set({ 'pay.minimum_annual_usd': amount })} />
   </>;
 }

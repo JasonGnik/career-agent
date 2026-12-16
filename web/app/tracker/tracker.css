@@ -10,17 +10,6 @@
   max-width: 1440px;
   margin-inline: auto;
   padding: 36px var(--gutter) 48px;
-  position: relative;
-}
-.tracker-main::before {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-  inset: 12px;
-  border: 1px solid var(--color-control-border);
-  mask: linear-gradient(to right, currentColor 14px, transparent 14px calc(100% - 14px), currentColor 0),
-        linear-gradient(to bottom, currentColor 14px, transparent 14px calc(100% - 14px), currentColor 0);
-  mask-composite: intersect;
 }
 .tracker-heading, .tracker-chart-heading, .tracker-actions, .tracker-filters, .tracker-legend {
   display: flex;
@@ -39,7 +28,6 @@
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--color-border);
-  border-radius: 999px;
   padding-inline: 12px;
   min-height: 44px;
   gap: 8px;
@@ -54,11 +42,10 @@
 .tracker-rejected { --chip: var(--tracker-rejected); }
 .tracker-withdrawn { --chip: var(--tracker-withdrawn); }
 .tracker-chip:disabled { opacity: .7; }
-button.tracker-chip:hover { border-color: var(--color-muted); color: var(--color-ink); }
 .tracker-filters button[aria-pressed="true"] {
   color: var(--color-bg);
-  background: var(--mint);
-  border-color: var(--mint);
+  background: var(--color-ink);
+  border-color: var(--color-ink);
 }
 .tracker-notice { margin-bottom: 16px; }
 .tracker-chart, .tracker-message {
@@ -138,15 +125,15 @@ figure.tracker-chart svg { display: block; max-height: 280px; width: 100%; fill:
   .tracker-table .tracker-source { grid-area: source; justify-self: end; }
 }
 .tracker-search { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 16px; }
-.tracker-search input { min-height: 44px; min-width: 0; flex: 1 1 220px; border-radius: 999px; padding-inline: 18px; }
+.tracker-search input { min-height: 44px; min-width: 0; flex: 1 1 220px; padding-inline: 18px; }
 .tracker-actions { gap: 12px; color: var(--color-muted); font-size: 14px; }
-.tracker-actions a { text-decoration: none; color: var(--mint); }
-.tracker-notice[role=status] { color: var(--mint); }
-.tracker-chart, .tracker-message { margin-top: 28px; border-radius: 16px; }
+.tracker-actions a { text-decoration: none; color: var(--color-ink); }
+.tracker-notice[role=status] { color: var(--color-ink); }
+.tracker-chart, .tracker-message { margin-top: 28px; }
 .tracker-message .primary-button { margin-top: 16px; }
 .tracker .application-pipeline { scroll-margin-top: 24px; }
-.tracker .application-pipeline summary { min-height: 44px; padding: 10px 8px; border-radius: 12px; }
-.tracker .application-pipeline details[open] { border-radius: 16px; padding-bottom: 16px; background: var(--color-surface); }
+.tracker .application-pipeline summary { min-height: 44px; padding: 10px 8px; }
+.tracker .application-pipeline details[open] { padding-bottom: 16px; background: var(--color-surface); }
 @media (max-width: 700px) {
   .tracker-filters { display: grid; width: 100%; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .tracker-filters button { padding-inline: 4px; justify-content: center; gap: 4px; }
