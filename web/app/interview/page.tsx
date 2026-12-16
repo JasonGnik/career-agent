@@ -39,7 +39,7 @@ export default function InterviewPage() {
     window.addEventListener('hashchange', readTopic);
     return () => window.removeEventListener('hashchange', readTopic);
   }, []);
-  if (topic === undefined) return null;
+  if (topic === undefined) return <CommandBar current="Interview" />;
   if (topic === 'provider') return <SettingsPage />;
   return <>
     <CommandBar current="Interview" />

@@ -46,7 +46,7 @@ function CliStatus() {
       .then(setCodes).catch(() => {});
     return () => controller.abort();
   }, []);
-  if (!codes) return null;
+  if (!codes) return <p className="cli-loading" aria-hidden />;
   return <p>{(['codex', 'claude'] as const).map(name =>
     <span key={name} style={{display:'block'}}>{providers[name]} · {
       codes[name] === 'ok' ? 'Signed in' : codes[name] === 'missing_cli' ? 'Not installed' :

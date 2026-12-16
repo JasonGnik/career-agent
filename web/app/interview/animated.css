@@ -1,6 +1,5 @@
 .tap {
-  --glow: var(--mint, var(--color-success));
-  --rail: #26272b;
+  --rail: var(--color-border);
 }
 .tap-segment, .role-entry, .role-chips, .start-options, .sample-controls, .tap-stepper, .tap-calendar > div {
   display: flex;
@@ -11,9 +10,8 @@
   width: fit-content;
   max-width: 100%;
   padding: 4px;
-  background: #141416;
+  background: var(--color-surface);
   border: 1px solid var(--rail);
-  border-radius: 999px;
   gap: 0;
 }
 .tap .tap-segment button {
@@ -23,18 +21,16 @@
   min-height: 44px;
   padding: 8px clamp(12px, 3vw, 22px);
   font-size: 14px;
-  border-radius: 999px;
   background: transparent;
   line-height: 1.3;
   color: var(--color-muted);
 }
-.tap .tap-segment button[aria-pressed=true] { color: #0b0b0c; font-weight: 500; }
+.tap .tap-segment button[aria-pressed=true] { color: var(--color-bg); font-weight: 500; }
 .tap-segment button span {
   position: absolute;
   inset: 0;
   z-index: -1;
-  border-radius: inherit;
-  background: var(--glow);
+  background: var(--color-ink);
 }
 .role-entry input { flex: 1; min-width: 0; }
 .role-chips, .start-options { flex-wrap: wrap; }
@@ -49,23 +45,7 @@
   isolation: isolate;
   padding: 18px;
   min-height: 80px;
-  border-radius: 28px;
-  border: 1px solid color-mix(in srgb, var(--glow) 20%, transparent);
-}
-.role-blob::before, .role-blob::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: radial-gradient(ellipse at top left, rgb(159 230 195 / 14%), rgb(159 230 195 / 2%));
-  border-radius: inherit;
-  pointer-events: none;
-  animation: role-breathe 6s infinite ease-in-out;
-}
-.role-blob::after { background: radial-gradient(ellipse at bottom right, rgb(159 230 195 / 12%), transparent); animation-delay: -2s; }
-@keyframes role-breathe {
-  0%, 100% { transform: rotate(-2deg); }
-  50% { transform: rotate(2deg) scale(1.01); }
+  border: 1px solid color-mix(in srgb, var(--color-ink) 20%, transparent);
 }
 .tap-range { width: 100%; }
 .tap-range > [data-orientation] {
@@ -79,16 +59,14 @@
 }
 .tap-track, .tap-track > span {
   height: 8px;
-  border-radius: 999px;
 }
 .tap-track { position: relative; flex: 1; background: var(--rail); }
-.tap-track > span { position: absolute; background: var(--glow); }
+.tap-track > span { position: absolute; background: var(--color-ink); }
 .tap-thumb {
   display: grid;
   place-items: center;
   height: 44px;
   width: 44px;
-  border-radius: 50%;
   cursor: grab;
 }
 .tap-thumb:active { cursor: grabbing; }
@@ -96,10 +74,8 @@
   content: '';
   width: 26px;
   height: 26px;
-  border: 3px solid #d9fae9;
-  border-radius: 50%;
-  background: var(--glow);
-  box-shadow: 0 0 0 3px #0b0b0c, 0 2px 16px rgb(159 230 195 / 30%);
+  border: 3px solid var(--color-bg);
+  background: var(--color-ink);
 }
 .tap-ticks {
   display: flex;
@@ -114,7 +90,7 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: -.05em;
 }
-.pay-digits { display: flex; font-size: clamp(46px, 11vw, 92px); color: var(--glow); }
+.pay-digits { display: flex; font-size: clamp(46px, 11vw, 92px); color: var(--color-ink); }
 .pay-digits > span { display: grid; overflow: hidden; }
 .pay-digits > span > span { grid-area: 1 / 1; }
 .tap-stepper { gap: 16px; font: 500 20px var(--font-mono), monospace; }
@@ -123,7 +99,6 @@
   width: 44px;
   height: 44px;
   padding: 0;
-  border-radius: 50%;
   border: 1px solid var(--rail);
   flex-shrink: 0;
 }
@@ -137,32 +112,31 @@
   justify-items: center;
 }
 .tap .tap-calendar section button:not(.pill) { border: none; background: transparent; }
-.tap .tap-calendar section button[aria-pressed=true] { background: var(--glow); color: #0b0b0c; }
+.tap .tap-calendar section button[aria-pressed=true] { background: var(--color-ink); color: var(--color-bg); }
 .tap .tap-calendar section button:disabled { opacity: .3; }
 @media (max-width: 348px) {
   .tap-calendar { margin-inline: auto; width: 308px; justify-self: center; }
 }
 .letter-preview {
   border: 1px solid var(--rail);
-  border-radius: 16px;
   padding: clamp(16px, 4vw, 28px);
   white-space: pre-wrap;
   line-height: 1.6;
-  background: #141416;
+  background: var(--color-surface);
 }
 .letter-slot {
   display: inline-block;
   vertical-align: top;
   position: relative;
   max-width: 100%;
-  color: var(--glow);
+  color: var(--color-ink);
 }
 .letter-slot span {
   text-decoration: underline;
   text-underline-offset: 4px;
   animation: token-highlight .6s ease-out;
 }
-@keyframes token-highlight { from { background: rgb(159 230 195 / 30%); } to { background: transparent; } }
+@keyframes token-highlight { from { background: var(--color-subtle); } to { background: transparent; } }
 @media (prefers-reduced-motion: reduce) {
-  .role-blob::before, .role-blob::after, .letter-slot span { animation: none; }
+  .letter-slot span { animation: none; }
 }

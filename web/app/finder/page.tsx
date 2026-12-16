@@ -17,7 +17,7 @@ import './finder.css';
 const errorText = (e: unknown) => e instanceof Error ? e.message : 'Could not reach Finder.';
 
 export default function FinderPage() {
-  return <Suspense><Finder/></Suspense>;
+  return <><CommandBar current="Find jobs" /><Suspense><Finder/></Suspense></>;
 }
 
 function Finder() {
@@ -92,7 +92,7 @@ function Finder() {
     } catch (err) { setError(errorText(err)); }
     finally { locked.current = false; setBusy(false); }
   }
-  return <><CommandBar current="Find jobs" />
+  return (
     <main className="rv-stage">
       {options && criteria && status && profile ?
         plan && !editing ?
@@ -106,5 +106,6 @@ function Finder() {
         </CriteriaForm> :
         <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&
           <button className="finder-new" onClick={() => setRetry(v => v + 1)}>Try again</button>}</div>}
-    </main></>;
+    </main>
+  );
 }

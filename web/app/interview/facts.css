@@ -18,14 +18,14 @@
   text-transform: uppercase;
   color: var(--color-muted);
 }
-.fact-drafts button:first-child, .fact-drafts button:hover, .fact-options button:hover {
+.fact-drafts button:first-child {
   border-color: var(--color-success);
   background: color-mix(in srgb, var(--color-success) 8%, transparent);
   color: var(--color-ink);
 }
 .fact-options, .fact-links, .fact-compose { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .fact-links, .fact-compose, .fact-drafts + .fact-options { margin-top: 12px; }
-.fact-options button { border-color: var(--color-control-border); padding: 6px 14px; border-radius: var(--radius-full); }
+.fact-options button { border-color: var(--color-control-border); padding: 6px 14px; }
 .fact-links { justify-content: space-between; }
 .fact-links a, .fact-links button {
   font: 400 13px/18px var(--font-body);
@@ -36,7 +36,6 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.fact-links a:hover, .fact-links button:hover { color: var(--color-ink); }
 .fact-compose textarea { flex: 1 1 240px; min-width: 0; padding: 8px; background: var(--color-bg); resize: vertical; }
 .fact-compose button { padding: 8px 12px; color: var(--color-bg); background: var(--color-ink); border: none; }
 .fact-editor button:disabled { opacity: .65; }

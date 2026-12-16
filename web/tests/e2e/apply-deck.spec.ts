@@ -642,7 +642,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(page.getByRole('heading',{name:'Fill in progress (2)'})).toBeVisible();
   await expect(page).toHaveURL(/\/tracker$/);
   await expect(pipeline).toBeVisible();
-  expect(await theme()).toBe('#0b0b0c');
+  expect(await theme()).toBe('#0c0c0c');
 });
 
 test('manual application waits for Yes before drafting', async ({page}) => {

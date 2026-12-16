@@ -1,4 +1,5 @@
 * { box-sizing: border-box; }
+@media (min-width: 761px) { html { scrollbar-gutter: stable; } }
 :root { --gutter: clamp(20px, 3vw, 32px); --header-height: 56px; }
 body { margin: 0; background: var(--color-bg); color: var(--color-ink); font: 400 16px/1.55 var(--font-body); -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p { margin: 0; }
@@ -9,20 +10,20 @@ button, input:where(:not([type=range])), select, textarea { background: var(--co
 ::placeholder { color: var(--color-muted); opacity: 1; }
 button, summary { cursor: pointer; }
 button:disabled { cursor: default; }
-:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--color-hover); outline-offset: 2px; }
 .top-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; min-height: var(--header-height); padding: 10px var(--gutter); border-bottom: 1px solid var(--color-border); }
 .brand { display: inline-flex; gap: 12px; align-items: center; font-weight: 500; font-size: 15px; white-space: nowrap; text-decoration: none; }
 .brand-mark {
   width: 17px; height: 17px;
   border: 1px solid currentColor;
-  background: linear-gradient(currentColor,currentColor) center/1px 100% no-repeat,
-    linear-gradient(currentColor,currentColor) center/100% 1px no-repeat;
+  display: grid; place-items: center;
   color: var(--color-muted);
 }
+.brand-mark::before, .brand-mark::after { content: ""; grid-area: 1 / 1; background: currentColor; width: 1px; height: 100%; }
+.brand-mark::after { height: 1px; width: 100%; }
 .bar-context, .home-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; }
 .bar-context { color: var(--color-muted); }
 .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 44px; padding: 10px 20px; border: 0; background: var(--color-primary); color: var(--color-on-primary); font-size: 15px; font-weight: 500; text-decoration: none; }
-.primary-button:is(a, :enabled):hover { background: var(--color-copy); }
 .landing { min-height: calc(100svh - var(--header-height)); display: grid; place-items: center; padding: 48px var(--gutter) 64px; }
 .hero-copy { display: grid; justify-items: start; gap: 28px; }
 .hero-copy h1 { font-size: clamp(36px, 7vw, 80px); line-height: 1.1; letter-spacing: var(--tracking-tight); }
@@ -38,21 +39,24 @@ button:disabled { cursor: default; }
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
   padding: 0 var(--gutter); min-height: var(--header-height); border-bottom: 1px solid var(--color-border);
 }
-.command-context {
-  border-left: 1px solid var(--color-border); padding-left: 14px; color: var(--color-muted);
-  font: 500 12px/1.5 var(--font-mono), monospace; letter-spacing: .075em; text-transform: uppercase;
+.command-bar nav { display: flex; gap: 2px; margin-left: 28px; font-size: 13px; }
+.command-bar nav a, .home-nav a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 55px;
+  padding-inline: clamp(6px, 1vw, 14px);
+  color: var(--color-muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
 }
-.command-bar nav { display: flex; gap: 18px; margin-left: 28px; font-size: 13px; }
-.command-bar nav a { text-decoration: none; color: var(--color-muted); line-height: 54px; border-bottom: 1px solid transparent; }
-.command-bar nav a:is(:hover,[aria-current]) { color: var(--color-ink); border-color: currentColor; }
-@media (max-width: 1150px) {
-  .command-bar { padding-block: 10px; }
-  .command-bar nav { margin: 0; }
-  .command-bar nav a { line-height: 32px; }
-}
+.command-bar nav a[aria-current] { color: var(--color-ink); border-color: currentColor; }
 @media (max-width: 760px) {
-  .command-bar { padding-inline: 14px; gap: 6px 12px; }
-  .command-bar nav { width: 100%; justify-content: space-between; font-size: 12px; gap: 5px; flex-wrap: wrap; }
+  .command-bar { padding: 10px 14px 0; gap: 0 12px; }
+  .command-bar nav { width: 100%; margin: 0; justify-content: space-between; font-size: 12px; }
+  .command-bar nav a { min-height: 44px; min-width: 44px; padding-inline: 0; white-space: nowrap; }
+  .command-bar .account-menu { order: -1; }
+  .command-bar .brand { order: -2; }
 }
 
 .account-form { display: grid; width: min(360px, 100%); gap: 18px; }
@@ -63,46 +67,11 @@ button:disabled { cursor: default; }
 .account-menu, .account-form button[type=button] { background: none; border: none; color: var(--color-copy); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .account-menu { margin-left: auto; }
 
-:root {
-  --mint: #9fe6c3;
-  --color-primary: var(--mint);
-  --color-accent: var(--mint);
-  --color-success: var(--mint);
-}
 .flow-label, .plan-criteria dt, .answer-groups summary {
   font: 500 12px/1.5 var(--font-mono), monospace;
   letter-spacing: .08em;
   text-transform: uppercase;
-  color: var(--mint);
-}
-.primary-button, .command-bar nav a, .home-nav a, .brand, button { border-radius: 999px; }
-.command-bar nav, .home-nav { gap: 2px; }
-.command-bar nav a, .home-nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  line-height: 1.2;
-  padding-inline: clamp(6px, 1vw, 14px);
-  border: 0;
   color: var(--color-muted);
-  text-decoration: none;
-}
-.command-bar nav a:is(:hover,[aria-current]), .home-nav a:hover { color: var(--mint); background: #9fe6c310; }
-.brand-mark { color: var(--mint); }
-.primary-button:is(a,:enabled):hover { background: #b5f4d6; }
-@media (hover:hover) {
-  body :is(button:enabled, nav a, .brand, a.primary-button, summary, [role=button]):hover {
-    box-shadow: 0 0 0 1px var(--mint) !important;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  :where(button, nav a, .brand, .primary-button, summary, [role=button]) {
-    transition: translate 160ms ease, scale 140ms ease, box-shadow 160ms ease, background-color 160ms ease;
-  }
-  @media (hover:hover) {
-    :is(button:enabled, nav a, .brand, .primary-button, summary, [role=button]):hover { translate: 0 -1px; }
-  }
-  :is(button:enabled, nav a, .brand, .primary-button, summary, [role=button]):active { scale: .96; }
 }
 @keyframes arrive {
   from { opacity: 0; translate: 0 8px; }
@@ -111,16 +80,44 @@ button:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   @keyframes arrive { from { opacity: 0; } }
 }
-.search-plan, .finder-form, .dossier-heading, .review-setup[open], .graphite-empty, .profile-review {
+.search-plan, .finder-form, .dossier-heading, .review-setup[open], .graphite-empty, .profile-review, .settings-columns {
   animation: arrive 220ms cubic-bezier(.22,1,.36,1);
 }
 .hero-copy { max-width: 700px; animation: arrive 220ms cubic-bezier(.22,1,.36,1); }
 .hero-actions a, .account-menu, .account-form button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
 .account-menu { max-width: 100%; overflow-wrap: anywhere; }
-.account-form input { border-radius: 10px; }
 .account-form .reveal-password { display: flex; gap: 10px; align-items: center; min-height: 44px; }
 .reveal-password input { width: 18px; height: 18px; margin: 0; }
-@media (max-width: 760px) {
-  .command-bar nav { order: 1; }
-  .command-bar nav a { padding-inline: 4px; min-width: 44px; justify-content: center; }
+
+:where(a, button, input, textarea, select, summary, label, [role=button], [role=option],
+       [tabindex], .finder-removable, .tracker-table tbody tr, .graphite-answer, .reply-compose, .tap-segment button span),
+.tap-thumb::before, input::file-selector-button {
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+:is(a[href], button:enabled, summary, [role=button], [role=option], [aria-describedby][tabindex],
+    label:has(:is(input[type=checkbox], input[type=radio], input[type=file]):enabled)):is(:hover, :focus-visible),
+label:has(:is(input[type=radio], input[type=checkbox], input[type=file]):focus-visible) {
+  color: var(--color-hover) !important;
+  border-color: var(--color-hover) !important;
+}
+:is(input, select, textarea):enabled:is(:hover, :focus-visible),
+:is(.finder-removable, .tracker-table tbody tr, .graphite-answer, .reply-compose, .review-search):is(:hover, :has(:focus-visible)),
+input[type=file]:enabled:is(:hover, :focus-visible)::file-selector-button {
+  border-color: var(--color-hover) !important;
+  accent-color: var(--color-hover);
+}
+:is(.primary-button, .graphite-yes, .rv-approve, .fact-compose button, .rv-pills button[aria-expanded=true],
+    .settings-actions button[type=submit]:not([value=test]), .tracker-status select,
+    .tracker-filters button[aria-pressed=true], .graphite-filter button[aria-pressed=true],
+    .tap .pill[aria-pressed=true], .tap-calendar button[aria-pressed=true]):enabled:is(:hover, :focus-visible),
+a.primary-button:is(:hover, :focus-visible),
+.provider:enabled label:has(:checked):is(:hover, :has(:focus-visible)) {
+  background-color: var(--color-hover) !important;
+  color: var(--color-bg) !important;
+}
+.tap-segment button[aria-pressed=true]:is(:hover, :focus-visible) { color: var(--color-bg) !important; }
+.tap-segment button:is(:hover, :focus-visible) span,
+.tap-range [data-orientation]:hover .tap-thumb::before, .tap-thumb:focus-visible::before {
+  background-color: var(--color-hover);
 }
