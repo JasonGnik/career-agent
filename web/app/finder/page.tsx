@@ -91,7 +91,7 @@ function Finder() {
     } catch (err) { setError(errorText(err)); }
     finally { locked.current = false; setBusy(false); }
   }
-  return <><CommandBar current="Plan" />
+  return <><CommandBar current="Find jobs" />
     <main className="rv-stage">
       {options && criteria && status && profile ?
         plan && !editing ?

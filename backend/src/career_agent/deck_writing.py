@@ -10,18 +10,19 @@ from reportlab.platypus import Paragraph as PdfParagraph
 
 from .application_judgment import question_category
 from .ats_drafting import Answer
-from .claim_checker import Step, check_document, sentence_texts
+from .claim_checker import RISK_LANGUAGE, Step, check_document, sentence_texts
 from .cover_letter import Paragraph, STYLE, posting_context, posting_fact
 from .deck_letter import grounded_letter_text, polish_paragraphs
 from .deck_template import grams
 from .finder.snapshot import apply_posting_details
 from .models import StrictModel
 from .posting_guard import clean_posting
+from .quantities import quantities
 from .writing import check_numbers
 
 
 class ProseAnswer(StrictModel):
-    text: str = Field(min_length=1, max_length=2400, description='Complete response. Follow the requested length.')
+    text: str = Field(max_length=2400, description='Complete response at requested length, or empty if unsupported.')
     fact_ids: list[str] = Field(description='Cite profile evidence supporting this response.')
 
 
@@ -68,36 +69,22 @@ WRITE = Step('draft_apply_card', Materials,
     'Cite each factual claim about the applicant, including claims in the opening and close. ' + STYLE,
     None, 2400, 'structured_writing', 'CAREER_COVER_MODEL')
 WRITE_ANSWERS = Step('draft_apply_answers', Responses,
-    'Answer only the listed application questions in plain first person, using the saved letter as a voice sample. '
-    'The sample is for style only. Write two to four sentences unless a field asks for another length. '
-    'For why questions, write two sentences totaling 25 to 45 words. Use "I would like" or "I want" to name '
-    'one specific part of the posted work. Use "I" once in the first sentence. In the next sentence, say one specific thing you did from one cited '
-    'fact. Stop after that action. Skip clauses starting with "which," "until," or "so" that add outcomes. '
-    'For ordinary why questions, omit counts and dates, '
-    'even if they appear in the résumé. Prefer a practical action to a list of achievements. '
-    'Let the parallel speak for itself without saying you have already done the same work. '
-    'Paraphrase the posting in everyday language and avoid copying five words in a row. '
-    'Skip introductions, buzzwords, and clichés such as "I am excited to leverage," "I am drawn to," or '
-    '"my background aligns." Do not add the past employer, date, frequency, or result unless the same cited '
-    'fact supports that detail about that specific piece of work. '
-    'Cite the supplied fact IDs for every claim about the applicant. Use the posting for employer and role details. '
-    'For past work, keep the scope and result in the source. For example, if the source says the applicant resolved '
-    'issues before a demonstration, do not say they resolved the issues so the demonstration could happen. '
-    'Never guess an employer value, applicant preference, dates, tools, results or experience. '
-    'For hypothetical questions, clearly distinguish what the applicant would do from what they have done. '
-    'Use field_order for the original order of questions. For a project outcome follow-up, use the project '
-    'from the immediately preceding field in field_order and cite its facts again, or omit the follow-up. '
-    'Answer every supported question, including optional ones. If only part is supported, answer that part '
-    'without inventing the rest. Omit a response when the central premise has no evidence. '
-    'For recent work, choose a dated example. Match experience dates to bullets by the shared key prefix. '
-    'Cite both the work and its date. Never infer a project date from an unrelated role. '
-    'For a superlative like hardest or most impressive, describe one strong example directly. Do not claim '
-    'a personal ranking. For an invitation to ask questions, start with one cited example of your work, '
-    'then ask a concrete question about the role without assuming an event happened. '
-    'Do not write about missing materials or speak as an assistant. For a values question, use a named '
-    'value from the posting or a '
-    'principle the employer explicitly describes in its culture or work. In the latter case, paraphrase it '
-    'without claiming an official value name. Connect it to one specific example.',
+    'Use plain first person and the saved letter for style only. Answer each supported field, including optional '
+    'ones. Omit the field entirely if the premise lacks evidence. Never infer no experience from missing evidence '
+    'or offer an unrelated example. Answer a supported part without inventing the rest. '
+    'Use two to four sentences unless asked otherwise. For why questions use two sentences totaling 25 to 45 '
+    'words. Start with "I would like to" and one specific posted duty in your own words. Use "I" once in this '
+    'sentence. Then give one action from a single cited example and stop. Omit dates, counts, comparisons '
+    'and outcomes. Avoid five-word posting phrases, clichés, buzzwords, introductions and source commentary. '
+    'Cite fact IDs for every applicant claim. Each detail, including past employer, date, frequency, scope, '
+    'tools and result, must follow from that cited fact. Preserve causal limits. Before does not imply because. '
+    'Clearly distinguish hypothetical actions from past work. Never guess preferences or experiences. '
+    'For recent work, match dates to bullets by shared key prefix and cite both. For project outcome follow-ups '
+    'cite the preceding project in field_order again or omit the field. For superlatives give a strong example '
+    'without claiming a personal ranking. For an invitation to ask questions, give one cited work example '
+    'then ask a concrete question about this role without assuming events. Use the posting for employer and '
+    'role details. For values, connect a cited example to a named employer value or paraphrase a principle '
+    'the posting explicitly describes without inventing an official name.',
     None, 1600, 'structured_writing', 'CAREER_COVER_MODEL')
 GROUNDING = (
     'List the indices of fully supported original units. Each candidate claim must follow from its cited facts. '
@@ -121,6 +108,7 @@ AUDIT = Step('check_apply_card', Review, GROUNDING +
     'Return an empty replacement if the evidence cannot answer the question as asked. An adjacent example does '
     'not satisfy a requested tool, experience, or timeframe that has no evidence. '
     'Only report copied posting text when it is flagged in local_issue. '
+    'Neither a denial nor a different job answers a question about specific past work without evidence. '
     'Keep application answers in plain first person and at two to four sentences unless the question asks for '
     'another length. For a why answer with a weak citation, keep just one clearly supported example. '
     'Use a short sentence about the relevant work, then describe the applicant example directly, preferably '
@@ -133,12 +121,35 @@ RECHECK = Step('recheck_apply_card', Audit, GROUNDING, None, 400, 'writing_revie
 
 
 CLAIM_POSTING_LIMIT = 4000
+DENIAL = re.compile(
+    r"\bi (?:(?:have no|do not have|don['’]t have|lack) (?:\w+ ){0,3}experience"
+    r"|(?:have never|have not|haven['’]t|never) (?:worked|used|been|served|held))\b", re.I)
+
+
+def motivation_example(question, text, ids, evidence):
+    """Pair a prospective opening with the writer's chosen first-person example."""
+    if not re.fullmatch(r'why (?:us|(?:this|our) (?:role|company|position)|(?:do you want|are you interested in) '
+                        r'(?:this|our) (?:role|position|opportunity))[?.!]?', question, re.I):
+        return text
+    if len(ids) != 1 or ids[0] not in evidence:
+        return text
+    example = evidence[ids[0]]
+    quote = example['quote']
+    if (not example.get('key', '').startswith('experience.') or not quote.startswith('I ')
+            or not quote.endswith('.') or len(quote.split()) > 24 or quantities(quote) or len(quote) >= 600
+            or len(list(sentence_texts(quote))) != 1):
+        return text
+    opening = next(sentence_texts(text), '')
+    if not re.match(r"I (?:would like|want) to ", opening) or not opening.endswith('.'):
+        return text
+    return opening + ' ' + quote
 
 
 def answer_claim_issues(call, rows, posting, evidence, selected, motivations):
     facts = {f['id']: dict(evidence[f['id']], key=f.get('key', ''), value=evidence[f['id']]['quote']) for f in selected}
     facts['posting'] = posting_fact({**posting, 'description': posting['description'][:CLAIM_POSTING_LIMIT]})
-    sentences = []
+    originals = {f['id']: f['quote'].strip() for f in selected if f.get('key', '').startswith('experience.')}
+    sentences = {}
     for row in rows:
         for index, sentence in enumerate(sentence_texts(' '.join(row['text'].split()))):
             # The posting audit checks a prospective opening against the role. The
@@ -147,15 +158,23 @@ def answer_claim_issues(call, rows, posting, evidence, selected, motivations):
             if (index == 0 and row['target'] in motivations and opening
                     and not re.search(r'\b(?:i|my|me)\b', sentence[opening.end():], re.I)):
                 continue
+            ids = tuple(row['fact_ids'])
+            # An entire first-person observation is already grounded. Compare to the
+            # untruncated source and still audit the complete answer in context.
+            if (index == 1 and row['target'] in motivations and len(ids) == 1
+                    and sentence.startswith('I ') and sentence == originals.get(ids[0])
+                    and not RISK_LANGUAGE.search(sentence) and not quantities(sentence)):
+                continue
             if sentence.strip():
-                sentences.append((row, sentence.strip()))
-    units = {i: dict(line=sentence, cited_ids=row['fact_ids'], allowed_ids=[*row['fact_ids'], 'posting'])
-             for i, (row, sentence) in enumerate(sentences)}
+                sentences.setdefault((sentence.strip(), ids), []).append(row['index'])
+    units = {i: dict(line=sentence, cited_ids=list(ids), allowed_ids=[*ids, 'posting'])
+             for i, (sentence, ids) in enumerate(sentences)}
+    targets = list(sentences.values())
     issues = {}
     for i, checked in check_document(call, units, facts, cover_letter=True).items():
         if checked['verdict'] != 'supported':
-            index = sentences[i][0]['index']
-            issues[index] = (checked['reason'] or 'A claim could not be verified against the cited evidence.')[:500]
+            for index in targets[i]:
+                issues[index] = (checked['reason'] or 'A claim could not be verified against the cited evidence.')[:500]
     return issues
 
 
@@ -235,6 +254,8 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         if grams(without_names(text)) & overlap:
             return 'Five-word phrase copied from the posting.'
         if not include_letter:
+            if DENIAL.search(text) and not any(DENIAL.search(evidence[k]['quote']) for k in ids):
+                return 'The cited facts do not confirm a lack of experience. Omit unsupported answers.'
             if re.search(r"\b(?:supplied (?:facts|materials)|materials i have|i can.t speak to)\b", text, re.I):
                 return 'Answer the question directly using the posting and facts, or omit the answer.'
             if target in motivations and re.search(
@@ -257,7 +278,9 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
         return grounded_letter_text(text, [evidence[k]['quote'] for k in ids if k in evidence],
                                     employer_text, draft.paragraphs[target].purpose)
     for target, sentence in units:
-        text = grounded(target,sentence.text,sentence.fact_ids)
+        text = grounded(target, sentence.text, sentence.fact_ids)
+        if not include_letter and target in motivations:
+            text = motivation_example(safe_questions[target], text, sentence.fact_ids, evidence)
         if text:
             rows.append(dict(index=len(rows), target=target, text=text, fact_ids=sentence.fact_ids,
                              question=safe_questions.get(target),

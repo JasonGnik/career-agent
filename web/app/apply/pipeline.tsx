@@ -96,7 +96,7 @@ function PipelineRow({item, status, manual, retry, review}: {
   const id = item.finder_id;
   const unconfirmed = item.status === 'submission_unconfirmed';
   const verifying = item.status === 'awaiting_verification' || item.status === 'captcha_pending';
-  const canReview = !manual && id != null && ['ready', 'needs_you'].includes(item.status);
+  const canReview = !manual && id != null && ['ready', 'needs_you', 'awaiting_answer'].includes(item.status);
   const materialsPath = id != null ? '/apply-deck/' + id + '/manual-materials'
     : item.id && '/apply-deck/manual-materials?application_id=' + encodeURIComponent(item.id);
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
@@ -128,14 +128,14 @@ export function ApplicationPipeline({items, retry, review, cost}: {
     const stage = pipelineStage(item);
     return stage ? [{item, ...stage}] : [];
   });
-  return <section className="apply-overview application-pipeline" aria-label="Application pipeline">
+  return <section id="pipeline" tabIndex={-1} className="apply-overview application-pipeline" aria-label="Application pipeline">
     <h2>Application pipeline</h2>
     {cost != null && <p>Total preparation spend ${cost.toFixed(4)}</p>}
     {pipelineGroups.map(group => {
       const entries = rows.filter(row => row.group === group);
-      if ((group === 'Fill in progress' || group === 'Submission unconfirmed') && !entries.length) return null;
+      if (!entries.length && group !== 'Submitted') return null;
       return <section key={group}>
-        <h3>{group} ({entries.length})</h3>
+        <h3>{group === 'Approved, filled as a dry run (not submitted)' ? 'Dry runs' : group} ({entries.length})</h3>
         {entries.map(({item, status}) => <PipelineRow key={item.id ?? item.finder_id} item={item} status={status}
           manual={group === 'Needs attention / manual'} retry={retry} review={review}/>)}
       </section>;

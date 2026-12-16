@@ -33,8 +33,6 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
   const saved = run?.outcome?.saved;
   const daily = weekly && (weekly.daily_limit ?? weekly.limit / 7);
   const searching = run && active(run);
-  const days = Number(criteria.rule_profile.posting_age.slice(1)) || 30;
-  const estimate = Math.round(100 * Math.min(days, 30) / 30);
   const reviewing = deck?.cards.some(reviewable);
   const preparing = !!deck?.counts.preparing;
   const count = searching ? routeTotals(view, run.routes).overall.good_saved : saved;
@@ -44,13 +42,16 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
     {searching ? <p>I’ll rank the matches and open your applications when they’re ready.</p> :
       <p>I’ll find matching jobs and prepare the best fits first. You choose yes or no on each one.</p>}
     <div className="plan-numbers">
-      <div><strong>{count ?? '≈' + estimate}</strong>{searching ? 'matches so far' : saved != null ? 'saved last search' : 'estimated matches'}</div>
+      <div><strong>{count ?? criteria.routes.length}</strong>{searching ? 'matches so far' : saved != null ? 'saved last search' : criteria.routes.length === 1 ? 'source selected' : 'sources selected'}</div>
       <ArrowRight aria-hidden="true"/>
       <div><strong>{daily != null ? daily.toLocaleString('en-US', {maximumFractionDigits: 1}) : '…'}</strong>
         {weekly?.daily_limit ? 'reviews per day' : 'reviews per day on average'}</div>
     </div>
-    {!searching && saved == null && <small>{days < 30 ? 'Scaled to your window from' : 'Based on'} a 30-day sample of 100 matches. Results vary by role and source.</small>}
-    {searching ? <RunProgress run={run} view={view}/> : <>
+    {searching ? <>
+      <RunProgress run={run} view={view}/>
+      <div className="plan-links"><Link href="/apply">Open review queue <ArrowRight size={16}/></Link>
+        <small>Search continues in the background.</small></div>
+    </> : <>
       <Criteria criteria={criteria} options={options}/>
       {warning && <p role="alert">{warning}</p>}
       {run && <div className="plan-result">
@@ -68,6 +69,7 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
         <button onClick={edit} disabled={busy}><SlidersHorizontal size={16}/>Edit criteria</button>
       </div>
       <div className="plan-links">
+        <Link href="/finder/label">Label jobs</Link>
         <Link href="/interview#review">Review profile</Link>
         {weekly && <Link href="/apply">Applications · {weekly.limit} per week</Link>}
         <CheckPostings refresh={refresh}/>

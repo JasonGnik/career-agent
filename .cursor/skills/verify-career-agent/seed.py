@@ -24,7 +24,7 @@ FIXTURES = Path(__file__).resolve().parents[3] / 'backend/tests/fixtures'
 RESUME = b"""Taylor Placeholder
 QA Engineer
 Austin, Texas, United States
-taylor@example.test
+taylor@example.com
 Experience
 QA Engineer at Sample Tool Company
 August 2021 - Present
@@ -86,7 +86,7 @@ def seed_workspace(work):
     seed(store, SCOPE)
     seed_workday(store, SCOPE)
     (root / 'apply-profile.json').write_text(json.dumps(dict(
-        first_name='Taylor', last_name='Placeholder', email='taylor@example.test',
+        first_name='Taylor', last_name='Placeholder', email='taylor@example.com',
         work_authorized_us=True, needs_sponsorship=False,
         standard_answers=[dict(match=['^are you a us citizen$'], answer='Yes')])))
 

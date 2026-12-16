@@ -42,3 +42,12 @@
 .settings-fields p[role=status] { color: var(--color-success); }
 .settings-panel label:has(input[type=checkbox]) { display: flex; align-items: center; }
 .settings-panel textarea { resize: vertical; }
+.settings-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 24px; }
+.settings-links a { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; gap: 4px; }
+.settings-panel { border-radius: 16px; min-width: 0; scroll-margin: 20px; }
+.settings-panel:target { border-color: var(--mint); }
+.settings-panel :is(input:not([type=radio]), textarea) { border-radius: 8px; }
+.settings-panel :is(summary, button, .provider label, label:has(input[type=checkbox])) { min-height: 44px; }
+.settings-panel .provider { gap: 8px; }
+.provider label { border-radius: 999px; text-align: center; }
+.settings-panel p[role=status] { color: var(--mint); }

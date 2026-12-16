@@ -36,7 +36,7 @@ export function Gmail({ settings }: { settings: Settings }) {
   }
 
   return (
-    <section className="settings-panel" aria-labelledby="gmail-title">
+    <section id="gmail" className="settings-panel" aria-labelledby="gmail-title">
       <h2 id="gmail-title"><Mail size={22} aria-hidden /> Gmail</h2>
       <strong aria-live="polite" className={connected ? 'connected' : ''}>
         {connected ? 'Connected' : 'Not connected'}

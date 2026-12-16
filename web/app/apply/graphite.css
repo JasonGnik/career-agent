@@ -97,7 +97,7 @@
 .graphite-queue i { width: 6px; height: 10px; background: var(--color-subtle); border: var(--line); }
 .graphite-queue .now { background: var(--color-ink); }
 .graphite-queue button, .review-tools, .dossier-panel header button { border: none; background: none; padding: 4px; color: var(--color-muted); }
-.graphite-queue button { font-size: 20px; }
+.graphite-queue button { font-size: 13px; min-width: 44px; color: var(--mint); }
 .graphite-deck { flex: 1; position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 16px; padding: 28px; }
 .graphite-card { width: min(760px, 100%); border: var(--line); background: var(--color-surface); overflow-wrap: anywhere; }
 .graphite-card:focus { outline: none; }
@@ -287,4 +287,9 @@
   .graphite-filter button { padding-inline: 5px; }
   .graphite-queue { font-size: 11px; }
   .graphite-decision { position: sticky; bottom: 0; }
+}
+
+@media (max-width: 760px) {
+  .graphite .command-bar:has(.account-menu) .review-tools { order: 2; margin-left: auto; }
+  .graphite .command-bar:has(.account-menu) .graphite-filter { margin-inline: auto; }
 }

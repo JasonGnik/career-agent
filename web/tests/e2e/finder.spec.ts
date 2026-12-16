@@ -97,7 +97,7 @@ test('application search stays editable after a run and links to the review deck
   await page.locator('summary').filter({hasText: 'Experience and travel'}).click();
   await expect(years).toHaveValue('4.5');
   await page.getByRole('button', {name:'Back to plan'}).click();
-  await expect(page.getByText('estimated matches')).toBeVisible();
+  await expect(page.getByText(/sources? selected/)).toBeVisible();
   await page.getByRole('button', {name:'Start search'}).click();
   await expect(page.getByText('matches so far')).toContainText('1');
   expect(state.criteria?.rule_profile.years?.experience).toBe(4.5);

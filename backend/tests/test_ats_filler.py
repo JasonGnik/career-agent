@@ -293,3 +293,29 @@ def test_recaptcha_widget_posts_pass_only_in_live_runs():
                                             is_navigation_request=lambda: False)
             prepare_route(route, 'https://jobs.ashbyhq.com/acme/1/application', live_captcha=live)
             assert route.continue_.called == (allowed and live)
+
+
+def test_greenhouse_formats_phone_after_widgets_mount():
+    from career_agent.ats_drafting import draft_form
+
+    _, form, _ = replica('airbnb')
+    phone = FormField(id='phone', name='phone', label='Phone', type='phone', raw_type='input_text', required=True)
+    form = form.model_copy(update={'fields': [phone]})
+    draft = draft_form(form, {'phone': '+12025550142'}, {})
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route('**/*', lambda route: route.fulfill(content_type='text/html', body="""
+            <form id="application-form" class="application--form"><input type="tel" id="phone"></form>
+            <script>
+              const field = document.getElementById('phone');
+              setTimeout(() => {
+                field.value = '';
+                field.oninput = () => { if (field.value === '+12025550142') field.value = '+1 202-555-0142'; };
+                field.dataset.intlTelInputId = '0';
+              }, 300);
+            </script>"""))
+        page.goto(form.apply_url)
+        result = fill_fields(page, form, draft, {})
+        assert result['verified_values'] == {'phone': '+1 202-555-0142'}
+        browser.close()

@@ -44,7 +44,7 @@ test('provider setup keeps saved keys write-only and checks Gmail on request', a
   await expect(key).toHaveValue('');
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Apply' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Review' })).toBeVisible();
   await expect(page.getByText('Dry-run · Submission disabled')).toBeVisible();
   await expect(key).toHaveValue('');
   await expect(key).toHaveAttribute('placeholder', 'Set');

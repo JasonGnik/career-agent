@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { CommandBar } from '../shell';
 import { ApplicationPipeline } from '../apply/pipeline';
-import type { Deck, PipelineItem } from '../apply/state';
+import { pipelineStage, type Deck, type PipelineItem } from '../apply/state';
 import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { ApplicationTimeline } from './timeline';
@@ -68,6 +69,7 @@ export default function TrackerPage() {
   const [updateError, setUpdateError] = useState('');
   const [pipeline, setPipeline] = useState<PipelineItem[] | null>(null);
   const [pipelineError, setPipelineError] = useState('');
+  const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<TrackerStatus | 'All'>('All');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -82,7 +84,7 @@ export default function TrackerPage() {
           method: 'POST',
           body: JSON.stringify({ status: outcome, idempotency_key: crypto.randomUUID() }),
         });
-        setNotice('');
+        setNotice(`${row.company} · ${outcome} recorded`);
       } else {
         const result = await api<SyncResult>('/applications/sync-gmail', { method: 'POST' });
         setNotice(`Gmail · ${result.updated} recorded · ${result.unmatched.length} unmatched · ${result.skipped} skipped`
@@ -100,71 +102,94 @@ export default function TrackerPage() {
     if (saving) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    async function load() {
-      let processing = false;
+    const { signal } = controller;
+    let interval = 750;
+    async function loadHistory() {
       try {
-        const state = await api<TrackerState>('/state', {signal: controller.signal});
-        if (controller.signal.aborted) return;
+        const state = await api<TrackerState>('/applications/history', {signal});
+        if (signal.aborted) return;
         setError('');
-        processing = !!state.applications?.some(a => a.status === 'filling' || a.status === 'preparing');
         setHistory({ applications: state.applications, application_tracker: state.application_tracker });
+        return state.applications?.some(a => a.status === 'filling' || a.status === 'preparing');
       } catch (cause) {
-        if (controller.signal.aborted) return;
-        setError(cause instanceof Error ? cause.message : 'Could not load application activity.');
+        if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load application activity.');
+      } finally {
+        if (!signal.aborted) setPhase('idle');
       }
-      setPhase('idle');
+    }
+    async function loadPipeline() {
       try {
-        const data = await api<Deck>('/apply-deck', {signal: controller.signal});
-        if (controller.signal.aborted) return;
+        const data = await api<Deck>('/apply-deck', {signal});
+        if (signal.aborted) return;
         const items = data.pipeline ?? data.cards;
-        processing ||= items.some(item => item.status === 'filling' || item.status === 'preparing');
         setPipeline(items);
         setPipelineError('');
+        return items.some(item => item.status === 'filling' || item.status === 'preparing');
       } catch (cause) {
-        if (controller.signal.aborted) return;
-        setPipelineError(cause instanceof Error ? cause.message : 'Could not load the application pipeline.');
+        if (!signal.aborted) setPipelineError(cause instanceof Error ? cause.message : 'Could not load the application pipeline.');
       }
-      if (processing && !controller.signal.aborted) timer = setTimeout(load, 4000);
+    }
+    async function load() {
+      const processing = await Promise.all([loadHistory(), loadPipeline()]);
+      if (processing.some(Boolean) && !signal.aborted) {
+        timer = setTimeout(load, interval);
+        interval = Math.min(4000, interval * 2);
+      }
     }
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [attempt, saving]);
 
-  const rows = history ? trackerRows(history.applications ?? []) : null;
+  const rows = useMemo(() => history ? trackerRows(history.applications ?? []) : null, [history]);
   const summary = history?.application_tracker;
   const cost = history?.applications?.some(a => a.cost_usd != null) ? summary?.cost_usd : undefined;
-  const visible = rows?.filter(row => filter === 'All' || row.status === filter) ?? [];
+  const term = query.trim().toLowerCase();
+  const matches = rows?.filter(row => [row.company, row.role].some(value => value.toLowerCase().includes(term))) ?? [];
+  const visible = matches.filter(row => filter === 'All' || row.status === filter);
+  const stages = pipeline?.map(pipelineStage).filter(stage => stage != null) ?? [];
+  const attention = stages.filter(stage => ['Needs attention / manual', 'Submission unconfirmed'].includes(stage.group)).length;
+  const dryRuns = pipeline?.filter(item => item.status === 'dry_run_filled').length ?? 0;
   return (
     <div className="tracker">
       <CommandBar current="Tracker" />
       <main className="tracker-main" id="main-content">
         <div className="tracker-heading">
-          <div><p className="tracker-eyebrow">Tracker</p><h1>What’s moving.</h1></div>
+          <div><p className="tracker-eyebrow">Tracker</p><h1>Applications</h1></div>
           <div className="tracker-actions">
             <button type="button" className="tracker-chip" disabled={busy} onClick={() => void update()}>Sync Gmail</button>
-            {rows && rows.length > 0 && <div role="group" aria-label="Filter applications" className="tracker-filters">
-              {filters.map(option => <button type="button" key={option} aria-pressed={filter === option}
-                className="tracker-chip" onClick={() => setFilter(option)}>
-                {option === 'All' ? `All ${rows.length}` : option}
-              </button>)}
-            </div>}
+            {!!rows?.length && !!stages.length && <a className="tracker-chip" href="#pipeline">
+              {attention ? attention + (attention === 1 ? ' needs attention' : ' need attention') : 'View pipeline'} ↓
+            </a>}
+            {!!dryRuns && <span>{dryRuns} dry {dryRuns === 1 ? 'run' : 'runs'} · not submitted</span>}
           </div>
         </div>
+        {!!rows?.length && <div className="tracker-search">
+          <input type="search" aria-label="Search applications" placeholder="Company or role"
+            value={query} onChange={event => setQuery(event.target.value)} />
+          <div role="group" aria-label="Filter applications" className="tracker-filters">
+              {filters.map(option => <button type="button" key={option} aria-pressed={filter === option}
+                className="tracker-chip" onClick={() => setFilter(option)}>
+                {option === 'All' ? `All ${matches.length}` : <>{option}
+                  <span aria-hidden>{matches.filter(row => row.status === option).length}</span></>}
+              </button>)}
+          </div>
+        </div>}
         {notice && <p className="tracker-notice" role="status">{notice}</p>}
         {updateError && <p className="tracker-notice" role="alert">{updateError}</p>}
         {error ? <div className="tracker-message" role="alert">
           <p>{error}</p>
           <button type="button" className="tracker-chip" onClick={() => { setError(''); setPipelineError(''); setAttempt(value => value + 1); }}>Try again</button>
         </div> : rows === null ? <p role="status">Loading application activity…</p> :
-          rows.length === 0 && pipeline?.length ? null : rows.length === 0 ? <section className="tracker-message"><h2>No applications yet.</h2>
-            <p>Your first recorded submission will appear here.</p></section> : <>
-            <TrackerChart rows={rows} noResponse={summary?.no_response ?? 0} />
+          rows.length === 0 && (pipeline === null || stages.length) ? null : rows.length === 0 ? <section className="tracker-message"><h2>No applications yet.</h2>
+            <p>Your first recorded submission will appear here.</p>
+            <Link className="primary-button" href="/finder?view=applications">Find jobs</Link></section> : <>
             <p className="sr-only" role="status">{visible.length} {visible.length === 1 ? 'application' : 'applications'} shown.</p>
-            {visible.length > 0 ? <ApplicationList rows={visible} mark={update} busy={busy} /> : <p className="tracker-no-results">No applications with this status.</p>}
+            {visible.length > 0 ? <ApplicationList rows={visible} mark={update} busy={busy} /> : <p className="tracker-no-results">No matching applications.{' '}
+              <button className="tracker-chip" onClick={() => { setQuery(''); setFilter('All'); }}>Clear filters</button></p>}
           </>}
-        <ApplicationTimeline days={summary?.daily ?? []}/>
-        {pipelineError && <p role="alert">{pipelineError}</p>}
-        {pipeline && <ApplicationPipeline items={pipeline} cost={cost}
+        {pipelineError && <p role="alert">{pipelineError}{' '}
+          <button className="tracker-chip" onClick={() => setAttempt(value => value + 1)}>Reload pipeline</button></p>}
+        {pipeline && stages.length > 0 && <ApplicationPipeline items={pipeline} cost={cost}
           review={id => location.assign('/apply?card=' + id)}
           retry={async id => {
             try {
@@ -174,6 +199,8 @@ export default function TrackerPage() {
               setPipelineError(cause instanceof Error ? cause.message : 'Retry failed.');
             }
           }}/>}
+        {!!rows?.length && <TrackerChart rows={rows} noResponse={summary?.no_response ?? 0} />}
+        <ApplicationTimeline days={summary?.daily ?? []}/>
       </main>
     </div>
   );

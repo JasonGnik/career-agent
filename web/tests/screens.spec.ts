@@ -13,7 +13,7 @@ async function capture(page: Page, name: string) {
 test('landing and interview', async ({ page }) => {
   await mockWorkspace(page);
   await page.goto('/');
-  await expect(page.getByRole('link', { name: 'Application review' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Review', exact: true })).toBeVisible();
   await capture(page, '01-landing');
   await page.getByRole('link', { name: 'Start the interview' }).click();
   await expect(page.getByRole('heading', { name: 'Start with your résumé' })).toBeVisible();

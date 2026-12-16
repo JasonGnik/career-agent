@@ -102,7 +102,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     </label>;
   }
 
-  return <form className="settings-panel" onSubmit={submit} onChange={() => setFeedback(undefined)}>
+  return <form id="models" className="settings-panel" onSubmit={submit} onChange={() => setFeedback(undefined)}>
     <h2>Models and API keys</h2>
     {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
     {!accounts && <CliStatus key={settings.model_provider} />}
@@ -119,9 +119,9 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
           </label>
         ))}
       </fieldset>
-      {!provider && <p>Unsupported provider</p>}
+      {!provider && <p>Choose a provider to draft answers.</p>}
       <p>
-        {!accounts && (settings.codex_available ? 'Codex CLI detected.' : 'Codex CLI not found.')}{' '}
+        {!accounts && provider === 'codex' && (settings.codex_available ? 'Codex CLI detected.' : 'Codex CLI not found.')}{' '}
         {provider === 'codex' ? <>
           {!settings.codex_available && <>Install with <code>npm install -g @openai/codex</code>. </>}
           If needed, sign in with <code>codex login --device-auth</code>.
@@ -129,7 +129,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
           : provider === 'openai' ? <>OpenAI model · <code>{settings.openai_model}</code></>
           : <>Anthropic model · <code>{settings.model}</code></>}
       </p>
-      <div className="settings-pair">
+      <div>
         {provider === 'anthropic' && <label>Anthropic API key
           <input name="anthropic_api_key" type="password" autoComplete="new-password" disabled={locked('anthropic_api_key')}
             placeholder={settings.anthropic_key_set ? 'Set' : 'Not set'} />
@@ -139,8 +139,10 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
             placeholder={settings.openai_key_set ? 'Set' : 'Not set'} />
         </label>}
       </div>
-      <p>Keys are stored locally. Leave blank to keep a saved key.</p>
+      {(provider === 'openai' || provider === 'anthropic') &&
+        <p>Leave the key blank to keep your saved key.</p>}
       <h2>Spending limits</h2>
+      {provider !== settings.model_provider && <p>Save settings to switch providers. Testing leaves your active provider unchanged.</p>}
       <div className="settings-pair">
         {dollars('run_cap_usd', 'Per run')}
         {dollars('total_cap_usd', 'Total')}

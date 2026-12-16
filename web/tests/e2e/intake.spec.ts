@@ -246,3 +246,17 @@ test('a letter gets one proposal, then only the reviewed template is saved', asy
   expect(saves).toEqual([template + '\n{name}']);
   expect(calls).toBe(1);
 });
+
+test('skip remaining disclosures preserves existing values without inventing answers', async ({page}) => {
+  const {draft, posts} = await setup(page);
+  draft.tap_step = 'eeo_gender';
+  draft.fields.eeo_veteran = {...contact, label: 'Veteran status'};
+  draft.values = {eeo_veteran: 'Decline to answer'};
+  draft.optional.push('eeo_veteran');
+  draft.missing = [];
+  await page.goto('/interview');
+  await click(page, 'Skip remaining disclosures');
+  await expect(page.getByRole('heading', { name: 'Review your profile' })).toBeVisible();
+  expect(posts).toEqual([{edits: {}, tap_step: 'review'}]);
+  expect(draft.values).toEqual({eeo_veteran: 'Decline to answer'});
+});

@@ -35,20 +35,20 @@ DRAFTS = {
 }
 
 
-def replay(name):
+def replay(name, context):
     if name == 'draft_apply_answers':
         return {'responses': [
             dict(field_id=key, answer=dict(text=text, fact_ids=['missing' if key == 'citation' else 'test']))
             for key, text in DRAFTS.items()
         ]}
     if name == 'check_atomic_claims_batch':
-        lines = ['I tested data imports.', 'I wrote Python checks.', 'I used Rust.',
-                 'I wrote Python checks.', 'I owned the project.', 'I tested data imports.']
+        lines = [unit['line'] for unit in context['units']]
+        assert set(lines) == {'I tested data imports.', 'I wrote Python checks.', 'I used Rust.', 'I owned the project.'}
         return {'units': [
             dict(unit=i, claims=[dict(text=line, basis='candidate', fact_ids=['test'],
-                                      types=['ownership' if i == 4 else 'plain'],
-                                      reason='No Rust evidence.' if i == 2 else 'Cited import work.',
-                                      verdict='unsupported' if i == 2 else 'supported')])
+                                      types=['ownership' if 'owned' in line else 'plain'],
+                                      reason='No Rust evidence.' if 'Rust' in line else 'Cited import work.',
+                                      verdict='unsupported' if 'Rust' in line else 'supported')])
             for i, line in enumerate(lines)
         ]}
     if name == 'recheck_risky_claims':
@@ -67,7 +67,7 @@ def test_answer_replay(monkeypatch):
 
     def generate(messages, tools, system, **kwargs):
         name = tools[0]['name']
-        result = replay(name)
+        result = replay(name, json.loads(messages[0]['content']))
         prompt = system + json.dumps(tools, ensure_ascii=False) + messages[0]['content']
         calls.append((name, len(prompt), len(json.dumps(result))))
         return ModelReply([dict(id=name, type='tool_use', name=name, input=result)])
@@ -120,3 +120,113 @@ def test_minimal_profile_never_inherits_example_attestations(tmp_path):
     assert cfg.needs_sponsorship is None and cfg.work_authorized_us is None
     rows = {row['id']: row['value'] for row in intake(store, LOCAL_SCOPE)['answers']}
     assert not rows['rule:clearance_eligible'] and not rows['rule:travel_amount']
+
+
+def answer_question(call, label, quote):
+    field = FormField(id='why', name='why', label=label, type='textarea', raw_type='textarea', required=True)
+    _, answers, _, _ = write_materials(
+        call, dict(company='Beacon', title='QA Engineer', description=POSTING),
+        [dict(id='qa', key='experience.qa.bullet', quote=quote)], [field], include_letter=False)
+    return answers
+
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_exact_observation_still_requires_full_answer_audit(approved):
+    opening = 'I would like to make it easier for operators to spot gaps in reports.'
+    quote = 'I wrote Python checks for duplicate imports.'
+    calls = []
+
+    def call(step, context):
+        calls.append(step.name)
+        if step.name == 'draft_apply_answers':
+            proposal = dict(text=opening + ' I led every project.', fact_ids=['qa'])
+            return dict(responses=[dict(field_id='why', answer=proposal)])
+        assert step.name == 'check_apply_card'
+        assert context['units'][0]['text'] == opening + ' ' + quote
+        return dict(supported_indices=[0] if approved else [])
+
+    answers = answer_question(call, 'Why are you interested in this position?', quote)
+    assert len(calls) == 2
+    if approved:
+        assert answers['why'].value == opening + ' ' + quote
+        assert answers['why'].needs_review and answers['why'].evidence[0]['quote'] == quote
+    else:
+        assert not answers
+
+
+@pytest.mark.parametrize('label,quote', [
+    ('Why this role?', 'I tested 12 imports.'),
+    ('Why this role?', 'I owned the testing process.'),
+    ('Why this role?', 'Tested imports with Python.'),
+    ('Why this role?', 'I tested imports. My team wrote the checks.'),
+    ('Why this role? Describe the testing methods you used.', 'I tested imports with Python.'),
+])
+def test_edits_risky_quantities_and_specific_requests_keep_semantic_review(label, quote):
+    opening = 'I would like to help detect missing reports.'
+    sentence = quote if '12' in quote or 'owned' in quote else 'I wrote every test.'
+    calls = []
+
+    def call(step, context):
+        calls.append(step.name)
+        if step.name == 'draft_apply_answers':
+            proposal = dict(text=opening + ' ' + sentence, fact_ids=['qa'])
+            return dict(responses=[dict(field_id='why', answer=proposal)])
+        if step.name == 'check_atomic_claims':
+            assert context['line'] == sentence
+            return dict(claims=[dict(text=sentence, types=['plain'], basis='candidate', fact_ids=['qa'],
+                                     reason='Veto', verdict='unsupported')])
+        assert step.name == 'check_apply_card'
+        return dict(supported_indices=[0])
+
+    assert not answer_question(call, label, quote)
+    assert 'check_atomic_claims' in calls
+
+
+def test_repeated_veto_applies_to_every_answer_and_stays_with_its_citation():
+    labels = ['Describe work A.', 'Describe work B.', 'Describe work C.']
+    fields = [FormField(id=k, name=k, label=k, type='textarea', raw_type='textarea', required=True)
+              for k in labels]
+    facts = [dict(id='wrong', quote='I used SQL.'), dict(id='right', quote=FACT)]
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            return dict(responses=[dict(field_id=k, answer=dict(text=FACT, fact_ids=[source]))
+                                   for k, source in zip(labels, ['wrong', 'wrong', 'right'], strict=True)])
+        if step.name == 'check_atomic_claims_batch':
+            assert len(context['units']) == 4
+            return dict(units=[dict(unit=u['unit'], claims=[dict(
+                text=u['line'], types=['plain'], basis='candidate', fact_ids=[key for key in u['eligible_ids'] if key != 'posting'],
+                reason='Checked against the source.',
+                verdict='supported' if 'right' in u['eligible_ids'] else 'unsupported')])
+                for u in context['units']])
+        assert step.name == 'check_apply_card'
+        return dict(supported_indices=[0, 1, 2])
+
+    _, answers, _, _ = write_materials(call, dict(company='Beacon', title='QA Engineer', description=POSTING),
+                                        facts, fields, include_letter=False)
+    assert set(answers) == {labels[2]} and answers[labels[2]].value == FACT
+
+
+@pytest.mark.parametrize('unsupported', [
+    '', 'I have no flight experience. I tested imports.',
+    'I do not have any experience as a pilot. I tested imports.',
+    "I haven't worked in aviation. I tested imports.",
+])
+def test_absent_experience_cannot_be_inferred_or_break_supported_siblings(unsupported):
+    fields = [FormField(id=k, name=k, label=label, type='textarea', raw_type='textarea', required=True)
+              for k, label in [('fit', 'Why this role?'), ('past', 'What did you fly?')]]
+    fact = dict(id='qa', key='experience.qa.bullet', quote='I tested imports.')
+    supported = 'I want to investigate gaps in records. I tested imports.'
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            return dict(responses=[
+                dict(field_id='fit', answer=dict(text=supported, fact_ids=['qa'])),
+                dict(field_id='past', answer=dict(text=unsupported, fact_ids=['qa'])),
+            ])
+        assert step.name == 'check_apply_card'
+        return dict(supported_indices=[0, 1])
+
+    _, answers, _, _ = write_materials(call, dict(company='Beacon', title='QA Engineer', description=POSTING),
+                                        [fact], fields, include_letter=False)
+    assert set(answers) == {'fit'} and answers['fit'].value == supported

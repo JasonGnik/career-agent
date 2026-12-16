@@ -276,3 +276,20 @@ def test_legacy_applications_keep_their_submission_date_and_allow_outcomes(track
     after = tracker_summary(store, SCOPE)
     assert after['no_response'] == 1
     assert after['daily'] == before['daily']
+
+
+def test_history_keeps_outcomes_without_private_materials(tmp_path):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+
+    store = setup(tmp_path)
+    application = prepare_application(store, SCOPE, 'job1')
+    submitted(store, application['id'])
+    client = TestClient(create_app(tmp_path))
+    history = client.get('/applications/history').json()
+    row, = history['applications']
+    assert row['job'] == {'title': 'Project Coordinator', 'company': 'Example'}
+    assert row['events'][-1]['status'] == 'submitted'
+    assert 'text' not in row['events'][-1]['evidence']
+    assert not {'form_preview', 'profile', 'base_resume'} & row.keys()
+    assert history['application_tracker'] == tracker_summary(store, SCOPE)
