@@ -7,11 +7,14 @@ from .application_judgment import normalize, question_category
 from .ats_consent import human_only
 from .ats_drafting import LABELS, _fact
 from .ats_schema import FormField
-from .deck_answers import (ApplyProfile, configured_answer, estimated_salary, load_profile, matching_rule,
+from .deck_answers import (ApplyProfile, confirmed_criteria, confirmed_interview_answer, configured_answer,
+                           estimated_salary, load_profile, matching_rule,
                            private_profile, profile_filename, writable_letter)
+from .deck_profile_answers import education_answer
 from .file_io import atomic_write
 from .deck_defaults import default_file
 from .deck_template import LEGACY_SLOTS, letter_template, template_letter
+from .profile_facts import profile_facts
 
 CONTACT = {
     'first_name': 'First name', 'last_name': 'Last name', 'email': 'Email', 'phone': 'Phone',
@@ -52,7 +55,7 @@ def question_field(record):
     return FormField(id=record['id'], name='', label=record['label'], type='text', raw_type='text', required=True)
 
 
-def answer_rows(store, scope, profile, cfg, private):
+def answer_rows(store, scope, profile, cfg, private, facts):
     for key, label in CONTACT.items():
         if key == 'location' and hasattr(cfg.location, 'city'):
             for part in ('city', 'state', 'country'):
@@ -70,9 +73,22 @@ def answer_rows(store, scope, profile, cfg, private):
     defaults = bundled_rules()
     covered = {pattern for label in QUESTIONS.values() for rules in (cfg.standard_answers, defaults)
                if (rule := matching_rule(normalize(label), rules)) for pattern in rule.match}
+    interview = confirmed_criteria(store, scope)
+    education = [f for f in facts if f['key'].startswith('education.')]
+
+    def saved_answer(field):
+        question = normalize(field.label).rstrip('?.: ')
+        return (confirmed_interview_answer(field, question, interview)
+                or education_answer(field, question, education))
+
     for key, label in QUESTIONS.items():
         rule = matching_rule(normalize(label), cfg.standard_answers)
-        yield row('rule:' + key, label, rule.answer if rule else None, rule.note if rule else '')
+        if rule:
+            yield row('rule:' + key, label, rule.answer, rule.note)
+        else:
+            answer = saved_answer(question_field(dict(id=key, label=label)))
+            yield row('rule:' + key, label, answer.value if answer else None,
+                      answer.reason if answer and answer.needs_review else '')
     extras = 0
     for record in sorted(store.all(scope, 'question_bank'), key=lambda q: (-q['count'], q['id'])):
         field = question_field(record)
@@ -86,6 +102,8 @@ def answer_rows(store, scope, profile, cfg, private):
         rule = matching_rule(q, cfg.standard_answers)
         fact = _fact(field, profile, {}, None, None, record.get('employer', ''))
         value = rule.answer if rule else fact[1] if fact else ''
+        if not rule and not fact and (answer := saved_answer(field)):
+            value = answer.value
         if fact and fact[0].startswith(('profile.has_restrictive_agreement', 'profile.visa_sponsorship.')):
             continue
         yield row('bank:' + record['id'], field.label, value)
@@ -117,12 +135,48 @@ def profile_path(store, scope):
     return private_apply_path(store, profile_filename(store, scope))
 
 
+def interview_rows(store, scope, facts):
+    """Private review only. Never include these rows in employer-facing materials."""
+    from .application_intake import history_fields
+    from .interview_intake import published_values
+    from .interview_schema import FIELDS
+
+    values = published_values(store, scope, facts)
+    hidden = {'skip', 'company_history_tags', 'families.unlisted_action', 'travel.read_range_as', 'years.read_range_as'}
+    if values.get('target_roles'):
+        hidden.update({'families.wanted', 'families.nearby'})
+        settings = store.get(scope, 'settings', 'finder_criteria') or {}
+        adjacent = settings.get('selections', {}).get('include_adjacent')
+        if adjacent is not None:
+            yield dict(row('include_adjacent', 'Include adjacent roles', adjacent), group='Roles')
+    for key, field in {**FIELDS, **history_fields(values)}.items():
+        value = values.get(key)
+        if key in hidden or value is None or value == []:
+            continue
+        options = field['options']
+        if key in ('salary_expectation', 'pay.minimum_annual_usd'):
+            value = f'${value:,}'
+        elif field['kind'] == 'tiers':
+            value = ' → '.join(', '.join(options[p] for p in tier) for tier in value)
+        elif field['kind'] == 'limits':
+            families = FIELDS['families.wanted']['options']
+            levels = FIELDS['levels.keep']['options']
+            value = ', '.join(f"{families[v['family']]} up to {levels[v['max_level']]}" for v in value)
+        elif isinstance(value, list):
+            value = ', '.join(options.get(v, v) for v in value)
+        elif field['kind'] == 'choice':
+            value = options.get(value, value)
+        yield dict(row(key, field['label'], value), group=field['group'])
+
+
 def intake(store, scope):
     private = private_profile(profile_path(store, scope))
     profile, _, cfg = load_profile(store, scope)
     path = template_path(store)
     template = letter_template(path, profile)
-    return dict(answers=list(answer_rows(store, scope, profile, cfg, private)),
+    facts = profile_facts(store, scope)
+    return dict(answers=list(answer_rows(store, scope, profile, cfg, private, facts)),
+                interview=list(interview_rows(store, scope, facts)),
                 template=template)
 
 
@@ -140,7 +194,7 @@ def save_intake(store, scope, key, value):
         fcntl.flock(lock, fcntl.LOCK_EX)
         private = private_profile(path)
         profile, _, cfg = load_profile(store, scope)
-        rows = {r['id']: r for r in answer_rows(store, scope, profile, cfg, private)}
+        rows = {r['id']: r for r in answer_rows(store, scope, profile, cfg, private, profile_facts(store, scope))}
         if key not in rows:
             raise ValueError('This application answer is unavailable. Reload your answers.')
         data = private.model_dump(exclude_unset=True)
@@ -184,7 +238,7 @@ def save_intake(store, scope, key, value):
 def manual_materials(store, scope, card):
     private = private_profile(profile_path(store, scope))
     profile, _, cfg = load_profile(store, scope)
-    rows = answer_rows(store, scope, profile, cfg, private)
+    rows = answer_rows(store, scope, profile, cfg, private, profile_facts(store, scope))
     answers = {r['label']: r['value'] for r in rows if r['value'] and not r['id'].startswith(('salary_', 'bank:'))}
     if band := estimated_salary(cfg):
         answers['Desired salary range'] = f'${band[0]:,}–${band[1]:,}'

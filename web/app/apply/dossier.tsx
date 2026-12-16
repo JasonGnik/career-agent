@@ -64,24 +64,24 @@ export function DossierHeader({job}: {job: Card['job']}) {
 }
 
 function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
+  if (!skills.length) return null;
   return <section className="dossier-row" aria-label={label}>
     <h2 className="g-label">{label}</h2>
     <div className="dossier-chips">
-      {skills.length === 0 && <span className="graphite-detail">Not specified</span>}
       {skills.map(({label, status, evidence, reason}) => <Detail className={status} key={label}
         detail={<><strong>Job posting</strong>{evidence}
           <strong>Profile · {{matched:'Matched', gap:'Gap', neutral:'Unverified'}[status]}</strong>{reason}</>}>
         <b aria-label={status}>{status === 'matched' ? <Check size={13}/> : status === 'gap' ? '!' : '–'}</b>{label}
       </Detail>)}
     </div>
-    {skills.length > 0 && <span className="dossier-count"><b>{skills.filter(s => s.status === 'matched').length}</b>/{skills.length}</span>}
+    <span className="dossier-count"><b>{skills.filter(s => s.status === 'matched').length}</b>/{skills.length}</span>
   </section>;
 }
 
 export function Dossier({job}: {job: Card['job']}) {
   return <>
     <section className="dossier-row"><h2 className="g-label">Brief</h2>
-      <p>{job.brief || job.snapshot?.role_overview || job.snapshot?.duties[0] || 'See the employer posting for role details.'}</p>
+      <p>{job.brief || job.snapshot?.role_overview || job.snapshot?.duties[0] || job.description || 'Open the full posting for role details.'}</p>
     </section>
     <Skills label="Required" skills={job.required_skills}/>
     <Skills label="Preferred" skills={job.preferred_skills}/>

@@ -2,7 +2,7 @@
   --glow: var(--mint, var(--color-success));
   --rail: #26272b;
 }
-.tap-segment, .role-entry, .role-chips, .start-options, .sample-controls, .week-stepper, .tap-calendar > div {
+.tap-segment, .role-entry, .role-chips, .start-options, .sample-controls, .tap-stepper, .tap-calendar > div {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -117,8 +117,9 @@
 .pay-digits { display: flex; font-size: clamp(46px, 11vw, 92px); color: var(--glow); }
 .pay-digits > span { display: grid; overflow: hidden; }
 .pay-digits > span > span { grid-area: 1 / 1; }
-.week-stepper { gap: 16px; font: 500 20px var(--font-mono), monospace; }
-.tap :is(.week-stepper, .tap-calendar, .sample-controls) button:not(.pill) {
+.tap-stepper { gap: 16px; font: 500 20px var(--font-mono), monospace; }
+.tap-stepper .tap-amount { width: 9ch; text-align: center; font-size: clamp(28px, 8.5vw, 58px); }
+.tap :is(.tap-stepper, .tap-calendar, .sample-controls) button:not(.pill) {
   width: 44px;
   height: 44px;
   padding: 0;

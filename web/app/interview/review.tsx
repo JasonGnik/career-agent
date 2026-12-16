@@ -50,7 +50,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
         setEditing(undefined);
         if (filter === 'skipped' && !next.skipped.length ||
           filter === 'required' && !next.missing.length && !Object.keys(next.issues).length) setFilter('all');
-      } else if (next.confirmed) router.push('/apply');
+      } else if (next.confirmed) router.push('/finder?view=applications');
       else setError('Your draft changed. Check the remaining fields before confirming.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not save. Try again.');
@@ -68,7 +68,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
     <aside>
       <a href="#interview"><ArrowLeft size={16} /> Back to interview</a>
       <h1>Review your profile</h1>
-      <p>Check your search criteria and application answers. Confirm to use them in Finder and Apply.</p>
+      <p>Check your search criteria and application answers. Confirm to see your search plan.</p>
       <InterviewCost data={data} />
       <label className="review-search"><Search size={16} />
         <input type="search" value={search} aria-label="Search profile" placeholder="Search profile"
@@ -94,7 +94,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       </select>}
       {!!data.skipped.length && <small>You can add skipped details here. Optional fields can stay blank.</small>}
       <button className="primary-button" disabled={busy || !!required.size} onClick={() => save()}>
-        Confirm profile &amp; open Apply <ArrowRight size={16} />
+        Confirm profile &amp; see plan <ArrowRight size={16} />
       </button>
       {!editing && error && <p role="alert">{error}</p>}
       <a href="#missing">Job questions and confirmations <ArrowRight size={15} /></a>

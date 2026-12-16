@@ -19,7 +19,7 @@ export type Progress = {
   cursor: number; stage: Stage; latest: string; reasons: Record<string, number>; branches: Record<string, Snapshot>; rewriteCost: number; totals?: Totals;
 };
 export function emptyProgress(): Progress {
-  return { cursor: 0, stage: 'Starting', latest: 'Waiting for the worker.', reasons: {}, branches: {}, rewriteCost: 0 };
+  return { cursor: 0, stage: 'Starting', latest: 'Starting your search…', reasons: {}, branches: {}, rewriteCost: 0 };
 }
 
 function activity(e: FinderEvent) {

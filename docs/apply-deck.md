@@ -1,8 +1,14 @@
 # Finder to application review
 
-Choose **Find jobs** on the home page to edit your search criteria, including how many jobs to find. **Save criteria** stores the settings for later. **Find new jobs** starts a search with the criteria on screen. Open **Application review** when the search ends. The worker queues results for preparation even if you close the page. Opening Application review also queues eligible older jobs. Supported forms enter the Yes/No stack once prepared. The application pipeline gives access to specific review cards and earlier decisions. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
+Start the interview, upload your résumé and confirm your profile. **Plan** shows the roles, filters, sources and daily review pace. The first estimate uses the [30-day search sample](finder-scoring-supply.md#10-live-run-after-those-decisions-2-dec-2026-run-3a58762c) and scales down for shorter windows. Later visits show the last search count. Choose **Edit criteria** to adjust the search or **Start search** to begin. Finder saves matches beyond your chosen review pace of 1 to 1,000 jobs per day or week.
 
-`/finder/label` saves evaluation labels independently. Application review prioritizes labeled yeses and leaves labeled nos out of the review queue. Finder's regular **Yes** can still save a job and queue preparation.
+**Apply** opens when the search finds jobs. Choose **Yes** to proceed or **No** to skip a job. A job may need another answer or your approval of a draft. Dry runs never submit. **Setup** shows the confirmed interview alongside editable application answers. **Tracker** shows progress and manual steps.
+
+Use **Import my letter** during the interview or in **Setup**. Paste text or upload a PDF, DOCX, TXT or Markdown file. **Find swaps** sends the letter to your configured model once. **Mark manually** works offline. Check the highlighted text and choose **Edit swaps** to change it. **Confirm template** saves your version. Each job then fills `{company}`, `{role}`, `{name}` and the `{why_team}` sentence locally.
+
+The worker queues results for preparation even if you close the page. Opening Application review also queues eligible older jobs. Supported forms enter the Yes/No stack once prepared. The application pipeline gives access to specific review cards and earlier decisions. Start the local worker with `cd backend && uv run python3 -m career_agent.worker`. The worker and API must point at the same private `CAREER_DATA_DIR`.
+
+`/finder/label` saves evaluation labels independently. Application review prioritizes labeled yeses and leaves labeled nos out of the review queue.
 
 Fresh Finder settings select Chicago, the San Francisco Bay Area and New York City in that order, with a 30-day search window. Within each label group, the deck orders prepared cards by the selected locations and gives postings within the preferred age window priority within each location. The fresh preference is seven days. Edit these settings in Finder. Startups are eligible by default and **Prefer startups** is off. Existing saved Finder criteria take precedence over these defaults.
 

@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { TopBar } from './shell';
 
 export default function LandingPage() {
-  const [firstVisit, setFirstVisit] = useState(false);
+  const [firstVisit, setFirstVisit] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
     api<{ started: boolean }>('/profile/intake/status', { signal: controller.signal })
@@ -15,20 +15,20 @@ export default function LandingPage() {
     return () => controller.abort();
   }, []);
   const interview = { href: '/interview', label: 'Start the interview' };
-  const finder = { href: '/finder?view=applications', label: 'Find jobs' };
-  const [primary, secondary] = firstVisit ? [interview, finder] : [finder, interview];
+  const finder = { href: '/finder?view=applications', label: 'See search plan' };
+  const primary = firstVisit ? interview : finder;
   return (
     <>
       <TopBar context={<nav className="home-nav" aria-label="Workspace">
-        <Link href="/finder">Finder</Link><Link href="/finder/label">Label jobs</Link><Link href="/apply">Application review</Link><Link href="/tracker">Tracker</Link><Link href="/settings">Settings</Link>
+        <Link href={finder.href}>Plan</Link><Link href="/apply">Application review</Link><Link href="/tracker">Tracker</Link><Link href="/settings">Settings</Link>
       </nav>} />
       <main className="landing">
         <div className="hero-copy">
           <h1>Applications,<br />without the slog.</h1>
-          <p>Set your search criteria and choose how much to review before applying.</p>
+          <p>Start with your résumé. I’ll find matching jobs and prepare applications for you to review.</p>
           <div className="hero-actions">
             <Link className="primary-button" href={primary.href}>{primary.label}</Link>
-            <Link className="queue-link" href={secondary.href}>{secondary.label}</Link>
+            {!firstVisit && <Link className="queue-link" href={interview.href}>Update interview</Link>}
           </div>
         </div>
       </main>

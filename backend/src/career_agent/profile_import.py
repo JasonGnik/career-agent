@@ -390,7 +390,8 @@ def _education(lines, emit):
 
 def read_document(data: bytes, filename: str, source_kind: str, *, preserve_layout=False) -> str:
     suffix = Path(filename).suffix.lower()
-    formats = {'resume': {'.pdf', '.docx', '.txt', '.md', '.markdown'}, 'linkedin': {'.pdf'}}
+    documents = {'.pdf', '.docx', '.txt', '.md', '.markdown'}
+    formats = {'resume': documents, 'cover_letter': documents, 'linkedin': {'.pdf'}}
     if suffix not in formats.get(source_kind, set()):
         raise ValueError('Upload a PDF, DOCX, TXT or Markdown resume, or a LinkedIn PDF export.')
     return _read_document(data, suffix, source_kind, preserve_layout=preserve_layout)

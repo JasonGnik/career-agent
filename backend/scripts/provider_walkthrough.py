@@ -26,6 +26,9 @@ BASE = 'http://127.0.0.1:3012'
 
 
 def reply(tool):
+    if tool == 'mark_swaps':
+        return dict(swaps=[dict(quote=quote, occurrence=1, token=token) for quote, token in
+                           [('Canopy', 'company'), ('Designer', 'role'), ('Taylor Placeholder', 'name')]])
     if tool == 'propose_profile':
         return proposed_answers()
     if tool == 'draft_apply_answers':
@@ -106,12 +109,62 @@ def proposed_answers():
     }, skipped=[])
 
 
-def walkthrough(page, store, evidence):
+def review_matches(page, store, shot, started):
+    from functools import partial
+    from career_agent.apply_deck import execute_deck
+    from career_agent.deck_offline import fixture_with_letter
+    from career_agent.finder.runtime import run_finder
+    from career_agent.worker import tick
+
+    expect(page.get_by_text('reviews per day')).to_contain_text('20')
+    page.get_by_role('button', name='Start search').click()
+    expect(page.get_by_role('heading', name='Finding jobs')).to_be_visible()
+    shot('04-search')
+    with (patch('career_agent.finder.queue.run_live', partial(run_finder, dry_run=True)),
+          patch('career_agent.deck_freshness.posting_live', return_value=True)):
+        assert tick(store)[0]
+    page.wait_for_url('**/apply')
+    for _ in range(2):
+        run = store.claim()
+        assert run and run['payload']['stage'] == 'prepare'
+        card = execute_deck(store, run, reader=fixture_with_letter)
+        assert card['status'] == 'ready', card.get('reason')
+        assert card['job']['company'] in card['letter'] and card['job']['title'] in card['letter']
+    article = page.get_by_role('article')
+    expect(article).to_be_visible(timeout=12000)
+    elapsed = time.monotonic() - started
+    print(f'Home to first prepared match: {elapsed:.1f}s', flush=True)
+    assert elapsed < 180
+    shot('05-application')
+    for label, action in [('No', 'reject'), ('Yes — Apply', 'accept')]:
+        with page.expect_response(re.compile(r'/decision$')) as response:
+            article.get_by_role('button', name=label, exact=True).click()
+        assert response.value.ok
+        body = response.value.request.post_data_json
+        assert body['action'] == action and not body['live']
+        page.wait_for_timeout(500)
+        shot('06-' + action)
+    page.reload()
+    page.get_by_role('button', name='Review tools').click()
+    expect(page.get_by_label('Email', exact=True)).to_have_value('taylor@example.test')
+    shot('07-setup')
+    page.get_by_text(re.compile('^Interview answers ·')).click()
+    shot('08-answers')
+    states = {row['status'] for row in store.all(SCOPE, 'apply_card')}
+    assert 'rejected_by_user' in states and 'filling' in states, states
+    assert not store.all(SCOPE, 'submission_attempt')
+    assert not any(row.get('status') == 'submitted' for row in store.all(SCOPE, 'application'))
+
+
+def walkthrough(page, store, evidence, flow):
     def click(name):
         page.get_by_role('button', name=name, exact=True).click()
 
     def shot(name):
+        page.wait_for_timeout(300)
         page.screenshot(path=evidence / f'{name}.png', full_page=True)
+        if flow:
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), name
         print(name, flush=True)
 
     def draft(provider):
@@ -135,24 +188,31 @@ def walkthrough(page, store, evidence):
         shot(f'apply-{provider}')
 
     page.set_default_timeout(6000)
-    page.goto(BASE + '/interview')
-    expect(page.get_by_role('heading', name='Start with your résumé')).to_be_visible()
-    expect(page.get_by_role('link', name='Skip to manual')).to_be_visible()
-    shot('01-no-key')
     source = b'Taylor Placeholder\ntaylor@example.test\n3125550123\n2 years of experience\nBuilt a sample reporting tool.\nSkills: SQL'
-    page.get_by_label('Resume file').set_input_files(dict(
-        name='resume.txt', mimeType='text/plain', buffer=source))
-    expect(page.get_by_text('resume.txt')).to_be_visible()
-    page.get_by_role('link', name='Skip to manual').click()
-    expect(page.get_by_role('button', name=re.compile('taylor@example.test'))).to_be_visible()
-    assert store.get(SCOPE, 'settings', 'finder_profile') is None
-    shot('01-manual')
+    if not flow:
+        page.goto(BASE + '/interview')
+        expect(page.get_by_role('heading', name='Start with your résumé')).to_be_visible()
+        expect(page.get_by_role('link', name='Skip to manual')).to_be_visible()
+        shot('01-no-key')
+        page.get_by_label('Resume file').set_input_files(dict(
+            name='resume.txt', mimeType='text/plain', buffer=source))
+        expect(page.get_by_text('resume.txt')).to_be_visible()
+        page.get_by_role('link', name='Skip to manual').click()
+        expect(page.get_by_role('button', name=re.compile('taylor@example.test'))).to_be_visible()
+        assert store.get(SCOPE, 'settings', 'finder_profile') is None
+        shot('01-manual')
     page.goto(BASE + '/settings')
     page.get_by_role('radio', name='Anthropic').check()
     page.get_by_label('Anthropic API key').fill('valid-fixture')
     click('Save settings')
     expect(page.get_by_text('Settings saved')).to_be_visible()
-    page.goto(BASE + '/interview')
+    started = time.monotonic()
+    if flow:
+        page.goto(BASE)
+        page.get_by_role('link', name='Start the interview').click()
+        shot('01-resume')
+    else:
+        page.goto(BASE + '/interview')
     page.get_by_label('Resume file').set_input_files(dict(
         name='updated.txt', mimeType='text/plain', buffer=source))
     expect(page.get_by_text('updated.txt')).to_be_visible()
@@ -196,11 +256,21 @@ def walkthrough(page, store, evidence):
     advance('How many people', 'None')
     advance('What’s your highest', 'Bachelor’s')
     advance('How recent')
-    advance('How many jobs', 'Per week')
+    advance('How many jobs', 'Per day' if flow else 'Per week')
     pace = page.get_by_role('slider', name='Jobs to review')
     pace.press('Shift+ArrowRight')
     pace.press('Shift+ArrowRight')
+    if flow:
+        shot('02-pace')
     advance('Use this letter', 'Yes, use it')
+    if flow:
+        click('Import my letter')
+        page.get_by_label('Your letter').fill('Dear Canopy, I’m applying for Designer.\n\nTaylor Placeholder')
+        click('Find swaps')
+        expect(page.get_by_role('dialog').get_by_text('{company}', exact=True)).to_be_visible()
+        shot('02-letter')
+        click('Confirm template')
+        expect(page.get_by_role('dialog')).to_be_hidden()
     for topic in ('gender', 'race', 'ethnicity', 'Hispanic or Latino', 'protected veteran', 'disability'):
         advance(topic)
     click('Review profile')
@@ -214,8 +284,12 @@ def walkthrough(page, store, evidence):
     page.reload()
     expect(page.get_by_role('button', name=re.compile('^Extra years 4'))).to_be_visible()
     shot('01-review')
-    click('Confirm profile & open Apply')
-    page.wait_for_url('**/apply')
+    click('Confirm profile & see plan')
+    page.wait_for_url('**/finder?view=applications')
+    expect(page.get_by_role('button', name='Start search')).to_be_enabled()
+    shot('03-plan')
+    if flow:
+        return review_matches(page, store, shot, started)
     assert store.get(SCOPE, 'settings', 'finder_profile')['criteria']['years']['stretch'] == 4
     page.goto(BASE + '/settings')
     page.get_by_role('radio', name='Codex CLI').check()
@@ -309,14 +383,24 @@ else:
               patch.object(httpx2.HTTPTransport, 'handle_request', anthropic_request),
               patch.object(socket.socket, 'connect', side_effect=AssertionError('Unexpected socket')),
               sync_playwright() as pw):
+            flow = sys.argv[2] if len(sys.argv) > 2 else None
+            viewport = {'width': 390, 'height': 844} if flow == 'mobile' else {'width': 1440, 'height': 960}
             browser = pw.chromium.launch(headless=True)
-            page = browser.new_page(viewport={'width': 1440, 'height': 960})
+            context = browser.new_context(viewport=viewport, service_workers='block',
+                                          has_touch=flow == 'mobile', is_mobile=flow == 'mobile',
+                                          record_video_dir=evidence if flow else None, record_video_size=viewport)
+            context.tracing.start(screenshots=True, snapshots=True)
+            page = context.new_page()
             try:
-                walkthrough(page, app.state.store, evidence)
+                walkthrough(page, app.state.store, evidence, flow)
             except Exception:
                 page.screenshot(path=evidence / 'failure.png', full_page=True)
                 raise
             finally:
+                context.tracing.stop(path=evidence / 'trace.zip')
+                context.close()
+                if flow:
+                    page.video.path().rename(evidence / 'flow.webm')
                 browser.close()
     finally:
         web.terminate()

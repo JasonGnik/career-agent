@@ -51,10 +51,10 @@ body:has(.tap) { background: #0b0b0c; }
 .tap .pill[aria-pressed=true] { background: var(--mint); border-color: var(--mint); color: #0b0b0c; }
 .tap .pill b { font: 500 12px/21px var(--font-mono), monospace; min-width: 21px; border-radius: 50%; background: #0b0b0c; color: var(--mint); }
 .tap button, .tap .upload { transition: translate .16s, scale .16s, box-shadow .16s, background-color .16s, color .16s; }
-@media (hover:hover) {
+@media (hover:hover) and (prefers-reduced-motion: no-preference) {
   .tap button:enabled:hover, .tap .upload:hover { translate: 0 -1px; box-shadow: 0 0 0 1px var(--mint); }
 }
-.tap button:enabled:active, .tap .upload:active { scale: .96; }
+@media (prefers-reduced-motion: no-preference) { .tap .upload:active { scale: .96; } }
 .tap-grid { display: grid; gap: 16px; grid-template-columns: repeat(2,minmax(0,1fr)); }
 .tap-grid label { color: var(--color-muted); }
 .tap-grid label:first-child { grid-column: 1 / -1; }

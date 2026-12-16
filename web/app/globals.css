@@ -62,3 +62,55 @@ button:disabled { cursor: default; }
 .account-form [role=alert] { color: var(--color-danger); }
 .account-menu, .account-form button[type=button] { background: none; border: none; color: var(--color-copy); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .account-menu { margin-left: auto; }
+
+:root {
+  --mint: #9fe6c3;
+  --color-primary: var(--mint);
+  --color-accent: var(--mint);
+  --color-success: var(--mint);
+}
+.flow-label, .plan-criteria dt, .answer-groups summary {
+  font: 500 12px/1.5 var(--font-mono), monospace;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--mint);
+}
+.primary-button, .command-bar nav a, .home-nav a, .brand, button { border-radius: 999px; }
+.command-bar nav, .home-nav { gap: 2px; }
+.command-bar nav a, .home-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  line-height: 1.2;
+  padding-inline: clamp(6px, 1vw, 14px);
+  border: 0;
+  color: var(--color-muted);
+  text-decoration: none;
+}
+.command-bar nav a:is(:hover,[aria-current]), .home-nav a:hover { color: var(--mint); background: #9fe6c310; }
+.brand-mark { color: var(--mint); }
+.primary-button:is(a,:enabled):hover { background: #b5f4d6; }
+@media (hover:hover) {
+  body :is(button:enabled, nav a, .brand, a.primary-button, summary, [role=button]):hover {
+    box-shadow: 0 0 0 1px var(--mint) !important;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, nav a, .brand, .primary-button, summary, [role=button]) {
+    transition: translate 160ms ease, scale 140ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  }
+  @media (hover:hover) {
+    :is(button:enabled, nav a, .brand, .primary-button, summary, [role=button]):hover { translate: 0 -1px; }
+  }
+  :is(button:enabled, nav a, .brand, .primary-button, summary, [role=button]):active { scale: .96; }
+}
+@keyframes arrive {
+  from { opacity: 0; translate: 0 8px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes arrive { from { opacity: 0; } }
+}
+.search-plan, .finder-form, .dossier-heading, .review-setup[open], .graphite-empty, .profile-review {
+  animation: arrive 220ms cubic-bezier(.22,1,.36,1);
+}
