@@ -61,6 +61,8 @@ def _workable_salary(value: object) -> str | None:
 def _workable(token, transport):
     page = _read(f'https://apply.workable.com/api/v1/widget/accounts/{token}?details=true', transport)
     for row in page['jobs']:
+        if row.get('isInternal') or row.get('state', 'published') != 'published':
+            continue
         code = row.get('shortcode')
         if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9]{5,32}', code):
             continue

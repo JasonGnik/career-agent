@@ -11,7 +11,7 @@ from threading import Thread
 from pathlib import Path
 from .store import Store
 from .provider_retry import draft
-from .finder.queue import execute_finder
+from .finder.queue import execute_finder, maintain_pools
 from .harness import execute
 from .research import execute_research
 from .writing import execute_writing
@@ -103,6 +103,7 @@ def main():
             if not executed:
                 if time.monotonic() >= next_maintenance_check:
                     maintain_due(store)
+                    maintain_pools(store)
                     next_maintenance_check = time.monotonic() + 300
                 time.sleep(0.5)
 

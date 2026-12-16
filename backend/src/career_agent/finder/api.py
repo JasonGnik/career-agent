@@ -15,7 +15,8 @@ from .dossier import dossier
 from .outcome import feed_warning, finished_outcome
 from .profile import NO_PROFILE, profile_summary
 from .options import ROUTES, Selections, migrate, options
-from .queue import engine_criteria, enqueue, latest_run, saved_settings, stored_settings
+from .pool import active_ids, pace
+from .queue import refill, engine_criteria, enqueue, latest_run, saved_settings, stored_settings
 from .labels import batch_view, default_csv, load_batch, record_label
 from .ranking import preferences_view, toggle_signal
 from .runtime import live_status
@@ -45,10 +46,15 @@ def run_view(store, scope, row):
     message = {'interrupted': 'The worker stopped before the run finished', 'running': 'Searching'}.get(
         row['status'], row['summary'])
     outcome = preview = None
+    with store.db() as db:
+        pool = active_ids(db, scope)
+        target = row.get('pool_target') or 2 * pace(db, scope)
     if row['status'] not in ('queued', 'running'):
         with store.db() as db:
+            ids = json.dumps(list(pool)) if pool is not None else None
             saved = db.execute("""SELECT posting FROM finder_jobs WHERE scope=? AND run_id=? AND status!='skipped'
-                                  ORDER BY id DESC LIMIT 1""", (scope, row['id'])).fetchone()
+                                  AND (? IS NULL OR id IN (SELECT value FROM json_each(?)))
+                                  ORDER BY id DESC LIMIT 1""", (scope, row['id'], ids, ids)).fetchone()
             if saved:
                 job = json.loads(saved['posting'])
                 if not rejection(record(job), engine_criteria(saved_settings(store, scope)), datetime.now(timezone.utc).date()):
@@ -68,7 +74,7 @@ def run_view(store, scope, row):
             message = notice if row['status'] == 'completed' else ' '.join(filter(None, (message, notice)))
     return {'id': row['id'], 'status': row['status'], 'message': message, 'outcome': outcome,
             'preview': preview, 'preparation': row.get('preparation'),
-            'target_count': row['criteria']['target_count'], 'target_roles': row['criteria']['target_roles'],
+            'pool_count': len(pool or ()), 'target_count': target, 'target_roles': row['criteria']['target_roles'],
             'routes': row['criteria']['enabled_routes']}
 
 
@@ -209,6 +215,7 @@ def finder_router(store, scope):
                 save_finder_job(backlog, job_id, body.note)
             else:
                 backlog.mark(job_id, body.feedback, body.note, status, backlog_only=True)
+                refill(store, scope)
         except ValueError as exc:
             raise HTTPException(404, 'Job is no longer in this Finder backlog') from exc
         return {'id': job_id, 'status': status, 'feedback': body.feedback}

@@ -44,7 +44,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     run = commands.add_parser('run')
     run.add_argument('--criteria', type=Path, required=True)
-    run.add_argument('--check-links', action='store_true', help='Check each surviving public posting before saving')
+    run.add_argument('--check-links', action='store_true', help='Retired. Live searches always verify postings.')
     mark = commands.add_parser('mark')
     mark.add_argument('id', type=int)
     mark.add_argument('feedback', choices=['yes', 'no'])
@@ -107,7 +107,7 @@ def main(argv=None):
     run_id = ident()
     if args.dry_run:
         print('Offline demo · synthetic employers and local rules · $0 spend')
-    ranked, summary = run_finder(store, scope, run_id, criteria, dry_run=args.dry_run, check_links=args.check_links)
+    ranked, summary = run_finder(store, scope, run_id, criteria, dry_run=args.dry_run)
     report(ranked, summary)
     return 2 if summary['stop_reason'] in ('failed', 'budget_stop') else 0
 

@@ -14,8 +14,11 @@ test('No refreshes review order and explains how skips changed the rank score', 
     form: {fields: [{id: 'city', type: 'text', label: 'City', required: false, options: []}]},
     job: {company: 'Studio', title, location: 'Remote', url: 'https://jobs.lever.co/studio/' + i, overall: 79},
   }));
+  let refill = {id:'refill', status:'running', pool_count:2, target_count:6};
+  await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:refill.status}}));
   await page.route('**/api/apply-deck', route => route.fulfill({json: {
-    cards, counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false,
+    cards, counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false, version:refill.status,
+    finder_run:cards.length < 3 ? refill : null,
   }}));
   await page.route('**/api/apply-deck/1/decision', route => {
     expect(route.request().postDataJSON()).toMatchObject({action: 'reject', note: ''});
@@ -30,6 +33,12 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await expect(posting.getByText('Level unknown')).toBeVisible();
   await page.getByRole('button', {name: 'No', exact: true}).click();
   await expect(posting.getByRole('heading', {name: 'Designer'})).toBeVisible();
+  await page.getByRole('button', {name:'Review tools'}).click();
+  await expect(page.getByText(/2 of 6 found/)).toBeVisible();
+  refill = {...refill, status:'completed', pool_count:5};
+  await expect(page.getByText('Search complete · 5 of 6 found')).toBeVisible();
+  await expect(page.getByRole('button', {name:'Find with saved criteria'})).toBeEnabled();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', {name: 'Next card'}).click();
   await expect(posting.getByRole('heading', {name: 'Data Analyst II'})).toBeVisible();
   await page.keyboard.press('j');
@@ -570,7 +579,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   const holdPrep = new Promise<void>(resolve => {releasePrep = resolve;});
   await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:searchStatus}}));
   await page.route('**/api/apply-deck', r => r.fulfill({json:{version:searchStatus, cards, counts:{}, found_jobs:[{id:8, title:'An old job', company:'Example Studio', status:'skipped'}], unprepared,
-    finder_run:searchStatus ? {id:'search', status:searchStatus} : null, submit_enabled:false, cost_usd:0}}));
+    finder_run:searchStatus ? {id:'search', status:searchStatus, target_count:100, pool_count:searchStatus === 'running' ? 72 : 100} : null, submit_enabled:false, cost_usd:0}}));
   await page.route('**/api/apply-deck/prepare', async r => {
     expect(r.request().method()).toBe('POST');
     await holdPrep;
@@ -607,10 +616,11 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   const find = page.getByRole('button', {name:'Find with saved criteria'});
   await Promise.all([page.waitForResponse('**/api/apply-deck'), find.click()]);
   await expect(find).toBeDisabled();
-  await expect(page.getByText('Searching with your saved criteria…')).toBeVisible();
+  await expect(page.getByText('Searching with your saved criteria… · 72 of 100 found')).toBeVisible();
   searchStatus = 'completed';
   cards.splice(0, 1, first, makeCard(2,'Engineer'), makeCard(3,'Analyst'));
   await expect(find).toBeEnabled();
+  await expect(page.getByText('Search complete · 100 of 100 found')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', {name:'Designer', exact:true})).toBeVisible();
   await page.locator('article[aria-busy]').focus();

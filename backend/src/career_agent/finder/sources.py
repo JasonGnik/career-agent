@@ -21,9 +21,12 @@ class BranchBudget:
     event: Callable
     end_reason: str | None = None
     priority: Callable[[JobRecord], float] | None = None
+    page_done: Callable | None = None
 
     def ordered(self, jobs):
-        return sorted(jobs, key=self.priority, reverse=True) if self.priority else jobs
+        yield from sorted(jobs, key=self.priority, reverse=True) if self.priority else jobs
+        if self.page_done:
+            self.page_done()
 
 
 class JobSource(Protocol):

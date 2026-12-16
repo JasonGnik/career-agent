@@ -9,6 +9,9 @@ export const stages = ['Starting', 'Searching', 'Ranking', 'Done'] as const;
 export type Stage = typeof stages[number];
 
 export const active = (run: FinderRun) => run.status === 'queued' || run.status === 'running';
+export function poolProgress(run: Pick<FinderRun, 'pool_count' | 'target_count'>) {
+  return run.pool_count == null ? null : `${run.pool_count} of ${run.target_count} found`;
+}
 export function zero(): FinderCounts {
   return { scanned: 0, judge_invalid: 0, jobs_found: 0, dedupe_skips: 0, filter_rejects: 0, judged: 0, unique: 0, passed_filter: 0,
     good_saved: 0, llm_usd: 0, held_usd: 0 };
@@ -24,15 +27,15 @@ export function emptyProgress(): Progress {
 
 function activity(e: FinderEvent) {
   const branch = [routes[e.route || ''], e.title_variant].filter(Boolean).join(' · ');
-  const job = [e.company, e.job_title].filter(Boolean).join(', ');
-  const action: Record<string, string> = { found: 'found', save: 'saved',
-    filter_reject: 'filtered', judge: 'scored', judge_started: 'checking',
-    judge_invalid: 'unreadable judgment for' };
-  if (e.kind === 'dedupe_skip') return branch + ' — ' + (e.reason || 'already considered') + (job ? ' · ' + job : '');
-  if (action[e.kind] && job) return branch + ' — ' + action[e.kind] + ' ' + job
+  if (e.kind === 'dedupe_skip') return branch + ' — ' + (e.reason || 'already considered');
+  if (e.kind === 'filter_reject') return branch + ' — ' + (e.reason || 'filtered');
+  if (e.kind === 'found') return branch + ' — checking a listing';
+  if (e.kind === 'judge_invalid') return branch + ' — unreadable judgment';
+  if (e.kind === 'save') return branch + ' — saved ' + [e.company, e.job_title].filter(Boolean).join(', ')
     + (e.posting_level ? ' · ' + levelLabel(e.posting_level) : '');
   if (e.kind === 'search' || e.kind === 'branch_start') return branch + ' — searching';
   if (e.kind === 'feed_fetch') return branch + ' — reading employer listings';
+  if (e.kind === 'unavailable') return 'Removed an unavailable posting.';
   if (e.kind === 'rewrite_started') return 'Preparing search terms.';
   if (e.kind === 'rewrite') return 'Searching ' + (e.titles?.length ?? 0) + ' titles.';
   if (e.kind === 'rank_started') return 'Ranking the backlog.';
@@ -47,7 +50,7 @@ function branchState(e: FinderEvent, prior?: Snapshot): Snapshot {
     const reason = (e.reason || e.error_type || '').replaceAll('_', ' ');
     status = (e.kind === 'branch_error' || ['failed', 'budget stop'].includes(reason) ? 'stopped' : 'done')
       + (reason ? ' · ' + reason : '');
-  } else if (prior?.done) return prior;
+  } else if (prior?.done) return {...prior, counts, updated:e.id};
   else if (e.kind === 'branch_start') status = 'starting';
   else if (e.kind === 'judge_started') status = 'judging';
   else if (e.kind === 'save') status = 'saved +' + counts.good_saved;

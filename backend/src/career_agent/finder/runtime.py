@@ -4,7 +4,8 @@ from ..store import Store
 from .graph import Finder
 from .seed_boards import known_boards
 from .profile import NO_PROFILE, profile_summary
-from .sources import link_ok, source_registry
+from .sources import source_registry
+from .probe import is_live
 
 DEMO_SCOPE = 'finder-demo'
 
@@ -33,17 +34,18 @@ def require_profile(store, scope):
     return facts
 
 
-def run_live(store, scope, run_id, criteria, *, check_links=False):
+def run_live(store, scope, run_id, criteria):
     require_live()
     facts = require_profile(store, scope)
     sources = source_registry(history=lambda: known_boards(store, scope))
-    return Finder(store, scope, run_id, criteria, sources,
-                  check_link=link_ok if check_links else None, facts=facts).run()
+    if 'linkedin_guest_search' in sources:
+        sources['linkedin_guest_search'].disabled_reason = 'LinkedIn guest searches are disabled.'
+    return Finder(store, scope, run_id, criteria, sources, verify=is_live, facts=facts).run()
 
 
-def run_finder(store, scope, run_id, criteria, *, dry_run, check_links=False):
+def run_finder(store, scope, run_id, criteria, *, dry_run):
     if not dry_run:
-        return run_live(store, scope, run_id, criteria, check_links=check_links)
+        return run_live(store, scope, run_id, criteria)
     from .demo import Demo
     demo = Demo(criteria)
     return Finder(store, scope, run_id, criteria, demo.sources()).run()

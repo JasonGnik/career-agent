@@ -64,7 +64,8 @@ function Finder() {
         if (ctrl.signal.aborted) return;
         progress = applyEvents(progress, batch.events);
         setView(progress); setError('');
-        if (plan && !active(batch.run) && (batch.run.outcome?.saved || batch.run.preparation?.picked)) {
+        const hasMatches = batch.run.pool_count ?? batch.run.outcome?.saved;
+        if (plan && !active(batch.run) && (hasMatches || batch.run.preparation?.picked)) {
           router.push('/apply');
           return;
         }

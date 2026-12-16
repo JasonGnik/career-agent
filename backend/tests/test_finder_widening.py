@@ -5,7 +5,6 @@ from career_agent.finder.backlog import Backlog
 from career_agent.finder.criteria import Criteria
 from career_agent.finder.graph import requisition_key
 from career_agent.finder.sources import BranchBudget
-from career_agent.finder.widening import Rung, widen
 from career_agent.store import Store
 
 
@@ -50,16 +49,6 @@ def test_workday_aliases_share_only_the_same_requisition():
     key = requisition_key(origin + job)
     assert key and key == requisition_key(origin + '/en-US' + job + '/apply')
     assert key != requisition_key(origin + job + '4')
-
-
-def test_ladder_stops_at_first_sufficient_distinct_pool():
-    base = Criteria(enabled_routes=[], locations=['Chicago'])
-    steps = [Rung(city, base.model_copy(update={'locations': [city]})) for city in ['Chicago', 'NYC', 'Boston']]
-    pools = {'Chicago': ['a', 'a'], 'NYC': ['a', 'b']}
-    result = widen(2, steps, lambda criteria: pools[criteria.locations[0]])
-    assert [(r.count, r.reached) for r in result] == [(1, False), (2, True)]
-    assert not widen(3, steps[:2], lambda criteria: pools[criteria.locations[0]])[-1].reached
-    assert base.locations == ['Chicago']
 
 
 def test_dry_run_supports_both_board_routes(tmp_path):

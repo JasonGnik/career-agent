@@ -14,7 +14,8 @@ export function RunOutcome({ run }: { run: FinderRun | null }) {
   if (!run) return null;
   const result = run.outcome;
   return <>
-    {result && <p className="finder-run-summary" aria-label="Search summary">Scanned {number.format(result.scanned)} {result.scanned === 1 ? 'job' : 'jobs'}{result.title_matched !== undefined && ' · ' + number.format(result.title_matched) + ' found'}
+    {result && <p className="finder-run-summary" aria-label="Search summary">Scanned {number.format(result.scanned)} {result.scanned === 1 ? 'job' : 'jobs'}
+      {result.title_matched !== undefined && ' · ' + number.format(result.title_matched) + (result.title_matched === 1 ? ' listing' : ' listings')}
       {result.judged > 0 && ' · ' + number.format(result.judged) + ' judged'} · {number.format(result.saved)} saved · <span title="Estimated spend">{dollars.format(result.cost_usd)}</span></p>}
     {result && (result.saved === 0 || !!Object.keys(result.reason_counts ?? {}).length) && <p className="finder-muted">{result.top_reasons.length
       ? 'Top reasons jobs were passed over — ' + result.top_reasons.map(r => r + (result.reason_counts?.[r] ? ' (' + number.format(result.reason_counts[r]) + ')' : '')).join(', ') + '.'

@@ -1,0 +1,46 @@
+"""One verified review pool per workspace. Preserve history outside the pool."""
+import json
+
+from ..store import now
+
+
+def pace(db, scope):
+    from ..apply_deck import weekly_target
+
+    target = weekly_target(db, scope)
+    return target.get('daily_limit', target['limit'])
+
+
+def active_ids(db, scope):
+    row = db.execute("SELECT payload FROM records WHERE scope=? AND kind='settings' AND id='finder_pool'",
+                     (scope,)).fetchone()
+    if not row:
+        return None
+    return eligible_ids(db, scope, json.loads(row[0])['ids'])
+
+
+def eligible_ids(db, scope, ids):
+    return {r[0] for r in db.execute("""
+        SELECT f.id FROM json_each(?) p JOIN finder_jobs f ON f.id=p.value
+        WHERE f.scope=? AND f.status IN ('new','saved') AND f.feedback IS NOT 'no'
+        AND NOT EXISTS (SELECT 1 FROM records c WHERE c.scope=f.scope AND c.kind='apply_card'
+            AND c.id='finder-'||f.id AND json_extract(c.payload,'$.status') IN
+            ('closed','rejected_by_user','submitted','dry_run_filled'))
+        AND NOT EXISTS (SELECT 1 FROM records l WHERE l.scope=f.scope AND l.kind='eval_label'
+            AND l.id=cast(f.id AS TEXT) AND json_extract(l.payload,'$.label')='no')
+        """, (json.dumps(ids), scope))}
+
+
+def replace_pool(db, scope, ids, run_id):
+    db.execute("""INSERT INTO records VALUES (?,'settings','finder_pool',?,?)
+        ON CONFLICT(scope,kind,id) DO UPDATE SET payload=excluded.payload, created_at=excluded.created_at""",
+        (scope, json.dumps(dict(ids=list(ids), run_id=run_id)), now()))
+
+
+def remove_unavailable(store, scope, job_id, run_id):
+    with store.db() as db:
+        db.execute("""UPDATE records SET payload=json_remove(payload, '$.ids[' ||
+            (SELECT key FROM json_each(records.payload, '$.ids') WHERE value=?) || ']')
+            WHERE scope=? AND kind='settings' AND id='finder_pool' AND json_extract(payload,'$.run_id')=?
+            AND EXISTS (SELECT 1 FROM json_each(records.payload,'$.ids') WHERE value=?)""",
+            (job_id, scope, run_id, job_id))

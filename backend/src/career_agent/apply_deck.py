@@ -57,7 +57,8 @@ from .finder.backlog import Backlog, company_applications, company_tags, review_
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
-from .finder.queue import engine_criteria, latest_run, saved_settings
+from .finder.pool import active_ids, remove_unavailable
+from .finder.queue import engine_criteria, latest_run, refill, saved_settings
 from .finder.profile import profile_summary, ranking_profile
 from .store import Store, ident, now
 
@@ -191,21 +192,32 @@ def weekly_target(db, scope):
     return result
 
 
+def released_picks(db, scope):
+    """A declined or unavailable job no longer occupies a review slot."""
+    active = active_ids(db, scope)
+    if active is None:
+        return set()
+    return {job_id for job_id, status in db.execute("""
+        SELECT json_extract(payload,'$.finder_id'),json_extract(payload,'$.status')
+        FROM records WHERE scope=? AND kind='apply_card'
+        AND coalesce(json_extract(payload,'$.accepted_at'),'')=''""", (scope,))
+        if job_id not in active and status in (*PENDING_REVIEW, 'closed', 'rejected_by_user')}
+
+
 def daily_capacity_used(db, scope, target, today):
     if 'daily_limit' not in target:
         return False
     start = datetime.combine(today, datetime.min.time(), CHICAGO)
     end = start + timedelta(days=1)
     # Only the first preparation counts. Refreshing a card on a later day is free.
-    used = db.execute("""SELECT count(*) FROM (
-        SELECT min(unixepoch(created_at)) AS first_prep FROM runs
-        WHERE scope=? AND json_extract(payload,'$.agent')='apply_deck'
+    used = db.execute("""SELECT json_extract(payload,'$.finder_id'), min(unixepoch(created_at)) AS first_prep
+        FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='apply_deck'
           AND json_extract(payload,'$.stage')='prepare'
           AND coalesce(json_extract(payload,'$.offline'),0)=0
         GROUP BY json_extract(payload,'$.finder_id')
-        HAVING first_prep >= ? AND first_prep < ?)""",
-        (scope, start.timestamp(), end.timestamp())).fetchone()[0]
-    return used >= target['daily_limit']
+        HAVING first_prep >= ? AND first_prep < ?""",
+        (scope, start.timestamp(), end.timestamp()))
+    return len({row[0] for row in used} - released_picks(db, scope)) >= target['daily_limit']
 
 
 def save_weekly_target(store, scope, limit, revision=None):
@@ -237,7 +249,7 @@ def weekly_ids(db, scope, monday):
         GROUP BY finder_id
         HAVING min(unixepoch(created_at)) >= ? AND min(unixepoch(created_at)) < ?
         """, (scope, monday, scope, scope, start.timestamp(), end.timestamp()))
-    return {row[0] for row in rows}
+    return {row[0] for row in rows} - released_picks(db, scope)
 
 
 def week_start(day):
@@ -1133,20 +1145,39 @@ def queue_found_jobs(store, scope, *, run_id=None):
     from .deck_freshness import posting_live
 
     enabled = settings()['CAREER_ALLOW_LIVE'] == '1'
+    from .finder.criteria import record
+    from .finder.probe import is_live
+
+    pool = store.get(scope, 'settings', 'finder_pool')
+    unavailable = False
     with httpx.Client(timeout=6, follow_redirects=False) as client:
         def verify_live(job_id):
+            nonlocal unavailable
             with store.db() as db:
                 row = db.execute('SELECT run_id,route,posting FROM finder_jobs WHERE scope=? AND id=?',
                                  (scope, job_id)).fetchone()
             job = json.loads(row['posting'])
             if row['route'] == 'fixture':
                 return run_id is None or row['run_id'] == run_id
+            if pool:
+                if not enabled:
+                    return False
+                if run_id and run_id == pool['run_id']:
+                    return True
+                if is_live(record({**job, 'url': job.get('employer_url') or job['url']})):
+                    return True
+                remove_unavailable(store, scope, job_id, pool['run_id'])
+                unavailable = True
+                return False
             if run_id is not None and row['run_id'] == run_id and job.get('detail_verified') is True:
                 return True
             return enabled and posting_live(client, job.get('employer_url') or job['url'])
 
         # Finder evaluates posting windows in UTC. Only the weekly quota rolls over in Chicago.
-        return _queue_weekly_jobs(store, scope, datetime.now(timezone.utc).date(), chicago_today, verify_live)
+        result = _queue_weekly_jobs(store, scope, datetime.now(timezone.utc).date(), chicago_today, verify_live)
+    if unavailable:
+        refill(store, scope, lost=True)
+    return result
 
 
 def save_finder_job(backlog, job_id, note):
@@ -1294,6 +1325,7 @@ def deck(store, scope):
     with store.db() as db:
         history = signals(db, scope, today)
         run = latest_run(db, scope)
+        pool = active_ids(db, scope)
         monday = week_start(chicago_today())
         used = weekly_ids(db, scope, monday)
         target = weekly_target(db, scope)
@@ -1311,6 +1343,7 @@ def deck(store, scope):
                 by_id[job_id].update(overall=overall, band=verdict_band(overall))
             assessments[job_id] = (assessment, strengths, gaps)
             if job_id not in visible or job_id in rejected:
+                filtered.add(job_id)
                 continue
             job = json.loads(posting)
             decision, excluded = review_decision(job, criteria, today, profile)
@@ -1378,7 +1411,8 @@ def deck(store, scope):
     counts = Counter(c['status'] for c in cards)
     return dict(cards=cards, pipeline=pipeline, found_jobs=found_jobs, finder_run=dict(run) if run else None,
                 weekly_review_ids=weekly_review_ids,
-                weekly=dict(monday=monday, found=unprepared + len(used), picked=len(used), **target),
+                weekly=dict(monday=monday, found=len(pool) if pool is not None else unprepared + len(used),
+                            picked=len(used), **target),
                 counts=counts, unprepared=unprepared, submit_enabled=submit_enabled(),
                 workday_draft_only=workday_draft_only_enabled(),
                 placeholder_files=dry_run_placeholder_files(), cost_usd=sum(c.get('cost_usd',0) for c in cards))
