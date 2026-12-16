@@ -36,6 +36,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
     const req = route.request();
     const { pathname, searchParams } = new URL(req.url());
     expect(searchParams.has('dry_run')).toBe(false);
+    if (pathname.endsWith('/searches')) return route.fulfill({json: [{id: 'default', name: 'Default search'}]});
     if (pathname.endsWith('/profile')) return route.fulfill({json: currentProfile});
     if (pathname.endsWith('/status')) {
       return route.fulfill({ json: { live_enabled: live, ready: live && !!currentProfile.facts.length,
@@ -151,6 +152,47 @@ test('search progress is compact and job decisions stay in Apply, including afte
   await page.keyboard.press('n');
   expect(state.backlogRequests).toBe(0);
   expect(state.feedbackRequests).toBe(0);
+});
+
+test('switching searches scopes results, feedback, and the review link', async ({page}) => {
+  const decisions: {search: string | null; path: string; feedback: string}[] = [];
+  const fullTime = {...opening, id: 1, title: 'Platform QA Engineer', status: 'saved', feedback: 'yes'};
+  const shared = {...opening, id: 2, title: 'Shared Quality Engineer', saved_in_other_searches: ['Full-time']};
+  const partTime = {...opening, id: 3, title: 'Fractional Software Tester'};
+  await page.route('**/api/finder/**', route => {
+    const {pathname, searchParams} = new URL(route.request().url());
+    const search = searchParams.get('search_id');
+    if (pathname.endsWith('/searches')) return route.fulfill({json: [
+      {id: 'default', name: 'Default search'}, {id: 'full', name: 'Full-time'}, {id: 'part', name: 'Part-time'},
+    ]});
+    if (pathname.endsWith('/backlog')) {
+      return route.fulfill({json: search === 'full' ? [fullTime] : search === 'part' ?
+        decisions.length ? [partTime] : [shared, partTime] : []});
+    }
+    if (pathname.endsWith('/feedback')) {
+      const {feedback} = route.request().postDataJSON();
+      decisions.push({search, path: pathname, feedback});
+      return route.fulfill({json: {id: shared.id, status: 'skipped', feedback}});
+    }
+    return route.abort();
+  });
+  await page.goto('/finder?view=results&search_id=part');
+  await expect(page.getByRole('heading', {name: shared.title})).toBeVisible();
+  await expect(page.getByText('Saved in Full-time', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: 'No', exact: true}).click();
+  await expect(page.getByRole('heading', {name: partTime.title})).toBeVisible();
+  expect(decisions).toEqual([{search: 'part', path: '/api/finder/jobs/2/feedback', feedback: 'no'}]);
+
+  const search = page.getByRole('combobox', {name: 'Search run'});
+  await search.selectOption('full');
+  await expect(page.getByRole('region', {name: 'Saved jobs'})).toContainText(fullTime.title);
+  await expect(page.getByRole('link', {name: 'Open application review'})).toHaveAttribute('href', '/apply?search_id=full');
+  await expect(page.getByRole('navigation', {name: 'Primary'}).getByRole('link', {name: 'Review'})).toHaveAttribute('href', '/apply?search_id=full');
+  await search.selectOption('part');
+  await expect(page.getByRole('heading', {name: partTime.title})).toBeVisible();
+  await page.reload();
+  await expect(search).toHaveValue('part');
+  await expect(page.getByRole('heading', {name: partTime.title})).toBeVisible();
 });
 
 test('server offline state explains disabled search', async ({page}) => {

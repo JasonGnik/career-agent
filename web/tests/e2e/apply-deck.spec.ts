@@ -182,7 +182,7 @@ test('open questions filters review navigation and updates counts as answers are
     form:{fields:[{id:'city', type:'text', label:'City', required:true, options:[]}]},
     review_question_ids:status === 'needs_you' ? ['city'] : [],
   }));
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+  await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{
     cards, counts:{ready:cards.filter(c=>c.status==='ready').length, needs_you:cards.filter(c=>c.status==='needs_you').length,
       unsupported:1}, cost_usd:0, unprepared:0, submit_enabled:false,
   }}));
@@ -246,7 +246,7 @@ test('Workday opens on Yes and returns a question after the remaining cards', as
     job:{company:'Example Instruments', title:'Fixture Engineer', location:'Remote', ats:'workday',
       url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'}, form:{fields:[]},answers:{}};
   const other:Card = {...card, finder_id:3, job:{...card.job,title:'Second role'}};
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card,other], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true}}));
+  await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{cards:[card,other], counts:{}, cost_usd:0, unprepared:0, submit_enabled:true}}));
   await page.route('**/api/apply-deck/*/decision', r => {
     const body = r.request().postDataJSON();
     if (body.action === 'accept') {
@@ -441,7 +441,7 @@ test('tracker separates dry runs, unconfirmed attempts and confirmed submissions
   let submitted = false;
   const uncertain = {id:'uncertain', status:'submission_unconfirmed',
     job:{title:'Analyst', company:'Other Studio', url:'https://jobs.ashbyhq.com/example/1', ats:'ashby'}};
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[], pipeline:[
+  await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{cards:[], pipeline:[
     {id:'demo',status:'dry_run_filled',job:{title:'Analyst',company:'Example Studio',ats:'lever'},
       screenshot:'/apply-deck/1/screenshot'},
     {id:'second',status:submitted ? 'submitted' : 'filling',job:{title:'Engineer',company:'Sample Studio',ats:'ashby'}},
@@ -529,7 +529,7 @@ test('save an answer without approving, then skip with a reason', async ({page})
     form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]},
     answers:{city:{value:null, source:'', reason:'Current city is unknown.', needs_review:true}},
     review_question_ids:['city']};
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+  await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{
     cards:[card], counts:{}, unprepared:0, cost_usd:0, submit_enabled:false,
   }}));
   const decisions: string[] = [];
@@ -578,7 +578,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   let releasePrep!:() => void;
   const holdPrep = new Promise<void>(resolve => {releasePrep = resolve;});
   await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:searchStatus}}));
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{version:searchStatus, cards, counts:{}, found_jobs:[{id:8, title:'An old job', company:'Example Studio', status:'skipped'}], unprepared,
+  await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{version:searchStatus, cards, counts:{}, found_jobs:[{id:8, title:'An old job', company:'Example Studio', status:'skipped'}], unprepared,
     finder_run:searchStatus ? {id:'search', status:searchStatus, target_count:100, pool_count:searchStatus === 'running' ? 72 : 100} : null, submit_enabled:false, cost_usd:0}}));
   await page.route('**/api/apply-deck/prepare', async r => {
     expect(r.request().method()).toBe('POST');
@@ -649,7 +649,7 @@ test('manual application waits for Yes before drafting', async ({page}) => {
   const item = {finder_id:7, status:'needs_manual', draft_pending:true,
     job:{company:'Manual Studio', title:'Engineer', ats:'greenhouse'}};
   let drafted = false;
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[], pipeline:[item], counts:{},
+  await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{cards:[], pipeline:[item], counts:{},
     cost_usd:0, unprepared:0, submit_enabled:false}}));
   await page.route('**/api/apply-deck/7/draft-answers', r => {
     drafted = r.request().method() === 'POST';

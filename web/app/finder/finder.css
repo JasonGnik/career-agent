@@ -1,4 +1,23 @@
 .finder-muted, .finder-details, .finder-new { color: var(--color-muted); }
+.finder-searches {
+  width: min(760px, 100%); display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+  margin: 0 auto 12px; font-size: var(--text-sm);
+}
+.graphite > .finder-searches { width: auto; margin: 12px var(--side-pad); }
+.finder-searches :is(form, label) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.finder-searches :is(button, input, select) {
+  min-height: 36px; max-width: 100%; padding: 5px 10px; color: var(--color-copy);
+  background: var(--color-surface); border: 1px solid var(--color-border); font: inherit;
+}
+.finder-searches :is(p, a), .finder-search-links { color: var(--color-muted); }
+.finder-search-links { padding: 8px var(--inset); font-size: var(--text-sm); }
+.finder-summary .finder-search-links { padding: 8px 0 0; }
+.finder-search-links a, .finder-saved a { color: inherit; text-underline-offset: 3px; }
+.finder-saved { margin-top: 12px; }
+.search-plan .weekly-target form, .search-plan .weekly-target label {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.search-plan .weekly-target input { width: 10ch; }
 .finder-cap, .finder-details { font-size: var(--text-sm); }
 .finder-summary {
   padding: 12px var(--inset); border-bottom: 1px solid var(--color-border);

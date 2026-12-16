@@ -9,6 +9,7 @@ from pydantic import Field
 from .apply_deck import (KIND, app_id, attachment, decide, enqueue_prep,
                          legacy_workday_draft, queue_found_jobs, save_weekly_target)
 from .finder.queue import refill
+from .finder.searches import DEFAULT_SEARCH, job_search_id, require_search, searches, setting_key
 from .deck_views import summary
 from .deck_freshness import check_queue
 from .company_intake import draft_companies, is_company_prompt
@@ -71,13 +72,26 @@ class LetterSettings(StrictModel):
 def deck_router(store, scope, views):
     router = APIRouter(prefix='/apply-deck')
 
+    def card_search(job_id):
+        with store.db() as db:
+            return job_search_id(db, scope, job_id)
+
     @router.get('')
-    def snapshot():
-        return summary(views.read())
+    def snapshot(search_id: str | None = None, card: int | None = None, all_searches: bool = False):
+        selected = require_search(store, scope, search_id) if search_id is not None else (
+            card_search(card) if card is not None else DEFAULT_SEARCH)
+        view = views.read(selected)
+        if all_searches:
+            view = dict(view, pipeline=[
+                row for search in searches(store, scope)
+                for row in views.read(search['id'])['pipeline']
+            ])
+        return summary(view)
 
     @router.put('/weekly-target')
-    def set_weekly_target(body: WeeklyTarget):
-        saved = save_weekly_target(store, scope, **body.model_dump(exclude_unset=True))
+    def set_weekly_target(body: WeeklyTarget, search_id: str = DEFAULT_SEARCH):
+        selected = require_search(store, scope, search_id)
+        saved = save_weekly_target(store, scope, search_id=selected, **body.model_dump(exclude_unset=True))
         if saved is None:
             raise HTTPException(409, 'Weekly target changed. Reopen the editor and try again.')
         return saved if 'revision' in body.model_fields_set else {'limit': saved['limit']}
@@ -88,7 +102,7 @@ def deck_router(store, scope, views):
 
     @router.get('/{job_id}/detail')
     def detail(job_id: int):
-        for card in views.read()['cards']:
+        for card in views.read(card_search(job_id))['cards']:
             if card['finder_id'] == job_id:
                 return card
         raise HTTPException(404, 'Apply card not found.')
@@ -195,20 +209,23 @@ def deck_router(store, scope, views):
     def activity():
         return tracker_summary(store, scope)
 
-    def replace_missing(tasks):
-        if store.get(scope, 'settings', 'finder_pool') and not refill(store, scope):
-            tasks.add_task(queue_found_jobs, store, scope)
+    def replace_missing(tasks, search_id):
+        if store.get(scope, 'settings', setting_key('finder_pool', search_id)) and not refill(store, scope, search_id=search_id):
+            tasks.add_task(queue_found_jobs, store, scope, search_id=search_id)
 
     @router.post('/freshness')
-    def freshness(tasks: BackgroundTasks, finder_id: int | None = None):
-        result = check_queue(store, scope, finder_id)
+    def freshness(tasks: BackgroundTasks, finder_id: int | None = None, search_id: str | None = None):
+        selected = require_search(store, scope, search_id) if search_id is not None else (
+            card_search(finder_id) if finder_id is not None else DEFAULT_SEARCH)
+        result = check_queue(store, scope, finder_id, search_id=selected)
         if result['counts'].get('closed'):
-            replace_missing(tasks)
+            replace_missing(tasks, selected)
         return result
 
     @router.post('/prepare', status_code=202)
-    def batch():
-        return {'queued': len(queue_found_jobs(store, scope)['picked'])}
+    def batch(search_id: str = DEFAULT_SEARCH):
+        selected = require_search(store, scope, search_id)
+        return {'queued': len(queue_found_jobs(store, scope, search_id=selected)['picked'])}
 
     @router.post('/{job_id}/draft-answers')
     def draft_answers(job_id: int):
@@ -219,7 +236,7 @@ def deck_router(store, scope, views):
         try:
             card = decide(store, scope, job_id, **body.model_dump(exclude={'remember'}))
             if body.action == 'reject':
-                replace_missing(tasks)
+                replace_missing(tasks, card_search(job_id))
             return {'status': card['status']}
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc

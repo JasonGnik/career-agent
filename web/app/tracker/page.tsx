@@ -6,6 +6,7 @@ import { api } from '../api';
 import { CommandBar } from '../shell';
 import { ApplicationPipeline } from '../apply/pipeline';
 import { pipelineStage, type Deck, type PipelineItem } from '../apply/state';
+import { searchPath } from '../finder/search-path';
 import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { ApplicationTimeline } from './timeline';
@@ -119,7 +120,7 @@ export default function TrackerPage() {
     }
     async function loadPipeline() {
       try {
-        const data = await api<Deck>('/apply-deck', {signal});
+        const data = await api<Deck>('/apply-deck?all_searches=true', {signal});
         if (signal.aborted) return;
         const items = data.pipeline ?? data.cards;
         setPipeline(items);
@@ -190,7 +191,7 @@ export default function TrackerPage() {
         {pipelineError && <p role="alert">{pipelineError}{' '}
           <button className="tracker-chip" onClick={() => setAttempt(value => value + 1)}>Reload pipeline</button></p>}
         {pipeline && stages.length > 0 && <ApplicationPipeline items={pipeline} cost={cost}
-          review={id => location.assign('/apply?card=' + id)}
+          review={(id, searchId) => location.assign(searchPath('/apply?card=' + id, searchId))}
           retry={async id => {
             try {
               await api('/apply-deck/' + id + '/retry', {method:'POST'});

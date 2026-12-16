@@ -2,10 +2,11 @@ import { CheckPostings } from './check-postings';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { api } from '../api';
 import { poolProgress } from '../finder/progress';
+import { searchPath } from '../finder/search-path';
 import { type Deck, type SearchRun } from './state';
 
-export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
-  deck:Deck; canRefresh:() => boolean; refresh:() => Promise<void>; searchStarted:(run:SearchRun) => void
+export function DeckSearch({deck, refresh, searchStarted, canRefresh, searchId}: {
+  deck:Deck; canRefresh:() => boolean; refresh:() => Promise<void>; searchStarted:(run:SearchRun) => void; searchId: string;
 }) {
   const [starting, setStarting] = useState(false);
   const [searchError, setSearchError] = useState('');
@@ -19,14 +20,14 @@ export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
     preparing.current = true;
     setPrepError(false);
     try {
-      await api('/apply-deck/prepare', {method:'POST'});
+      await api(searchPath('/apply-deck/prepare', searchId), {method:'POST'});
       await refresh();
     } catch {
       setPrepError(true);
     } finally {
       preparing.current = false;
     }
-  }, [refresh]);
+  }, [refresh, searchId]);
   // Check the latest capacity without making a target edit trigger preparation.
   const prepareIfRoom = useEffectEvent(() => {
     if (!deck.weekly || deck.weekly.picked < deck.weekly.limit) void prepare();
@@ -39,7 +40,7 @@ export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
     setStarting(true);
     setSearchError('');
     try {
-      const run = await api<SearchRun>('/finder/runs', {method:'POST'});
+      const run = await api<SearchRun>(searchPath('/finder/runs', searchId), {method:'POST'});
       searchStarted(run);
       await refresh();
     } catch {
@@ -55,8 +56,8 @@ export function DeckSearch({deck, refresh, searchStarted, canRefresh}: {
       : runStatus === 'failed' || runStatus === 'interrupted' ? 'Search stopped. See your plan for details.'
       : runStatus === 'partial' ? 'Search ended early. Review the available applications.'
       : progress ? 'Search complete' : ''}{progress && ` · ${progress}`}</p>
-    <CheckPostings refresh={refresh} canRefresh={canRefresh} searching={searching}/>
-    {searchError && <p role="alert">{searchError} <a href="/finder?view=applications">Open plan</a></p>}
+    <CheckPostings refresh={refresh} canRefresh={canRefresh} searching={searching} searchId={searchId}/>
+    {searchError && <p role="alert">{searchError} <a href={searchPath('/finder?view=applications', searchId)}>Open plan</a></p>}
     {prepError && <p role="alert">Could not queue preparation. <button onClick={prepare}>Retry preparation</button></p>}
   </section>;
 }

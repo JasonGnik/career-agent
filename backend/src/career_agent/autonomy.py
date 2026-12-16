@@ -85,10 +85,10 @@ def require_automatic(store, db, scope, card):
     if mode == 'approve_every':
         raise PolicyBlocked('Manual approval is required.')
     if mode == 'auto_threshold':
-        row = db.execute('SELECT overall FROM finder_jobs WHERE scope=? AND id=?',
+        row = db.execute('SELECT overall,search_id FROM finder_jobs WHERE scope=? AND id=?',
                          (scope, card['finder_id'])).fetchone()
-        threshold = engine_criteria(saved_settings(store, scope)).apply_threshold
-        if not row or row['overall'] is None or row['overall'] < threshold:
+        if not row or row['overall'] is None or row['overall'] < engine_criteria(
+                saved_settings(store, scope, row['search_id'])).apply_threshold:
             raise PolicyBlocked('The Finder score does not meet the application threshold.')
 
 

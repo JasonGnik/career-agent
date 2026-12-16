@@ -10,6 +10,7 @@ from ..job_identity import canonical_posting
 from ..profile_import import STATE_ABBREVIATIONS
 from .criteria import JobRecord
 from .job_key import board_employer
+from .searches import DEFAULT_SEARCH
 
 Key = tuple[str, ...]
 _UNKNOWN = {'', 'unknown', 'unknown title', 'unknown company', 'unknown location',
@@ -98,21 +99,26 @@ def finder_keys(row) -> set[Key]:
     return keys
 
 
-def delivery_history(db, scope) -> set[Key]:
+def delivery_history(db, scope, search_id=DEFAULT_SEARCH) -> set[Key]:
     """Include historical snapshots even if the Finder row has changed."""
     seen, linked = set(), set()
-    for kind, record_id, payload in db.execute("""
-        SELECT kind,id,payload FROM records WHERE scope=? AND kind IN ('application','apply_card')
+    for kind, record_id, payload, owner, feedback in db.execute("""
+        SELECT r.kind,r.id,r.payload,coalesce(f.search_id,'default'),f.feedback FROM records r
+        LEFT JOIN finder_jobs f ON f.scope=r.scope AND f.id=CAST(substr(r.id,8) AS INTEGER)
+          AND r.id GLOB 'finder-[0-9]*'
+        WHERE r.scope=? AND r.kind IN ('application','apply_card')
     """, (scope,)):
         record = json.loads(payload)
         if kind == 'apply_card':
-            if record.get('offline'):
+            if record.get('offline') or (owner != search_id and (
+                    feedback == 'no' or record.get('status') in ('closed', 'rejected_by_user'))):
                 continue
         elif not record.get('submitted_at') and record.get('status') not in _APPLIED:
             continue
-        seen.update(identity_keys(record))
+        keys = identity_keys(record)
         if isinstance(record.get('job'), dict):
-            seen.update(identity_keys(record['job']))
+            keys.update(identity_keys(record['job']))
+        seen.update(key for key in keys if key[0] != 'role' or owner == search_id)
         finder_id = record.get('finder_id')
         if not finder_id and record_id.startswith('finder-'):
             finder_id = record_id.removeprefix('finder-')
@@ -120,46 +126,50 @@ def delivery_history(db, scope) -> set[Key]:
             linked.add(str(finder_id))
 
     rows = db.execute("""
-        SELECT id,posting,canonical_url,employer_key FROM finder_jobs
+        SELECT id,posting,canonical_url,employer_key,search_id FROM finder_jobs
         WHERE scope=:scope AND (
-            feedback='no' OR status='applied' OR (status='skipped' AND note NOT LIKE 'recheck:%')
-            OR id IN (SELECT finder_id FROM weekly_picks WHERE scope=:scope)
-            OR id IN (
-                SELECT json_extract(payload,'$.finder_id') FROM runs
-                WHERE scope=:scope AND json_extract(payload,'$.agent')='apply_deck'
-                  AND json_extract(payload,'$.stage')='prepare'
-                  AND coalesce(json_extract(payload,'$.offline'),0)=0
-                  AND json_type(payload,'$.finder_id')='integer')
-            OR id IN (
-                SELECT id FROM records WHERE scope=:scope AND kind='eval_label'
-                  AND json_extract(payload,'$.label')='no')
+            status='applied'
             OR id IN (SELECT value FROM json_each(:linked))
+            OR (search_id=:search AND (
+                feedback='no' OR (status='skipped' AND note NOT LIKE 'recheck:%')
+                OR id IN (SELECT finder_id FROM weekly_picks WHERE scope=:scope)
+                OR id IN (
+                    SELECT json_extract(payload,'$.finder_id') FROM runs
+                    WHERE scope=:scope AND json_extract(payload,'$.agent')='apply_deck'
+                      AND json_extract(payload,'$.stage')='prepare'
+                      AND coalesce(json_extract(payload,'$.offline'),0)=0
+                      AND json_type(payload,'$.finder_id')='integer')
+                OR id IN (
+                    SELECT id FROM records WHERE scope=:scope AND kind='eval_label'
+                      AND json_extract(payload,'$.label')='no')
+            ))
         )
-    """, {'scope': scope, 'linked': json.dumps(sorted(linked))})
+    """, {'scope': scope, 'search': search_id, 'linked': json.dumps(sorted(linked))})
     for row in rows:
-        seen.update(finder_keys(row))
+        seen.update(key for key in finder_keys(row) if key[0] != 'role' or row['search_id'] == search_id)
     return seen
 
 
 class WeeklyHistory:
     """Reuse one connection across picks. Only other writers change SQLite's data_version."""
 
-    def __init__(self, db, scope):
+    def __init__(self, db, scope, search_id=DEFAULT_SEARCH):
         self.db = db
         self.scope = scope
+        self.search_id = search_id
         self.version = None
         self.refresh()
 
     def refresh(self):
         version = self.db.execute('PRAGMA data_version').fetchone()[0]
         if version != self.version:
-            self.keys = delivery_history(self.db, self.scope)
+            self.keys = delivery_history(self.db, self.scope, self.search_id)
             self.version = version
         return self.keys
 
     def check(self, row):
         keys = finder_keys(row)
-        if row['scope'] != self.scope or not self.refresh().isdisjoint(keys):
+        if row['scope'] != self.scope or row['search_id'] != self.search_id or not self.refresh().isdisjoint(keys):
             raise ValueError('Job already delivered or unavailable.')
         return keys
 

@@ -911,6 +911,12 @@ def test_migrate_required_tier_schema_preserves_history_and_accepts_unscored_leg
     assert (old['id'], old['summary'], old['feedback'], old['note'], old['scores'], old['overall']) == (
         42, 'Old reason', 'yes', 'Original note', None, None)
     assert Backlog(store, 'test').rank(criteria(), TODAY)[0] == rows
+    alternate = Backlog(store, 'test', 'second-search')
+    posting = job(0, company='Giga AI')
+    duplicate_id = alternate.save('second-run', posting, canonical_posting(posting.url), company_key(posting.company))
+    assert duplicate_id != 42
+    (duplicate,), _ = alternate.rank(criteria(), TODAY)
+    assert duplicate['id'] == duplicate_id and duplicate['feedback'] is None
 
 
 @pytest.mark.parametrize('description,location,reason', [

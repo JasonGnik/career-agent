@@ -557,6 +557,102 @@ def test_company_exclusions_and_display_preferences_persist_and_reach_finder(wor
     assert frozen['excluded_companies'] == ['Snowy Peaks']
 
 
+def test_saved_searches_keep_independent_pools_feedback_and_review_capacity(workspace, configured, monkeypatch, tmp_path):
+    from datetime import timedelta
+
+    from career_agent.finder.freehire import Freehire, opening
+    from career_agent.finder.queue import maintain_pools
+
+    client, store = workspace
+    monkeypatch.delenv('ANTHROPIC_API_KEY')
+    full = client.patch('/finder/searches/default', json={'name': 'Full-time'}).json()
+    part = client.post('/finder/searches', json={'name': 'Part-time'}).json()
+    assert client.get('/finder/searches').json() == [full, part]
+    full_query, part_query = ({'search_id': search['id']} for search in (full, part))
+    assert client.get('/finder/criteria', params={'search_id': 'missing'}).status_code == 404
+    assert client.put('/apply-deck/weekly-target', params=full_query, json={'limit': 2}).is_success
+    assert client.put('/apply-deck/weekly-target', params=part_query, json={'limit': 3}).is_success
+
+    listings = [
+        (1, 'Data Analyst', 'FullTime'),
+        (2, 'Research Analyst', 'PartTime'),
+        (3, 'SQL Analyst', ''),
+        (4, 'Reporting Analyst', ''),
+        (5, 'Analytics Engineer', 'PartTime'),
+    ]
+    closed = set()
+    def search(self, query, criteria, budget):
+        jobs = [opening(dict(company=f'Example {i}', title=title, employment_type=employment_type,
+                             work_mode='remote', location='Remote - US', countries=['us'],
+                             posted_at=datetime.now(timezone.utc).date().isoformat(), source='greenhouse',
+                             external_id=f'example{i}:{i}')) for i, title, employment_type in listings]
+        budget.event('feed_fetch', board='fixture', scanned=len(jobs), title_matches=len(jobs))
+        yield from budget.ordered(jobs)
+
+    monkeypatch.setattr(Freehire, 'search', search)
+    monkeypatch.setattr(runtime, 'is_live', lambda job: int(job.url.rsplit('/', 1)[-1]) not in closed)
+    for query, role, employment in ((full_query, 'Data Analyst', 'full_time'), (part_query, 'Research Analyst', 'part_time')):
+        cfg = dict(custom_roles=[role], routes=['freehire_search'],
+                   rule_profile={'locations': {'tiers': [['remote_us']]}, 'employment_types': [employment]})
+        assert client.put('/finder/criteria', params=query, json=cfg).is_success
+    first = client.post('/finder/runs', params=full_query).json()
+    second = client.post('/finder/runs', params=part_query).json()
+    assert first['id'] != second['id'] and first['target_count'] == 4 and second['target_count'] == 6
+    assert client.post('/finder/runs', params=full_query).json()['id'] == first['id']
+    assert client.post('/finder/runs', params=part_query).json()['id'] == second['id']
+    assert tick(store) == tick(store) == (True, True)
+
+    def jobs(query):
+        return {j['title']: j for j in client.get('/finder/backlog', params=query).json()}
+
+    full_jobs, part_jobs = jobs(full_query), jobs(part_query)
+    assert set(full_jobs) == {'Data Analyst', 'SQL Analyst', 'Reporting Analyst'}
+    assert set(part_jobs) == {'Research Analyst', 'SQL Analyst', 'Reporting Analyst', 'Analytics Engineer'}
+    first_deck = client.get('/apply-deck', params=full_query).json()
+    second_deck = client.get('/apply-deck', params=part_query).json()
+    assert first_deck['weekly']['picked'] == 2 and second_deck['weekly']['picked'] == 3
+    first_ids = {card['finder_id'] for card in first_deck['cards']}
+    second_ids = {card['finder_id'] for card in second_deck['cards']}
+    assert first_ids.isdisjoint(second_ids)
+    assert {job['url'] for job in full_jobs.values() if job['id'] in first_ids}.isdisjoint(
+        job['url'] for job in part_jobs.values() if job['id'] in second_ids)
+    pipeline = client.get('/apply-deck', params={'all_searches': True}).json()['pipeline']
+    assert {row['finder_id'] for row in pipeline} == first_ids | second_ids
+    assert {row['search_id'] for row in pipeline if row['finder_id'] in second_ids} == {part['id']}
+    named_card = next(iter(second_ids))
+    assert client.get('/apply-deck', params={'card': named_card}).json()['weekly']['limit'] == 3
+    assert client.get(f'/apply-deck/{named_card}/detail').is_success
+    assert not first_deck['submit_enabled'] and not second_deck['submit_enabled']
+
+    full_job, part_job = full_jobs['SQL Analyst'], part_jobs['SQL Analyst']
+    assert full_job['id'] != part_job['id'] and full_job['url'] == part_job['url']
+    assert client.post(f"/finder/jobs/{full_job['id']}/feedback", params=part_query, json={'feedback': 'no'}).status_code == 404
+    assert client.post(f"/finder/jobs/{full_job['id']}/feedback", params=full_query, json={'feedback': 'yes'}).is_success
+    assert jobs(part_query)['SQL Analyst']['saved_in_other_searches'] == ['Full-time']
+    assert client.post(f"/finder/jobs/{part_job['id']}/feedback", params=part_query, json={'feedback': 'no'}).is_success
+    assert jobs(full_query)['SQL Analyst']['feedback'] == 'yes'
+    assert 'SQL Analyst' not in jobs(part_query)
+    assert len(client.get('/finder/preferences', params=full_query).json()['signals']) == 1
+    assert client.get('/finder/preferences', params=part_query).json()['signals'][0]['feedback'] == 'no'
+
+    client = TestClient(create_app(tmp_path))
+    assert jobs(full_query)['SQL Analyst']['feedback'] == 'yes'
+    assert 'SQL Analyst' not in jobs(part_query)
+    assert client.get('/finder/criteria', params=part_query).json()['target_roles'] == ['Research Analyst']
+    for queued in store.runs(LOCAL_SCOPE):
+        if queued['agent'] == 'apply_deck':
+            store.finish(LOCAL_SCOPE, queued['id'], 'interrupted', {})
+    maintain_pools(store, at=datetime.now(timezone.utc) + timedelta(days=8))
+    closed.add(2)
+    for query, initial in ((full_query, first), (part_query, second)):
+        latest = client.get('/finder/runs/latest', params=query).json()
+        assert latest['status'] == 'queued' and latest['id'] != initial['id']
+    assert tick(store) == tick(store) == (True, True)
+    assert 'Research Analyst' not in jobs(part_query) and 'Data Analyst' in jobs(full_query)
+    assert 'SQL Analyst' not in jobs(part_query)
+    assert store.all(LOCAL_SCOPE, 'submission_attempt') == []
+
+
 @pytest.mark.parametrize('period,limit', [('day', 14), ('week', 2)])
 def test_verified_pool_refills_only_below_pace_and_refreshes_weekly(workspace, configured, monkeypatch, period, limit):
     from datetime import timedelta

@@ -76,6 +76,7 @@ export type JobSnapshot = {
 };
 export type Ranking = {
   company_history_tags?: string[];
+  saved_in_other_searches?: string[];
   rank_score?: number | null;
   rank_reason?: string | null;
 };
@@ -96,7 +97,7 @@ export type FinderJob = Ranking & {
   eligibility_unverified: boolean | null;
   description?: string | null;
   snapshot?: JobSnapshot | null;
-  status: 'new' | 'saved'; feedback: 'yes' | 'no' | null;
+  status: 'new' | 'saved' | 'skipped'; feedback: 'yes' | 'no' | null;
 };
 export type FinderOutcome = {
   title_matched?: number; reason_counts?: Record<string, number>;
