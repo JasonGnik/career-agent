@@ -2,6 +2,7 @@
 from collections import Counter
 from collections.abc import Callable
 from datetime import date
+from html import unescape
 import re
 from urllib.parse import urlsplit
 
@@ -63,6 +64,7 @@ LABELS = {
     'when are you available to start': 'start_date', 'available start date': 'start_date',
     'availability to start': 'start_date', 'available from': 'start_date',
     'when is the earliest you can start full time': 'start_date',
+    'when would you be able to start': 'start_date',
     'when would you be available to start': 'start_date', 'what is your earliest start date': 'start_date',
     'when is the earliest you would want to start working with us': 'start_date',
     'what date can you start by': 'start_date',
@@ -279,19 +281,26 @@ def _refers_to_selection(label, employer):
 def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] | None:
     # Never convert hourly and annual pay or discard a currency to fit a widget.
     target = profile.get('salary_expectation')
-    if not target:
+    if not target or outside_applicant_section(field):
         return None
     match = re.fullmatch(r'(?:what (?:are|is) your )?(?:desired (?:annual )?(?:base )?salary|'
-                         r'(?:annual )?(?:base )?salary expectations?|expected (?:annual )?(?:base )?salary)'
+                         r'(?:annual )?(?:base )?(?:salary|compensation) expectations?|expected (?:annual )?(?:base )?salary)'
                          r'(?: (?:in ([a-z]{3})|\(([a-z]{3})\)))?', question)
     if not match:
         return None
-    unit = match[1] or match[2]
+    description = normalize(unescape(re.sub(r'<[^>]*>', ' ', field.description)))
+    if re.search(r'\b(?:hourly|weekly|monthly|per (?:hour|week|month)|total compensation|ote|salary history|'
+                 r'(?:current|previous|past|prior) (?:annual |base )?salary)\b', description):
+        return None
     currency = target['currency']
-    if (unit and unit.upper() != currency) or (field.type == 'number' and not unit):
+    units = {unit.upper() for unit in match.groups() if unit}
+    units.update(unit.upper() for unit in re.findall(
+        rf'\b(?:usd|cad|eur|gbp|aud|nzd|chf|sgd|inr|jpy|cny|mxn|{currency.lower()})\b', description))
+    units.update(code for symbol, code in (('€', 'EUR'), ('£', 'GBP')) if symbol in description)
+    if units - {currency} or (field.type == 'number' and not units):
         return None
     amount = str(target['amount'])
-    return 'profile.salary_expectation', amount if unit else f'{amount} {currency}'
+    return 'profile.salary_expectation', amount if units else f'{amount} {currency}'
 
 
 _OTHER_PERSON = re.compile(

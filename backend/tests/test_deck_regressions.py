@@ -4,6 +4,61 @@ from career_agent.deck_offline import fixture_schema
 from career_agent.ats_schema import parse_posting
 
 
+def test_redirected_greenhouse_board_uses_its_embedded_form(tmp_path, monkeypatch):
+    import httpx
+    from career_agent import deck_browser
+    from career_agent.ats_drafting import Draft
+    from career_agent.deck_freshness import check_card
+    from career_agent.deck_greenhouse import read_deck_form
+
+    posting = parse_posting('https://job-boards.greenhouse.io/example/jobs/123')
+    embed = 'https://job-boards.greenhouse.io/embed/job_app?for=example&token=123'
+    markup = ('<form id="application-form"><input id="email" type="email" required>'
+              '<label for="start">First available date</label><input id="start" type="date" required></form>')
+    responses = {
+        posting.source_url: httpx.Response(200, json={
+            'id': 123, 'title': 'Analyst', 'questions': [{
+                'label': 'Email', 'required': True, 'fields': [{'name': 'email', 'type': 'input_text'}],
+            }],
+        }),
+        posting.apply_url: httpx.Response(302, headers={'Location': 'https://employer.example/jobs/123'}),
+        embed: httpx.Response(200, text=markup),
+    }
+
+    def transport(request):
+        assert request.method == 'GET'
+        return responses[str(request.url)]
+
+    form = read_deck_form(posting, transport=httpx.MockTransport(transport))
+    assert form.apply_url == posting.apply_url
+    assert [(field.id, field.required) for field in form.fields] == [('email', True), ('start', True)]
+    persisted = ApplicationForm.model_validate_json(form.model_dump_json())
+
+    def open_browser(pw, *, live):
+        assert not live
+        browser = pw.chromium.launch(headless=True)
+        context = browser.new_context(service_workers='block')
+
+        def serve(route):
+            assert route.request.method == 'GET' and route.request.url == embed
+            route.fulfill(content_type='text/html', body=markup)
+
+        context.on('page', lambda page: page.route('**/*', serve))
+        return browser, context
+
+    monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
+    monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
+    draft = Draft(answers={'email': {'value': 'candidate@example.test'}, 'start': {'value': '2030-01-15'}},
+                  answered_required=2, required_fields=2, field_coverage=1)
+    with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        assert check_card(client, {'job': {'employer_url': posting.apply_url}, 'form': persisted.model_dump(),
+                                   'answers': draft.model_dump()['answers']}) == ('unchanged', {})
+    result = deck_browser.fill_approved(persisted, draft, {}, {}, 'Example', tmp_path / 'dry-run.png')
+    assert result['status'] == 'dry_run_filled', result
+    assert not result['submit_clicked']
+    assert [row['value'] for row in result['readback']] == ['candidate@example.test', '2030-01-15']
+
+
 def test_fresh_ashby_selectors_keep_answer_identity_and_detect_question_changes():
     def schema(prefix):
         fields = [FormField(id=k, name=k, control_id=prefix + '_' + k, type='text', raw_type='String',

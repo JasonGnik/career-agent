@@ -1819,6 +1819,55 @@ def test_posted_salary_range_respects_confirmed_floor_and_fixed_expectation(stor
     assert proposed('USD 60000–100000 year') == '82500 USD'
 
 
+@pytest.mark.parametrize(('ats', 'question', 'expected', 'source'), [
+    ('ashby', field('When would you be able to start?'), '2030-06-15', 'profile.start_date'),
+    ('greenhouse', field('What is your available start date?'), '2030-06-15', 'profile.start_date'),
+    ('greenhouse', field('What are your compensation expectations?'), '95000 USD', 'profile.salary_expectation'),
+    ('greenhouse', field('What is your desired salary?'), '95000 USD', 'profile.salary_expectation'),
+    ('ashby', field('Salary expectation', 'number', description='<p>Kindly indicate your salary expectation '
+                   'in USD for full year base salary</p>'), '95000', 'profile.salary_expectation'),
+])
+def test_prepare_uses_saved_start_and_pay_for_employer_questions(store, ats, question, expected, source):
+    from career_agent.profile_facts import record_answer
+
+    record_answer(store, SCOPE, 'criteria.start_date', '2030-06-15')
+    record_answer(store, SCOPE, 'application.salary_expectation', 'USD 95000')
+
+    def schema(posting):
+        return fixture_schema(posting).model_copy(update={'ats': ats, 'fields': [question]})
+
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=schema)
+    answer = card['answers'][question.id]
+    assert (answer['value'], answer['source'], answer['needs_review']) == (expected, source, False)
+
+
+def test_reopening_card_reconciles_a_changed_salary_expectation(store):
+    from career_agent.applications import save_application_profile
+    from career_agent.profile_facts import record_answer
+
+    salary = field('What is your desired salary?')
+    record_answer(store, SCOPE, 'criteria.salary_floor', 'USD 70000')
+    record_answer(store, SCOPE, 'application.salary_expectation', 'USD 95000')
+
+    def schema(posting):
+        return fixture_schema(posting).model_copy(update={'fields': [salary]})
+
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=schema)
+    assert card['answers'][salary.id]['value'] == '95000 USD'
+
+    save_application_profile(store, SCOPE, {'salary_expectation': {'amount': 105000, 'currency': 'USD'}})
+    with TestClient(create_app(store.app_path.parent)) as client:
+        def card_answer():
+            return client.get('/apply-deck/1/detail').raise_for_status().json()['answers'][salary.id]
+
+        assert card_answer()['value'] == '105000 USD'
+        save_application_profile(store, SCOPE, {})
+        answer = card_answer()
+        assert answer['value'] is None and answer['needs_review']
+
+
 @pytest.mark.parametrize('kind', ['file', 'textarea', 'text'])
 def test_saved_template_slots_and_edit(store, kind):
     (store.app_path.parent / 'letter-template.md').write_text(TEMPLATE)

@@ -48,6 +48,8 @@ def supplement(form, markup):
     dom = FormHTML()
     dom.feed(markup)
     dom.close()
+    if form.greenhouse_embedded and not any(node.get('id') == 'application-form' for node in dom.root.iter('form')):
+        raise ValueError('Greenhouse embedded application form is unavailable.')
     labels = {n.get('for'): ''.join(n.itertext()).strip() for n in dom.root.iter('label')}
     controls = {n.get('id'): n for n in dom.root.iter() if n.tag in ('input','select','textarea')
                 and n.get('id') and dom.closest(n, hidden) is None}
@@ -79,8 +81,11 @@ def read_deck_form(posting, *, transport=None):
     form = read_form(posting, transport=transport)
     if posting.ats == 'greenhouse':
         with httpx.Client(transport=transport, timeout=15, follow_redirects=False) as client:
-            markup = client.get(posting.apply_url).raise_for_status().text
-        form = supplement(form, markup)
+            response = client.get(posting.apply_url)
+            if response.has_redirect_location:
+                response = client.get(posting.greenhouse_embed_url)
+                form.greenhouse_embedded = True
+        form = supplement(form, response.raise_for_status().text)
     return form
 
 

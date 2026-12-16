@@ -133,7 +133,7 @@ def private_profile(path):
     return ApplyProfile.model_validate_json(path.read_text(encoding='utf-8'))
 
 
-def load_profile(store, scope, today=None):
+def load_profile(store, scope, today=None, *, ats=None):
     root = store.app_path.parent.resolve()
     path = root / profile_filename(store, scope)
     private = private_profile(path)
@@ -192,8 +192,12 @@ def load_profile(store, scope, today=None):
         selected = store.get(scope, 'settings', 'finder_resume') or {}
         document = store.get(scope, 'document', selected.get('document_id')) or {}
         original = _original(store, document)
-        if original and original.get('media_type') == 'application/pdf':
-            files['resume'] = str(root / 'uploads' / original['storage_key'])
+        if original:
+            resume = root / 'uploads' / original['storage_key']
+            media_type = original.get('media_type')
+            if media_type == 'application/pdf' or (
+                    ats in ('ashby', 'greenhouse') and media_type == 'text/plain' and resume.suffix == '.txt'):
+                files['resume'] = str(resume)
     return profile, files, cfg
 
 
@@ -1618,7 +1622,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                     reason='Your profile does not confirm your work history with this employer.').model_dump()
             refresh_fact = (source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
                             source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
-                                       'profile.street_address', 'profile.experience_years') or citizen_source or
+                                       'profile.salary_expectation', 'profile.street_address', 'profile.experience_years') or citizen_source or
                             source == 'profile.education' and (field.section != 'Education' or ashby_education_part(field)) or
                             source == 'answer memory' and _eligibility_scope(normalize(field.label), job['company']))
             is_eligibility = eligibility_key(contextual_eligibility(field, profile), job['company'], country)

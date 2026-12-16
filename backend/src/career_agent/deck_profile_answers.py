@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import date, datetime
 
 from .application_judgment import normalize
-from .ats_drafting import Answer, _choice
+from .ats_drafting import Answer, _choice, outside_applicant_section, profile_label
 from .ats_education import ashby_education_part, main_label, words
 from .profile_projection import usable
 
@@ -181,12 +181,15 @@ def education_answer(field, question, rows):
 
 
 def start_date_answer(field, question, profile):
-    if not re.fullmatch(r'how quickly are you looking to start a new role|'
-                        r'when (?:is the earliest you can start(?: full time)?|can you start(?: working)?|are you available to start)|'
-                        r'(?:(?:what(?:.s| is)|when is) your )?(?:earliest )?(?:potential |available )?start date|'
-                        r'when would you be available to start(?: work)?|'
-                        r'(?:what is your |please outline your )?(?:current )?notice period or earliest '
-                        r'(?:possible |available )?start date', question):
+    if outside_applicant_section(field):
+        return None
+    if profile_label(question) != 'start_date' and not re.fullmatch(
+            r'how quickly are you looking to start a new role|'
+            r'when (?:is the earliest you can start|can you start working)|'
+            r'(?:(?:what(?:.s| is)|when is) your )?(?:earliest )?(?:potential |available )?start date|'
+            r'when would you be available to start work|'
+            r'(?:what is your |please outline your )?(?:current )?notice period or earliest '
+            r'(?:possible |available )?start date', question):
         return None
     if not (value := profile.get('start_date')):
         return None

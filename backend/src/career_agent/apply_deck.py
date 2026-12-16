@@ -76,6 +76,8 @@ def web_fill_supported(job, form=None, answers=None):
         return posting is not None
     if form.get('ats') != posting.ats or form.get('apply_url') != posting.apply_url:
         return False
+    if form.get('greenhouse_embedded') and submit_enabled():
+        return False
     fields = form.get('fields', [])
     if posting.ats == 'workday':
         return form.get('job_id') == posting.job_id and not fields
@@ -593,10 +595,13 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
         return 'ready', dict(job=job, form=form.model_dump(), answers={}, missing=[], files={}, hashes={},
                              letter='', flags=flags, workday_on_approval=True)
     else:
-        form = normalize_deck_form(reader(posting))
+        try:
+            form = normalize_deck_form(reader(posting))
+        except httpx.HTTPStatusError as exc:
+            raise ValueError(f'{posting.ats.capitalize()} application form request returned HTTP {exc.response.status_code}.') from None
     if form.apply_url != posting.apply_url or form.job_id != posting.job_id:
         raise ValueError('Employer form identity changed.')
-    profile, files, cfg = load_profile(store, scope)
+    profile, files, cfg = load_profile(store, scope, ats=form.ats)
     facts = profile_summary(store, scope)['facts']
     answers, _ = draft_answers(store, scope, form, job, profile,
                                {k: Path(v).name for k, v in files.items()}, cfg, facts)
@@ -1226,7 +1231,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-v6', profile, supplied, memories(), criteria.locations, drafting)
+        return digest('review-v7', profile, supplied, memories(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
