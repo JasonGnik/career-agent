@@ -224,7 +224,7 @@ test('Workday email verification displays the pause and resumes without a second
     job:{company:'Example Instruments', title:'Fixture Engineer', location:'Sample City', ats:'workday',
       url:'https://example.wd42.myworkdayjobs.com/Careers/job/Engineer_J42'},
     form:{fields:[]}, letter:'', answers:{}};
-  await page.route(/\/api\/apply-deck(?:$|\/\d+\/decision$)/, async route => {
+  await page.route(/\/api\/apply-deck(?:\?|$|\/\d+\/decision$)/, async route => {
     expect(route.request().method()).toBe('GET');
     return route.fulfill({json:{version:card.status, cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false}});
   });
@@ -298,7 +298,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   const cards = [base,{...base, finder_id:2, letter_field_ids:[], letter:'',
     form:{fields:base.form!.fields.filter(f => f.id !== 'cover_letter')}, job:{...base.job,title:'Engineer'}}, failed];
   let note = '';
-  await page.route(/\/api\/apply-deck(?:$|\/\d+\/decision$)/, async route => {
+  await page.route(/\/api\/apply-deck(?:\?|$|\/\d+\/decision$)/, async route => {
     const req = route.request();
     if (req.method() === 'POST') {
       const body = req.postDataJSON();
@@ -476,7 +476,7 @@ test('edit intake and copy a manual iCIMS proposal without submitting', async ({
   const card = {finder_id:5, status:'unsupported', reason:'Manual', job:{company:'Manual Studio', title:'Engineer',
     location:'Chicago', ats:'icims', url:'https://manual.icims.com/jobs/42'}};
   const saved = {email: 'sample@example.invalid', template: 'Dear {company}'};
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], pipeline:[card], counts:{},
+  await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{cards:[card], pipeline:[card], counts:{},
     cost_usd:0, unprepared:0, submit_enabled:false}}));
   await page.route('**/api/apply-deck/intake', r => {
     if (r.request().method() === 'POST') {
