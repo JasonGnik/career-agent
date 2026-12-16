@@ -22,7 +22,7 @@ def details(client):
             for card in client.get('/apply-deck').json()['cards']]
 
 
-def add_card(store, finder_id, label=QUESTION, kind='textarea', options=(), **changes):
+def add_card(store, finder_id, label=QUESTION, kind='textarea', options=(), *, scope=LOCAL_SCOPE, **changes):
     url = f'https://job-boards.greenhouse.io/example/jobs/{finder_id}'
     form = fixture_schema(parse_posting(url))
     form.fields = [FormField(id='story', name='story', label=label, type=kind, raw_type=kind,
@@ -30,7 +30,7 @@ def add_card(store, finder_id, label=QUESTION, kind='textarea', options=(), **ch
     card = dict(finder_id=finder_id, status='needs_you', version=1,
                 job=dict(company=f'Studio {finder_id}', url=url, title='Engineer', description='Work on reports.'),
                 answers={'story': Answer().model_dump()}, form=form.model_dump(), letter='')
-    store.put(LOCAL_SCOPE, 'apply_card', f'finder-{finder_id}', {**card, **changes})
+    store.put(scope, 'apply_card', f'finder-{finder_id}', {**card, **changes})
 
 
 @pytest.fixture
@@ -469,3 +469,175 @@ def test_first_education_start_year_is_asked_once(client):
     assert question['count'] == 2 and 'job_specific' not in question
     assert save_entries(client, (question, '2020')).json()['fields'] == 2
     assert all(c['answers']['story']['value'] == '2020' for c in details(client))
+
+
+@pytest.mark.parametrize('original, later, value', [
+    ('What type of implementations have you primarily managed?',
+     'Which kinds of implementations have you mainly led?',
+     'I primarily managed CRM migrations and payroll rollouts.'),
+    ('What is your CRM / Salesforce experience level?',
+     'How would you rate your Salesforce proficiency?',
+     'Advanced'),
+])
+def test_answer_memory_reuses_a_fact_across_jobs_and_keeps_profiles_separate(client, monkeypatch, original, later, value):
+    from fastapi import FastAPI
+
+    from career_agent.deck_api import deck_router
+    from career_agent.deck_views import DeckViews
+
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '0')
+    store = client.app.state.store
+    add_card(store, 1, original, 'text')
+    add_card(store, 2, later, 'text')
+    other_scope = 'synthetic-second-profile'
+    add_card(store, 1, later, 'text', scope=other_scope)
+    other_app = FastAPI()
+    other_app.include_router(deck_router(store, other_scope, DeckViews(store, other_scope)))
+    other = TestClient(other_app)
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
+    assert other.get('/apply-deck/1/detail').json()['answers']['story']['value'] is None
+
+    client.post('/apply-deck/1/decision', json={
+        'action': 'save', 'version': 1, 'edits': {'story': value},
+    }).raise_for_status()
+    add_card(store, 3, later, 'text')
+    for finder_id in (2, 3):
+        answer = client.get(f'/apply-deck/{finder_id}/detail').json()['answers']['story']
+        assert answer['value'] == value and answer['needs_review']
+    assert other.get('/apply-deck/1/detail').json()['answers']['story']['value'] is None
+    other_value = 'I only managed inventory updates.' if 'implementations' in original else 'Beginner'
+    other.post('/apply-deck/1/decision', json={
+        'action': 'save', 'version': 1, 'edits': {'story': other_value},
+    }).raise_for_status()
+    add_card(store, 3, original, 'text', scope=other_scope)
+    assert other.get('/apply-deck/3/detail').json()['answers']['story']['value'] == other_value
+    assert client.get('/apply-deck/3/detail').json()['answers']['story']['value'] == value
+    assert store.usage(LOCAL_SCOPE) == {'actual': 0, 'held': 0}
+    assert not store.runs(LOCAL_SCOPE)
+    assert not store.all(LOCAL_SCOPE, 'submission_attempt')
+
+
+@pytest.mark.parametrize('label', [
+    'Which of our implementations have you managed?',
+    'How familiar are you with the company?',
+    'Have you already worked with the team?',
+    'What type of implementations have you primarily managed?',
+])
+def test_answer_memory_keeps_company_specific_text_on_its_application(client, label):
+    store = client.app.state.store
+    add_card(store, 1, label, 'text')
+    add_card(store, 2, label, 'text')
+    add_card(store, 3, 'Which kinds of implementations have you mainly led?', 'text')
+    value = 'I led a rollout for Studio 1.'
+    client.post('/apply-deck/1/decision', json={
+        'action': 'save', 'version': 1, 'edits': {'story': value},
+    }).raise_for_status()
+    assert client.get('/apply-deck/1/detail').json()['answers']['story']['value'] == value
+    for finder_id in (2, 3):
+        assert client.get(f'/apply-deck/{finder_id}/detail').json()['answers']['story']['value'] is None
+
+
+def test_company_familiarity_choice_stays_with_the_application(client):
+    store = client.app.state.store
+    label = 'How familiar are you with the company?'
+    options = [dict(label='Very familiar', value='very'), dict(label='Unfamiliar', value='none')]
+    add_card(store, 1, label, 'single_select', options=options)
+    add_card(store, 2, label, 'single_select', options=options[::-1])
+    client.post('/apply-deck/1/decision', json={
+        'action': 'save', 'version': 1, 'edits': {'story': 'very'},
+    }).raise_for_status()
+    assert client.get('/apply-deck/1/detail').json()['answers']['story']['value'] == 'very'
+    target = client.get('/apply-deck/2/detail').json()['answers']['story']
+    assert target['value'] != 'very' and not target['evidence']
+
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_answer_memory_keeps_older_answers_with_their_source_company(client, approved):
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.deck_answers import label_key, response_draft, response_key, saved_screening_answer
+    from career_agent.intake_claims import intake_key
+    from career_agent.profile_facts import _replace
+    from career_agent.store import now
+
+    store = client.app.state.store
+    label = 'What type of implementations have you primarily managed?'
+    text = 'I led a rollout for Studio 1.'
+    for fid in (1, 2):
+        add_card(store, fid, label, 'text')
+    card = store.get(LOCAL_SCOPE, 'apply_card', 'finder-1')
+    field, = ApplicationForm.model_validate(card['form']).fields
+    if approved:
+        memory = dict(question=label, answer=text, approved_at=now(), finder_id=1)
+        store.put(LOCAL_SCOPE, 'apply_answer', label_key(label.lower().rstrip('?')), memory)
+        stale = saved_screening_answer(memory, text)
+    else:
+        key = intake_key(field, card['job'], response_key(field, card['job']))
+        with store.db() as db:
+            row = _replace(db, LOCAL_SCOPE, dict(category='application', key=key, value=text, quote=text,
+                                               source_kind='card_edit', source_ref='finder-1/story', confidence=1.), now())
+        stale = response_draft(field, row)
+    add_card(store, 2, label, 'text', answers={'story': stale.model_dump()})
+    assert client.get('/apply-deck/1/detail').json()['answers']['story']['value'] == text
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
+
+
+def test_answer_memory_matches_distant_wording_with_one_metered_call(client, monkeypatch):
+    import httpx
+
+    store = client.app.state.store
+    monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
+    monkeypatch.setenv('CAREER_DATA_DIR', str(store.app_path.parent))
+    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
+    monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'openai')
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-key')
+    monkeypatch.setenv('CAREER_INPUT_USD_PER_MTOK', '1')
+    monkeypatch.setenv('CAREER_OUTPUT_USD_PER_MTOK', '5')
+    monkeypatch.setenv('CAREER_RUN_CAP_USD', '0.01')
+    monkeypatch.setenv('CAREER_TOTAL_CAP_USD', '0.02')
+
+    add_card(store, 1, 'Describe a customer training project you led.', 'text')
+    add_card(store, 2, 'Which groups have you helped learn a product?', 'text')
+    add_card(store, 3, 'Which groups have you helped learn a product?', 'text')
+    text = 'I taught independent retailers how to use a new billing product.'
+    question = next(q for q in client.get(FACTS).json()['facts'] if q['finder_id'] == 1)
+    save_entries(client, (question, text)).raise_for_status()
+    assert client.get('/apply-deck/2/detail').json()['draft_pending'] is True
+
+    calls = []
+
+    def post(url, *, headers, **options):
+        request = options['json']
+        assert headers['Authorization'] == 'Bearer synthetic-provider-key'
+        if url.endswith('/input_tokens'):
+            data = dict(input_tokens=100)
+        else:
+            name = request['tool_choice']['name']
+            calls.append(name)
+            context = json.loads(request['input'][0]['content'])
+            fact, = context['facts']
+            assert fact['value'] == text and 'scope' not in fact and 'quote' not in fact
+            assert request['store'] is False
+            fact_id = fact['id'] if len(calls) == 1 else 'unknown'
+            data = dict(status='completed', usage=dict(input_tokens=100, output_tokens=20), output=[
+                dict(type='function_call', call_id=f'fixture-{len(calls)}', name=name,
+                     arguments=json.dumps(dict(matches=[dict(field_id='story', fact_id=fact_id)]))),
+            ])
+        return httpx.Response(200, json=data, request=httpx.Request('POST', url))
+
+    monkeypatch.setattr('httpx.post', post)
+    for _ in range(2):
+        client.post('/apply-deck/2/draft-answers').raise_for_status()
+        card = client.get('/apply-deck/2/detail').json()
+        answer = card['answers']['story']
+        assert answer['value'] == text and answer['source'] == 'answer memory' and answer['needs_review']
+    assert calls == ['match_answer_facts']
+    assert store.run_cost(LOCAL_SCOPE, card['answer_draft_run_id'])['estimated_usd'] == pytest.approx(0.0002)
+
+    client.post('/apply-deck/3/draft-answers').raise_for_status()
+    assert client.get('/apply-deck/3/detail').json()['answers']['story']['value'] is None
+    assert calls == ['match_answer_facts'] * 2
+    fact_id = answer['evidence'][0]['id']
+    assert client.patch('/profile/facts/' + fact_id, json={'answer': 'I trained staff at Studio 1.'}).status_code == 422
+    client.delete('/profile/facts/' + fact_id).raise_for_status()
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
+    assert not store.all(LOCAL_SCOPE, 'submission_attempt')

@@ -508,6 +508,14 @@ def _save_correction(db, scope, facts, replacement, stamp):
     return _replace(db, scope, replacement, stamp)
 
 
+def response_origin(fact, by_id):
+    while fact['source_kind'] == 'user_edit' and fact['source_ref'] in by_id:
+        fact = by_id[fact['source_ref']]
+    card_id, separator, _ = fact['source_ref'].partition('/')
+    if separator and card_id.startswith('finder-') and card_id[7:].isdigit():
+        return card_id
+
+
 def record_onboarding_answer(store, scope, question_id, text):
     from .onboarding import answer
 
@@ -521,6 +529,7 @@ def record_onboarding_answer(store, scope, question_id, text):
 
 
 def edit_fact(store, scope, fact_id, answer=None):
+    from .answer_facts import FACT_PREFIX, company_context
     from .career_interview import parsed_edit
     from .onboarding import FACT_KEYS, parse_answer
 
@@ -541,6 +550,12 @@ def edit_fact(store, scope, fact_id, answer=None):
         else:
             if not answer.strip() or len(answer) > 4000:
                 raise ValueError('Enter a correction of 1–4000 characters')
+            if key.startswith(FACT_PREFIX):
+                card_id = response_origin(original, {f['id']: f for f in facts if f['key'] == key})
+                company = db.execute("""SELECT json_extract(payload, '$.job.company') FROM records
+                                         WHERE scope=? AND kind='apply_card' AND id=?""", (scope, card_id)).fetchone()
+                if company_context(answer, company[0] if company else '', answer=True):
+                    raise ValueError('Save company-specific answers on the application card.')
             replacement = (parse_answer(facts, key, answer) if key in FACT_KEYS
                            else parsed_edit(facts, key, answer))
             if replacement is None:

@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from pydantic import Field
 
+from .answer_facts import FACT_PREFIX, fact_key
 from .application_judgment import normalize
 from .apply_deck import (KIND, _card, app_id, can_write_drafts, missing, prepared_review_form,
                          review_profile, transition, web_fill_supported)
@@ -14,7 +15,7 @@ from .claim_checker import Step, check_document, sentence_texts
 from .company_intake import is_company_prompt
 from .intake_claims import intake_key, shared_key, valid_value
 from .deck_answers import (answer_memory, eligibility_country, memory_key, remembered_choice, requisition_key,
-                           response_draft, response_key, review_question_ids)
+                           response_draft, response_key, response_storage_key, review_question_ids, scoped_response_key)
 from .deck_choices import CHOICE_PROPOSAL, needs_confirmation
 from .finder.profile import profile_summary
 from .grounded_writing import grounded_run
@@ -111,7 +112,7 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
 
     @cache
     def known_answers():
-        saved = [f for f in profile_facts(store, scope) if f['key'].startswith('application.response.')
+        saved = [f for f in profile_facts(store, scope) if f['key'].startswith(('application.response.', FACT_PREFIX))
                  and f['status'] in ('active', 'conflict')]
         labels = {normalize(row['question']).rstrip('?.: ') for row in memories().values()}
         labels.update(normalize(f['source_ref']).rstrip('?.: ') for f in saved if f['source_kind'] == 'interview')
@@ -144,9 +145,11 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
                     # Never promote an answer to a broader scope to make it fit.
                     saved, labels = known_answers()
                     identity = memory_key(field, job['company'], requisition_key(job), country=country)
+                    intake = intake_key(field, job, key)
                     label = normalize(field.label).rstrip('?.: ')
                     if (answer['source'] in ('answer memory', 'profile.previous_employers') or identity in memories()
-                            or shared_key(field, job, key) in saved or intake_key(field, job, key) in saved or key in saved
+                            or shared_key(field, job, key) in saved or intake in saved or key in saved
+                            or fact_key(field, job, intake) in saved or scoped_response_key(field, job, intake) in saved
                             or (field.type in ('boolean', 'single_select') and label in labels
                                 and not re.search(r'\binterviewed\b', label))):
                         continue
@@ -195,7 +198,8 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
     card, form, field, key, options, drafts = match
     if is_company_prompt(field, card['job']['company']):
         raise FactError('Review this company question on the application.')
-    key = intake_key(field, card['job'], key)
+    job = card['job']
+    key = intake_key(field, job, key)
     if choice is not None:
         if raw_thoughts is not None or choice not in [*drafts, *options]:
             raise FactError('Pick one of the offered answers.')
@@ -214,6 +218,10 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
         card['cost_usd'] = card.get('cost_usd', 0) + store.run_cost(scope, run_id)['estimated_usd']
     if not valid_value(field, text):
         raise FactError('Check the answer format in the interview.')
+    key = response_storage_key(field, job, key, text, quote)
+    if not key:
+        raise FactError('Save this answer on the application card.')
+    reference = f'finder-{finder_id}/{field.id}' if key.startswith(FACT_PREFIX) else field.label
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         current = _card(db, scope, finder_id)
@@ -222,7 +230,7 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
         if db.execute("SELECT 1 FROM profile_facts WHERE scope=? AND key=? AND status='active'", (scope, key)).fetchone():
             raise FactError('You’ve already answered this question. Reload your applications.')
         fact = _replace(db, scope, dict(category='application', key=key, value=text, quote=quote,
-                                       source_kind='interview', source_ref=field.label, confidence=1.0), now())
+                                       source_kind='interview', source_ref=reference, confidence=1.0), now())
         card['answers'][field_id] = response_draft(field, fact).model_dump()
         blanks = missing(form, card['answers'])
         transition(db, scope, card, 'needs_you' if blanks else 'ready', missing=blanks)
