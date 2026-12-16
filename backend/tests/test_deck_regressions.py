@@ -2,6 +2,7 @@ from career_agent.ats_schema import ApplicationForm, FormField, reviewed_form
 from career_agent.deck_greenhouse import supplement, hosted_answer
 from career_agent.deck_offline import fixture_schema
 from career_agent.ats_schema import parse_posting
+from types import SimpleNamespace
 
 
 def test_redirected_greenhouse_board_uses_its_embedded_form(tmp_path, monkeypatch):
@@ -250,9 +251,9 @@ def test_live_browser_mode_uses_persistent_profile_and_optional_display(tmp_path
 
 
 def test_ashby_multiple_forms_submit_is_a_submit_destination():
-    from types import SimpleNamespace
     from career_agent.deck_browser import submit_destination
-    form = SimpleNamespace(ats='ashby', apply_url='https://jobs.ashbyhq.com/acme/1/application')
+    posting = parse_posting('https://jobs.ashbyhq.com/acme/00000000-0000-0000-0000-000000000001/application')
+    form = fixture_schema(posting).model_copy(update={'ats': 'ashby'})
     for op, expected in [('ApiSubmitMultipleFormsAction', True), ('ApiSubmitSingleApplicationFormAction', True),
                          ('ApiSetFormValue', False)]:
         req = SimpleNamespace(url='https://jobs.ashbyhq.com/api/non-user-graphql', method='POST',
@@ -261,9 +262,8 @@ def test_ashby_multiple_forms_submit_is_a_submit_destination():
 
 
 def test_greenhouse_job_boards_form_posts_to_boards_host():
-    from types import SimpleNamespace
     from career_agent.deck_browser import submit_destination
-    form = SimpleNamespace(ats='greenhouse', apply_url='https://job-boards.greenhouse.io/acme/jobs/1')
+    form = fixture_schema(parse_posting('https://job-boards.greenhouse.io/acme/jobs/1'))
     def req(url, method='POST'):
         return SimpleNamespace(url=url, method=method, post_data_json=None)
     assert submit_destination(req('https://boards.greenhouse.io/acme/jobs/1'), form)
@@ -272,3 +272,66 @@ def test_greenhouse_job_boards_form_posts_to_boards_host():
     assert not submit_destination(req('https://evil.example/acme/jobs/1'), form)
     lever = SimpleNamespace(ats='lever', apply_url='https://jobs.lever.co/acme/1/apply')
     assert not submit_destination(req('https://boards.greenhouse.io/acme/1/apply'), lever)
+
+
+def test_embedded_greenhouse_reaches_its_own_submit_control(tmp_path, monkeypatch):
+    from playwright.sync_api import Locator
+
+    from career_agent import deck_browser
+    from career_agent.ats_drafting import Draft
+
+    posting = parse_posting('https://job-boards.greenhouse.io/example/jobs/123')
+    form = fixture_schema(posting)
+    form.fields = form.fields[:1]
+    form.greenhouse_embedded = True
+    draft = Draft(answers={'first': {'value': 'Example'}},
+                  answered_required=1, required_fields=1, field_coverage=1)
+    requests = []
+    reached = []
+    markup = """<form><button type="submit">Search jobs</button></form>
+        <form id="application-form"><input id="first" required>
+        <button type="submit">Submit application</button></form>"""
+
+    def open_browser(pw, *, live):
+        assert live
+        browser = pw.chromium.launch(headless=True)
+        context = browser.new_context(service_workers='block')
+
+        def serve(route):
+            requests.append((route.request.method, route.request.url))
+            assert requests[-1] == ('GET', form.browser_url)
+            route.fulfill(content_type='text/html', body=markup)
+
+        context.on('page', lambda page: page.route('**/*', serve))
+        return browser, context
+
+    def stop_at_click(button, **kwargs):
+        reached.append(button.evaluate("""button => ({
+            form: button.form.id, text: button.textContent, url: location.href,
+            first: document.querySelector('#first').value
+        })"""))
+        raise ValueError('Verification stopped before the click.')
+
+    monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
+    monkeypatch.setattr(deck_browser, 'submit_enabled', lambda: True)
+    monkeypatch.setattr(deck_browser, 'open_browser', open_browser)
+    monkeypatch.setattr(Locator, 'click', stop_at_click)
+    result = deck_browser.fill_approved(form, draft, {}, {}, 'Example', tmp_path / 'embedded.png',
+                                        authorized=True)
+    assert result['reason'] == 'Verification stopped before the click.', result
+    assert not result['submit_clicked']
+    assert reached == [{'form': 'application-form', 'text': 'Submit application',
+                        'url': form.browser_url, 'first': 'Example'}]
+    assert requests == [('GET', form.browser_url)]
+
+    for url, allowed in [
+        ('https://boards.greenhouse.io/embed/example/jobs/123', True),
+        ('https://boards.greenhouse.io/embed/example/jobs/124', False),
+        ('https://boards.greenhouse.io/embed/other/jobs/123', False),
+        ('https://employer.example/embed/example/jobs/123', False),
+    ]:
+        assert deck_browser.submit_destination(SimpleNamespace(method='POST', url=url), form) is allowed
+    receipt = 'https://job-boards.greenhouse.io/embed/job_app/confirmation?for=example&token=123'
+    assert deck_browser.submission_confirmed(form, 'Thanks for applying', 'Example', receipt)
+    assert not deck_browser.submission_confirmed(form, 'Thanks for applying', 'Example', receipt.replace('123', '124'))
+    assert not deck_browser.submission_confirmed(form, 'Please enter your security code', 'Example', receipt)

@@ -47,7 +47,11 @@ def public_form(client, posting, reviewed):
         # Keep hosted-only controls until the browser's full schema check.
         fresh.risk_flags = reviewed.risk_flags
         fresh.greenhouse_embedded = reviewed.greenhouse_embedded
+        public_fields = {field.id: field for field in fresh.fields}
         for field in reviewed.fields:
+            if public := public_fields.get(field.id):
+                public.description = public.description or field.description
+                public.placeholder = public.placeholder or field.placeholder
             if field.section in ('Employer form', 'Education'):
                 fresh.fields.append(field)
             elif field.id == 'location' and field.control_id == 'candidate-location':
@@ -74,7 +78,8 @@ def check_card(client, card):
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
         return 'unavailable', {}
     if result is None:
-        return 'changed', {}
+        return 'changed', dict(status='needs_manual',
+                               reason='The employer changed the form. Re-prepare the application to review it.')
     bound, answers, added_required = result
     if answers == card['answers']:
         return 'unchanged', {}

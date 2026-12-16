@@ -83,7 +83,11 @@ def test_removed_sql_answer_is_dropped_and_new_required_question_returns_to_revi
     assert card['status'] == 'needs_you' and card['missing'] == [['question_9317853005']]
     payload['questions'][0] = dict(NAME, label='Reference name')
     assert check_queue(store, SCOPE, transport=transport)['counts'] == {'changed': 1}
-    assert store.get(SCOPE, 'apply_card', 'finder-1') == card
+    stale = store.get(SCOPE, 'apply_card', 'finder-1')
+    assert stale['status'] == 'needs_manual'
+    assert stale['answers'] == card['answers']
+    pipeline = TestClient(app).get('/apply-deck').json()['pipeline']
+    assert next(row for row in pipeline if row['finder_id'] == 1)['can_retry_preparation']
 
 
 def test_refresh_does_not_overwrite_a_concurrent_skip(app):

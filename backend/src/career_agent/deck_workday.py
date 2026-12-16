@@ -480,7 +480,8 @@ def fill_workday(store, scope, card, form, screenshot, event, await_answer):
                             try:
                                 with TemporaryDirectory(dir=folder) as attempt:
                                     rows, gaps, fields, answers = fill_step(page, form, step, store, scope, card,
-                                        profile, cfg, facts, Path(attempt), placeholders, originals=live, written=written)
+                                        profile, cfg, facts, Path(attempt), placeholders, originals=live, written=written,
+                                        letter_path=Path(tmp) / 'cover-letter.pdf')
                             except (PlaywrightError, ValueError):
                                 if not page.evaluate(CAPTCHA):
                                     raise

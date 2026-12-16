@@ -40,6 +40,7 @@ function Apply({searchId}: {searchId: string}) {
   const canLeave = useRef<() => boolean>(null);
   const deciding = useRef(false);
   const [error,setError] = useState('');
+  const [retrying, setRetrying] = useState<{id: number; version?: number}>();
   const version = useRef<string | undefined>(undefined);
   const generation = useRef(0);
   const deckStart = useRef<HTMLDivElement>(null);
@@ -91,6 +92,7 @@ function Apply({searchId}: {searchId: string}) {
     void refresh();
   }
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];
+  const recoverable = pipeline.filter(item => item.can_retry_preparation);
   const pauses = pipeline.filter(item => ['captcha_pending', 'awaiting_verification'].includes(item.status));
   const receipts = pipeline.filter(item => item.status === 'verification_pending');
   const manual = pipeline.filter(item => pipelineStage(item)?.group === 'Needs attention / manual' &&
@@ -102,8 +104,8 @@ function Apply({searchId}: {searchId: string}) {
   const showTracker = manual > 0 || !!data?.counts.filling;
   const searching = ['running', 'queued'].includes(data?.finder_run?.status ?? '');
   const cards = filtered(all, selected);
-  const summary = cards.find(item => item.finder_id === selectedId) ?? cards[0];
-  const position = cards.indexOf(summary) + 1;
+  const summary = cards.find(item => item.finder_id === selectedId) ?? (retrying == null ? cards[0] : undefined);
+  const position = summary ? cards.indexOf(summary) + 1 : 0;
   const card = summary?.has_form === undefined ? summary :
     detail?.finder_id === summary.finder_id && detail.version === summary.version ? detail : undefined;
   useEffect(() => {
@@ -122,7 +124,11 @@ function Apply({searchId}: {searchId: string}) {
     return () => controller.abort();
   }, [summary, refresh]);
   // Keep the open draft selected when another preparation finishes ahead of it.
-  useEffect(() => {if (data) setSelectedId(summary?.finder_id);}, [data, summary?.finder_id]);
+  useEffect(() => {if (data && retrying == null) setSelectedId(summary?.finder_id);}, [data, summary?.finder_id, retrying]);
+  useEffect(() => {
+    const recovered = data?.cards.find(item => item.finder_id === retrying?.id);
+    if (recovered && recovered.status !== 'preparing' && recovered.version !== retrying?.version) setRetrying(undefined);
+  }, [data, retrying]);
   function filter(name: Filter) {
     if (card && name !== 'All' && (name === 'Ready') !== (card.status === 'ready') && !canLeave.current?.()) return;
     setSelected(name);
@@ -147,6 +153,22 @@ function Apply({searchId}: {searchId: string}) {
       deciding.current = false;
     }
   }
+  async function retryPreparation(id?: number) {
+    if (id == null || deciding.current || card && !canLeave.current?.()) return;
+    deciding.current = true;
+    generation.current++;
+    try {
+      await api('/apply-deck/' + id + '/retry', {method:'POST'});
+      setSelected('All');
+      setSelectedId(id);
+      setRetrying({id, version:data?.cards.find(item => item.finder_id === id)?.version});
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not retry preparation.');
+    } finally {
+      deciding.current = false;
+    }
+  }
   return <main className="graphite">
     <ReviewBar position={position} total={cards.length} selected={selected} filter={filter} searchId={searchId}
       counts={{All:all.length, Ready:prepared, 'Missing facts':questions.length}}
@@ -161,6 +183,15 @@ function Apply({searchId}: {searchId: string}) {
         </p>)}
       </div>}
       {error && <p role="alert">{error}</p>}
+      {!!recoverable.length && <section className="graphite-pauses" aria-label="Applications that need preparation">
+        {recoverable.map(item => <p key={item.finder_id}>
+          <strong>{item.job.company} · {item.job.title}</strong>
+          <span>{item.reason}</span>
+          <button className="finder-new" disabled={retrying != null} onClick={() => void retryPreparation(item.finder_id)}>
+            Re-prepare application
+          </button>
+        </p>)}
+      </section>}
       <div ref={deckStart} className="graphite-deck">
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           canLeave={canLeave}/> :

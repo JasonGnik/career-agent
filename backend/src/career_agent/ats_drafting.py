@@ -283,20 +283,29 @@ def _salary(question: str, field: FormField, profile: dict) -> tuple[str, str] |
     target = profile.get('salary_expectation')
     if not target or outside_applicant_section(field):
         return None
-    match = re.fullmatch(r'(?:what (?:are|is) your )?(?:desired (?:annual )?(?:base )?salary|'
-                         r'(?:annual )?(?:base )?(?:salary|compensation) expectations?|expected (?:annual )?(?:base )?salary)'
-                         r'(?: (?:in ([a-z]{3})|\(([a-z]{3})\)))?', question)
-    if not match:
-        return None
     description = normalize(unescape(re.sub(r'<[^>]*>', ' ', field.description)))
+    placeholder = normalize(field.placeholder)
+    context = ' '.join((question, description, placeholder))
     if re.search(r'\b(?:hourly|weekly|monthly|per (?:hour|week|month)|total compensation|ote|salary history|'
-                 r'(?:current|previous|past|prior) (?:annual |base )?salary)\b', description):
+                 r'(?:current|previous|past|prior) (?:annual |base )?salary)\b', context):
+        return None
+    prompt = (r'(?:desired (?:annual )?(?:base )?salary|(?:annual )?(?:base )?(?:salary|compensation) expectations?'
+              r'|expected (?:annual )?(?:base )?salary)(?: (?:in ([a-z]{3})|\(([a-z]{3})\)))?')
+    match = re.fullmatch(r'(?:what (?:are|is) your )?' + prompt, question)
+    if not match and field.type in ('text', 'textarea', 'number'):
+        for hint in (placeholder, description):
+            match = re.fullmatch(
+                r'(?:(?:please|kindly) )?(?:(?:enter|provide|specify|indicate) )?(?:your )?' + prompt
+                + r'(?: for (?:the )?full year base salary)?', hint.rstrip('?.: '))
+            if match:
+                break
+    if not match:
         return None
     currency = target['currency']
     units = {unit.upper() for unit in match.groups() if unit}
     units.update(unit.upper() for unit in re.findall(
-        rf'\b(?:usd|cad|eur|gbp|aud|nzd|chf|sgd|inr|jpy|cny|mxn|{currency.lower()})\b', description))
-    units.update(code for symbol, code in (('€', 'EUR'), ('£', 'GBP')) if symbol in description)
+        rf'\b(?:usd|cad|eur|gbp|aud|nzd|chf|sgd|inr|jpy|cny|mxn|{currency.lower()})\b', context))
+    units.update(code for symbol, code in (('€', 'EUR'), ('£', 'GBP')) if symbol in context)
     if units - {currency} or (field.type == 'number' and not units):
         return None
     amount = str(target['amount'])

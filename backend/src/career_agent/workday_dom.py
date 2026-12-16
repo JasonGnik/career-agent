@@ -38,8 +38,8 @@ SCAN = r"""() => {
   const uploadBox = e => e.closest('[data-automation-id^="formField-"],[data-automation-id*="resume" i],section,[role=group]');
   const uploadIdentity = (box, name) => {
     const descriptor = name + ' ' + auto(box);
-    if (/resume|résumé|\bcv\b/i.test(descriptor)) return {key:'resumeUpload', label:'Resume/CV'};
     if (/cover[ _-]*letter/i.test(descriptor)) return {key:'coverLetterUpload', label:'Cover letter'};
+    if (/resume|résumé|\bcv\b/i.test(descriptor)) return {key:'resumeUpload', label:'Resume/CV'};
     // A stable employer slot can be bound again after Workday replaces the input with a filename.
     if (auto(box).startsWith('formField-')) return {key:auto(box), label:name || auto(box).slice(10)};
     return null;
@@ -79,7 +79,7 @@ SCAN = r"""() => {
       prompt:'single_select',tel:'phone',search:'text',text:'text',textarea:'textarea',url:'url',email:'email',
       date:'date',number:'number',file:'file'};
     const fileBox = raw === 'file' ? uploadBox(e) : null;
-    const upload = raw === 'file' ? uploadIdentity(fileBox,label) : null;
+    const upload = raw === 'file' ? uploadIdentity(fileBox, clean([label, name(e), auto(e), e.name, e.id].join(' '))) : null;
     if (upload && fileBox && [...fileBox.querySelectorAll('[data-automation-id=file-upload-item-name]')].some(visible)) continue;
     if (upload) key = upload.key;
     let f = group && groups.get(group);
@@ -88,7 +88,7 @@ SCAN = r"""() => {
       for (let i=2; ids.has(id); i++) id = key+'-'+i;
       ids.add(id);
       f = {id,name:key,raw_type:raw,type:types[raw] || 'unsupported',required:upload?.key === 'resumeUpload' || required,label:upload?.label || label.replace(/\s*\*\s*$/,''),
-        file_upload:raw === 'file',options:[],description:references(e,'aria-describedby')};
+        file_upload:raw === 'file',options:[],description:references(e,'aria-describedby'),placeholder:e.placeholder || ''};
       fields.push(f);
       if (group) groups.set(group,f);
     }

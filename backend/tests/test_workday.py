@@ -585,3 +585,61 @@ def test_workday_never_guesses_a_single_unrelated_source():
         assert page.title() == ''
         assert not answer.value and answer.needs_review
         browser.close()
+
+
+def test_workday_uses_card_letter_for_text_and_upload_in_offline_wizard(store, monkeypatch):
+    from career_agent.profile_facts import record_answer
+
+    letter = 'Dear Example Instruments,\n\nThis letter belongs to the prepared card.'
+    (store.app_path.parent / 'letter-template.md').write_text(letter)
+    record_answer(store, SCOPE, 'criteria.salary_floor', 'USD 70000')
+    record_answer(store, SCOPE, 'application.salary_expectation', 'USD 95000')
+    ready = prepare(store)
+    upload = """<div data-automation-id="formField-coverLetterUpload">
+        <label>Cover letter<input name="letter-file" type="file"></label></div>"""
+    text = """<div data-automation-id="formField-coverLetterText">
+        <label>Cover letter<textarea name="letter-text"></textarea></label></div>"""
+    pay = """<div data-automation-id="formField-pay">
+        <label>Amount<input type="number" placeholder="Expected annual base salary (USD)"></label></div>"""
+    html = workday_offline.HTML.replace("if(n>0) button(", f"if(n===1) root.insertAdjacentHTML('beforeend', {json.dumps(upload + text + pay)});\n"
+                                       "  if(n>0) button(", 1)
+    monkeypatch.setattr(workday_offline, 'local_wizard', lambda: local_wizard(html=html))
+    accepted = apply_deck.decide(store, SCOPE, 2, action='accept', version=ready['version'])
+    result = apply_deck.execute_deck(store, store.claim())
+    assert accepted['letter'] == letter
+    assert result['status'] == 'dry_run_filled', result['reason']
+    by_id = {row['id'].split('/', 1)[1]: row for row in result['readback'] if '/' in row['id']}
+    assert by_id['coverLetterUpload']['status'] == 'filled'
+    assert by_id['coverLetterUpload']['value'] == 'dry-run-cover-letter.pdf'
+    assert by_id['formField-coverLetterText']['value'] == letter
+    assert by_id['formField-pay']['value'] == '95000'
+    assert not result['submit_clicked']
+
+
+def test_workday_upload_uses_the_exact_card_letter(tmp_path, store):
+    from io import BytesIO
+
+    from playwright.sync_api import sync_playwright
+    from pypdf import PdfReader
+
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.deck_answers import load_profile
+    from career_agent.workday_fields import fill_step
+
+    letter = 'This letter belongs to this application only.'
+    ready = prepare(store)
+    card = {**ready, 'letter': letter}
+    profile, _, cfg = load_profile(store, SCOPE)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content("""<main><section><h3>Cover letter</h3>
+            <input type="file" name="cover-letter"><p>Successfully uploaded</p></section></main>""")
+        rows, gaps, _, _ = fill_step(page, ApplicationForm.model_validate(card['form']), 'My Experience',
+                                     store, SCOPE, card, profile, cfg, [], tmp_path, False, originals=True,
+                                     written={}, letter_path=tmp_path / 'cover-letter.pdf')
+        uploaded = page.locator('input').evaluate('async e => Array.from(new Uint8Array(await e.files[0].arrayBuffer()))')
+        assert PdfReader(BytesIO(bytes(uploaded))).pages[0].extract_text().strip() == letter
+        assert not gaps and rows[0]['status'] == 'filled'
+        assert rows[0]['sha256'] == hashlib.sha256(bytes(uploaded)).hexdigest()
+        browser.close()

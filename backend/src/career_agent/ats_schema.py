@@ -130,6 +130,7 @@ class FormField(BaseModel):
     data_qa: str = ''
     section: str = ''
     description: str = ''
+    placeholder: str = ''
     survey: bool = False
     accept: str = ''
     alternative_group: str = ''
