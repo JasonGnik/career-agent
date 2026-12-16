@@ -524,7 +524,7 @@ def wait_for_greenhouse_controls(page: Page):
 def fill_fields(page: Page, form: ApplicationForm, draft: Draft, files: dict[str, Path],
                 *, file_hashes: dict[str, str] | None = None, alternate_text: set[str] | None = None,
                 allow_private_eeo: bool = False) -> dict:
-    if page.url.split('#')[0] != form.apply_url:
+    if page.url.split('#')[0] != form.browser_url:
         raise ValueError('Active tab differs from the application URL.')
     page.evaluate('() => {' + SUBMIT_GUARD + '}')
     if form.ats == 'greenhouse':

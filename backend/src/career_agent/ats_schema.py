@@ -49,6 +49,10 @@ class Posting:
             return f'https://{api}/v0/postings/{self.board}/{self.job_id}'
         return 'https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting'
 
+    @property
+    def greenhouse_embed_url(self) -> str:
+        return f'https://{self.host}/embed/job_app?for={self.board}&token={self.job_id}'
+
 
 def parse_posting(url: str, *, board: str = '', saved_id: str = '') -> Posting | None:
     """Company gh_jid links need an independently known tenant. Never fetch the company URL."""
@@ -142,6 +146,17 @@ class ApplicationForm(BaseModel):
     apply_url: str
     source_url: str
     fields: list[FormField]
+    greenhouse_embedded: bool = False
+
+    @property
+    def browser_url(self) -> str:
+        if not self.greenhouse_embedded:
+            return self.apply_url
+        posting = parse_posting(self.apply_url)
+        if (not posting or posting.ats != self.ats or posting.ats != 'greenhouse'
+                or posting.board != self.board or posting.job_id != self.job_id):
+            raise ValueError('Invalid embedded Greenhouse posting identity.')
+        return posting.greenhouse_embed_url
 
     @model_validator(mode='after')
     def distinct_fields(self):

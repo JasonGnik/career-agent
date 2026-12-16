@@ -262,6 +262,9 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
         if current is None:
             return {**result, 'reason': 'Employer form changed since review.'}
         form = current
+    if can_submit and form.greenhouse_embedded:
+        return {**result, 'reason': 'Continue manually on the employer site.'}
+    browser_url = form.browser_url
     uploads = {f.id for f in form.fields if f.file_upload and draft.answers[f.id].value}
     placeholders = dry_run_placeholder_files()
     with TemporaryDirectory(dir=screenshot.parent) as folder, sync_playwright() as pw:
@@ -311,17 +314,17 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     guarded_transfer(route, receipt=True)
                     return
                 if req.is_navigation_request() and req.frame == page.main_frame:
-                    target, origin = urlsplit(req.url), urlsplit(form.apply_url)
+                    target, origin = urlsplit(req.url), urlsplit(browser_url)
                     if req.method != 'GET' or target.scheme != origin.scheme or target.netloc not in (
                             submit_hosts(form) if sent else {origin.netloc}) or (
-                            req.url.split('#')[0] != form.apply_url and not sent):
+                            req.url.split('#')[0] != browser_url and not sent):
                         redirected = True
                         route.abort()
                         return
                     # Playwright only routes the first request in a server redirect chain.
                     guarded_transfer(route)
                     return
-                prepare_route(route, form.apply_url, allowed_write=guarded_transfer,
+                prepare_route(route, browser_url, allowed_write=guarded_transfer,
                               ashby_live=can_submit and form.ats == 'ashby',
                               live_captcha=can_submit)
 
@@ -334,7 +337,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
             context.route('**/*', guard)
             context.add_init_script(SUBMIT_GUARD)
             try:
-                response = page.goto(form.apply_url, wait_until='domcontentloaded', timeout=30000)
+                response = page.goto(browser_url, wait_until='domcontentloaded', timeout=30000)
                 if not response or (response.status >= 400 and not page.evaluate(CAPTCHA)):
                     raise ValueError('The employer form is closed or unavailable.')
                 wait_for_form("""()=>!!document.querySelector('input:not([type=hidden]),textarea,select') ||
@@ -396,7 +399,7 @@ def fill_approved(form, draft, files, hashes, company, screenshot, *, authorized
                     raise ValueError('The employer has an additional required or invalid control.')
                 if page.locator('[aria-invalid=true]:visible, [role=checkbox][aria-required=true][aria-checked=false]:visible').count():
                     raise ValueError('The employer reports an invalid or unanswered control.')
-                if redirected or page.url.split('#')[0] != form.apply_url:
+                if redirected or page.url.split('#')[0] != browser_url:
                     raise ValueError('Unexpected employer redirect.')
                 if reason := blocker(page):
                     raise ValueError(reason)

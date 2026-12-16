@@ -45,6 +45,7 @@ def public_form(client, posting, reviewed):
     if posting.ats == 'greenhouse':
         # Keep hosted-only controls until the browser's full schema check.
         fresh.risk_flags = reviewed.risk_flags
+        fresh.greenhouse_embedded = reviewed.greenhouse_embedded
         for field in reviewed.fields:
             if field.section in ('Employer form', 'Education'):
                 fresh.fields.append(field)
