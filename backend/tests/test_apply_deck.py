@@ -448,7 +448,7 @@ def test_model_drafts_are_checked_and_remain_in_review(store, monkeypatch):
     def call(step, context):
         calls.append(step.name)
         if step.name == 'draft_apply_answers':
-            assert context['voice_sample'] == 'I like to work on concrete problems.'
+            assert 'I like to work on concrete problems.' not in json.dumps(context)
             assert 'Process vendor records.' in context['posting']['description']
             assert set(context['questions']) == {question, unsupported}
             assert 'sample-tool' in {f['id'] for f in context['facts']}
