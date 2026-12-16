@@ -1088,7 +1088,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             record_feedback(db, scope, job_id, 'card_accept')
         rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
         if draft_only:
-            card.update(workday_step=None, screenshot=None, readback=[], submit_clicked=False)
+            card.update(workday_step=None, screenshot=None, readback=[])
         transition(db, scope, card, 'filling', accepted_at=now(), apply_run_id=rid, missing=blanks,
                    authorized_submit=live and not blanks, workday_draft_only=draft_only, automatic=automatic,
                    submit_clicked=None)

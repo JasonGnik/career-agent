@@ -614,3 +614,32 @@ def test_workday_uses_card_letter_for_text_and_upload_in_offline_wizard(store, m
     assert by_id['formField-coverLetterText']['value'] == letter
     assert by_id['formField-pay']['value'] == '95000'
     assert not result['submit_clicked']
+
+
+def test_workday_upload_uses_the_exact_card_letter(tmp_path, store):
+    from io import BytesIO
+
+    from playwright.sync_api import sync_playwright
+    from pypdf import PdfReader
+
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.deck_answers import load_profile
+    from career_agent.workday_fields import fill_step
+
+    letter = 'This letter belongs to this application only.'
+    ready = prepare(store)
+    card = {**ready, 'letter': letter}
+    profile, _, cfg = load_profile(store, SCOPE)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.set_content("""<main><section><h3>Cover letter</h3>
+            <input type="file" name="cover-letter"><p>Successfully uploaded</p></section></main>""")
+        rows, gaps, _, _ = fill_step(page, ApplicationForm.model_validate(card['form']), 'My Experience',
+                                     store, SCOPE, card, profile, cfg, [], tmp_path, False, originals=True,
+                                     written={}, letter_path=tmp_path / 'cover-letter.pdf')
+        uploaded = page.locator('input').evaluate('async e => Array.from(new Uint8Array(await e.files[0].arrayBuffer()))')
+        assert PdfReader(BytesIO(bytes(uploaded))).pages[0].extract_text().strip() == letter
+        assert not gaps and rows[0]['status'] == 'filled'
+        assert rows[0]['sha256'] == hashlib.sha256(bytes(uploaded)).hexdigest()
+        browser.close()

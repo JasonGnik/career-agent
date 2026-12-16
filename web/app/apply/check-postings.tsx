@@ -14,7 +14,7 @@ export function CheckPostings({refresh, canRefresh, searching, searchId}: {
       const {counts} = await api<{counts:Record<string,number>}>(searchPath('/apply-deck/freshness', searchId), {method:'POST'});
       const labels: Record<string,string> = {
         needs_you: 'need answers', availability_only: 'checked for availability only',
-        changed: 'with other form changes', unavailable: 'could not be checked',
+        changed: 'need re-preparation', unavailable: 'could not be checked',
       };
       setReport(Object.entries(counts).map(([key,n]) => n + ' ' + (labels[key] ?? key)).join(' · ') || 'No open postings to check.');
       await refresh();

@@ -264,7 +264,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           <CardFacts finderId={card.finder_id} version={card.version} refresh={refresh} disabled={busy || dirty}
             onBusy={setFactBusy} openAnswers={() => setPanel('answers')}/></> :
           <section className="graphite-proposal" aria-label="Proposed application">
-        {publicWorkday ? <div className="graphite-question">
+        {publicWorkday && !isLetter ? <div className="graphite-question">
           <h2>Workday questions open after Yes</h2>
           {requiresLive && <p>Enable live submission to start this Workday application.</p>}
           <p>Yes opens the employer form and fills it with your profile and resume. Any question that needs you returns at the end of this stack.</p>
@@ -274,7 +274,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             <textarea ref={editRef} id="letter" rows={6} aria-label="Cover letter" value={letter}
               onChange={e => setLetter(e.target.value)}/>
           </fieldset>
-          {!letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}
+          {!publicWorkday && !letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}
         </div> : questions.length ? <div className="graphite-questions">
           {questions.map(field => <div className="graphite-question-item" key={field.id}>
             <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>

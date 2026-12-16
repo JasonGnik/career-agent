@@ -574,7 +574,9 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
             saved = card.get('answers', {}).get(key)
             if not saved and (retained := card.get('workday_saved', {}).get(key)):
                 previous = FormField.model_validate(retained['field'])
-                if previous == field.model_copy(update={'id': key, 'required': previous.required}):
+                current = field.model_copy(update={'id': key, 'required': previous.required})
+                excluded = {'options'} if field.raw_type == 'prompt' else set()
+                if previous.model_dump(exclude=excluded) == current.model_dump(exclude=excluded):
                     saved = retained['answer']
                     prior = retained['field']
             if prior and saved and saved['source'] == 'job_answer':

@@ -78,7 +78,8 @@ def check_card(client, card):
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
         return 'unavailable', {}
     if result is None:
-        return 'changed', {}
+        return 'changed', dict(status='needs_manual',
+                               reason='The employer changed the form. Re-prepare the application to review it.')
     bound, answers, added_required = result
     if answers == card['answers']:
         return 'unchanged', {}
