@@ -69,6 +69,31 @@ test('onboarding checks CLI installation and sign-in again without saving or res
   await expect(page.getByRole('status')).toHaveText('Signed in.');
 });
 
+test('Codex opens browser consent and activates when the local CLI signs in', async ({ page, context }) => {
+  const settings = {
+    model_provider: 'anthropic', locked: [], read_only: false, live_enabled: true, codex_available: true,
+  };
+  await context.route('https://auth.openai.com/**', route => route.fulfill({ body: 'Fixture consent' }));
+  await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/settings', route => route.fulfill({ json: settings }));
+  await page.route('**/api/settings/codex/sign-in', route => route.fulfill({ json: {
+    status: 'pending', id: 'attempt', url: 'https://auth.openai.com/oauth/authorize?state=fixture',
+  } }));
+  await page.route('**/api/settings/codex/sign-in/attempt', route => route.fulfill({ json: { status: 'signed_in' } }));
+  await page.route('**/api/settings/connect', route => {
+    expect(route.request().postDataJSON()).toEqual({ model_provider: 'codex' });
+    return route.fulfill({ json: { ...settings, model_provider: 'codex' } });
+  });
+  await page.goto('/settings');
+  await page.getByRole('radio', { name: 'Codex CLI' }).check();
+  const popup = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Connect Codex CLI' }).click();
+  const consent = await popup;
+  await expect(consent.getByText('Fixture consent')).toBeVisible();
+  await expect(page.getByText('Codex CLI connected.')).toBeVisible();
+  await expect(page.getByText('Active provider · Codex CLI')).toBeVisible();
+});
+
 test('new providers show CLI login instructions and save OpenAI settings without echoing the key', async ({ page }) => {
   const settings = {
     model_provider: 'claude', locked: [], read_only: false, live_enabled: true,

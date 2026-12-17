@@ -70,7 +70,7 @@ Your document and draft answers stay in your workspace between visits. Model req
 
 Open **Settings**. Anthropic remains the default. [Subscription setup and retry behavior](docs/apply-deck.md#subscription-providers-and-retries) cover Codex and Claude Code.
 
-1. Choose your AI service. For **Anthropic** or **OpenAI**, follow the dashboard link, create and copy the code it gives you, and paste it into Career Agent. For **Codex CLI** or **Claude Code CLI**, install the official CLI on this machine and sign in through that CLI.
+1. Choose your AI service. For **Anthropic** or **OpenAI**, follow the dashboard link, create and copy the code it gives you, and paste it into Career Agent. For **Codex CLI**, install the official CLI on this machine. Career Agent can open ChatGPT sign-in in your browser. For **Claude Code CLI**, install and sign in through the official CLI.
 2. Choose **Connect**. Career Agent checks the selected model or CLI sign-in before saving and switching providers. This check uses model information and makes no text-generation requests.
 3. Open **Models and spending limits** to edit the $1 per-run and $10 total defaults for API providers. The total includes past workspace spending. CLI runs use your subscription limits. OpenAI uses `CAREER_OPENAI_MODEL` (`gpt-4.1-mini` by default). The workspace applies published minimum rates for supported models and picks the selected provider’s defaults when you switch.
 

@@ -60,21 +60,60 @@ function CliStatus() {
 
 type Amount = 'run_cap_usd' | 'total_cap_usd' | 'input_rate' | 'output_rate';
 type Feedback = { ok: boolean; message: string };
+type CodexSignIn = { status: 'signed_in' } | { status: 'pending'; id: string; url: string };
 
 export function ProviderForm({ settings, onSettings }: { settings: Settings; onSettings: (result: Settings) => void }) {
   const [provider, setProvider] = useState(settings.model_provider);
   const [busy, setBusy] = useState<'test' | 'save' | 'connect'>();
   const [feedback, setFeedback] = useState<Feedback>();
+  const [signIn, setSignIn] = useState<Extract<CodexSignIn, { status: 'pending' }>>();
   const locked = (name: string) => settings.locked.includes(name);
   const apiProvider = provider === 'anthropic' || provider === 'openai' ? provider : undefined;
   const saved = apiProvider && settings[`${apiProvider}_key_set`];
   const switching = provider !== settings.model_provider;
   const activeConnection = provider === settings.model_provider && saved;
 
+  useEffect(() => {
+    if (!signIn || provider !== 'codex') return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll(id: string) {
+      try {
+        const options = { signal: controller.signal };
+        const { status } = await api<{ status: string }>(`/settings/codex/sign-in/${id}`, options);
+        if (controller.signal.aborted) return;
+        if (status === 'pending') {
+          timer = setTimeout(() => poll(id), 900);
+          return;
+        }
+        if (status !== 'signed_in') throw new Error('ChatGPT sign-in did not finish. Try again.');
+        const result = await api<Settings>('/settings/connect', {
+          ...options, method: 'POST', body: JSON.stringify({ model_provider: 'codex' }),
+        });
+        if (controller.signal.aborted) return;
+        onSettings(result);
+        setSignIn(undefined);
+        setFeedback({ ok: true, message: 'Codex CLI connected.' });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setSignIn(undefined);
+        setFeedback({ ok: false, message: (err as Error).message });
+      }
+    }
+    timer = setTimeout(() => poll(signIn.id), 400);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [signIn, provider, onSettings]);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') ?? 'connect';
+    const codex = action === 'connect' && provider === 'codex' && !locked('model_provider');
+    const popup = codex && settings.codex_available ? window.open('', '_blank') : null;
+    if (popup) popup.opener = null;
     const changes: Record<string, string | number> = {};
     for (const [key, value] of new FormData(form)) {
       if (typeof value !== 'string' || !value.trim()) continue;
@@ -85,6 +124,15 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     setFeedback(undefined);
     try {
       const body = JSON.stringify(changes);
+      if (codex) {
+        const result = await api<CodexSignIn>('/settings/codex/sign-in', { method: 'POST' });
+        if (result.status === 'pending') {
+          if (popup && !popup.closed) popup.location.replace(result.url);
+          setSignIn(result);
+          return;
+        }
+        popup?.close();
+      }
       if (action === 'test') {
         const result = await api<Feedback & { code: string }>('/settings/test', { method: 'POST', body });
         if (provider === 'codex') onSettings({ ...settings, codex_available: result.code !== 'missing_cli' });
@@ -99,6 +147,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         setFeedback({ ok: true, message: action === 'save' ? 'Settings saved' : `${providers[provider!]} connected.` });
       }
     } catch (err) {
+      popup?.close();
       setFeedback({ ok: false, message: (err as Error).message });
     } finally {
       setBusy(undefined);
@@ -125,7 +174,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
           !accounts || value === 'anthropic' || value === 'openai').map(value => (
           <label key={value}>
             <input type="radio" name="model_provider" required value={value}
-              checked={provider === value} onChange={() => setProvider(value)} />
+              checked={provider === value} onChange={() => { setProvider(value); setSignIn(undefined); }} />
             {providers[value]}
           </label>
         ))}
@@ -134,7 +183,11 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
       {provider === 'codex' && <>
         <p>{settings.codex_available ? 'Codex CLI detected.' : 'Codex CLI not found.'}</p>
         {!settings.codex_available && <p><a href="https://learn.chatgpt.com/docs/cli" target="_blank" rel="noreferrer">Install Codex</a> with <code>npm install -g @openai/codex</code> on this machine.</p>}
-        <p>If prompted, run <code>codex login --device-auth</code> and follow the browser steps, then return here.</p>
+        <p>Connect to reuse your existing ChatGPT sign-in or open it in your browser.</p>
+        <details>
+          <summary>Sign in from a terminal</summary>
+          <p>Run <code>codex login --device-auth</code> on this machine, complete the browser steps, then return here.</p>
+        </details>
       </>}
       {provider === 'claude' && <p><a href="https://code.claude.com/docs/en/quickstart" target="_blank" rel="noreferrer">Open the Claude Code setup guide</a>. On this machine, run <code>claude auth login</code> and sign in to Claude Code, then return here.</p>}
       {apiProvider && <>
@@ -147,11 +200,12 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         </label>
       </>}
       <div className="settings-actions">
-        <button type="submit" value="connect" formNoValidate disabled={!provider || settings.read_only}>
+        <button type="submit" value="connect" formNoValidate disabled={!provider || settings.read_only || !!signIn}>
           {busy === 'connect' ? 'Connecting…' : activeConnection ? 'Check and save connection' : `Connect ${provider ? providers[provider] : 'AI'}`}
         </button>
         {!apiProvider && <button type="submit" value="test" formNoValidate>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>}
       </div>
+      {signIn && <p role="status">Waiting for ChatGPT. <a href={signIn.url} target="_blank" rel="noreferrer">Continue to ChatGPT</a></p>}
       <details>
         <summary>Models and spending limits</summary>
         <p>{apiProvider === 'openai' ? settings.openai_model : apiProvider === 'anthropic' ? settings.model : 'Your CLI uses your account limits.'}</p>
