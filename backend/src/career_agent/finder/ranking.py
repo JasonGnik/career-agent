@@ -207,8 +207,10 @@ def review_score(job, job_id, history):
     return dict(rank_score=round(base + delta, 2), rank_adjustment=adjustment, rank_reason=reason)
 
 
-def review_sort_key(job, tie_breaker):
-    return (job.get('rule_rank', ()), -job.get('rank_adjustment', 0), tie_breaker)
+def review_sort_key(job, tie_breaker, today):
+    age = age_days(job.get('posted_at'), today)
+    freshness = age if age is not None and 0 <= age <= 3 else 4
+    return (freshness, job.get('rule_rank', ()), -job.get('rank_adjustment', 0), tie_breaker)
 
 
 def prioritize_titles(titles, history):
