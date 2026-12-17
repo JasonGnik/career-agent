@@ -227,3 +227,29 @@ def test_legacy_preferences_file_can_supply_a_typed_profile_for_its_owner(tmp_pa
     assert settings.profile.years.experience == 4
     assert settings.profile.years.stretch == 2
     assert settings.target_roles and engine_criteria(saved_settings(store, 'other')).profile.years is None
+
+
+def test_only_direct_employers_reach_finder_and_each_posting_day_sorts_separately(tmp_path):
+    from datetime import date, timedelta
+
+    today = date.today()
+    finder = search(
+        tmp_path,
+        opening(1, company='Jobgether, Inc.'),
+        opening(2, company='True Talent Solutions Partners'),
+        opening(3, company='Lake Staffing'),
+        opening(4, company='Unknown', description='Our client is seeking a Data Analyst.'),
+        opening(5, company='Other', description='This position is listed on behalf of a partner company.'),
+        opening(6, company='Archive'),
+        opening(7, company='Earlier', posted_at=(today - timedelta(days=12)).isoformat()),
+        opening(8, company='Campus Recruiting', posted_at=(today - timedelta(days=5)).isoformat(),
+                description='We do not accept resumes from staffing agencies.'),
+        opening(9, company='Consulting', posted_at=(today - timedelta(days=4)).isoformat(),
+                description='Build tools on behalf of a client. Work with our client success managers.'),
+        posted_within_days=None,
+    )
+    finder.today = today
+    rows, summary = finder.run()
+    assert [r['company'] for r in rows] == ['Consulting', 'Campus Recruiting', 'Earlier', 'Archive']
+    assert summary['overall']['good_saved'] == 4
+    assert summary['overall']['filter_rejects'] == 5

@@ -226,7 +226,7 @@ TALENT_POOL = re.compile(r'\b(?:talent pool|future opportunities|join our talent
 def source_rejection(job, criteria, today):
     if demo_board(job.company, job.company_token, job.url) or demo_board(token=job.board, url=job.apply_url):
         return 'demo or test employer board'
-    if board_employer(job.company):
+    if board_employer(job.company, job.description):
         return 'job board or aggregator employer'
     if (criteria.rule_profile and criteria.rule_profile.posting_age == 'd1' and posting_day(job.posted_at)
             and not within_window(job.posted_at, 1, today)):

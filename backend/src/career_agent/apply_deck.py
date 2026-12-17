@@ -42,6 +42,7 @@ from .deck_profile_answers import reconcile_ashby_education
 from .deck_choices import CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal, needs_confirmation
 from .deck_template import keeps_card_letter, render_letter, resolved_template, template_letter
 from .deck_intake import private_apply_path, template_path
+from .finder.job_key import board_employer, company_slug
 from .finder.levels import posting_level
 from .finder.seen import WeeklyHistory
 from .finder.snapshot import apply_posting_details
@@ -62,7 +63,7 @@ from .finder.model import verdict_band
 from .finder.pool import active_ids, remove_unavailable
 from .finder.queue import engine_criteria, latest_run, refill, saved_settings
 from .finder.profile import interview_voice, profile_summary, ranking_profile
-from .finder.searches import DEFAULT_SEARCH, job_search_id, setting_key
+from .finder.searches import DEFAULT_SEARCH, setting_key
 from .store import Store, ident, now
 
 KIND = 'apply_card'
@@ -216,15 +217,15 @@ def weekly_target(db, scope, search_id=DEFAULT_SEARCH):
 def released_picks(db, scope, search_id=DEFAULT_SEARCH):
     """A declined or unavailable job no longer occupies a review slot."""
     active = active_ids(db, scope, search_id)
-    if active is None:
-        return set()
-    return {job_id for job_id, status in db.execute("""
-        SELECT json_extract(r.payload,'$.finder_id'),json_extract(r.payload,'$.status')
+    return {job_id for job_id, status, company, description in db.execute("""
+        SELECT json_extract(r.payload,'$.finder_id'),json_extract(r.payload,'$.status'),
+               json_extract(f.posting,'$.company'),json_extract(f.posting,'$.description')
         FROM records r LEFT JOIN finder_jobs f
           ON f.scope=r.scope AND f.id=json_extract(r.payload,'$.finder_id')
         WHERE r.scope=? AND r.kind='apply_card' AND coalesce(f.search_id,'default')=?
         AND coalesce(json_extract(r.payload,'$.accepted_at'),'')=''""", (scope, search_id))
-        if job_id not in active and status in (*PENDING_REVIEW, 'closed', 'rejected_by_user')}
+        if status in (*PENDING_REVIEW, 'closed', 'rejected_by_user')
+        and (job_id not in active if active is not None else company and board_employer(company, description))}
 
 
 def daily_capacity_used(db, scope, target, today, search_id=DEFAULT_SEARCH):
@@ -956,10 +957,14 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             return card
         if action not in ('accept','save') or card['status'] == 'unsupported':
             raise ValueError('This card requires a manual application.')
-        if action == 'accept' and (job_id in rejected_ids(db, scope, job_search_id(db, scope, job_id)) or not db.execute(
-                "SELECT 1 FROM finder_jobs WHERE scope=? AND id=? AND status IN ('new','saved')",
-                (scope, job_id)).fetchone()):
-            raise ValueError('This Finder job is no longer active.')
+        if action == 'accept':
+            source = db.execute("SELECT search_id,posting FROM finder_jobs WHERE scope=? AND id=? AND status IN ('new','saved')",
+                                (scope, job_id)).fetchone()
+            if not source or job_id in rejected_ids(db, scope, source['search_id']):
+                raise ValueError('This Finder job is no longer active.')
+            posting = json.loads(source['posting'])
+            if board_employer(posting['company'], posting.get('description')):
+                raise ValueError('This job is listed by an intermediary.')
         draft_only = (action == 'accept' and (card.get('form') or {}).get('ats') == 'workday' and
                       not card.get('offline') and workday_draft_only_enabled())
         if action == 'accept':
@@ -1513,7 +1518,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
         found_jobs, outside = [], set()
         applied = company_applications(db, scope)
         decisions = {}
-        filtered = set()
+        filtered = {c['finder_id'] for c in cards if c['status'] in PENDING_REVIEW
+                    and board_employer(c['job']['company'], c['job'].get('description'))}
         by_id = {card['finder_id']: card['job'] for card in cards}
         recognized = saved_elsewhere(db, scope, search_id, (row for row in rows if row['id'] in by_id))
         for job_id, status, posting, assessment, strengths, gaps, overall, feedback, _, _ in rows:
@@ -1526,6 +1532,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
             job = json.loads(posting)
             decision, excluded = review_decision(job, criteria, today, profile)
             if job_id in by_id:
+                if job.get('posted_at'):
+                    by_id[job_id]['posted_at'] = job['posted_at']
                 decisions[job_id] = decision
                 if status == 'new' and criteria.rule_profile and decision.cut:
                     filtered.add(job_id)
@@ -1555,9 +1563,16 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
              or (card['finder_id'] not in skipped and card['finder_id'] not in filtered)]
     applications = {app['id']: app for app in store.all(scope, 'application')}
     project_reviews(store, scope, cards, criteria, assessments, applications)
+    active = Counter(company_slug(c['job']['company']) for c in cards
+                     if c['status'] in ACTIVE_FILL or (c['status'] in PENDING_REVIEW and not c.get('accepted_at')))
     for card in cards:
         job_id = card['finder_id']
-        card['job'].update(scores[job_id], company_history_tags=company_tags(applied, card['job']['company'], job_id))
+        company = card['job']['company']
+        key = company_slug(company)
+        tags = company_tags(applied, company, job_id)
+        if key and active[key] > 1:
+            tags.append('Another active card at this company')
+        card['job'].update(scores[job_id], company_history_tags=tags, duplicate_company=bool(tags))
         if job_id in recognized:
             card['job']['saved_in_other_searches'] = recognized[job_id]
     pipeline = []

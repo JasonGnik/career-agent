@@ -15,7 +15,7 @@ from .seen import finder_keys
 from .levels import posting_level
 from .criteria import decide, record, source_rejection, NOTE_LIMIT, age_days, display_location, within_window
 from .employer_url import demo_board, destination
-from .job_key import company_slug, job_key
+from .job_key import board_employer, company_slug, job_key
 from .ranking import record_feedback, review_score, review_sort_key, signals
 from .model import Scores, verdict_band
 from .profile import profile_summary, ranking_profile
@@ -57,7 +57,7 @@ def visible_job_ids(db, scope, *, search_id=DEFAULT_SEARCH, include_history=Fals
     """Keep one reviewable row per resolved requisition without deleting feedback or tracker history."""
     seen, ids = set(), set()
     rows = db.execute("""SELECT id,status,employer_key,json_extract(posting,'$.company') AS company,
-        json_extract(posting,'$.company_token') AS token,
+        json_extract(posting,'$.company_token') AS token, json_extract(posting,'$.description') AS description,
         coalesce(json_extract(posting,'$.employer_url'),json_extract(posting,'$.url')) AS url
         FROM finder_jobs f WHERE scope=? AND search_id=? AND (status!='skipped' OR ?)
         ORDER BY status='applied' DESC, status='skipped', EXISTS(SELECT 1 FROM records r WHERE r.scope=f.scope
@@ -65,6 +65,8 @@ def visible_job_ids(db, scope, *, search_id=DEFAULT_SEARCH, include_history=Fals
     for row in rows:
         key = row['employer_key']
         if (key and key in seen) or demo_board(row['company'],row['token'],row['url']):
+            continue
+        if row['status'] in ('new', 'saved') and board_employer(row['company'], row['description']):
             continue
         seen.add(key)
         if include_history or row['status'] != 'applied':
