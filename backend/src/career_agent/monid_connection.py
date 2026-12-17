@@ -146,6 +146,7 @@ def monid_connection_router(root):
     flow_lock = Lock()
     consent = None
     workspace_choice = None
+    revision = 0
 
     def editable():
         if environment_key() or os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
@@ -163,7 +164,7 @@ def monid_connection_router(root):
 
     @router.post('/code')
     async def connect_code(request: Request):
-        nonlocal consent, workspace_choice
+        nonlocal consent, workspace_choice, revision
         editable()
         try:
             body = ConnectionCode.model_validate_json(await request.body())
@@ -172,6 +173,10 @@ def monid_connection_router(root):
         key = body.code.get_secret_value().strip()
         if not re.fullmatch(r'monid_live_[A-Za-z0-9_-]+', key):
             raise HTTPException(422, 'Copy the full connection code shown by Monid.')
+        with flow_lock:
+            revision += 1
+            started = revision
+            consent = workspace_choice = None
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT) as client:
                 response = await client.post(RESOURCE + '/inspect', headers={'Authorization': 'Bearer ' + key},
@@ -183,13 +188,14 @@ def monid_connection_router(root):
         if response.status_code != 200:
             raise HTTPException(502, 'Monid could not verify the connection. Try again.')
         with flow_lock, CREDENTIAL_LOCK:
+            if revision != started:
+                raise HTTPException(409, 'Your Monid connection changed. Try connecting again.')
             store_credential(root, {'key': key})
-            consent = workspace_choice = None
         return state()
 
     @router.post('/authorize')
     def authorize():
-        nonlocal consent, workspace_choice
+        nonlocal consent, workspace_choice, revision
         editable()
         config = oauth_config()
         if not config:
@@ -201,6 +207,7 @@ def monid_connection_router(root):
                            'scope': 'openid offline_access user:org:read', 'resource': RESOURCE,
                            'state': pending.state, 'code_challenge': challenge, 'code_challenge_method': 'S256'})
         with flow_lock:
+            revision += 1
             consent, workspace_choice = pending, None
         return {'url': ISSUER + '/oauth/authorize?' + query}
 
@@ -253,9 +260,10 @@ def monid_connection_router(root):
 
     @router.delete('')
     def disconnect():
-        nonlocal consent, workspace_choice
+        nonlocal consent, workspace_choice, revision
         editable()
         with flow_lock, CREDENTIAL_LOCK:
+            revision += 1
             credential_path(root).unlink(missing_ok=True)
             consent = workspace_choice = None
         return state()

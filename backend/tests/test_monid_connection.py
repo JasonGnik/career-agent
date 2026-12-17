@@ -108,3 +108,25 @@ def test_environment_credential_cannot_be_overwritten(client, tmp_path, monkeypa
     assert client.delete(PATH).status_code == 409
     assert client.post(PATH + '/code', json={'code': KEY}).status_code == 409
     assert not monid.credential_path(tmp_path).exists()
+
+
+def test_disconnect_wins_over_pending_verification(client, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    verifying, finish = Event(), Event()
+
+    async def inspect(self, url, **kwargs):
+        verifying.set()
+        assert finish.wait(5)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(httpx.AsyncClient, 'post', inspect)
+    with ThreadPoolExecutor() as executor:
+        check = executor.submit(client.post, PATH + '/code', json={'code': KEY})
+        assert verifying.wait(5)
+        disconnected = client.delete(PATH)
+        finish.set()
+        assert disconnected.status_code == 200
+        assert check.result().status_code == 409
+    assert monid.monid_headers(tmp_path) is None
