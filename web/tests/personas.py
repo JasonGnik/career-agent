@@ -246,7 +246,7 @@ def journey(browser, accounts, out, person, mobile):
         with page.expect_response('**/api/apply-deck/*/decision') as rejected:
             click(button('No'))
         assert rejected.value.ok
-        yes = button(re.compile('^Yes( .*Apply|, fill only)$'))
+        yes = button(re.compile('^Yes( .*Apply)?$'))
         expect(yes).to_be_enabled()
         step('approve', True)
         with page.expect_response('**/api/apply-deck/*/decision') as approved:

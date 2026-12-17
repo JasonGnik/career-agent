@@ -224,18 +224,17 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
             <p>Choose All to review the full deck.</p></section> :
           <section className="graphite-empty" role="status">
             <div className="flow-label">Applications</div>
-            <h1>{!data ? 'Loading applications…' : preparing ? 'Preparing your applications…' : searching ? 'Finding jobs…' : 'No cards to review.'}</h1>
+            <h1>{!data ? 'Loading applications…' : preparing ? 'Preparing your applications…' : searching ? 'Finding jobs…' : 'No jobs to review.'}</h1>
             {data && !pauses.length && <p>{preparing || searching ? 'Your first match will appear here automatically.' : data.counts.filling ? 'Approved applications are being filled.'
               : data.weekly && data.weekly.picked >= data.weekly.limit ? 'Weekly limit reached. Preparation resumes Monday.'
               : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : manual ? 'Open Tracker to finish applications on the employer’s site.' : 'Start a search to bring new matches here.'}</p>}
             {data && !preparing && !searching && <Link className="primary-button" href={showTracker ? '/tracker' : searchPath('/finder?view=applications', searchId)}>
-              {showTracker ? 'Open Tracker' : 'See search plan'} →</Link>}
+              {showTracker ? 'Open Tracker' : 'Find jobs'} →</Link>}
           </section>}
         {data && <div className="review-hint">
           <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
           {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved} onConflict={refresh} searchId={searchId}/>}
           {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
-          {card && <span>N no · Y yes · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}
         {!requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {!!receipts.length && <Link className="review-receipts" href="/tracker">{receipts.length} awaiting email verification ↗</Link>}

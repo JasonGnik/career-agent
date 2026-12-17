@@ -136,7 +136,7 @@ def review_matches(page, store, shot, started):
     print(f'Home to first prepared match: {elapsed:.1f}s', flush=True)
     assert elapsed < 180
     shot('05-application')
-    for label, action in [('No', 'reject'), ('Yes, fill only', 'accept')]:
+    for label, action in [('No', 'reject'), ('Yes', 'accept')]:
         with page.expect_response(re.compile(r'/decision$')) as response:
             article.get_by_role('button', name=label, exact=True).click()
         assert response.value.ok
@@ -175,7 +175,7 @@ def walkthrough(page, store, evidence, flow):
         assert 'answer_draft_run_id' not in store.get(SCOPE, 'apply_card', f'finder-{number}')
         click('Yes, draft answers')
         expect(page.get_by_role('button', name='Yes, draft answers')).to_have_count(0, timeout=15000)
-        page.get_by_role('button', name='drafted').click()
+        page.get_by_role('button', name='Application answers', exact=True).click()
         answer = page.get_by_role('region', name='Proposed application').get_by_label(QUESTION)
         expect(answer).to_have_value(ANSWER, timeout=10000)
         card = store.get(SCOPE, 'apply_card', f'finder-{number}')
