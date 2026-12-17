@@ -9,6 +9,7 @@ import httpx
 
 from ..job_identity import canonical_posting
 from ..store import now
+from .fit import evidence, grade, refresh_fit
 from .pool import active_ids
 from .searches import DEFAULT_SEARCH, DEFAULT_SEARCH_NAME, SEARCH_KIND, setting_key
 from .seen import finder_keys
@@ -273,7 +274,8 @@ class Backlog:
             return self.known(db, key, company, identity)
 
     def save(self, run_id, job, key, company, rules=(), *, eligibility_unverified=True, employer=None,
-             identity=None):
+             identity=None, candidate=None):
+        score, details = grade(asdict(job), candidate or evidence(self.store, self.scope))
         identity = identity or job_key(job.company, job.title, job.url, job.provider_id)
         employer_key = canonical_posting((employer or {}).get('employer_url') or job.url)
         with self.store.db() as db:
@@ -282,12 +284,12 @@ class Backlog:
                     self.known(db, employer_key, company, identity)):
                 return None
             assessment = dict(criteria_checks=[check.model_dump() for check in rules],
-                              eligibility_unverified=eligibility_unverified)
+                              eligibility_unverified=eligibility_unverified, **details)
             row = db.execute("""INSERT INTO finder_jobs
                 (scope,search_id,run_id,canonical_url,company_key,normalized_company,job_key,route,posting,created_at,assessment,
-                 employer_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
+                 employer_key,score,overall) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id""",
                 (self.scope, self.search_id, run_id, key, company, company, identity, job.route,
-                 json.dumps({**asdict(job), **(employer or {})}), now(), json.dumps(assessment), employer_key)).fetchone()
+                 json.dumps({**asdict(job), **(employer or {})}), now(), json.dumps(assessment), employer_key, score, score)).fetchone()
             if row:
                 db.execute("""UPDATE records SET payload=json_insert(payload,'$.ids[#]',?)
                     WHERE scope=? AND kind='settings' AND id=?
@@ -321,6 +323,7 @@ class Backlog:
     def rank(self, criteria, today, *, trim=True, profile=None, inventory=False, annotate_saved=False):
         if profile is None:
             profile = ranking_profile(criteria.profile, profile_summary(self.store, self.scope)['facts'])
+        refresh_fit(self.store, self.scope, self.search_id, evidence(self.store, self.scope, profile))
         with self.store.db() as db:
             rows = []
             visible = visible_job_ids(db, self.scope, search_id=self.search_id, inventory=inventory)
@@ -337,19 +340,21 @@ class Backlog:
                 decision, excluded = review_decision(posting, criteria, today, profile)
                 if (inventory or row['status'] == 'new') and excluded:
                     continue
-                row.update(posting, posting_level=asdict(posting_level(posting)))
+                row.update(posting, posting_level=asdict(posting_level(posting)), overall=stored['overall'], score=stored['score'])
                 assessment = row.pop('assessment')
-                row.update(json.loads(assessment) if assessment else {
+                row.update({
                     'summary': row['reason'], 'criteria_checks': [], 'mismatch_flag': None,
                     'employment_type': row.get('employment_type'), 'salary': row.get('salary')})
+                if assessment:
+                    row.update(json.loads(assessment))
                 row.update(review_score(row, row['id'], history))
                 row.update(rule_rank=decision.rank, rule_reasons=[r.model_dump() for r in decision.reasons],
                            company_history_tags=company_tags(applications, row['company'], row['id']))
                 if annotate_saved:
                     row['saved_in_other_searches'] = recognized.get(row['id'], [])
                 row['location'] = display_location(row['location'])
-                row['scores'] = {k: row[k] for k in Scores.model_fields} if row['overall'] is not None else None
-                row['band'] = verdict_band(row['overall']) if row['scores'] else None
+                row['scores'] = {k: row[k] for k in Scores.model_fields} if row['technical'] is not None else None
+                row['band'] = verdict_band(row['overall']) if row['overall'] is not None else None
                 for field in ('strengths', 'gaps'):
                     row[field] = json.loads(row[field]) if row[field] else []
                 rows.append(row)

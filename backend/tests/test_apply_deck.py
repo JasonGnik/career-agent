@@ -2308,7 +2308,7 @@ def test_queue_and_deck_ignore_historical_ai_scores_and_omit_eval_no(store):
                      overall=None)))
     snapshot = deck(store, SCOPE)
     assert [c['finder_id'] for c in snapshot['cards']] == [1, 2, 4, 3]
-    assert [c['job']['overall'] for c in snapshot['cards']] == [0, None, 45, 99]
+    assert [c['job']['overall'] for c in snapshot['cards']] == [0, 25, 45, 99]
     assert next(c for c in snapshot['pipeline'] if c['finder_id'] == 5)['status'] == 'skipped'
     with pytest.raises(ValueError, match='No evaluation label'):
         decide(store, SCOPE, 5, action='accept', version=1)

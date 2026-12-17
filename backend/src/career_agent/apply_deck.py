@@ -61,6 +61,7 @@ from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.pool import active_ids, remove_unavailable
 from .finder.queue import engine_criteria, latest_run, refill, saved_settings
+from .finder.fit import evidence, refresh_fit
 from .finder.profile import interview_voice, profile_summary, ranking_profile
 from .finder.searches import DEFAULT_SEARCH, job_search_id, setting_key
 from .store import Store, ident, now
@@ -1425,7 +1426,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                 and card.get('reason') == 'Employer emailed a security code; not submitted.'):
             card['reason'] = EMAIL_VERIFICATION_REASON
         card['job'] = {k:job.get(k) for k in ('company','company_type','company_size','title','location','url','employer_url','ats',
-                                               'overall','rank_score','rank_reason','band','employment_type','salary','remote_status','posted_at')}
+                                               'score','overall','rank_score','rank_reason','band','employment_type','salary','remote_status','posted_at')}
         card['job']['posting_level'] = asdict(posting_level(job))
         form_to_review = None
         if card['status'] == 'needs_manual' and eligible and drafting:
@@ -1483,11 +1484,18 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
 def cache_prepared_review(store, scope, job_id):
     card = store.get(scope, KIND, app_id(job_id))
     with store.db() as db:
-        row = db.execute("SELECT search_id,assessment,strengths,gaps FROM finder_jobs WHERE scope=? AND id=?",
+        row = db.execute("SELECT search_id,assessment,strengths,gaps,overall FROM finder_jobs WHERE scope=? AND id=?",
                          (scope, job_id)).fetchone()
     criteria = engine_criteria(saved_settings(store, scope, row['search_id'] if row else DEFAULT_SEARCH))
+    if row and row['overall'] is None:
+        refresh_fit(store, scope, row['search_id'], evidence(store, scope, criteria.profile))
+        with store.db() as db:
+            row = db.execute("SELECT search_id,assessment,strengths,gaps,overall FROM finder_jobs WHERE scope=? AND id=?",
+                             (scope, job_id)).fetchone()
+    if row and row['overall'] is not None:
+        card['job'].update(score=round(row['overall']), overall=row['overall'], band=verdict_band(row['overall']))
     cards = [card]
-    project_reviews(store, scope, cards, criteria, {job_id: tuple(row)[1:]} if row else {},
+    project_reviews(store, scope, cards, criteria, {job_id: tuple(row)[1:4]} if row else {},
                     {card['id']: store.get(scope, 'application', card['id'])})
     return cards[0]
 
@@ -1495,6 +1503,7 @@ def cache_prepared_review(store, scope, job_id):
 def deck(store, scope, search_id=DEFAULT_SEARCH):
     criteria = engine_criteria(saved_settings(store, scope, search_id))
     profile = ranking_profile(criteria.profile, profile_summary(store, scope)['facts'])
+    refresh_fit(store, scope, search_id, evidence(store, scope, profile))
     today = datetime.now(timezone.utc).date()
     labels = labels_for(store, scope)
     with store.db() as db:
@@ -1518,7 +1527,7 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
         recognized = saved_elsewhere(db, scope, search_id, (row for row in rows if row['id'] in by_id))
         for job_id, status, posting, assessment, strengths, gaps, overall, feedback, _, _ in rows:
             if job_id in by_id and overall is not None:
-                by_id[job_id].update(overall=overall, band=verdict_band(overall))
+                by_id[job_id].update(score=round(overall), overall=overall, band=verdict_band(overall))
             assessments[job_id] = (assessment, strengths, gaps)
             if job_id not in visible or job_id in rejected:
                 filtered.add(job_id)
