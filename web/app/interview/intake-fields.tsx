@@ -21,7 +21,6 @@ export type Intake = {
   why_team?: string;
   cover_template?: string;
   model: string | null;
-  cost_usd: number;
   question: { prompt: string; keys: string[]; index: number; total: number; round: number } | null;
   skipped: string[];
   answers: { prompt: string; keys: string[]; text: string }[];
@@ -36,15 +35,6 @@ export type Intake = {
   edited?: string[];
   confirmed: boolean;
 };
-
-export function InterviewCost({ data }: { data: Intake }) {
-  if (!data.model && !data.cost_usd) return null;
-  return <small className="interview-cost">
-    Interview cost · {data.cost_usd.toLocaleString('en-US', {
-      style: 'currency', currency: 'USD', maximumFractionDigits: 6,
-    })}
-  </small>;
-}
 
 export function displayValue({ fields, values }: Intake, key: string) {
   const field = fields[key];

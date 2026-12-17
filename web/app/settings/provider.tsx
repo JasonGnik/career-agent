@@ -179,7 +179,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
   }
 
   return <form id="models" className="settings-panel" onSubmit={submit} onChange={() => setFeedback(undefined)}>
-    <h2>AI connection</h2>
+    <h2>Models &amp; spending</h2>
     {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
     {!accounts && <CliStatus key={settings.model_provider} />}
     {settings.locked.length > 0 && <p>Disabled fields are managed by your environment.</p>}

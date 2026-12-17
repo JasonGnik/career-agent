@@ -5,7 +5,7 @@ import { Upload } from 'lucide-react';
 import { api } from './api';
 import './letter-import.css';
 
-type Proposal = { source: string; template: string; cost_usd: number; warning?: string };
+type Proposal = { source: string; template: string; warning?: string };
 const tokens = ['company', 'role', 'why_team', 'name'];
 
 export function LetterImport({ onSaved }: { onSaved: (template: string) => void }) {
@@ -71,7 +71,7 @@ export function LetterImport({ onSaved }: { onSaved: (template: string) => void 
       {proposal ? <>
         <p role="status">{proposal.warning ?? 'Check for leftover names and job details. Only the marked parts change for each job.'}</p>
         <details>
-          <summary>Compare original {proposal.cost_usd > 0 && ' · $' + proposal.cost_usd.toFixed(4)}</summary>
+          <summary>Compare original</summary>
           <p>{proposal.source}</p>
         </details>
         {editing ? <>

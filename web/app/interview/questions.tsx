@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Clipboard, Upload } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig, useIsPresent, useReducedMotion } from 'motion/react';
 import { api } from '../api';
-import { InterviewCost, type Intake } from './intake-fields';
+import type { Intake } from './intake-fields';
 import { Letter, Pace, Pay, Recency, Roles, Start, Travel, spring } from './animated';
 import { Choice, Inputs, Locations, Quote, type Control } from './choices';
 import './tap.css';
@@ -201,7 +201,6 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
         <div className="tap-progress" role="progressbar" aria-label="Interview progress" aria-valuenow={index + 1} aria-valuemax={path.length}>
           <motion.div animate={{ scaleX: (index + 1) / path.length }} transition={spring}/>
         </div>
-        <InterviewCost data={data}/>
       </header>
       <AnimatePresence mode="popLayout">
         <motion.fieldset data-step={id} key={visit} disabled={!!busy}
@@ -233,7 +232,7 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
       </div>
       {id.startsWith('eeo_') && !last &&
         <button className="text-action" disabled={!!busy} onClick={() => send('review')}>Skip remaining disclosures</button>}
-      <footer><small>1–9 to pick · Enter to continue</small><a href="#review">Skip to manual</a></footer>
+      <footer><small>1–9 to pick · Enter to continue</small><a href="#review">View profile</a></footer>
     </section>
   </MotionConfig>;
 }

@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Pencil, Search } from 'lucide-react';
 import { api } from '../api';
-import { displayValue, FieldEditor, InterviewCost, type Intake } from './intake-fields';
+import { displayValue, FieldEditor, type Intake } from './intake-fields';
+import { CoverTemplate } from './cover-template';
+import { WeeklyTarget } from './weekly-target';
+
+function unanswered(data: Intake) {
+  return new Set([...data.missing, ...Object.keys(data.issues), ...data.skipped]
+    .filter(id => !id.startsWith('form_')).map(id => id === 'period' ? 'picks' : id));
+}
 
 export function Review({ data, update }: { data: Intake; update: (data: Intake) => void }) {
   const router = useRouter();
@@ -10,25 +17,28 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'all' | 'required' | 'skipped'>('all');
+  const [filter, setFilter] = useState<'all' | 'unanswered'>('all');
   const dialog = useRef<HTMLDialogElement>(null);
   const required = new Set([...data.missing, ...Object.keys(data.issues)]);
+  const pending = unanswered(data);
   const years = data.values['years.experience'];
   const stretch = data.values['years.stretch'];
   const query = search.trim().toLowerCase();
   const groups = new Map<string, string[]>();
   const fields = Object.entries(data.fields).filter(([id]) => {
-    if (id === 'skip' || id === 'company_history_tags') return false;
+    if (id.startsWith('form_') || id === 'period' || id === 'skip' || id === 'company_history_tags') return false;
     if (required.has(id)) return true;
     if (id === 'salary_expectation' && data.values.salary_depends) return false;
     if (id === 'families.wanted' || id === 'families.nearby') return !data.values.target_roles && (data.values[id] as string[])?.length;
     return true;
   });
   for (const [id, field] of fields) {
-    if (filter === 'required' && !required.has(id) || filter === 'skipped' && !data.skipped.includes(id)) continue;
-    if (![field.label, field.group, displayValue(data, id)].some(item => item.toLowerCase().includes(query))) continue;
-    if (!groups.has(field.group)) groups.set(field.group, []);
-    const ids = groups.get(field.group)!;
+    if (filter === 'unanswered' && !pending.has(id)) continue;
+    const group = id === 'picks' ? 'Weekly target' : id === 'application_story' ? 'Work examples' : field.group;
+    const terms = id === 'picks' ? 'daily apply cap and automation' : id === 'cover_letters' ? 'cover letter template' : '';
+    if (![field.label, group, terms, displayValue(data, id)].some(item => item.toLowerCase().includes(query))) continue;
+    if (!groups.has(group)) groups.set(group, []);
+    const ids = groups.get(group)!;
     if (id === 'target_roles') ids.unshift(id);
     else if (id === 'adjacent_roles') ids.splice(ids.includes('target_roles') ? 1 : 0, 0, id);
     else ids.push(id);
@@ -39,6 +49,10 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
     else dialog.current?.close();
   }, [editing]);
 
+  useEffect(() => {
+    if (location.hash === '#target') document.getElementById('target')?.scrollIntoView();
+  }, []);
+
   async function save(value?: unknown) {
     setBusy(true);
     setError('');
@@ -48,8 +62,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       update(next);
       if (editing) {
         setEditing(undefined);
-        if (filter === 'skipped' && !next.skipped.length ||
-          filter === 'required' && !next.missing.length && !Object.keys(next.issues).length) setFilter('all');
+        if (!unanswered(next).size) setFilter('all');
       } else if (next.confirmed) router.push('/finder?view=applications');
       else setError('Your draft changed. Check the remaining fields before confirming.');
     } catch (reason) {
@@ -69,16 +82,15 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       <a href="#interview"><ArrowLeft size={16} /> Back to interview</a>
       <h1>Review your profile</h1>
       <p>Check your search criteria and application answers. Confirm to see your search plan.</p>
-      <InterviewCost data={data} />
       <label className="review-search"><Search size={16} />
         <input type="search" value={search} aria-label="Search profile" placeholder="Search profile"
           onChange={event => setSearch(event.target.value)} />
       </label>
       <div className="review-filters">
-        {(['all', 'required', 'skipped'] as const).map(key => {
+        {(['all', 'unanswered'] as const).map(key => {
           const [label, count] = {
-            all: ['All fields', fields.length], required: ['Needs an answer', required.size],
-            skipped: ['Skipped', data.skipped.length],
+            all: ['All fields', fields.length],
+            unanswered: ['Needs an answer', fields.filter(([id]) => pending.has(id)).length],
           }[key];
           return <button key={key} aria-pressed={filter === key} disabled={!count} onClick={() => {
             setSearch('');
@@ -90,20 +102,22 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       {groups.size > 1 && <select className="review-jump" aria-label="Jump to section" value=""
         onChange={event => document.getElementById(event.target.value)?.focus()}>
         <option value="" disabled>Jump to section…</option>
-        {[...groups.keys()].map((group, index) => <option key={group} value={'section-' + index}>{group}</option>)}
+        {[...groups].map(([group, ids], index) => <option key={group} value={ids.includes('picks') ? 'target' : 'section-' + index}>{group}</option>)}
       </select>}
-      {!!data.skipped.length && <small>You can add skipped details here. Optional fields can stay blank.</small>}
       <button className="primary-button" disabled={busy || !!required.size} onClick={() => save()}>
         Confirm profile &amp; see plan <ArrowRight size={16} />
       </button>
       {!editing && error && <p role="alert">{error}</p>}
-      <a href="#missing">Job questions and confirmations <ArrowRight size={15} /></a>
     </aside>
     <div>
       {!groups.size && <p>No matches. Try another search or select all fields.</p>}
-      {[...groups].map(([group, ids], index) => <section key={group} id={'section-' + index} tabIndex={-1}>
+      {[...groups].map(([group, ids], index) => <section key={group} id={ids.includes('picks') ? 'target' : 'section-' + index} tabIndex={-1}>
         <h2>{group}</h2>
         {ids.map(id => {
+          if (id === 'picks') return <WeeklyTarget key={id} data={data} update={next => {
+            update(next);
+            if (!unanswered(next).size) setFilter('all');
+          }} />;
           const field = data.fields[id];
           const issue = data.issues[id];
           return <button key={id} disabled={busy} className="review-row" data-required={required.has(id)}
@@ -114,13 +128,14 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
                 <small>Include jobs asking for up to {years + stretch} {years + stretch === 1 ? 'year' : 'years'}.</small>}
               {issue && <small>{issue}</small>}
               {data.resume_fields?.includes(id) && <small>From résumé</small>}
-              {data.skipped.includes(id) && <small>Skipped</small>}
               {id === 'adjacent_roles' && !field.reason && <small>Suggested matches. Remove any you don’t want to search for.</small>}
               {field.reason && <small>Default · {field.reason}</small>}
             </span>
             <Pencil size={15} />
           </button>;
         })}
+        {ids.includes('cover_letters') && <CoverTemplate template={data.cover_template ?? ''}
+          onSaved={cover_template => update({ ...data, cover_template })} />}
       </section>)}
       <button className="review-top" onClick={() => window.scrollTo(0, 0)}>Back to top</button>
     </div>

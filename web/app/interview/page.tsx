@@ -45,6 +45,6 @@ export default function InterviewPage() {
     <CommandBar current="Interview" />
     {topic === 'automation' ? <ApplicationControls />
       : topic === 'missing' || topic === 'individual' ? <JobQuestions key={topic} individual={topic === 'individual'} />
-      : <IntakePage review={['review', 'contact', 'search', 'eligibility', 'remaining'].includes(topic)} />}
+      : <IntakePage review={['review', 'target', 'contact', 'search', 'eligibility', 'remaining'].includes(topic)} />}
   </>;
 }

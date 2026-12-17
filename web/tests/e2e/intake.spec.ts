@@ -18,7 +18,7 @@ async function setup(page: Page) {
     },
     missing: ['legal_name', 'years.experience', 'years.stretch', 'city', 'target_roles'],
     values: {}, optional: ['eeo_gender'], issues: {}, skipped: [], answers: [], confirmed: false,
-    model: 'sample-model', cost_usd: 0, question: null,
+    model: 'sample-model', question: null,
   };
   const posts: unknown[] = [];
   await page.route('**/api/**', route => route.abort());
@@ -54,7 +54,7 @@ test('manual entry works without a provider and retains edits to uploaded résum
   await expect(page.getByText(/read your résumé locally/)).toBeVisible();
   await page.getByLabel('Resume file').setInputFiles(sample);
   await expect(page.getByText(sample.name)).toBeVisible();
-  await page.getByRole('link', { name: 'Skip to manual' }).click();
+  await page.getByRole('link', { name: 'View profile' }).click();
   await expect(page).toHaveURL(/#review$/);
   for (const field of Object.values(draft.fields)) {
     await expect(page.getByRole('button', { name: new RegExp(field.label) })).toBeEnabled();
@@ -178,44 +178,121 @@ test('recoverable upload and save errors preserve the answer on mobile', async (
   await expect.poll(() => draft.values.target_roles).toEqual(['Welder']);
 });
 
-test('review reveals follow-up fields and protects unsaved changes across a validation error', async ({ page }) => {
+test('profile combines skipped and required fields without employer prompts or costs', async ({ page }) => {
   const { draft } = await setup(page);
-  const group = 'For Sample · Developer';
   draft.fields = {
-    form_country: { ...contact, group, label: 'Work country' },
+    form_country: { ...contact, group: 'For Sample · Developer', label: 'Work country' },
+    application_story: { ...contact, label: 'Application example' },
+    city: { ...contact, label: 'Home city' },
     eeo_gender: { ...contact, group: 'Voluntary disclosures', label: 'Gender' },
   };
-  draft.missing = [];
-  draft.optional = ['form_country', 'eeo_gender'];
-  await page.route('**/api/profile/intake', route => {
-    const edits = route.request().postDataJSON()?.edits;
-    if (edits?.form_country === '?') return route.fulfill({ status: 422, json: { detail: 'Please specify a country.' } });
-    if (edits?.form_country) {
-      draft.fields.form_sponsor = { ...contact, group, label: 'Sponsorship', description: 'For Spain.', kind: 'boolean' };
-    }
-    Object.assign(draft.values, edits);
-    return route.fulfill({ json: draft });
-  });
-  await page.goto('/interview#review');
-  await expect(page.getByText('Sponsorship')).toHaveCount(0);
-  await page.getByRole('button', { name: /Work country/ }).click();
-  const country = page.getByRole('textbox', { name: 'Work country' });
-  await country.fill('?');
+  draft.missing = ['city'];
+  draft.skipped = ['form_country', 'eeo_gender', 'city'];
+  await page.goto('/interview');
+  await expect(page.getByText(/Interview cost/)).toHaveCount(0);
+  await page.getByRole('link', { name: 'View profile' }).click();
+  await expect(page.getByRole('heading', { name: 'Work examples' })).toBeVisible();
+  await expect(page.getByText('Work country')).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Jump to section' })).not.toContainText('For Sample');
+  await expect(page.getByText(/Interview cost|Skipped/)).toHaveCount(0);
+  await click(page, 'Needs an answer 2');
+  await expect(page.getByText('Application example')).toHaveCount(0);
+  await page.getByRole('button', { name: /Home city/ }).click();
+  const city = page.getByRole('textbox', { name: 'Home city' });
+  await city.fill('?');
+  await page.route('**/api/profile/intake', route =>
+    route.fulfill({ status: 422, json: { detail: 'Please specify a city.' } }), { times: 1 });
   await click(page, 'Save answer');
-  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('Please specify a country.');
-  await expect(country).toHaveValue('?');
-  await country.fill('Spain');
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('Please specify a city.');
+  await expect(city).toHaveValue('?');
+  await city.fill('Chicago');
   await click(page, 'Save answer');
-  await page.getByRole('button', { name: /Sponsorship/ }).click();
-  await expect(page.getByText('For Spain.')).toBeVisible();
-  await click(page, 'No');
-  await click(page, 'Save answer');
-  await expect(page.getByRole('button', { name: 'Sponsorship No' })).toBeVisible();
-  await page.getByRole('button', { name: 'Gender Optional' }).click();
+  await expect(page.getByRole('button', { name: 'Needs an answer 1' })).toBeVisible();
+  await click(page, 'Gender Optional');
   await click(page, 'Prefer not to say');
   await expect(page.getByRole('button', { name: 'Gender Decline to answer' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Confirm profile/ })).toBeEnabled();
 });
+
+test('profile keeps letter style when disabling letters, and saves a reusable template', async ({ page }) => {
+  const { draft } = await setup(page);
+  draft.values = { cover_letters: true, cover_letter_voice: 'Direct and professional' };
+  await page.route('**/api/apply-deck/intake', route => {
+    const { id, value } = route.request().postDataJSON();
+    expect(id).toBe('template');
+    draft.cover_template = value;
+    return route.fulfill({ json: { value } });
+  });
+  await page.goto('/interview#review');
+  await page.getByRole('button', { name: /Writing style/ }).click();
+  await page.getByRole('textbox', { name: 'Writing style' }).fill('Warm and specific');
+  await click(page, 'Save answer');
+  await page.getByRole('button', { name: /Include a cover letter/ }).click();
+  await click(page, 'No');
+  await click(page, 'Save answer');
+  await page.getByText('Cover letter template', { exact: true }).click();
+  const template = page.getByRole('textbox', { name: 'Cover letter template' });
+  await template.fill('Hello {company}');
+  await click(page, 'Save template');
+  await expect(page.getByText('Template saved.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Include a cover letter No' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Writing style Warm and specific' })).toBeVisible();
+  await page.getByText('Cover letter template', { exact: true }).click();
+  await expect(template).toHaveValue('Hello {company}');
+});
+
+for (const width of [1280, 390]) {
+  test(`weekly target opens in profile, preserves picks and handles stale saves at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const { draft } = await setup(page);
+    draft.fields.picks = { ...years, label: 'Jobs to review' };
+    draft.fields.period = { ...contact, label: 'Review period' };
+    draft.missing = ['picks', 'period'];
+    const weekly = { found: 1104, picked: 1081, limit: 70, revision: 3, daily_limit: 10 as number | undefined };
+    await page.route('**/api/apply-deck', route => route.fulfill({ json: { weekly } }));
+    let attempts = 0;
+    await page.route('**/api/apply-deck/weekly-target', async route => {
+      expect(route.request().method()).toBe('PUT');
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({ limit: 5, revision: attempts < 2 ? 3 : 4 });
+      if (++attempts === 1) return route.fulfill({ status: 500, json: {} });
+      weekly.revision++;
+      weekly.daily_limit = undefined;
+      if (attempts === 2) {
+        weekly.limit = 80;
+        return route.fulfill({ status: 409, json: {} });
+      }
+      weekly.limit = 5;
+      weekly.picked++;
+      draft.values = { picks: 5, period: 'week' };
+      draft.missing = [];
+      return route.fulfill({ json: { limit: 5, revision: weekly.revision } });
+    });
+    await page.goto('/interview#target');
+    const input = page.getByRole('spinbutton', { name: 'Weekly target' });
+    await expect(input).toBeInViewport();
+    await expect(input).toHaveValue('70');
+    await expect(page.getByText(/removes the daily review limit/)).toBeVisible();
+    await input.fill('0');
+    await click(page, 'Save target');
+    await expect(page.getByText(/positive whole number/)).toBeVisible();
+    await input.fill('5');
+    await click(page, 'Save target');
+    await expect(page.getByText(/Could not save/)).toBeVisible();
+    await click(page, 'Save target');
+    await expect(page.getByText(/changed in another tab/)).toBeVisible();
+    await expect(input).toHaveValue('80');
+    await input.fill('5');
+    await click(page, 'Save target');
+    await expect(page.getByText('Target saved.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Confirm profile/ })).toBeEnabled();
+    await page.reload();
+    await expect(input).toHaveValue('5');
+    await expect(page.getByText('1104 found · 1082 of 5 picked this week')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
 
 test('a letter gets one proposal, then only the reviewed template is saved', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
