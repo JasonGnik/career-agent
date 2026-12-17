@@ -115,7 +115,8 @@ export default function TrackerPage() {
         setError('');
         setHistory({ applications: state.applications, application_tracker: state.application_tracker,
           gmail_connected: state.gmail_connected });
-        return state.applications?.some(a => a.status === 'filling' || a.status === 'preparing');
+        const active = state.applications?.some(a => a.status === 'filling' || a.status === 'preparing');
+        return active || (state.gmail_connected ? 'gmail' : false);
       } catch (cause) {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load application activity.');
       } finally {
@@ -137,7 +138,7 @@ export default function TrackerPage() {
     async function load() {
       const processing = await Promise.all([loadHistory(), loadPipeline()]);
       if (processing.some(Boolean) && !signal.aborted) {
-        timer = setTimeout(load, interval);
+        timer = setTimeout(load, processing.includes(true) ? interval : 15_000);
         interval = Math.min(4000, interval * 2);
       }
     }

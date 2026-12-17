@@ -1,6 +1,6 @@
 # Connect Gmail
 
-Open **Settings → Gmail** or **Career interview → Model and search → Gmail**. Choose **Connect Gmail**, then approve read-only access on the sign-in page. Career Agent verifies the connection and updates Settings automatically. In **Tracker**, use **Sync Gmail** to look for employer replies.
+Open **Settings → Gmail** or **Career interview → Model and search → Gmail**. Choose **Connect Gmail**, then approve read-only access on the sign-in page. Career Agent verifies the connection and updates Settings automatically. Keep Career Agent running to pick up recent application confirmations in **Tracker**. The app checks a direct connection every two minutes and a Composio connection every hour. Use **Sync Gmail** to check for replies and to run an immediate search.
 
 Google grants permission to read the mailbox. Career Agent searches for application updates, Greenhouse verification codes, and Workday activation links. The direct connection processes messages on the computer running Career Agent. The Tracker keeps status labels, receipt times, and message IDs. Career Agent uses read-only Gmail calls.
 
