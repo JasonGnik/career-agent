@@ -14,6 +14,11 @@ SENSITIVE_PROPOSALS = {
     'eligibility proposal', 'export status proposal', 'export follow-up proposal',
     'work history proposal', 'experience draft', 'profile draft', 'salary proposal', 'acknowledgement proposal',
 }
+PERSONAL_CHOICE = re.compile(
+    r'\b(?:gpa|grade point average|field of study|time ?zone|(?:live|reside) in|relocat(?:e|ion|ing)|willing to travel|'
+    r'essential functions|flexwork|work out of .+ office|(?:hybrid|onsite) (?:format|setting)|'
+    r'comfortable working with (?:\w+ ){0,3}teams)\b'
+)
 PERSONAL_FACT = re.compile(
     r'\b(?:employment|employer|employers|employed|employees?|contractors?|'
     r'(?:work|job|career|professional|industry) (?:history|experience)|years? of experience|'
@@ -107,6 +112,9 @@ def needs_confirmation(field, answer):
     if source == 'standard answer' and answer.get('reason', '').startswith((
             'Used the advertised pay range', 'Used your saved fallback salary range')):
         return True
+    if (field.type in CHOICE_TYPES and (not answer.get('value') or source == CHOICE_PROPOSAL)
+            and PERSONAL_CHOICE.search(normalize(field.label))):
+        return True
     if source in SENSITIVE_PROPOSALS or (source in ('profile.experience_years', 'profile.previous_employers', REVIEW_REQUIRED)
                                          and answer.get('needs_review')):
         return True
@@ -179,4 +187,4 @@ def choice_proposal(field, answer, evidence):
                     r'other'):
         if label := next((label for label in options if re.fullmatch(pattern, label)), None):
             return propose([label], 'Your saved information does not settle this question. Confirm this selection.')
-    return propose([next(iter(options))], 'The profile does not distinguish the offered choices. Confirm this selection.')
+    return Answer(source=REVIEW_REQUIRED, reason='Choose an option. No saved answer matches these choices.')

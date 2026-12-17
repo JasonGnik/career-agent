@@ -431,3 +431,33 @@ def test_workflow_draft_requires_personal_confirmation(store):
     decide(store, SCOPE, 1, action='accept', edits=payload['reviewed_answers'],
            confirmed_fields=[question.id], **payload)
     assert store.claim()
+
+
+@pytest.mark.parametrize('label', [
+    'Please select your overall grade point average (GPA).',
+    'Please select your field of study.',
+    'What time zone are you in?',
+    'Do you currently live in the metro area?',
+    'Are you willing to relocate for this position?',
+    'Are you willing to travel 25% of the time?',
+    'Can you perform the essential functions of this role?',
+    'Are you comfortable working in a hybrid format?',
+    'Are you comfortable working with engineering teams?',
+])
+def test_unverified_personal_choices_cannot_default_to_an_employer_option(store, label):
+    question = field(label, 'single_select', options=[
+        dict(value='a', label='Yes'), dict(value='b', label='No')])
+    card = prepare(store, URL, question)
+    assert card['answers'][label]['value'] is None
+    assert card['missing'] == [[label]]
+    with pytest.raises(ValueError, match='choosing or confirming'):
+        decide(store, SCOPE, 1, action='accept', anyway=True, **review(card))
+    assert not store.claim()
+
+
+def test_unknown_menu_does_not_default_to_first_option(store):
+    question = field('When could you start?', 'single_select', options=[
+        dict(value='a', label='Tomorrow'), dict(value='b', label='Next week')])
+    card = prepare(store, URL, question)
+    assert card['answers'][question.id]['value'] is None
+    assert card['missing'] == [[question.id]]
