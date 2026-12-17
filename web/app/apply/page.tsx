@@ -131,8 +131,6 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
       });
     return () => controller.abort();
   }, [summary, refresh]);
-  // Keep the open draft selected when another preparation finishes ahead of it.
-  useEffect(() => {if (data && retrying == null) setSelectedId(summary?.finder_id);}, [data, summary?.finder_id, retrying]);
   useEffect(() => {
     const recovered = data?.cards.find(item => item.finder_id === retrying?.id);
     if (recovered && recovered.status !== 'preparing' && recovered.version !== retrying?.version) setRetrying(undefined);
@@ -218,6 +216,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         </section>}
         {requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
+          onEngage={() => setSelectedId(card.finder_id)}
           canLeave={canLeave} recruiter={lookups.find(item => item.job_id === String(card.finder_id) && item.job_id !== requestedRecruiter)}/> :
           summary ? <p role="status">Loading card…</p> :
           selected !== 'All' ? <section className="graphite-empty"><h1>{selected === 'Ready' ? 'No ready cards.' : 'No open questions.'}</h1>
