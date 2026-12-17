@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, screenshotUrl } from '../api';
+import { useAnswerPreparation } from './answer-preparation';
 import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, postingLink, supportsFill, type PipelineItem } from './state';
 
 type Materials = {letter: string; answers: Record<string, string>};
@@ -27,11 +28,13 @@ function CopyText({label, text}: {label: string; text: string}) {
   </div>;
 }
 
-function ManualMaterials({path, preparing}: {path: string; preparing: boolean}) {
+function ManualMaterials({path, draftId}: {path: string; draftId?: number}) {
   const [materials, setMaterials] = useState<Materials|null>(null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [answer, setAnswer] = useState('');
+  const preparation = useAnswerPreparation(draftId);
+  const preparing = draftId != null && preparation !== 'complete' && preparation !== 'failed';
   useEffect(() => {
     const controller = new AbortController();
     const {signal} = controller;
@@ -44,6 +47,7 @@ function ManualMaterials({path, preparing}: {path: string; preparing: boolean}) 
   }, [path, preparing, attempt]);
   return <div className="apply-fields">
     {preparing && <p role="status">Preparing application answers…</p>}
+    {preparation === 'failed' && <p role="alert">Answers couldn’t be prepared.</p>}
     {!preparing && !materials && !error && <p role="status">Loading proposed materials…</p>}
     {error && <><p role="alert">{error}</p>
       <button className="finder-new" onClick={() => {setError(''); setAttempt(n => n + 1);}}>Retry loading materials</button></>}
@@ -96,7 +100,7 @@ function PipelineRow({item, status, manual, retry, review}: {
     {!!item.missing_labels?.length && <><h4>Missing required answers</h4>
       <ul>{item.missing_labels.map((group, index) => <li key={index}>{group.join(' or ')}</li>)}</ul></>}
     {url && !unconfirmed && item.status !== 'captcha_pending' && <p><a href={url.href} target="_blank" rel="noreferrer">Open job posting</a></p>}
-    {manual && !verifying && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath} preparing={!!item.draft_pending}/>}
+    {manual && !verifying && open && materialsPath && <ManualMaterials key={materialsPath} path={materialsPath} draftId={item.draft_pending ? id : undefined}/>}
     {retry && id != null && item.can_prepare_workday &&
       <button className="finder-new" onClick={() => void retry(id)}>Return Workday job to review</button>}
     {retry && id != null && item.status === 'needs_manual' && !item.accepted_at

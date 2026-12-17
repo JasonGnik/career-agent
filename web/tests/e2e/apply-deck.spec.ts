@@ -654,7 +654,7 @@ test('manual application shows answers when background preparation finishes', as
     cost_usd:0, unprepared:0, submit_enabled:false}}));
   await page.route('**/api/apply-deck/7/draft-answers', r => {
     requested++;
-    return r.fulfill({json:{status:'complete'}});
+    return r.fulfill({json:{status:'queued'}});
   });
   await page.route('**/api/apply-deck/7/manual-materials', r => r.fulfill({json:{
     letter:'Existing letter', answers:item.draft_pending ? {} : {'Why us?':'I want to build reporting tools.'},
@@ -667,7 +667,7 @@ test('manual application shows answers when background preparation finishes', as
   item.draft_pending = false;
   await expect(page.getByLabel('Proposed answers', {exact:true})).toHaveValue(/I want to build reporting tools/);
   await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Existing letter');
-  expect(requested).toBe(0);
+  expect(requested).toBe(1);
 });
 
 test('dossier toggles details, keeps shortcuts out of drafts and sends the chosen skip reason', async ({page}) => {
@@ -814,7 +814,7 @@ test('job review enables Yes when background preparation finishes', async ({page
   });
   await page.route('**/api/apply-deck/5/draft-answers', r => {
     drafts++;
-    return r.fulfill({json:{status:'complete'}});
+    return r.fulfill({json:{status:'queued'}});
   });
   await page.goto('/apply');
   await expect(page.getByText('Preparing application answers…', {exact:true})).toBeVisible();
@@ -822,6 +822,7 @@ test('job review enables Yes when background preparation finishes', async ({page
   const yes = page.getByRole('button', {name:'Yes', exact:true});
   await expect(yes).toBeDisabled();
   await expect(page.getByRole('button', {name:'No', exact:true})).toBeEnabled();
+  await expect.poll(() => drafts).toBe(1);
   await page.keyboard.press('y');
   expect(decisions).toBe(0);
   card.draft_pending = false;
@@ -829,7 +830,7 @@ test('job review enables Yes when background preparation finishes', async ({page
   await expect(yes).toBeEnabled();
   await yes.click();
   await expect.poll(() => decisions).toBe(1);
-  expect(drafts).toBe(0);
+  expect(drafts).toBe(1);
 });
 
 test('the review page shows the approved form as it fills', async ({page}) => {

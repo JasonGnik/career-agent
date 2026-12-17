@@ -168,13 +168,19 @@ def walkthrough(page, store, evidence, flow):
         print(name, flush=True)
 
     def draft(provider):
+        from career_agent.worker import execute_application
+
         number = prepare(store)
+        with store.db() as db:
+            queued = db.execute("""SELECT * FROM runs WHERE scope=? AND status='queued'
+                AND json_extract(payload,'$.agent')='draft_answers'
+                AND json_extract(payload,'$.finder_id')=?""", (SCOPE, number)).fetchone()
+        if queued:
+            execute_application(store, {**dict(queued), 'payload': json.loads(queued['payload'])}, keep_tabs=False)
         page.goto(BASE + f'/apply?card={number}')
         article = page.get_by_role('article')
         expect(article).to_have_attribute('aria-busy', 'false', timeout=15000)
-        assert 'answer_draft_run_id' not in store.get(SCOPE, 'apply_card', f'finder-{number}')
-        click('Yes, draft answers')
-        expect(page.get_by_role('button', name='Yes, draft answers')).to_have_count(0, timeout=15000)
+        expect(page.get_by_text('Preparing application answers…', exact=True)).to_have_count(0, timeout=15000)
         page.get_by_role('button', name='Application answers', exact=True).click()
         answer = page.get_by_role('region', name='Proposed application').get_by_label(QUESTION)
         expect(answer).to_have_value(ANSWER, timeout=10000)

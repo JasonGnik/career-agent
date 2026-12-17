@@ -7,6 +7,7 @@ import { Dossier, DossierHeader } from './dossier';
 import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
 import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
+import { useAnswerPreparation } from './answer-preparation';
 import { reviewSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
 export function AnswerInput({field, value, change, upload, filename}: {
@@ -155,7 +156,11 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const dirty = letter !== (card.letter ?? '') || Object.keys(edits).length > 0;
   useImperativeHandle(canLeave, () => () => !busy && (!dirty || window.confirm('Discard unsaved edits to this card?')));
   const missing = new Set(summary.missing.map(f => f.alternative_group || f.id)).size;
-  const preparingAnswers = !!card.draft_pending && !dirty;
+  const preparation = useAnswerPreparation(card.draft_pending && !dirty ? card.finder_id : undefined);
+  const preparingAnswers = !!card.draft_pending && !dirty && preparation !== 'complete' && preparation !== 'failed';
+  useEffect(() => {
+    if (preparation === 'complete') void refresh();
+  }, [preparation, refresh]);
   const canApprove = !busy && !requiresLive && (!preparingAnswers || panel === 'answers') && (!panel || !missing);
   function approve() {
     if (summary.missing.length) {
@@ -219,6 +224,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   return <article data-career-screen tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}>
     <DossierHeader job={card.job}/>
     {preparingAnswers && <p className="review-note" role="status">Preparing application answers…</p>}
+    {preparation === 'failed' && <p className="review-note" role="alert">Answers couldn’t be prepared. You can enter them now.</p>}
     {waiting && <p className="review-note">Your application tab is open. Answer here to continue.</p>}
     {publicWorkday && <p className="review-note">Workday questions open after Yes{requiresLive && ' · Enable live submission to continue'}</p>}
     <div className="dossier-body">
