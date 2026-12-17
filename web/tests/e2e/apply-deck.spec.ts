@@ -46,7 +46,7 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await expect(posting).toContainText('−2 points for similar roles you skipped');
 });
 
-test('the review card explains its level and sends Too senior with No', async ({page}) => {
+test('the review card explains its level and can skip a job as Too senior', async ({page}) => {
   const card: Card = {finder_id: 5, version: 1, status: 'ready', reason: '',
     form: {fields: [{id: 'city', type: 'text', label: 'City', required: false, options: []}]},
     job: {company: 'Studio', title: 'Group Product Manager', location: 'Remote', url: 'https://jobs.lever.co/studio/5',
@@ -57,9 +57,10 @@ test('the review card explains its level and sends Too senior with No', async ({
   await page.route('**/api/apply-deck/5/decision', route => route.fulfill({json: {}}));
   await page.goto('/apply');
   await expect(page.getByText('Mid-Senior · title says Group')).toBeVisible();
+  await page.getByRole('button', {name: 'Skip with reason'}).click();
   await page.getByRole('button', {name: 'Too senior'}).click();
   const decision = page.waitForRequest('**/api/apply-deck/5/decision');
-  await page.getByRole('button', {name: 'No', exact: true}).click();
+  await page.getByRole('button', {name: 'Confirm skip', exact: true}).click();
   expect((await decision).postDataJSON()).toMatchObject({action: 'reject', note: 'Too senior'});
 });
 
