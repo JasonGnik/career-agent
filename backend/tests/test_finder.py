@@ -983,3 +983,23 @@ def test_concurrent_branches_share_one_pool_and_stop_before_next_page(tmp_path):
     ranked, summary = runner.run()
     assert len(ranked) == summary['overall']['good_saved'] == summary['target_count'] == 6
     assert summary['stop_reason'] == 'target_reached'
+
+
+def test_local_qualifications_separate_preferences_and_ignore_negation():
+    from career_agent.finder.fit import Evidence, grade
+    posting = dict(title='Analyst', description="""
+    This position is listed on behalf of a partner company.
+    Repair electric motors in the field.
+    Requirements:
+    Must have a forklift license.
+    No SQL or Excel modeling needed.
+    Experience with Python, preferably AWS.
+    Additional preferred requirements:
+    Experience with Tableau.
+    Equal opportunity employer.
+    """)
+    _, result = grade(posting, Evidence(' python ', None, 'test'))
+    assert result['brief'] == 'Repair electric motors in the field.'
+    assert [(c['label'], c['status']) for c in result['required_skills']] == [
+        ('forklift license', 'gap'), ('Python', 'matched')]
+    assert [c['label'] for c in result['preferred_skills']] == ['AWS', 'Tableau']
