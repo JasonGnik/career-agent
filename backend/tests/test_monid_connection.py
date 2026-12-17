@@ -130,3 +130,29 @@ def test_disconnect_wins_over_pending_verification(client, tmp_path, monkeypatch
         assert disconnected.status_code == 200
         assert check.result().status_code == 409
     assert monid.monid_headers(tmp_path) is None
+
+
+def test_worker_cannot_restore_disconnected_oauth_token(client, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv('MONID_OAUTH_CLIENT_ID', 'fixture-client')
+    monkeypatch.setenv('MONID_OAUTH_REDIRECT_URI', REDIRECT)
+    monid.store_credential(tmp_path, {'access_token': ACCESS, 'refresh_token': REFRESH,
+                                      'workspace_id': 'org_1', 'expires_at': 0})
+    refreshing, finish = Event(), Event()
+
+    def refresh(*args):
+        refreshing.set()
+        assert finish.wait(5)
+        return {'access_token': 'replacement-fixture', 'refresh_token': REFRESH, 'expires_at': 100_000}
+
+    monkeypatch.setattr(monid, 'exchange', refresh)
+    with ThreadPoolExecutor() as executor:
+        refresh_call = executor.submit(monid.monid_headers, tmp_path)
+        assert refreshing.wait(5)
+        disconnected = client.delete(PATH)
+        finish.set()
+        assert disconnected.status_code == 200
+        assert refresh_call.result() is None
+    assert not monid.credential_path(tmp_path).exists()

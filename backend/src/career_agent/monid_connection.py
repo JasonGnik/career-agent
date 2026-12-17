@@ -1,10 +1,12 @@
 """Monid credentials for a local workspace and the native OAuth connection flow."""
 import base64
 import hashlib
+import fcntl
 import json
 import os
 import re
 import secrets
+from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Lock
 from time import time
@@ -23,7 +25,6 @@ ISSUER = 'https://clerk.app.monid.ai'
 TOKEN = ISSUER + '/oauth/token'
 RESOURCE = API + '/v1'
 TIMEOUT = 8
-CREDENTIAL_LOCK = Lock()
 
 
 def environment_key():
@@ -50,6 +51,15 @@ def oauth_config():
 
 def credential_path(root):
     return root / 'monid' / 'credential'
+
+
+@contextmanager
+def credential_lock(root):
+    directory = credential_path(root).parent
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (directory / '.lock').open('a') as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        yield
 
 
 def saved_credential(root):
@@ -92,23 +102,25 @@ def monid_headers(data_dir):
     """Resolve a server-only credential. Refresh rotating tokens before use."""
     if key := environment_key():
         return {'Authorization': 'Bearer ' + key}
-    with CREDENTIAL_LOCK:
-        saved = saved_credential(data_dir)
-        if valid_token(saved.get('key')):
-            return {'Authorization': 'Bearer ' + saved['key']}
-        config = oauth_config()
-        if not config or not saved.get('workspace_id') or not saved.get('refresh_token'):
+    saved = saved_credential(data_dir)
+    if valid_token(saved.get('key')):
+        return {'Authorization': 'Bearer ' + saved['key']}
+    config = oauth_config()
+    if not config or not saved.get('workspace_id') or not saved.get('refresh_token'):
+        return None
+    if saved['expires_at'] <= time() + 30:
+        try:
+            tokens = exchange(config[0], {
+                'grant_type': 'refresh_token', 'refresh_token': saved['refresh_token'],
+            }, saved['refresh_token'])
+        except (httpx.HTTPError, ValueError, AttributeError):
             return None
-        if saved['expires_at'] <= time() + 30:
-            try:
-                tokens = exchange(config[0], {
-                    'grant_type': 'refresh_token', 'refresh_token': saved['refresh_token'],
-                }, saved['refresh_token'])
-            except (httpx.HTTPError, ValueError, AttributeError):
+        with credential_lock(data_dir):
+            if saved_credential(data_dir) != saved:
                 return None
             saved.update(tokens)
             store_credential(data_dir, saved)
-        return {'Authorization': 'Bearer ' + saved['access_token'], 'x-workspace-id': saved['workspace_id']}
+    return {'Authorization': 'Bearer ' + saved['access_token'], 'x-workspace-id': saved['workspace_id']}
 
 
 class ConnectionCode(StrictModel):
@@ -187,7 +199,7 @@ def monid_connection_router(root):
             raise HTTPException(422, 'Monid did not accept that code. Check it or create a new one.')
         if response.status_code != 200:
             raise HTTPException(502, 'Monid could not verify the connection. Try again.')
-        with flow_lock, CREDENTIAL_LOCK:
+        with flow_lock, credential_lock(root):
             if revision != started:
                 raise HTTPException(409, 'Your Monid connection changed. Try connecting again.')
             store_credential(root, {'key': key})
@@ -236,7 +248,7 @@ def monid_connection_router(root):
                 choices = []
             with flow_lock:
                 if consent is pending and len(choices) == 1:
-                    with CREDENTIAL_LOCK:
+                    with credential_lock(root):
                         store_credential(root, {**tokens, 'workspace_id': choices[0]['id']})
                     result = 'connected'
                 elif consent is pending and choices:
@@ -253,7 +265,7 @@ def monid_connection_router(root):
             pending = workspace_choice
             if not pending or pending[0] <= time() or not any(row['id'] == body.workspace_id for row in pending[2]):
                 raise HTTPException(409, 'Start Monid sign-in again to select a workspace.')
-            with CREDENTIAL_LOCK:
+            with credential_lock(root):
                 store_credential(root, {**pending[1], 'workspace_id': body.workspace_id})
             workspace_choice = None
         return state()
@@ -262,7 +274,7 @@ def monid_connection_router(root):
     def disconnect():
         nonlocal consent, workspace_choice, revision
         editable()
-        with flow_lock, CREDENTIAL_LOCK:
+        with flow_lock, credential_lock(root):
             revision += 1
             credential_path(root).unlink(missing_ok=True)
             consent = workspace_choice = None
