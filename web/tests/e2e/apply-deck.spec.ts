@@ -46,7 +46,7 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await expect(posting).toContainText('−2 points for similar roles you skipped');
 });
 
-test('the review card explains its level and sends Too senior with No', async ({page}) => {
+test('the review card explains its level and can skip a job as Too senior', async ({page}) => {
   const card: Card = {finder_id: 5, version: 1, status: 'ready', reason: '',
     form: {fields: [{id: 'city', type: 'text', label: 'City', required: false, options: []}]},
     job: {company: 'Studio', title: 'Group Product Manager', location: 'Remote', url: 'https://jobs.lever.co/studio/5',
@@ -57,9 +57,10 @@ test('the review card explains its level and sends Too senior with No', async ({
   await page.route('**/api/apply-deck/5/decision', route => route.fulfill({json: {}}));
   await page.goto('/apply');
   await expect(page.getByText('Mid-Senior · title says Group')).toBeVisible();
+  await page.getByRole('button', {name: 'Skip with reason'}).click();
   await page.getByRole('button', {name: 'Too senior'}).click();
   const decision = page.waitForRequest('**/api/apply-deck/5/decision');
-  await page.getByRole('button', {name: 'No', exact: true}).click();
+  await page.getByRole('button', {name: 'Confirm skip', exact: true}).click();
   expect((await decision).postDataJSON()).toMatchObject({action: 'reject', note: 'Too senior'});
 });
 
@@ -87,7 +88,7 @@ test('posting drawer shows only the three posting sections on a compact screen',
   }}));
   await page.goto('/apply');
 
-  await page.getByRole('button',{name:/Full posting/}).click();
+  await page.getByRole('button',{name:'Job posting',exact:true}).click();
   const posting = page.getByRole('region', {name: 'Job posting'});
   await expect(posting.getByText('Example makes software.',{exact:true})).toBeVisible();
   await expect(posting.getByText(/Unlimited vacation/)).toBeHidden();
@@ -134,7 +135,7 @@ test('posting drawer uses opportunity headings and leaves out pay and policies w
   }}));
   await page.goto('/apply');
 
-  await page.getByRole('button',{name:/Full posting/}).click();
+  await page.getByRole('button',{name:'Job posting',exact:true}).click();
   const posting = page.getByRole('region', {name: 'Job posting'});
   await expect(posting.getByRole('heading', {level: 2})).toHaveText([
     'Job details', 'What the company does', 'What the job expects', 'Requirements',
@@ -204,7 +205,7 @@ test('open questions filters review navigation and updates counts as answers are
   await page.getByRole('button',{name:'Next card'}).click();
   await expect(page.getByRole('article')).toContainText('Role 3');
   for (const remaining of [1,0]) {
-    await page.getByRole('button',{name:/answers? drafted/}).click();
+    await page.getByRole('button',{name:'Application answers',exact:true}).click();
     await page.getByRole('article').getByLabel('City').fill('Chicago');
     await page.getByRole('button',{name:'Save edits'}).click();
     await expect(page.getByRole('button',{name:`Missing facts (${remaining})`})).toHaveAttribute('aria-pressed','true');
@@ -231,7 +232,7 @@ test('Workday email verification displays the pause and resumes without a second
   await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:card.status}}));
   await page.goto('/apply');
   await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Yes, fill only',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Yes',exact:true})).toHaveCount(0);
   await expect(page.getByRole('alert').filter({hasText:'Verification required'})).toContainText(reason);
   card.status = 'filling';
   card.reason = '';
@@ -271,10 +272,10 @@ test('Workday opens on Yes and returns a question after the remaining cards', as
   await page.getByRole('button',{name:'No',exact:true}).click();
   await expect(page.getByText('Your application tab is open.',{exact:false})).toBeVisible();
   await page.getByRole('button',{name:'Answer later'}).click();
-  await page.getByRole('button',{name:/answers? drafted/}).click();
+  await page.getByRole('button',{name:'Application answers',exact:true}).click();
   await page.getByRole('textbox',{name:'Which certificate?'}).fill('Fixture certificate');
   await page.getByRole('button',{name:'Continue application'}).click();
-  await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
   await page.goto('/tracker');
   await expect(page.getByRole('heading',{name:'Fill in progress (1)'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();
@@ -315,7 +316,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await page.getByRole('button',{name:'Review tools'}).click();
   await expect(page.getByText('Dry run uses placeholder attachments')).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.getByRole('button',{name:/Full posting/}).click();
+  await page.getByRole('button',{name:'Job posting',exact:true}).click();
   await expect(page.getByText('1 of 2')).toBeInViewport();
   const posting = page.getByRole('region',{name:'Job posting'});
   const proposal = page.getByRole('region',{name:'Proposed application'});
@@ -325,7 +326,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(proposal.getByRole('heading',{name:'City'})).toBeVisible();
   await expect(posting).toBeHidden();
   await expect(page.getByRole('region',{name:'Application pipeline'})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Yes, fill only',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Yes',exact:true})).toBeDisabled();
   await expect(proposal.getByRole('heading',{name:'Travel availability'})).toBeVisible();
   await proposal.getByText('Review notes', {exact:true}).last().click();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
@@ -337,12 +338,12 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await proposal.getByRole('button',{name:'Back to questions'}).click();
   await proposal.getByRole('textbox', {name:'City', exact:true}).fill('Sample City');
   await expect(page.getByRole('meter')).toHaveCount(0);
-  await page.getByRole('button',{name:'Yes, fill only',exact:true}).click();
+  await page.getByRole('button',{name:'Yes',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
   await expect(page.getByText('1 of 1')).toBeInViewport();
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'No',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
   expect(note).toBe('');
   await page.goto('/tracker');
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
@@ -549,17 +550,17 @@ test('save an answer without approving, then skip with a reason', async ({page})
     return r.fulfill({json:{status:card.status}});
   });
   await page.goto('/apply');
-  await page.getByRole('button',{name:/answers? drafted/}).click();
+  await page.getByRole('button',{name:'Application answers',exact:true}).click();
   await page.getByRole('textbox', {name:'City'}).fill('Evanston');
   await page.getByRole('button', {name:'Save edits'}).click();
   await expect(page.getByRole('button', {name:'Save edits'})).toHaveCount(0);
-  await page.getByRole('button',{name:/answers? drafted/}).click();
+  await page.getByRole('button',{name:'Application answers',exact:true}).click();
   await expect(page.getByRole('heading', {name:'No questions need your answer'})).toBeVisible();
   await page.getByRole('button', {name:'Skip with reason'}).click();
   await page.getByRole('button', {name:'Location', exact:true}).click();
   await page.getByLabel('Optional note').fill('Too far');
   await page.getByRole('button', {name:'Confirm skip'}).click();
-  await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
   await page.goto('/tracker');
   await expect(page.getByRole('heading', {name:'Skipped (1)'})).toBeVisible();
   expect(decisions).toEqual(['save', 'reject']);
@@ -604,10 +605,10 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   });
   await page.route('**/api/applications/history', r => r.fulfill({json:{applications:[]}}));
   await page.goto('/apply');
-  await expect(page.getByRole('heading', {name:'No cards to review.'})).toBeVisible();
+  await expect(page.getByRole('heading', {name:'No jobs to review.'})).toBeVisible();
   await expect(page.getByText('An old job')).toHaveCount(0);
   await expect(page.getByRole('meter')).toHaveCount(0);
-  const yes = page.getByRole('button', {name:'Yes, fill only', exact:true});
+  const yes = page.getByRole('button', {name:'Yes', exact:true});
   await expect(yes).toHaveCount(0);
   releasePrep();
   await expect(page.getByText('Preparing your applications…')).toBeVisible();
@@ -632,7 +633,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await yes.click();
   await expect(page.getByRole('heading',{name:'Analyst',exact:true})).toBeVisible();
   await page.keyboard.press('n');
-  await expect(page.getByRole('heading',{name:'No cards to review.'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
   await page.getByRole('link', {name:'Tracker',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Skipped (1)'})).toBeVisible();
   expect(decisions).toEqual(['1/accept','2/accept','3/reject']);
@@ -686,7 +687,7 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   });
   await page.goto('/apply');
   await expect(page.getByRole('region',{name:'Required'})).toContainText('1/2');
-  await expect(page.getByRole('group',{name:'Skip reason'})).toContainText('Skip reason:');
+  await expect(page.getByRole('button',{name:'Salary',exact:true})).toHaveCount(0);
   const tip = page.getByRole('tooltip');
   const bounds = await page.getByRole('article').boundingBox();
   for (const [label, excerpt, reason] of [
@@ -728,8 +729,9 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   await expect(page.getByRole('region',{name:'Job posting'})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('region',{name:'Job posting'})).toHaveCount(0);
-  await page.getByRole('button',{name:'Comp',exact:true}).click();
-  await page.keyboard.press('n');
+  await page.getByRole('button',{name:'Skip with reason',exact:true}).click();
+  await page.getByRole('button',{name:'Salary',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm skip',exact:true}).click();
   await expect.poll(() => decisions).toEqual([expect.objectContaining({action:'reject',note:'Salary'})]);
 });
 
@@ -817,7 +819,7 @@ test('Y requests the draft immediately and keeps it for review before applying',
   await expect(page.getByRole('button', {name:'Yes, draft answers'})).toBeVisible();
   expect(drafts).toBe(0);
   await page.keyboard.press('y');
-  await expect(page.getByRole('button', {name:/Yes, fill only/})).toBeVisible();
+  await expect(page.getByRole('button', {name:'Yes', exact:true})).toBeVisible();
   expect(drafts).toBe(1);
   expect(decisions).toBe(0);
 });
@@ -840,7 +842,7 @@ test('the review page shows the approved form as it fills', async ({page}) => {
     return r.fulfill({json:{status:'filling'}});
   });
   await page.goto('/apply');
-  await page.getByRole('button',{name:'Yes, fill only',exact:true}).click();
+  await page.getByRole('button',{name:'Yes',exact:true}).click();
   const progress = page.getByRole('region',{name:'Last approved application'});
   await expect(progress).toContainText('Filling the application');
   await expect(page.getByRole('article')).toContainText('Next Studio');
