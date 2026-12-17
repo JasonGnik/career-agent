@@ -13,6 +13,7 @@ from . import onboarding, interview_intake
 from .autonomy import ApplyPolicy, read_policy, save_policy
 from .deck_browser import submit_enabled
 from .settings_api import settings_router
+from .monid_connection import monid_connection_router
 from .interview_resume import import_resume
 from .deck_api import deck_router
 from .deck_views import DeckViews
@@ -103,6 +104,7 @@ def create_app(data_dir=None):
     app = FastAPI(title="Career Agent — local development", version="0.1.0", lifespan=lifespan)
     app.state.store = store
     app.include_router(settings_router(store))
+    app.include_router(monid_connection_router(store.app_path.parent))
     app.include_router(finder_router(store, LOCAL_SCOPE))
     views = DeckViews(store, LOCAL_SCOPE)
     app.include_router(deck_router(store, LOCAL_SCOPE, views))

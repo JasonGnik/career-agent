@@ -56,7 +56,8 @@
 .settings-page:not(:has(:target)) a[href="#models"],
 .settings-page:has(#models:target) a[href="#models"],
 .settings-page:has(#letters:target) a[href="#letters"],
-.settings-page:has(#gmail:target) a[href="#gmail"] { color: var(--color-ink); border-color: currentColor; }
+.settings-page:has(#gmail:target) a[href="#gmail"],
+.settings-page:has(#monid:target) a[href="#monid"] { color: var(--color-ink); border-color: currentColor; }
 .settings-page :is(.settings-panel, input, textarea, button, summary) { scroll-margin-top: 68px; }
 .settings-panel { min-width: 0; }
 .settings-panel:target { border-color: var(--color-ink); }
