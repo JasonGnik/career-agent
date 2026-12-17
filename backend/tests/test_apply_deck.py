@@ -547,6 +547,16 @@ def test_opening_card_drafts_prose_independently_of_review_flag(store, monkeypat
     assert not reviewed.get('draft_pending')
 
 
+def test_unanswered_optional_fields_do_not_hold_application_review(store):
+    optional = field('Would you like to receive news and updates?', 'boolean', required=False)
+    required = field('What dates did you attend this training program?', 'text')
+    store_axon_card(store, [optional, required])
+    card, = deck(store, SCOPE)['cards']
+    assert card['review_question_ids'] == [required.id]
+    assert card['answers'][optional.id]['value'] is None
+    assert card['missing'] == [[required.id]]
+
+
 def test_optional_prose_excludes_personal_and_conditional_questions():
     job = dict(company='Tracebit', description='Develop analytical software.')
     blank = Answer(needs_review=False).model_dump()
