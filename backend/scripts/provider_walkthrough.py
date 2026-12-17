@@ -172,11 +172,11 @@ def walkthrough(page, store, evidence, flow):
 
         number = prepare(store)
         with store.db() as db:
-            queued = db.execute("""SELECT * FROM runs WHERE scope=? AND status='queued'
+            run, = db.execute("""SELECT * FROM runs WHERE scope=? AND status='queued'
                 AND json_extract(payload,'$.agent')='draft_answers'
-                AND json_extract(payload,'$.finder_id')=?""", (SCOPE, number)).fetchone()
-        if queued:
-            execute_application(store, {**dict(queued), 'payload': json.loads(queued['payload'])}, keep_tabs=False)
+                AND json_extract(payload,'$.finder_id')=?""", (SCOPE, number))
+        execute_application(store, {**dict(run), "payload": json.loads(run["payload"])}, keep_tabs=False)
+        assert store.get(SCOPE, "apply_card", f"finder-{number}").get("answer_draft_run_id")
         page.goto(BASE + f'/apply?card={number}')
         article = page.get_by_role('article')
         expect(article).to_have_attribute('aria-busy', 'false', timeout=15000)
