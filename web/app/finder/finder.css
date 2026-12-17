@@ -216,10 +216,10 @@
   letter-spacing: -.045em;
   margin: 14px 0;
 }
-.plan-criteria small, .plan-links small, .plan-result small { display: block; color: var(--color-muted); margin-top: 6px; }
+.plan-links small, .plan-result small { display: block; color: var(--color-muted); margin-top: 6px; }
 .plan-numbers {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: 10px;
   align-items: center;
   text-align: center;
@@ -251,6 +251,8 @@
 .plan-links { font-size: 14px; margin-top: 8px; gap: 0 20px; }
 .plan-links :is(button,a) { display: inline-flex; align-items: center; color: var(--color-muted); text-decoration: none; border: 0; background: transparent; padding: 0; min-height: 44px; }
 .plan-result { font-size: 14px; }
+.plan-options, .plan-result details { margin-top: 12px; }
+.plan-options summary, .plan-result summary { cursor: pointer; color: var(--color-copy); padding-block: 10px; }
 .search-plan [role=alert] { color: var(--color-danger); }
 .finder-form > header { flex-wrap: wrap; gap: 8px; }
 .finder-form button { min-height: 44px; }
@@ -259,6 +261,5 @@
   .plan-actions { gap: 6px; }
   .plan-actions :is(button,a) { padding-inline: 12px; font-size: 14px; }
   .plan-numbers { align-items: start; font-size: 12px; }
-  .plan-numbers svg { margin-top: 6px; }
   .rv-stage:has(.search-plan) { padding: 12px 16px; }
 }
