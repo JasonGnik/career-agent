@@ -61,7 +61,7 @@ from .finder.labels import LABEL_KIND, labels_for
 from .finder.model import verdict_band
 from .finder.pool import active_ids, remove_unavailable
 from .finder.queue import engine_criteria, latest_run, refill, saved_settings
-from .finder.profile import profile_summary, ranking_profile
+from .finder.profile import interview_voice, profile_summary, ranking_profile
 from .finder.searches import DEFAULT_SEARCH, job_search_id, setting_key
 from .store import Store, ident, now
 
@@ -758,11 +758,17 @@ def attachment(store, job_id, field_id, content):
     return digest
 
 
+ANSWER_DRAFT_VERSION = 2
+
+
 def draft_questions(form, card):
     answers, job = card['answers'], card['job']
     questions = []
     for index, field in enumerate(form.fields):
-        if needs_confirmation(field, answers[field.id]) or not model_question(field, job, answers[field.id]):
+        answer = answers[field.id]
+        if answer['source'] == 'draft unavailable' and card.get('answer_draft_version') != ANSWER_DRAFT_VERSION:
+            answer = dict(answer, source='')
+        if not model_question(field, job, answer):
             continue
         if normalize(field.label) == PROJECT_OUTCOME_QUESTION:
             if project_outcome_parent(form, index) not in questions:
@@ -849,8 +855,8 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
                 remaining = [f for f in questions if f.id not in proposals]
                 if remaining:
                     _, drafts, citations, _ = write_materials(
-                        call, job, profile_summary(store, scope)['facts'], remaining,
-                        include_letter=False, cache=(store, scope),
+                        call, job, profile_summary(store, scope, interview_examples=True)['facts'], remaining,
+                        include_letter=False, cache=(store, scope), voice_sample=interview_voice(store, scope),
                         motivation_ids=[f.id for f in remaining if motivation_question(f, job['company'])])
                     proposals.update(drafts)
         except ProviderLimit:
@@ -866,12 +872,15 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
                 if not project or not outcome_facts.intersection(fact['id'] for fact in project.evidence):
                     proposals.pop(field.id)
         omissions = {row['target']: row['review_issue'] for row in citations
-                     if not row.get('text') and row.get('review_issue')}
+                     if row['target'] not in proposals and row.get('review_issue')}
         updated = {}
+        required_ids = {f.id for f in form.fields if f.required}
         for field_id in field_ids:
             answer = proposals.get(field_id, unavailable)
             if field_id in omissions:
                 answer = Answer(source='draft unavailable', reason=omissions[field_id][:500] + ' Enter your own answer.')
+            if not answer.value and field_id not in required_ids:
+                answer = answer.model_copy(update={'needs_review': False})
             updated[field_id] = answer.model_dump()
         cost = store.run_cost(scope, run_id)
         with store.db() as db:
@@ -892,7 +901,8 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
                 status = 'needs_you' if blanks else 'ready'
             prior = [c for c in current.get('citations', []) if c.get('target') not in updated]
             transition(db, scope, current, status, missing=blanks, citations=prior + citations,
-                       answer_draft_run_id=run_id, cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'])
+                       answer_draft_run_id=run_id, answer_draft_version=ANSWER_DRAFT_VERSION,
+                       cost_usd=current.get('cost_usd', 0) + cost['estimated_usd'])
         result['drafted'] = sum(bool(a['value']) for a in updated.values())
         result['unavailable'] = len(updated) - result['drafted']
         return result
@@ -1389,7 +1399,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-eligibility', profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-drafts-v2', profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'

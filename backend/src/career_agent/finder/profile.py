@@ -4,6 +4,7 @@ import re
 from collections import Counter
 
 from ..profile_facts import profile_facts
+from ..posting_guard import clean_posting
 from ..profile_import import EMAIL, PHONE
 from ..profile_projection import usable
 from ..relevance import qualifications
@@ -19,7 +20,7 @@ def ranking_profile(profile: Profile, facts: list[dict]) -> Profile:
     return profile.model_copy(update={'skills': list(dict.fromkeys(profile.skills + skills))})
 
 
-def judge_facts(rows):
+def redactor(rows):
     contact_keys = {'identity.email', 'identity.phone', 'identity.linkedin_url', 'identity.github_url'}
     contacts = {f['value'] for f in rows if f['key'] in contact_keys and isinstance(f['value'], str) and f['value']}
 
@@ -34,15 +35,25 @@ def judge_facts(rows):
             return {clean(k): clean(v) for k, v in value.items()}
         return value
 
+    return clean
+
+
+def judge_facts(rows, *, interview_examples=False):
+    clean = redactor(rows)
+    selected = qualifications(rows)
+    if interview_examples:
+        selected.extend({k: f[k] for k in ('id', 'key', 'value', 'quote', 'source_kind', 'source_ref')} for f in rows
+                        if usable(f) and f['source_kind'] in ('interview', 'user_edit')
+                        and f['key'].startswith(('stories.', 'skill_evidence.')))
     facts = []
-    for fact in qualifications(rows):
+    for fact in selected:
         # Bullet keys include a slug of the original text. The ID already identifies the source.
         key = fact['key'].partition('.bullet.')[0] + '.bullet' if '.bullet.' in fact['key'] else fact['key']
         facts.append({**fact, 'key': clean(key), 'value': clean(fact['value']), 'quote': clean(fact['quote'])})
     return facts
 
 
-def profile_summary(store, scope):
+def profile_summary(store, scope, *, interview_examples=False):
     with store.db() as db:
         db.execute('BEGIN')
         rows = profile_facts(store, scope, db=db)
@@ -61,5 +72,25 @@ def profile_summary(store, scope):
         'imported_at': document['imported_at'],
         'updated_at': max((f['updated_at'] for f in rows), default=None),
         'counts': dict(Counter(f['category'] for f in rows if usable(f))),
-        'facts': judge_facts(rows),
+        'facts': judge_facts(rows, interview_examples=interview_examples),
     }
+
+
+def interview_voice(store, scope):
+    """Use work and preference phrasing for tone. Keep contact and disclosure turns out."""
+    interview = store.get(scope, 'settings', 'interview') or {}
+    topics = {'target_roles', 'skills', 'years.experience', 'experience_summary', 'current_duties', 'previous_duties'}
+    turns = [t['message'] for t in interview.get('turns', [])
+             if set(t.get('changes', [])) & topics and t.get('message')]
+    turns += [t['text'] for t in interview.get('session', {}).get('answers', [])
+              if set(t.get('keys', [])) & topics and t.get('text')]
+    clean = redactor(profile_facts(store, scope))
+    samples = []
+    for text in reversed(turns):
+        if 6 <= len(text.split()) <= 100:
+            sample, flagged = clean_posting(clean(text))
+            if sample and not flagged:
+                samples.append(sample)
+        if len(samples) == 3:
+            break
+    return '\n'.join(reversed(samples))[:1200]

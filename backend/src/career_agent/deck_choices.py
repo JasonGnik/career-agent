@@ -118,6 +118,11 @@ def needs_confirmation(field, answer):
         return False
     value = answer.get('value')
     model_draft = source == 'model draft' and isinstance(value, str) and bool(value)
+    if (model_draft and answer.get('evidence') and field.type in ('text', 'textarea')
+            and answer.get('reason') == 'Review this draft. Checked against the cited profile facts and posting.'
+            and not human_only(field)
+            and question_category(field.label) not in ('legal', 'salary', 'demographic', 'consent')):
+        return False
     if model_draft and PAST_ACTION.search(normalize(value)):
         return True
     return sensitive_question(field, model_draft=model_draft)
