@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { api } from '../api';
+import { api, screenshotUrl } from '../api';
 import { DeckSearch } from './deck-search';
 import { WeeklyTarget } from './weekly-target';
 import { ReviewBar, type Filter } from './review-bar';
@@ -98,6 +98,8 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     void refresh();
   }
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];
+  const lastApproved = lastYes ? pipeline.find(item => String(item.finder_id) === lastYes) : undefined;
+  const approval = lastApproved && pipelineStage(lastApproved);
   const recoverable = pipeline.filter(item => item.can_retry_preparation);
   const pauses = pipeline.filter(item => ['captcha_pending', 'awaiting_verification'].includes(item.status));
   const receipts = pipeline.filter(item => item.status === 'verification_pending');
@@ -153,12 +155,12 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     generation.current++; // An earlier poll must not replace the card during feedback.
     try {
       await api('/apply-deck/' + card.finder_id + '/decision', {method: 'POST', body: JSON.stringify(body)});
+      const advance = card.status === 'awaiting_answer' || !('action' in body) || body.action !== 'save';
+      await load(advance ? {position, filter:selected} : undefined);
       if ('action' in body && body.action === 'accept') {
         setLastYes(String(card.finder_id));
         refreshLookups();
       }
-      const advance = card.status === 'awaiting_answer' || !('action' in body) || body.action !== 'save';
-      await load(advance ? {position, filter:selected} : undefined);
     } finally {
       deciding.current = false;
     }
@@ -203,6 +205,17 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         </p>)}
       </section>}
       <div ref={deckStart} className="graphite-deck">
+        {lastApproved && approval && <section className="fill-progress" aria-label="Last approved application">
+          <div role="status">
+            <strong>{lastApproved.status === 'filling' ? 'Filling the application…' :
+              lastApproved.status === 'dry_run_filled' && !lastApproved.missing_labels?.length ? 'Filled, not submitted' : approval.status}</strong>
+            <span>{lastApproved.job.company} · {lastApproved.job.title}</span>
+            {approval.group === 'Needs attention / manual' && lastApproved.reason && <p>{lastApproved.reason}</p>}
+          </div>
+          {lastApproved.screenshot ? <a href={screenshotUrl(lastApproved.screenshot)} target="_blank" rel="noreferrer">
+            {approval.group === 'Approved, filled as a dry run (not submitted)' ? 'View filled form' : 'View form screenshot'}</a>
+            : approval.group === 'Needs attention / manual' && <Link href="/tracker">View next steps</Link>}
+        </section>}
         {requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
           canLeave={canLeave} recruiter={lookups.find(item => item.job_id === String(card.finder_id) && item.job_id !== requestedRecruiter)}/> :

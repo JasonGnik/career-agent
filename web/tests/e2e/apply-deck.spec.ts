@@ -822,6 +822,37 @@ test('Y requests the draft immediately and keeps it for review before applying',
   expect(decisions).toBe(0);
 });
 
+test('the review page shows the approved form as it fills', async ({page}) => {
+  const approved: Card = {finder_id:1, version:1, status:'ready', reason:'',
+    job:{company:'First Studio', title:'Engineer', location:'Remote', url:'https://jobs.lever.co/studio/1', ats:'lever', web_fill_supported:true},
+    form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]}};
+  const next = {...approved, finder_id:2, job:{...approved.job, company:'Next Studio'}};
+  let version = 1;
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards:version === 1 ? [approved,next] : [next], pipeline:[approved,next], version:String(version),
+    counts:{filling:version === 2 ? 1 : 0}, cost_usd:0, submit_enabled:false,
+  }}));
+  await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:String(version)}}));
+  await page.route('**/api/apply-deck/1/decision', r => {
+    expect(r.request().postDataJSON()).toMatchObject({action:'accept',live:false});
+    approved.status = 'filling';
+    version = 2;
+    return r.fulfill({json:{status:'filling'}});
+  });
+  await page.goto('/apply');
+  await page.getByRole('button',{name:'Yes, fill only',exact:true}).click();
+  const progress = page.getByRole('region',{name:'Last approved application'});
+  await expect(progress).toContainText('Filling the application');
+  await expect(page.getByRole('article')).toContainText('Next Studio');
+  expect(page.url()).toContain('/apply');
+  approved.status = 'dry_run_filled';
+  approved.screenshot = '/apply-deck/1/screenshot';
+  version = 3;
+  await expect(progress).toContainText('Filled, not submitted');
+  await expect(progress.getByRole('link',{name:'View filled form'})).toHaveAttribute('href','/api/apply-deck/1/screenshot');
+  await expect(progress).toContainText('First Studio');
+});
+
 test('editing the weekly target explains that it removes the interview’s daily limit', async ({page}) => {
   const weekly: {limit:number; revision:number; daily_limit?:number} = {limit:70, revision:3, daily_limit:10};
   await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:'a'}}));
