@@ -234,7 +234,7 @@ def journey(browser, accounts, out, person, mobile):
         expect(confirm).to_be_enabled()
         step('review', True)
         click(confirm)
-        search = button('Start search')
+        search = button('Find jobs')
         expect(search).to_be_enabled()
         step('search', True)
         with page.expect_response('**/api/apply-deck') as deck:

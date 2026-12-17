@@ -26,18 +26,18 @@ export default function LandingPage() {
       <CommandBar />
       <main className="landing">
         <div className="hero-copy">
-          <span className="flow-label">{ready ? 'Search plan' : resume ? 'Interview saved' : 'Career Agent'}</span>
-          <h1>{ready ? 'Find your next role.' : resume ? 'Pick up where you left off.' : <>Applications,<br />without the slog.</>}</h1>
-          <p>{ready ? 'Check your criteria and start a new search, or review the jobs you already found.'
-            : resume ? 'Check your answers before you start searching. You can change them at any time.'
+          <h1>{ready ? 'Find your next role.' : review ? 'Your profile is ready to review.' : resume ? 'Continue your interview.' : 'Create your job search profile.'}</h1>
+          <p>{ready ? 'Search using your saved preferences or review jobs you already found.'
+            : review ? 'Check your answers and confirm your profile to use it in your next search.'
+            : resume ? 'Your answers are saved. Continue with the next question.'
             : 'Start with your résumé. I’ll find matching jobs and prepare applications for you to review.'}</p>
           {failed ? <p role="alert">Couldn’t load your progress. <button onClick={() => location.reload()}>Try again</button></p>
             : !progress ? <p role="status">Checking your progress…</p> :
             <div className="hero-actions">
               <Link className="primary-button" href={ready ? '/finder?view=applications' : review ? '/interview#review' : '/interview'}>
-                {ready ? 'See search plan' : review ? 'Review profile' : resume ? 'Continue interview' : 'Start the interview'} <ArrowRight size={17}/>
+                {ready ? 'Find jobs' : review ? 'Review profile' : resume ? 'Continue interview' : 'Start the interview'} <ArrowRight size={17}/>
               </Link>
-              {ready && <Link className="queue-link" href="/apply">Review jobs</Link>}
+              {progress.started && <Link className="queue-link" href="/apply">Review jobs</Link>}
             </div>}
         </div>
       </main>

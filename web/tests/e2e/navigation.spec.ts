@@ -44,4 +44,5 @@ test('home returns to an unfinished profile review even with an older search pla
   await page.route('**/api/profile/intake/status', route => route.fulfill({ json: { started: true, resume_step: 'review' } }));
   await page.goto('/');
   await expect(page.getByRole('link', {name: 'Review profile'})).toHaveAttribute('href', '/interview#review');
+  await expect(page.getByRole('link', {name: 'Review jobs', exact:true})).toHaveAttribute('href', '/apply');
 });

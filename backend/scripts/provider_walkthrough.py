@@ -117,7 +117,7 @@ def review_matches(page, store, shot, started):
     from career_agent.worker import tick
 
     expect(page.get_by_text('reviews per day')).to_contain_text('20')
-    page.get_by_role('button', name='Start search').click()
+    page.get_by_role('button', name='Find jobs', exact=True).click()
     expect(page.get_by_role('heading', name='Finding jobs')).to_be_visible()
     shot('04-search')
     with (patch('career_agent.finder.queue.run_live', partial(run_finder, dry_run=True)),
@@ -293,7 +293,7 @@ def walkthrough(page, store, evidence, flow):
     shot('01-review')
     click('Confirm profile & see plan')
     page.wait_for_url('**/finder?view=applications')
-    expect(page.get_by_role('button', name='Start search')).to_be_enabled()
+    expect(page.get_by_role('button', name='Find jobs', exact=True)).to_be_enabled()
     shot('03-plan')
     if flow:
         return review_matches(page, store, shot, started)
