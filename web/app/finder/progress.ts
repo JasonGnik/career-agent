@@ -19,10 +19,10 @@ export function zero(): FinderCounts {
 type Snapshot = { route: string; title: string; counts: FinderCounts; status: string; done: boolean; updated: number };
 type Totals = { routes: Record<string, FinderCounts>; overall: FinderCounts };
 export type Progress = {
-  cursor: number; stage: Stage; latest: string; reasons: Record<string, number>; branches: Record<string, Snapshot>; rewriteCost: number; totals?: Totals;
+  cursor: number; stage: Stage; latest: string; branches: Record<string, Snapshot>; totals?: Totals;
 };
 export function emptyProgress(): Progress {
-  return { cursor: 0, stage: 'Starting', latest: 'Starting your search…', reasons: {}, branches: {}, rewriteCost: 0 };
+  return { cursor: 0, stage: 'Starting', latest: 'Starting your search…', branches: {} };
 }
 
 function activity(e: FinderEvent) {
@@ -63,21 +63,17 @@ export function recentBranches(view: Progress) {
 }
 
 export function applyEvents(previous: Progress, events: FinderEvent[]): Progress {
-  const view = { ...previous, branches: { ...previous.branches }, reasons: {...previous.reasons} };
+  const view = { ...previous, branches: { ...previous.branches } };
   for (const e of events) {
     if (e.id <= view.cursor) continue;
     view.cursor = e.id;
     if (e.route && !Object.hasOwn(routes, e.route)) continue;
     view.latest = activity(e) ?? view.latest;
-    if (e.kind === 'rewrite') { view.stage = 'Searching'; view.rewriteCost = e.cost_usd ?? 0; }
+    if (e.kind === 'rewrite') view.stage = 'Searching';
     if (e.route && e.title_variant) {
       if (view.stage === 'Starting') view.stage = 'Searching';
       const key = JSON.stringify([e.route, e.title_variant]);
       view.branches[key] = branchState(e, view.branches[key]);
-      let reason = '', n = 1;
-      if (e.kind === 'feed_fetch') { reason = 'outside search terms'; n = (e.scanned ?? 0) - (e.title_matches ?? 0); }
-      if (e.kind === 'filter_reject' || e.kind === 'dedupe_skip') reason = e.reason ?? 'unspecified reason';
-      if (reason && n > 0) view.reasons[reason] = (view.reasons[reason] ?? 0) + n;
     }
     if (e.kind === 'rank_started' || e.kind === 'rank') view.stage = 'Ranking';
     if (e.kind === 'summary' && e.routes && e.overall) {
@@ -92,7 +88,6 @@ export function routeTotals(view: Progress, enabled: string[]): Totals {
   if (view.totals) return view.totals;
   const sums = Object.fromEntries(enabled.filter(r => Object.hasOwn(routes, r)).map(route => [route, zero()]));
   const overall = zero();
-  overall.llm_usd = view.rewriteCost;
   for (const { route, counts } of Object.values(view.branches)) {
     if (!sums[route]) continue;
     for (const key of Object.keys(overall) as (keyof FinderCounts)[]) {

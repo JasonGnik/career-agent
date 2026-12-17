@@ -60,7 +60,7 @@ export function ProfileSection({ profile, live, busy, onImport, onBusy }: {
       {mode === 'file' ? <input ref={fileInput} aria-label="Resume file" type="file" accept=".pdf,.docx,.txt,.md,.markdown"
         onChange={e => setFile(e.target.files?.[0] || null)} /> :
         <textarea aria-label="Resume text" rows={4} value={text} onChange={e => setText(e.target.value)} />}
-      <p className="finder-muted">Import uses the profile model and your spending caps. Files can be PDF, DOCX, TXT or Markdown (5 MB).</p>
+      <p className="finder-muted">PDF, DOCX, TXT or Markdown up to 5 MB.</p>
       <button type="button" className="rv-skip" disabled={mode === 'file' ? !file : !text.trim()} onClick={upload}>
         {uploading ? 'Importing…' : 'Import resume'}</button>
     </fieldset>

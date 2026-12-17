@@ -45,7 +45,7 @@ export function SearchResults({searchId}: {searchId: string}) {
 
   return <>
     <nav className="finder-searches" aria-label="Search results">
-      <Link href={searchPath('/finder', searchId)}>Search criteria</Link>
+      <Link href={searchPath('/finder', searchId)}>Search plan</Link>
       <Link href={searchPath('/apply', searchId)}>Open application review</Link>
     </nav>
     {job ? <JobCard key={job.id} job={job} busy={busy} error={error} onDecide={decide}

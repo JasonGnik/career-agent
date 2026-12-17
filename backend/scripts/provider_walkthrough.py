@@ -86,19 +86,16 @@ def find(page, store):
             '"Built a sample reporting tool"','resume',?,'Built a sample reporting tool.',1,'active',?,?)""",
             (SCOPE, resume_id, now(), now()))
     page.goto(BASE + '/finder')
-    page.get_by_role('button', name='Find new jobs').click()
-    progress = page.get_by_text(re.compile(r'^(Search queued|Finding jobs)'))
+    page.get_by_role('button', name='Find jobs', exact=True).click()
+    progress = page.get_by_role('heading', name='Finding jobs')
     expect(progress).to_be_visible()
     with (patch('career_agent.finder.queue.run_live', partial(run_finder, dry_run=True)),
           patch('career_agent.deck_freshness.posting_live', return_value=True)):
         assert tick(store)[0]
     expect(progress).not_to_be_visible()
-    expect(page.get_by_role('link', name='Review jobs')).to_have_attribute('href', '/apply')
+    page.wait_for_url('**/apply')
     cards = len(store.all(SCOPE, 'apply_card'))
     assert cards >= 2, page.locator('main').inner_text()[:500]
-    expect(page.get_by_text(re.compile(
-        rf' · {cards} found across searches · {cards} picked for preparation$'
-    ))).to_be_visible()
 
 
 def proposed_answers():
@@ -116,7 +113,7 @@ def review_matches(page, store, shot, started):
     from career_agent.finder.runtime import run_finder
     from career_agent.worker import tick
 
-    expect(page.get_by_text('reviews per day')).to_contain_text('20')
+    expect(page.get_by_text('20 per day', exact=False)).to_be_visible()
     page.get_by_role('button', name='Find jobs', exact=True).click()
     expect(page.get_by_role('heading', name='Finding jobs')).to_be_visible()
     shot('04-search')
