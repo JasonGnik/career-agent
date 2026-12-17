@@ -37,6 +37,14 @@ class ComposioGmail:
             raise ValueError('Invalid Composio Connect Link.')
         return result['redirect_url'], dict(id=account_id, user=self.user, config=self.config)
 
+    def link_status(self):
+        if not self.connected:
+            raise ValueError('Gmail connection changed.')
+        path = '/connected_accounts/' + quote(self.account['id'], safe='')
+        response = httpx.get(API + path, headers={'x-api-key': self.key}, timeout=10)
+        response.raise_for_status()
+        return response.json()['status']
+
     def _read(self, path, **query):
         if not self.connected:
             raise ValueError('Reconnect Gmail through Composio.')

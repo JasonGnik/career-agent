@@ -5,7 +5,8 @@ Direct Gmail, Drive and Docs APIs use a Desktop OAuth client. No Codex plugin to
 or Waku credentials are reused. OAuth opens a browser only on explicit `connect`;
 normal tool calls refresh tokens without opening a window. Tokens are atomically
 written owner-only to `$CAREER_DATA_DIR/google/token.json` (default `.data/google/token.json`).
-Put the Desktop OAuth client JSON at `$CAREER_DATA_DIR/google/client_secret.json`.
+Choose the Desktop OAuth client JSON in Settings → Gmail or place it at
+`$CAREER_DATA_DIR/google/client_secret.json`.
 
 From `backend`:
 
@@ -56,7 +57,7 @@ do not retry creation blindly. The created ID is recorded when a trace sink is s
 
 Integration boundary: callable tools and local sign-in are implemented. Drafting does
 not call Google automatically. Scheduled inbox-to-tracker updates remain planned. No background inbox polling is
-started. The production Connect Google UI is not implemented.
+started. [Gmail setup in Settings](gmail.md) opens browser consent and detects success automatically.
 
 For a public service, use a Web OAuth client, server-side state/PKCE callback handling,
 per-user encrypted refresh-token storage, account disconnect/revocation, and applicable

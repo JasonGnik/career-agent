@@ -3,11 +3,9 @@ import json
 import math
 import os
 import shutil
-from concurrent.futures import Future
 from functools import partial
-from threading import Lock, Thread
+from threading import Lock
 from typing import Annotated, Literal, get_args
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, SecretStr, ValidationError
@@ -19,10 +17,10 @@ from .config import API_KEYS, MODEL_RATES, PROVIDER_MODELS, environment_settings
 from .deck_browser import submit_enabled
 from .provider_health import Connection, check_connection
 from .composio_gmail import ComposioGmail
-from .google_tools import GoogleTools, connect, private_write
+from .gmail_connection import GmailProvider, gmail_router
+from .google_tools import GoogleTools, private_write
 from .models import StrictModel
 
-GmailProvider = Literal['direct', 'composio']
 Provider = Literal['anthropic', 'codex', 'openai', 'claude', 'gemini']
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 FIELDS = {
@@ -127,8 +125,7 @@ def settings_router(store):
     router = APIRouter(prefix='/settings')
     root = store.app_path.parent
     google = GoogleTools(root)
-    lock = Lock()
-    pending = None
+    router.include_router(gmail_router(google))
     provider_lock = Lock()
     codex_login = BrowserSignIn(codex_browser_login)
     anthropic_login = BrowserSignIn(partial(console_authorize, root))
@@ -271,59 +268,5 @@ def settings_router(store):
         if config != {**settings(root), **updates}:
             raise HTTPException(409, 'Settings changed during the check. Try connecting again.')
         return save_provider(updates)
-
-    def sign_in(started):
-        nonlocal pending
-        try:
-            connect(root, announce=started.set_result, open_browser=False)
-        except Exception:
-            # OAuth failures can contain credentials and consent URLs.
-            if not started.done():
-                started.set_result(None)
-        finally:
-            with lock:
-                pending = None
-
-    @router.post('/gmail/connect')
-    def start(provider: GmailProvider = 'direct'):
-        nonlocal pending
-        if provider == 'composio':
-            try:
-                url, account = ComposioGmail().link()
-                google.save_gmail(pending=account)
-                return {'url': url}
-            except Exception:
-                raise HTTPException(409, 'Could not start Composio sign-in. Check your project key and Gmail auth config.') from None
-        if not (google.home / 'client_secret.json').is_file():
-            raise HTTPException(409, 'Add a Google Desktop OAuth client at google/client_secret.json in your data folder.')
-        with lock:
-            if pending is None:
-                pending = Future()
-                Thread(target=sign_in, args=(pending,), daemon=True).start()
-            started = pending
-        try:
-            url = started.result(timeout=5)
-        except TimeoutError:
-            url = None
-        if not url or urlsplit(url).scheme != 'https' or urlsplit(url).netloc != 'accounts.google.com':
-            raise HTTPException(409, 'Could not start Gmail sign-in. Check your Desktop OAuth client.')
-        return {'url': url}
-
-    @router.post('/gmail/check')
-    def check(provider: GmailProvider = 'direct'):
-        try:
-            state = google.gmail_settings()
-            if provider == 'composio':
-                account = state.get('pending') or state.get('account')
-                if not ComposioGmail(account).email():
-                    raise ValueError('Gmail did not return a mailbox.')
-                google.save_gmail(provider=provider, account=account, pending=None)
-            else:
-                google.check_connection()
-                if state:
-                    google.save_gmail(provider=provider, pending=None)
-        except Exception:
-            raise HTTPException(409, 'Gmail could not be verified. Finish sign-in or reconnect.') from None
-        return {'connected': True}
 
     return router

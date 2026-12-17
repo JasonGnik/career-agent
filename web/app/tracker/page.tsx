@@ -20,7 +20,7 @@ import './tracker.css';
 const filters = ['All', 'Applied', 'Interview', 'Offer', 'Rejected', 'Withdrawn'] as const;
 const formatDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
-type TrackerState = AppState & { application_tracker?: { no_response?: number } };
+type TrackerState = AppState & { application_tracker?: { no_response?: number }; gmail_connected?: boolean };
 type SyncResult = { updated: number; skipped: number; unmatched: string[]; truncated: boolean };
 type Mark = (row: TrackerRow, outcome: string) => void;
 
@@ -113,7 +113,8 @@ export default function TrackerPage() {
         const state = await api<TrackerState>('/applications/history', {signal});
         if (signal.aborted) return;
         setError('');
-        setHistory({ applications: state.applications, application_tracker: state.application_tracker });
+        setHistory({ applications: state.applications, application_tracker: state.application_tracker,
+          gmail_connected: state.gmail_connected });
         return state.applications?.some(a => a.status === 'filling' || a.status === 'preparing');
       } catch (cause) {
         if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load application activity.');
@@ -160,7 +161,9 @@ export default function TrackerPage() {
         <div className="tracker-heading">
           <div><p className="tracker-eyebrow">Tracker</p><h1>Applications</h1></div>
           <div className="tracker-actions">
-            <button type="button" className="tracker-chip" disabled={busy} onClick={() => void update()}>Sync Gmail</button>
+            {history?.gmail_connected === false
+              ? <Link className="tracker-chip" href="/settings#gmail">Connect Gmail</Link>
+              : <button type="button" className="tracker-chip" disabled={busy} onClick={() => void update()}>Sync Gmail</button>}
             {!!rows?.length && !!stages.length && <a className="tracker-chip" href="#pipeline">
               {attention ? attention + (attention === 1 ? ' needs attention' : ' need attention') : 'View pipeline'} ↓
             </a>}

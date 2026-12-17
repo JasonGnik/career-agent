@@ -187,34 +187,6 @@ test('active provider and local CLI login state remain distinct from an unsaved 
   await expect(page.getByText('Claude Code CLI · Not installed')).toBeVisible();
 });
 
-test('Gmail can switch to Composio during onboarding and retain it in Settings', async ({page}) => {
-  const settings = {
-    model_provider: 'anthropic', locked: [], read_only: false, live_enabled: true,
-    gmail_provider: 'direct', gmail_connected: true, composio_configured: true, gmail_configured: true,
-  };
-  await page.route('**/api/**', r => r.abort());
-  await page.route('**/api/profile/onboarding', r => r.fulfill({json: {questions: [], documents: []}}));
-  await page.route('**/api/settings', r => r.fulfill({json: settings}));
-  await page.route('**/api/settings/gmail/connect?provider=composio', r =>
-    r.fulfill({json: {url: 'https://connect.composio.dev/link/ln_fixture'}}));
-  await page.route('**/api/settings/gmail/check?provider=composio', r => {
-    settings.gmail_provider = 'composio';
-    return r.fulfill({json: {connected: true}});
-  });
-  await page.goto('/interview#provider');
-  const composio = page.getByRole('radio', {name: 'Composio'});
-  await composio.check();
-  await expect(page.getByText(/Direct OAuth stays active/)).toBeVisible();
-  await page.getByRole('button', {name: 'Connect Gmail'}).click();
-  await expect(page.getByRole('link', {name: 'Continue to Composio'}))
-    .toHaveAttribute('href', 'https://connect.composio.dev/link/ln_fixture');
-  await page.getByRole('button', {name: 'Check connection'}).click();
-  await expect(page.getByRole('button', {name: 'Reconnect'})).toBeVisible();
-  await page.goto('/settings');
-  await expect(composio).toBeChecked();
-  await expect(page.getByText(/Messages and codes pass through Composio/)).toBeVisible();
-});
-
 test('cover letter style survives disabling letters and reloading settings', async ({ page }) => {
   await page.route('**/api/**', route => route.abort());
   await page.route('**/api/settings', route => route.fulfill({ json: {

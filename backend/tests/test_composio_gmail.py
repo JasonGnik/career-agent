@@ -1,5 +1,6 @@
 import base64
 import json
+from time import monotonic, sleep
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -39,16 +40,21 @@ def test_connect_link_and_mailbox_reads(client, monkeypatch, tmp_path):
                 assert query['maxResults'] == '20'
                 return {'messages': [{'id': 'code'}]}
             assert query['maxResults'] == '50' and '-in:sent' in query['q']
-            return {'messages': [{'id': 'interview'}]}
+            return {'messages': [{'id': 'interview'}, {'id': 'receipt'}]}
         assert query == {'format': 'full'}
+        received = now
         if path == '/messages/code':
             subject = 'Security code for your application to Example'
             body = b'Security code field on your application: ABCD1234'
+        elif path == '/messages/receipt':
+            subject = 'Example Analyst application received'
+            body = b'Thank you for applying. Your reference is private-receipt.'
+            received -= timedelta(seconds=1)
         else:
             assert path == '/messages/interview'
             subject = 'Example Analyst'
             body = b'We invite you to interview'
-        return dict(internalDate=str(int(now.timestamp() * 1000)), payload={
+        return dict(internalDate=str(int(received.timestamp() * 1000)), payload={
             'headers': [dict(name='From', value='no-reply@greenhouse-mail.io'), dict(name='Subject', value=subject)],
             'mimeType': 'text/plain', 'body': {'data': base64.urlsafe_b64encode(body).decode()}})
 
@@ -66,10 +72,26 @@ def test_connect_link_and_mailbox_reads(client, monkeypatch, tmp_path):
             data = dict(status=200, data=gmail(path, {p['name']: p['value'] for p in json['parameters']}))
         return httpx.Response(200, json=data, request=httpx.Request('POST', url))
 
+    def get(url, *, headers, timeout):
+        assert url == BASE + '/connected_accounts/ca_fixture'
+        assert headers == {'x-api-key': 'private-key'} and timeout
+        statuses.append('ACTIVE')
+        return httpx.Response(200, json={'status': 'ACTIVE', 'data': 'private-connection'},
+                              request=httpx.Request('GET', url))
+
+    statuses = []
     monkeypatch.setattr(httpx, 'post', post)
-    assert client.post(CONNECT).json() == {'url': LINK}
+    monkeypatch.setattr(httpx, 'get', get)
+    attempt = client.post(CONNECT).json()
+    assert attempt['url'] == LINK
     assert client.get('/settings').json()['gmail_provider'] == 'direct'
-    assert client.post(CHECK).json() == {'connected': True}
+    assert client.post(CONNECT).json() == attempt
+    status_path = '/settings/gmail/connection/' + attempt['attempt']
+    deadline = monotonic() + 5
+    while client.get(status_path).json()['status'] == 'waiting' and monotonic() < deadline:
+        sleep(.05)
+    assert client.get(status_path).json() == {'status': 'connected'}
+    assert statuses == ['ACTIVE']
     assert len(requests) == 2
     client = TestClient(create_app(tmp_path))
     state = client.get('/settings')
@@ -83,14 +105,25 @@ def test_connect_link_and_mailbox_reads(client, monkeypatch, tmp_path):
     store.put(LOCAL_SCOPE, 'application', 'one', dict(
         job=dict(company='Example', title='Analyst'), status='submitted', submitted_at=since.isoformat(),
         updated_at=since.isoformat(), events=[dict(status='submitted', occurred_at=since.isoformat())]))
-    assert client.post('/applications/sync-gmail').json()['updated'] == 1
+    assert client.post('/applications/sync-gmail').json()['updated'] == 2
     application = store.get(LOCAL_SCOPE, 'application', 'one')
     assert application['status'] == 'interview'
+    assert application['submitted_at'] == since.isoformat()
+    history = client.get('/applications/history').json()
+    assert history['gmail_connected'] is True
+    row, = history['applications']
+    assert row['id'] == 'one'
+    assert [(event['status'], event.get('origin')) for event in row['events']] == [
+        ('submitted', None), ('submitted', 'gmail'), ('interview', 'gmail')]
+    assert application['events'][1]['evidence']['classification'] == 'confirmation'
+    assert 'private-receipt' not in json.dumps((application, history))
     assert 'invite you' not in json.dumps(application)
-    assert len(requests) == 6
+    assert client.post('/applications/sync-gmail').json()['updated'] == 0
+    assert store.get(LOCAL_SCOPE, 'application', 'one') == application
+    assert len(requests) == 10
     monkeypatch.setenv('COMPOSIO_USER_ID', 'other')
     assert not client.get('/settings').json()['gmail_connected']
-    assert client.post(CHECK).status_code == 409 and len(requests) == 6
+    assert client.post(CHECK).status_code == 409 and len(requests) == 10
     monkeypatch.setattr(GoogleTools, 'check_connection', lambda self: {'connected': True})
     assert client.post('/settings/gmail/check').is_success
     assert client.get('/settings').json()['gmail_provider'] == 'direct'
@@ -103,6 +136,8 @@ def test_connection_errors_never_switch_or_echo_provider_details(client, monkeyp
     reply = dict(connected_account_id='ca_fixture', redirect_url='https://example.com/secret')
     assert client.post(CONNECT).status_code == 409
     reply['redirect_url'] = LINK
+    monkeypatch.setattr(httpx, 'get', lambda url, **kwargs: httpx.Response(
+        200, json={'status': 'FAILED'}, request=httpx.Request('GET', url)))
     assert client.post(CONNECT).is_success
     reply = dict(status=403, data={'error': 'sensitive data'})
     response = client.post(CHECK)
