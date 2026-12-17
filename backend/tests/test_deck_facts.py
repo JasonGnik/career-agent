@@ -235,17 +235,16 @@ def test_one_open_question_across_paraphrases_and_correction(client):
         assert card['answers']['story']['value'] == f"n{card['finder_id']}"
 
 
-def test_optional_only_questions_remain_available_on_their_card(client):
+def test_unanswered_optional_questions_are_omitted_from_card_and_interview(client):
     store = client.app.state.store
     card = store.get(LOCAL_SCOPE, 'apply_card', 'finder-1')
     card['form']['fields'][0]['required'] = False
     store.put(LOCAL_SCOPE, 'apply_card', 'finder-1', card)
     assert client.get(FACTS).json()['facts'] == []
-    optional, = client.get(FACTS, params={'finder_id': 1}).json()['facts']
-    assert not optional['required']
+    assert client.get(FACTS, params={'finder_id': 1}).json()['facts'] == []
     add_card(store, 2)
     shared, = client.get(FACTS).json()['facts']
-    assert shared['required'] and shared['count'] == 2
+    assert shared['required'] and shared['count'] == 1
 
 
 def save_entries(client, *pairs):
