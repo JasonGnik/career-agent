@@ -35,6 +35,7 @@ EXTRA = re.compile(r'\b(?:customer success|customer service|customer support|pro
                    r'analytical skills|attention to detail|agile|scrum|jira|zendesk|hubspot|PMP|B2B|B2C|'
                    r'enterprise sales|product marketing|go[ -]to[ -]market|revenue operations|digital marketing|recruiting|sales operations|'
                    r'forklift licen[sc]e|analytics|cybersecurity|automation|change management|program management|people management|time management|product development|'
+                   r'solutions engineering|customer experience|technical writing|Google Sheets|Microsoft Excel|CAPM|cURL|'
                    r'data engineering|generative AI|data science|Linux|Ruby|Node\.js|Kafka|SAP|ERP|ETL|HTML|CSS)\b', re.I)
 
 
@@ -54,9 +55,11 @@ def evidence(store, scope, profile=None):
     values = [str(f['value']) for f in facts]
     if profile:
         values.extend([*profile.skills, *profile.domains])
-    text = normalize('\n'.join(sorted(set(values))))
+    text = '\n'.join(sorted(set(values)))
+    text = re.sub(r'\bgo[ -](?:live|to|forward|ahead|getter|between)\b', '', text, flags=re.I)
+    text = normalize(re.sub(r'\bgo\b', '', text).replace('Golang', 'Go'))
     years = profile.years.experience if profile and profile.years else None
-    return Evidence(text, years, hashlib.sha256(f'v2:{years}:{text}'.encode()).hexdigest())
+    return Evidence(text, years, hashlib.sha256(f'v3:{years}:{text}'.encode()).hexdigest())
 
 
 IGNORE = re.compile(
@@ -70,6 +73,8 @@ SPLIT_OPTION = re.compile(r"[,;]\s*(?:preferably|ideally|bonus|nice to have)\b",
 
 def qualifications(line, section, chips, candidate):
     if IGNORE.search(line):
+        return
+    if re.search(r'\b(?:across|alongside|with) .{0,100}\bteams?\b', line, re.I):
         return
     split = SPLIT_OPTION.search(line)
     optional = section == 'preferred' or OPTION.search(line) or _PREFERRED.search(line)
@@ -89,14 +94,23 @@ def qualifications(line, section, chips, candidate):
 
 def alternatives(line, terms):
     group = []
+    end = 0
+    examples = re.search(r'\b(?:such as|tools like|e\.g\.|for example)\s*', line, re.I)
     for match in terms:
+        if match.start() < end or examples and match.start() >= examples.end():
+            continue
+        end = match.end()
         if match[0].lower() in ('operations', 'leadership', 'documentation', 'recruiting') or match[0] in ('go', 'excel'):
             continue
         if re.search(r'(?:than typical|compared to|their|our) $', line[:match.start()], re.I):
             continue
         if group:
             separator = line[group[-1].end():match.start()].strip().lower()
-            if separator in ('or', ', or'):
+            if separator in ('/', 'and/or'):
+                for item in group[:-1]:
+                    yield item.start(), [item[0]]
+                group = group[-1:]
+            if separator in ('or', ', or', '/', 'and/or', ', or similar', ', or another', 'or similar'):
                 yield group[0].start(), [item[0] for item in group] + [match[0]]
                 group = []
                 continue
