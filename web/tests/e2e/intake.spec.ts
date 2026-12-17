@@ -139,6 +139,24 @@ test('a weekly pace above 50 can be adjusted one job at a time on mobile', async
   await expect(page.getByRole('button', { name: 'Per week' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('one click saves a single choice and opens the applicable follow-up', async ({page}) => {
+  const {draft, posts} = await setup(page);
+  draft.fields['work_authorization.status'] = {...contact, kind:'choice', options:{work_visa_holder:'Work visa holder', us_citizen:'US citizen'}};
+  draft.fields.authorized = {...contact, kind:'boolean'};
+  draft.fields['work_authorization.needs_sponsorship'] = {...contact, kind:'boolean'};
+  draft.tap_step = 'work_authorization.status';
+  await page.goto('/interview');
+  await expect(page.getByRole('button', {name:'Next', exact:true})).toHaveCount(0);
+  await click(page, 'Work visa holder');
+  await expect(page.getByRole('heading', {name:'Are you authorized to work in the US today?'})).toBeVisible();
+  expect(posts).toEqual([{edits:{'work_authorization.status':'work_visa_holder', authorized:null}, tap_step:'authorized'}]);
+  await click(page, 'Yes');
+  await expect(page.getByRole('heading', {name:'Will you need visa sponsorship now or later?'})).toBeVisible();
+  await page.reload();
+  await click(page, 'Back');
+  await expect(page.getByRole('button', {name:'Yes', exact:true})).toHaveAttribute('aria-pressed','true');
+});
+
 test('recoverable upload and save errors preserve the answer on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const { draft } = await setup(page);

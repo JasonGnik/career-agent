@@ -213,8 +213,12 @@ def journey(browser, accounts, out, person, mobile):
                 page.get_by_label('Job title').fill(role)
             if key in choices:
                 option = button(choices[key])
-                if option.get_attribute('aria-pressed') != 'true':
+                single_pick = current.get_by_text('Choose an answer to continue.').is_visible()
+                if single_pick or option.get_attribute('aria-pressed') != 'true':
                     click(option)
+                if single_pick:
+                    expect(current).not_to_have_attribute('data-step', key)
+                    continue
             if key in inputs:
                 for i, value in enumerate(inputs[key]):
                     field = current.locator('input').nth(i)
