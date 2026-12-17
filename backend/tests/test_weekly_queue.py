@@ -315,7 +315,11 @@ def test_lower_then_raise_shares_remaining_capacity(store, client, monkeypatch):
     assert client.post('/finder/jobs/9/feedback', json={'feedback': 'yes'}).is_success
     with pytest.raises(apply_deck.WeeklyLimit):
         apply_deck.enqueue_prep(store, SCOPE, 9)
-    assert client.get('/apply-deck').json()['cards'] == before['cards']
+    after = client.get('/apply-deck').json()['cards']
+    for current, prior in zip(after, before['cards'], strict=True):
+        assert current['job'].pop('rank_score') > current['job']['overall']
+        assert prior['job'].pop('rank_score') is None
+        assert current == prior
     assert store.runs(SCOPE) == runs
     assert client.put(url, json={'limit': 10}).is_success
     assert store.runs(SCOPE) == runs

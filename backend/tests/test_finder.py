@@ -1003,3 +1003,20 @@ def test_local_qualifications_separate_preferences_and_ignore_negation():
     assert [(c['label'], c['status']) for c in result['required_skills']] == [
         ('forklift license', 'gap'), ('Python', 'matched')]
     assert [c['label'] for c in result['preferred_skills']] == ['AWS', 'Tableau']
+
+
+def test_alternatives_count_as_one_requirement():
+    from career_agent.finder.fit import Evidence, grade
+    posting = dict(title='Analyst', description="""
+    · Build sales forecasts with finance.
+    Requirements
+    Experience with Python, SQL, or Java.
+    “Nice to Have”
+    Tableau and Excel
+    Any unsolicited resumes will be discarded.
+    """)
+    _, result = grade(posting, Evidence(' sql ', None, 'test'))
+    assert result['brief'] == 'Build sales forecasts with finance.'
+    skill, = result['required_skills']
+    assert skill['label'] == 'Python or SQL or Java' and skill['status'] == 'matched'
+    assert [c['label'] for c in result['preferred_skills']] == ['Tableau', 'Excel']
