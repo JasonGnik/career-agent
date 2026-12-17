@@ -25,7 +25,7 @@ from .preferences import eligibility, load_preferences
 from .profile import profile_summary, ranking_profile
 from .ranking import prioritize_titles, signals
 from .sources import BranchBudget
-from .pool import active_ids, eligible_ids, pace, replace_pool
+from .pool import active_ids, eligible_ids, pool_target, replace_pool
 from .searches import DEFAULT_SEARCH
 from .widening import search_tiers
 
@@ -298,8 +298,9 @@ class Finder:
         self.verify = verify
         run = store.get_run(scope, run_id) or {}
         self.search_id = run.get('search_id', DEFAULT_SEARCH)
+        self.daily_discovery = bool(run.get('discovery_day'))
         with store.db() as db:
-            self.target = run.get('pool_target') or pace(db, scope, self.search_id) * 2
+            self.target = run.get('pool_target') or pool_target(db, scope, self.search_id)
         self.tiers = search_tiers(criteria) if verify else [criteria]
         self.deferred = [[] for _ in self.tiers]
         self.preferences = load_preferences(store, scope)
@@ -330,6 +331,8 @@ class Finder:
         kept = []
 
         def live(row):
+            if row['run_id'] == self.run_id and row.get('detail_verified'):
+                return True
             job = record(row)
             url = row.get('employer_url') or job.url
             if eligibility(job, self.preferences, self.criteria.rule_profile)[0]:
@@ -379,7 +382,7 @@ class Finder:
                     titles = prioritize_titles(titles, signals(db, self.scope, self.today, self.search_id))
                 self.backlog.archive_expired(c, self.today)
                 with ThreadPoolExecutor(max_workers=8) as self.probes:
-                    if self.verify:
+                    if self.verify and not self.daily_discovery:
                         self.refresh()
                     for self.tier, deferred in enumerate(self.deferred):
                         if self.admissions.stop.is_set():
@@ -399,6 +402,8 @@ class Finder:
                         branches.extend(current)
                         if current:
                             self.fan_out(current)
+                    if self.verify and self.daily_discovery:
+                        self.refresh()
             except BudgetStop as exc:
                 self.admissions.halt('budget_stop')
                 self.event('budget_stop', reason=str(exc))

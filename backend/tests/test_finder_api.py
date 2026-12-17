@@ -721,3 +721,63 @@ def test_verified_pool_refills_only_below_pace_and_refreshes_weekly(workspace, c
     assert {5, 6, 7, 8, 9} <= set(probes)
     assert {j['company'] for j in backlog()} == {f'Company {i}' for i in [6, 7, 8, 9]}
     assert latest()['pool_count'] == 4 and latest()['outcome']['saved'] == 1
+
+
+def test_interviewed_search_discovers_fresh_jobs_daily_even_with_full_pool(workspace, configured, monkeypatch):
+    from datetime import timedelta
+
+    from career_agent.finder.freehire import Freehire, opening
+    from career_agent.finder.queue import maintain_pools
+
+    client, store = workspace
+    scope = LOCAL_SCOPE
+    instant = datetime.now(timezone.utc)
+    store.put(scope, 'settings', 'finder_profile', {'criteria': {}})
+    store.put(scope, 'settings', 'weekly_target', {'period': 'week', 'limit': 400})
+    assert client.put('/finder/criteria', json=dict(custom_roles=['Data Analyst'], include_adjacent=False,
+                                                  routes=['freehire_search'], workplace=['Remote'])).is_success
+    assert not client.get('/apply-deck').json()['submit_enabled']
+    phase = 0
+
+    def search(self, query, criteria, budget):
+        jobs = []
+        for i in range(120):
+            key = 120 * phase + i
+            age = i % 3 if phase else 3
+            posted = (instant - timedelta(days=age)).date().isoformat()
+            jobs.append(opening(dict(company=f'Example {key}', title='Data Analyst', work_mode='remote',
+                                     location='Remote - US', countries=['us'], posted_at=posted,
+                                     source='greenhouse', external_id=f'example{key}:{key}')))
+        budget.event('feed_fetch', board='fixture', scanned=len(jobs), title_matches=len(jobs))
+        yield from budget.ordered(jobs)
+
+    monkeypatch.setattr(Freehire, 'search', search)
+    monkeypatch.setattr(runtime, 'is_live', lambda job: True)
+    monkeypatch.setattr('career_agent.apply_deck.queue_found_jobs', lambda *a, **kw: None)
+
+    def latest():
+        return client.get('/finder/runs/latest').json()
+
+    maintain_pools(store, at=instant)
+    first = latest()
+    assert first['status'] == 'queued' and first['target_count'] == 115
+    assert tick(store) == (True, True)
+    assert latest()['outcome']['saved'] == latest()['pool_count'] == 115
+    maintain_pools(store, at=instant)
+    assert latest()['id'] == first['id']
+
+    phase = 1
+    tomorrow = instant + timedelta(days=1)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = [pool.submit(maintain_pools, store, at=tomorrow) for _ in range(3)]
+        for result in results:
+            result.result()
+    second = latest()
+    assert second['id'] != first['id'] and second['status'] == 'queued'
+    assert tick(store) == (True, True)
+    assert latest()['outcome']['saved'] == latest()['pool_count'] == 115
+    rows = client.get('/finder/backlog').json()
+    assert len(rows) == 115 and all(int(row['company'].split()[-1]) >= 120 for row in rows)
+    ages = [row['posted_at'] for row in rows]
+    assert ages == sorted(ages, reverse=True)
+    assert sum(run['agent'] == 'finder' for run in store.runs(scope)) == 2
