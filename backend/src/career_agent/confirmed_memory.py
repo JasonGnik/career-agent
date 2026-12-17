@@ -491,6 +491,7 @@ def _adjustments(q: str) -> Fact | None:
 RESIDENCE_COMPONENTS = {
     'city_state': ('city', 'state'),
     'city_country': ('city', 'country'),
+    'state_country': ('state', 'country'),
     'city_state_country': ('city', 'state', 'country'),
 }
 
@@ -498,12 +499,18 @@ _RESIDENCE = {
     'city': 'city', 'state': 'state', 'country': 'country',
     'city and state': 'city_state', 'city, state': 'city_state',
     'city and country': 'city_country', 'city, country': 'city_country',
+    'state and country': 'state_country', 'state, country': 'state_country',
     'city, state and country': 'city_state_country', 'city, state, country': 'city_state_country',
     'city, state, and country': 'city_state_country',
 }
 
 
 def _residence(q: str) -> Fact | None:
+    if re.fullmatch(r"where do you (?:currently )?(?:live|reside)\? (?:please )?(?:enter|provide) "
+                    r"(?:your )?city, state(?:/province(?:/region)?)?(?: \(if applicable\))?, (?:and )?country", q):
+        return Fact('contact', 'city_state_country')
+    q = re.sub(r"\bcity ?/ ?state\b", "city and state", q)
+    q = re.sub(r"^(?:current )?(city and state) of residence$", r"current \1", q)
     q = re.sub(r"\s*&\s*", " and ", q)
     q = re.sub(r"^(?:what|which|in what|in which) (.+?) (?:do you (?:currently )?(?:live|reside)|"
                r"are you (?:currently )?(?:living|residing|based|located))(?: in)?$", r"current \1", q)
@@ -600,7 +607,9 @@ _CONTACT = {
     'github_url': ('link to your github profile', 'url of your github profile', 'github profile link', 'github', 'github profile', 'github profile url', 'github link', 'github url'),
     'portfolio_url': ('link to portfolio', 'portfolio website', 'portfolio website url', 'portfolio', 'portfolio url', 'link to your portfolio', 'portfolio link'),
     'website': ('personal site', 'personal website link', 'personal website', 'personal website url', 'link to your personal website'),
-    'state': ('current state of residence', 'state of residence', 'what state do you currently reside in'),
+    'state': ('current state of residence', 'state of residence', 'what state do you currently reside in',
+              'which state do you reside in'),
+    'street_address': ('address line 1', 'street address', 'street address line 1'),
     'postal_code': ('zip', 'zip code', 'postal code', 'zip/postal code'),
     'start_date': ('earliest date you can start', 'earliest date you could start', 'earliest start date', 'earliest possible start date', 'earliest available start date',
               'when can you start', 'when would you be available to start', 'when are you available to start'),
@@ -610,9 +619,14 @@ _CONTACT_KEYS = {phrase: Fact('contact', key) for key, phrases in _CONTACT.items
 
 @lru_cache(maxsize=4096)
 def question_family(label: str) -> Fact | None:
-    if len(label) > 600 or re.search(r"\b(?:not|never|without|except|unless|former|previous employer)\b", label, re.I):
+    if len(label) > 600:
         return None
     q = _wording(label)
+    if re.fullmatch(r"in what city and state do you (?:currently )?reside\? if your state is not on the list "
+                    r"above,? then it is not a state we currently hire in", q):
+        return Fact('contact', 'city_state')
+    if re.search(r"\b(?:not|never|without|except|unless|former|previous employer)\b", label, re.I):
+        return None
     if re.search(r"\b(?:from|with|at|by|for) (?:us|our|this)\b", q) and 'offer' in q:
         return None
     if re.search(r"\b(?:accommodations?|adjustments?)\b", q) and re.search(

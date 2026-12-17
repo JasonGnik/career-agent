@@ -10,16 +10,17 @@ from .profile_projection import usable
 
 
 EDUCATION_PROMPTS = {
-    'degree_held': r'do you have (?:a college|a bachelor.s) degree|did you graduate from a 4.year university',
+    'degree_held': r'do you have a (?:college|bachelor.s|(?:four|4)[ -]year) degree|did you graduate from a 4.year university',
     'school': (r'undergraduate institution|university or school attended|(?:school|college|university)(?: name)?'
                r'|what institution\(s\) did you graduate from|where did you attend and graduate from your undergraduate studies'
                r'|if you did graduate from a 4.year university, which one did you earn your degree'
-               r'|what school do you attend \(or most recently attended\)'),
+               r'|what school do you attend \(or most recently attended\)'
+               r'|which (?:four|4)[ -]year (?:college|university) did you attend'),
     'degree': (r'(?:highest )?(?:education level|degree(?: type)?)|what (?:college )?degree did you earn'
                r'|(?:(?:what is|what.s) (?:your|the) )?highest level of education'
                r'(?: (?:that )?(?:you(?: have|.ve) )?(?:achieved|completed))?(?:\? did you receive a degree)?'
                r'|what degree and major are you pursuing \(or did you complete\)'),
-    'major': r'(?:undergraduate )?major|field of study|discipline|what was your undergraduate major',
+    'major': r'(?:undergraduate )?major|(?:please select your )?field of study|discipline|what was your undergraduate major',
     'minor': r'(?:academic )?minor',
     'major_minor': r'what was your major/minor',
     'graduation': (r'date of graduation|graduation date|graduation month and year'
@@ -123,7 +124,7 @@ def education_answer(field, question, rows):
     if not key:
         return None
     requires_completion = key in ('degree_held', 'degree', 'graduation', 'year', 'education') or 'graduate' in question
-    bachelor_required = 'year university' in question or 'bachelor' in question
+    bachelor_required = bool(re.search(r'\b(?:four|4)[ -]year\b|\bbachelor', question))
     records = []
     for record in education_records(rows).values():
         if any(len(items) != 1 or not isinstance(items[0]['value'], str) for items in record.values()):

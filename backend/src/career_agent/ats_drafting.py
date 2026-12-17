@@ -317,8 +317,8 @@ _OTHER_PERSON = re.compile(
     r"parents?|partner|relatives?|family|referee|employers?|work history|employment history|children?)\b", re.I)
 _APPLICANT_SECTION = re.compile(
     r"questions|location_questions|application|application questions|submit your application|"
-    r"(?:basic|personal|contact|applicant|candidate|your|general) (?:information|details|info)|"
-    r"personal contact information|about you|my information|your profile|profile", re.I)
+    r"(?:basic(?: contact)?|personal|contact|applicant|candidate|your|general) (?:information|details|info)|"
+    r"personal contact information|about you|my information|your profile|profile|application|questions", re.I)
 
 
 def outside_applicant_section(field):
@@ -467,8 +467,10 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     if key == 'full_name':
         if all(profile.get(k) for k in ('first_name', 'last_name')):
             return 'profile.full_name', profile['first_name'] + ' ' + profile['last_name']
-    elif key == 'city_state' and profile.get('city') and profile.get('state'):
-        return 'profile.city_state', f"{profile['city']}, {profile['state']}"
+    elif key in RESIDENCE_COMPONENTS:
+        parts = RESIDENCE_COMPONENTS[key]
+        if all(profile.get(part) for part in parts):
+            return f'profile.{key}', ', '.join(profile[part] for part in parts)
     elif key:
         if key == 'recent_company' and profile.get('current_company'):
             key = 'current_company'
@@ -612,7 +614,7 @@ def draft_evidence(facts: list[dict], profile: dict, *, resume_id: str | None = 
         value = saved.get(detail) if detail and isinstance(saved, dict) else saved
         if value == rows[0]['value']:
             evidence['profile.' + path] = rows
-    for dest, parts in [('full_name', ('first_name', 'last_name')), ('city_state', ('city', 'state', 'country'))]:
+    for dest, parts in {'full_name': ('first_name', 'last_name'), **RESIDENCE_COMPONENTS}.items():
         if all('profile.' + part in evidence for part in parts):
             evidence['profile.' + dest] = [f for part in parts for f in evidence['profile.' + part]]
     for fact in facts:
