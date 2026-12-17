@@ -1148,6 +1148,27 @@ def test_scoped_sponsorship_and_compensation(store, site, question):
     assert answers[salary].value == '$240,000–$260,000'
 
 
+def test_prepared_eligibility_uses_confirmed_country_and_meaningful_option_labels(store):
+    authorization = field('Are you currently eligible to work legally in the United States of America?', 'boolean')
+    relative = field('Are you legally authorized to work in the country for which you are applying?', 'boolean')
+    combined = field('Are you legally authorized to work in the United States without current or future visa sponsorship?', 'boolean')
+    sponsor = field(
+        'Do you now or will you ever in the future require Axon to sponsor a visa in order for you to be eligible to work in the US?',
+        'single_select', description='Select...', options=[
+            dict(value='requires', label='I do currently (or will eventually) require sponsorship in order to work in the US'),
+            dict(value='exempt', label='I do not (and will not ever) require sponsorship in order to work in the US')])
+    store_axon_card(store, [authorization, relative, combined, sponsor])
+    (store.app_path.parent / 'apply-profile.json').write_text('{"work_authorized_us":true,"needs_sponsorship":false}')
+    card, = deck(store, SCOPE)['cards']
+    assert [card['answers'][f.id]['value'] for f in (authorization, relative, combined, sponsor)] == [
+        'Yes', 'Yes', 'Yes', 'exempt']
+
+    profile, files, cfg = load_profile(store, SCOPE)
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [relative], 'locations': ['Toronto', 'Chicago']})
+    answers, _ = draft_answers(store, SCOPE, form, dict(company='Example Studio'), profile, files, cfg)
+    assert answers[relative.id].value is None
+
+
 @pytest.mark.parametrize('enabled,status', [(False,'dry_run_filled'),(True,'submitted')])
 def test_browser_against_local_employer(store, monkeypatch, enabled, status):
     if enabled:

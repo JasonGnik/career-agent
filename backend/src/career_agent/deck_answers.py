@@ -309,7 +309,8 @@ def requisition_answer_key(field, company, requisition):
 
 def eligibility_key(field, company, country):
     if (field.type not in ('boolean', 'single_select', 'text', 'textarea') or field.survey
-            or field.file_upload or question_context(field) or human_only(field)):
+            or field.file_upload or question_context(field).rstrip(' .…') not in ('', 'select', 'choose one')
+            or human_only(field)):
         return None
     q = normalize(field.label).rstrip('?.: ')
     if sponsorship := sponsorship_scope(q, normalize(company), country):
@@ -1713,7 +1714,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                     reason='Your profile does not confirm your work history with this employer.').model_dump()
             refresh_fact = (source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
                             source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
-                                       'profile.salary_expectation', 'profile.street_address', 'profile.experience_years') or citizen_source or
+                                       'profile.us_work_without_sponsorship', 'profile.salary_expectation',
+                                       'profile.street_address', 'profile.experience_years') or citizen_source or
                             source == 'profile.education' and (field.section != 'Education' or ashby_education_part(field)) or
                             source == 'answer memory' and _eligibility_scope(normalize(field.label), job['company']))
             is_eligibility = eligibility_key(contextual_eligibility(field, profile), job['company'], country)
