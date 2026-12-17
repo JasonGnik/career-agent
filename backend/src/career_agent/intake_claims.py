@@ -3,8 +3,12 @@ import hashlib
 import json
 import re
 from datetime import date
+from urllib.parse import urlsplit
 
 from .application_judgment import normalize
+from .confirmed_memory import question_family
+
+LINKEDIN_KEY = 'identity.linkedin_url'
 
 
 def answer_format(field):
@@ -20,7 +24,21 @@ def answer_format(field):
     return 'number' if field.type == 'number' else 'text'
 
 
+def linkedin_question(field):
+    family = question_family(field.label)
+    return field.type in ('text', 'textarea', 'url') and family and family.topic == 'linkedin'
+
+
 def valid_value(field, value):
+    if linkedin_question(field):
+        try:
+            url = urlsplit(value)
+            host = url.hostname or ''
+        except ValueError:
+            return False
+        return (not re.search(r'\s', value) and url.scheme in ('http', 'https') and not url.username and not url.password
+                and (host == 'linkedin.com' or host.endswith('.linkedin.com'))
+                and bool(re.fullmatch(r'/in/[a-zA-Z0-9_%.-]+/?', url.path)))
     kind = answer_format(field)
     if kind == 'date':
         try:
@@ -44,8 +62,8 @@ def history_slot(field):
 
 def intake_key(field, job, response, *, canonical_interview=False):
     """Refine existing reuse boundaries. Share exact employer history and policy across its openings."""
-    if not response:
-        return None
+    if not response or response == LINKEDIN_KEY:
+        return response
     q = normalize(field.label).rstrip('?.: ')
     company = normalize(job['company'])
     section = field.section

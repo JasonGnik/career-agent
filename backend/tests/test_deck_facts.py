@@ -107,6 +107,24 @@ def test_dictation_is_checked_saved_and_reused_without_an_approval(client, monke
     assert len(calls) == 2
 
 
+def test_linkedin_is_asked_once_and_applied_to_future_cards(client, monkeypatch):
+    store = client.app.state.store
+    add_card(store, 1, 'LinkedIn Profile', 'url')
+    add_card(store, 2, 'LinkedIn URL', 'text')
+    monkeypatch.setattr('career_agent.deck_facts.condense', lambda *a: pytest.fail('A URL needs no drafting'))
+    group, = client.get(FACTS).json()['facts']
+    assert group['count'] == 2 and not group['can_draft']
+    assert client.post(FACTS, json={'entries': [{
+        'token': group['token'], 'value': 'https://example.test/in/taylor'}]}).status_code == 409
+    url = 'https://www.linkedin.com/in/taylor-test'
+    result = client.post(FACTS, json={'entries': [{'token': group['token'], 'value': url}]})
+    assert result.is_success and result.json()['fields'] == 2
+    assert client.get('/profile').json()['application_profile']['linkedin_url'] == url
+    add_card(store, 3, 'LinkedIn', 'textarea')
+    assert client.get(FACTS).json()['facts'] == []
+    assert {c['answers']['story']['value'] for c in details(client)} == {url}
+
+
 def test_select_a_profile_example_without_a_provider(client):
     fact, = client.get(FACTS).json()['facts']
     assert fact['drafts'] == ['Built a sample reporting tool']

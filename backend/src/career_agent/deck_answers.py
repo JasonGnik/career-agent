@@ -17,7 +17,7 @@ from .applications import ApplicationProfile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only, policy_read_confirmation, pronouns_decline_text)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, FORM_SOURCE, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
-                           _salary, draft_evidence, draft_form, memory_question, profile_label, required_hispanic_disclosure, sponsorship_scope)
+                           _salary, draft_evidence, draft_form, memory_question, outside_applicant_section, profile_label, required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
@@ -34,7 +34,7 @@ from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
 from .finder.salary import AMOUNT, amount
 from .form_questions import field_key
-from .intake_claims import OFFICE_KEY, intake_key, office_preference, shared_key, valid_value
+from .intake_claims import LINKEDIN_KEY, OFFICE_KEY, intake_key, linkedin_question, office_preference, shared_key, valid_value
 from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
@@ -996,6 +996,10 @@ def motivation_question(field, company):
 
 def response_key(field, job, *, legacy=False):
     """Share a profile response only within the deck's existing reuse boundaries."""
+    if (not legacy and linkedin_question(field) and not field.description and not field.survey
+            and not field.file_upload and not field.alternative_group and not outside_applicant_section(field)
+            and not human_only(field) and not job.get('posting_flag')):
+        return LINKEDIN_KEY
     if field.type in ('number', 'date') and not legacy:
         base = response_key(field.model_copy(update={'type': 'text'}), job)
         if base:
@@ -1034,6 +1038,8 @@ def scoped_response_key(field, job, key):
 
 
 def response_storage_key(field, job, key, text, quote):
+    if key == LINKEDIN_KEY:
+        return key
     if field.type in ('text', 'textarea', 'single_select') and (
             company_context(text, job['company'], answer=True) or company_context(quote, job['company'], answer=True)):
         return scoped_response_key(field, job, key)
@@ -1057,12 +1063,15 @@ def record_card_edit(db, scope, card, field, value, stamp):
                       source_kind='card_edit', source_ref=reference, quote=text, value=value)
         _write(db, scope, 'card_answer', f"{reference}/{card['version']}", record, stamp)
         return
-    _replace(db, scope, dict(category='application', key=key, value=text or None,
+    _replace(db, scope, dict(category=key.split('.', 1)[0], key=key, value=text or None,
                              source_kind='card_edit', source_ref=reference, quote=text,
                              status='active' if text else 'declined', confidence=1.0), stamp)
 
 
 def response_draft(field, fact):
+    if fact['key'] == LINKEDIN_KEY and valid_value(field, fact['value']):
+        return Answer(value=fact['value'], source='profile.linkedin_url', needs_review=False,
+                      reason='Matched your saved LinkedIn URL.', evidence=[fact])
     if fact['key'] == OFFICE_KEY and fact['value'] != 'Yes':
         return Answer(source=REVIEW_REQUIRED, reason='Your work preference is to decide separately for each job.')
     if value := remembered_choice(field, fact['value']):
