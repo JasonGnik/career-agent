@@ -17,7 +17,8 @@ from .applications import ApplicationProfile, _original, _write
 from .ats_consent import (acknowledgement_yes, accept_authorized_acknowledgement,
                          hispanic_or_latino_question, human_only, policy_read_confirmation, pronouns_decline_text)
 from .ats_drafting import (Answer, DECLINE_OPTIONS, FORM_SOURCE, LABELS, US, _choice, _country_answer, _eligibility_scope, _profile_choice,
-                           _salary, draft_evidence, draft_form, memory_question, outside_applicant_section, profile_label, required_hispanic_disclosure, sponsorship_scope)
+                           _salary, draft_evidence, draft_form, memory_question, outside_applicant_section, profile_label,
+                           required_hispanic_disclosure, sponsorship_scope)
 from .ats_locations import label_country, posting_country, work_site_label
 from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
@@ -1154,14 +1155,22 @@ def model_question(field, job, answer):
     if (field.type not in ('text', 'textarea') or field.survey or field.file_upload or field.alternative_group
             or human_only(field) or cover_field(field) or job.get('posting_flag') or not job.get('description')
             or answer.get('value') or answer.get('source')
-            or clean_posting(field.label + ' ' + field.description)[1]):
+            or clean_posting(field.label + ' ' + field.description)[1]
+            or prohibits_writing(job['description'], [field.label, field.description])):
         return False
     q = normalize(field.label).rstrip('?.: ')
-    if re.search(r"^(?:link to|if (?:yes|so)\b)|\b(?:post-government employment|you['’]re an ai tool|"
-                 r'gender|ethnicity|race|disability|visa|sponsorship|work authorization|salary|compensation)\b', q):
+    if (profile_label(q) or outside_applicant_section(field) or
+            question_category(q) in ('consent', 'demographic', 'legal', 'salary') or re.search(
+                r"^(?:link to|if (?:yes|so)\b)|\b(?:hear (?:about|of)|referr(?:al|ed|er)|post-government employment|"
+                r"you['’]re an ai tool|gender|ethnicity|race|disability|visa|sponsorship|work authorization|"
+                r"salary|compensation)\b", q)):
         return False
-    if motivation_question(field, job['company']) or field.type == 'textarea' and re.search(
-            r'\b(?:tell us (?:about|why|how)|describe|share an example|give an example|explain)\b', q):
+    if motivation_question(field, job['company']) or re.search(
+            r'\b(?:tell (?:us|me) (?:about|why|how)|describe your (?:work|experience|approach)|'
+            r'what interests you|(?:share|give|provide) an example|how are you using them|'
+            r'think of a (?:tool|project|time)|please list the specific .+ you have implemented)\b', q):
+        return True
+    if field.type == 'textarea' and re.search(r'\b(?:describe|explain)\b', q):
         return True
     return normalize(field.label) == PROJECT_OUTCOME_QUESTION or bool(re.search(
         r'^(?:any questions or comments$|anything else$|what motivates you\b|in your own words\b'

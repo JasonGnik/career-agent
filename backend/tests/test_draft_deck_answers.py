@@ -10,6 +10,7 @@ from career_agent.ats_drafting import Answer
 from career_agent.ats_schema import FormField, parse_posting
 from career_agent.deck_intake import manual_materials
 from career_agent.deck_offline import fixture_schema, seed
+from career_agent.deck_writing import write_materials
 from career_agent.finder.backlog import Backlog
 from career_agent.provider_retry import queue_existing_drafts
 from career_agent.store import Store
@@ -142,3 +143,24 @@ def test_worker_drafts_existing_cards_without_browser_requests(workspace, monkey
     assert store.get(SCOPE, KIND, app_id(1))['answers']['draft']['value'] == DRAFT
     assert store.get(SCOPE, KIND, app_id(1))['answers']['edited']['value'] == 'Keep this edit.'
     assert not store.get(SCOPE, KIND, app_id(4))['answers']['draft']['value']
+
+
+def test_checked_draft_cannot_substitute_project_work_for_teaching():
+    field = FormField(id='example', name='example', type='textarea', raw_type='textarea', required=True,
+                      label='Tell us about a time you taught someone how to do something and it clicked.')
+    fact = dict(id='project', key='experience.example.bullet', value='Led a reporting rollout.',
+                quote='Led a reporting rollout and coordinated user acceptance testing.')
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            return {'responses': [{'field_id': field.id, 'answer': {
+                'text': 'I led a reporting rollout. I coordinated user acceptance testing.', 'fact_ids': [fact['id']]}}]}
+        assert step.name == 'check_apply_card'
+        assert 'do not describe what' in context['units'][0]['local_issue']
+        return {'supported_indices': [0]}
+
+    _, answers, citations, _ = write_materials(
+        call, {'company': 'Example Studio', 'title': 'Analyst', 'description': 'Build reporting tools.'},
+        [fact], [field], include_letter=False)
+    assert not answers
+    assert citations[0]['review_issue'] == 'The cited facts do not describe what the applicant taught a learner.'
