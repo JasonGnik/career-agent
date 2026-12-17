@@ -280,16 +280,16 @@ class GoogleTools:
         self.event('export_pdf', {'document_id': doc_id, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
         return data
 
-    def tracker_messages(self, applications, *, since_ms=0, seen=(), pages=1):
+    def tracker_messages(self, applications, *, since_ms=None, seen=(), pages=1, page_token=None):
         """Only IDs, timestamps and fixed classifications leave the Gmail reader."""
-        since = max(since_ms, min(stamp for _, stamp, _, _ in applications))
+        since = min(stamp for _, stamp, _, _ in applications) if since_ms is None else since_ms
         candidates = [(key, stamp, _words(company), _words(role))
                       for key, stamp, company, role in applications]
         api = self.messages()
         query = f'after:{since // 1000 - 1} -in:sent -in:drafts {{application interview applying candidacy}}'
         known = set(seen)
         updates = []
-        token = None
+        token = page_token
         for _ in range(pages):
             rows = api.search(query, 50, page_token=token) if token else api.search(query, 50)
             for item in rows.get('messages', []):
@@ -309,7 +309,7 @@ class GoogleTools:
             token = rows.get('nextPageToken')
             if not token:
                 break
-        return sorted(updates, key=lambda update: update['received_ms']), bool(token)
+        return sorted(updates, key=lambda update: update['received_ms']), token
 
     def application_messages(self, sender, after_epoch, *, limit=5):
         # Tracking supplies the employer sender/domain and time window.
