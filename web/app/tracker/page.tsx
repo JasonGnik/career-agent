@@ -13,6 +13,7 @@ import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { ApplicationTimeline } from './timeline';
 import { TrackerChart } from './chart';
 import '../finder/finder.css';
+import '../recruiters/contacts.css';
 import '../apply/style.css';
 import './tracker.css';
 

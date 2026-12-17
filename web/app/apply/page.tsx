@@ -14,6 +14,7 @@ import { defaultSearch, searchPath } from '../finder/search-path';
 import { followUpStep, pipelineStage, reviewStack, type Card, type Deck, type PipelineItem } from './state';
 import '../job-card.css';
 import '../finder/finder.css';
+import '../recruiters/contacts.css';
 import './style.css';
 import './graphite.css';
 

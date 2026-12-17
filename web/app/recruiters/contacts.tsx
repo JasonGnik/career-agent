@@ -1,7 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../api';
-import './contacts.css';
 
 type Person = { name: string; title: string; linkedin_url: string; evidence: string[] };
 type Contact = Person & {
