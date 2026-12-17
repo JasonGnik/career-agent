@@ -152,8 +152,12 @@ class WorkdayGuard:
         # Location slugs vary ("Remote-US-Only" vs "Remote-(US-Only)"); the final requisition segment is stable.
         return re.fullmatch(base + rf'/(?:job/(?:[^/]+/)?{self.req}(?:/apply(?:/applyManually)?)?|login)/?', path)
 
+    def can_register(self):
+        return self.origin.hostname in {'127.0.0.1', 'localhost', '::1'}
+
     def auth_post(self, target):
         return bool(self.auth_action and self.same_origin(target)
+                    and (self.auth_action != 'register' or self.can_register())
                     and re.fullmatch(rf'/(?:[a-z]{{2}}-[A-Z]{{2}}/)?{self.site}/{self.auth_action}', target.path))
 
     def open_verification(self, link):

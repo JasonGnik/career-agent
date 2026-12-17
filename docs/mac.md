@@ -26,6 +26,8 @@ On the interview page, paste or upload your résumé. Type answers to the interv
 2. Choose **Enable real applications** and confirm.
 3. Open **Review**. On the card you want to send, choose **Yes — Apply**. Tracker records the application after the employer confirms it.
 
+If Workday asks you to sign in, open the employer posting to continue.
+
 Use **Turn off real applications** in the same settings panel to return to draft mode. Keep Career Agent open for daily discovery and Gmail receipt checks.
 
 ## Transfer one account
