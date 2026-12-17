@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlsplit, parse_qsl
 from .ats_schema import GREENHOUSE, LEVER, ASHBY
 from .store import now, ident
+from .applications import _write
 
 
 REVIEW_HOSTS = GREENHOUSE | LEVER | {ASHBY, 'jobs.gem.com', 'workiva.wd503.myworkdayjobs.com', 'ats.rippling.com'}
@@ -114,6 +115,10 @@ def record_confirmed_submission(store,scope,app_id,run_id,text,url,company):
         app.update(status='submitted',submitted_at=stamp,updated_at=stamp,events=[*app.get('events',[]),event])
         db.execute("UPDATE records SET payload=? WHERE scope=? AND kind='application' AND id=?",(json.dumps(app),scope,app_id))
         db.execute("UPDATE records SET payload=? WHERE scope=? AND kind='submission_attempt' AND id=?",(json.dumps({**json.loads(attempt['payload']),'status':'confirmed','phase':'confirmed','confirmed_at':stamp}),scope,app_id))
+
+        _write(db, scope, 'pending_voice', app_id, dict(run_id=run_id, company=company), stamp)
+    from .submitted_voice import flush_submissions
+    flush_submissions(store, scope)
 
 
 def validated_field_values(fields,profile,steps):

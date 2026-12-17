@@ -192,3 +192,34 @@ def test_rippling_submit_requires_bound_job_and_identity():
     assert review_submit_target(obs,job,profile,{'storage_key':'original.pdf'},steps,dest,fields)['index']==1
     with pytest.raises(ValueError):review_submit_target(obs,job,profile,{'storage_key':'original.pdf'},steps[:-1],dest,fields)
     with pytest.raises(ValueError):review_submit_target(obs,job,profile,{'storage_key':'original.pdf'},steps,dest,{**fields,'Email':'other@example.com'})
+
+
+def test_browser_review_only_archives_confirmed_narratives(tmp_path, monkeypatch):
+    import sqlite3
+    from career_agent.submitted_voice import AGENT, screening_examples
+
+    store = setup(tmp_path)
+    key = prepare_application(store, SCOPE, 'job1')['id']
+    store.put(SCOPE, 'submission_attempt', key, dict(status='claimed', run_id='run'))
+    label = 'Describe a project.'
+    text = 'I started with the report. Then I checked the chart.'
+    store.put(SCOPE, 'application_review', key, dict(run_id='run', fields=[
+        dict(type='text', label='First name', value='Example'),
+        dict(type='textarea', label='Describe your salary expectations', value='Private'),
+        dict(type='textarea', label=label, value=text),
+    ], model_assessments=[dict(question=label, answer=text)]))
+    assert not store.episodes(SCOPE, AGENT)
+
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError('disk full')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'episode', unavailable)
+        record_confirmed_submission(store, SCOPE, key, 'run', 'Your application was sent to Example',
+                                    'https://example.com', 'Example')
+    assert store.get(SCOPE, 'application', key)['status'] == 'submitted'
+    assert not store.episodes(SCOPE, AGENT)
+    assert screening_examples(store, SCOPE, [label], {}, {'company': 'Next'})[label]
+    row, = store.episodes(SCOPE, AGENT)
+    assert row['details'] == dict(question=label, category='project', company='Example', answer=text,
+                                  original_draft=text, user_edited=False)

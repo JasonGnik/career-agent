@@ -10,7 +10,7 @@ from .store import now
 
 
 @contextmanager
-def local_form(ats='greenhouse', *, grouped_source=False, receipt=None):
+def local_form(ats='greenhouse', *, grouped_source=False, receipt=None, narrative=False):
     activity = []
     if receipt is None:
         receipt = ("Example Studio\nWe've received your application." if ats == 'greenhouse'
@@ -28,13 +28,14 @@ def local_form(ats='greenhouse', *, grouped_source=False, receipt=None):
             self.wfile.write("""<form method="post" id="application-form"><label>First name<input id="first" required></label>
                 <label>Resume<input type=file id="resume"></label>
                 <label>Cover letter<input type=file id="cover_letter"></label>CHECKBOX_GROUP
-                SUBMIT_BUTTON</form>
+                NARRATIVE SUBMIT_BUTTON</form>
                 <script>document.querySelector('#first').oninput=()=>fetch('/application',{method:'POST'}).catch(()=>{});
                 const send=async()=>{
                 const ashby=ATS==='ashby';
                 const r=await fetch(ashby?'/api/non-user-graphql':location.pathname,{method:'POST',
                   headers:{'Content-Type':'application/json'},body:JSON.stringify({
                     operationName:'ApiSubmitSingleApplicationFormAction',
+                    story:document.querySelector('#story')?.value,
                     selected:[...document.querySelectorAll('input[type=checkbox]:checked')].map(e=>e.value)})});
                 if(r.ok) document.body.innerText=RECEIPT;};
                 document.querySelector('form').onsubmit=e=>{e.preventDefault(); void send();};
@@ -48,6 +49,7 @@ def local_form(ats='greenhouse', *, grouped_source=False, receipt=None):
                 };</script>"""
                 .replace('ATS', json.dumps(ats)).replace('GROUPED_SOURCE', json.dumps(grouped_source))
                 .replace('RECEIPT', json.dumps(receipt))
+                .replace('NARRATIVE', '<label>Describe a project.<textarea id="story"></textarea></label>' if narrative else '')
                 .replace('SUBMIT_BUTTON', submit)
                 .replace('CHECKBOX_GROUP', '<input required type=checkbox name="question_2[]" value="1">'
                          '<input required type=checkbox name="question_2[]" value="2">' if grouped_source else '').encode())
@@ -56,6 +58,9 @@ def local_form(ats='greenhouse', *, grouped_source=False, receipt=None):
 
         def do_POST(self):
             activity.append('POST')
+            if narrative:
+                payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                activity.append(payload['story'])
             self.send_response(200)
             self.end_headers()
 

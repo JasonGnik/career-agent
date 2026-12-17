@@ -144,7 +144,16 @@ def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,c
     if preferences.get('salary_min'):
         policy.update(minimum_annual_salary=preferences['salary_min'],salary_currency=preferences.get('salary_currency') or 'USD',salary_instruction='Never propose compensation below the saved minimum. Express an annual range in the saved currency. Salary discretion does not override this floor.')
     basis={'doc':doc,'facts':store.all(scope,'fact'),'answers':answers_for_job(store,scope,job_id),'prior_answers':store.all(scope,'job_answers'),'user_materials':store.all(scope,'writing_material'),'job_id':job_id,'system':SYSTEM,'date':str(date.today()),'validator':9,'model':getattr(provider,'model',type(provider).__name__),'job_context':job_context,'cover_letter':cover_letter,'judgment_policy':policy}
-    keys={q:hashlib.sha256(json.dumps([basis,q,(question_options or {}).get(q,[])],sort_keys=True).encode()).hexdigest() for q in questions}
+    examples = {}
+    if job_context and job_context.get('company'):
+        from .submitted_voice import screening_examples
+        examples = screening_examples(store, scope, questions, question_options or {}, job_context)
+    keys = {}
+    for q in questions:
+        inputs = [basis, q, (question_options or {}).get(q, [])]
+        if q in examples:
+            inputs.append(examples[q])
+        keys[q] = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     cached={q:store.get(scope,'application_answer_judgment',keys[q]) for q in questions}
     reused={q:v['assessment'] for q,v in cached.items() if v and not v.get('invalidated')}
     requested=list(questions)
@@ -162,6 +171,10 @@ def assess_questions(store,scope,rid,provider,doc,questions,*,job_context=None,c
     store.event(scope,rid,'answer_evidence_retrieved',{'questions':questions,'source_ids':[s['id'] for s in sources]})
     request={'today':basis['date'],'questions':questions,'options':question_options or {},'sources':sources,'judgment_policy':policy,
              'option_contract':'Offered options come from single-choice controls. Return exactly one offered label, even if the employer text says select all. The answer must agree with your explanation.'}
+    if examples:
+        request['voice_examples'] = {q: examples[q] for q in questions if q in examples}
+        request['voice_guidance'] = ('Match sentence rhythm, directness and length. Ellipses mask private content. '
+                                     'Never infer facts from these examples or cite them as evidence.')
     for attempt in range(2):
         reply=provider.generate([{'role':'user','content':json.dumps(request)}],[JUDGE],SYSTEM,stage='application_answer_judgment',output_limit=4000)
         calls=[b for b in reply.blocks if b.get('type')=='tool_use' and b.get('name')=='assess_answers']

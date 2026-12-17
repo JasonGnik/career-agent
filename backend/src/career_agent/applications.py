@@ -275,6 +275,9 @@ def refresh_application(store, scope, id, expected_version, document_id=None):
 def record_application_event(store, scope, id, status, note='', idempotency_key='', evidence=None):
     request = ApplicationEventRequest(status=status, note=note, idempotency_key=idempotency_key, evidence=evidence)
     application, _ = _append_event(store, scope, id, request)
+    if status == 'submitted':
+        from .submitted_voice import flush_submissions
+        flush_submissions(store, scope)
     return application
 
 
@@ -332,6 +335,7 @@ def _append_event(store, scope, id, request: ApplicationEventRequest | GmailEvid
                     card.update(status=status, reason='', updated_at=stamp, version=card['version'] + 1)
                     payload['version'] = card['version']
                     _write(db, scope, 'apply_card', id, card, stamp)
+                    _write(db, scope, 'pending_voice', id, {}, stamp)
         _write(db, scope, 'application', id, payload, stamp)
     return {'id': id, **payload, 'created_at': current['created_at']}, True
 
