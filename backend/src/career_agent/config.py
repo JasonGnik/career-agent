@@ -12,12 +12,15 @@ CLI_SETUP = {
     'codex': ('Codex CLI', CODEX_SETUP),
     'claude': ('Claude Code CLI', 'Install Claude Code CLI and run claude auth login with a Claude subscription.'),
 }
-API_KEYS = {'anthropic': ('ANTHROPIC_API_KEY', 'Anthropic'), 'openai': ('OPENAI_API_KEY', 'OpenAI')}
+API_KEYS = {'anthropic': ('ANTHROPIC_API_KEY', 'Anthropic'), 'openai': ('OPENAI_API_KEY', 'OpenAI'),
+            'gemini': ('GEMINI_API_KEY', 'Gemini')}
+PROVIDER_MODELS = {'openai': 'CAREER_OPENAI_MODEL', 'gemini': 'CAREER_GEMINI_MODEL'}
+GEMINI = 'gemini-3.1-flash-lite'
 HAIKU = 'claude-haiku-5-5'
 # Standard USD per million tokens. Higher long-context tiers apply at reservation and settlement.
-MODEL_RATES = {'gpt-4.1-mini': (.40, 1.60), HAIKU: (.10, .50), 'claude-sonnet-4-6': (3., 15.),
+MODEL_RATES = {'gpt-4.1-mini': (.40, 1.60), GEMINI: (.25, 1.50), HAIKU: (.10, .50), 'claude-sonnet-4-6': (3., 15.),
                'claude-sonnet-5-5': (2., 10.), 'claude-opus-5-5': (4., 20.)}
-KEYS = ('OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
+KEYS = ('OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'GEMINI_API_KEY', 'CAREER_GEMINI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
         'CAREER_MODEL_PROVIDER', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
         'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
         'CAREER_TOTAL_CAP_USD', 'CAREER_RUN_CAP_USD', 'CAREER_INPUT_USD_PER_MTOK',
@@ -57,6 +60,7 @@ def resolve_settings(values):
     resolved['CAREER_ALLOW_LIVE'] = resolved['CAREER_ALLOW_LIVE'] or '1'
     resolved['CAREER_MODEL_PROVIDER'] = resolved['CAREER_MODEL_PROVIDER'] or 'anthropic'
     resolved['CAREER_OPENAI_MODEL'] = resolved['CAREER_OPENAI_MODEL'] or 'gpt-4.1-mini'
+    resolved['CAREER_GEMINI_MODEL'] = resolved['CAREER_GEMINI_MODEL'] or GEMINI
     resolved['CAREER_OPPORTUNITY_MODEL'] = resolved['CAREER_OPPORTUNITY_MODEL'] or HAIKU
     resolved['CAREER_INTERVIEW_MODEL'] = resolved['CAREER_INTERVIEW_MODEL'] or resolved['CAREER_OPPORTUNITY_MODEL']
     for key in ('CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL', 'CAREER_PROFILE_IMPORT_MODEL',
@@ -74,8 +78,7 @@ def readiness(values=None, *, model_key='CAREER_OPPORTUNITY_MODEL'):
     provider = model_provider(v)
     missing = []
     finder = model_key == 'CAREER_FINDER_MODEL'
-    if provider == 'openai':
-        model_key = 'CAREER_OPENAI_MODEL'
+    model_key = PROVIDER_MODELS.get(provider, model_key)
     if provider in API_KEYS:
         api_key, name = API_KEYS[provider]
         for key, label in [(api_key, name + ' API key'), (model_key, 'Model ID')]:
@@ -83,7 +86,7 @@ def readiness(values=None, *, model_key='CAREER_OPPORTUNITY_MODEL'):
                 missing.append(label)
     elif provider in CLI_SETUP:
         if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
-            missing.append('Use an account-specific Anthropic or OpenAI API key.')
+            missing.append('Use an account-specific API provider.')
         elif not shutil.which(provider):
             missing.append(CLI_SETUP[provider][1])
     else:

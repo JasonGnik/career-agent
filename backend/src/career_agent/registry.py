@@ -63,7 +63,7 @@ def inspect_agent(store, scope, id):
     agent = next((a for a in catalog() if a['id'] == id), None)
     if not agent:
         return None
-    live_ids = {r['id'] for r in store.runs(scope) if r.get('mode') in ('anthropic', 'codex', 'openai', 'claude') and r.get('source') != 'fixtures'}
+    live_ids = {r['id'] for r in store.runs(scope) if r.get('mode') in ('anthropic', 'codex', 'openai', 'claude', 'gemini') and r.get('source') != 'fixtures'}
     episodes = [e for e in store.episodes(scope, id) if e['details'].get('mode') != 'rehearsal'
                 and not e['details'].get('job_id', '').startswith('fixture:')
                 and (not e['details'].get('run_id') or e['details']['run_id'] in live_ids)]

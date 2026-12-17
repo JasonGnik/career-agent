@@ -27,7 +27,7 @@ def workspace(tmp_path, monkeypatch):
     return Store(tmp_path), TestClient(create_app(tmp_path))
 
 
-@pytest.mark.parametrize('provider', ['codex', 'claude', 'anthropic', 'openai'])
+@pytest.mark.parametrize('provider', ['codex', 'claude', 'anthropic', 'openai', 'gemini'])
 def test_draft_and_audit_from_fresh_settings(workspace, monkeypatch, provider):
     store, client = workspace
     monkeypatch.setattr('shutil.which', lambda name: '/fake/' + name)
@@ -71,6 +71,21 @@ def test_draft_and_audit_from_fresh_settings(workspace, monkeypatch, provider):
 
     def post(url, *, headers, **options):
         args = options['json']
+        if provider == 'gemini':
+            assert headers == {'x-goog-api-key': 'fixture-secret'}
+            root = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:'
+            if url == root + 'countTokens':
+                request = args['generateContentRequest']
+                assert request['model'] == 'models/gemini-3.1-flash-lite' and request['tools']
+                data = dict(totalTokens=100)
+            else:
+                assert url == root + 'generateContent'
+                assert args['generationConfig']['maxOutputTokens'] > 0
+                name = args['toolConfig']['functionCallingConfig']['allowedFunctionNames'][0]
+                call = dict(functionCall=dict(name=name, args=outputs[name]), thoughtSignature='fixture-signature')
+                data = dict(candidates=[dict(finishReason='STOP', content=dict(parts=[call]))],
+                            usageMetadata=dict(promptTokenCount=100, candidatesTokenCount=8, thoughtsTokenCount=12))
+            return httpx.Response(200, json=data, request=httpx.Request('POST', url))
         assert provider == 'openai' and headers['Authorization'] == 'Bearer fixture-secret'
         assert args['model'] == 'gpt-4.1-mini' and 'API' in args['input'][0]['content']
         data = dict(input_tokens=100)
@@ -112,7 +127,7 @@ def test_openai_reserves_before_generation(workspace, monkeypatch):
         WRITE_ANSWERS.run(metered_calls(store, 'local', 'draft'), {})
 
 
-@pytest.mark.parametrize('provider', ['codex', 'claude', 'openai'])
+@pytest.mark.parametrize('provider', ['codex', 'claude', 'openai', 'gemini'])
 def test_anthropic_benchmarks_reject_other_billing_models(workspace, monkeypatch, provider):
     from career_agent.live_eval.runner import ConfigurationError, paid_readiness
 
@@ -180,3 +195,59 @@ def test_connect_only_saves_an_accepted_credential(workspace, monkeypatch):
     assert valid.json()['openai_key_set'] and valid.json()['model_provider'] == 'openai'
     assert config.readiness()['ready']
     assert config.provider_settings(store.app_path.parent)['OPENAI_API_KEY'] == 'synthetic-valid'
+
+
+def test_gemini_connects_without_generation_and_gets_its_own_price_defaults(workspace, monkeypatch):
+    store, client = workspace
+    client.patch('/settings', json={'model_provider': 'openai', 'input_rate': 6, 'output_rate': 12})
+
+    def check_model(url, *, headers, timeout):
+        assert url == 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite'
+        assert headers == {'x-goog-api-key': 'synthetic-gemini'}
+        return httpx.Response(200)
+
+    monkeypatch.setattr('httpx.get', check_model)
+    result = client.post('/settings/connect', json={'model_provider': 'gemini', 'gemini_api_key': 'synthetic-gemini'})
+    assert result.status_code == 200 and 'synthetic-gemini' not in result.text
+    settings = result.json()
+    assert settings['gemini_key_set'] and settings['model_provider'] == 'gemini'
+    assert (settings['input_rate'], settings['output_rate']) == (.25, 1.50)
+    assert config.readiness()['ready']
+    assert config.provider_settings(store.app_path.parent)['GEMINI_API_KEY'] == 'synthetic-gemini'
+
+
+def test_gemini_follows_an_interactive_local_tool_with_its_original_turn(workspace, monkeypatch):
+    from career_agent.providers import create_provider
+
+    store, client = workspace
+    client.patch('/settings', json={'model_provider': 'gemini', 'gemini_api_key': 'synthetic-fixture'})
+    native_part = dict(functionCall=dict(name='lookup', id='call-1', args={'company': 'Example'}),
+                       thoughtSignature='fixture-signature')
+    calls = []
+
+    def post(url, *, headers, json, timeout):
+        if url.endswith(':countTokens'):
+            data = {'totalTokens': 100}
+        else:
+            calls.append(json['contents'])
+            part = native_part if len(calls) == 1 else dict(text='Finished')
+            data = dict(candidates=[dict(finishReason='STOP', content=dict(parts=[part]))],
+                        usageMetadata=dict(promptTokenCount=100, candidatesTokenCount=8, thoughtsTokenCount=12))
+        return httpx.Response(200, json=data, request=httpx.Request('POST', url))
+
+    monkeypatch.setattr('httpx.post', post)
+    provider = create_provider(store, 'local', 'interactive')
+    messages = [dict(role='user', content='Check Example.')]
+    tools = [dict(name='lookup', input_schema=dict(type='object'))]
+    first = provider.generate(messages, tools, 'Use local tools.')
+    assert first.stop_reason == 'tool_use' and first.output_tokens == 20
+    messages.extend([dict(role='assistant', content=first.blocks), dict(role='user', content=[
+        dict(type='tool_result', tool_use_id=first.blocks[0]['id'], content='Example found'),
+    ])])
+    second = provider.generate(messages, tools, 'Use local tools.')
+    assert second.blocks == [dict(type='text', text='Finished')]
+    assert calls[1][-2:] == [
+        dict(role='model', parts=[native_part]),
+        dict(role='user', parts=[dict(functionResponse=dict(name='lookup', id='call-1', response={'output': 'Example found'}))]),
+    ]
+    assert 'fixture-signature' in json.dumps(calls)

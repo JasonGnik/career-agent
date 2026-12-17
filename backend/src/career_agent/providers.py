@@ -53,6 +53,9 @@ def create_provider(store, scope, run_id, **options):
     elif selected == 'openai':
         from .openai_provider import OpenAIProvider
         provider = OpenAIProvider
+    elif selected == 'gemini':
+        from .gemini_provider import GeminiProvider
+        provider = GeminiProvider
     return provider(store, scope, run_id, **options)
 
 
@@ -123,7 +126,7 @@ class PaidProvider:
             meta['application_stage'] = self.application_stage
         args, cache_write = self.request(messages, tools, system, stage, search_uses, meta)
         # Finder's job records own the posting text. Keep it out of the event stream.
-        trace_args = {k: v for k, v in args.items() if k not in ('messages', 'input') or not finder_judge}
+        trace_args = {k: v for k, v in args.items() if k not in ('messages', 'input', 'contents') or not finder_judge}
         if stage == 'interview':
             trace_args = {}
         self.store.event(self.scope, self.run_id, "model_request", {**meta, **trace_args})
