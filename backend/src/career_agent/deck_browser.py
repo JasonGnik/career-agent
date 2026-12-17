@@ -17,6 +17,7 @@ from .verification_inbox import VerificationInbox
 from .ats_filler import SUBMIT_GUARD, equivalent, fill_fields, has_invalid_controls, prepare_route, readback
 from .ats_schema import GREENHOUSE, required_groups
 from .deck_writing import letter_pdf
+from .submission_mode import submit_enabled
 
 HANDOFF = re.compile(r'(?:sign|log) in to (?:apply|continue)|create an account to (?:apply|continue)|'
                      r'no longer accepting applications|position has been filled|job (?:is closed|not found)', re.I)
@@ -92,10 +93,6 @@ def open_browser(pw, *, live):
         return None, context
     browser = pw.chromium.launch(channel='chromium', headless=not mode['headed'])
     return browser, browser.new_context(service_workers='block')
-
-
-def submit_enabled():
-    return os.getenv('CAREER_ALLOW_SUBMIT') == '1'
 
 
 def dry_run_placeholder_files():

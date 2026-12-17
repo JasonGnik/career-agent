@@ -136,6 +136,41 @@ def test_switching_back_to_manual_before_execution_returns_card_to_review(store)
     assert not tick(store)[0]
 
 
+def test_weekly_interview_sets_default_daily_application_cap(store):
+    store.put(SCOPE, 'settings', 'finder_profile', {'profile_version': '1.0.0'})
+    store.put(SCOPE, 'settings', 'weekly_target', {'limit': 400, 'period': 'week'})
+    assert read_policy(store, SCOPE)['daily_apply_cap'] == 58
+    save_policy(store, SCOPE, daily_apply_cap=11, autonomy_level='approve_every')
+    assert read_policy(store, SCOPE)['daily_apply_cap'] == 11
+
+
+def test_real_submission_requires_deliberate_card_approval(store, monkeypatch):
+    from career_agent.autonomy import require_dispatch
+
+    card = prepare(store)
+    save_policy(store, SCOPE, daily_apply_cap=2, autonomy_level='auto_ready')
+    monkeypatch.setattr('career_agent.autonomy.submit_enabled', lambda root: True)
+    assert not tick(store)[0]
+    assert store.get(SCOPE, 'apply_card', 'finder-1')['status'] == 'ready'
+    with pytest.raises(ValueError, match='Use Apply'):
+        require_dispatch(store, SCOPE, dict(card, automatic=True, authorized_submit=True))
+
+
+def test_real_submission_is_disabled_for_scratch_workspace(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from career_agent.api import create_app
+    from career_agent.submission_mode import APPROVAL_MARKER
+
+    monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
+    monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
+    client = TestClient(create_app(tmp_path))
+    settings = client.get('/settings').json()
+    assert settings['submit_enabled'] is settings['submit_switch_available'] is False
+    assert client.put('/settings/submission', json={'enabled': False}).status_code == 409
+    assert not (tmp_path / APPROVAL_MARKER).exists()
+
+
 def test_missing_workday_account_requires_manual_approval(store):
     from career_agent.workday_offline import seed_workday
 

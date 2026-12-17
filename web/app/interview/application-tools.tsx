@@ -10,8 +10,8 @@ import './interview.css';
 
 const modes = [
   ['approve_every', 'Approve every job', 'Review each card and choose Yes or No.'],
-  ['auto_ready', 'Auto-apply to ready cards', 'Only when there are no open questions.'],
-  ['auto_threshold', 'Auto-apply with a minimum score', 'Lower scores and unscored jobs stay in review.'],
+  ['auto_ready', 'Auto-apply to ready cards', 'Dry run only, when there are no open questions.'],
+  ['auto_threshold', 'Auto-apply with a minimum score', 'Dry run only. Lower scores and unscored jobs stay in review.'],
 ];
 
 type Setup = {
@@ -50,7 +50,7 @@ export function ApplicationControls() {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
         const body = JSON.stringify({
-          daily_apply_cap: Number(form.get('limit')), autonomy_level: form.get('mode'),
+          daily_apply_cap: Number(form.get('limit')), autonomy_level: setup.submit_enabled ? 'approve_every' : form.get('mode'),
         });
         setBusy(true);
         setError('');
@@ -66,11 +66,11 @@ export function ApplicationControls() {
         <label>Daily apply cap <input type="number" name="limit" min="0" required disabled={busy}
           defaultValue={setup.policy.daily_apply_cap} /></label>
         <p>Includes manual submissions. Resets at midnight ({setup.timezone}). Set to zero to pause.</p>
-        {modes.map(([value, title, note]) => <label className="interview-mode" key={value}>
+        {!setup.submit_enabled && modes.map(([value, title, note]) => <label className="interview-mode" key={value}>
           <input type="radio" name="mode" value={value} defaultChecked={setup.policy.autonomy_level === value} disabled={busy} />
           <span>{title}{value === 'auto_threshold' && ' of ' + setup.threshold + '/100'}<small>{note}</small></span>
         </label>)}
-        <p>{setup.submit_enabled ? 'Live submission is enabled.' : 'Draft only. Live submission is disabled.'}</p>
+        <p>{setup.submit_enabled ? 'Press Apply on each card to submit it.' : 'Draft only. Live submission is disabled.'}</p>
         <button disabled={busy} className="primary-button">Save controls</button>
       </form>}
     </div>
