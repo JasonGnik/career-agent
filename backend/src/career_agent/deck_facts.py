@@ -13,7 +13,7 @@ from .apply_deck import (KIND, _card, app_id, can_write_drafts, missing, prepare
 from .ats_schema import ApplicationForm, FormField
 from .claim_checker import Step, check_document, sentence_texts
 from .company_intake import is_company_prompt
-from .intake_claims import intake_key, shared_key, valid_value
+from .intake_claims import LINKEDIN_KEY, intake_key, shared_key, valid_value
 from .deck_answers import (answer_memory, eligibility_country, memory_key, remembered_choice, requisition_key,
                            response_draft, response_key, response_storage_key, review_question_ids, scoped_response_key)
 from .deck_choices import CHOICE_PROPOSAL, needs_confirmation
@@ -112,8 +112,9 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
 
     @cache
     def known_answers():
-        saved = [f for f in profile_facts(store, scope) if f['key'].startswith(('application.response.', FACT_PREFIX))
-                 and f['status'] in ('active', 'conflict')]
+        saved = [f for f in profile_facts(store, scope) if (f['key'] == LINKEDIN_KEY and f['status'] in ('active', 'conflict', 'declined'))
+                 or (f['key'].startswith(('application.response.', FACT_PREFIX))
+                     and f['status'] in ('active', 'conflict'))]
         labels = {normalize(row['question']).rstrip('?.: ') for row in memories().values()}
         labels.update(normalize(f['source_ref']).rstrip('?.: ') for f in saved if f['source_kind'] == 'interview')
         return {f['key'] for f in saved}, labels
@@ -135,6 +136,8 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
                         or answer.get('value') and answer['source'] != CHOICE_PROPOSAL):
                     continue
                 key = response_key(field, job)
+                if key == LINKEDIN_KEY and key in known_answers()[0]:
+                    continue
                 personal = (confirmations is not None and not key and field.required
                             and field.type in ('boolean', 'single_select') and not field.alternative_group
                             and not field.file_upload and form.ats != 'workday' and needs_confirmation(field, answer))
@@ -159,7 +162,7 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
                                [o.label for o in field.options if o.label.strip() and remembered_choice(field, o.label)])
                     if not options:
                         continue
-                else:
+                elif key != LINKEDIN_KEY:
                     drafts = examples(field.label, facts())
                 row = OpenField(card, form, field, key, options, drafts)
                 if personal:
@@ -177,7 +180,7 @@ def missing_facts(store, scope, finder_id=None):
             required=field.required,
             finder_id=card['finder_id'], version=card['version'], field_id=field.id,
             label=clean_posting(field.label)[0], description=clean_posting(field.description)[0],
-            drafts=drafts, options=options, can_draft=not options,
+            drafts=drafts, options=options, can_draft=not options and key != LINKEDIN_KEY,
             companies=[], count=0, occurrences=[]))
         if card['job']['company'] not in group['companies']:
             group['companies'].append(card['job']['company'])
@@ -208,14 +211,17 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
         quote = (raw_thoughts or '').strip()
         if options or not quote:
             raise FactError('Choose an answer or add your thoughts.')
-        try:
-            text, run_id = condense(store, scope, card, field, quote)
-        except FactError:
-            raise
-        except Exception as exc:
-            raise FactError('Could not draft and check this answer. Check your provider in Settings and retry.') from exc
-        card['answer_draft_run_id'] = run_id
-        card['cost_usd'] = card.get('cost_usd', 0) + store.run_cost(scope, run_id)['estimated_usd']
+        if key == LINKEDIN_KEY:
+            text = quote
+        else:
+            try:
+                text, run_id = condense(store, scope, card, field, quote)
+            except FactError:
+                raise
+            except Exception as exc:
+                raise FactError('Could not draft and check this answer. Check your provider in Settings and retry.') from exc
+            card['answer_draft_run_id'] = run_id
+            card['cost_usd'] = card.get('cost_usd', 0) + store.run_cost(scope, run_id)['estimated_usd']
     if not valid_value(field, text):
         raise FactError('Check the answer format in the interview.')
     key = response_storage_key(field, job, key, text, quote)
@@ -229,7 +235,7 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
             raise FactError('This card changed. Reload your applications.')
         if db.execute("SELECT 1 FROM profile_facts WHERE scope=? AND key=? AND status='active'", (scope, key)).fetchone():
             raise FactError('You’ve already answered this question. Reload your applications.')
-        fact = _replace(db, scope, dict(category='application', key=key, value=text, quote=quote,
+        fact = _replace(db, scope, dict(category=key.split('.', 1)[0], key=key, value=text, quote=quote,
                                        source_kind='interview', source_ref=reference, confidence=1.0), now())
         card['answers'][field_id] = response_draft(field, fact).model_dump()
         blanks = missing(form, card['answers'])

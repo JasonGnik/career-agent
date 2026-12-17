@@ -12,7 +12,7 @@ from .company_intake import is_company_prompt
 from .deck_answers import eligibility_country, remembered_choice, response_draft, response_storage_key
 from .deck_choices import sensitive_question
 from .deck_facts import FactError, open_fields
-from .intake_claims import OFFICE_KEY, OFFICE_QUESTION, OFFICE_REVIEW, answer_format, history_slot, shared_key, valid_value
+from .intake_claims import LINKEDIN_KEY, OFFICE_KEY, OFFICE_QUESTION, OFFICE_REVIEW, answer_format, history_slot, shared_key, valid_value
 from .posting_guard import clean_posting
 from .profile_facts import _replace
 from .store import now
@@ -139,6 +139,9 @@ def summarize(group, key):
                 companies=sorted({r.card['job']['company'] for r in group}),
                 occurrences=[dict(finder_id=r.card['finder_id'], field_id=r.field.id) for r in group])
 
+    if key == LINKEDIN_KEY:
+        result.update(label='What LinkedIn profile URL should applications use?', description='', context='Contact details',
+                      links=[], drafts=[], can_draft=False)
     if key == OFFICE_KEY:
         result.update(label=OFFICE_QUESTION, description='', context='Work preferences', links=[],
                       options=['Yes', OFFICE_REVIEW], drafts=[], format='choice', can_draft=False)
@@ -235,7 +238,7 @@ def save_entries(store, scope, entries, *, rows=None):
             if key.startswith(FACT_PREFIX):
                 first = group[0]
                 prompt = f"finder-{first.card['finder_id']}/{first.field.id}"
-            fact = _replace(db, scope, dict(category='application', key=key, value=value, quote=value,
+            fact = _replace(db, scope, dict(category=key.split('.', 1)[0], key=key, value=value, quote=value,
                                            source_kind='interview', source_ref=prompt,
                                            confidence=1.0), now())
             if key == OFFICE_KEY and value == OFFICE_REVIEW:
