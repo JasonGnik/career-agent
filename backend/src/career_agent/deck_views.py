@@ -7,6 +7,8 @@ from .deck_answers import profile_filename
 from .deck_intake import template_path
 from .apply_deck import (can_draft, chicago_today, deck, digest, dry_run_placeholder_files, submit_enabled,
                          workday_draft_only_enabled)
+from .finder.fit import evidence, refresh_fit
+from .finder.queue import engine_criteria, saved_settings
 from .finder.searches import DEFAULT_SEARCH
 
 
@@ -43,8 +45,11 @@ class DeckViews:
 
     def read(self, search_id=DEFAULT_SEARCH):
         with self.lock:
-            version = self.version()
             current = self.current.get(search_id)
+            if current is None:
+                criteria = engine_criteria(saved_settings(self.store, self.scope, search_id))
+                refresh_fit(self.store, self.scope, search_id, evidence(self.store, self.scope, criteria.profile))
+            version = self.version()
             if not current or current['version'] != version:
                 current = self.current[search_id] = dict(deck(self.store, self.scope, search_id), version=version)
             return current

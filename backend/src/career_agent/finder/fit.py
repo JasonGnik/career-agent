@@ -20,7 +20,7 @@ HEADINGS = {
 HEADER = re.compile('|'.join(f'(?P<{k}>{v})' for k, v in HEADINGS.items()), re.I)
 NOISE = re.compile(
     r'\b(?:on behalf|partner company|our client|jobgether|equal (?:employment|opportunity)|eeo|discriminat\w*|'
-    r'protected (?:class|status)|reasonable accommodation|applicants?|employment decisions|race,|sexual orientation|'
+    r'unsolicited|third.party (?:recruiters|agencies)|require travel|recruiting agencies|protected (?:class|status)|reasonable accommodation|applicants?|employment decisions|race,|sexual orientation|'
     r'pay offered|base pay|selected candidate|benefit package|privacy policy|salary|benefits|compensation|pay range|apply now|recruitment|we (?:are|were) (?:a|an|the)|'
     r'will review your information|our mission|world.s leading|founded in|join (?:our|us)|looking for|years? of experience|eligible for)\b|https?://', re.I)
 ACTION = re.compile(
@@ -28,7 +28,7 @@ ACTION = re.compile(
     r"build|drive|manage|lead|develop|deliver|own|partner|analyze|collaborate|work|create|design|support|"
     r"execute|implement|identify|coordinate|serve|maintain|ensure|provide|monitor|oversee|act|conduct|"
     r"help|track|plan|evaluate|translate|define|engage|establish|optimize|architect|resolve|guide|"
-    r"investigate|repair|improve|write|scale|launch|perform|use|research|present|advise|champion|teach|facilitate)\b", re.I)
+    r"meet|interact|investigate|repair|improve|write|scale|launch|perform|use|research|present|advise|champion|teach|facilitate)\b", re.I)
 ROLE = re.compile(r"\b(?:you(?:['’]ll| will)|responsible for|will (?:cover|be|lead|own|work|manage|help|drive|build))\b", re.I)
 CUE = re.compile(r'\b(?:experience (?:in|with)|proficien\w*|must|requires?|required|knowledge of|familiarity with|expertise in)\b', re.I)
 EXTRA = re.compile(r'\b(?:customer success|customer service|customer support|problem[ -]solving|presentation skills|'
@@ -56,13 +56,13 @@ def evidence(store, scope, profile=None):
         values.extend([*profile.skills, *profile.domains])
     text = normalize('\n'.join(sorted(set(values))))
     years = profile.years.experience if profile and profile.years else None
-    return Evidence(text, years, hashlib.sha256(f'v1:{years}:{text}'.encode()).hexdigest())
+    return Evidence(text, years, hashlib.sha256(f'v2:{years}:{text}'.encode()).hexdigest())
 
 
 IGNORE = re.compile(
     r"^(?:no |you want to |you will |we |our |(?:the )?company )|\b(?:not required|no experience|don.t need|"
     r"specializes in|is a (?:leading|network)|recruiting process|hiring process|who we hire|"
-    r"recruiting for|hiring for|experience recruiting|years recruiting|application process|"
+    r"recruiting for|hiring for|experience hiring|worked alongside|collaborat(?:ed|ing) with|experience recruiting|years recruiting|application process|"
     r"interview process|consideration for employment|accommodation|applying for)\b", re.I)
 OPTION = re.compile(r"\b(?:an? (?:advantage|asset|plus)|ideally|a bonus|preferred|desirable)\b", re.I)
 SPLIT_OPTION = re.compile(r"[,;]\s*(?:preferably|ideally|bonus|nice to have)\b", re.I)
@@ -73,35 +73,52 @@ def qualifications(line, section, chips, candidate):
         return
     split = SPLIT_OPTION.search(line)
     optional = section == 'preferred' or OPTION.search(line) or _PREFERRED.search(line)
-    if not (optional or section == 'required' or CUE.search(line)):
-        return
-    for pattern in (_SKILL, EXTRA):
-        for match in pattern.finditer(line):
-            label = match[0]
-            if label.lower() in ('operations', 'leadership', 'documentation', 'recruiting') or label in ('go', 'excel'):
+    terms = sorted((m for pattern in (_SKILL, EXTRA) for m in pattern.finditer(line)), key=lambda m: m.start())
+    for start, labels in alternatives(line, terms):
+        label = ' or '.join(labels)
+        key = normalize(label)
+        preferred = (start > split.start() if split else bool(optional)) or section == 'preferred'
+        if key in chips and (preferred or not chips[key][0]):
+            continue
+        matched = next((term for term in labels if normalize(term) in candidate.text), None)
+        chips[key] = (preferred, dict(
+            label=label, status='matched' if matched else 'gap',
+            evidence=short_excerpt(line[max(0, start - 90):]),
+            reason=f'Your profile mentions {matched}.' if matched else 'No matching profile evidence.'))
+
+
+def alternatives(line, terms):
+    group = []
+    for match in terms:
+        if match[0].lower() in ('operations', 'leadership', 'documentation', 'recruiting') or match[0] in ('go', 'excel'):
+            continue
+        if re.search(r'(?:than typical|compared to|their|our) $', line[:match.start()], re.I):
+            continue
+        if group:
+            separator = line[group[-1].end():match.start()].strip().lower()
+            if separator in ('or', ', or'):
+                yield group[0].start(), [item[0] for item in group] + [match[0]]
+                group = []
                 continue
-            if re.search(r'(?:than typical|compared to|their|our) $', line[:match.start()], re.I):
-                continue
-            key = normalize(label)
-            preferred = (match.start() > split.start() if split else bool(optional)) or section == 'preferred'
-            if key in chips and (preferred or not chips[key][0]):
-                continue
-            matched = key in candidate.text
-            chips[key] = (preferred, dict(
-                label=label, status='matched' if matched else 'gap',
-                evidence=short_excerpt(line[max(0, match.start() - 90):]),
-                reason='Listed in your profile.' if matched else 'No matching profile evidence.'))
+            if separator != ',':
+                for item in group:
+                    yield item.start(), [item[0]]
+                group = []
+        group.append(match)
+    for item in group:
+        yield item.start(), [item[0]]
 
 
 def extract(job, candidate):
     section = None
     duties, chips = [], {}
     description = job.get('description') or ''
-    for raw in re.split(r'\n|(?<!i\.e\.)(?<!e\.g\.)(?<=[.!?])\s+|[•●]', description):
+    for raw in re.split(r'\n|(?<!i\.e\.)(?<!e\.g\.)(?<=[.!?])\s+|[•●·]', description):
         line = tidy(raw)
         if not line:
             continue
         header, _, body = line.partition(':')
+        header = header.strip('“”"')
         match = HEADER.match(header) if len(header) <= 70 else None
         if match and (match.end() == len(header) or header.lower().startswith('what we')
                       or match.lastgroup != 'required' and len(header.split()) <= 7 and not header.endswith('.')):
@@ -112,7 +129,8 @@ def extract(job, candidate):
         noise = NOISE.search(line)
         if noise and not re.search(r'years? of experience', line, re.I):
             continue
-        qualifications(line, section, chips, candidate)
+        if section in ('required', 'preferred') or CUE.search(line) or _PREFERRED.search(line) or OPTION.search(line):
+            qualifications(line, section, chips, candidate)
         if len(line.split()) < 5 or noise or re.search(r'you(?: will|.ll)$', line, re.I):
             continue
         if section in ('required', 'preferred') and not ROLE.search(line):
