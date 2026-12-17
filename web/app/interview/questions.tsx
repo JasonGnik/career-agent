@@ -83,6 +83,15 @@ function filled(value: unknown) {
   return Array.isArray(value) ? !!value.length : value != null && String(value).trim() !== '';
 }
 
+function interviewPath(data: Intake, values: Intake['values']) {
+  return steps.filter(({ id }) => {
+    if (id === 'resume') return true;
+    if (id === 'authorized') return ['work_visa_holder', 'student_visa_opt'].includes(String(values['work_authorization.status'])) || !!data.issues.authorized;
+    if (id === 'experience_summary' && data.values[id] && !data.edited?.includes(id)) return false;
+    return !!data.fields[id];
+  });
+}
+
 export function Interview({ data, update }: { data: Intake; update: (data: Intake) => void }) {
   const [edits, edit] = useState<Intake['values']>({});
   const [visit, revisit] = useState(0);
@@ -90,16 +99,12 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   const [error, fail] = useState('');
   const section = useRef<HTMLElement>(null);
   const reduced = useReducedMotion();
-  const path = steps.filter(({ id }) => {
-    if (id === 'resume') return true;
-    if (id === 'authorized') return ['work_visa_holder', 'student_visa_opt'].includes(String(edits['work_authorization.status'] ?? data.values['work_authorization.status'])) || !!data.issues.authorized;
-    if (id === 'experience_summary' && data.values[id] && !data.edited?.includes(id)) return false;
-    return !!data.fields[id];
-  });
+  const path = interviewPath(data, { ...data.values, ...edits });
   const index = Math.max(0, path.findIndex(s => s.id === data.tap_step));
   const { id, title, inputs, control: Widget, defaults, optional } = path[index];
   const values = { ...defaults, ...data.values, ...edits };
   const control = { data: { ...data, values }, set: (patch: Intake['values']) => edit(prev => ({ ...prev, ...patch })) };
+  const singlePick = !Widget && !inputs && !optional && ['boolean', 'choice'].includes(data.fields[id]?.kind);
   const places = ((values['locations.tiers'] ?? []) as string[][]).flat();
   const local = (values.work_modes as string[] ?? []).some(m => m !== 'remote');
   const ready = optional || id === 'resume' || (id === 'salary_expectation' && values.salary_depends) ||
@@ -110,7 +115,9 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   const last = index === path.length - 1;
   const saving = useRef(false);
 
-  async function send(destination: string, file?: File, back = false) {
+  async function send(destination: string, { file, back = false, answers = edits }: {
+    file?: File; back?: boolean; answers?: Intake['values'];
+  } = {}) {
     if (saving.current) return;
     if (file && (!file.size || file.size > 5000000)) return fail('Choose a nonempty résumé up to 5 MB.');
     saving.current = true;
@@ -119,11 +126,12 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
     try {
       const body = new FormData();
       if (file) body.append('file', file);
-      const { include_adjacent, ...answers } = edits;
+      const { include_adjacent, ...changed } = answers;
+      const submitted = { ...values, ...changed };
       const changes: Intake['values'] = {};
       if (!back) {
-        for (const key of Object.keys({ ...defaults, ...answers })) {
-          const value = typeof values[key] === 'string' ? values[key].trim() || null : values[key];
+        for (const key of Object.keys({ ...defaults, ...changed })) {
+          const value = typeof submitted[key] === 'string' ? submitted[key].trim() || null : submitted[key];
           if (data.values[key] !== value) changes[key] = value;
         }
       }
@@ -164,6 +172,14 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   function advance() {
     if (valid) void send(path[index + 1]?.id ?? 'review');
   }
+
+  function choose(patch: Intake['values']) {
+    control.set(patch);
+    if (!singlePick || saving.current || id === 'willing_to_relocate' && patch[id] === false && places.includes('anywhere')) return;
+    const answers = { ...edits, ...patch };
+    const nextPath = interviewPath(data, { ...values, ...patch });
+    void send(nextPath[nextPath.findIndex(step => step.id === id) + 1]?.id ?? 'review', { answers });
+  }
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
       const target = event.target as HTMLElement;
@@ -194,10 +210,13 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
           transition={{ duration: .22, ease: [.22, 1, .36, 1] }}>
           <CurrentQuestion>
             <h1 tabIndex={-1}>{title}</h1>
-            {id === 'resume' ? <Resume data={data} upload={file => send('resume', file)} />
+            {id === 'resume' ? <Resume data={data} upload={file => send('resume', { file })} />
               : Widget ? <Widget {...control} />
               : inputs ? <Inputs {...control} ids={inputs} />
-              : <Choice {...control} id={id} />}
+              : <>
+                {singlePick && <p>Choose an answer to continue.</p>}
+                <Choice {...control} id={id} set={choose} />
+              </>}
             {id === 'willing_to_relocate' && values.willing_to_relocate === false && places.includes('anywhere') &&
               <p role="alert">Go back and replace Anywhere with the places you can work without moving.</p>}
             {id.startsWith('eeo_') && <small>Optional. Skipping keeps any answers you already saved.</small>}
@@ -207,10 +226,10 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
       </AnimatePresence>
       {error && <p role="alert">{error}</p>}
       <div className="tap-actions">
-        {index > 0 && <button disabled={!!busy} className="text-action" onClick={() => send(path[index - 1].id, undefined, true)}><ArrowLeft size={17}/>Back</button>}
-        <button disabled={!!busy || !valid} className="primary-button" onClick={advance}>
+        {index > 0 && <button disabled={!!busy} className="text-action" onClick={() => send(path[index - 1].id, { back: true })}><ArrowLeft size={17}/>Back</button>}
+        {(!singlePick || valid) && <button disabled={!!busy || !valid} className="primary-button" onClick={advance}>
           {busy || (last ? 'Review profile' : 'Next')} <ArrowRight size={18}/>
-        </button>
+        </button>}
       </div>
       {id.startsWith('eeo_') && !last &&
         <button className="text-action" disabled={!!busy} onClick={() => send('review')}>Skip remaining disclosures</button>}

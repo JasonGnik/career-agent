@@ -217,11 +217,18 @@ def walkthrough(page, store, evidence, flow):
         name='updated.txt', mimeType='text/plain', buffer=source))
     expect(page.get_by_text('updated.txt')).to_be_visible()
 
+    advances_on_choice = {'Would you relocate', 'What’s your US work status', 'Will you need visa sponsorship',
+                          'Which security clearance', 'Would you obtain', 'What’s your highest'}
+    already_advanced = False
+
     def advance(heading, *choices):
-        click('Next')
+        nonlocal already_advanced
+        if not already_advanced:
+            click('Next')
         expect(page.get_by_role('heading', name=heading)).to_be_visible()
         for choice in choices:
             click(choice)
+        already_advanced = bool(choices and heading in advances_on_choice)
 
     advance('Which roles')
     expect(page.get_by_role('button', name='Test Engineer', exact=True)).to_be_visible()
