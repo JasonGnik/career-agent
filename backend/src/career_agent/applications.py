@@ -336,7 +336,7 @@ def _append_event(store, scope, id, request: ApplicationEventRequest | GmailEvid
     return {'id': id, **payload, 'created_at': current['created_at']}, True
 
 
-def sync_gmail(store, scope, *, receipts_since=None):
+def sync_gmail(store, scope, *, receipts_since=None, page_token=None):
     from .google_tools import GoogleTools
 
     applications = []
@@ -363,8 +363,11 @@ def sync_gmail(store, scope, *, receipts_since=None):
         if receipts_since is not None:
             if not google.status(refresh=False)['connected']:
                 return result
-            options = dict(since_ms=int(receipts_since.timestamp() * 1000), seen=seen, pages=4)
-        updates, result['truncated'] = google.tracker_messages(applications, **options)
+            options = dict(since_ms=int(receipts_since.timestamp() * 1000), seen=seen, pages=4, page_token=page_token)
+        updates, next_page = google.tracker_messages(applications, **options)
+        result['truncated'] = bool(next_page)
+        if receipts_since is not None:
+            result['next_page'] = next_page
     except Exception:
         raise ValueError('Could not read Gmail. Check your Google connection and try again.') from None
     for update in updates:

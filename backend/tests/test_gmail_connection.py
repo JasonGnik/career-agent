@@ -102,7 +102,8 @@ def test_refresh_cannot_overwrite_a_new_consent(tmp_path, monkeypatch):
     assert json.loads((google.home / 'token.json').read_text()) == replacement
 
 
-def test_worker_finds_recent_receipt_on_original_tracker_row(tmp_path, monkeypatch):
+@pytest.mark.parametrize('receipt_page', [2, 5])
+def test_worker_finds_recent_receipt_on_original_tracker_row(tmp_path, monkeypatch, receipt_page):
     from datetime import datetime, timedelta, timezone
 
     from career_agent.api import LOCAL_SCOPE
@@ -124,9 +125,11 @@ def test_worker_finds_recent_receipt_on_original_tracker_row(tmp_path, monkeypat
         def search(self, query, limit, *, page_token=None):
             assert '-in:sent' in query and '-in:drafts' in query and limit == 50
             visited.append(page_token)
-            if page_token == 'next':
+            page = int(page_token) if page_token else 1
+            if page == receipt_page:
                 return dict(messages=[dict(id='receipt')])
-            return dict(messages=[dict(id='interview')], nextPageToken='next')
+            messages = [dict(id='interview')] if page == 1 else []
+            return dict(messages=messages, nextPageToken=str(page + 1))
 
         def message(self, key):
             opened.append(key)
@@ -145,8 +148,9 @@ def test_worker_finds_recent_receipt_on_original_tracker_row(tmp_path, monkeypat
     monkeypatch.setattr(GoogleTools, 'messages', lambda _: Inbox())
     watch_receipts(store, LOCAL_SCOPE, SimpleNamespace(wait=stop))
     assert delays == [0, 120, 120]
-    assert visited == [None, 'next', None, 'next']
-    assert opened == ['interview', 'receipt', 'interview']
+    pages = [None, *map(str, range(2, receipt_page + 1))]
+    assert visited[:receipt_page] == pages
+    assert opened.count('receipt') == 1
     rows = TestClient(app).get('/applications/history').json()['applications']
     target, control = ({row['id']: row for row in rows}[key] for key in ('target', 'control'))
     assert target['status'] == control['status'] == 'submitted'
