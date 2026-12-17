@@ -97,7 +97,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const [edits, setEdits] = useState<Record<string,Value>>({});
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const [names, setNames] = useState<Record<string,string>>({});
-  const [letter, setLetter] = useState(card.letter ?? '');
+  const [editedLetter, setLetter] = useState<string>();
+  const letter = editedLetter ?? card.letter ?? '';
   const [skipping, setSkipping] = useState(false);
   const [saving, setSaving] = useState(false);
   const [drafting, setDrafting] = useState(false);
@@ -146,7 +147,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       const reviewed_answers = approving && card.review_question_ids
         ? Object.fromEntries(questions.map(f => [f.id, card.answers?.[f.id]?.value ?? null])) : undefined;
       const confirmed_fields = [...confirmed];
-      await saveDecision({action, version:card.version, edits, letter, anyway, note, live, remember:false, reviewed_answers,
+      await saveDecision({action, version:card.version, edits, letter: letter !== (card.letter ?? '') ? letter : undefined,
+        anyway, note, live, remember:false, reviewed_answers,
         confirmed_fields:confirmed_fields.length ? confirmed_fields : undefined,
         reviewed_snapshot:approving ? card.review_snapshot : undefined});
     });

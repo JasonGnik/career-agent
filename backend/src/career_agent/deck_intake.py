@@ -13,7 +13,7 @@ from .deck_answers import (ApplyProfile, confirmed_criteria, confirmed_interview
 from .deck_profile_answers import education_answer
 from .file_io import atomic_write
 from .deck_defaults import default_file
-from .deck_template import LEGACY_SLOTS, letter_template, template_letter
+from .deck_template import LEGACY_SLOTS, keeps_card_letter, letter_template, template_letter
 from .profile_facts import profile_facts
 
 CONTACT = {
@@ -260,6 +260,8 @@ def manual_materials(store, scope, card):
     if profile.get('cover_letters') is False:
         return dict(answers=answers, letter='')
     letter = card.get('letter')
-    if not letter and card['job'].get('company') and card['job'].get('title'):
-        letter, _ = template_letter(template_path(store), card['job'], profile, fields)
+    path = template_path(store)
+    if (not keeps_card_letter(card) and (not letter or path.is_file())
+            and card['job'].get('company') and card['job'].get('title')):
+        letter, _ = template_letter(path, card['job'], profile, fields)
     return dict(answers=answers, letter=letter or '')

@@ -40,7 +40,7 @@ from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_
 from .deck_browser import EMAIL_VERIFICATION_REASON, dry_run_placeholder_files, fill_approved, submit_enabled
 from .deck_profile_answers import reconcile_ashby_education
 from .deck_choices import CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal, needs_confirmation
-from .deck_template import template_letter
+from .deck_template import keeps_card_letter, render_letter, resolved_template, template_letter
 from .deck_intake import private_apply_path, template_path
 from .finder.levels import posting_level
 from .finder.seen import WeeklyHistory
@@ -432,6 +432,29 @@ def answer_snapshot(answers):
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
+def review_snapshot(card):
+    return digest(answer_snapshot(card['answers']), card.get('letter'))
+
+
+def refresh_review_letter(card, job, form, profile, template):
+    if keeps_card_letter(card):
+        return
+    fields = [field for field in form.fields if writable_letter(field)]
+    letter, flags = render_letter(template, job, profile, fields)
+    if card.get('letter') != letter:
+        for key in ('files', 'hashes'):
+            card.get(key, {}).pop('cover_letter', None)
+    card.update(letter=letter, letter_needs_review=bool(flags), letter_field_ids=[f.id for f in fields],
+                flags=[flag for flag in card.get('flags', []) if not flag.startswith('Cover letter')] + flags)
+    for field in fields:
+        if card['answers'][field.id].get('source') == 'job_answer':
+            continue
+        value = ('cover_letter' if field.file_upload else letter) if letter else None
+        answer = standard(value, 'Candidate cover letter template.', 'letter template')
+        answer.needs_review = bool(flags)
+        card['answers'][field.id] = answer.model_dump()
+
+
 def normalize_deck_form(form):
     if form.ats == 'ashby':
         fields = ashby_education_fields(form.fields)
@@ -699,7 +722,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     letter_fields = [f for f in form.fields if writable_letter(f)]
     template = template_path(store)
     letter, flags = template_letter(template, job, profile, letter_fields)
-    if card.get('letter_edited') or any(a['reason'] == 'Reviewed letter.' for a in card.get('answers', {}).values()):
+    if keeps_card_letter(card):
         letter, flags = card['letter'], []
     letter_needs_review = bool(flags)
     if letter:
@@ -962,9 +985,12 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                                      candidate[0].get('email') if candidate else None)
             if account.status() not in ('created', 'signed_in'):
                 raise ValueError('Sign in to Workday before enabling automatic application.')
+        if candidate and not waiting and (path := template_path(store)).is_file():
+            profile = candidate[0]
+            refresh_review_letter(card, card['job'], form, profile, resolved_template(path, profile))
         if automatic or reviewed_snapshot is not None or reviewed_answers is not None:
             propose_review_choices(form, answers, candidate)
-        if reviewed_snapshot is not None and reviewed_snapshot != answer_snapshot(answers):
+        if reviewed_snapshot is not None and reviewed_snapshot != review_snapshot(card):
             raise ValueError('The prepared answers changed. Review the latest application before approving.')
         letter_fields = [f for f in form.fields if writable_letter(f)]
         review_ids = set(review_question_ids(card['form']['fields'], answers, [f.id for f in letter_fields]))
@@ -1353,10 +1379,16 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     drafting = can_draft()
 
     @cache
+    def template():
+        profile = candidate()
+        path = template_path(store)
+        return resolved_template(path, profile[0]) if profile and path.is_file() else None
+
+    @cache
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-v9', profile, supplied, memories(), criteria.locations, drafting, submit_enabled())
+        return digest('review-v10', profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
@@ -1400,6 +1432,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
             card['job']['web_fill_supported'] = False
         if form_to_review and (card['job']['web_fill_supported'] or card['status'] == 'awaiting_answer'):
             form = prepared_review_form(card, job, candidate, memories)
+            if template() is not None and card['status'] != 'awaiting_answer':
+                refresh_review_letter(card, job, form, candidate()[0], template())
             form_to_review = card['form']
             answers = card['answers']
             propose_review_choices(form, answers, candidate())
@@ -1416,7 +1450,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
             card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
-            card['review_snapshot'] = answer_snapshot(answers)
+            card['review_snapshot'] = review_snapshot(card)
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}

@@ -55,10 +55,21 @@ def resolved_template(path, profile):
 
 
 def template_letter(path, job, profile, fields):
+    return render_letter(resolved_template(path, profile), job, profile, fields)
+
+
+def keeps_card_letter(card):
+    return card.get('letter_edited') or any(
+        answer['reason'] == 'Reviewed letter.' for answer in (card.get('answers') or {}).values()
+    )
+
+
+def render_letter(template, job, profile, fields):
     if profile.get('cover_letters') is False:
         return '', []
     name = ' '.join(profile[k] for k in ('first_name', 'last_name') if profile.get(k))
-    body, flags = resolved_template(path, profile)
+    body, flags = template
+    flags = list(flags)
     if not body:
         return '', flags
 

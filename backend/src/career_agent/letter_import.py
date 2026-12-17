@@ -28,18 +28,20 @@ Use the addressee and application statements to tell them apart from work histor
 - company: Mark the target employer's name in the salutation, application statement and any other
   references to the target as a prospective employer. Check the full letter for repeats.
   Omit company if the letter does not name the target. Employers in work history stay unchanged.
-- role: Mark the title being applied for, including in the body. Leave current and past titles
-  unchanged, even when their spelling matches the title being applied for.
-- name: Mark the candidate's signature name only. Leave the name in headers and contact details.
+- role: Mark the title being applied for and clear shorter references to that exact position.
+  Leave current and past titles and general career interests unchanged.
 - why_team: Mark the whole sentence when it describes a concrete thing the prospective team does,
-  makes or plans, even if the team is unnamed or the candidate does not say why they like it.
+  makes or plans, or a mission or named team specific to that job. Leave general career goals,
+  personal history and transferable reasons for applying unchanged.
   Include the final punctuation and internal line breaks. Skip generic interest without a detail
   about the team's work. Do not separately mark company or role inside the sentence.
 
 Use one item per marked span. Copy each quote exactly, including case and internal whitespace.
 Count occurrences of that exact quote from 1 across the original letter, including any you leave
 unchanged. If a quote is marked twice, return it twice with different occurrence numbers.
-Exclude surrounding whitespace. Leave uncertain spans and other prose alone. Never rewrite.
+For each span choose its longest applicable quote, and omit shorter quotes contained in it.
+Exclude surrounding whitespace. Leave the candidate's name, contact details, uncertain spans
+and other prose alone. Never rewrite.
 
 Example: "Dear Indigo Works, I was a Cartographer at Alder Point. I am applying for the
 Cartographer job at Indigo Works." Mark company "Indigo Works" at occurrences 1 and 2,
@@ -52,13 +54,21 @@ as why_team. Keep both neighboring sentences."""
 
 
 def mark_swaps(source, proposal):
-    spans = []
+    spans = set()
     for swap in proposal.swaps:
-        matches = list(re.finditer(re.escape(swap.quote), source))
+        parts = re.split(r'(\s+)', swap.quote.strip())
+        pattern = ''.join(r'\s+' if part.isspace() else re.escape(part) for part in parts)
+        matches = list(re.finditer(pattern, source))
         if len(matches) < swap.occurrence:
             raise ValueError('Unknown quote')
         start, end = matches[swap.occurrence - 1].span()
-        spans.append((start, end, swap.token))
+        spans.add((start, end, swap.token))
+    spans = [span for span in spans if not any(
+        (start, end) != span[:2] and start <= span[0] and span[1] <= end
+        and (token == span[2] or token == 'why_team' and span[2] in ('company', 'role')
+             and source[end - 1] in '.!?')
+        for start, end, token in spans
+    )]
     parts, cursor = [], 0
     for start, end, token in sorted(spans):
         if start < cursor:
