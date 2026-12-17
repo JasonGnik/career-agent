@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field
 
 from .models import StrictModel
+from .submission_mode import submit_enabled
 from .store import now
 
 
@@ -27,6 +28,10 @@ class ApplyPolicy(StrictModel):
 
 def read_policy(store, scope):
     saved = store.get(scope, 'settings', 'apply_policy') or {}
+    if 'daily_apply_cap' not in saved and store.get(scope, 'settings', 'finder_profile'):
+        weekly = store.get(scope, 'settings', 'weekly_target')
+        if weekly:
+            saved['daily_apply_cap'] = (weekly['limit'] + 6) // 7
     return ApplyPolicy(**{k: saved[k] for k in ApplyPolicy.model_fields if k in saved}).model_dump()
 
 
@@ -81,6 +86,8 @@ def require_capacity(store, db, scope, *, reserved_id=None):
 def require_automatic(store, db, scope, card):
     from .finder.queue import engine_criteria, saved_settings
 
+    if submit_enabled(store.app_path.parent):
+        raise PolicyBlocked('Use Apply to approve this employer submission.')
     mode = read_policy(store, scope)['autonomy_level']
     if mode == 'approve_every':
         raise PolicyBlocked('Manual approval is required.')
@@ -94,6 +101,8 @@ def require_automatic(store, db, scope, card):
 
 def require_dispatch(store, scope, card):
     """Policy can change while a browser is queued or waiting on a wizard step."""
+    if card.get('automatic') and card.get('authorized_submit'):
+        raise PolicyBlocked('Use Apply to approve this employer submission.')
     if card.get('automatic') or card['authorized_submit']:
         with store.db() as db:
             if card.get('automatic'):

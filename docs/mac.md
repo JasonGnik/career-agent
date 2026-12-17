@@ -18,7 +18,15 @@ For an empty installation or any subsequent launch, run `bash scripts/setup-mac.
 
 Each account has its own directory under `~/.career-agent/accounts`. Sessions expire after 12 hours or a server restart. Keep this loopback installation on a trusted computer. Use separate OS users for people who should have no access to each other's files. The OS user who runs the server can read all its data. There is no password recovery service.
 
-On the interview page, paste or upload your résumé. Type answers to the interview questions or choose **Skip to manual**. In **Settings**, connect your drafting provider and review rates and spending limits before saving. Freehire and direct employer boards need no search key. Reconnect [Gmail](gmail.md) if needed and sign back into employer accounts. The launcher ignores shared provider settings from the environment and keeps submissions disabled.
+On the interview page, paste or upload your résumé. Type answers to the interview questions or choose **Skip to manual**. In **Settings**, connect your drafting provider and review rates and spending limits before saving. Freehire and direct employer boards need no search key. Connect [Gmail](gmail.md) and sign back into employer accounts when needed. The launcher ignores shared provider settings from the environment.
+
+## Apply to employers
+
+1. On your Mac, open **Settings → Real applications**.
+2. Choose **Enable real applications** and confirm.
+3. Open **Review**. On the card you want to send, choose **Yes — Apply**. Tracker records the application after the employer confirms it.
+
+Use **Turn off real applications** in the same settings panel to return to draft mode. Keep Career Agent open for daily discovery and Gmail receipt checks.
 
 ## Transfer one account
 

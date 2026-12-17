@@ -28,6 +28,7 @@ export type Settings = {
   read_only: boolean;
   live_enabled: boolean;
   submit_enabled: boolean;
+  submit_switch_available?: boolean;
   gmail_connected: boolean;
   gmail_configured: boolean;
   gmail_provider: 'direct' | 'composio';
