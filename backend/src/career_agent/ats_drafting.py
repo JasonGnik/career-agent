@@ -12,10 +12,10 @@ from .application_judgment import confirmed_equivalent, normalize, question_cate
 from .ats_consent import hispanic_or_latino_question, human_only, restrictive_agreement_answer
 from .ats_locations import posting_country
 from .ats_schema import ApplicationForm, FormField, coverage
-from .confirmed_memory import RESIDENCE_COMPONENTS, question_family, confirmed_question, family_matches
+from .confirmed_memory import RESIDENCE_COMPONENTS, question_family, confirmed_question, family_matches, residence_key
 from .form_questions import PREFIX, field_key, follows_country
 from .profile_import import STATE_ABBREVIATIONS
-from .profile_projection import application_evidence, country_name, usable
+from .profile_projection import application_evidence, application_value, country_name, usable
 from .writing import check_numbers
 
 
@@ -94,7 +94,7 @@ def profile_label(question):
         return 'full_name'
     if q == 'preferred last name':
         return 'last_name'
-    return LABELS.get(q)
+    return LABELS.get(q) or residence_key(q)
 # Match a single disclosure topic. A gender choice cannot answer a question about
 # pronouns, sexual orientation, or an employer's combined identity categories.
 EEO_LABELS = {
@@ -318,7 +318,7 @@ _OTHER_PERSON = re.compile(
 _APPLICANT_SECTION = re.compile(
     r"questions|location_questions|application|application questions|submit your application|"
     r"(?:basic|personal|contact|applicant|candidate|your|general) (?:information|details|info)|"
-    r"personal contact information|about you|my information|your profile|profile", re.I)
+    r"(?:basic|personal) contact information|about you|my information|your profile|profile", re.I)
 
 
 def outside_applicant_section(field):
@@ -460,6 +460,19 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
         if url.hostname == 'github.com' and re.fullmatch(r'/[a-z0-9-]+/?', url.path, re.I):
             return 'profile.github_url', url.path.strip('/')
     key = profile_label(q)
+    if residence_key(q) and (field.type not in ('text', 'textarea', 'location', 'single_select')
+                             or normalize(field.description).rstrip(' .…') not in ('', 'select', 'choose one')):
+        return None
+    if field.type in ('text', 'textarea') and re.fullmatch(
+            r'(?:current home address(?: \(this is required in order for your application to be considered\))?'
+            r'|please provide your full home address, including city, state [&,] (?:and )?zip code)', q):
+        if not outside_applicant_section(field) and all(profile.get(k) for k in ('street_address', 'city', 'state', 'postal_code')):
+            return 'profile.home_address', f"{profile['street_address']}, {profile['city']}, {profile['state']} {profile['postal_code']}"
+        return None
+    if q == 'address line 1':
+        if outside_applicant_section(field):
+            return None
+        key = 'street_address'
     if (q == 'other web profile' and field.type in ('text', 'url')
             and re.fullmatch(r"github, portfolio or other social profile you[’']d like to share\?",
                              normalize(re.sub(r'<[^>]*>', ' ', field.description)))):
@@ -467,8 +480,10 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     if key == 'full_name':
         if all(profile.get(k) for k in ('first_name', 'last_name')):
             return 'profile.full_name', profile['first_name'] + ' ' + profile['last_name']
-    elif key == 'city_state' and profile.get('city') and profile.get('state'):
-        return 'profile.city_state', f"{profile['city']}, {profile['state']}"
+    elif key in RESIDENCE_COMPONENTS:
+        parts = RESIDENCE_COMPONENTS[key]
+        if all(profile.get(part) for part in parts):
+            return 'profile.' + key, ', '.join(profile[part] for part in parts)
     elif key:
         if key == 'recent_company' and profile.get('current_company'):
             key = 'current_company'
@@ -606,15 +621,20 @@ def _survey_answer(field: FormField, profile: dict, job_answers: dict[str, str])
 def draft_evidence(facts: list[dict], profile: dict, *, resume_id: str | None = None) -> dict[str, list[dict]]:
     """Cite the facts behind the frozen application values and the selected original attachment."""
     evidence = {}
-    for path, rows in application_evidence(facts).items():
+    sources = application_evidence(facts)
+    for path, rows in sources.items():
         key, _, detail = path.partition('.')
         saved = profile.get(key)
         value = saved.get(detail) if detail and isinstance(saved, dict) else saved
-        if value == rows[0]['value']:
-            evidence['profile.' + path] = rows
-    for dest, parts in [('full_name', ('first_name', 'last_name')), ('city_state', ('city', 'state', 'country'))]:
+        if value == application_value(path, sources):
+            evidence['profile.' + path] = rows if value == rows[0]['value'] else [*rows, *sources['state']]
+    for dest, parts in {
+            **RESIDENCE_COMPONENTS, 'full_name': ('first_name', 'last_name'),
+            'home_address': ('street_address', 'city', 'state', 'postal_code')}.items():
         if all('profile.' + part in evidence for part in parts):
-            evidence['profile.' + dest] = [f for part in parts for f in evidence['profile.' + part]]
+            if dest == 'city_state' and 'profile.country' in evidence:
+                parts = (*parts, 'country')
+            evidence['profile.' + dest] = list({f['id']: f for part in parts for f in evidence['profile.' + part]}.values())
     for fact in facts:
         if fact['key'].startswith(PREFIX) and usable(fact) and fact['source_kind'] == 'interview':
             evidence['profile.' + fact['key']] = [fact]

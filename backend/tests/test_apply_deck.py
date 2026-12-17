@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from career_agent.api import create_app, LOCAL_SCOPE
+from career_agent.applications import save_application_profile
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Answer, Draft
 from career_agent.ats_schema import ApplicationForm, FormField, Option, parse_posting
@@ -1096,6 +1097,24 @@ def test_existing_current_location_and_names_fill_from_profile(store):
     form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [location]})
     answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
     assert answers[location.id].value is None and answers[location.id].needs_review
+
+
+def test_prepared_applicant_contact_fields_use_interview_residence(store):
+    residence = field('Where do you currently reside? Please enter City, State/Province/Region (if applicable), Country.')
+    city_state = field('Current city/state of residence?')
+    state = field('Which state do you reside in?', 'single_select', options=[
+        dict(value='OR', label='Oregon'), dict(value='WA', label='Washington')])
+    email = field('Email', 'email').model_copy(update={'section': 'Basic Contact Information'})
+    reference = field('Where do I currently reside?').model_copy(update={'section': 'Reference information'})
+    future = field('Where do you currently reside or plan to relocate?')
+    store_axon_card(store, [residence, city_state, state, email, reference, future])
+    save_application_profile(store, SCOPE, dict(city='Portland Oregon Portland Oregon', state='OR',
+                                               country='United States', email='avery@example.test'))
+    card, = deck(store, SCOPE)['cards']
+    assert [card['answers'][f.id]['value'] for f in (residence, city_state, state, email)] == [
+        'Portland, OR, United States', 'Portland, OR', 'OR', 'avery@example.test']
+    assert card['answers'][reference.id]['value'] is None
+    assert card['answers'][future.id]['value'] is None
 
 
 def test_approval_keeps_preferred_and_legal_names_distinct(store):

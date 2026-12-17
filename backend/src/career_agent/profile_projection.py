@@ -6,7 +6,7 @@ import re
 from typing import Literal, NotRequired, TypedDict, get_args
 
 from .applications import ApplicationProfile
-from .profile_import import has_skill_name
+from .profile_import import has_skill_name, residence_city
 
 ADEQUATE_CONFIDENCE = 0.8
 ContactField = Literal[
@@ -174,11 +174,23 @@ def application_evidence(facts):
     return dict(evidence)
 
 
+def application_value(path, evidence):
+    value = evidence[path][0]['value']
+    if path == 'city' and len(evidence.get('state', [])) == 1:
+        return residence_city(value, evidence['state'][0]['value'])
+    if path == 'location' and len(evidence.get('state', [])) == 1:
+        first, separator, rest = value.partition(',')
+        if separator:
+            return residence_city(first, evidence['state'][0]['value']) + separator + rest
+    return value
+
+
 def project_application(facts):
     profile = {}
-    for path, rows in application_evidence(facts).items():
+    evidence = application_evidence(facts)
+    for path in evidence:
         field, _, subkey = path.partition('.')
-        value = rows[0]['value']
+        value = application_value(path, evidence)
         if subkey and field in MAPPED_FIELDS:
             profile.setdefault(field, {})[subkey] = value
         else:

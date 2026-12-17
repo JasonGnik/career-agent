@@ -228,6 +228,22 @@ def _sections(source, kind):
     return sections
 
 
+def residence_city(city: str, state: str) -> str:
+    names = {state.casefold(), *(name.casefold() for name, code in STATE_ABBREVIATIONS.items()
+                                if code.casefold() == state.casefold())}
+    words = city.split()
+    half = len(words) // 2
+    if not state or half < 2 or len(words) % 2:
+        return city
+    first = ' '.join(words[:half])
+    if first.casefold() != ' '.join(words[half:]).casefold():
+        return city
+    for name in sorted(names, key=len, reverse=True):
+        if first.casefold().endswith(' ' + name):
+            return first[:-(len(name) + 1)].strip()
+    return city
+
+
 def location_parts(value: str) -> dict[str, str]:
     """Extract only the components stated in a location; never infer a country from a city."""
     pieces = [piece.strip() for piece in value.split(',')]
@@ -238,6 +254,7 @@ def location_parts(value: str) -> dict[str, str]:
         fields['country'] = pieces[-1]
     if len(pieces) == 3 or pieces[1] in US_REGIONS:
         fields['state'] = pieces[1]
+        fields['city'] = residence_city(fields['city'], fields['state'])
     return fields
 
 
