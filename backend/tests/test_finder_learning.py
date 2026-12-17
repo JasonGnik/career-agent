@@ -42,6 +42,27 @@ def test_weekly_picks_and_backlog_use_selected_resume_without_changing_answers(s
         assert 'skills' not in client.get('/profile/intake').json()['values']
 
 
+def test_recent_postings_lead_finder_preparation_and_application_review(store):
+    today = datetime.now(timezone.utc).date()
+    for job_id, age in enumerate((14, 3, None, 1, -1, 4), 1):
+        posted_at = (today - timedelta(days=age)).isoformat() if age is not None else None
+        add(store, job_id, posted_at=posted_at, score=95 if job_id == 1 else 70)
+
+    fresh, older = [4, 2], {1, 3, 5, 6}
+    rows, _ = Backlog(store, LOCAL_SCOPE).rank(Criteria(enabled_routes=[]), today)
+    order = [row['id'] for row in rows]
+    assert order[:2] == fresh and set(order[2:]) == older
+    preparation = saved_ids(store, LOCAL_SCOPE, include_new=True, as_of=today)
+    assert preparation[:2] == fresh and set(preparation[2:]) == older - {5}
+
+    for row in rows:
+        job_id = row['id']
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{job_id}',
+                  dict(finder_id=job_id, status='ready', version=1, job=row))
+    review = [card['finder_id'] for card in deck(store, LOCAL_SCOPE)['cards']]
+    assert review[:2] == fresh and set(review[2:]) == older
+
+
 def test_no_reorders_close_matches_only_and_fades_without_changing_model_grade(store, tmp_path):
     add(store, 1)
     add(store, 2, score=60)
