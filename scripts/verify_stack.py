@@ -55,7 +55,7 @@ def run(page, work, out, search, report):
         expect(page.get_by_role('article')).to_contain_text(company)
         if card['offline'] is not True or card['job']['company'] != company:
             raise RuntimeError('Expected an offline fixture')
-        button(re.compile('^Yes( — Apply|, fill only)$')).click()
+        button('Yes — Dry run').click()
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             result = detail(job)
@@ -83,10 +83,9 @@ def run(page, work, out, search, report):
     capture('home')
     start = time.monotonic()
     review.click()
-    button(re.compile(r'answers? drafted')).click()
-    button('Resume').set_input_files(work / 'verification-resume.pdf')
-    button('Save edits').click()
-    expect(button('Save edits')).to_have_count(0)
+    button(re.compile('^Application answers')).click()
+    expect(page.get_by_role('heading', name='No questions need your answer')).to_be_visible()
+    expect(page.get_by_role('complementary', name='Application actions')).to_contain_text('Resume')
     dry_run(1, 'Example Studio', {'First name': 'Taylor', 'Resume': ['dry-run-resume.pdf'],
                                   'Cover letter': ['dry-run-cover-letter.pdf']})
     report['first_dry_run'] = dict(seconds=round(time.monotonic() - start, 3),
@@ -102,7 +101,7 @@ def run(page, work, out, search, report):
     assert 'Reached Workday Review' in report['Example Instruments']['reason']
     assert 'Submit clicks 0' in detail(2)['readback'][-1]['value']
     page.reload()
-    button(re.compile(r'answers? drafted')).click()
+    button(re.compile('^Application answers')).click()
     answers = detail(3)['answers']
     expected = {'first': 'Taylor', 'consent': None, 'ordinary': None, 'work': 'Yes',
                 'export': 'no', 'followup': 'na'}
@@ -114,26 +113,28 @@ def run(page, work, out, search, report):
     button('Save edits').click()
     expect(button('Save edits')).to_have_count(0)
     page.reload()
-    button(re.compile(r'answers? drafted')).click()
+    button(re.compile('^Application answers')).click()
     expect(page.get_by_role('complementary', name='Application actions')).to_contain_text(motivation)
-    button('Skip with reason').click()
+    button('No').click()
     button('Location').click()
-    label('Optional note').fill('Too far')
-    button('Confirm skip').click()
-    expect(page.get_by_text('No cards to review.')).to_be_visible()
+    expect(page.get_by_text('No jobs to review.')).to_be_visible()
     assert 3 not in deck()
     journeys['review'] = 'PASS: dry run, six fact and choice checks, manual answer, skip. No model draft.'
-    button('Review tools').click()
-    for name, value in [('Email', 'changed@example.com'), ('Cover letter template', 'Hello {company}')]:
-        label(name).fill(value)
-        button('Save ' + name).click()
-        expect(button('Save ' + name)).to_have_count(0)
+    page.get_by_role('link', name='Edit weekly target').click()
+    expect(label('Weekly target')).to_be_in_viewport()
+    button(re.compile('^Email ')).click()
+    label('Email').fill('changed@example.com')
+    button('Save answer').click()
+    expect(button(re.compile('^Email changed@example.com'))).to_be_visible()
+    page.get_by_text('Cover letter template', exact=True).click()
+    label('Cover letter template').fill('Hello {company}')
+    button('Save template').click()
+    expect(page.get_by_text('Template saved.')).to_be_visible()
     page.reload()
-    button('Review tools').click()
-    expect(label('Email')).to_have_value('changed@example.com')
-    assert label('Cover letter template').input_value().strip() == 'Hello {company}'
-    button('Close').click()
-    page.get_by_role('link', name='Tracker', exact=True).click()
+    expect(button(re.compile('^Email changed@example.com'))).to_be_visible()
+    page.get_by_text('Cover letter template', exact=True).click()
+    expect(label('Cover letter template')).to_have_value('Hello {company}')
+    page.goto('/apply/activity')
 
     def expand(company):
         row = page.locator('details').filter(has_text=company)
@@ -149,24 +150,6 @@ def run(page, work, out, search, report):
     expect(page.get_by_text('Copied', exact=True)).to_be_visible()
     assert page.evaluate('navigator.clipboard.readText()') == letter.input_value()
     journeys['setup'] = 'PASS: Workday review, edited email and letter, manual iCIMS copy.'
-    table = page.get_by_role('table', name='Applications')
-    companies = table.get_by_role('rowheader')
-    for status in ('Applied', 'Interview', 'Offer', 'Rejected'):
-        button(status).click()
-        expect(companies).to_have_text(['Fixture ' + ('Submitted' if status == 'Applied' else status)])
-    button('All 4').click()
-    expect(companies).to_have_count(4)
-    search_box = label('Search applications')
-    if search_box.count():
-        expect(page.get_by_text('2 dry runs · not submitted')).to_be_visible()
-        search_box.fill('fixture offer')
-        expect(companies).to_have_text(['Fixture Offer'])
-        search_box.fill('missing organisation')
-        button('Clear filters').click()
-        expect(companies).to_have_count(4)
-        report['tracker_search'] = 'PASS'
-    expect(table).not_to_contain_text('Example Studio')
-    expect(page.get_by_role('figure', name=re.compile('Applications over time'))).to_contain_text('1 submitted')
     for name in ('Example Studio', 'Example Instruments'):
         link = expand(name).get_by_role('link', name='Screenshot')
         url = link.get_attribute('href')
@@ -174,7 +157,18 @@ def run(page, work, out, search, report):
         image = page.request.get(url)
         assert image.ok and image.headers['content-type'].startswith('image/')
         (out / (name + '.png')).write_bytes(image.body())
-    expect(expand('Intercom')).to_contain_text('Too far')
+    expect(expand('Intercom')).to_contain_text('Location')
+    page.get_by_role('link', name='Tracker', exact=True).click()
+    table = page.get_by_role('table', name='Applications')
+    companies = table.get_by_role('rowheader')
+    for status in ('Applied', 'Interview', 'Offer', 'Rejected'):
+        button(status).click()
+        expect(companies).to_have_text(['Fixture ' + ('Submitted' if status == 'Applied' else status)])
+    button('All 4').click()
+    expect(companies).to_have_count(4)
+    expect(table).not_to_contain_text('Example Studio')
+    expect(page.get_by_role('img', name=re.compile('Application outcomes'))).to_be_visible()
+    expect(page.get_by_role('region', name='Application pipeline')).to_have_count(0)
     capture('tracker')
     journeys['tracker'] = 'PASS: four filters, separate history, two dry-run screenshots, skip reason.'
     page.goto('/finder/label')
@@ -202,6 +196,7 @@ def run(page, work, out, search, report):
     capture('interview')
     journeys['interview'] = 'PASS: résumé upload and manual edit persist. No model interview.'
     page.goto('/finder')
+    button('Change search filters').click()
     button('+ Add role').click()
     entry = label('Search or add a role')
     entry.fill('QA Automation Engineer')
@@ -212,6 +207,7 @@ def run(page, work, out, search, report):
         page.get_by_role('combobox', name='Posted within').select_option(label='24 hours')
     assert saved.value.ok
     page.reload()
+    button('Change search filters').click()
     expect(button('QA Automation Engineer')).to_have_attribute('aria-pressed', 'true')
     expect(button('Remote')).to_have_attribute('aria-pressed', 'true')
     capture('finder')
@@ -220,15 +216,15 @@ def run(page, work, out, search, report):
         assert get('finder/status')['ready'] and get('finder/criteria?view=selections')['routes'] == ['freehire_search']
         button('Find new jobs').click()
         expect(page.get_by_text(re.compile('Finding jobs')).first).to_be_visible()
-        expect(page.get_by_text(re.compile('Last search')).first).to_be_visible(timeout=120_000)
+        expect(page.get_by_role('heading', name='Finding jobs')).to_have_count(0, timeout=120_000)
         latest = get('finder/runs/latest')
         report['finder'] = latest['outcome']
         assert latest['status'] == 'completed' and latest['outcome']['failed_feeds'] == 0
         assert latest['outcome']['cost_usd'] == 0
         capture('results')
-        page.get_by_role('link', name='Review jobs').click()
+        page.get_by_role('link', name='Review', exact=True).click()
         expect(page).to_have_url(re.compile('/apply'))
-        expect(button('Review tools')).to_be_visible()
+        expect(page.get_by_role('group', name='Filter review cards')).to_be_visible()
         report['preparation'] = get('finder/runs/latest')['preparation']
         journeys['finder'] = 'PASS: criteria persist, Freehire search finishes and review opens.'
 

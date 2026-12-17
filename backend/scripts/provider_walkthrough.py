@@ -133,7 +133,8 @@ def review_matches(page, store, shot, started):
     print(f'Home to first prepared match: {elapsed:.1f}s', flush=True)
     assert elapsed < 180
     shot('05-application')
-    for label, action in [('No', 'reject'), ('Yes', 'accept')]:
+    article.get_by_role('button', name='No', exact=True).click()
+    for label, action in [('No', 'reject'), ('Yes — Dry run', 'accept')]:
         with page.expect_response(re.compile(r'/decision$')) as response:
             article.get_by_role('button', name=label, exact=True).click()
         assert response.value.ok
@@ -141,12 +142,9 @@ def review_matches(page, store, shot, started):
         assert body['action'] == action and not body['live']
         page.wait_for_timeout(500)
         shot('06-' + action)
-    page.reload()
-    page.get_by_role('button', name='Review tools').click()
-    expect(page.get_by_label('Email', exact=True)).to_have_value('taylor@example.com')
-    shot('07-setup')
-    page.get_by_text(re.compile('^Interview answers ·')).click()
-    shot('08-answers')
+    page.goto(BASE + '/interview#review')
+    expect(page.get_by_role('button', name=re.compile('taylor@example.com'))).to_be_visible()
+    shot('07-profile')
     states = {row['status'] for row in store.all(SCOPE, 'apply_card')}
     assert 'rejected_by_user' in states and 'filling' in states, states
     assert not store.all(SCOPE, 'submission_attempt')
@@ -178,7 +176,7 @@ def walkthrough(page, store, evidence, flow):
         article = page.get_by_role('article')
         expect(article).to_have_attribute('aria-busy', 'false', timeout=15000)
         expect(page.get_by_text('Preparing application answers…', exact=True)).to_have_count(0, timeout=15000)
-        page.get_by_role('button', name='Application answers', exact=True).click()
+        page.get_by_role('button', name=re.compile('^Application answers')).click()
         answer = page.get_by_role('region', name='Proposed application').get_by_label(QUESTION)
         expect(answer).to_have_value(ANSWER, timeout=10000)
         card = store.get(SCOPE, 'apply_card', f'finder-{number}')

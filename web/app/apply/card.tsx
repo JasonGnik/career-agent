@@ -5,7 +5,6 @@ import { api } from '../api';
 import { CardFacts } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
 import { Posting } from './posting';
-import { SkipReason } from '../skip-reason';
 import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
 import { useAnswerPreparation } from './answer-preparation';
 import { reviewSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
@@ -108,7 +107,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const busy = saving || factBusy;
   const [panel, setPanel] = useState<'answers'|'missing'|'posting'>();
   function toggle(name: NonNullable<typeof panel>) {
-    if (!factBusy && !skipping) {
+    if (!factBusy) {
+      setSkipping(false);
       setPanel(panel === name ? undefined : name);
       setIsLetter(false);
     }
@@ -136,6 +136,16 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const {pending, summary, sensitiveMissing} = reviewSummary(fields, values, card, confirmed);
   const reviewIds = new Set(card.review_question_ids);
   const questions = fields.filter(f => reviewIds.has(f.id));
+  const drafts = new Set(questions.filter(f => {
+    const answer = card.answers?.[f.id];
+    return ['text', 'textarea'].includes(f.type) && answer?.value &&
+      ['model draft', 'profile draft', 'experience draft', 'profile.response'].includes(answer.source);
+  }));
+  const orderedQuestions = [...drafts, ...questions.filter(f => !drafts.has(f))];
+  function skip() {
+    if (skipping) void decide('reject');
+    else setSkipping(true);
+  }
   async function perform(fn:()=>Promise<void>) {
     if (lock.current) return;
     lock.current = true; setSaving(true); setError('');
@@ -163,10 +173,16 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     if (preparation === 'complete') void refresh();
   }, [preparation, refresh]);
   const canApprove = !busy && !requiresLive && (!preparingAnswers || panel === 'answers') && (!panel || !missing);
+  function showMissing() {
+    setSkipping(false);
+    setIsLetter(false);
+    if (panel === 'missing') setPanel(undefined);
+    else setPanel(dirty || waiting || sensitiveMissing ? 'answers' : 'missing');
+  }
   function approve() {
+    setSkipping(false);
     if (summary.missing.length) {
-      setIsLetter(false);
-      setPanel(dirty || waiting || sensitiveMissing ? 'answers' : 'missing');
+      showMissing();
       return;
     }
     if (live && showLetter && card.letter_needs_review && !openedLetter) {
@@ -198,12 +214,12 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         else if (panel) {setPanel(undefined); article.current?.focus();}
         return;
       }
-      if (!bounds || bounds.bottom <= 0 || bounds.top >= window.innerHeight || busy || skipping) return;
+      if (!bounds || bounds.bottom <= 0 || bounds.top >= window.innerHeight || busy || (skipping && e.key.toLowerCase() !== 'n')) return;
       switch (e.key.toLowerCase()) {
         case 'y': if (canApprove) {e.preventDefault(); approve();} break;
         case 'e': if (showLetter) {e.preventDefault(); editLetter();} break;
-        case 'n': if (panel !== 'missing') {e.preventDefault(); void decide('reject');} break;
-        case 'm': e.preventDefault(); toggle('missing'); break;
+        case 'n': if (panel !== 'missing') {e.preventDefault(); skip();} break;
+        case 'm': if (missing) {e.preventDefault(); showMissing();} break;
         case 'a': e.preventDefault(); toggle('answers'); break;
         case 'j': e.preventDefault(); toggle('posting'); break;
       }
@@ -262,10 +278,11 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           </fieldset>
           {!publicWorkday && !letterFields.length && <p className="graphite-detail">This form has no cover letter field. Only the application answers will be filled.</p>}
         </div> : questions.length ? <div className="graphite-questions">
-          {questions.map(field => <div className="graphite-question-item" key={field.id}>
+          {orderedQuestions.map(field => <div className="graphite-question-item" key={field.id}>
             <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
               {field.required && <small>Required</small>}
             </h2>
+            {drafts.has(field) && <p className="draft-note">We drafted this answer. Review or edit it below.</p>}
             {field.description && <QuestionInstructions description={field.description}/>}
             <fieldset className="graphite-answer" disabled={busy}>
               <AnswerInput field={field} value={values[field.id]}
@@ -298,21 +315,27 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
       </div>}
     </div>
     <div className="dossier-util">
-      <Button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>Application answers <kbd aria-hidden="true">A</kbd></Button>
+      <Button aria-pressed={panel === 'answers'} onClick={() => toggle('answers')}>
+        <span>Application answers <kbd aria-hidden="true">A</kbd>
+          {!!drafts.size && <small>{drafts.size === 1 ? '1 draft' : drafts.size + ' drafts'} · Review or edit</small>}
+        </span>
+      </Button>
+      <Button aria-pressed={panel === 'missing'} disabled={!missing} onClick={showMissing}>Missing facts · {missing} <kbd aria-hidden="true">M</kbd></Button>
       <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
     </div>
     {panel !== 'missing' && <footer className="graphite-decision">
       {error && <p role="alert">{error}</p>}
-      {skipping ? <SkipReason busy={busy} onSave={note => decide('reject',false,note)} onCancel={() => setSkipping(false)}/> :
-        <><div className="graphite-buttons">
-          <Button disabled={busy} onClick={() => decide('reject')}>No <kbd aria-hidden="true">N</kbd></Button>
-          {!panel && !waiting && !publicWorkday && !preparingAnswers && <p className="decision-help">{
-            missing ? 'Yes opens the questions you need to answer.' : live ? 'No skips this job.' : 'Yes fills the form for you to review.'}</p>}
-          {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
-          <Button className="graphite-yes" disabled={!canApprove} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
-            {waiting ? 'Continue application' : live ? 'Yes — Apply' : 'Yes'} <kbd aria-hidden="true">Y</kbd></Button>
-        </div>
-        <Button className="optional-skip" disabled={busy} onClick={() => setSkipping(true)}>Skip with reason</Button></>}
+      <div className="graphite-buttons">
+        <Button disabled={busy} aria-expanded={skipping}
+          title={skipping ? 'Press No again to skip without a reason' : undefined} onClick={skip}>No <kbd aria-hidden="true">N</kbd></Button>
+        {skipping && <div className="skip-chips" role="group" aria-label="Choose a reason or press No again to skip">
+          {['Salary', 'Location', 'Too senior', 'Bad fit'].map(reason =>
+            <button key={reason} disabled={busy} onClick={() => decide('reject', false, reason)}>{reason}</button>)}
+        </div>}
+        {waiting && <button disabled={busy} onClick={() => decide('later')}>Answer later</button>}
+        <Button className="graphite-yes" disabled={!canApprove} data-agent-confirm={live || waiting ? "Continue a live application" : undefined} onClick={approve}>
+          {waiting ? 'Continue application' : live ? 'Yes — Apply' : 'Yes — Dry run'} <kbd aria-hidden="true">Y</kbd></Button>
+      </div>
     </footer>}
   </article>;
 }

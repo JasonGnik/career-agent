@@ -1,21 +1,17 @@
 'use client';
 import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { api, screenshotUrl } from '../api';
 import { DeckSearch } from './deck-search';
-import { WeeklyTarget } from './weekly-target';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
 import { RecruiterContacts, useRecruiterLookups } from '../recruiters/contacts';
-import { ApplicationIntake } from './intake';
-import { SearchPicker } from '../finder/search-picker';
 import { defaultSearch, searchPath } from '../finder/search-path';
 import { followUpStep, pipelineStage, reviewStack, type Card, type Deck, type PipelineItem } from './state';
 import '../job-card.css';
 import '../finder/finder.css';
 import '../recruiters/contacts.css';
-import './style.css';
 import './graphite.css';
 
 function filtered(all: Card[], filter: Filter) {
@@ -33,16 +29,13 @@ function ApplyWorkspace() {
 }
 
 function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecruiter: string | null}) {
-  const router = useRouter();
   const [data,setData] = useState<Deck|null>(null);
-  const [opened, setOpened] = useState(false);
   const [lastYes, setLastYes] = useState<string>();
   const { lookups, refreshLookups } = useRecruiterLookups();
   const latestRecruiter = lookups.find(item => item.job_id === (requestedRecruiter || lastYes));
   const [detail, setDetail] = useState<Card>();
   const [selectedId, setSelectedId] = useState<number>();
   const [selected, setSelected] = useState<Filter>('All');
-  const tools = useRef<HTMLDialogElement>(null);
   const canLeave = useRef<() => boolean>(null);
   const deciding = useRef(false);
   const [error,setError] = useState('');
@@ -92,11 +85,6 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     }, awaitingWork ? 750 : 4000);
     return () => clearInterval(timer);
   }, [refresh, awaitingWork]);
-  function targetSaved(target: {limit: number; revision: number}) {
-    setData(current => current?.weekly && current.weekly.revision < target.revision
-      ? {...current, weekly: {...current.weekly, daily_limit: undefined, ...target}} : current);
-    void refresh();
-  }
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];
   const lastApproved = lastYes ? pipeline.find(item => String(item.finder_id) === lastYes) : undefined;
   const approval = lastApproved && pipelineStage(lastApproved);
@@ -109,7 +97,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const questions = all.filter(item => item.status === 'needs_you' || item.status === 'awaiting_answer');
   const prepared = all.filter(item => item.status === 'ready').length;
   const preparing = data?.counts.preparing || pipeline.some(item => item.status === 'preparing');
-  const showTracker = manual > 0 || !!data?.counts.filling;
+  const showActivity = manual > 0 || !!data?.counts.filling;
   const searching = ['running', 'queued'].includes(data?.finder_run?.status ?? '');
   const cards = filtered(all, selected);
   const summary = cards.find(item => item.finder_id === selectedId) ?? (retrying == null ? cards[0] : undefined);
@@ -182,10 +170,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   return <main className="graphite">
     <ReviewBar position={position} total={cards.length} selected={selected} filter={filter} searchId={searchId}
       counts={{All:all.length, Ready:prepared, 'Missing facts':questions.length}}
-      next={cards.length > 1 ? next : undefined} tools={() => {setOpened(true); tools.current?.showModal();}}/>
-      <SearchPicker searchId={searchId} onSelect={id => {
-        if (!card || canLeave.current?.()) router.push(searchPath('/apply', id));
-      }}/>
+      next={cards.length > 1 ? next : undefined}/>
       {!!pauses.length && <div className="graphite-pauses">
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
           <strong>{item.status === 'captcha_pending' ? 'CAPTCHA needs you' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
@@ -227,35 +212,22 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
             {data && !pauses.length && <p>{preparing || searching ? 'Your first match will appear here automatically.' : data.counts.filling ? 'Approved applications are being filled.'
               : data.weekly && data.weekly.picked >= data.weekly.limit ? 'Weekly limit reached. Preparation resumes Monday.'
               : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : manual ? 'Open application activity to finish applications on the employer’s site.' : 'Start a search to bring new matches here.'}</p>}
-            {data && !preparing && !searching && <Link className="primary-button" href={showTracker ? '/apply/activity' : searchPath('/finder?view=applications', searchId)}>
-              {showTracker ? 'Open application activity' : 'Find jobs'} →</Link>}
+            {data && !preparing && !searching && <Link className="primary-button" href={showActivity ? '/apply/activity' : searchPath('/finder?view=applications', searchId)}>
+              {showActivity ? 'Open application activity' : 'Find jobs'} →</Link>}
+            {data && <DeckSearch deck={data} refresh={refresh} searchId={searchId} searchStarted={run => {
+              generation.current++;
+              setData(previous => previous && {...previous, finder_run:run});
+            }}/>}
           </section>}
         {data && <div className="review-hint">
-          <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
-          {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved} onConflict={refresh} searchId={searchId}/>}
+          {workdayDraft && <span>Workday draft only</span>}
+          {data.weekly && <span>{data.weekly.picked} of {data.weekly.limit} picked this week</span>}
+          <Link href="/interview#target">Edit weekly target</Link>
+          {!manual && !!pipeline.length && <Link href="/apply/activity">Application activity</Link>}
           {manual > 0 && <Link href="/apply/activity">{manual} for manual review ↗</Link>}
         </div>}
         {!requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {!!receipts.length && <Link className="review-receipts" href="/apply/activity">{receipts.length} awaiting email verification ↗</Link>}
       </div>
-    <dialog ref={tools} aria-label="Review tools" className="review-setup">
-      <header>
-        <div className="flow-label">Application setup</div>
-        <button onClick={() => tools.current?.close()}>Close</button>
-      </header>
-      <div className="graphite-support">
-        <div className="setup-status">
-          <Link href={searchPath('/finder?view=applications', searchId)}>Search plan →</Link>
-          <Link href="/finder/label">Label jobs</Link>
-          {data && !live && !workdayDraft && <span>{data.placeholder_files === false ? 'Dry run skips attachments' : 'Dry run uses placeholder attachments'}</span>}
-          {!!data?.cost_usd && <span>${data.cost_usd.toFixed(4)} spent</span>}
-        </div>
-        {data && <DeckSearch deck={data} refresh={refresh} searchId={searchId} canRefresh={() => !card || !!canLeave.current?.()} searchStarted={run => {
-          generation.current++;
-          setData(previous => previous && {...previous, finder_run:run});
-        }}/>}
-        {opened && <ApplicationIntake/>}
-      </div>
-    </dialog>
   </main>;
 }

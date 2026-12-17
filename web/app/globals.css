@@ -67,7 +67,7 @@ button:disabled { cursor: default; }
 .account-menu, .account-form button[type=button] { background: none; border: none; color: var(--color-copy); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .account-menu { margin-left: auto; }
 
-.flow-label, .plan-criteria dt, .answer-groups summary {
+.flow-label, .plan-criteria dt {
   font: 500 12px/1.5 var(--font-mono), monospace;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -80,7 +80,7 @@ button:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   @keyframes arrive { from { opacity: 0; } }
 }
-.search-plan, .finder-form, .dossier-heading, .review-setup[open], .graphite-empty, .profile-review, .settings-columns {
+.search-plan, .finder-form, .dossier-heading, .graphite-empty, .profile-review, .settings-columns {
   animation: arrive 220ms cubic-bezier(.22,1,.36,1);
 }
 .hero-copy { max-width: 700px; animation: arrive 220ms cubic-bezier(.22,1,.36,1); }

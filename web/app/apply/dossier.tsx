@@ -33,12 +33,14 @@ function posted(date?: string) {
 }
 
 export function DossierHeader({job}: {job: Card['job']}) {
-  const score = job.rank_score ?? job.overall;
+  const warnings = job.company_history_tags?.length ? job.company_history_tags :
+    job.duplicate_company ? ['Another application at this company'] : [];
+  const score = job.score ?? job.rank_score ?? job.overall;
   const mode = job.snapshot?.work_arrangement || (job.remote_status !== 'unknown' && job.remote_status);
   const age = posted(job.posted_at);
   const locations = job.location?.split(';').map(s => s.trim()) ?? [];
   const multiple = locations.length > 2 || (locations.length === 2 && locations[1] !== 'United States');
-  const arrangement = mode && mode.toLowerCase() !== job.location?.toLowerCase() && <> · <b>{mode}</b></>;
+  const arrangement = mode && !locations[0]?.toLowerCase().includes(mode.toLowerCase()) && <> · <b>{mode}</b></>;
   const salary = job.salary || job.snapshot?.pay || 'Pay unlisted';
   const pay = salary.replace(/^USD (\d+)[–-](\d+)(?: year)?$/, (_, low, high) =>
     '$' + Number(low) / 1000 + 'k–$' + Number(high) / 1000 + 'k');
@@ -51,11 +53,11 @@ export function DossierHeader({job}: {job: Card['job']}) {
       </Detail> : <span>{locations[0] || 'Location unlisted'}{arrangement}</span>}
       <span><b>{pay}</b></span>
       {age && <span>{age}</span>}
-      <span>{levelLabel(job.posting_level)}</span>
-      {job.company_history_tags?.map(tag => <span key={tag}>{tag}</span>)}
+      {job.posting_level && job.posting_level.level !== 'Unknown' && <span>{levelLabel(job.posting_level)}</span>}
+      {warnings.map(tag => <span className="company-warning" key={tag}>{tag}</span>)}
       {job.saved_in_other_searches?.map(name => <span key={name}>Saved in {name}</span>)}
     </div>
-    {score == null ? <div className="dossier-fit g-label">Unscored</div> : <div className="dossier-fit" title={job.rank_reason ?? undefined}>
+    {score != null && <div className="dossier-fit" title={job.rank_reason ?? undefined}>
       <span>{Math.round(score)}<sup>%</sup></span>
       <div className="g-label">{score >= 75 ? 'Strong fit' : score >= 60 ? 'Good fit' : score >= 45 ? 'Moderate fit' : score >= 30 ? 'Weak fit' : 'Poor fit'}
         <div aria-hidden="true">{Array.from({length:10}, (_, i) => <i key={i} className={i < Math.round(score / 10) ? 'on' : ''}/>)}</div>
@@ -80,9 +82,13 @@ function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
 }
 
 export function Dossier({job}: {job: Card['job']}) {
+  const snapshot = job.snapshot;
+  const brief = job.brief || snapshot?.role_overview || snapshot?.duties[0] || job.description;
+  const fallback = /listed on behalf of/i.test(brief ?? '') && job.description?.split(/\n\s*\n/).find(line =>
+    !/listed on behalf of/i.test(line) && line.trim());
   return <>
     <section className="dossier-row"><h2 className="g-label">Brief</h2>
-      <p>{job.brief || job.snapshot?.role_overview || job.snapshot?.duties[0] || job.description || 'Open the full posting for role details.'}</p>
+      <p>{fallback || brief || 'Open the full posting for role details.'}</p>
     </section>
     <Skills label="Required" skills={job.required_skills}/>
     <Skills label="Preferred" skills={job.preferred_skills}/>
