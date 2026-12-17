@@ -380,7 +380,7 @@ test('saving answers keeps the current card open with its updated questions', as
   await expect(article.getByRole('textbox',{name:'Where do you live?'})).toHaveCount(0);
   await expect(article.getByRole('heading',{name:'Second role'})).toBeVisible();
   await article.getByRole('button',{name:'Yes — Apply',exact:true}).click();
-  await expect(article.getByText('! 1 missing fact')).toBeVisible();
+  await expect(article.getByRole('textbox', {name:'What else should we know?'})).toBeVisible();
   await expect(article.getByRole('button',{name:'Yes — Apply',exact:true})).toBeDisabled();
 });
 
@@ -677,7 +677,7 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0}}));
   await page.route('**/api/apply-deck/missing-facts*', r => r.fulfill({json:{facts:[{
     finder_id:8,version:1,field_id:'story',occurrences:[{finder_id:8,field_id:'story'}],
-    label:'Describe a project',drafts:['I built a reporting tool.'],options:[],can_draft:true,
+    label:'Describe a project',required:true,drafts:['I built a reporting tool.'],options:[],can_draft:true,
   }]}}));
   const decisions: unknown[] = [];
   await page.route('**/api/apply-deck/8/decision', r => {
@@ -707,11 +707,14 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
     await chip.blur();
   }
   await page.keyboard.press('m');
-  await expect(page.getByRole('button',{name:/Draft A/})).toContainText('reporting tool');
-  await page.getByLabel('Raw thoughts').pressSequentially('many jobs');
-  await expect(page.getByLabel('Raw thoughts')).toHaveValue('many jobs');
+  await expect(page.getByRole('button',{name:'I built a reporting tool.'})).toBeVisible();
+  await page.getByLabel('Your answer').pressSequentially('many jobs');
+  await expect(page.getByLabel('Your answer')).toHaveValue('many jobs');
+  await expect(page.getByRole('button',{name:'Save',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Review answers'})).toHaveCount(0);
+  await expect(page.getByRole('link',{name:/Answer across jobs/})).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(page.getByLabel('Raw thoughts')).toHaveCount(1);
+  await expect(page.getByLabel('Your answer')).toHaveCount(1);
   const back = page.getByRole('button',{name:/Back to job/});
   await back.click();
   await expect(page.getByRole('article')).toBeFocused();
