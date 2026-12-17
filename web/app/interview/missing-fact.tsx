@@ -2,7 +2,6 @@
 
 import { Button } from '@ui-sdk/react/button';
 import { Textarea } from '@ui-sdk/react/textarea';
-import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 
@@ -46,18 +45,18 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
     <legend>{fact.required && 'Required · '}{fact.label}</legend>
     {fact.description && <details><summary>Question details</summary>{fact.description}</details>}
     {fact.drafts.length > 0 && <div className="fact-drafts">
-      {fact.drafts.map((text, index) => <Button type="button" key={text}
-        onClick={() => save({ choice: text })}><b>Draft {index ? 'B' : 'A'}</b>{text}</Button>)}
+      {fact.drafts.map(text => <Button type="button" key={text}
+        onClick={() => save({ choice: text })}>{text}</Button>)}
     </div>}
     {fact.options.length > 0 && <div className="fact-options">
       {fact.options.map(option => <Button type="button" key={option}
         onClick={() => save({ choice: option })}>{option}</Button>)}
     </div>}
     {fact.can_draft && <div className="fact-compose">
-      <Textarea aria-label="Raw thoughts" placeholder="What happened? A few details are enough." rows={2}
+      <Textarea aria-label="Your answer" placeholder="Write a few details in your own words." rows={2}
         maxLength={4000} value={thoughts} onValueChange={setThoughts} />
       <Button type="button" disabled={!thoughts.trim() || thoughts.length > 4000}
-        onClick={() => save({ raw_thoughts: thoughts.trim() })}>Draft &amp; save</Button>
+        onClick={() => save({ raw_thoughts: thoughts.trim() })}>Save</Button>
     </div>}
     {thoughts.length > 4000 && <p role="alert">Please shorten your thoughts to 4,000 characters.</p>}
     {saving && <p role="status">Saving your answer…</p>}
@@ -77,11 +76,14 @@ export function CardFacts({ finderId, version, refresh, disabled, openAnswers, o
     setFacts(undefined);
     setError('');
     loadFacts(finderId)
-      .then(result => { if (active) setFacts(result); })
+      .then(result => { if (active) setFacts(result.filter(fact => fact.required)); })
       .catch(reason => { if (active) setError(reason.message); });
     return () => { active = false; };
   }, [finderId, version]);
   const current = facts?.[0];
+  useEffect(() => {
+    if (facts && !current) openAnswers();
+  }, [facts, current, openAnswers]);
   return <div className="card-facts">
     {saved && <p role="status">Saved to your profile. {saved}</p>}
     {error ? <p role="alert">{error}</p> : !facts ? <p role="status">Checking your profile…</p>
@@ -90,10 +92,6 @@ export function CardFacts({ finderId, version, refresh, disabled, openAnswers, o
           setSaved(answer);
           setFacts(facts.slice(1));
           await refresh();
-        }} /> : <p>Check Answers for files and questions specific to this application.</p>}
-    <div className="fact-links">
-      <Button type="button" disabled={disabled} onClick={openAnswers}>Review answers</Button>
-      <Link href="/interview#missing">Answer across jobs in Interview →</Link>
-    </div>
+        }} /> : null}
   </div>;
 }

@@ -51,17 +51,17 @@ test('one fact covers two jobs, followed by a checked paragraph from raw notes',
   await page.goto('/interview#missing');
   await expect(page.getByText(/Apples · Oranges/)).toBeVisible();
   await expect(page.getByText('Describe a launch.')).toHaveCount(0);
-  await page.getByRole('button', { name: /Draft B/ }).click();
+  await page.getByRole('button', { name: shared.drafts[1], exact: true }).click();
   await expect(page.getByText('Created a booking tool.', { exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Describe a launch.' })).toBeVisible();
-  const notes = page.getByLabel('Raw thoughts');
+  const notes = page.getByLabel('Your answer');
   await notes.fill('  uh, launched a booking tool  ');
   await page.route('**/api/apply-deck/missing-facts', route =>
     route.fulfill({ status: 409, json: { detail: 'Could not verify the answer.' } }), { times: 1 });
-  await click(page, 'Draft & save');
+  await click(page, 'Save');
   await expect(page.getByRole('main').getByRole('alert')).toHaveText('Could not verify the answer.');
   await expect(notes).toHaveValue('  uh, launched a booking tool  ');
-  await click(page, 'Draft & save');
+  await click(page, 'Save');
   await expect(page.getByText('I launched a booking tool.')).toBeVisible();
   await expect(page.getByText(/No shared questions left/)).toBeVisible();
   expect(answers).toEqual([

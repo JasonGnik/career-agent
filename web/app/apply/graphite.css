@@ -195,7 +195,6 @@
   .dossier-body > [aria-hidden] { display: grid; min-height: inherit; grid-template-rows: auto 1fr 1fr; }
 }
 .graphite-extra-actions { border-top: var(--line); color: var(--color-copy); font-size: 13px; }
-.dossier-panel .fact-links { margin-top: 6px; }
 .dossier-panel .fact-drafts button { padding-block: 7px; line-height: 18px; }
 .dossier-chips { align-content: start; }
 @media (max-width: 760px) {
