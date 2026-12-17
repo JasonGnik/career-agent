@@ -509,15 +509,15 @@ _RESIDENCE = {
 def residence_key(label: str) -> str | None:
     q = _wording(label)
     if re.fullmatch(
-            r'where do you (?:currently )?(?:live|reside)\? please enter '
-            r'city, state/province/region(?: \(if applicable\))?, country', q):
+            r'where do you (?:currently )?(?:live|reside)\? (?:please )?(?:enter|provide) '
+            r'(?:your )?city, state(?:/province(?:/region)?)?(?: \(if applicable\))?, (?:and )?country', q):
         return 'city_state_country'
-    q = re.sub(r'\? if your state is not on the list above, then it is not a state we currently hire in$', '', q)
+    q = re.sub(r'\? if your state is not on the list above,? then it is not a state we currently hire in$', '', q)
     q = re.sub(r'^where do i (currently )?(live|reside)$',
                lambda m: 'where do you ' + (m[1] or '') + m[2], q)
     if q == 'where you are located':
         q = 'where are you located'
-    q = q.replace('city/state', 'city and state')
+    q = re.sub(r'\bcity ?/ ?state\b', 'city and state', q)
     if residence := _residence(q):
         return residence.intent
     contact = _CONTACT_KEYS.get(q)
@@ -620,6 +620,7 @@ _CONTACT = {
     'github_url': ('link to your github profile', 'url of your github profile', 'github profile link', 'github', 'github profile', 'github profile url', 'github link', 'github url'),
     'portfolio_url': ('link to portfolio', 'portfolio website', 'portfolio website url', 'portfolio', 'portfolio url', 'link to your portfolio', 'portfolio link'),
     'website': ('personal site', 'personal website link', 'personal website', 'personal website url', 'link to your personal website'),
+    'street_address': ('address line 1', 'street address', 'street address line 1'),
     'state': ('current state of residence', 'state of residence', 'what state do you currently reside in'),
     'postal_code': ('zip', 'zip code', 'postal code', 'zip/postal code'),
     'start_date': ('earliest date you can start', 'earliest date you could start', 'earliest start date', 'earliest possible start date', 'earliest available start date',

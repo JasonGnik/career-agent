@@ -9,7 +9,7 @@ from .profile_import import STATE_ABBREVIATIONS
 from .profile_projection import country_name, fact_key
 
 _CONTACT = {'city', 'state', 'country', 'postal_code', 'linkedin_url', 'github_url',
-            'portfolio_url', 'website', 'first_name', 'last_name', 'email', 'phone'}
+            'portfolio_url', 'website', 'first_name', 'last_name', 'email', 'phone', 'street_address'}
 _TYPES = {'url': {'linkedin_url', 'github_url', 'portfolio_url', 'website'},
           'phone': {'phone'}, 'email': {'email'}}
 
@@ -51,7 +51,8 @@ def _residence_test(label, profile):
 
 
 def candidate_answer(field, profile, evidence):
-    if (field.description or field.alternative_group or field.survey or field.file_upload
+    if (normalize(field.description).strip().rstrip('.…') not in ('', 'select', 'choose one')
+            or field.alternative_group or field.survey or field.file_upload
             or outside_applicant_section(field) or conflicting_answers(field.label, profile)):
         return None
     label = normalize(field.label).rstrip('?.: ')
@@ -71,7 +72,7 @@ def candidate_answer(field, profile, evidence):
         key = 'linkedin_url' if identity.topic == 'linkedin' else identity.intent
         if key not in _CONTACT and key not in RESIDENCE_COMPONENTS and key not in ('current_company', 'current_title'):
             return None
-        if field.type not in ('text', 'textarea', 'single_select') and key not in _TYPES.get(field.type, ()):
+        if field.type not in ('text', 'textarea', 'location', 'single_select') and key not in _TYPES.get(field.type, ()):
             return None
         keys = RESIDENCE_COMPONENTS.get(key, (key,))
         if not all(profile.get(k) for k in keys):
@@ -89,7 +90,11 @@ def candidate_answer(field, profile, evidence):
     if not compatible_answer(field.type, text):
         return None
     if field.type == 'single_select':
-        options = [o.value for o in field.options if o.value and normalize(o.label) == normalize(text)]
+        labels = {normalize(text)}
+        if keys == ('state',):
+            labels.update(normalize(name) for name, code in STATE_ABBREVIATIONS.items()
+                          if normalize(code) == normalize(text))
+        options = [o.value for o in field.options if o.value and normalize(o.label) in labels]
         if len(options) != 1:
             return None
         text = options[0]

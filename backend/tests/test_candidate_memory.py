@@ -52,6 +52,32 @@ def test_scoped_compound_residence_tracks_pending_and_future_edits(tmp_path):
     assert refresh('two') == 'Montréal, Canada'
 
 
+@pytest.mark.parametrize('label,kind,extra,expected', [
+    ('Where do you currently reside? Please enter City, State/Province/Region (if applicable), Country.',
+     'text', {'section': 'Questions'}, 'Boston, MA, United States'),
+    ('In what city and state do you currently reside? If your state is not on the list above, '
+     'then it is not a state we currently hire in.', 'text', {}, 'Boston, MA'),
+    ('Current City/State of residence?', 'text', {}, 'Boston, MA'),
+    ('City and State', 'location', {'section': 'Basic Contact Information'}, 'Boston, MA'),
+    ('Current State & Country', 'location', {'section': 'Basic Contact Information'}, 'MA, United States'),
+    ('Which state do you reside in?', 'single_select', {'description': 'Select...', 'options': [
+        Option(label='Massachusetts', value='mass'), Option(label='Michigan', value='mich')]}, 'mass'),
+    ('Address Line 1', 'textarea', {'section': 'Questions'}, '42 Example Road'),
+    ('Where do you currently reside? Please enter your manager’s city, state, country.', 'text', {}, None),
+])
+def test_prepared_cards_reuse_profile_residence_in_the_requested_format(tmp_path, label, kind, extra, expected):
+    store = Store(tmp_path)
+    save_application_profile(store, LOCAL_SCOPE, dict(city='Boston', state='MA', country='United States',
+                                                       street_address='42 Example Road'))
+    form = form_for(label, kind, **extra)
+    answers = {'q': Answer(value='mich' if kind == 'single_select' else None,
+                           source='choice proposal' if kind == 'single_select' else '').model_dump()}
+    refresh_profile_answers(form, JOB, answers, lambda: review_profile(store, LOCAL_SCOPE))
+    assert answers['q']['value'] == new_answer(store, LOCAL_SCOPE, form).value == expected
+    if expected:
+        assert answers['q']['evidence'] and not answers['q']['needs_review']
+
+
 def test_private_setting_version_and_displayed_options(tmp_path):
     store = Store(tmp_path)
     path = tmp_path / 'apply-profile.json'
