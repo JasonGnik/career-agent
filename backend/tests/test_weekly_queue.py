@@ -557,3 +557,43 @@ def test_daily_pace_limits_repeat_searches_and_resets_at_chicago_midnight(store,
     assert not queue_weekly_jobs(store, SCOPE, as_of=today, verify_live=lambda _: pytest.fail())['picked']
     today = SUNDAY
     assert queue_weekly_jobs(store, SCOPE, as_of=today, verify_live=lambda _: True)['picked'] == [2]
+
+
+@pytest.mark.parametrize('pooled', [True, False])
+def test_review_releases_intermediary_picks_and_marks_only_active_company_peers(store, monkeypatch, pooled):
+    from career_agent import apply_deck
+    from career_agent.deck_views import summary
+    from career_agent.finder.pool import replace_pool
+
+    monkeypatch.setattr(apply_deck, 'chicago_today', lambda: SUNDAY)
+    today = datetime.now(timezone.utc).date()
+    for i, (name, description, status) in enumerate([
+        ('Acme', 'Design services.', 'ready'),
+        ('Acme, Inc.', 'Build tools.', 'needs_you'),
+        ('Jobgether', '', 'ready'),
+        ('Unknown', 'Listed on behalf of a partner company.', 'ready'),
+        ('Other', '', 'ready'),
+        ('Other', '', 'closed'),
+        ('Jobgether', '', 'submitted'),
+    ], 1):
+        with store.db() as db:
+            add(db, i, day=today - timedelta(days=12 - i), status='saved')
+            db.execute("""UPDATE finder_jobs SET posting=json_set(posting,'$.company',?,'$.description',?)
+                          WHERE id=?""", (name, description, i))
+            db.execute("INSERT INTO weekly_picks VALUES (?, '2026-12-07', ?)", (SCOPE, i))
+        store.put(SCOPE, 'apply_card', f'finder-{i}', dict(finder_id=i, status=status, version=1,
+                  job=dict(company=name, title='Engineer', url=f'https://example.org/{i}')))
+    if pooled:
+        with store.db() as db:
+            replace_pool(db, SCOPE, range(1, 8), 'latest')
+    view = apply_deck.deck(store, SCOPE)
+    assert view['weekly_review_ids'] == [5, 2, 1]
+    assert view['weekly']['picked'] == (4 if pooled else 5)
+    assert 7 in {row['finder_id'] for row in view['pipeline'] if row['status'] == 'submitted'}
+    jobs = {c['finder_id']: c['job'] for c in summary(view)['cards']}
+    assert 3 not in jobs and 4 not in jobs
+    assert jobs[2]['company_history_tags'] == ['Another active card at this company']
+    assert jobs[1]['duplicate_company'] and jobs[2]['duplicate_company']
+    assert not jobs[5]['duplicate_company']
+    with pytest.raises(ValueError, match='intermediary'):
+        apply_deck.decide(store, SCOPE, 4, action='accept', version=1)

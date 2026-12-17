@@ -2,6 +2,7 @@
 import json
 
 from ..store import now
+from .job_key import board_employer
 from .searches import DEFAULT_SEARCH, setting_key
 
 
@@ -44,14 +45,15 @@ def progress_count(pool, status):
 
 def eligible_ids(db, scope, ids, search_id=DEFAULT_SEARCH):
     return {r[0] for r in db.execute("""
-        SELECT f.id FROM json_each(?) p JOIN finder_jobs f ON f.id=p.value
+        SELECT f.id,json_extract(f.posting,'$.company'),json_extract(f.posting,'$.description')
+        FROM json_each(?) p JOIN finder_jobs f ON f.id=p.value
         WHERE f.scope=? AND f.search_id=? AND f.status IN ('new','saved') AND f.feedback IS NOT 'no'
         AND NOT EXISTS (SELECT 1 FROM records c WHERE c.scope=f.scope AND c.kind='apply_card'
             AND c.id='finder-'||f.id AND json_extract(c.payload,'$.status') IN
             ('closed','rejected_by_user','submitted','dry_run_filled'))
         AND NOT EXISTS (SELECT 1 FROM records l WHERE l.scope=f.scope AND l.kind='eval_label'
             AND l.id=cast(f.id AS TEXT) AND json_extract(l.payload,'$.label')='no')
-        """, (json.dumps(ids), scope, search_id))}
+        """, (json.dumps(ids), scope, search_id)) if not board_employer(r[1], r[2])}
 
 
 def replace_pool(db, scope, ids, run_id, search_id=DEFAULT_SEARCH):

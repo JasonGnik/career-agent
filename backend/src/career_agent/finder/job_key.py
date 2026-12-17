@@ -108,13 +108,35 @@ def job_key(company, title, url='', provider_id=''):
     return slug
 
 
-def board_employer(name):
-    # Match the employer label, independently of which board supplied the URL.
-    label = re.sub(r'[-_]+', ' ', name).strip()
+INTERMEDIARIES = frozenset({
+    'jobgether', 'truetalentsolutionspartners', 'clera', 'talentful', 'pearvc',
+    'roberthalf', 'randstad', 'adecco', 'aerotek', 'insightglobal', 'teksystems',
+    'kforce', 'apexsystems', 'kellyservices', 'manpowergroup', 'michaelpage',
+    'motionrecruitment', 'cybercoders', 'jobot', 'haysrecruitment',
+})
+PLACEMENT = re.compile(
+    r"\b(?:on behalf of (?:a |an |our |the )?(?:partner company|partner organization|hiring partner)"
+    r"|(?:listed|posted|hiring|recruiting|seeking|advertised|shared) [^.\n]{0,80}on behalf of (?:a |our |the )?client"
+    r"|on our client['’]s behalf"
+    r"|our (?:client|partner(?: company)?) is (?:currently )?(?:hiring|seeking|looking for|recruiting)"
+    r"|(?:hiring|recruiting) for (?:one of )?(?:a |our )clients?"
+    r"|(?:listed|advertised|posted) by [^.\n]{1,80}on behalf of\b"
+    r"|as (?:their|the) recruiting partner"
+    r"|(?:we are|we['’]re) (?:a |an )?(?:leading )?(?:staffing|recruitment|recruiting) (?:firm|agency)"
+    r"|about the client\s*[-:]+\s*our client"
+    r"|join [^\n.]{0,60}talent network [^\n.]{0,80}(?:portfolio compan(?:y|ies)|vc-backed startups))\b")
+
+
+def board_employer(name, description=''):
+    label = re.sub(r'[-_]+', ' ', name or '').strip()
     label = re.sub(r'[, ]+(?:llc|inc|corp|ltd)\.?$', '', label, flags=re.I)
-    return bool(re.fullmatch(r'(?:energy\s*jobline(?:\s*zr)?|ziprecruiter|lensa|talent\.com|'
-                             r'adzuna|jooble|jobrapido|jobilize|grabjobs|indeed(?:\.com)?|glassdoor)', label, re.I)
-                or re.search(r'\bjob\s*board(?:s)?\b', label, re.I))
+    if (company_slug(name) in INTERMEDIARIES
+            or re.fullmatch(r'(?:energy\s*jobline(?:\s*zr)?|ziprecruiter|lensa|talent\.com|'
+                            r'adzuna|jooble|jobrapido|jobilize|grabjobs|indeed(?:\.com)?|glassdoor)', label, re.I)
+            or re.search(r'\b(?:job\s*boards?|staffing|(?:recruiting|recruitment) (?:agency|group|partners|services))\b',
+                         label, re.I)):
+        return True
+    return bool(description and PLACEMENT.search(description.lower()))
 
 
 def employer_name(*candidates):

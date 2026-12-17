@@ -209,7 +209,7 @@ def review_score(job, job_id, history):
 
 def review_sort_key(job, tie_breaker, today):
     age = age_days(job.get('posted_at'), today)
-    freshness = age if age is not None and 0 <= age <= 3 else 4
+    freshness = age if age is not None and age >= 0 else float('inf')
     return (freshness, job.get('rule_rank', ()), -job.get('rank_adjustment', 0), tie_breaker)
 
 
