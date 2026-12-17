@@ -47,7 +47,7 @@ def _prompt(form, field):
 
 
 def open_questions(store, scope, values):
-    from .apply_deck import can_draft, draft_questions, prepared_review_form, review_profile
+    from .apply_deck import prepared_review_form, review_profile
     from .ats_drafting import Answer
     from .deck_answers import answer_memory, selected_country_label
 
@@ -59,7 +59,6 @@ def open_questions(store, scope, values):
     def memories():
         return answer_memory(store, scope)
 
-    drafting = can_draft()
     questions = {}
     for card in store.all(scope, 'apply_card'):
         if (card.get('status') not in ('needs_you', 'ready') or not card.get('form')
@@ -69,11 +68,10 @@ def open_questions(store, scope, values):
         card['answers'] = {f['id']: Answer.model_validate(saved_answers.get(f['id']) or {}).model_dump()
                            for f in card['form']['fields']}
         form = prepared_review_form(card, card['job'], candidate, memories)
-        draft_fields = {field.id for field in draft_questions(form, card)} if drafting else set()
         labels = Counter(normalize(field.label) for field in form.fields)
         for index, field in enumerate(form.fields):
             answer = card['answers'].get(field.id) or {}
-            if field.id in draft_fields or labels[normalize(field.label)] != 1:
+            if labels[normalize(field.label)] != 1:
                 continue
             if prompt := _prompt(form, field):
                 selected = ''
