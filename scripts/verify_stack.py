@@ -192,7 +192,7 @@ def run(page, work, out, search, report):
     page.goto('/interview')
     label('Resume file').set_input_files(work / 'verification-resume.pdf')
     expect(page.get_by_text('verification-resume.pdf')).to_be_visible()
-    page.get_by_role('link', name='Skip to manual').click()
+    page.get_by_role('link', name='View profile').click()
     button(re.compile('Legal name Taylor')).click()
     label('Legal name').fill('Taylor Sample')
     button('Save answer').click()

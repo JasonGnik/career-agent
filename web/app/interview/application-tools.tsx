@@ -42,7 +42,7 @@ export function ApplicationControls() {
     api<Setup>('/profile/onboarding').then(setSetup).catch(reason => setError(reason.message));
   }, []);
   return <main className="interview">
-    <header><h1>Application controls</h1><Link href="/settings">Settings</Link></header>
+    <header><h1>Application controls</h1><a href="#target">Back to profile</a></header>
     <div className="conversation interview-transcript">
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}

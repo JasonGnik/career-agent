@@ -5,7 +5,6 @@ import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api';
 import { Transfer } from '../transfer';
-import { LetterSettings } from './letter';
 import { Gmail } from './gmail';
 import { Monid } from './monid';
 import { CommandBar } from '../shell';
@@ -40,37 +39,27 @@ export default function SettingsPage() {
             {settings && (settings.submit_enabled ? 'Live · Submission enabled' : 'Dry-run · Submission disabled')}
           </strong>
         </header>
-        <nav className="settings-links" aria-label="Settings sections">
-          <a href="#models">Models &amp; spending</a>
-          <a href="#letters">Cover letter</a>
-          <a href="#gmail">Gmail</a>
-          {settings?.submit_switch_available && <a href="#submission">Real applications</a>}
-          <a href="#monid">Monid</a>
-        </nav>
-        <nav className="settings-related" aria-label="Related settings">
-          <Link href="/interview#review">Profile answers <ArrowUpRight size={16} aria-hidden /></Link>
-          <Link href="/preferences">Job preferences and feedback <ArrowUpRight size={16} aria-hidden /></Link>
-          <Link href="/interview#automation">Daily apply cap and automation <ArrowUpRight size={16} aria-hidden /></Link>
-        </nav>
         {error && <p role="alert">{error} <button onClick={() => location.reload()}>Try again</button></p>}
         {!settings && !error && <p role="status">Loading settings…</p>}
         {settings && <div className="settings-columns">
           <ProviderForm settings={settings} onSettings={setSettings} />
           <aside>
-            {settings.submit_switch_available && <section className="settings-panel" id="submission" aria-label="Real applications">
+            <section className="settings-panel" id="submission" aria-label="Real applications">
               <h2>Real applications</h2>
-              <p>Each application goes to the employer when you press Apply on its review card.</p>
+              <p>{settings.submit_switch_available
+                ? 'When enabled, Yes — Apply sends your application to the employer.'
+                : 'Your environment controls real applications.'}</p>
               <div className="settings-actions">
-                <button type="button" disabled={savingSubmit} onClick={() => void setSubmission(!settings.submit_enabled)}>
+                <button type="button" disabled={savingSubmit || !settings.submit_switch_available} onClick={() => void setSubmission(!settings.submit_enabled)}>
                   {settings.submit_enabled ? 'Turn off real applications' : 'Enable real applications'}
                 </button>
               </div>
               {submitError && <p role="alert">{submitError}</p>}
-            </section>}
-            <LetterSettings />
-            <Transfer />
+              <Link href="/interview#target">Daily cap and cover letter in Profile <ArrowUpRight size={16} aria-hidden /></Link>
+            </section>
             <Gmail settings={settings} />
             <Monid />
+            <Transfer />
           </aside>
         </div>}
       </main>

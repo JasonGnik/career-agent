@@ -198,12 +198,12 @@ def walkthrough(page, store, evidence, flow):
     if not flow:
         page.goto(BASE + '/interview')
         expect(page.get_by_role('heading', name='Start with your résumé')).to_be_visible()
-        expect(page.get_by_role('link', name='Skip to manual')).to_be_visible()
+        expect(page.get_by_role('link', name='View profile')).to_be_visible()
         shot('01-no-key')
         page.get_by_label('Resume file').set_input_files(dict(
             name='resume.txt', mimeType='text/plain', buffer=source))
         expect(page.get_by_text('resume.txt')).to_be_visible()
-        page.get_by_role('link', name='Skip to manual').click()
+        page.get_by_role('link', name='View profile').click()
         expect(page.get_by_role('button', name=re.compile('taylor@example.com'))).to_be_visible()
         assert store.get(SCOPE, 'settings', 'finder_profile') is None
         shot('01-manual')

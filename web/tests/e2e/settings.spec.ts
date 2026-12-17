@@ -27,6 +27,7 @@ test('guided setup checks a code and connects in one action without reading it b
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
   await expect(page.getByText('Dry-run · Submission disabled')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enable real applications' })).toBeDisabled();
   await expect(code).toHaveValue('');
   await expect(code).toHaveAttribute('placeholder', 'Set');
 });
@@ -187,25 +188,15 @@ test('active provider and local CLI login state remain distinct from an unsaved 
   await expect(page.getByText('Claude Code CLI · Not installed')).toBeVisible();
 });
 
-test('cover letter style survives disabling letters and reloading settings', async ({ page }) => {
+test('settings keeps provider and submission controls together and links to profile', async ({ page }) => {
   await page.route('**/api/**', route => route.abort());
   await page.route('**/api/settings', route => route.fulfill({ json: {
-    model_provider: 'anthropic', model: 'sample-model', locked: [], live_enabled: true,
+    model_provider: 'anthropic', model: 'sample-model', locked: [], live_enabled: true, submit_switch_available: true,
   } }));
-  let letter = { cover_letters: true, cover_letter_voice: 'Direct and professional' };
-  await page.route('**/api/profile/letter', route => {
-    if (route.request().method() === 'POST') letter = route.request().postDataJSON();
-    return route.fulfill({ json: letter });
-  });
   await page.goto('/settings');
-  const voice = page.getByLabel('Writing style');
-  const letters = page.getByLabel('Include a cover letter');
-  await voice.fill('Warm and specific');
-  await letters.uncheck();
-  await page.getByRole('button', { name: 'Save cover letter settings' }).click();
-  await expect(page.getByText('Cover letter settings saved.')).toBeVisible();
-  await page.reload();
-  await expect(letters).not.toBeChecked();
-  await expect(voice).toHaveValue('Warm and specific');
-  expect(letter).toEqual({ cover_letters: false, cover_letter_voice: 'Warm and specific' });
+  await expect(page.getByRole('heading', { name: 'Models & spending' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enable real applications' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Job preferences and feedback' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Daily cap and cover letter/ })).toHaveAttribute('href', '/interview#target');
 });

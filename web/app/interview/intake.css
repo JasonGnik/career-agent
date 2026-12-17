@@ -6,15 +6,13 @@
 .intake > p { margin-top: 5vh; }
 .intake p { color: var(--color-copy); }
 .intake small { display: block; font-size: 13px; color: var(--color-muted); }
-.intake [role=alert], .intake [data-required=true] span + span { color: var(--color-danger); }
+.intake [role=alert], .intake [data-required=true] span + span { color: var(--color-ink); font-weight: 500; }
 .intake :disabled { opacity: .55; }
 .intake :is(a, button) { display: inline-flex; align-items: center; justify-content: center; gap: 9px; }
 .intake a { font-size: 14px; text-decoration: none; }
 .intake a:hover { text-decoration: underline; }
 .intake h1 { letter-spacing: -.045em; line-height: 1.1; }
 .review-search { display: flex; gap: 12px 20px; align-items: center; color: var(--color-copy); }
-.interview-cost { font-family: var(--font-mono), monospace; }
-.profile-review .interview-cost { margin-top: 10px; color: var(--color-success); }
 .profile-review {
   margin-block: clamp(28px, 6vh, 64px);
   display: grid;
@@ -100,3 +98,16 @@
   .review-row span + span { grid-column: 1; }
   .review-row svg { grid-area: 1 / 2 / 3; }
 }
+.profile-target, .cover-template {
+  padding-block: 14px;
+  border-top: 1px solid var(--color-border);
+  font-size: 15px;
+}
+.profile-target { display: grid; gap: 8px; justify-items: start; }
+.profile-target form, .profile-target label { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.profile-target input { width: 9ch; font-size: 16px; padding: 9px; }
+.profile-target button, .cover-template form button { min-height: 44px; padding: 8px 14px; }
+.profile-target a { margin-top: 8px; }
+.cover-template summary { cursor: pointer; }
+.cover-template form { margin-block: 14px; }
+.cover-template textarea { display: block; width: 100%; padding: 12px; resize: vertical; margin-block: 10px; }
