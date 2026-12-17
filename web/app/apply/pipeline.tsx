@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, screenshotUrl } from '../api';
+import { useAnswerPreparation } from './answer-preparation';
 import { boardName, followUpStep, formatManualAnswers, pipelineGroups, pipelineStage, postingLink, supportsFill, type PipelineItem } from './state';
 
 type Materials = {letter: string; answers: Record<string, string>};
@@ -32,31 +33,22 @@ function ManualMaterials({path, draftId}: {path: string; draftId?: number}) {
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [answer, setAnswer] = useState('');
-  const [drafting, setDrafting] = useState(false);
-  const [requested, setRequested] = useState(false);
-  const [retryAt, setRetryAt] = useState('');
+  const preparation = useAnswerPreparation(draftId);
+  const preparing = draftId != null && preparation !== 'complete' && preparation !== 'failed';
   useEffect(() => {
     const controller = new AbortController();
     const {signal} = controller;
-    async function load() {
-      if (draftId != null && requested) {
-        setDrafting(true);
-        const result = await api<{retry_at?: string}>(`/apply-deck/${draftId}/draft-answers`, {method:'POST', signal});
-        if (result.retry_at) setRetryAt(result.retry_at);
-      }
-      const updated = await api<Materials>(path, {signal});
-      if (!signal.aborted) setMaterials(updated);
-    }
-    load().catch(cause => {
-      if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load proposed materials.');
-    }).finally(() => { if (!signal.aborted) setDrafting(false); });
+    api<Materials>(path, {signal})
+      .then(updated => { if (!signal.aborted) {setMaterials(updated); setError('');} })
+      .catch(cause => {
+        if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load proposed materials.');
+      });
     return () => controller.abort();
-  }, [path, draftId, attempt, requested]);
+  }, [path, preparing, attempt]);
   return <div className="apply-fields">
-    {draftId != null && !requested && <button className="finder-new" onClick={() => setRequested(true)}>Yes, draft answers</button>}
-    {retryAt && <p role="status">Provider limit reached. Retrying automatically at {new Date(retryAt).toLocaleString()}</p>}
-    {drafting && <p role="status">Drafting answers from your profile and résumé…</p>}
-    {!drafting && !materials && !error && <p role="status">Loading proposed materials…</p>}
+    {preparing && <p role="status">Preparing application answers…</p>}
+    {preparation === 'failed' && <p role="alert">Answers couldn’t be prepared.</p>}
+    {!preparing && !materials && !error && <p role="status">Loading proposed materials…</p>}
     {error && <><p role="alert">{error}</p>
       <button className="finder-new" onClick={() => {setError(''); setAttempt(n => n + 1);}}>Retry loading materials</button></>}
     {materials && <>
@@ -71,7 +63,7 @@ function ManualMaterials({path, draftId}: {path: string; draftId?: number}) {
           text={answer ? materials.answers[answer] : formatManualAnswers(materials.answers)}/>
       </>}
       {materials.letter && <CopyText label="Proposed cover letter" text={materials.letter}/>}
-      {!materials.letter && !Object.keys(materials.answers).length && <p>No proposed materials are available.</p>}
+      {!preparing && !materials.letter && !Object.keys(materials.answers).length && <p>No proposed materials are available.</p>}
     </>}
   </div>;
 }

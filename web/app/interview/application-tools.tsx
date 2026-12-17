@@ -21,7 +21,7 @@ type Setup = {
   threshold: number;
 };
 type Turn = { prompt: string; reply: string; confirmation: string; fields?: number };
-type DeckQuestions = { facts: (Fact | Question)[]; company_drafts_pending?: boolean; repeated_confirmations?: Question[] };
+type DeckQuestions = { facts: (Fact | Question)[]; repeated_confirmations?: Question[] };
 const roundSize = 20;
 const factsPath = '/apply-deck/missing-facts';
 
@@ -81,7 +81,6 @@ export function JobQuestions({ individual }: { individual: boolean }) {
   const [index, setIndex] = useState(0);
   const [allFacts, setFacts] = useState<DeckQuestions['facts']>();
   const [repeated, setRepeated] = useState<Question[]>([]);
-  const [draftsPending, setDraftsPending] = useState(false);
   const [roundEnd, setRoundEnd] = useState(roundSize);
   const [deferred, setDeferred] = useState(false);
   const requestId = useRef(0);
@@ -89,12 +88,10 @@ export function JobQuestions({ individual }: { individual: boolean }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError('');
-    setNotice('');
     try { await action(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save. Try again.'); }
     finally { setBusy(false); }
@@ -105,10 +102,9 @@ export function JobQuestions({ individual }: { individual: boolean }) {
     setFacts(undefined);
     setFactsError('');
     try {
-      const { facts: loaded, company_drafts_pending, repeated_confirmations } = await api<DeckQuestions>(factsPath);
+      const { facts: loaded, repeated_confirmations } = await api<DeckQuestions>(factsPath);
       if (id !== requestId.current) return;
       setRepeated(repeated_confirmations ?? []);
-      setDraftsPending(!!company_drafts_pending);
       setDeferred(false);
       setFacts(loaded);
       return loaded;
@@ -138,15 +134,6 @@ export function JobQuestions({ individual }: { individual: boolean }) {
     });
   }
 
-  function companyDrafts() {
-    void run(async () => {
-      const { fields } = await api<{ fields: number }>('/apply-deck/company-drafts', { method: 'POST' });
-      setDraftsPending(false);
-      setNotice(fields ? `Drafted ${fields} company ${fields === 1 ? 'answer' : 'answers'}. Check them in application review.`
-        : 'No new drafts. Check individual applications for company questions.');
-    });
-  }
-
   return <main className="interview">
     <header><h1>{individual ? 'Job-specific questions' : 'Shared answers'}</h1>
       <a href="/interview">Back to interview</a>
@@ -165,7 +152,6 @@ export function JobQuestions({ individual }: { individual: boolean }) {
           </span>}
         </div>
         {error && <p role="alert">{error}</p>}
-        {notice && <p role="status">{notice}</p>}
         {factsError ? <>
           <p role="alert">{factsError}</p><button onClick={refreshFacts}>Try again</button>
         </> : !facts ? 'Checking your deck…' : fact && 'token' in fact ?
@@ -201,8 +187,6 @@ export function JobQuestions({ individual }: { individual: boolean }) {
       </div>
       <footer>
         {fact && <button disabled={busy} onClick={() => setIndex(index + 1)}>Skip question</button>}
-        {draftsPending && <button type="button" disabled={busy}
-          onClick={companyDrafts}>Draft company answers for review</button>}
         {individual && <a href="#missing">
           Missing facts {sharedFacts && '· ' + (sharedFacts.length > roundSize ? 'Top ' + roundSize : sharedFacts.length)}</a>}
         {!individual && !!individualFacts?.length && <a href="#individual">

@@ -130,7 +130,7 @@ export default function TrackerPage() {
         const items = data.pipeline ?? data.cards;
         setPipeline(items);
         setPipelineError('');
-        return items.some(item => item.status === 'filling' || item.status === 'preparing');
+        return items.some(item => item.status === 'filling' || item.status === 'preparing' || item.draft_pending);
       } catch (cause) {
         if (!signal.aborted) setPipelineError(cause instanceof Error ? cause.message : 'Could not load the application pipeline.');
       }

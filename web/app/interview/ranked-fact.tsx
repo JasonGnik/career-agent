@@ -45,8 +45,8 @@ function AnswerInput({ part, value, change }: {
     step="any" max={part.format === 'years' ? 100 : undefined} placeholder={part.format === 'years' ? 'Years' : 'Number'} />;
   return <>
     {!part.confirm && part.drafts.length > 0 && <div className="fact-drafts">
-      {part.drafts.map((draft, index) => <Button type="button" key={draft}
-        onClick={() => change(draft)}><b>Draft {index ? 'B' : 'A'}</b>{draft}</Button>)}
+      {part.drafts.map(draft => <Button type="button" key={draft}
+        onClick={() => change(draft)}>{draft}</Button>)}
     </div>}
     <div className="reply-compose">
       <Textarea {...props} onValueChange={change} rows={2} maxLength={4000} placeholder="Type your answer…" />

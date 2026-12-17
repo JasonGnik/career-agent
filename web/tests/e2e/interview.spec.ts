@@ -94,11 +94,9 @@ test('ranked answers show actual impact, keep skipped facts open and require exp
     posts.push(route.request().postDataJSON());
     return route.fulfill({ json: { answer: posts.length === 1 ? 'Designer' : 'No', fields: 4, groups: 3, cards: 2 } });
   });
-  await page.route('**/api/apply-deck/company-drafts', route => route.fulfill({ json: { fields: 2 } }));
   await page.goto('about:blank');
   await page.goto('/interview#missing');
-  await click(page, 'Draft company answers for review');
-  await expect(page.getByText(/Drafted 2 company answers/)).toBeVisible();
+  await expect(page.getByRole('button', {name:'Draft company answers for review'})).toHaveCount(0);
   await click(page, 'Skip question');
   await expect(page.getByText('5 fields across 2 jobs')).toBeVisible();
   await page.getByRole('textbox', { name: 'Job title' }).fill(' Designer ');
