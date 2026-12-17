@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, SecretStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .codex_sign_in import CodexSignIn
 from .config import HAIKU, MODEL_RATES, environment_settings, provider_settings, settings
 from .deck_browser import submit_enabled
 from .provider_health import Connection, check_connection
@@ -122,6 +123,7 @@ def settings_router(store):
     lock = Lock()
     pending = None
     provider_lock = Lock()
+    codex_login = CodexSignIn()
 
     @router.get('')
     def read() -> PublicSettings:
@@ -190,6 +192,24 @@ def settings_router(store):
     @router.patch('')
     async def save(request: Request) -> PublicSettings:
         return save_provider(await parse_changes(request))
+
+    @router.post('/codex/sign-in')
+    def start_codex():
+        if os.getenv('CAREER_ISOLATED_PROFILE') == '1' or 'model_provider' in locked_fields():
+            raise HTTPException(409, 'Local CLI sign-in is unavailable in this workspace.')
+        connection = check_connection({'CAREER_MODEL_PROVIDER': 'codex'})
+        if connection.ok:
+            return {'status': 'signed_in'}
+        if connection.code == 'missing_cli':
+            raise HTTPException(409, 'Install Codex on this machine, then try again.')
+        attempt = codex_login.begin()
+        if not attempt:
+            raise HTTPException(409, 'Could not open ChatGPT sign-in. Update Codex or use the terminal steps below.')
+        return {'status': 'pending', **attempt}
+
+    @router.get('/codex/sign-in/{attempt_id}')
+    def poll_codex(attempt_id: str):
+        return {'status': codex_login.status(attempt_id)}
 
     @router.post('/connect')
     async def connect_provider(request: Request) -> PublicSettings:
