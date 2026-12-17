@@ -4,6 +4,7 @@ import math
 import os
 import shutil
 from concurrent.futures import Future
+from functools import partial
 from threading import Lock, Thread
 from typing import Annotated, Literal, get_args
 from urllib.parse import urlsplit
@@ -12,7 +13,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, SecretStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .codex_sign_in import CodexSignIn
+from .anthropic_console import authorize as console_authorize
+from .provider_sign_in import BrowserSignIn, codex_browser_login
 from .config import API_KEYS, MODEL_RATES, PROVIDER_MODELS, environment_settings, provider_settings, resolve_settings, settings
 from .deck_browser import submit_enabled
 from .provider_health import Connection, check_connection
@@ -52,6 +54,8 @@ class PublicSettings(StrictModel):
     model: str
     openai_model: str
     anthropic_key_set: bool
+    anthropic_console_available: bool
+    anthropic_console_connected: bool
     openai_key_set: bool
     gemini_model: str
     gemini_key_set: bool
@@ -126,7 +130,8 @@ def settings_router(store):
     lock = Lock()
     pending = None
     provider_lock = Lock()
-    codex_login = CodexSignIn()
+    codex_login = BrowserSignIn(codex_browser_login)
+    anthropic_login = BrowserSignIn(partial(console_authorize, root))
 
     @router.get('')
     def read() -> PublicSettings:
@@ -143,6 +148,8 @@ def settings_router(store):
             model=values['CAREER_OPPORTUNITY_MODEL'],
             openai_model=values['CAREER_OPENAI_MODEL'],
             anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),
+            anthropic_console_available=os.getenv('CAREER_ISOLATED_PROFILE') != '1' and bool(shutil.which('ant')),
+            anthropic_console_connected=bool(values['CAREER_ANTHROPIC_CONSOLE_PROFILE']),
             openai_key_set=bool(values['OPENAI_API_KEY'].strip()),
             gemini_model=values['CAREER_GEMINI_MODEL'],
             gemini_key_set=bool(values['GEMINI_API_KEY'].strip()),
@@ -166,10 +173,15 @@ def settings_router(store):
             return {}
         return {name: check_connection({'CAREER_MODEL_PROVIDER': name}).code for name in ('codex', 'claude')}
 
+    def provider_updates(updates):
+        if 'ANTHROPIC_API_KEY' in updates:
+            return {**updates, 'CAREER_ANTHROPIC_CONSOLE_PROFILE': ''}
+        return updates
+
     @router.post('/test')
     async def test_connection(request: Request) -> Connection:
-        updates = await parse_changes(request)
-        return await run_in_threadpool(check_connection, {**settings(root), **updates})
+        updates = provider_updates(await parse_changes(request))
+        return await run_in_threadpool(check_connection, {**settings(root), **updates}, console_root=root)
 
     def save_provider(updates):
         if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
@@ -182,7 +194,7 @@ def settings_router(store):
                     values.pop(key, None)
             values.update(updates)
             effective = {**values, **environment_settings()}
-            setup = updates.keys() & {'CAREER_MODEL_PROVIDER', *(key for key, name in API_KEYS.values())}
+            setup = updates.keys() & {'CAREER_MODEL_PROVIDER', *(key for key, _ in API_KEYS.values())}
             if setup:
                 for key, default in spending_defaults(effective).items():
                     if key not in effective:
@@ -196,7 +208,7 @@ def settings_router(store):
 
     @router.patch('')
     async def save(request: Request) -> PublicSettings:
-        return save_provider(await parse_changes(request))
+        return save_provider(provider_updates(await parse_changes(request)))
 
     @router.post('/codex/sign-in')
     def start_codex():
@@ -216,13 +228,44 @@ def settings_router(store):
     def poll_codex(attempt_id: str):
         return {'status': codex_login.status(attempt_id)}
 
+    def allow_local_console():
+        if (os.getenv('CAREER_ISOLATED_PROFILE') == '1'
+                or {'model_provider', 'anthropic_api_key'}.intersection(locked_fields())
+                or 'CAREER_ANTHROPIC_CONSOLE_PROFILE' in environment_settings()):
+            raise HTTPException(409, 'Local Claude Console sign-in is unavailable in this workspace.')
+
+    @router.post('/anthropic/sign-in')
+    def start_anthropic():
+        allow_local_console()
+        if not shutil.which('ant'):
+            raise HTTPException(409, 'Install the Anthropic CLI on this machine, then try again.')
+        attempt = anthropic_login.begin()
+        if not attempt:
+            raise HTTPException(409, 'Could not open Claude Console sign-in. Update the Anthropic CLI and try again.')
+        return {'status': 'pending', **attempt}
+
+    @router.get('/anthropic/sign-in/{attempt_id}')
+    def poll_anthropic(attempt_id: str):
+        return {'status': anthropic_login.status(attempt_id)}
+
+    @router.post('/anthropic/sign-in/{attempt_id}/activate')
+    def activate_anthropic(attempt_id: str) -> PublicSettings:
+        allow_local_console()
+        if anthropic_login.status(attempt_id) != 'signed_in':
+            raise HTTPException(409, 'Finish Claude Console sign-in first.')
+        updates = {'CAREER_MODEL_PROVIDER': 'anthropic', 'CAREER_ANTHROPIC_CONSOLE_PROFILE': attempt_id}
+        connection = check_connection({**settings(root), **updates}, console_root=root)
+        if not connection.ok:
+            raise HTTPException(409, connection.message)
+        return save_provider(updates)
+
     @router.post('/connect')
     async def connect_provider(request: Request) -> PublicSettings:
-        updates = await parse_changes(request)
+        updates = provider_updates(await parse_changes(request))
         if not updates:
             raise HTTPException(422, 'Choose an AI service to connect.')
         config = {**settings(root), **updates}
-        connection = await run_in_threadpool(check_connection, config)
+        connection = await run_in_threadpool(check_connection, config, console_root=root)
         if not connection.ok:
             raise HTTPException(409, connection.message)
         if config != {**settings(root), **updates}:

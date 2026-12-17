@@ -1,4 +1,4 @@
-"""Drive the installed Codex CLI's browser login through its local JSON-RPC server."""
+"""Track a local CLI’s browser handoff without sharing its credentials."""
 import json
 import shutil
 import subprocess
@@ -22,8 +22,9 @@ class Attempt:
     status: str = 'pending'
 
 
-class CodexSignIn:
-    def __init__(self):
+class BrowserSignIn:
+    def __init__(self, authorize):
+        self.authorize = authorize
         self.lock = Lock()
         self.attempt = None
 
@@ -46,11 +47,9 @@ class CodexSignIn:
         return 'failed'
 
     def run(self, attempt):
-        executable = shutil.which('codex')
         signed_in = False
         try:
-            if executable:
-                signed_in = browser_login(str(Path(executable).absolute()), attempt.started)
+            signed_in = self.authorize(attempt)
         except (OSError, ValueError, KeyError, TypeError):
             pass
         finally:
@@ -60,9 +59,12 @@ class CodexSignIn:
                     attempt.started.set_result(None)
 
 
-def browser_login(executable, started):
+def codex_browser_login(attempt):
+    executable = shutil.which('codex')
+    if not executable:
+        return False
     with TemporaryDirectory(prefix='career-codex-login-') as cwd, subprocess.Popen(
-        [executable, 'app-server', '--listen', 'stdio://'], cwd=cwd, env=codex_env(),
+        [str(Path(executable).absolute()), 'app-server', '--listen', 'stdio://'], cwd=cwd, env=codex_env(),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         text=True, encoding='utf-8', errors='replace',
     ) as process:
@@ -106,7 +108,7 @@ def browser_login(executable, started):
                     if (result['type'] != 'chatgpt' or not login_id or candidate.scheme != 'https'
                             or candidate.netloc not in ('auth.openai.com', 'chatgpt.com')):
                         return False
-                    started.set_result(result['authUrl'])
+                    attempt.started.set_result(result['authUrl'])
                     deadline = monotonic() + 300
                 elif login_id and reply.get('method') == 'account/login/completed':
                     params = reply['params']

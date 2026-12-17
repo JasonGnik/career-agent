@@ -54,6 +54,7 @@ apply-profile.json
 apply-profile.*.json
 !apply-profile.example.json
 provider.json
+anthropic-console/
 letter-template.md
 apply-documents/
 apply-uploads/

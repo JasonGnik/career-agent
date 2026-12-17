@@ -84,8 +84,8 @@ class PaidProvider:
         self.input_rate = float(config["CAREER_INPUT_USD_PER_MTOK"])
         self.output_rate = float(config["CAREER_OUTPUT_USD_PER_MTOK"])
         self.api_key = config[API_KEYS[self.name][0]]
-        self.configure(config, model, model_key)
         self.store, self.scope, self.run_id = store, scope, run_id
+        self.configure(config, model, model_key)
 
     def respond(self, messages, tools, system, context):
         return self.generate(messages, tools, system, output_limit=4000 if any(t.get("name") == "submit_jobs" for t in tools) else None)
@@ -103,6 +103,7 @@ class PaidProvider:
         self.total_cap = min(self.total_cap, current["total_cap"])
         self.input_rate = max(self.input_rate, float(config["CAREER_INPUT_USD_PER_MTOK"]))
         self.output_rate = max(self.output_rate, float(config["CAREER_OUTPUT_USD_PER_MTOK"]))
+        return config
 
     def generate(self, messages, tools, system, *, search_uses=0, stage=None, output_limit=None):
         self.check_configuration()
@@ -243,7 +244,25 @@ class AnthropicProvider(PaidProvider):
         from anthropic import Anthropic
         self.cache_enabled = config.get('CAREER_PROMPT_CACHE') != '0'
         self.model = model or config.get(model_key) or config["CAREER_OPPORTUNITY_MODEL"]
-        self.client = Anthropic(api_key=self.api_key, max_retries=0, timeout=90)
+        self.console_profile = config.get('CAREER_ANTHROPIC_CONSOLE_PROFILE', '')
+        if self.console_profile:
+            from .anthropic_console import OAUTH_BETA, ORIGIN, access_token
+            from anthropic.lib.credentials import AccessToken
+
+            def credentials():
+                token = access_token(self.store.app_path.parent, self.console_profile)
+                return AccessToken(token, expires_at=0)
+
+            self.client = Anthropic(credentials=credentials, base_url=ORIGIN, max_retries=0, timeout=90,
+                                    default_headers={'anthropic-beta': OAUTH_BETA})
+        else:
+            self.client = Anthropic(api_key=self.api_key, max_retries=0, timeout=90)
+
+    def check_configuration(self):
+        config = super().check_configuration()
+        if self.console_profile != config.get('CAREER_ANTHROPIC_CONSOLE_PROFILE', ''):
+            raise BudgetStop('Claude Console connection changed during this run')
+        return config
 
     def count_tokens(self, args):
         return self.client.messages.count_tokens(**args).input_tokens
