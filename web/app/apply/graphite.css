@@ -101,6 +101,10 @@
 .graphite-queue button { font-size: 13px; min-width: 44px; color: var(--color-ink); }
 .graphite-deck { flex: 1; position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 16px; padding: 28px; }
 .graphite-card { width: min(760px, 100%); border: var(--line); background: var(--color-surface); overflow-wrap: anywhere; }
+.fill-progress { width: min(760px, 100%); padding: 12px 16px; border: var(--line); background: var(--color-surface); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; font-size: 14px; overflow-wrap: anywhere; }
+.fill-progress strong, .fill-progress span { display: block; }
+.fill-progress span, .fill-progress p { color: var(--color-muted); }
+.fill-progress a { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: 3px; }
 .graphite-card:focus { outline: none; }
 .graphite dialog { width: min(760px,95%); background: var(--color-surface); border: var(--line); color: inherit; }
 .graphite dialog::backdrop { background: #000a; }
