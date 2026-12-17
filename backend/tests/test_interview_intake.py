@@ -62,6 +62,10 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
         'Start date 2030-06-12. Notice period two weeks. Willing to relocate no. 12 per day.',
     ]:
         data = client.post(URL, json={'text': message, 'focus': data['missing'][0]}).raise_for_status().json()
+    example = 'I mapped the rollout with SQL checks and taught the support team to validate the reports.'
+    edit(client, application_story=example)
+    data = client.get(URL).json()
+    assert data['values']['application_story'] == example
     assert not data['missing'] and not data['issues']
     assert store.get(LOCAL_SCOPE, 'settings', 'finder_profile') is None
     assert not client.get('/profile').json()['application_profile']['work_authorization']
@@ -84,6 +88,8 @@ def test_confirm_required_for_finder_deck_and_application_answers(client):
     assert app['work_authorization'] == {'United States': True}
     assert app['visa_sponsorship'] == {'United States': False}
     assert app['salary_expectation'] is None and app['willing_to_relocate'] is False
+    saved_example, = [r for r in client.get('/profile').json()['facts'] if r['key'] == 'stories.application.example']
+    assert saved_example['quote'] == example and saved_example['source_kind'] == 'interview'
     deck = client.get('/apply-deck').json()
     assert not deck['submit_enabled'] and deck['weekly']['limit'] == 84 and deck['weekly']['daily_limit'] == 12
     evidence = deck_evidence([], app, store, LOCAL_SCOPE)

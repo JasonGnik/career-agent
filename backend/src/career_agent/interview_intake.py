@@ -21,12 +21,13 @@ from .store import ident, now
 
 OPTIONAL = set(application_intake.APP_KEYS) | {
     'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement',
-    'target_roles', 'management_experience', 'skills', 'domains',
+    'target_roles', 'management_experience', 'skills', 'domains', 'application_story',
 }
 APP_KEYS = {
     **application_intake.APP_KEYS,
     'email': 'identity.email', 'phone': 'identity.phone', 'city': 'identity.city',
     'experience_summary': 'profile.summary', 'linkedin_url': 'identity.linkedin_url',
+    'application_story': 'stories.application.example',
     'authorized': 'application.work_authorization.United States',
     'work_authorization.needs_sponsorship': 'application.visa_sponsorship.United States',
     'start_date': 'criteria.start_date', 'notice_period': 'application.notice_period',

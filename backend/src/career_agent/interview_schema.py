@@ -111,6 +111,9 @@ FIELDS.update(
     current_company=_field('Applications', 'Current company', 'Your employer, if any.'),
     salary_expectation=_field('Applications', 'Expected salary', 'Annual USD amount to report to employers, separate from your search minimum.', 'number', min=0, max=10000000, step=1),
     linkedin_url=_field('Applications', 'LinkedIn URL', 'Your public profile URL, if any.'),
+    application_story=_field('Applications', 'Application example',
+                             'Tell me about a rollout, technical problem or workflow you owned. '
+                             'What did you do, what tools did you use and what changed?'),
     picks=_field('Review pace', 'Jobs to review', 'I’ll save every match. Choose how many applications to prepare per day or week.', 'number', min=1, max=1000, step=1),
     period=_field('Review pace', 'Review period', 'Choose a daily or weekly target.', 'choice'),
 )
