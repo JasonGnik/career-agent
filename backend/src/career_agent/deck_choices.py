@@ -129,8 +129,7 @@ def needs_confirmation(field, answer):
 
 
 def choice_proposal(field, answer, evidence):
-    if (field.type not in CHOICE_TYPES or answer.get('source') == 'job_answer'
-            or not (field.required or answer.get('needs_review'))):
+    if field.type not in CHOICE_TYPES or not field.required or answer.get('source') == 'job_answer':
         return None
     if answer.get('value') or answer.get('source') == 'profile.previous_employers':
         return None

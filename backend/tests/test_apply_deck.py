@@ -547,6 +547,16 @@ def test_opening_card_drafts_prose_independently_of_review_flag(store, monkeypat
     assert not reviewed.get('draft_pending')
 
 
+def test_unanswered_optional_fields_do_not_hold_application_review(store):
+    optional = field('Would you like to receive news and updates?', 'boolean', required=False)
+    required = field('What dates did you attend this training program?', 'text')
+    store_axon_card(store, [optional, required])
+    card, = deck(store, SCOPE)['cards']
+    assert card['review_question_ids'] == [required.id]
+    assert card['answers'][optional.id]['value'] is None
+    assert card['missing'] == [[required.id]]
+
+
 def test_optional_prose_excludes_personal_and_conditional_questions():
     job = dict(company='Tracebit', description='Develop analytical software.')
     blank = Answer(needs_review=False).model_dump()
@@ -1443,7 +1453,9 @@ def test_saved_ashby_education_requires_school_and_worker_reads_the_selected_sch
     save_education({ASHBY_EDUCATION + '-isCurrent': 'No'})
     card, = deck(store, SCOPE)['cards']
     assert card['status'] == 'ready'
-    assert set(card['review_question_ids']) == {ASHBY_EDUCATION + '-startDate-' + unit for unit in ('month', 'year')}
+    assert card['review_question_ids'] == []
+    for unit in ('month', 'year'):
+        assert card['answers'][ASHBY_EDUCATION + '-startDate-' + unit]['value'] is None
     seen = {key: card['answers'][key]['value'] for key in card['review_question_ids']}
     approved = decide(store, SCOPE, 1, action='accept', version=card['version'], live=True, reviewed_answers=seen,
                       reviewed_snapshot=card['review_snapshot'])
@@ -2018,7 +2030,7 @@ def test_question_bank_counts_scoped_unanswered_labels_and_cli_order(store, monk
         fields = [question, field('First name', alternative_group='name'), field('Alternate name', alternative_group='name'),
                   memory, field('Hidden field', 'hidden'), field('Optional survey', survey=True, required=False)]
         if question.label == label:
-            fields += [field('PREFERRED  SHIFT? *'), field('Lunch preference', required=False)]
+            fields += [field('PREFERRED  SHIFT? *'), field('Lunch preference'), field('Optional feedback', required=False)]
         return fixture_schema(posting).model_copy(update={'fields': fields})
     enqueue_prep(store, SCOPE, 1)
     run = store.claim()
@@ -2565,7 +2577,8 @@ def test_approval_remembers_visible_proposals_and_skip_does_not(store, decision)
     alerts = field('Please email me about future job openings', 'boolean', required=False)
     job, _ = store_axon_card(store, [axon_fields()[0], requirement, city, alerts])
     card, = deck(store, SCOPE)['cards']
-    assert card['review_question_ids'] == [requirement.id, city.id, alerts.id]
+    assert card['review_question_ids'] == [requirement.id]
+    assert card['answers'][alerts.id]['value'] is None
     assert card['answers'][requirement.id]['value'] == 'Yes'
     assert card['answers'][requirement.id]['needs_review']
     assert not store.all(SCOPE, 'apply_answer')

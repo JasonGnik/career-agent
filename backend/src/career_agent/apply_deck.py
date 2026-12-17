@@ -495,6 +495,8 @@ def propose_review_choices(form, answers, candidate):
     filled = {field.alternative_group for field in form.fields
               if field.alternative_group and answers[field.id].get('value')}
     for field in form.fields:
+        if not field.required and answers[field.id].get('source') == CHOICE_PROPOSAL:
+            answers[field.id] = Answer(needs_review=False, reason='Optional field without a supported answer.').model_dump()
         if needs_confirmation(field, answers[field.id]) and answers[field.id].get('value'):
             answers[field.id]['needs_review'] = True
         if field.alternative_group in filled and not answers[field.id].get('value'):
@@ -1399,7 +1401,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-drafts-v2', profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-optional-v1', profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'

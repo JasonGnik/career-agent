@@ -1626,9 +1626,9 @@ def review_question_ids(fields, answers, letter_field_ids=()):
         answer = answers.get(key) or {}
         if field['type'] == 'hidden' or (field.get('alternative_group') in filled_groups and not answer.get('value')):
             continue
-        if not answer.get('value') and (field['required'] or answer.get('needs_review')):
+        if not answer.get('value') and (field['required'] or field.get('file_upload') and answer.get('needs_review')):
             questions.append(key)
-        elif answer.get('needs_review') and key not in letter_field_ids:
+        elif answer.get('value') and answer.get('needs_review') and key not in letter_field_ids:
             questions.append(key)
     return questions
 
