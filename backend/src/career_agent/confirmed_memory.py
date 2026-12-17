@@ -490,6 +490,7 @@ def _adjustments(q: str) -> Fact | None:
 
 RESIDENCE_COMPONENTS = {
     'city_state': ('city', 'state'),
+    'state_country': ('state', 'country'),
     'city_country': ('city', 'country'),
     'city_state_country': ('city', 'state', 'country'),
 }
@@ -498,25 +499,45 @@ _RESIDENCE = {
     'city': 'city', 'state': 'state', 'country': 'country',
     'city and state': 'city_state', 'city, state': 'city_state',
     'city and country': 'city_country', 'city, country': 'city_country',
+    'state and country': 'state_country', 'state, country': 'state_country',
     'city, state and country': 'city_state_country', 'city, state, country': 'city_state_country',
     'city, state, and country': 'city_state_country',
 }
 
 
+@lru_cache(maxsize=4096)
+def residence_key(label: str) -> str | None:
+    q = _wording(label)
+    if re.fullmatch(
+            r'where do you (?:currently )?(?:live|reside)\? please enter '
+            r'city, state/province/region(?: \(if applicable\))?, country', q):
+        return 'city_state_country'
+    q = re.sub(r'\? if your state is not on the list above, then it is not a state we currently hire in$', '', q)
+    q = re.sub(r'^where do i (currently )?(live|reside)$',
+               lambda m: 'where do you ' + (m[1] or '') + m[2], q)
+    if q == 'where you are located':
+        q = 'where are you located'
+    q = q.replace('city/state', 'city and state')
+    if residence := _residence(q):
+        return residence.intent
+    contact = _CONTACT_KEYS.get(q)
+    if contact and contact.intent in ('city', 'state', 'country', 'location'):
+        return contact.intent
+
+
 def _residence(q: str) -> Fact | None:
+    if re.fullmatch(r'where (?:do you (?:currently )?(?:live|reside)|'
+                    r'are you (?:currently )?(?:living|residing|located|based))', q):
+        return Fact('contact', 'location')
     q = re.sub(r"\s*&\s*", " and ", q)
     q = re.sub(r"^(?:what|which|in what|in which) (.+?) (?:do you (?:currently )?(?:live|reside)|"
                r"are you (?:currently )?(?:living|residing|based|located))(?: in)?$", r"current \1", q)
     q = re.sub(r"^(?:where (?:are you (?:currently )?(?:based|located|living|residing)|"
                r"do you (?:currently )?(?:live|reside))|(?:current )?location)\??[, ]+\((.+)\)$", r"current \1", q)
-    q = re.sub(r"^(.+) (?:of (?:current )?residence|(?:where |in which |that )?you (?:currently )?"
+    q = re.sub(r"^(?:current )?(.+) (?:of (?:current )?residence|(?:where |in which |that )?you (?:currently )?"
                r"(?:live|reside)(?: in)?)$", r"current \1", q)
-    if q.startswith('current ') or ',' in q or q == 'city and state':
-        if key := _RESIDENCE.get(q.removeprefix('current ')):
-            return Fact('contact', key)
-    if re.fullmatch(r"where (?:do you (?:currently )?(?:live|reside)|"
-                    r"are you (?:currently )?(?:living|residing|located|based))", q):
-        return Fact('contact', 'location')
+    if key := _RESIDENCE.get(q.removeprefix('current ')):
+        return Fact('contact', key)
 
 
 def _personal(q: str) -> Fact | None:
@@ -546,7 +567,6 @@ def _personal(q: str) -> Fact | None:
                              r"(undergraduate|graduate|high school|college) (?:gpa|grade point average)"
                              r"(?: (?:on a |\()([0-9.]+) scale\)?)?", q):
         return Fact('GPA', match[1] or '', stage=match[2], unit=match[3] or '')
-    return _residence(q)
 
 
 def _parse(q: str) -> Fact | None:
@@ -610,7 +630,11 @@ _CONTACT_KEYS = {phrase: Fact('contact', key) for key, phrases in _CONTACT.items
 
 @lru_cache(maxsize=4096)
 def question_family(label: str) -> Fact | None:
-    if len(label) > 600 or re.search(r"\b(?:not|never|without|except|unless|former|previous employer)\b", label, re.I):
+    if len(label) > 600:
+        return None
+    if key := residence_key(label):
+        return Fact('contact', key)
+    if re.search(r"\b(?:not|never|without|except|unless|former|previous employer)\b", label, re.I):
         return None
     q = _wording(label)
     if re.search(r"\b(?:from|with|at|by|for) (?:us|our|this)\b", q) and 'offer' in q:
