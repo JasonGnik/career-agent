@@ -799,6 +799,29 @@ test('slim deck preserves posting order and position after No and Yes, including
   }
 });
 
+test('newly prepared jobs can take the first position before review starts', async ({page}) => {
+  const older: Card = {finder_id:1, version:1, status:'ready', reason:'',
+    job:{company:'Studio', title:'Older job', location:'Remote', url:'https://jobs.lever.co/studio/1'},
+    form:{fields:[{id:'city', type:'text', label:'City', required:false, options:[]}]}, review_question_ids:['city']};
+  const fresh = {...older, finder_id:2, job:{...older.job, title:'Fresh job'}};
+  const newest = {...older, finder_id:3, job:{...older.job, title:'Newest job'}};
+  const cards = [older];
+  await page.route('**/api/apply-deck', route => route.fulfill({json:{cards, version:String(cards.length),
+    counts:{preparing:cards.length < 3 ? 1 : 0}, cost_usd:0, submit_enabled:false}}));
+  await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:String(cards.length)}}));
+  await page.goto('/apply');
+  const card = page.getByRole('article');
+  await expect(card.getByRole('heading', {name:'Older job'})).toBeVisible();
+  cards.unshift(fresh);
+  await expect(card.getByRole('heading', {name:'Fresh job'})).toBeVisible();
+  await card.getByRole('button', {name:'Application answers', exact:true}).click();
+  await card.getByRole('textbox', {name:'City'}).fill('Chicago');
+  cards.unshift(newest);
+  await expect(page.getByRole('button', {name:'All (3)'})).toBeVisible();
+  await expect(card.getByRole('heading', {name:'Fresh job'})).toBeVisible();
+  await expect(card.getByRole('textbox', {name:'City'})).toHaveValue('Chicago');
+});
+
 test('job review enables Yes when background preparation finishes', async ({page}) => {
   const card: Card = {finder_id: 5, version: 1, status: 'ready', reason: '', draft_pending: true,
     job: {company: 'Studio', title: 'Engineer', location: 'Remote', url: 'https://jobs.lever.co/studio/5'},

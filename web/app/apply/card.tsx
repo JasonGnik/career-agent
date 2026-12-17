@@ -89,8 +89,9 @@ function QuestionInstructions({description}: {description: string}) {
   </details>;
 }
 
-export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave, recruiter}: {
+export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave, recruiter, onEngage}: {
   canLeave?: Ref<() => boolean>; recruiter?: Lookup;
+  onEngage?: () => void;
   card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>
 }) {
   const [isLetter, setIsLetter] = useState(false);
@@ -221,7 +222,10 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     }
     setEdits(prev => ({...prev, [id]:value}));
   }
-  return <article data-career-screen tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}>
+  return <article data-career-screen tabIndex={-1} ref={article} className="graphite-card" aria-busy={busy}
+    onPointerDownCapture={onEngage} onFocusCapture={event => {
+      if (event.target !== event.currentTarget) onEngage?.();
+    }}>
     <DossierHeader job={card.job}/>
     {preparingAnswers && <p className="review-note" role="status">Preparing application answers…</p>}
     {preparation === 'failed' && <p className="review-note" role="alert">Answers couldn’t be prepared. You can enter them now.</p>}
