@@ -4,7 +4,6 @@
   min-height: 100svh;
 }
 .graphite button:disabled { opacity: .5; }
-.graphite dialog a { color: inherit; text-underline-offset: 3px; }
 .graphite .g-label, .graphite-spec dt {
   font: 500 12px/1.5 var(--font-mono), monospace;
   text-transform: uppercase;
@@ -15,7 +14,7 @@
 .graphite-filter button { min-height: 44px; border: 0; background: transparent; padding: 4px 9px; }
 .graphite-filter button[aria-pressed=true] { background: var(--color-ink); color: var(--color-bg); }
 .graphite-pauses {
-  background: var(--color-subtle); color: var(--color-ink); border-left: 3px solid var(--color-danger);
+  background: var(--color-subtle); color: var(--color-ink); border-left: 3px solid var(--color-ink);
   padding: 10px var(--side-pad);
   font-size: 15px; overflow-wrap: anywhere; max-height: 25svh; overflow: auto;
 }
@@ -79,13 +78,9 @@
 .graphite-extra-actions button { border: 0; border-bottom: 1px solid transparent; padding: 3px 0; background: none; }
 .graphite kbd { padding: 1px 5px; border: 1px solid currentColor; font: 500 11px/1.4 var(--font-mono), monospace; }
 .graphite-decision [role=alert] { margin-bottom: 8px; }
-.graphite-empty, .graphite-support { padding: 32px var(--side-pad); }
+.graphite-empty { padding: 32px var(--side-pad); }
 .graphite-empty h1 { font-size: 24px; font-weight: 500; }
-.graphite-support { display: grid; gap: 10px; padding-top: 14px; }
-.graphite-support h2 { margin-bottom: 7px; font-size: 22px; font-weight: 500; }
-.graphite-support h3 { font-size: 17px; font-weight: 500; }
-.graphite :is(.rv-approve,.rv-skip) { padding: 8px 14px; border: 1px solid var(--color-control-border); color: var(--color-ink); background: var(--color-surface); font: inherit; }
-.graphite-search { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 14px; }
+.graphite-search { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 14px; }
 .graphite-search button { padding: 6px 14px; border: 1px solid var(--color-muted); background: var(--color-surface); }
 
 .graphite { display: flex; flex-direction: column; --line: 1px solid var(--color-border); }
@@ -96,8 +91,9 @@
 }
 .graphite-queue span, .dossier-fit div div { display: flex; gap: 2px; }
 .graphite-queue i { width: 6px; height: 10px; background: var(--color-subtle); border: var(--line); }
+.graphite-queue i:has(~ .now) { background: var(--color-control-border); }
 .graphite-queue .now { background: var(--color-ink); }
-.graphite-queue button, .review-tools, .dossier-panel header button { border: none; background: none; padding: 4px; color: var(--color-muted); }
+.graphite-queue button, .dossier-panel header button { border: none; background: none; padding: 4px; color: var(--color-muted); }
 .graphite-queue button { font-size: 13px; min-width: 44px; color: var(--color-ink); }
 .graphite-deck { flex: 1; position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 16px; padding: 28px; }
 .graphite-card { width: min(760px, 100%); border: var(--line); background: var(--color-surface); overflow-wrap: anywhere; }
@@ -106,15 +102,13 @@
 .fill-progress span, .fill-progress p { color: var(--color-muted); }
 .fill-progress a { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: 3px; }
 .graphite-card:focus { outline: none; }
-.graphite dialog { width: min(760px,95%); background: var(--color-surface); border: var(--line); color: inherit; }
-.graphite dialog::backdrop { background: #000a; }
-.graphite dialog > button { display: block; margin: 0 0 10px auto; }
-.review-note { padding: 6px var(--side-pad); color: var(--tracker-applied); font-size: 13px; border-bottom: var(--line); }
+.review-note { padding: 6px var(--side-pad); color: var(--color-copy); font-size: 13px; border-bottom: var(--line); }
 .review-hint { flex-wrap: wrap; justify-content: center; gap: 16px; }
-.review-hint span + span { color: #888; }
-.dossier-heading { display: grid; grid-template-columns: 1fr auto; column-gap: 24px; padding: 28px var(--side-pad) 24px; border-bottom: var(--line); }
+.review-hint a { color: var(--color-copy); }
+.dossier-heading { display: grid; grid-template-columns: minmax(0,1fr); column-gap: 24px; padding: 28px var(--side-pad) 24px; border-bottom: var(--line); }
+.dossier-heading:has(.dossier-fit) { grid-template-columns: minmax(0,1fr) auto; }
 .dossier-heading h1 { grid-column: 1; margin: 8px 0 12px; font: 500 32px/38px var(--font-body); letter-spacing: -.02em; }
-.dossier-meta { display: flex; flex-wrap: wrap; row-gap: 6px; color: var(--color-copy); font: 400 13px/16px var(--font-mono),monospace; }
+.dossier-meta { grid-column: 1; align-items: center; display: flex; flex-wrap: wrap; row-gap: 6px; color: var(--color-copy); font: 400 13px/16px var(--font-mono),monospace; }
 .dossier-meta span + span { margin-left: 10px; padding-left: 10px; border-left: var(--line); }
 .dossier-meta b, .dossier-count b { font-weight: 500; color: var(--color-ink); }
 .dossier-fit { grid-area: 1 / 2 / 4; align-self: end; display: flex; gap: 12px; align-items: center; }
@@ -123,11 +117,28 @@
 .dossier-fit .g-label, .dossier-chips .matched b { color: var(--color-success); }
 .dossier-fit i { width: 6px; height: 6px; background: var(--color-subtle); margin-top: 5px; }
 .dossier-fit i.on { background: var(--color-success); }
-.dossier-body { position: relative; min-height: 298px; }
+.dossier-body { position: relative; }
+.dossier-meta span.company-warning { border: var(--line); padding: 2px 7px; color: var(--color-ink); background: var(--color-subtle); }
+.dossier-util small { display: block; color: var(--color-ink); font: 500 12px/1.4 var(--font-body); }
+.draft-note { font-size: 14px; font-weight: 500; margin-bottom: 8px; }
+.skip-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.skip-chips button { color: var(--color-copy); font: 500 12px/18px var(--font-mono); border: var(--line); padding: 5px 10px; }
+@media (max-width: 760px) {
+  .skip-chips { order: 3; width: 100%; }
+  .skip-chips button { min-height: 44px; flex: 1; padding-inline: 4px; }
+}
+@media (min-width: 761px) {
+  .graphite-deck::before, .graphite-deck::after {
+    content: ""; position: absolute; inset: 12px 12px auto; height: 14px; pointer-events: none;
+    border-inline: 1px solid #777;
+    background: linear-gradient(#777,#777) left top / 13px 1px no-repeat, linear-gradient(#777,#777) right top / 13px 1px no-repeat;
+  }
+  .graphite-deck::after { inset: auto 12px 12px; transform: rotate(180deg); }
+}
 .dossier-row { display: grid; grid-template-columns: 112px 1fr 48px; padding: 20px var(--side-pad); }
 .dossier-row + .dossier-row { border-top: var(--line); }
 .dossier-row h2 { padding-top: 5px; }
-.dossier-row p { grid-column: 2/-1; color: var(--color-copy); line-height: 24px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.dossier-row p { grid-column: 2/-1; color: var(--color-copy); line-height: 24px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .dossier-count { text-align: right; font: 500 13px/28px var(--font-mono),monospace; color: var(--color-muted); }
 .dossier-chips, .dossier-chips > span { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .dossier-chips > span:not(.graphite-detail) { min-height: 28px; padding: 4px 10px; border: var(--line); font: 500 13px/18px var(--font-body); color: var(--color-muted); }
@@ -141,7 +152,7 @@
 .saved-answer { padding: 6px 0; border-top: var(--line); color: var(--color-copy); }
 .saved-answer span:last-child { max-width: 64%; text-align: right; }
 .graphite-extra-actions { position: sticky; bottom: 0; padding-block: 6px; background: var(--color-surface); }
-.dossier-util { display: grid; grid-template-columns: repeat(2,1fr); border-top: var(--line); }
+.dossier-util { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-top: var(--line); }
 .dossier-util button { border: 0; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; color: var(--color-copy); font: 500 13px/1.3 var(--font-body); }
 .dossier-util button + button { border-left: var(--line); }
 .dossier-util button[aria-pressed=true] { background: var(--color-subtle); color: var(--color-ink); text-decoration: underline; text-underline-offset: 5px; }
@@ -152,14 +163,11 @@
 .graphite-buttons > button { height: 48px; padding: 0 18px; display: inline-flex; align-items: center; gap: 10px; font: 500 15px/1 var(--font-body); }
 .graphite-buttons kbd { opacity: .6; }
 .graphite-buttons .graphite-yes { margin-left: auto; background: var(--color-ink); border: none; color: var(--color-bg); padding: 0 22px; font-weight: 600; }
-.decision-help { flex: 1; color: var(--color-muted); font-size: 13px; text-align: center; min-width: min(120px, 32%); }
-.optional-skip { padding: 4px 0; min-height: 44px; color: var(--color-muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; }
 @media (max-width: 1300px) {
   .graphite-queue i { display: none; }
 }
 @media (max-width: 760px) {
   .graphite { --side-pad: 14px; }
-  .dossier-body { min-height: 320px; }
   .review-hint span + span, .dossier-util kbd, .graphite-buttons kbd { display: none; }
   .graphite-filter { order: 3; }
   .graphite-filter button { padding-inline: 5px; }
@@ -173,9 +181,10 @@
   .dossier-meta span + span { margin-left: 6px; padding-left: 6px; }
   .dossier-row { grid-template-columns: 1fr auto; padding-block: 12px; gap: 6px; }
   .dossier-row h2 { padding: 0; }
-  .dossier-row p, .dossier-chips { grid-column: 1/-1; font-size: 14px; line-height: 20px; -webkit-line-clamp: 4; }
+  .dossier-row p, .dossier-chips { grid-column: 1/-1; font-size: 14px; line-height: 20px; -webkit-line-clamp: 3; }
   .dossier-count { grid-area: 1 / 2; line-height: 18px; }
   .dossier-chips > span:not(.graphite-detail) { padding-inline: 6px; font-size: 12px; }
+  .dossier-util small { font-size: 11px; }
   .dossier-util button { font-size: 12px; padding: 4px; }
   .graphite-decision { padding: 10px; }
   .graphite .review-hint > span:last-child:not(:first-child) { display: none; }
@@ -188,7 +197,7 @@
 }
 @media (min-width: 761px) {
   .graphite-questions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dossier-body > [aria-hidden] { display: grid; min-height: inherit; grid-template-rows: auto 1fr 1fr; }
+  .dossier-body:has(.dossier-panel) { min-height: 298px; }
 }
 .graphite-extra-actions { border-top: var(--line); color: var(--color-copy); font-size: 13px; }
 .dossier-panel .fact-drafts button { padding-block: 7px; line-height: 18px; }
@@ -213,59 +222,15 @@
   .dossier-heading { padding-block: 14px; }
   .dossier-heading h1 { margin-block: 5px 8px; font-size: 27px; line-height: 30px; }
   .dossier-row { padding-block: 12px; }
-  .dossier-body { min-height: 244px; }
+  .dossier-body:has(.dossier-panel) { min-height: 244px; }
   .graphite-decision { padding-block: 10px; }
 }
 
-.weekly-target, .weekly-target form {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
-  max-width: 100%; color: var(--color-copy);
-}
-.weekly-target :is(button, input) { min-height: 34px; padding: 5px 9px; }
-.weekly-target input { width: 10ch; font-size: 16px; color: var(--color-ink); }
-.weekly-target [role=alert] { color: var(--color-danger); }
-@media (max-width: 760px) {
-  .weekly-target :is(button, input) { min-height: 44px; }
-}
-
-.graphite-buttons > button, .graphite .review-tools, .graphite-queue button { min-height: 44px; }
-.graphite .review-tools { padding-inline: 10px; color: var(--color-ink); }
+.graphite-buttons > button, .graphite-queue button { min-height: 44px; }
 .graphite-empty { width: min(100%, 640px); text-align: center; }
 .graphite-empty h1 { font-size: clamp(28px, 4vw, 42px); letter-spacing: -.04em; line-height: 1.15; margin: 16px 0; }
-.graphite-empty p, .graphite-support p, .setup-status { color: var(--color-muted); }
+.graphite-empty p { color: var(--color-muted); }
 .graphite-empty a { margin-top: 24px; }
-.graphite .review-setup { padding: 0; background: var(--color-bg); max-height: 90dvh; }
-.review-setup > header, .setup-status, .answer-groups dl div {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
-}
-.review-setup > header {
-  padding: 12px var(--side-pad); justify-content: space-between;
-  position: sticky; top: 0; background: var(--color-surface); border-bottom: var(--line); z-index: 2;
-}
-.review-setup > header button, .graphite-search button, .intake-controls button {
-  border: var(--line); padding: 8px 14px; min-height: 44px;
-}
-.setup-status, .graphite-support p { font-size: 14px; }
-.graphite .setup-status a { text-decoration: none; color: var(--color-ink); padding-block: 10px; }
-.graphite-search { padding-block: 0 12px; font-size: 14px; }
-.graphite-search :empty { display: none; }
-.graphite-support, .graphite-support > *, .intake-controls :is(input,select,textarea) { min-width: 0; }
-.answer-groups details { background: var(--color-surface); padding: 6px 18px; border: var(--line); }
-.answer-groups summary { padding-block: 14px; }
-.answer-groups h3 { margin-top: 16px; }
-.answer-groups dl { margin: 8px 0; }
-.answer-groups dl div { border-top: var(--line); align-items: baseline; padding: 10px 0; font-size: 14px; }
-.answer-groups dt { color: var(--color-muted); flex: 1; }
-.answer-groups dd { margin: 0; flex: 1.3; overflow-wrap: anywhere; }
-.answer-groups .apply-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 0; gap: 0 16px; }
-.answer-groups .intake-row { min-width: 0; align-content: end; border: 0; padding: 6px 0 14px; }
-.answer-groups .intake-row:has(textarea) { grid-column: 1/-1; }
-.answer-groups label { font-size: 14px; color: var(--color-copy); font-weight: 400; }
-.intake-controls :is(input,select,textarea) { background: var(--color-bg); border: var(--line); min-height: 44px; }
-.intake-controls button { color: var(--color-ink); margin: 0; text-decoration: none; }
 @media (max-width: 760px) {
-  .answer-groups .apply-fields { grid-template-columns: 1fr; }
-  .graphite-filter button { padding-inline: 5px; }
   .graphite-queue { font-size: 11px; }
-  .graphite-decision { position: sticky; bottom: 0; }
 }

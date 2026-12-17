@@ -48,9 +48,9 @@ test('the resting dossier summarizes evidence and keeps individual answers priva
   assert.match(html, /Build reports with customers\..*Required.*SQL.*Preferred.*Python/);
   assert.match(html, /aria-describedby=.*role="tooltip".*SQL required.*SQL in résumé/);
   assert.match(html, /Python preferred.*No Python experience/);
-  assert.match(html, /Application answers.*Job posting/);
+  assert.match(html, /Application answers.*1 draft · Review or edit.*Missing facts.*Job posting/);
   assert.doesNotMatch(html, /Prior application activity|Up to 25%|Alex|reporting tools|weekends|Arbitration agreement/);
-  assert.match(html, /No <kbd.*Yes <kbd.*Skip with reason/);
+  assert.match(html, /No <kbd.*Yes — Dry run <kbd/);
 });
 
 test('pipeline keeps dry runs and approved fills separate from submissions', () => {

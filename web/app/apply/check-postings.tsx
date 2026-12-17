@@ -2,13 +2,12 @@ import { useState } from 'react';
 import { api } from '../api';
 import { searchPath } from '../finder/search-path';
 
-export function CheckPostings({refresh, canRefresh, searching, searchId}: {
-  refresh: () => Promise<void>; canRefresh?: () => boolean; searching?: boolean; searchId?: string;
+export function CheckPostings({refresh, searching, searchId}: {
+  refresh: () => Promise<void>; searching?: boolean; searchId?: string;
 }) {
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState('');
   async function checkQueue() {
-    if (canRefresh && !canRefresh()) return;
     setChecking(true);
     try {
       const {counts} = await api<{counts:Record<string,number>}>(searchPath('/apply-deck/freshness', searchId), {method:'POST'});

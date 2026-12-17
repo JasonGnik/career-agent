@@ -14,7 +14,7 @@ test('No refreshes review order and explains how skips changed the rank score', 
     form: {fields: [{id: 'city', type: 'text', label: 'City', required: false, options: []}]},
     job: {company: 'Studio', title, location: 'Remote', url: 'https://jobs.lever.co/studio/' + i, overall: 79},
   }));
-  let refill = {id:'refill', status:'running', pool_count:2, target_count:6};
+  const refill = {id:'refill', status:'running', pool_count:2, target_count:6};
   await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:refill.status}}));
   await page.route('**/api/apply-deck', route => route.fulfill({json: {
     cards, counts: {}, cost_usd: 0, unprepared: 0, submit_enabled: false, version:refill.status,
@@ -30,15 +30,11 @@ test('No refreshes review order and explains how skips changed the rank score', 
   await page.goto('/apply');
   const posting = page.getByRole('article');
   await expect(posting.getByRole('heading', {name: 'Data Analyst'})).toBeVisible();
-  await expect(posting.getByText('Level unknown')).toBeVisible();
+  await expect(page.getByRole('button', {name:'Review tools'})).toHaveCount(0);
   await page.getByRole('button', {name: 'No', exact: true}).click();
+  await expect(page.getByRole('button', {name:'Bad fit'})).toBeVisible();
+  await page.keyboard.press('n');
   await expect(posting.getByRole('heading', {name: 'Designer'})).toBeVisible();
-  await page.getByRole('button', {name:'Review tools'}).click();
-  await expect(page.getByText(/2 of 6 found/)).toBeVisible();
-  refill = {...refill, status:'completed', pool_count:5};
-  await expect(page.getByText('Search complete · 5 of 6 found')).toBeVisible();
-  await expect(page.getByRole('button', {name:'Find with saved criteria'})).toBeEnabled();
-  await page.keyboard.press('Escape');
   await page.getByRole('button', {name: 'Next card'}).click();
   await expect(posting.getByRole('heading', {name: 'Data Analyst II'})).toBeVisible();
   await page.keyboard.press('j');
@@ -57,10 +53,9 @@ test('the review card explains its level and can skip a job as Too senior', asyn
   await page.route('**/api/apply-deck/5/decision', route => route.fulfill({json: {}}));
   await page.goto('/apply');
   await expect(page.getByText('Mid-Senior · title says Group')).toBeVisible();
-  await page.getByRole('button', {name: 'Skip with reason'}).click();
-  await page.getByRole('button', {name: 'Too senior'}).click();
+  await page.getByRole('button', {name: 'No'}).click();
   const decision = page.waitForRequest('**/api/apply-deck/5/decision');
-  await page.getByRole('button', {name: 'Confirm skip', exact: true}).click();
+  await page.getByRole('button', {name: 'Too senior', exact: true}).click();
   expect((await decision).postDataJSON()).toMatchObject({action: 'reject', note: 'Too senior'});
 });
 
@@ -231,8 +226,7 @@ test('Workday email verification displays the pause and resumes without a second
   });
   await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:card.status}}));
   await page.goto('/apply');
-  await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Yes',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Yes — Dry run',exact:true})).toHaveCount(0);
   await expect(page.getByRole('alert').filter({hasText:'Verification required'})).toContainText(reason);
   card.status = 'filling';
   card.reason = '';
@@ -265,11 +259,13 @@ test('Workday opens on Yes and returns a question after the remaining cards', as
     return r.fulfill({json:{}});
   });
   await page.goto('/apply');
-  await expect(page.getByText('Live submission enabled')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Yes — Apply'})).toBeVisible();
   await expect(page.getByText('Workday questions open after Yes')).toBeVisible();
   await page.getByRole('button',{name:'Yes — Apply',exact:true}).click();
   await expect(page.locator('article')).toContainText('Second role');
   await page.getByRole('button',{name:'No',exact:true}).click();
+  await expect(page.getByRole('button', {name:'Bad fit'})).toBeVisible();
+  await page.keyboard.press('n');
   await expect(page.getByText('Your application tab is open.',{exact:false})).toBeVisible();
   await page.getByRole('button',{name:'Answer later'}).click();
   await page.getByRole('button',{name:'Application answers',exact:true}).click();
@@ -312,10 +308,6 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
     return route.fulfill({json:{cards,counts:{},cost_usd:.02,unprepared:0,submit_enabled:false}});
   });
   await page.goto('/apply');
-  await expect(page.getByText('DRY RUN — submit disabled')).toBeVisible();
-  await page.getByRole('button',{name:'Review tools'}).click();
-  await expect(page.getByText('Dry run uses placeholder attachments')).toBeVisible();
-  await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Job posting',exact:true}).click();
   await expect(page.getByText('1 of 2')).toBeInViewport();
   const posting = page.getByRole('region',{name:'Job posting'});
@@ -326,7 +318,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await expect(proposal.getByRole('heading',{name:'City'})).toBeVisible();
   await expect(posting).toBeHidden();
   await expect(page.getByRole('region',{name:'Application pipeline'})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Yes',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Yes — Dry run',exact:true})).toBeDisabled();
   await expect(proposal.getByRole('heading',{name:'Travel availability'})).toBeVisible();
   await proposal.getByText('Review notes', {exact:true}).last().click();
   await expect(page.getByText(/Needs your answer: Check the trip frequency/)).toBeVisible();
@@ -338,11 +330,14 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await proposal.getByRole('button',{name:'Back to questions'}).click();
   await proposal.getByRole('textbox', {name:'City', exact:true}).fill('Sample City');
   await expect(page.getByRole('meter')).toHaveCount(0);
-  await page.getByRole('button',{name:'Yes',exact:true}).click();
+  await page.getByRole('button',{name:'Yes — Dry run',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Engineer'})).toBeVisible();
   await expect(page.getByText('1 of 1')).toBeInViewport();
   await expect(proposal.getByRole('textbox', {name:'Cover letter', exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'No',exact:true}).click();
+  await expect(page.getByRole('button', {name:'Bad fit'})).toBeVisible();
+  await page.keyboard.press('n');
+  await page.keyboard.press('n');
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
   expect(note).toBe('');
   await page.goto('/apply/activity');
@@ -413,7 +408,8 @@ test('a prepared Greenhouse card shows every review question and the decision in
   await page.goto('/apply');
   const proposal = page.getByRole('region', {name:'Proposed application'});
   await expect(page.getByText('1 of 1')).toBeInViewport();
-  await page.keyboard.press('a');
+  await page.getByRole('button', {name:/1 draft · Review or edit/}).click();
+  await expect(proposal.getByText(/We drafted this answer/)).toBeVisible();
   const responses = proposal.getByRole('textbox', {name:'Why this company?'});
   await expect(responses).toHaveValue('I built a reporting tool.');
   await expect(responses).toBeInViewport();
@@ -462,40 +458,16 @@ test('review activity separates dry runs, unconfirmed attempts and confirmed sub
   await expect(page.getByText(/Sample Studio · Engineer · Ashby · Submitted/)).toBeVisible();
 });
 
-test('edit intake and copy a manual iCIMS proposal without submitting', async ({page, context}) => {
+test('copy a manual iCIMS proposal without submitting', async ({page, context}) => {
   const card = {finder_id:5, status:'unsupported', reason:'Manual', job:{company:'Manual Studio', title:'Engineer',
     location:'Chicago', ats:'icims', url:'https://manual.icims.com/jobs/42'}};
-  const saved = {email: 'sample@example.invalid', template: 'Dear {company}'};
   await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{cards:[card], pipeline:[card], counts:{},
     cost_usd:0, unprepared:0, submit_enabled:false}}));
-  await page.route('**/api/apply-deck/intake', r => {
-    if (r.request().method() === 'POST') {
-      const {id, value} = r.request().postDataJSON() as {id: keyof typeof saved; value: string};
-      expect(value).not.toEqual(saved[id]);
-      saved[id] = value;
-      return r.fulfill({json:{value}});
-    }
-    return r.fulfill({json:{answers:[{id:'email', label:'Email', value:saved.email}], template:saved.template}});
-  });
   await page.route('**/api/apply-deck/5/manual-materials', r => r.fulfill({json:{
-    letter:saved.template.replace('{company}', 'Manual Studio'), answers:{Email:saved.email},
+    letter:'Hello Manual Studio', answers:{Email:'changed@example.invalid'},
   }}));
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/apply');
-  await page.getByRole('button',{name:'Review tools'}).click();
-  await expect(page.getByLabel('Email', {exact:true})).toHaveValue('sample@example.invalid');
-  await page.getByLabel('Email', {exact:true}).press('Enter');
-  await page.getByLabel('Email', {exact:true}).fill('changed@example.invalid');
-  await page.getByRole('button',{name:'Save Email',exact:true}).click();
-  await expect(page.getByText('Saved', {exact:true})).toBeVisible();
-  await page.getByLabel('Cover letter template', {exact:true}).fill('Hello {company}');
-  await page.getByRole('button',{name:'Save Cover letter template',exact:true}).click();
-  await expect(page.getByText('Saved', {exact:true})).toHaveCount(2);
-  await page.reload();
-  await page.getByRole('button',{name:'Review tools'}).click();
-  await expect(page.getByLabel('Email', {exact:true})).toHaveValue('changed@example.invalid');
-  await expect(page.getByLabel('Cover letter template', {exact:true})).toHaveValue('Hello {company}');
-  await page.getByRole('button', {name:'Close', exact:true}).click();
   await page.getByRole('link', {name:/1 for manual review/}).click();
   const row = page.locator('details').filter({has: page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true})});
   await expect(row.locator('summary')).toContainText('Open the posting on iCIMS and complete the form manually.');
@@ -533,7 +505,7 @@ test('save an answer without approving, then skip with a reason', async ({page})
       card.answers!.city.value = body.edits.city;
       card.review_question_ids = [];
     } else {
-      expect(body.note).toBe('Location · Too far');
+      expect(body.note).toBe('Location');
       card.status = 'rejected_by_user';
     }
     return r.fulfill({json:{status:card.status}});
@@ -545,10 +517,8 @@ test('save an answer without approving, then skip with a reason', async ({page})
   await expect(page.getByRole('button', {name:'Save edits'})).toHaveCount(0);
   await page.getByRole('button',{name:'Application answers',exact:true}).click();
   await expect(page.getByRole('heading', {name:'No questions need your answer'})).toBeVisible();
-  await page.getByRole('button', {name:'Skip with reason'}).click();
+  await page.getByRole('button', {name:'No'}).click();
   await page.getByRole('button', {name:'Location', exact:true}).click();
-  await page.getByLabel('Optional note').fill('Too far');
-  await page.getByRole('button', {name:'Confirm skip'}).click();
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
   await page.goto('/apply/activity');
   await expect(page.getByRole('heading', {name:'Skipped (1)'})).toBeVisible();
@@ -597,11 +567,10 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(page.getByRole('heading', {name:'No jobs to review.'})).toBeVisible();
   await expect(page.getByText('An old job')).toHaveCount(0);
   await expect(page.getByRole('meter')).toHaveCount(0);
-  const yes = page.getByRole('button', {name:'Yes', exact:true});
+  const yes = page.getByRole('button', {name:'Yes — Dry run', exact:true});
   await expect(yes).toHaveCount(0);
   releasePrep();
   await expect(page.getByText('Preparing your applications…')).toBeVisible();
-  await page.getByRole('button',{name:'Review tools'}).click();
   await expect(yes).toHaveCount(0);
   const find = page.getByRole('button', {name:'Find with saved criteria'});
   await Promise.all([page.waitForResponse('**/api/apply-deck'), find.click()]);
@@ -609,9 +578,6 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(page.getByText('Searching with your saved criteria… · 72 of 100 found')).toBeVisible();
   searchStatus = 'completed';
   cards.splice(0, 1, first, makeCard(2,'Engineer'), makeCard(3,'Analyst'));
-  await expect(find).toBeEnabled();
-  await expect(page.getByText('Search complete · 100 of 100 found')).toBeVisible();
-  await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', {name:'Designer', exact:true})).toBeVisible();
   await page.locator('article[aria-busy]').focus();
   await page.keyboard.press('a');
@@ -621,6 +587,7 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(page.getByText('1 of 2')).toBeVisible();
   await yes.click();
   await expect(page.getByRole('heading',{name:'Analyst',exact:true})).toBeVisible();
+  await page.keyboard.press('n');
   await page.keyboard.press('n');
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
   await page.goto('/apply/activity');
@@ -662,7 +629,8 @@ test('manual application shows answers when background preparation finishes', as
 test('dossier toggles details, keeps shortcuts out of drafts and sends the chosen skip reason', async ({page}) => {
   const card: Card = {finder_id:8, version:1, status:'needs_you', reason:'',
     job:{company:'Studio', title:'Builder', location:'Chicago; Atlanta; Boston', url:'https://jobs.lever.co/studio/8',
-      brief:'Build client applications.', overall:88, required_skills:[{label:'SQL',status:'matched', evidence:'Write SQL queries.',reason:'SQL on résumé.'}, {label:'Python',status:'gap',evidence:'Use Python.',reason:'Missing Python experience.'}],
+      duplicate_company:true, company_history_tags:['Another active card at this company'],
+      brief:'Build client applications.', score:88, rank_score:80, required_skills:[{label:'SQL',status:'matched', evidence:'Write SQL queries.',reason:'SQL on résumé.'}, {label:'Python',status:'gap',evidence:'Use Python.',reason:'Missing Python experience.'}],
       preferred_skills:[{label:'Design',status:'neutral',evidence:'Design is a plus.',reason:'No verified design work.'}]},
     form:{fields:[{id:'story', label:'Describe a project', type:'textarea', required:true, options:[]}]},
     review_question_ids:['story']};
@@ -677,6 +645,8 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
     return r.fulfill({json:{}});
   });
   await page.goto('/apply');
+  await expect(page.getByText('88%', {exact:true})).toBeVisible();
+  await expect(page.getByText('Another active card at this company')).toBeVisible();
   await expect(page.getByRole('region',{name:'Required'})).toContainText('1/2');
   await expect(page.getByRole('button',{name:'Salary',exact:true})).toHaveCount(0);
   const tip = page.getByRole('tooltip');
@@ -720,9 +690,8 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   await expect(page.getByRole('region',{name:'Job posting'})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('region',{name:'Job posting'})).toHaveCount(0);
-  await page.getByRole('button',{name:'Skip with reason',exact:true}).click();
+  await page.getByRole('button',{name:'No',exact:true}).click();
   await page.getByRole('button',{name:'Salary',exact:true}).click();
-  await page.getByRole('button',{name:'Confirm skip',exact:true}).click();
   await expect.poll(() => decisions).toEqual([expect.objectContaining({action:'reject',note:'Salary'})]);
 });
 
@@ -781,9 +750,10 @@ test('slim deck preserves posting order and position after No and Yes, including
   await expect(page.locator('article h1')).toHaveText('Job 2');
   expect(reads).toBe(1);
   for (const [key,title] of [['n','Job 3'],['y','Job 4']]) {
+    if (key === 'n') await page.keyboard.press('n');
     await page.keyboard.press(key);
     await expect(page.locator('article h1')).toHaveText(title);
-    if (key === 'n') await expect(page.getByText('Unscored', {exact:true})).toBeVisible();
+    if (key === 'n') await expect(page.locator('.dossier-fit')).toHaveCount(0);
     await expect(page.locator('.graphite-queue')).toContainText('2 of');
   }
 });
@@ -831,7 +801,7 @@ test('job review enables Yes when background preparation finishes', async ({page
   await page.goto('/apply');
   await expect(page.getByText('Preparing application answers…', {exact:true})).toBeVisible();
   await expect(page.getByRole('button', {name:/draft answers/i})).toHaveCount(0);
-  const yes = page.getByRole('button', {name:'Yes', exact:true});
+  const yes = page.getByRole('button', {name:'Yes — Dry run', exact:true});
   await expect(yes).toBeDisabled();
   await expect(page.getByRole('button', {name:'No', exact:true})).toBeEnabled();
   await expect.poll(() => drafts).toBe(1);
@@ -863,7 +833,7 @@ test('the review page shows the approved form as it fills', async ({page}) => {
     return r.fulfill({json:{status:'filling'}});
   });
   await page.goto('/apply');
-  await page.getByRole('button',{name:'Yes',exact:true}).click();
+  await page.getByRole('button',{name:'Yes — Dry run',exact:true}).click();
   const progress = page.getByRole('region',{name:'Last approved application'});
   await expect(progress).toContainText('Filling the application');
   await expect(page.getByRole('article')).toContainText('Next Studio');
@@ -876,134 +846,12 @@ test('the review page shows the approved form as it fills', async ({page}) => {
   await expect(progress).toContainText('First Studio');
 });
 
-test('editing the weekly target explains that it removes the interview’s daily limit', async ({page}) => {
-  const weekly: {limit:number; revision:number; daily_limit?:number} = {limit:70, revision:3, daily_limit:10};
-  await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:'a'}}));
+test('Review links directly to the profile target', async ({page}) => {
   await page.route('**/api/apply-deck', route => route.fulfill({json:{
-    cards:[], counts:{}, unprepared:0, cost_usd:0, submit_enabled:false, version:'a',
-    weekly:{...weekly, monday:'2026-12-07', found:1, picked:1},
+    cards:[], counts:{}, unprepared:0, cost_usd:0, submit_enabled:false,
+    weekly:{limit:70, revision:3, monday:'2026-12-07', found:1, picked:1},
   }}));
-  await page.route('**/api/apply-deck/weekly-target', route => {
-    delete weekly.daily_limit;
-    weekly.limit = 100;
-    weekly.revision++;
-    return route.fulfill({json:weekly});
-  });
   await page.goto('/apply');
-  await expect(page.getByText('10 per day')).toBeVisible();
-  await page.getByRole('button', {name:'Edit weekly target'}).click();
-  await expect(page.getByText(/removes the daily limit/)).toBeVisible();
-  await page.getByRole('spinbutton', {name:'Weekly target'}).fill('100');
-  await page.getByRole('button', {name:'Save', exact:true}).click();
-  await expect(page.getByText(/1 of 100 picked/)).toBeVisible();
-  await expect(page.getByText(/10 per day/)).toHaveCount(0);
-});
-
-for (const width of [1280, 390]) {
-  test(`weekly target preserves picks, handles failed saves and fits at ${width}px`, async ({page}) => {
-    await page.setViewportSize({width, height: 844});
-    const weekly = {monday:'2026-12-07', found:1104, picked:1081, limit:100, revision:7};
-    let attempts = 0;
-    let release!: () => void;
-    const pending = new Promise<void>(resolve => { release = resolve; });
-    await page.route('**/api/apply-deck/version', route => route.fulfill({json:{version:'a'}}));
-    await page.route('**/api/apply-deck', route => route.fulfill({json:{
-      cards:[], counts:{}, unprepared:23, cost_usd:0, submit_enabled:false, weekly, version:'a',
-    }}));
-    await page.route('**/api/apply-deck/weekly-target', async route => {
-      expect(route.request().method()).toBe('PUT');
-      expect(route.request().postDataJSON()).toEqual({limit:5, revision:7});
-      if (++attempts === 1) return route.fulfill({status:500, json:{}});
-      await pending;
-      weekly.limit = 5;
-      weekly.revision++;
-      weekly.picked++;
-      return route.fulfill({json:{limit:5, revision:weekly.revision}});
-    });
-    async function fits() {
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    }
-    await page.goto('/apply');
-    const edit = page.getByRole('button', {name:'Edit weekly target'});
-    const input = page.getByRole('spinbutton', {name:'Weekly target', exact:true});
-    const save = page.getByRole('button', {name:'Save', exact:true});
-    const cancel = page.getByRole('button', {name:'Cancel', exact:true});
-    await expect(page.getByText('1104 found · 1081 of 100 picked this week')).toBeVisible();
-    await fits();
-    await edit.click();
-    await expect(input).toHaveAttribute('inputmode', 'numeric');
-    await input.fill('0');
-    await save.click();
-    await expect(page.locator('.weekly-target').getByRole('alert')).toContainText('positive whole number');
-    await cancel.click();
-    await edit.click();
-    await expect(input).toHaveValue('100');
-    await input.fill('5');
-    await save.click();
-    await expect(page.locator('.weekly-target').getByRole('alert')).toContainText('Could not save');
-    await fits();
-    await save.click();
-    await expect(input).toBeDisabled();
-    await expect(cancel).toBeDisabled();
-    await expect(page.getByRole('button', {name:/Saving/})).toBeDisabled();
-    await fits();
-    release();
-    const result = page.getByText('1104 found · 1082 of 5 picked this week');
-    await expect(result).toBeVisible();
-    await page.reload();
-    await expect(result).toBeVisible();
-    expect(attempts).toBe(2);
-  });
-}
-
-test('weekly target rejects a stale tab after polling and requires reopening to retry', async ({page, context}) => {
-  const second = await context.newPage();
-  const weekly = {monday:'2026-12-07', found:4, picked:0, limit:100, revision:0};
-  const writes: unknown[] = [];
-  await context.route('**/api/apply-deck/version', route =>
-    route.fulfill({json:{version:String(weekly.revision)}}));
-  await context.route('**/api/apply-deck', route => route.fulfill({json:{
-    cards:[], counts:{}, unprepared:4, cost_usd:0, submit_enabled:false, weekly, version:String(weekly.revision),
-  }}));
-  await context.route('**/api/apply-deck/weekly-target', route => {
-    const body = route.request().postDataJSON();
-    writes.push(body);
-    if (body.revision !== weekly.revision) return route.fulfill({status:409, json:{detail:'Target changed'}});
-    weekly.limit = body.limit;
-    weekly.revision++;
-    return route.fulfill({json:{limit:weekly.limit, revision:weekly.revision}});
-  });
-  await second.route('**/api/apply-deck/missing-facts*', r => r.fulfill({json:{facts:[]}}));
-  await second.route('**/api/applications/history', r => r.fulfill({json:{applications:[]}}));
-  await second.route('**/api/apply-deck/intake', r => r.fulfill({json:{answers:[], template:''}}));
-
-  for (const tab of [page, second]) {
-    await tab.goto('/apply');
-    await tab.getByRole('button', {name:'Edit weekly target'}).click();
-    await expect(tab.getByRole('spinbutton', {name:'Weekly target'})).toHaveValue('100');
-  }
-  const input = second.getByRole('spinbutton', {name:'Weekly target'});
-  const save = second.getByRole('button', {name:'Save', exact:true});
-  const edit = second.getByRole('button', {name:'Edit weekly target'});
-  await input.fill('4');
-  await page.getByRole('spinbutton', {name:'Weekly target'}).fill('1');
-  await page.getByRole('button', {name:'Save', exact:true}).click();
-  await expect(second.getByText('4 found · 0 of 1 picked this week')).toBeVisible();
-  await expect(input).toHaveValue('4');
-  const refreshed = second.waitForResponse(response => response.url().endsWith('/api/apply-deck'));
-  await save.click();
-  await expect(second.locator('.weekly-target').getByRole('alert')).toContainText(/changed.*reopen/i);
-  await refreshed;
-  await expect(input).toHaveCount(0);
-  await expect(edit).toBeFocused();
-  expect(writes).toEqual([{limit:1, revision:0}, {limit:4, revision:0}]);
-  expect(weekly.limit).toBe(1);
-  await edit.click();
-  await expect(input).toHaveValue('1');
-  await input.fill('4');
-  await save.click();
-  await expect(second.getByText('4 found · 0 of 4 picked this week')).toBeVisible();
-  expect(writes[2]).toEqual({limit:4, revision:1});
-  await page.reload();
-  await expect(page.getByText('4 found · 0 of 4 picked this week')).toBeVisible();
+  await expect(page.getByText('1 of 70 picked this week')).toBeVisible();
+  await expect(page.getByRole('link', {name:'Edit weekly target'})).toHaveAttribute('href','/interview#target');
 });

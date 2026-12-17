@@ -243,21 +243,22 @@ def journey(browser, accounts, out, person, mobile):
             raise RuntimeError('Dry run required')
         expect(button('No')).to_be_enabled(timeout=15000)
         step('posting', True)
+        click(button('No'))
         with page.expect_response('**/api/apply-deck/*/decision') as rejected:
             click(button('No'))
         assert rejected.value.ok
-        yes = button(re.compile('^Yes( .*Apply)?$'))
+        yes = button('Yes — Dry run')
         expect(yes).to_be_enabled()
         step('approve', True)
         with page.expect_response('**/api/apply-deck/*/decision') as approved:
             click(yes)
         assert approved.value.ok
+        page.get_by_text(re.compile('Filled, not submitted')).first.wait_for(timeout=18000)
         history = re.compile(r'/api/(state|applications/history)$')
         with page.expect_response(history) as activity:
             link('Tracker')
         assert activity.value.ok
         result['history_endpoint'] = urlsplit(activity.value.url).path
-        page.get_by_text(re.compile('Filled, not submitted')).first.wait_for(timeout=18000)
         result.update(first_application_ms=elapsed(), first_application_clicks=len(clicks))
         step('tracker', True)
         result.update(verify_fill(accounts / user / 'data', first, folder))

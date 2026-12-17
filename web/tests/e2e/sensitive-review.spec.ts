@@ -27,7 +27,7 @@ test('required history needs a decision on each field before the missing answer 
     return route.fulfill({json: {status: 'filling'}});
   });
   await page.goto('/apply');
-  const apply = page.getByRole('button', {name: 'Yes', exact: true});
+  const apply = page.getByRole('button', {name:'Yes — Dry run', exact: true});
   const override = page.getByRole('button', {name: 'Preview with blanks'});
   await apply.click();
   await expect(apply).toBeDisabled();

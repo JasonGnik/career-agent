@@ -5,8 +5,8 @@ import { poolProgress } from '../finder/progress';
 import { searchPath } from '../finder/search-path';
 import { type Deck, type SearchRun } from './state';
 
-export function DeckSearch({deck, refresh, searchStarted, canRefresh, searchId}: {
-  deck:Deck; canRefresh:() => boolean; refresh:() => Promise<void>; searchStarted:(run:SearchRun) => void; searchId: string;
+export function DeckSearch({deck, refresh, searchStarted, searchId}: {
+  deck:Deck; refresh:() => Promise<void>; searchStarted:(run:SearchRun) => void; searchId: string;
 }) {
   const [starting, setStarting] = useState(false);
   const [searchError, setSearchError] = useState('');
@@ -56,7 +56,7 @@ export function DeckSearch({deck, refresh, searchStarted, canRefresh, searchId}:
       : runStatus === 'failed' || runStatus === 'interrupted' ? 'Search stopped. See your plan for details.'
       : runStatus === 'partial' ? 'Search ended early. Review the available applications.'
       : progress ? 'Search complete' : ''}{progress && ` · ${progress}`}</p>
-    <CheckPostings refresh={refresh} canRefresh={canRefresh} searching={searching} searchId={searchId}/>
+    <CheckPostings refresh={refresh} searching={searching} searchId={searchId}/>
     {searchError && <p role="alert">{searchError} <a href={searchPath('/finder?view=applications', searchId)}>Open plan</a></p>}
     {prepError && <p role="alert">Could not queue preparation. <button onClick={prepare}>Retry preparation</button></p>}
   </section>;
