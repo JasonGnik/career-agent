@@ -28,7 +28,7 @@ test('required history needs a decision on each field before the missing answer 
   });
   await page.goto('/apply');
   const apply = page.getByRole('button', {name: 'Yes', exact: true});
-  const override = page.getByRole('button', {name: 'Yes, with missing answers'});
+  const override = page.getByRole('button', {name: 'Preview with blanks'});
   await apply.click();
   await expect(apply).toBeDisabled();
   await expect(override).toHaveCount(0);

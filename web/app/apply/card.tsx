@@ -14,28 +14,29 @@ export function AnswerInput({field, value, change, upload, filename}: {
 }) {
   const choicesId = useId();
   const id = 'question-' + field.id;
-  if (field.type === 'file') return <><input id={id} aria-label={field.label || field.id} type="file" accept="application/pdf" onChange={e => {
+  const required = field.required && !field.alternative_group ? true : undefined;
+  if (field.type === 'file') return <><input id={id} aria-label={field.label || field.id} aria-required={required} type="file" accept="application/pdf" onChange={e => {
     if (e.target.files?.[0]) upload(e.target.files[0]);
   }}/>{filename && <small>{filename}</small>}</>;
-  if (field.raw_type === 'prompt') return <><input id={id} aria-label={field.label} list={choicesId}
+  if (field.raw_type === 'prompt') return <><input id={id} aria-label={field.label} aria-required={required} list={choicesId}
     value={typeof value === 'string' ? value : ''} onChange={e => change(e.target.value)}/>
     <datalist id={choicesId}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</datalist></>;
   if (field.type === 'unsupported') return <p>Complete this control on the employer form.</p>;
   if (field.type === 'multi_select' && field.options.length === 1) {
     const [option] = field.options;
-    return <label className="graphite-check"><input id={id} type="checkbox"
+    return <label className="graphite-check"><input id={id} type="checkbox" aria-required={required}
       checked={Array.isArray(value) && value.includes(option.value)}
       onChange={e => change(e.target.checked ? [option.value] : [])}/>{option.label}</label>;
   }
   if (['boolean','single_select','multi_select'].includes(field.type)) {
     const multi = field.type === 'multi_select';
     const options = field.type === 'boolean' ? ['Yes','No'].map(v => ({value:v,label:v})) : field.options;
-    return <select id={id} aria-label={field.label || field.id} multiple={multi}
+    return <select id={id} aria-label={field.label || field.id} aria-required={required} multiple={multi}
       size={multi ? Math.max(2, Math.min(4, options.length)) : undefined} value={value ?? (multi ? [] : '')} onChange={e =>
       change(multi ? Array.from(e.target.selectedOptions, o => o.value) : e.target.value)}>
       {!multi && <option value="">Choose an answer</option>}{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>;
   }
-  const props = {id, 'aria-label': field.label || field.id, value: typeof value === 'string' ? value : '', onChange:(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value)};
+  const props = {id, 'aria-label': field.label || field.id, 'aria-required': required, value: typeof value === 'string' ? value : '', onChange:(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(e.target.value)};
   if (field.type === 'textarea') return <textarea rows={3} {...props}/>;
   return <input type={field.type === 'phone' ? 'tel' : ['date','number','email','url'].includes(field.type) ? field.type : 'text'} {...props}/>;
 }
@@ -297,7 +298,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             {showLetter && <button disabled={busy} onClick={editLetter}>Edit cover letter <kbd>E</kbd></button>}
             {isLetter && <Button disabled={busy} onClick={() => setIsLetter(false)}>Back to questions</Button>}
             {dirty && !waiting && <button disabled={busy} onClick={() => decide('save')}>Save edits</button>}
-            {!waiting && !live && !sensitiveMissing && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Yes, with missing answers</button>}
+            {!waiting && !live && !sensitiveMissing && !!summary.missing.length && <button disabled={busy} onClick={() => decide('accept', true)}>Preview with blanks</button>}
           </div>
       </section>}
       </div>}
