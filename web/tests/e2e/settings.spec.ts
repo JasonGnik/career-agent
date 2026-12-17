@@ -130,6 +130,26 @@ test('new providers show CLI login instructions and save OpenAI settings without
   await expect(key).toHaveAttribute('placeholder', 'Set');
 });
 
+test('Gemini guides the user to AI Studio and connects with their private code', async ({ page }) => {
+  const settings = {
+    model_provider: 'anthropic', locked: [], read_only: false, live_enabled: true,
+    gemini_key_set: false, gemini_model: 'gemini-3.1-flash-lite',
+  };
+  await page.route('**/api/settings', route => route.fulfill({ json: settings }));
+  await page.route('**/api/settings/connect', route => {
+    expect(route.request().postDataJSON()).toEqual({ model_provider: 'gemini', gemini_api_key: 'fixture' });
+    return route.fulfill({ json: { ...settings, model_provider: 'gemini', gemini_key_set: true } });
+  });
+  await page.goto('/settings');
+  await page.getByRole('radio', { name: 'Gemini' }).check();
+  await expect(page.getByRole('link', { name: 'Open Google AI Studio' })).toHaveAttribute('href', 'https://aistudio.google.com/apikey');
+  const code = page.getByLabel('Gemini connection code');
+  await code.fill('fixture');
+  await page.getByRole('button', { name: 'Connect Gemini', exact: true }).click();
+  await expect(page.getByText('Gemini connected.', { exact: true })).toBeVisible();
+  await expect(code).toHaveValue('');
+});
+
 test('active provider and local CLI login state remain distinct from an unsaved selection', async ({page}) => {
   await page.route('**/api/settings', r => r.fulfill({json:{
     model_provider:'anthropic', locked:[], read_only:false, live_enabled:true, codex_available:true,

@@ -13,7 +13,7 @@ from pydantic import Field, SecretStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .codex_sign_in import CodexSignIn
-from .config import HAIKU, MODEL_RATES, environment_settings, provider_settings, settings
+from .config import API_KEYS, MODEL_RATES, PROVIDER_MODELS, environment_settings, provider_settings, resolve_settings, settings
 from .deck_browser import submit_enabled
 from .provider_health import Connection, check_connection
 from .composio_gmail import ComposioGmail
@@ -21,12 +21,13 @@ from .google_tools import GoogleTools, connect, private_write
 from .models import StrictModel
 
 GmailProvider = Literal['direct', 'composio']
-Provider = Literal['anthropic', 'codex', 'openai', 'claude']
+Provider = Literal['anthropic', 'codex', 'openai', 'claude', 'gemini']
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 FIELDS = {
     'model_provider': 'CAREER_MODEL_PROVIDER',
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
     'openai_api_key': 'OPENAI_API_KEY',
+    'gemini_api_key': 'GEMINI_API_KEY',
     'run_cap_usd': 'CAREER_RUN_CAP_USD',
     'total_cap_usd': 'CAREER_TOTAL_CAP_USD',
     'input_rate': 'CAREER_INPUT_USD_PER_MTOK',
@@ -38,6 +39,7 @@ class Changes(StrictModel):
     model_provider: Provider | None = None
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
+    gemini_api_key: SecretStr | None = None
     run_cap_usd: Amount | None = None
     total_cap_usd: Amount | None = None
     input_rate: Amount | None = None
@@ -51,6 +53,8 @@ class PublicSettings(StrictModel):
     openai_model: str
     anthropic_key_set: bool
     openai_key_set: bool
+    gemini_model: str
+    gemini_key_set: bool
     run_cap_usd: float | None
     total_cap_usd: float | None
     input_rate: float | None
@@ -83,9 +87,8 @@ def amount(value):
 def spending_defaults(values):
     total = amount(values.get('CAREER_TOTAL_CAP_USD'))
     defaults = {'CAREER_RUN_CAP_USD': str(min(1., total or 1.)), 'CAREER_TOTAL_CAP_USD': '10'}
-    model = values.get('CAREER_OPPORTUNITY_MODEL') or HAIKU
-    if values.get('CAREER_MODEL_PROVIDER') == 'openai':
-        model = values.get('CAREER_OPENAI_MODEL') or 'gpt-4.1-mini'
+    resolved = resolve_settings(values)
+    model = resolved[PROVIDER_MODELS.get(resolved['CAREER_MODEL_PROVIDER'], 'CAREER_OPPORTUNITY_MODEL')]
     if model in MODEL_RATES:
         price_in, price_out = MODEL_RATES[model]
         defaults.update(CAREER_INPUT_USD_PER_MTOK=str(price_in), CAREER_OUTPUT_USD_PER_MTOK=str(price_out))
@@ -141,6 +144,8 @@ def settings_router(store):
             openai_model=values['CAREER_OPENAI_MODEL'],
             anthropic_key_set=bool(values['ANTHROPIC_API_KEY'].strip()),
             openai_key_set=bool(values['OPENAI_API_KEY'].strip()),
+            gemini_model=values['CAREER_GEMINI_MODEL'],
+            gemini_key_set=bool(values['GEMINI_API_KEY'].strip()),
             run_cap_usd=amount(values['CAREER_RUN_CAP_USD']),
             total_cap_usd=amount(values['CAREER_TOTAL_CAP_USD']),
             input_rate=amount(values['CAREER_INPUT_USD_PER_MTOK']),
@@ -177,7 +182,7 @@ def settings_router(store):
                     values.pop(key, None)
             values.update(updates)
             effective = {**values, **environment_settings()}
-            setup = updates.keys() & {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CAREER_MODEL_PROVIDER'}
+            setup = updates.keys() & {'CAREER_MODEL_PROVIDER', *(key for key, name in API_KEYS.values())}
             if setup:
                 for key, default in spending_defaults(effective).items():
                     if key not in effective:

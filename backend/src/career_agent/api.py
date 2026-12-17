@@ -140,7 +140,7 @@ def create_app(data_dir=None):
         from .google_tools import GoogleTools
 
         snapshot = store.snapshot(LOCAL_SCOPE)
-        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") in ("anthropic", "codex", "openai", "claude") and r.get("source") != "fixtures"
+        runs = [r for r in store.runs(LOCAL_SCOPE) if r.get("mode") in ("anthropic", "codex", "openai", "claude", "gemini") and r.get("source") != "fixtures"
                 and r.get("result_type") != "review_packet"]
         for run in runs:
             run["cost"] = store.run_cost(LOCAL_SCOPE, run["id"])
@@ -597,7 +597,7 @@ def create_app(data_dir=None):
     @app.post("/runs/{id}/review")
     def review(id: str, body: QualityReview):
         run = next((r for r in store.runs(LOCAL_SCOPE) if r["id"] == id), None)
-        if not run or run["status"] not in ("completed", "partial") or run.get("mode") not in ("anthropic", "codex", "openai", "claude"):
+        if not run or run["status"] not in ("completed", "partial") or run.get("mode") not in ("anthropic", "codex", "openai", "claude", "gemini"):
             raise HTTPException(409, "Review a completed live run")
         result = store.put(LOCAL_SCOPE, "quality_review", id, {
             **body.model_dump(), "agent": run.get("agent", "opportunity"), "rubric": "run-review.v1",

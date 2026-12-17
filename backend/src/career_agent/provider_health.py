@@ -47,6 +47,13 @@ def check_connection(config):
         key = config['OPENAI_API_KEY'].strip()
         url = 'https://api.openai.com/v1/models/' + quote(config['CAREER_OPENAI_MODEL'], safe='')
         headers = {'Authorization': 'Bearer ' + key}
+    elif config['CAREER_MODEL_PROVIDER'] == 'gemini':
+        from .gemini_provider import model_url
+
+        name = 'Gemini'
+        key = config['GEMINI_API_KEY'].strip()
+        url = model_url(config['CAREER_GEMINI_MODEL'])
+        headers = {'x-goog-api-key': key}
     elif config['CAREER_MODEL_PROVIDER'] == 'anthropic':
         name = 'Anthropic'
         key = config['ANTHROPIC_API_KEY'].strip()
@@ -62,8 +69,8 @@ def check_connection(config):
         return Connection(ok=False, code='network', message=f'Cannot reach {name}. Check your network and try again.')
     if result.status_code == 200:
         return Connection(ok=True, code='ok', message=f'{name} accepted this key for the selected model.')
-    if result.status_code == 401:
-        return Connection(ok=False, code='invalid_key', message=f'Invalid or expired {name} key (401). Enter a new key.')
+    if result.status_code == 401 or name == 'Gemini' and result.status_code == 400:
+        return Connection(ok=False, code='invalid_key', message=f'Invalid or expired {name} key ({result.status_code}). Enter a new key.')
     if result.status_code == 429:
         return Connection(ok=False, code='rate_limit', message=f'{name} rate limit reached (429). Wait and try again.')
     if result.status_code in (403, 404):

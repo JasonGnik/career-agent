@@ -2,10 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 
 const accounts = !!process.env.NEXT_PUBLIC_CAREER_ACCOUNTS;
-const providers = { anthropic: 'Anthropic', openai: 'OpenAI', codex: 'Codex CLI', claude: 'Claude Code CLI' };
+const providers = { anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', codex: 'Codex CLI', claude: 'Claude Code CLI' };
 const dashboards = {
   anthropic: { name: 'Claude Console', url: 'https://platform.claude.com/keys/api-keys', action: 'Create key' },
   openai: { name: 'OpenAI Platform', url: 'https://platform.openai.com/api-keys', action: 'Create new secret key' },
+  gemini: { name: 'Google AI Studio', url: 'https://aistudio.google.com/apikey', action: 'Create API key' },
 };
 
 export type Settings = {
@@ -14,6 +15,8 @@ export type Settings = {
   model_provider: keyof typeof providers | null;
   openai_model: string;
   openai_key_set: boolean;
+  gemini_model: string;
+  gemini_key_set: boolean;
   anthropic_key_set: boolean;
   run_cap_usd: number | null;
   total_cap_usd: number | null;
@@ -68,7 +71,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
   const [feedback, setFeedback] = useState<Feedback>();
   const [signIn, setSignIn] = useState<Extract<CodexSignIn, { status: 'pending' }>>();
   const locked = (name: string) => settings.locked.includes(name);
-  const apiProvider = provider === 'anthropic' || provider === 'openai' ? provider : undefined;
+  const apiProvider = provider && provider in dashboards ? provider as keyof typeof dashboards : undefined;
   const saved = apiProvider && settings[`${apiProvider}_key_set`];
   const switching = provider !== settings.model_provider;
   const activeConnection = provider === settings.model_provider && saved;
@@ -171,7 +174,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
       <fieldset className="provider" disabled={locked('model_provider')}>
         <legend>Model provider</legend>
         {(Object.keys(providers) as (keyof typeof providers)[]).filter(value =>
-          !accounts || value === 'anthropic' || value === 'openai').map(value => (
+          !accounts || value in dashboards).map(value => (
           <label key={value}>
             <input type="radio" name="model_provider" required value={value}
               checked={provider === value} onChange={() => { setProvider(value); setSignIn(undefined); }} />
@@ -194,6 +197,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         <p>{activeConnection ? 'Connection saved on this machine. To replace it, paste a new code below.' : 'Open your provider’s dashboard to get a connection code.'}</p>
         <p><a href={dashboards[apiProvider].url} target="_blank" rel="noreferrer">Open {dashboards[apiProvider].name}</a></p>
         <p>Choose <strong>{dashboards[apiProvider].action}</strong>, copy the code shown, and paste it here.</p>
+        {apiProvider === 'gemini' && <p>Use a project with active Google Cloud billing for résumé and profile data. <a href="https://aistudio.google.com/docs/terms#data-use-unpaid" target="_blank" rel="noreferrer">Google’s terms</a></p>}
         <label>{providers[apiProvider]} connection code
           <input key={apiProvider} name={`${apiProvider}_api_key`} type="password" autoComplete="new-password"
             disabled={locked(`${apiProvider}_api_key`)} placeholder={saved ? 'Set' : 'Paste code'} />
@@ -208,7 +212,7 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
       {signIn && <p role="status">Waiting for ChatGPT. <a href={signIn.url} target="_blank" rel="noreferrer">Continue to ChatGPT</a></p>}
       <details>
         <summary>Models and spending limits</summary>
-        <p>{apiProvider === 'openai' ? settings.openai_model : apiProvider === 'anthropic' ? settings.model : 'Your CLI uses your account limits.'}</p>
+        <p>{apiProvider === 'anthropic' ? settings.model : apiProvider ? settings[`${apiProvider}_model`] : 'Your CLI uses your account limits.'}</p>
         <p>The app uses $1 per run and $10 total by default for API providers.</p>
         <div className="settings-pair">
           {dollars('run_cap_usd', 'Per run')}
