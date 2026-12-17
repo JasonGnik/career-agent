@@ -162,3 +162,21 @@ def test_connection_checks_leave_the_workspace_unchanged(workspace, monkeypatch)
         result = client.post('/settings/test', json=changes)
         assert result.json()['ok'] and 'synthetic-key' not in result.text
     assert not (store.app_path.parent / 'provider.json').exists()
+
+
+def test_connect_only_saves_an_accepted_credential(workspace, monkeypatch):
+    store, client = workspace
+
+    def check_model(url, *, headers, timeout):
+        assert url == 'https://api.openai.com/v1/models/gpt-4.1-mini'
+        return httpx.Response(200 if headers['Authorization'] == 'Bearer synthetic-valid' else 401)
+
+    monkeypatch.setattr('httpx.get', check_model)
+    invalid = client.post('/settings/connect', json=dict(model_provider='openai', openai_api_key='synthetic-rejected'))
+    assert invalid.status_code == 409 and 'synthetic-rejected' not in invalid.text
+    assert not (store.app_path.parent / 'provider.json').exists()
+    valid = client.post('/settings/connect', json=dict(model_provider='openai', openai_api_key='synthetic-valid'))
+    assert valid.status_code == 200 and 'synthetic-valid' not in valid.text
+    assert valid.json()['openai_key_set'] and valid.json()['model_provider'] == 'openai'
+    assert config.readiness()['ready']
+    assert config.provider_settings(store.app_path.parent)['OPENAI_API_KEY'] == 'synthetic-valid'

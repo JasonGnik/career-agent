@@ -121,6 +121,7 @@ def settings_router(store):
     google = GoogleTools(root)
     lock = Lock()
     pending = None
+    provider_lock = Lock()
 
     @router.get('')
     def read() -> PublicSettings:
@@ -163,24 +164,45 @@ def settings_router(store):
         updates = await parse_changes(request)
         return await run_in_threadpool(check_connection, {**settings(root), **updates})
 
-    @router.patch('')
-    async def save(request: Request) -> PublicSettings:
+    def save_provider(updates):
         if os.getenv('CAREER_CONFIG_ENV_ONLY') == '1':
             raise HTTPException(409, 'Provider files are disabled in environment-only mode.')
-        updates = await parse_changes(request)
-        values = {**provider_settings(root), **updates}
-        effective = {**values, **environment_settings()}
-        setup = updates.keys() & {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CAREER_MODEL_PROVIDER'}
-        if setup:
-            for key, default in spending_defaults(effective).items():
-                if key not in effective:
-                    values[key] = effective[key] = default
-        run = amount(effective.get('CAREER_RUN_CAP_USD', ''))
-        total = amount(effective.get('CAREER_TOTAL_CAP_USD', ''))
-        if run and total and run > total:
-            raise HTTPException(422, 'The per-run limit cannot exceed the total limit.')
-        private_write(root / 'provider.json', json.dumps(values))
+        with provider_lock:
+            values = provider_settings(root)
+            old_provider = settings(root)['CAREER_MODEL_PROVIDER']
+            if updates.get('CAREER_MODEL_PROVIDER', old_provider) != old_provider:
+                for key in ('CAREER_INPUT_USD_PER_MTOK', 'CAREER_OUTPUT_USD_PER_MTOK'):
+                    values.pop(key, None)
+            values.update(updates)
+            effective = {**values, **environment_settings()}
+            setup = updates.keys() & {'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CAREER_MODEL_PROVIDER'}
+            if setup:
+                for key, default in spending_defaults(effective).items():
+                    if key not in effective:
+                        values[key] = effective[key] = default
+            run = amount(effective.get('CAREER_RUN_CAP_USD', ''))
+            total = amount(effective.get('CAREER_TOTAL_CAP_USD', ''))
+            if run and total and run > total:
+                raise HTTPException(422, 'The per-run limit cannot exceed the total limit.')
+            private_write(root / 'provider.json', json.dumps(values))
         return read()
+
+    @router.patch('')
+    async def save(request: Request) -> PublicSettings:
+        return save_provider(await parse_changes(request))
+
+    @router.post('/connect')
+    async def connect_provider(request: Request) -> PublicSettings:
+        updates = await parse_changes(request)
+        if not updates:
+            raise HTTPException(422, 'Choose an AI service to connect.')
+        config = {**settings(root), **updates}
+        connection = await run_in_threadpool(check_connection, config)
+        if not connection.ok:
+            raise HTTPException(409, connection.message)
+        if config != {**settings(root), **updates}:
+            raise HTTPException(409, 'Settings changed during the check. Try connecting again.')
+        return save_provider(updates)
 
     def sign_in(started):
         nonlocal pending

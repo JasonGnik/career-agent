@@ -70,10 +70,9 @@ Your document and draft answers stay in your workspace between visits. Model req
 
 Open **Settings**. Anthropic remains the default. [Subscription setup and retry behavior](docs/apply-deck.md#subscription-providers-and-retries) cover Codex and Claude Code.
 
-1. Choose **Codex CLI** if you already use Codex with ChatGPT. Install it on the server machine and sign in with `codex login --device-auth` if prompted. For **Claude Code CLI**, run `claude auth login` with a Claude subscription. For **Anthropic** or **OpenAI**, paste your own API key.
-2. Click **Test connection**. This checks CLI sign-in or access to the selected API model without generating text or saving the key.
-3. Review the editable defaults of $1 per run and $10 total. The total includes past spending in this workspace. Haiku 5.5 starts at $0.10 input and $0.50 output per million tokens. The app enforces known price floors, including higher rates above 100,000 input tokens for Haiku. Both CLIs use your subscription. OpenAI uses `CAREER_OPENAI_MODEL` (default `gpt-4.1-mini`). Update shared token prices when switching providers or models. Dollar caps apply to Anthropic server search.
-4. Choose **Save settings**. Configured providers can process your profile and job details immediately. Submission stays separate.
+1. Choose your AI service. For **Anthropic** or **OpenAI**, follow the dashboard link, create and copy the code it gives you, and paste it into Career Agent. For **Codex CLI** or **Claude Code CLI**, install the official CLI on this machine and sign in through that CLI.
+2. Choose **Connect**. Career Agent checks the selected model or CLI sign-in before saving and switching providers. This check uses model information and makes no text-generation requests.
+3. Open **Models and spending limits** to edit the $1 per-run and $10 total defaults for API providers. The total includes past workspace spending. CLI runs use your subscription limits. OpenAI uses `CAREER_OPENAI_MODEL` (`gpt-4.1-mini` by default). The workspace applies published minimum rates for supported models and picks the selected provider’s defaults when you switch.
 
 Settings apply to new runs immediately. Restart an interrupted run after changing providers or keys. Blank key fields preserve saved credentials. Keep the data directory private. Each local workspace shares one provider configuration across its browser sessions. Environment overrides take precedence and lock the corresponding fields. Gmail is optional. [Connect Gmail directly or through Composio](docs/gmail.md).
 

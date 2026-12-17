@@ -3,6 +3,10 @@ import { api } from '../api';
 
 const accounts = !!process.env.NEXT_PUBLIC_CAREER_ACCOUNTS;
 const providers = { anthropic: 'Anthropic', openai: 'OpenAI', codex: 'Codex CLI', claude: 'Claude Code CLI' };
+const dashboards = {
+  anthropic: { name: 'Claude Console', url: 'https://platform.claude.com/keys/api-keys', action: 'Create key' },
+  openai: { name: 'OpenAI Platform', url: 'https://platform.openai.com/api-keys', action: 'Create new secret key' },
+};
 
 export type Settings = {
   model: string;
@@ -59,34 +63,40 @@ type Feedback = { ok: boolean; message: string };
 
 export function ProviderForm({ settings, onSettings }: { settings: Settings; onSettings: (result: Settings) => void }) {
   const [provider, setProvider] = useState(settings.model_provider);
-  const [busy, setBusy] = useState<'test' | 'save'>();
+  const [busy, setBusy] = useState<'test' | 'save' | 'connect'>();
   const [feedback, setFeedback] = useState<Feedback>();
   const locked = (name: string) => settings.locked.includes(name);
+  const apiProvider = provider === 'anthropic' || provider === 'openai' ? provider : undefined;
+  const saved = apiProvider && settings[`${apiProvider}_key_set`];
+  const switching = provider !== settings.model_provider;
+  const activeConnection = provider === settings.model_provider && saved;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const test = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'test';
+    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') ?? 'connect';
     const changes: Record<string, string | number> = {};
     for (const [key, value] of new FormData(form)) {
       if (typeof value !== 'string' || !value.trim()) continue;
-      if (test && key !== 'model_provider' && key !== 'anthropic_api_key' && key !== 'openai_api_key') continue;
+      if (action !== 'save' && key !== 'model_provider' && !key.endsWith('_api_key')) continue;
       changes[key] = key.endsWith('_usd') || key.endsWith('_rate') ? Number(value) : value.trim();
     }
-    setBusy(test ? 'test' : 'save');
+    setBusy(action === 'test' || action === 'save' ? action : 'connect');
     setFeedback(undefined);
     try {
       const body = JSON.stringify(changes);
-      if (test) {
+      if (action === 'test') {
         const result = await api<Feedback & { code: string }>('/settings/test', { method: 'POST', body });
         if (provider === 'codex') onSettings({ ...settings, codex_available: result.code !== 'missing_cli' });
         setFeedback(result);
       } else {
-        const result = await api<Settings>('/settings', { method: 'PATCH', body });
+        const result = action === 'save'
+          ? await api<Settings>('/settings', { method: 'PATCH', body })
+          : await api<Settings>('/settings/connect', { method: 'POST', body });
         form.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input => { input.value = ''; });
         onSettings(result);
         setProvider(result.model_provider);
-        setFeedback({ ok: true, message: 'Settings saved' });
+        setFeedback({ ok: true, message: action === 'save' ? 'Settings saved' : `${providers[provider!]} connected.` });
       }
     } catch (err) {
       setFeedback({ ok: false, message: (err as Error).message });
@@ -96,14 +106,15 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
   }
 
   function dollars(name: Amount, label: string) {
+    const value = switching && name.endsWith('_rate') && !locked(name) ? null : settings[name];
     return <label>{label} (USD)
       <input type="number" name={name} step="any" min="0.000001" disabled={locked(name)}
-        required={settings[name] != null} defaultValue={settings[name] ?? ''} placeholder="Not set" />
+        required={value != null} defaultValue={value ?? ''} placeholder="Use default" />
     </label>;
   }
 
   return <form id="models" className="settings-panel" onSubmit={submit} onChange={() => setFeedback(undefined)}>
-    <h2>Models and API keys</h2>
+    <h2>AI connection</h2>
     {settings.model_provider && <strong>Active provider · {providers[settings.model_provider]}</strong>}
     {!accounts && <CliStatus key={settings.model_provider} />}
     {settings.locked.length > 0 && <p>Disabled fields are managed by your environment.</p>}
@@ -120,48 +131,49 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         ))}
       </fieldset>
       {!provider && <p>Choose a provider to draft answers.</p>}
-      <p>
-        {!accounts && provider === 'codex' && (settings.codex_available ? 'Codex CLI detected.' : 'Codex CLI not found.')}{' '}
-        {provider === 'codex' ? <>
-          {!settings.codex_available && <>Install with <code>npm install -g @openai/codex</code>. </>}
-          If needed, sign in with <code>codex login --device-auth</code>.
-        </> : provider === 'claude' ? <>Sign in with <code>claude auth login</code> using a Claude subscription.</>
-          : provider === 'openai' ? <>OpenAI model · <code>{settings.openai_model}</code></>
-          : <>Anthropic model · <code>{settings.model}</code></>}
-      </p>
-      <div>
-        {provider === 'anthropic' && <label>Anthropic API key
-          <input name="anthropic_api_key" type="password" autoComplete="new-password" disabled={locked('anthropic_api_key')}
-            placeholder={settings.anthropic_key_set ? 'Set' : 'Not set'} />
-        </label>}
-        {provider === 'openai' && <label>OpenAI API key
-          <input name="openai_api_key" type="password" autoComplete="new-password" disabled={locked('openai_api_key')}
-            placeholder={settings.openai_key_set ? 'Set' : 'Not set'} />
-        </label>}
+      {provider === 'codex' && <>
+        <p>{settings.codex_available ? 'Codex CLI detected.' : 'Codex CLI not found.'}</p>
+        {!settings.codex_available && <p><a href="https://learn.chatgpt.com/docs/cli" target="_blank" rel="noreferrer">Install Codex</a> with <code>npm install -g @openai/codex</code> on this machine.</p>}
+        <p>If prompted, run <code>codex login --device-auth</code> and follow the browser steps, then return here.</p>
+      </>}
+      {provider === 'claude' && <p><a href="https://code.claude.com/docs/en/quickstart" target="_blank" rel="noreferrer">Open the Claude Code setup guide</a>. On this machine, run <code>claude auth login</code> and sign in to Claude Code, then return here.</p>}
+      {apiProvider && <>
+        <p>{activeConnection ? 'Connection saved on this machine. To replace it, paste a new code below.' : 'Open your provider’s dashboard to get a connection code.'}</p>
+        <p><a href={dashboards[apiProvider].url} target="_blank" rel="noreferrer">Open {dashboards[apiProvider].name}</a></p>
+        <p>Choose <strong>{dashboards[apiProvider].action}</strong>, copy the code shown, and paste it here.</p>
+        <label>{providers[apiProvider]} connection code
+          <input key={apiProvider} name={`${apiProvider}_api_key`} type="password" autoComplete="new-password"
+            disabled={locked(`${apiProvider}_api_key`)} placeholder={saved ? 'Set' : 'Paste code'} />
+        </label>
+      </>}
+      <div className="settings-actions">
+        <button type="submit" value="connect" formNoValidate disabled={!provider || settings.read_only}>
+          {busy === 'connect' ? 'Connecting…' : activeConnection ? 'Check and save connection' : `Connect ${provider ? providers[provider] : 'AI'}`}
+        </button>
+        {!apiProvider && <button type="submit" value="test" formNoValidate>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>}
       </div>
-      {(provider === 'openai' || provider === 'anthropic') &&
-        <p>Leave the key blank to keep your saved key.</p>}
-      <h2>Spending limits</h2>
-      {provider !== settings.model_provider && <p>Save settings to switch providers. Testing leaves your active provider unchanged.</p>}
-      <div className="settings-pair">
-        {dollars('run_cap_usd', 'Per run')}
-        {dollars('total_cap_usd', 'Total')}
-      </div>
-      {provider === 'anthropic' || provider === 'openai' ? <details>
-        <summary>{providers[provider]} rates per million tokens</summary>
-        <p>Check the shared rates when changing API providers or models.</p>
+      <details>
+        <summary>Models and spending limits</summary>
+        <p>{apiProvider === 'openai' ? settings.openai_model : apiProvider === 'anthropic' ? settings.model : 'Your CLI uses your account limits.'}</p>
+        <p>The app uses $1 per run and $10 total by default for API providers.</p>
         <div className="settings-pair">
-          {dollars('input_rate', 'Input')}
-          {dollars('output_rate', 'Output')}
+          {dollars('run_cap_usd', 'Per run')}
+          {dollars('total_cap_usd', 'Total')}
         </div>
-      </details> : <p>These limits apply to API providers. The selected CLI uses your account limits.</p>}
+        {apiProvider && <details key={provider}>
+          <summary>{providers[apiProvider]} rates per million tokens</summary>
+          <div className="settings-pair">
+            {dollars('input_rate', 'Input')}
+            {dollars('output_rate', 'Output')}
+          </div>
+        </details>}
+        <div className="settings-actions">
+          <button type="submit" value="save" disabled={settings.read_only}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button>
+        </div>
+      </details>
       <p>{settings.live_enabled
         ? 'Your provider can read your résumé and interview answers to prepare your profile and draft applications.'
-        : 'Your environment has disabled provider calls.'} Saving settings does not enable submission.</p>
-      <div className="settings-actions">
-        <button type="submit" disabled={settings.read_only}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button>
-        <button type="submit" value="test" formNoValidate>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>
-      </div>
+        : 'Your environment has disabled provider calls.'}</p>
       {feedback && <p role={feedback.ok ? 'status' : 'alert'}>{feedback.message}</p>}
     </fieldset>
   </form>;
