@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from career_agent.api import create_app, LOCAL_SCOPE
+from career_agent.applications import save_application_profile
 from career_agent.apply_deck import decide, enqueue_prep, execute_deck, deck
 from career_agent.ats_drafting import Answer, Draft
 from career_agent.ats_schema import ApplicationForm, FormField, Option, parse_posting
@@ -1107,9 +1108,8 @@ def test_prepared_applicant_contact_fields_use_interview_residence(store):
     reference = field('Where do I currently reside?').model_copy(update={'section': 'Reference information'})
     future = field('Where do you currently reside or plan to relocate?')
     store_axon_card(store, [residence, city_state, state, email, reference, future])
-    profile = dict(location=dict(city='Portland', state='OR', country='United States'),
-                   email='avery@example.test')
-    (store.app_path.parent / 'apply-profile.json').write_text(json.dumps(profile))
+    save_application_profile(store, SCOPE, dict(city='Portland Oregon Portland Oregon', state='OR',
+                                               country='United States', email='avery@example.test'))
     card, = deck(store, SCOPE)['cards']
     assert [card['answers'][f.id]['value'] for f in (residence, city_state, state, email)] == [
         'Portland, OR, United States', 'Portland, OR', 'OR', 'avery@example.test']

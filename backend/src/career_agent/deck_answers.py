@@ -160,8 +160,11 @@ def load_profile(store, scope, today=None, *, ats=None):
         if isinstance(floor, dict) and floor.get('currency') == 'USD':
             cfg.salary_floor = floor['amount']
     supplied = cfg.model_dump(exclude_unset=True, include=set(ApplicationProfile.model_fields))
+    maintained = maintained_answers(store, scope, facts=facts)
+    if (raw_city := maintained.get('City of residence')) and profile.get('city') and raw_city != profile['city']:
+        maintained.pop('City of residence')
     supplied['answers'] = {
-        **maintained_answers(store, scope), **supplied.get('answers', {}), **profile.get('answers', {}),
+        **maintained, **supplied.get('answers', {}), **profile.get('answers', {}),
     }
     location = supplied.pop('location', ...)
     profile.update({k: '' if v is None else v for k, v in supplied.items()})
