@@ -641,3 +641,31 @@ def test_answer_memory_matches_distant_wording_with_one_metered_call(client, mon
     client.delete('/profile/facts/' + fact_id).raise_for_status()
     assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
     assert not store.all(LOCAL_SCOPE, 'submission_attempt')
+
+
+def test_background_matching_waits_for_explicit_retry_after_timeout(client, monkeypatch):
+    from career_agent.apply_deck import draft_card_answers
+    from career_agent.provider_retry import queue_existing_drafts
+    from career_agent.worker import tick
+
+    store = client.app.state.store
+    monkeypatch.setenv('CAREER_DATA_DIR', str(store.app_path.parent))
+    monkeypatch.setattr('career_agent.apply_deck.readiness', lambda **_: {'ready': True})
+    monkeypatch.setattr('career_agent.config.readiness', lambda **_: {'ready': True})
+    add_card(store, 1, 'Describe a customer training project you led.', 'text')
+    add_card(store, 2, 'Which groups have you helped learn a product?', 'text')
+    prompt = next(q for q in client.get(FACTS).json()['facts'] if q['finder_id'] == 1)
+    save_entries(client, (prompt, 'I taught retailers how to use a new billing product.')).raise_for_status()
+    calls = []
+
+    def timeout(*args, **kwargs):
+        calls.append(args[2]['id'])
+        raise TimeoutError
+
+    monkeypatch.setattr('career_agent.apply_deck.grounded_run', timeout)
+    for _ in range(3):
+        queue_existing_drafts(store)
+        tick(store)
+    assert calls == ['finder-2']
+    draft_card_answers(store, LOCAL_SCOPE, 2, retry_failed=True)
+    assert calls == ['finder-2', 'finder-2']
