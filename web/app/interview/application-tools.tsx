@@ -10,8 +10,8 @@ import './interview.css';
 
 const modes = [
   ['approve_every', 'Approve every job', 'Review each card and choose Yes or No.'],
-  ['auto_ready', 'Automatically dry-run ready cards', 'Only when there are no open questions.'],
-  ['auto_threshold', 'Automatically dry-run above a minimum score', 'Lower scores and unscored jobs stay in review.'],
+  ['auto_ready', 'Auto-apply to ready cards', 'Dry run only, when there are no open questions.'],
+  ['auto_threshold', 'Auto-apply with a minimum score', 'Dry run only. Lower scores and unscored jobs stay in review.'],
 ];
 
 type Setup = {
