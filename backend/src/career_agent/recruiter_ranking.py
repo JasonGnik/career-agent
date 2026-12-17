@@ -178,8 +178,12 @@ def shared_evidence(profile, background, current_company):
             if any(name.casefold() == school.casefold() for school in values):
                 evidence.append(f'Shared school: {name}.')
         elif not employer_match(name, current_company):
-            values = [clean(row.get('company') or row.get('companyName')) for row in profile['experience']
-                      if row.get('isCurrent') is not True and clean(row.get('endDate')).casefold() not in ('present', 'current', 'now')]
+            values = []
+            for row in profile['experience']:
+                end = clean(row.get('endDate')).casefold()
+                current = row.get('isCurrent')
+                if current is not True and end not in ('present', 'current', 'now') and (current is False or end):
+                    values.append(clean(row.get('company') or row.get('companyName')))
             if any(employer_match(name, employer) for employer in values):
                 evidence.append(f'Shared past employer: {name}.')
     return evidence

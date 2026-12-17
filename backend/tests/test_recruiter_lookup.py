@@ -283,3 +283,15 @@ def test_gateway_404_cannot_masquerade_as_a_miss():
     with api_for(lambda req: httpx.Response(404, json={'errorCode': 'NOT_FOUND'})) as client:
         with pytest.raises(MonidError, match='could not start'):
             MonidPeople(client).run(SEARCH, {'title': 'Recruiter'})
+
+
+def test_shared_employer_needs_evidence_that_work_ended():
+    from career_agent.recruiter_ranking import shared_evidence
+
+    background = [('employer', 'Prior Studio')]
+    profile = {'education': [], 'experience': [{'company': 'Prior Studio', 'endDate': None}]}
+    assert shared_evidence(profile, background, 'Example Studio') == []
+    profile['experience'][0]['endDate'] = '2021-12'
+    assert shared_evidence(profile, background, 'Example Studio') == ['Shared past employer: Prior Studio.']
+    profile['experience'][0]['isCurrent'] = True
+    assert shared_evidence(profile, background, 'Example Studio') == []

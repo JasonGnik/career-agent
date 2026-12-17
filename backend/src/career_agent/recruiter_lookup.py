@@ -198,10 +198,8 @@ class RecruiterWorker:
             if ranked:
                 task['candidates'] = [row for _, _, row in ranked[:3]]
                 task['stage'] = 'profile'
-            elif stage == 'search' or (title == 'Talent Acquisition' and manager_title(job)):
-                task.update(stage='fallback', fallback_title='Talent Acquisition' if stage == 'search' else manager_title(job))
             else:
-                self.finish_contacts(task, settings)
+                self.fallback(task, settings)
         elif stage == 'profile':
             first, *others = task['candidates']
             url = first['linkedin_url']
@@ -213,10 +211,7 @@ class RecruiterWorker:
                 task['candidates'] = others
                 return
             if not confirmed:
-                if not task.get('fallback_title'):
-                    task.update(stage='fallback', fallback_title='Talent Acquisition')
-                else:
-                    self.finish_contacts(task, settings)
+                self.fallback(task, settings)
                 return
             task['contacts'] = [confirmed[0][1], *(result for _, result, _ in rank(job, others)[:1])]
             task['stage'] = 'email'
@@ -257,6 +252,14 @@ class RecruiterWorker:
                         task['shared_background'] = [{**{k: current[k] for k in ('name', 'title', 'linkedin_url')},
                                                       'evidence': evidence}]
             self.stop(task)
+
+    def fallback(self, task, settings):
+        prior = task.get('fallback_title')
+        title = 'Talent Acquisition' if not prior else manager_title(task['job']) if prior == 'Talent Acquisition' else ''
+        if title:
+            task.update(stage='fallback', fallback_title=title)
+        else:
+            self.finish_contacts(task, settings)
 
     def finish_contacts(self, task, settings):
         if settings.get('shared_background') and not task['shared_background']:
