@@ -1,0 +1,150 @@
+{
+  "provenance": "Synthetic responses from the public Monid Run schema and sft endpoint documentation. No authenticated API response was captured.",
+  "sources": [
+    "https://monid.ai/docs/guide/quickstart-api.md",
+    "https://monid.ai/lp/free-people-api"
+  ],
+  "calls": {
+    "/free/linkedin/search": {
+      "input": {
+        "company": "Example Studio",
+        "title": "Recruiter"
+      },
+      "response": {
+        "runId": "fixture-run",
+        "provider": "sft",
+        "endpoint": "/free/linkedin/search",
+        "status": "COMPLETED",
+        "providerResponse": {
+          "httpStatus": 200
+        },
+        "output": {
+          "people": [
+            {
+              "name": "Collision Fixture",
+              "title": "Technical Recruiter",
+              "headline": "Backend and platform hiring",
+              "company": "Other Example Studio",
+              "location": "Chicago",
+              "linkedinUrl": "https://www.linkedin.com/in/collision-placeholder"
+            },
+            {
+              "name": "Taylor Fixture",
+              "title": "Technical Recruiter",
+              "headline": "Backend and platform hiring",
+              "company": "Example Studio",
+              "location": "Chicago",
+              "linkedinUrl": "https://linkedin.com.example.test/in/phishing"
+            },
+            {
+              "name": "Quinn Fixture",
+              "title": "Recruiter",
+              "headline": "",
+              "company": "Example Studio",
+              "location": "US",
+              "linkedinUrl": "https://www.linkedin.com/in/recruiter-placeholder"
+            },
+            {
+              "name": "Taylor Fixture",
+              "title": "Technical Recruiter",
+              "headline": "Backend and platform hiring",
+              "company": "Example Studio",
+              "location": "Chicago",
+              "linkedinUrl": "https://www.linkedin.com/in/platform-placeholder"
+            }
+          ]
+        },
+        "price": {
+          "type": "PER_CALL",
+          "amount": {
+            "value": 0,
+            "currency": "USD"
+          }
+        },
+        "billing": {
+          "reportedCost": {
+            "currency": "USD",
+            "value": 0,
+            "unit": "MICRO_DOLLAR"
+          }
+        }
+      }
+    },
+    "/free/linkedin/enrich": {
+      "input": {
+        "url": "https://www.linkedin.com/in/platform-placeholder"
+      },
+      "response": {
+        "runId": "fixture-run",
+        "provider": "sft",
+        "endpoint": "/free/linkedin/enrich",
+        "status": "COMPLETED",
+        "providerResponse": {
+          "httpStatus": 200
+        },
+        "output": {
+          "name": "Taylor Fixture",
+          "title": "Technical Recruiter",
+          "headline": "Backend and platform hiring",
+          "company": "Example Studio",
+          "location": "Chicago",
+          "linkedinUrl": "https://www.linkedin.com/in/platform-placeholder",
+          "currentCompany": "Example Studio",
+          "currentTitle": "Technical Recruiter",
+          "education": [],
+          "experience": []
+        },
+        "price": {
+          "type": "PER_CALL",
+          "amount": {
+            "value": 0,
+            "currency": "USD"
+          }
+        },
+        "billing": {
+          "reportedCost": {
+            "currency": "USD",
+            "value": 0,
+            "unit": "MICRO_DOLLAR"
+          }
+        }
+      }
+    },
+    "/free/people/enrich": {
+      "input": {
+        "url": "https://www.linkedin.com/in/platform-placeholder"
+      },
+      "response": {
+        "runId": "fixture-run",
+        "provider": "sft",
+        "endpoint": "/free/people/enrich",
+        "status": "COMPLETED",
+        "providerResponse": {
+          "httpStatus": 200
+        },
+        "output": {
+          "email": "taylor@example.test",
+          "verified": true,
+          "employer": {
+            "name": "Example Studio",
+            "domain": "example.test"
+          }
+        },
+        "price": {
+          "type": "PER_CALL",
+          "amount": {
+            "value": 0,
+            "currency": "USD"
+          }
+        },
+        "billing": {
+          "reportedCost": {
+            "currency": "USD",
+            "value": 0,
+            "unit": "MICRO_DOLLAR"
+          }
+        }
+      }
+    }
+  }
+}

@@ -2088,6 +2088,8 @@ def test_load_profile_keeps_only_private_hispanic_eeo(store):
 def test_review_queues_approved_edits_then_exposes_missing_labels(store, monkeypatch):
     monkeypatch.delenv('CAREER_ALLOW_SUBMIT', raising=False)
     client = TestClient(create_app(store.app_path.parent))
+    assert client.get('/recruiters/preferences').json()['enabled'] is False
+    assert client.put('/recruiters/preferences', json={'enabled': True, 'shared_background': False}).status_code == 200
     with store.db() as db:
         db.execute("UPDATE finder_jobs SET status='new',feedback=NULL")
     assert client.post('/apply-deck/prepare').json() == {'queued': 1}
@@ -2109,9 +2111,12 @@ def test_review_queues_approved_edits_then_exposes_missing_labels(store, monkeyp
     payload = dict(action='accept', version=card['version'], live=False, remember=False,
                    edits={'Why this company?': 'My reviewed answer.'}, letter='My reviewed letter.')
     assert client.post('/apply-deck/1/decision', json=payload).status_code == 409
+    assert client.get('/recruiters').json() == []
     reply = client.post('/apply-deck/1/decision', json={**payload, 'anyway': True})
     assert reply.json() == {'status': 'filling'}
     assert client.post('/apply-deck/1/decision', json={**payload, 'anyway': True}).status_code == 409
+    queued = client.get('/recruiters').json()
+    assert [(row['job_id'], row['company'], row['status']) for row in queued] == [('1', 'Example Studio', 'queued')]
 
     def fill(_form, draft, _files, _hashes, _company, _shot, *, authorized, **_):
         assert not authorized

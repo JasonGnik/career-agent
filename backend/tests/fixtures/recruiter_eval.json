@@ -1,0 +1,325 @@
+{
+  "provenance": "Two-role company tests and recruiting functions are anchored to the cited public pages. Names, profile URLs, response ordering, stale results, and every email response are synthetic. The labels concern recruiting remit. They do not establish assignment to an individual opening.",
+  "cases": [
+    {
+      "job": {
+        "company": "Ashby",
+        "title": "Backend Platform Engineer"
+      },
+      "source": "https://www.ashbyhq.com/blog/culture/anyone-can-drive-change-at-ashby",
+      "expected_names": [
+        "Indigo Fixture"
+      ]
+    },
+    {
+      "job": {
+        "company": "Ashby",
+        "title": "Customer Support Engineer"
+      },
+      "source": "https://www.ashbyhq.com/team/people-and-talent-acquisition",
+      "expected_names": [
+        "Sage Fixture"
+      ]
+    },
+    {
+      "job": {
+        "company": "PostHog",
+        "title": "Technical Customer Success Manager"
+      },
+      "source": "https://posthog.com/careers/talent-partner",
+      "expected_names": [
+        "Slate Fixture"
+      ]
+    },
+    {
+      "job": {
+        "company": "Uber",
+        "title": "Senior Platform Software Engineer"
+      },
+      "source": "https://jobs.uber.com/en/teams/people-places/?id=43",
+      "expected_names": [
+        "Ruby Fixture"
+      ]
+    },
+    {
+      "job": {
+        "company": "Legora",
+        "title": "Machine Learning Engineer"
+      },
+      "source": "https://www.ashbyhq.com/ashby-one/2026/london/hiring-excellence",
+      "expected_names": [
+        "Aster Fixture"
+      ]
+    },
+    {
+      "job": {
+        "company": "Zapier",
+        "title": "Platform Engineer"
+      },
+      "source": "https://zapier.com/blog/ai-recruiter-insights/",
+      "expected_names": [
+        "Pine Fixture"
+      ]
+    }
+  ],
+  "search": {
+    "Ashby": {
+      "Recruiter": {
+        "people": [
+          {
+            "name": "Gray Fixture",
+            "title": "GTM Recruiter",
+            "company": "Ashby",
+            "headline": "",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/gray-fixture-synthetic"
+          },
+          {
+            "name": "Indigo Fixture",
+            "title": "Technical Recruiter",
+            "company": "Ashby",
+            "headline": "Engineering and infrastructure hiring",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/indigo-fixture-synthetic"
+          },
+          {
+            "name": "Sage Fixture",
+            "title": "Talent Acquisition",
+            "company": "Ashby",
+            "headline": "Support Engineering and Customer Support hiring",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/sage-fixture-synthetic"
+          }
+        ]
+      }
+    },
+    "PostHog": {
+      "Recruiter": {
+        "people": [
+          {
+            "name": "Rowan Fixture",
+            "title": "Technical Recruiter",
+            "company": "PostHog Services",
+            "headline": "Customer Success hiring",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/rowan-fixture-synthetic"
+          }
+        ]
+      },
+      "Talent Acquisition": {
+        "people": [
+          {
+            "name": "Slate Fixture",
+            "title": "Talent Partner",
+            "company": "PostHog",
+            "headline": "Technical Customer Success hiring, Americas",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/slate-fixture-synthetic"
+          }
+        ]
+      }
+    },
+    "Uber": {
+      "Recruiter": {
+        "people": [
+          {
+            "name": "Ochre Fixture",
+            "title": "Recruiter",
+            "company": "Uber Eats Delivery Services",
+            "headline": "Enterprise recruiting",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/ochre-fixture-synthetic"
+          },
+          {
+            "name": "Teal Fixture",
+            "title": "Recruiter",
+            "company": "Uber",
+            "headline": "",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/teal-fixture-synthetic"
+          },
+          {
+            "name": "Ruby Fixture",
+            "title": "Technical Recruiter",
+            "company": "Uber",
+            "headline": "Software engineering and platform recruiting",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/ruby-fixture-synthetic"
+          }
+        ]
+      }
+    },
+    "Legora": {
+      "Talent Acquisition": {
+        "people": [
+          {
+            "name": "Aster Fixture",
+            "title": "VP Talent Acquisition",
+            "company": "Legora",
+            "headline": "Go-to-market and Engineering teams",
+            "location": "London",
+            "linkedinUrl": "https://www.linkedin.com/in/aster-fixture-synthetic"
+          }
+        ]
+      }
+    },
+    "Zapier": {
+      "Recruiter": {
+        "people": [
+          {
+            "name": "Lake Fixture",
+            "title": "Recruiting Coordinator",
+            "company": "Zapier",
+            "headline": "",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/lake-fixture-synthetic"
+          }
+        ]
+      },
+      "Engineering Manager": {
+        "people": [
+          {
+            "name": "Cedar Fixture",
+            "title": "Platform Engineering Manager",
+            "company": "Zapier",
+            "headline": "Infrastructure Engineering",
+            "location": "United States",
+            "linkedinUrl": "https://www.linkedin.com/in/cedar-fixture-synthetic"
+          }
+        ]
+      }
+    }
+  },
+  "profiles": {
+    "https://www.linkedin.com/in/gray-fixture-synthetic": {
+      "name": "Gray Fixture",
+      "title": "GTM Recruiter",
+      "company": "Ashby",
+      "headline": "",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/gray-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/indigo-fixture-synthetic": {
+      "name": "Indigo Fixture",
+      "title": "Technical Recruiter",
+      "company": "Ashby",
+      "headline": "Engineering and infrastructure hiring",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/indigo-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/sage-fixture-synthetic": {
+      "name": "Sage Fixture",
+      "title": "Talent Acquisition",
+      "company": "Ashby",
+      "headline": "Support Engineering and Customer Support hiring",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/sage-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/rowan-fixture-synthetic": {
+      "name": "Rowan Fixture",
+      "title": "Technical Recruiter",
+      "company": "PostHog Services",
+      "headline": "Customer Success hiring",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/rowan-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/slate-fixture-synthetic": {
+      "name": "Slate Fixture",
+      "title": "Talent Partner",
+      "company": "PostHog",
+      "headline": "Technical Customer Success hiring, Americas",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/slate-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/ruby-fixture-synthetic": {
+      "name": "Ruby Fixture",
+      "title": "Technical Recruiter",
+      "company": "Uber",
+      "headline": "Software engineering and platform recruiting",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/ruby-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/teal-fixture-synthetic": {
+      "name": "Teal Fixture",
+      "title": "Recruiter",
+      "company": "Uber",
+      "headline": "",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/teal-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/ochre-fixture-synthetic": {
+      "name": "Ochre Fixture",
+      "title": "Recruiter",
+      "company": "Uber Eats Delivery Services",
+      "headline": "Enterprise recruiting",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/ochre-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/aster-fixture-synthetic": {
+      "name": "Aster Fixture",
+      "title": "VP Talent Acquisition",
+      "company": "Legora",
+      "headline": "Go-to-market and Engineering teams",
+      "location": "London",
+      "linkedinUrl": "https://www.linkedin.com/in/aster-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/lake-fixture-synthetic": {
+      "name": "Lake Fixture",
+      "title": "Recruiting Coordinator",
+      "company": "Zapier",
+      "headline": "",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/lake-fixture-synthetic"
+    },
+    "https://www.linkedin.com/in/cedar-fixture-synthetic": {
+      "name": "Cedar Fixture",
+      "title": "Platform Engineering Manager",
+      "company": "Zapier",
+      "headline": "Infrastructure Engineering",
+      "location": "United States",
+      "linkedinUrl": "https://www.linkedin.com/in/cedar-fixture-synthetic"
+    }
+  },
+  "emails": {
+    "https://www.linkedin.com/in/indigo-fixture-synthetic": {
+      "email": "indigo@ashby.example",
+      "verified": true,
+      "employer": {
+        "name": "Ashby",
+        "domain": "ashby.example"
+      }
+    },
+    "https://www.linkedin.com/in/sage-fixture-synthetic": {
+      "email": "sage@ashby.example",
+      "verified": false,
+      "employer": {
+        "name": "Ashby",
+        "domain": "ashby.example"
+      }
+    },
+    "https://www.linkedin.com/in/slate-fixture-synthetic": {
+      "email": "slate@posthog.example",
+      "verified": true,
+      "employer": {
+        "name": "PostHog",
+        "domain": "posthog.example"
+      }
+    },
+    "https://www.linkedin.com/in/ruby-fixture-synthetic": {
+      "email": "ruby@uber.example",
+      "verified": true,
+      "employer": {
+        "name": "Uber",
+        "domain": "uber.example"
+      }
+    },
+    "https://www.linkedin.com/in/cedar-fixture-synthetic": {
+      "email": "cedar@mail.example",
+      "verified": true,
+      "employer": {
+        "name": "Zapier",
+        "domain": "zapier.example"
+      }
+    }
+  }
+}

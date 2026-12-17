@@ -7,12 +7,14 @@ import { DeckSearch } from './deck-search';
 import { WeeklyTarget } from './weekly-target';
 import { ReviewBar, type Filter } from './review-bar';
 import { ApplyCard } from './card';
+import { RecruiterContacts, useRecruiterLookups } from '../recruiters/contacts';
 import { ApplicationIntake } from './intake';
 import { SearchPicker } from '../finder/search-picker';
 import { defaultSearch, searchPath } from '../finder/search-path';
 import { followUpStep, pipelineStage, reviewStack, type Card, type Deck, type PipelineItem } from './state';
 import '../job-card.css';
 import '../finder/finder.css';
+import '../recruiters/contacts.css';
 import './style.css';
 import './graphite.css';
 
@@ -25,14 +27,18 @@ export default function ApplyPage() {
 }
 
 function ApplyWorkspace() {
-  const searchId = useSearchParams().get('search_id') || defaultSearch;
-  return <Apply key={searchId} searchId={searchId} />;
+  const params = useSearchParams();
+  const searchId = params.get('search_id') || defaultSearch;
+  return <Apply key={searchId} searchId={searchId} requestedRecruiter={params.get('recruiter')} />;
 }
 
-function Apply({searchId}: {searchId: string}) {
+function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecruiter: string | null}) {
   const router = useRouter();
   const [data,setData] = useState<Deck|null>(null);
   const [opened, setOpened] = useState(false);
+  const [lastYes, setLastYes] = useState<string>();
+  const { lookups, refreshLookups } = useRecruiterLookups();
+  const latestRecruiter = lookups.find(item => item.job_id === (requestedRecruiter || lastYes));
   const [detail, setDetail] = useState<Card>();
   const [selectedId, setSelectedId] = useState<number>();
   const [selected, setSelected] = useState<Filter>('All');
@@ -147,6 +153,10 @@ function Apply({searchId}: {searchId: string}) {
     generation.current++; // An earlier poll must not replace the card during feedback.
     try {
       await api('/apply-deck/' + card.finder_id + '/decision', {method: 'POST', body: JSON.stringify(body)});
+      if ('action' in body && body.action === 'accept') {
+        setLastYes(String(card.finder_id));
+        refreshLookups();
+      }
       const advance = card.status === 'awaiting_answer' || !('action' in body) || body.action !== 'save';
       await load(advance ? {position, filter:selected} : undefined);
     } finally {
@@ -193,8 +203,9 @@ function Apply({searchId}: {searchId: string}) {
         </p>)}
       </section>}
       <div ref={deckStart} className="graphite-deck">
+        {requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
-          canLeave={canLeave}/> :
+          canLeave={canLeave} recruiter={lookups.find(item => item.job_id === String(card.finder_id) && item.job_id !== requestedRecruiter)}/> :
           summary ? <p role="status">Loading card…</p> :
           selected !== 'All' ? <section className="graphite-empty"><h1>{selected === 'Ready' ? 'No ready cards.' : 'No open questions.'}</h1>
             <p>Choose All to review the full deck.</p></section> :
@@ -213,6 +224,7 @@ function Apply({searchId}: {searchId: string}) {
           {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
           {card && <span>N no · Y yes · A answers · M missing fact · J full posting · Esc close</span>}
         </div>}
+        {!requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {!!receipts.length && <Link className="review-receipts" href="/tracker">{receipts.length} awaiting email verification ↗</Link>}
       </div>
     <dialog ref={tools} aria-label="Review tools" className="review-setup">

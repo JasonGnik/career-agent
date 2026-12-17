@@ -10,9 +10,18 @@ type Connection = {
 };
 
 const endpoint = '/settings/monid';
+const preferencesPath = '/recruiters/preferences';
+
+type LookupPreferences = {
+  enabled: boolean;
+  shared_background: boolean;
+  job_limit: number;
+  available: boolean;
+};
 
 export function Monid() {
   const [connection, setConnection] = useState<Connection>();
+  const [preferences, setPreferences] = useState<LookupPreferences>();
   const [workspace, setWorkspace] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -22,6 +31,9 @@ export function Monid() {
     api<Connection>(endpoint, { signal: controller.signal })
       .then(setConnection)
       .catch(() => { if (!controller.signal.aborted) setError('Could not read the Monid connection. Reload to try again.'); });
+    api<LookupPreferences>(preferencesPath, { signal: controller.signal })
+      .then(setPreferences)
+      .catch(() => { if (!controller.signal.aborted) setError('Could not read recruiter settings. Reload to try again.'); });
     const url = new URL(window.location.href);
     if (url.searchParams.get('monid') === 'failed') setError('Monid sign-in did not finish. Try again.');
     if (url.searchParams.has('monid')) {
@@ -41,6 +53,22 @@ export function Monid() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function savePreferences(changes: Partial<Pick<LookupPreferences, 'enabled' | 'shared_background'>>) {
+    if (!preferences) return;
+    const { enabled, shared_background } = preferences;
+    setPreferences({ ...preferences, ...changes });
+    void act(async () => {
+      try {
+        setPreferences(await api<LookupPreferences>(preferencesPath, {
+          method: 'PUT', body: JSON.stringify({ enabled, shared_background, ...changes }),
+        }));
+      } catch (cause) {
+        setPreferences(preferences);
+        throw cause;
+      }
+    });
   }
 
   function connectCode(event: FormEvent<HTMLFormElement>) {
@@ -96,6 +124,15 @@ export function Monid() {
         </form>
       </details>}
     </>}
+    {preferences?.available && <fieldset className="settings-fields" disabled={busy}>
+      <label><input type="checkbox" role="switch" checked={preferences.enabled}
+        disabled={!connection?.connected && !preferences.enabled}
+        onChange={event => savePreferences({ enabled: event.target.checked })} /> Find recruiters for jobs I say Yes to</label>
+      <p>Up to {preferences.job_limit} jobs a day, using free lookups. The daily limits reset at midnight UTC.</p>
+      <label><input type="checkbox" checked={preferences.shared_background} disabled={!preferences.enabled || !connection?.connected}
+        onChange={event => savePreferences({ shared_background: event.target.checked })} /> Show people with shared background</label>
+      {preferences.shared_background && <p>Monid can look for people at the company who share your school or a past employer.</p>}
+    </fieldset>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

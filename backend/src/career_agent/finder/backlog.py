@@ -386,15 +386,19 @@ class Backlog:
             row = db.execute("""UPDATE finder_jobs SET feedback_at=CASE WHEN feedback IS ? THEN feedback_at ELSE ? END,
                                 feedback=?,note=COALESCE(?,note),status=COALESCE(?,status)
                                 WHERE scope=? AND search_id=? AND id=? AND (?=0 OR status='new' OR status=?)
-                                  AND (status!='skipped' OR feedback IS NOT 'no' OR ?)""",
+                                  AND (status!='skipped' OR feedback IS NOT 'no' OR ?)
+                                RETURNING posting""",
                              (feedback, now(), feedback, note, status, self.scope, self.search_id, job_id, backlog_only, status,
-                              status == 'skipped' and feedback == 'no'))
-            if not row.rowcount:
+                              status == 'skipped' and feedback == 'no')).fetchone()
+            if not row:
                 raise ValueError('Unknown Finder job ID in this candidate scope')
             if status == 'skipped' and feedback == 'no':
                 record_feedback(db, self.scope, job_id, 'finder_skip')
             elif feedback == 'yes':
+                from ..recruiter_lookup import enqueue as enqueue_recruiter_lookup
+
                 record_feedback(db, self.scope, job_id, 'finder_save')
+                enqueue_recruiter_lookup(self.store, self.scope, job_id, json.loads(row['posting']), db=db)
 
     def agreement(self):
         with self.store.db() as db:

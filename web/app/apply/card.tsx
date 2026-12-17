@@ -6,6 +6,7 @@ import { CardFacts } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
 import { Posting } from './posting';
 import { SkipReason } from '../skip-reason';
+import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
 import { reviewSummary, sourceLabel, type Answer, type Card, type Field, type Value } from './state';
 
 export function AnswerInput({field, value, change, upload, filename}: {
@@ -86,8 +87,8 @@ function QuestionInstructions({description}: {description: string}) {
   </details>;
 }
 
-export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave}: {
-  canLeave?: Ref<() => boolean>;
+export function ApplyCard({card, live, workdayDraft = false, saveDecision, refresh, canLeave, recruiter}: {
+  canLeave?: Ref<() => boolean>; recruiter?: Lookup;
   card: Card; live: boolean; workdayDraft?: boolean; saveDecision: (body: object) => Promise<void>; refresh: () => Promise<void>
 }) {
   const [isLetter, setIsLetter] = useState(false);
@@ -242,6 +243,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
     <div className="dossier-body">
       <div aria-hidden={!!panel} inert={!!panel}>
         <Dossier job={card.job}/>
+        {recruiter && <RecruiterContacts lookup={recruiter} />}
         {!card.job.required_skills?.length && !card.job.preferred_skills?.length && !publicWorkday && !waiting &&
           <section className="dossier-row next-step">
             <h2 className="g-label">Next step</h2>
