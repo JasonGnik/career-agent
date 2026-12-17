@@ -5,6 +5,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { Transfer } from '../transfer';
 import { LetterSettings } from './letter';
 import { Gmail } from './gmail';
+import { Monid } from './monid';
 import { CommandBar } from '../shell';
 import { ProviderForm, useSettings } from './provider';
 import './settings.css';
@@ -26,6 +27,7 @@ export default function SettingsPage() {
           <a href="#models">Models &amp; spending</a>
           <a href="#letters">Cover letter</a>
           <a href="#gmail">Gmail</a>
+          <a href="#monid">Monid</a>
         </nav>
         <nav className="settings-related" aria-label="Related settings">
           <Link href="/interview#review">Profile answers <ArrowUpRight size={16} aria-hidden /></Link>
@@ -40,6 +42,7 @@ export default function SettingsPage() {
             <LetterSettings />
             <Transfer />
             <Gmail settings={settings} />
+            <Monid />
           </aside>
         </div>}
       </main>
