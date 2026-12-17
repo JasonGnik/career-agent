@@ -31,6 +31,30 @@ test('guided setup checks a code and connects in one action without reading it b
   await expect(code).toHaveAttribute('placeholder', 'Set');
 });
 
+test('Claude Console consent connects Anthropic without a pasted code', async ({ page, context }) => {
+  const settings = {
+    model_provider: 'anthropic', locked: [], read_only: false, live_enabled: true, anthropic_console_available: true,
+  };
+  const consentUrl = 'https://platform.claude.com/oauth/authorize?state=fixture';
+  await context.route('https://platform.claude.com/oauth/authorize?state=fixture', route => route.fulfill({ body: 'Fixture consent' }));
+  await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/settings', route => route.fulfill({ json: settings }));
+  await page.route('**/api/settings/anthropic/sign-in', route => route.fulfill({ json: {
+    status: 'pending', id: 'fixture', url: consentUrl,
+  } }));
+  await page.route('**/api/settings/anthropic/sign-in/fixture', route => route.fulfill({ json: { status: 'signed_in' } }));
+  await page.route('**/api/settings/anthropic/sign-in/fixture/activate', route => {
+    expect(route.request().postData()).toBeNull();
+    return route.fulfill({ json: { ...settings, anthropic_console_connected: true } });
+  });
+  await page.goto('/settings');
+  const popup = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Sign in to Claude Console' }).click();
+  await expect((await popup).getByText('Fixture consent')).toBeVisible();
+  await expect(page.getByText('Anthropic connected.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reconnect Claude Console' })).toBeVisible();
+});
+
 test('onboarding checks CLI installation and sign-in again without saving or restarting', async ({ page }) => {
   const checks = [
     { ok: false, code: 'missing_cli', message: 'Install Codex CLI.' },

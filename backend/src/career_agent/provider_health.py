@@ -17,7 +17,7 @@ class Connection(StrictModel):
     message: str
 
 
-def check_connection(config):
+def check_connection(config, *, console_root=None):
     if config['CAREER_MODEL_PROVIDER'] == 'claude':
         executable = shutil.which('claude')
         if not executable:
@@ -42,6 +42,7 @@ def check_connection(config):
         return Connection(ok=False, code='unauthenticated_cli',
                           message='Run codex login --device-auth and sign in with ChatGPT, then test again.')
 
+    profile = None
     if config['CAREER_MODEL_PROVIDER'] == 'openai':
         name = 'OpenAI'
         key = config['OPENAI_API_KEY'].strip()
@@ -56,9 +57,22 @@ def check_connection(config):
         headers = {'x-goog-api-key': key}
     elif config['CAREER_MODEL_PROVIDER'] == 'anthropic':
         name = 'Anthropic'
-        key = config['ANTHROPIC_API_KEY'].strip()
         url = 'https://api.anthropic.com/v1/models/' + quote(config['CAREER_OPPORTUNITY_MODEL'], safe='')
-        headers = {'x-api-key': key, 'anthropic-version': '2023-06-01'}
+        headers = {'anthropic-version': '2023-06-01'}
+        profile = config.get('CAREER_ANTHROPIC_CONSOLE_PROFILE')
+        if profile:
+            from .anthropic_console import OAUTH_BETA, access_token
+
+            try:
+                if console_root is None:
+                    raise ValueError('Local workspace required')
+                key = access_token(console_root, profile)
+            except ValueError:
+                return Connection(ok=False, code='reauth', message='Reconnect your Claude Console account.')
+            headers.update({'Authorization': 'Bearer ' + key, 'anthropic-beta': OAUTH_BETA})
+        else:
+            key = config['ANTHROPIC_API_KEY'].strip()
+            headers['x-api-key'] = key
     else:
         return Connection(ok=False, code='unsupported', message='Choose a supported provider.')
     if not key:
@@ -69,6 +83,8 @@ def check_connection(config):
         return Connection(ok=False, code='network', message=f'Cannot reach {name}. Check your network and try again.')
     if result.status_code == 200:
         return Connection(ok=True, code='ok', message=f'{name} accepted this key for the selected model.')
+    if result.status_code == 401 and profile:
+        return Connection(ok=False, code='reauth', message='Reconnect your Claude Console account.')
     if result.status_code == 401 or name == 'Gemini' and result.status_code == 400:
         return Connection(ok=False, code='invalid_key', message=f'Invalid or expired {name} key ({result.status_code}). Enter a new key.')
     if result.status_code == 429:

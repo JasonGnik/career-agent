@@ -18,6 +18,8 @@ export type Settings = {
   gemini_model: string;
   gemini_key_set: boolean;
   anthropic_key_set: boolean;
+  anthropic_console_available: boolean;
+  anthropic_console_connected: boolean;
   run_cap_usd: number | null;
   total_cap_usd: number | null;
   input_rate: number | null;
@@ -63,47 +65,54 @@ function CliStatus() {
 
 type Amount = 'run_cap_usd' | 'total_cap_usd' | 'input_rate' | 'output_rate';
 type Feedback = { ok: boolean; message: string };
-type CodexSignIn = { status: 'signed_in' } | { status: 'pending'; id: string; url: string };
+type BrowserProvider = 'anthropic' | 'codex';
+type SignIn = { provider: BrowserProvider; id: string; url: string };
+type SignInStart = { status: 'signed_in' } | ({ status: 'pending' } & Omit<SignIn, 'provider'>);
 
 export function ProviderForm({ settings, onSettings }: { settings: Settings; onSettings: (result: Settings) => void }) {
   const [provider, setProvider] = useState(settings.model_provider);
   const [busy, setBusy] = useState<'test' | 'save' | 'connect'>();
   const [feedback, setFeedback] = useState<Feedback>();
-  const [signIn, setSignIn] = useState<Extract<CodexSignIn, { status: 'pending' }>>();
+  const [signIn, setSignIn] = useState<SignIn>();
   const locked = (name: string) => settings.locked.includes(name);
   const apiProvider = provider && provider in dashboards ? provider as keyof typeof dashboards : undefined;
   const saved = apiProvider && settings[`${apiProvider}_key_set`];
   const switching = provider !== settings.model_provider;
-  const activeConnection = provider === settings.model_provider && saved;
+  const consoleConnected = provider === 'anthropic' && settings.anthropic_console_connected;
+  const activeConnection = provider === settings.model_provider && (saved || consoleConnected);
 
   useEffect(() => {
-    if (!signIn || provider !== 'codex') return;
+    if (!signIn || provider !== signIn.provider) return;
+    const service = provider === 'codex' ? 'ChatGPT' : 'Claude Console';
+    const path = `/settings/${provider}/sign-in/${signIn.id}`;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    async function poll(id: string) {
+    async function poll() {
       try {
         const options = { signal: controller.signal };
-        const { status } = await api<{ status: string }>(`/settings/codex/sign-in/${id}`, options);
+        const { status } = await api<{ status: string }>(path, options);
         if (controller.signal.aborted) return;
         if (status === 'pending') {
-          timer = setTimeout(() => poll(id), 900);
+          timer = setTimeout(poll, 900);
           return;
         }
-        if (status !== 'signed_in') throw new Error('ChatGPT sign-in did not finish. Try again.');
-        const result = await api<Settings>('/settings/connect', {
-          ...options, method: 'POST', body: JSON.stringify({ model_provider: 'codex' }),
-        });
+        if (status !== 'signed_in') throw new Error(`${service} sign-in did not finish. Try again.`);
+        const result = provider === 'codex'
+          ? await api<Settings>('/settings/connect', {
+            ...options, method: 'POST', body: JSON.stringify({ model_provider: 'codex' }),
+          })
+          : await api<Settings>(`${path}/activate`, { ...options, method: 'POST' });
         if (controller.signal.aborted) return;
         onSettings(result);
         setSignIn(undefined);
-        setFeedback({ ok: true, message: 'Codex CLI connected.' });
+        setFeedback({ ok: true, message: provider === 'codex' ? 'Codex CLI connected.' : 'Anthropic connected.' });
       } catch (err) {
         if (controller.signal.aborted) return;
         setSignIn(undefined);
         setFeedback({ ok: false, message: (err as Error).message });
       }
     }
-    timer = setTimeout(() => poll(signIn.id), 400);
+    timer = setTimeout(poll, 400);
     return () => {
       controller.abort();
       clearTimeout(timer);
@@ -114,8 +123,10 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     event.preventDefault();
     const form = event.currentTarget;
     const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') ?? 'connect';
-    const codex = action === 'connect' && provider === 'codex' && !locked('model_provider');
-    const popup = codex && settings.codex_available ? window.open('', '_blank') : null;
+    const browserProvider: BrowserProvider | undefined = action === 'console' ? 'anthropic'
+      : action === 'connect' && provider === 'codex' && !locked('model_provider') ? 'codex' : undefined;
+    const installed = browserProvider === 'codex' ? settings.codex_available : settings.anthropic_console_available;
+    const popup = browserProvider && installed ? window.open('', '_blank') : null;
     if (popup) popup.opener = null;
     const changes: Record<string, string | number> = {};
     for (const [key, value] of new FormData(form)) {
@@ -127,11 +138,12 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     setFeedback(undefined);
     try {
       const body = JSON.stringify(changes);
-      if (codex) {
-        const result = await api<CodexSignIn>('/settings/codex/sign-in', { method: 'POST' });
+      if (browserProvider) {
+        const result = await api<SignInStart>(`/settings/${browserProvider}/sign-in`, { method: 'POST' });
         if (result.status === 'pending') {
           if (popup && !popup.closed) popup.location.replace(result.url);
-          setSignIn(result);
+          form.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input => { input.value = ''; });
+          setSignIn({ ...result, provider: browserProvider });
           return;
         }
         popup?.close();
@@ -193,6 +205,16 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         </details>
       </>}
       {provider === 'claude' && <p><a href="https://code.claude.com/docs/en/quickstart" target="_blank" rel="noreferrer">Open the Claude Code setup guide</a>. On this machine, run <code>claude auth login</code> and sign in to Claude Code, then return here.</p>}
+      {apiProvider === 'anthropic' && !accounts && <>
+        {settings.anthropic_console_available ? <div className="settings-actions">
+          <button type="submit" value="console" formNoValidate disabled={settings.read_only || locked('model_provider') || !!signIn}>
+            {consoleConnected ? 'Reconnect Claude Console' : 'Sign in to Claude Console'}
+          </button>
+        </div> : <details>
+          <summary>Sign in to Claude Console in your browser</summary>
+          <p><a href="https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart" target="_blank" rel="noreferrer">Install the Anthropic CLI</a> on this machine, then reload Settings.</p>
+        </details>}
+      </>}
       {apiProvider && <>
         <p>{activeConnection ? 'Connection saved on this machine. To replace it, paste a new code below.' : 'Open your provider’s dashboard to get a connection code.'}</p>
         <p><a href={dashboards[apiProvider].url} target="_blank" rel="noreferrer">Open {dashboards[apiProvider].name}</a></p>
@@ -209,7 +231,8 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
         </button>
         {!apiProvider && <button type="submit" value="test" formNoValidate>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>}
       </div>
-      {signIn && <p role="status">Waiting for ChatGPT. <a href={signIn.url} target="_blank" rel="noreferrer">Continue to ChatGPT</a></p>}
+      {signIn && <p role="status">Complete sign-in in your browser. <a href={signIn.url} target="_blank" rel="noreferrer">
+        Continue to {signIn.provider === 'codex' ? 'ChatGPT' : 'Claude Console'}</a></p>}
       <details>
         <summary>Models and spending limits</summary>
         <p>{apiProvider === 'anthropic' ? settings.model : apiProvider ? settings[`${apiProvider}_model`] : 'Your CLI uses your account limits.'}</p>

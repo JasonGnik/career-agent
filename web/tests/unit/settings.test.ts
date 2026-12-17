@@ -8,6 +8,7 @@ const settings: Settings = {
   openai_model: "gpt-4.1-mini", openai_key_set: false,
   gemini_model: "gemini-3.1-flash-lite", gemini_key_set: false,
   model_provider: 'anthropic', model: 'sample-model', codex_available: false,
+  anthropic_console_available: false, anthropic_console_connected: false,
   anthropic_key_set: true, live_enabled: true, submit_enabled: false,
   run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
   locked: [], read_only: false, gmail_connected: false, gmail_configured: false,

@@ -20,7 +20,7 @@ HAIKU = 'claude-haiku-5-5'
 # Standard USD per million tokens. Higher long-context tiers apply at reservation and settlement.
 MODEL_RATES = {'gpt-4.1-mini': (.40, 1.60), GEMINI: (.25, 1.50), HAIKU: (.10, .50), 'claude-sonnet-4-6': (3., 15.),
                'claude-sonnet-5-5': (2., 10.), 'claude-opus-5-5': (4., 20.)}
-KEYS = ('OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'GEMINI_API_KEY', 'CAREER_GEMINI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
+KEYS = ('CAREER_ANTHROPIC_CONSOLE_PROFILE', 'OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'GEMINI_API_KEY', 'CAREER_GEMINI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
         'CAREER_MODEL_PROVIDER', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
         'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
         'CAREER_TOTAL_CAP_USD', 'CAREER_RUN_CAP_USD', 'CAREER_INPUT_USD_PER_MTOK',
@@ -79,11 +79,19 @@ def readiness(values=None, *, model_key='CAREER_OPPORTUNITY_MODEL'):
     missing = []
     finder = model_key == 'CAREER_FINDER_MODEL'
     model_key = PROVIDER_MODELS.get(provider, model_key)
+    key_present = False
     if provider in API_KEYS:
         api_key, name = API_KEYS[provider]
-        for key, label in [(api_key, name + ' API key'), (model_key, 'Model ID')]:
-            if not v.get(key, '').strip():
-                missing.append(label)
+        if provider == 'anthropic' and v.get('CAREER_ANTHROPIC_CONSOLE_PROFILE'):
+            key_present = os.getenv('CAREER_ISOLATED_PROFILE') != '1' and bool(shutil.which('ant'))
+            if not key_present:
+                missing.append('Install the Anthropic CLI to connect your local Claude Console account.')
+        else:
+            key_present = bool(v.get(api_key, '').strip())
+            if not key_present:
+                missing.append(name + ' API key')
+        if not v.get(model_key, '').strip():
+            missing.append('Model ID')
     elif provider in CLI_SETUP:
         if os.getenv('CAREER_ISOLATED_PROFILE') == '1':
             missing.append('Use an account-specific API provider.')
@@ -109,6 +117,6 @@ def readiness(values=None, *, model_key='CAREER_OPPORTUNITY_MODEL'):
     configured = not missing
     if v.get('CAREER_ALLOW_LIVE') != '1':
         missing.append('Live calls are disabled on this server')
-    return {'model_provider': provider, 'ready': not missing, 'configured': configured, 'key_present': provider in API_KEYS and bool(v.get(api_key, '').strip()),
+    return {'model_provider': provider, 'ready': not missing, 'configured': configured, 'key_present': key_present,
             'model': CLI_SETUP[provider][0] if provider in CLI_SETUP else v.get(model_key) or 'Not configured', 'missing': missing,
             'run_cap': numbers.get('CAREER_RUN_CAP_USD', 0), 'total_cap': numbers.get('CAREER_TOTAL_CAP_USD', 0)}
