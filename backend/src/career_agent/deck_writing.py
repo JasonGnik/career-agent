@@ -345,6 +345,9 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                 return 'The cited facts do not describe what the applicant taught a learner.'
             if AI_TOOLS_QUESTION.search(question) and not any(AI_TOOL.search(q) for q in quoted):
                 return 'The cited work does not identify an AI tool the applicant used.'
+            if re.search(r'\bsaas products?\b.*\b(?:implemented|deployed)\b', question, re.I) and not any(
+                    re.search(r'\b(?:saas|software as a service)\b', quote, re.I) for quote in quoted):
+                return 'The cited implementations do not establish that these products were SaaS.'
             if re.search(r'\bi brought in during\b', text, re.I):
                 return 'Describe when the applicant was brought in with a complete sentence.'
             if ORDERING.search(text) and not any(ORDERING.search(q) for q in quoted):
