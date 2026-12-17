@@ -5,8 +5,9 @@ OPENERS = [
     ('target_roles levels.keep employment_types families.excluded', 'What roles are you going after?'),
     ('locations.tiers work_modes willing_to_relocate travel.cut_above travel.rank_lower_above',
      'Where would you work, in priority order? Include remote, relocation and travel limits.'),
-    ('skills years.stretch management_experience domains',
-     'What should we add beyond your résumé? Include extra skills, leadership and how far to stretch on years.'),
+    ('skills years.stretch management_experience domains application_story',
+     'What should we add beyond your résumé? Include extra skills, leadership and how far to stretch on years. '
+     'If you have an example, tell me what you did on a rollout or technical problem, which tools you used, and what changed.'),
     ('pay.minimum_annual_usd salary_expectation salary_depends start_date notice_period',
      'What’s your pay floor, what should we quote employers, and when could you start?'),
     ('work_authorization.status authorized work_authorization.needs_sponsorship clearance.held clearance.will_obtain has_restrictive_agreement work_countries',

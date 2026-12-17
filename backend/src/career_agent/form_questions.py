@@ -3,10 +3,10 @@ import hashlib
 import json
 import re
 from collections import Counter
+from functools import cache
 
 from .application_judgment import normalize, question_category
 from .ats_consent import human_only
-from .ats_schema import ApplicationForm
 from .posting_guard import clean_posting
 
 PREFIX = 'application.response.form_'
@@ -47,19 +47,35 @@ def _prompt(form, field):
 
 
 def open_questions(store, scope, values):
+    from .apply_deck import prepared_review_form, review_profile
+    from .ats_drafting import Answer
+    from .deck_answers import answer_memory, selected_country_label
+
+    @cache
+    def candidate():
+        return review_profile(store, scope)
+
+    @cache
+    def memories():
+        return answer_memory(store, scope)
+
     questions = {}
     for card in store.all(scope, 'apply_card'):
         if (card.get('status') not in ('needs_you', 'ready') or not card.get('form')
                 or card['job'].get('posting_flag') or card['form'].get('risk_flags')):
             continue
-        form = ApplicationForm.model_validate(card['form'])
+        saved_answers = card.get('answers') or {}
+        card['answers'] = {f['id']: Answer.model_validate(saved_answers.get(f['id']) or {}).model_dump()
+                           for f in card['form']['fields']}
+        form = prepared_review_form(card, card['job'], candidate, memories)
         labels = Counter(normalize(field.label) for field in form.fields)
         for index, field in enumerate(form.fields):
             answer = card['answers'].get(field.id) or {}
-            if answer.get('value') or labels[normalize(field.label)] != 1:
+            if labels[normalize(field.label)] != 1:
                 continue
             if prompt := _prompt(form, field):
                 selected = ''
+                selection_changed = False
                 if follows_country(field):
                     previous = form.fields[index - 1]
                     if not index or normalize(previous.label).rstrip('?.: ') != 'which country do you intend to work from':
@@ -68,7 +84,10 @@ def open_questions(store, scope, values):
                     if not selected:
                         continue
                     prompt['description'] = f'For {selected}. ' + prompt['description']
-                questions[field_key(form, field, selected)] = prompt
+                    selection_changed = selected != selected_country_label(previous, card['answers'])
+                key = field_key(form, field, selected)
+                if not answer.get('value') or key in values or selection_changed:
+                    questions[key] = prompt
     return questions
 
 
