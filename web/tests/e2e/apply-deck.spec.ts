@@ -646,26 +646,28 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   expect(await theme()).toBe('#0c0c0c');
 });
 
-test('manual application waits for Yes before drafting', async ({page}) => {
+test('manual application shows answers when background preparation finishes', async ({page}) => {
   const item = {finder_id:7, status:'needs_manual', draft_pending:true,
     job:{company:'Manual Studio', title:'Engineer', ats:'greenhouse'}};
-  let drafted = false;
+  let requested = 0;
   await page.route(/\/api\/apply-deck(?:\?|$)/, r => r.fulfill({json:{cards:[], pipeline:[item], counts:{},
     cost_usd:0, unprepared:0, submit_enabled:false}}));
   await page.route('**/api/apply-deck/7/draft-answers', r => {
-    drafted = r.request().method() === 'POST';
+    requested++;
     return r.fulfill({json:{status:'complete'}});
   });
   await page.route('**/api/apply-deck/7/manual-materials', r => r.fulfill({json:{
-    letter:'Existing letter', answers:drafted ? {'Why us?':'I want to build reporting tools.'} : {},
+    letter:'Existing letter', answers:item.draft_pending ? {} : {'Why us?':'I want to build reporting tools.'},
   }}));
   await page.goto('/tracker');
   await page.locator('summary').filter({hasText:'Manual Studio'}).click();
   await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Existing letter');
-  expect(drafted).toBe(false);
-  await page.getByRole('button', {name:'Yes, draft answers'}).click();
+  await expect(page.getByText('Preparing application answers…', {exact:true})).toBeVisible();
+  await expect(page.getByRole('button', {name:/draft answers/i})).toHaveCount(0);
+  item.draft_pending = false;
   await expect(page.getByLabel('Proposed answers', {exact:true})).toHaveValue(/I want to build reporting tools/);
   await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Existing letter');
+  expect(requested).toBe(0);
 });
 
 test('dossier toggles details, keeps shortcuts out of drafts and sends the chosen skip reason', async ({page}) => {
@@ -797,31 +799,37 @@ test('slim deck preserves posting order and position after No and Yes, including
   }
 });
 
-test('Y requests the draft immediately and keeps it for review before applying', async ({page}) => {
+test('job review enables Yes when background preparation finishes', async ({page}) => {
   const card: Card = {finder_id: 5, version: 1, status: 'ready', reason: '', draft_pending: true,
     job: {company: 'Studio', title: 'Engineer', location: 'Remote', url: 'https://jobs.lever.co/studio/5'},
     form: {fields: [{id:'why', type:'textarea', label:'Why us?', required:false, options:[]}]}};
   let drafts = 0;
   let decisions = 0;
-  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{},
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, version:String(card.version),
     cost_usd:0, unprepared:0, submit_enabled:false}}));
+  await page.route('**/api/apply-deck/version', r => r.fulfill({json:{version:String(card.version)}}));
   await page.route('**/api/apply-deck/5/decision', r => {
     decisions++;
     return r.fulfill({json:{}});
   });
   await page.route('**/api/apply-deck/5/draft-answers', r => {
     drafts++;
-    card.draft_pending = false;
-    card.version++;
     return r.fulfill({json:{status:'complete'}});
   });
   await page.goto('/apply');
-  await expect(page.getByRole('button', {name:'Yes, draft answers'})).toBeVisible();
-  expect(drafts).toBe(0);
+  await expect(page.getByText('Preparing application answers…', {exact:true})).toBeVisible();
+  await expect(page.getByRole('button', {name:/draft answers/i})).toHaveCount(0);
+  const yes = page.getByRole('button', {name:'Yes', exact:true});
+  await expect(yes).toBeDisabled();
+  await expect(page.getByRole('button', {name:'No', exact:true})).toBeEnabled();
   await page.keyboard.press('y');
-  await expect(page.getByRole('button', {name:'Yes', exact:true})).toBeVisible();
-  expect(drafts).toBe(1);
   expect(decisions).toBe(0);
+  card.draft_pending = false;
+  card.version++;
+  await expect(yes).toBeEnabled();
+  await yes.click();
+  await expect.poll(() => decisions).toBe(1);
+  expect(drafts).toBe(0);
 });
 
 test('the review page shows the approved form as it fills', async ({page}) => {

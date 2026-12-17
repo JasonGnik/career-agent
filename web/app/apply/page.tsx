@@ -65,7 +65,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
     } catch (e) {if (id === generation.current) setError(e instanceof Error ? e.message : 'Could not load deck.');}
   }, [searchId]);
   const refresh = useCallback(() => load(), [load]);
-  const awaitingWork = !!(data?.counts.preparing || data?.counts.filling ||
+  const awaitingWork = !!((detail?.finder_id === selectedId && detail?.draft_pending) || data?.counts.preparing || data?.counts.filling ||
     ['queued', 'running'].includes(data?.finder_run?.status ?? '') ||
     data?.pipeline?.some(item => ['preparing', 'filling'].includes(item.status)));
   useEffect(() => {
