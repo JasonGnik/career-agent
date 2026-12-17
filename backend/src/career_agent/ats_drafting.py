@@ -130,11 +130,13 @@ JOB_LOCATIONS = {
     'country where this job is located', 'country where the role is located', 'country where this role is located',
     'country in which this role is located', 'location where this job is posted', 'country where this position is located',
     'country where you are applying for this role', 'country that you are applying to', 'country where this role is advertised',
+    'country for which you are applying', 'country for which you applied', 'country where you are applying',
     'that country', 'that location', 'country where this job is based', 'the location of this role',
 }
 
 SPONSORSHIP_WHEN = (
-    r'will you now or (?:will you )?in the future|do you now or will you (?:at any time )?in the future|'
+    r'will you now or (?:(?:will you|at any time) )?in the future|'
+    r'do you now or (?:will you )?(?:(?:at any time|ever) )?in the future|'
     r'do you currently or will you in the future|'
     r'do you now or will you within the next \d+ months|will you now|will you in the future|'
     r'in the future will you|do you|will you'
@@ -159,6 +161,9 @@ def eligibility_wording(question):
 def sponsorship_scope(question, employer, country):
     """Return the timeframe, work country and whether a positive answer needs detail."""
     question = eligibility_wording(question)
+    question = question.replace('e.g..', 'e.g.')
+    question = re.sub(
+        r'\? this includes requests to transfer an existing visa sponsorship from one employer to another$', '', question)
     if re.match(r'^will you now or in the future require any type of immigration/visa sponsorship or support\? '
                 r'sponsorship or support for an immigration-related employment benefit includes\b', question):
         question = question.partition('?')[0]
@@ -188,18 +193,19 @@ def sponsorship_scope(question, employer, country):
         r'(?: or support)?'
         rf'(?: (?:by|from) {sponsor}(?: to (?:attain or maintain|obtain or maintain) your employment eligibility)?)?'
         r'(?: for (?:any )?(?:(?P<us>u\.?s\.?) )?(?:employment(?: visa status| authorization)?'
-        r'|work authorization|an employment visa))?'
+        r'|work authorization|an employment visa(?: status)?))?'
         r'(?: for employment by [\w .&-]+?)?'
         rf'(?: to work (?:at|for) {sponsor}| to work legally'
         r'| to obtain or maintain authorization to work| to retain or extend your work authorization)?'
         rf'|require (?:(?:{sponsor}) to |to )(?:commence (?:\("?sponsor"?\)|or sponsor)|sponsor)'
         r' an immigration case in order to employ you'
         rf'|require {sponsor} to (?:sponsor you for (?:an employment visa|a work permit)'
-        r'|sponsor a visa or work permit in order to work|sponsor or extend a work visa or employment authorization)'
+        r'|sponsor a visa or work permit in order to work|sponsor or extend a work visa or employment authorization'
+        r'|sponsor a visa in order for you to be eligible to work)'
         r'|require employer sponsored work authorization'
     )
     match = re.fullmatch(
-        rf'(?P<when>{SPONSORSHIP_WHEN}) (?:{action})'
+        rf'(?P<when>{SPONSORSHIP_WHEN}) (?:ever )?(?:{action})'
         r'(?P<combined> now or in the future)?'
         r'(?: (?:to work )?(?:in|within) (?P<region>[^?()]+?))?'
         r'(?P<combined_end> now or in the future)?', question)
@@ -241,7 +247,7 @@ def _eligibility_scope(question: str, employer: str, *, posting_country: str = '
     region = rf'(?P<region>(?:the )?(?:{US}|{relative})|[^?()]+?)'
     scope = re.fullmatch(
         rf'(?:(?:are you (?:currently |legally )*(?:authori[sz]ed|eligible|permitted)'
-        rf' to work(?: lawfully)?|do you (?:currently )?have (?:the )?'
+        rf' to work(?: lawfully| legally)?|do you (?:currently )?have (?:the )?'
         rf'(?:full |legal )?(?:right|authorization|work authorization) (?:to work|))'
         rf' (?:in|within) {region}'
         rf'(?: for (?P<employer>.+?))?(?: now and in the future)?'
@@ -422,12 +428,12 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
     if reference:
         return _country_answer(profile, reference, prior_country) if prior_country else None
     posting_region = job.get('country') or ''
-    if re.fullmatch(rf'are you (?:legally )?(?:authori[sz]ed|eligible) to work in (?:the )?{US} '
-                    r'without (?:visa )?sponsorship', q):
+    if re.fullmatch(rf'are you (?:a {US} citizen or otherwise |legally )?(?:authori[sz]ed|eligible) '
+                    rf'to work in (?:the )?{US} without (?:(?:current or future) )?(?:visa )?sponsorship', q):
         auth = _country_answer(profile, 'work_authorization', 'United States')
         sponsor = _country_answer(profile, 'visa_sponsorship', 'United States')
         if auth and sponsor and auth[1] == 'Yes' and sponsor[1] == 'No':
-            return 'confirmed_equivalent', 'Yes'
+            return 'profile.us_work_without_sponsorship', 'Yes'
         return None
     if sponsorship := sponsorship_scope(q, employer, posting_region):
         when, country, explain_yes = sponsorship
@@ -585,8 +591,12 @@ def _profile_choice(field: FormField, text: str, source: str, evidence: dict, pr
                 labels.add('no, i do not and will not require sponsorship')
                 labels.add('no, i do not and will not require immigration sponsorship to legally work in the country where the job is located')
                 labels.add('no, i do not require sponsorship to work in the country where this role is located')
+                if source.endswith('.United States'):
+                    labels.add('i do not (and will not ever) require sponsorship in order to work in the us')
             else:
                 labels.add('yes, i will require sponsorship now or in the future')
+                if source.endswith('.United States'):
+                    labels.add('i do currently (or will eventually) require sponsorship in order to work in the us')
                 labels.add('yes, i will require visa sponsorship now or in the future')
         choices = [o.value for o in field.options if o.value and normalize(o.label).rstrip('.') in labels]
         if len(choices) != 1:
@@ -635,6 +645,10 @@ def draft_evidence(facts: list[dict], profile: dict, *, resume_id: str | None = 
             if dest == 'city_state' and 'profile.country' in evidence:
                 parts = (*parts, 'country')
             evidence['profile.' + dest] = list({f['id']: f for part in parts for f in evidence['profile.' + part]}.values())
+    auth = 'profile.work_authorization.United States'
+    sponsor = 'profile.visa_sponsorship.United States'
+    if auth in evidence and sponsor in evidence:
+        evidence['profile.us_work_without_sponsorship'] = evidence[auth] + evidence[sponsor]
     for fact in facts:
         if fact['key'].startswith(PREFIX) and usable(fact) and fact['source_kind'] == 'interview':
             evidence['profile.' + fact['key']] = [fact]
