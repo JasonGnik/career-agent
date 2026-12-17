@@ -192,6 +192,8 @@ def authenticate(page, guard, account, event, *, draft_only=False, inbox=None):
         if draft_only and status in (None, 'reserved') and account.host not in create_hosts:
             raise ValueError('Workday sign-in is required. No saved account, and creation is disabled for this tenant in draft-only mode.')
         creating = status in (None, 'reserved')
+        if creating and not guard.can_register():
+            raise ValueError('Workday requires you to sign in on the employer site. Open the posting to continue.')
         desired = 'create' if creating else 'login'
         if state == 'login' and page.url != guard.origin.geturl():
             login_url = page.url
