@@ -55,6 +55,7 @@ from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
 from .sources import public_feed
+from .submitted_voice import flush_submissions, has_voice, voice_examples
 from .finder.backlog import Backlog, company_applications, company_tags, review_decision, rejected_ids, saved_elsewhere, visible_job_ids
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
@@ -122,6 +123,7 @@ def transition(db, scope, card, status, **changes):
         record['workday_draft_id'] = card['workday_draft_id']
     if status == 'submitted':
         record['submitted_at'] = stamp
+        _write(db, scope, 'pending_voice', key, {}, stamp)
     _write(db, scope, 'application', key, record, stamp)
 
 
@@ -737,7 +739,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     restore_preparation(card, form, values, files, hashes)
     questions = draft_questions(form, dict(job=job, answers=values))
     citations = []
-    if questions:
+    if questions and (card.get('offline') or not can_draft() or not has_voice(store, scope)):
         _, proposals, citations, _ = write_materials(None, job, facts, questions, include_letter=False)
         values.update({key: proposal.model_dump() for key, proposal in proposals.items()})
     blanks = missing(form, values)
@@ -859,6 +861,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
                     _, drafts, citations, _ = write_materials(
                         call, job, profile_summary(store, scope, interview_examples=True)['facts'], remaining,
                         include_letter=False, cache=(store, scope), voice_sample=interview_voice(store, scope),
+                        examples=voice_examples(store, scope, remaining, job['company']),
                         motivation_ids=[f.id for f in remaining if motivation_question(f, job['company'])])
                     proposals.update(drafts)
         except ProviderLimit:
@@ -1058,6 +1061,8 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                     same = normalize(value) == normalize(prior['value'])
                 if same and key not in confirmed_fields:
                     continue
+            if prior['source'] == 'model draft' and prior['value']:
+                card.setdefault('original_drafts', {})[key] = prior['value']
             edits[key] = value
             if not value and prior['source'] in SENSITIVE_PROPOSALS:
                 answers[key] = Answer(source=prior['source'], reason='Choose your own answer for this question.').model_dump()
@@ -1232,6 +1237,8 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         run_status = {'needs_manual': 'failed', 'submission_unconfirmed': 'partial'}.get(status, 'completed')
         db.execute("UPDATE runs SET status=?,payload=json_set(payload,'$.summary',?) WHERE scope=? AND id=?",
                    (run_status, status, scope, run['id']))
+    if status == 'submitted':
+        flush_submissions(store, scope)
     if status in ('ready', 'needs_you') and 'form' in updates:
         projected = cache_prepared_review(store, scope, current['finder_id'])
         if projected.get('draft_pending'):
@@ -1468,7 +1475,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]
         card['attachments'] = {key: Path(path).name for key,path in card.pop('files', {}).items()}
         card['can_prepare_workday'] = legacy_workday_draft(card)
-        for key in ('hashes','citations','proof_id','workday_draft_id','workday_saved','answer_fact_inputs'):
+        for key in ('hashes','citations','original_drafts','proof_id','workday_draft_id','workday_saved','answer_fact_inputs'):
             card.pop(key, None)
         if card['status'] not in (*REVIEW, 'awaiting_answer'):
             for key in ('form','answers','letter','attachments'):

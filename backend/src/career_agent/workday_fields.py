@@ -18,6 +18,7 @@ from .deck_answers import draft_answers, policy_answer, standard, writable_lette
 from .deck_browser import dry_run_attachments
 from .deck_writing import letter_pdf
 from .employment_history import previous_employer_answer
+from .submitted_voice import narrative_category
 from .workday_dom import SCAN
 
 
@@ -699,6 +700,8 @@ def fill_step(page, form, step, store, scope, card, profile, cfg, facts, folder,
         labels = {o.value:o.label for o in f.options}
         display = [labels.get(v,v) for v in value] if isinstance(value,list) else labels.get(value,value)
         row = dict(id=f.id, label=f.label, value=display, status=status, step=step, source=answer.source, evidence=answer.evidence)
+        if topic := narrative_category(f, job):
+            row['narrative_category'] = topic
         if digest and matches:
             row['sha256'] = digest
         rows.append(row)

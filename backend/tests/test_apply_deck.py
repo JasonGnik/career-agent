@@ -2817,3 +2817,106 @@ def test_saved_salary_expectation_matches_an_employer_hint(store):
     assert drafted['Amount'].source == 'profile.salary_expectation'
     assert drafted['Current salary'].value is None
     assert drafted['Other'].value is None
+
+
+@pytest.mark.parametrize('outcome', ['submitted', 'submission_unconfirmed', 'dry_run_filled'])
+def test_voice_uses_only_receipted_local_form_answers(store, monkeypatch, simulate_submit, outcome):
+    from career_agent.applications import record_application_event
+    from career_agent.submitted_voice import AGENT
+
+    live = outcome != 'dry_run_filled'
+    simulate_submit(live)
+    monkeypatch.setattr('career_agent.deck_browser.RECEIPT_WAIT_S', 1)
+    question = 'Describe a project.'
+    draft = 'I built an analytical tool.'
+    final = 'I built the report at Example Studio. Then I tested the export.'
+
+    def schema(posting):
+        form = fixture_schema(posting)
+        form.fields.append(FormField(id='story', name='story', label=question, type='textarea',
+                                     raw_type='textarea', required=True))
+        return form
+
+    enqueue_prep(store, SCOPE, 1)
+    card = execute_deck(store, store.claim(), reader=schema)
+    card['answers']['story'] = Answer(value=draft, source='model draft').model_dump()
+    store.put(SCOPE, 'apply_card', 'finder-1', card)
+    for text in ('An unsent edit.', final):
+        card = decide(store, SCOPE, 1, action='save', edits={'story': text}, version=card['version'])
+        assert not store.episodes(SCOPE, AGENT)
+    decide(store, SCOPE, 1, action='accept', version=card['version'], live=live)
+    assert not store.episodes(SCOPE, AGENT)
+
+    def employer(form, *args, **kwargs):
+        receipt = 'No confirmation yet.' if outcome == 'submission_unconfirmed' else None
+        with local_form(narrative=True, receipt=receipt) as (local, activity):
+            fresh = kwargs['verify_schema']().model_copy(update={'apply_url': local})
+            result = fill_approved(fresh, *args, **{**kwargs, 'verify_schema': lambda: fresh})
+            assert sorted(activity) == (sorted(['POST', 'click', final]) if live else [])
+            return result
+
+    result = execute_deck(store, store.claim(), reader=schema, filler=employer)
+    assert result['status'] == outcome, result['reason']
+    if outcome != 'submitted':
+        assert not store.episodes(SCOPE, AGENT)
+    if not live:
+        return
+    if outcome == 'submission_unconfirmed':
+        for _ in range(2):
+            record_application_event(store, SCOPE, 'finder-1', 'submitted', idempotency_key='receipt',
+                                     evidence={'text': 'Mock application received.'})
+    episode, = store.episodes(SCOPE, AGENT)
+    assert episode['details'] == dict(answer=final, question=question, original_draft=draft,
+                                      user_edited=True, category='project', company='Example Studio')
+    assert not store.episodes('other', AGENT)
+
+
+def test_writer_uses_only_scoped_voice_patterns_and_invalidates_reusable_answer(store):
+    from career_agent.submitted_voice import AGENT, voice_examples
+
+    question = field('Tell us about your experience testing SQL.', 'textarea')
+    job = dict(company='New Studio', title='Engineer', description='Improve the internal reporting system.')
+    text = 'I wrote the report. I tested the export.'
+    facts = [dict(id='fact', quote=text)]
+    prompts = []
+
+    def call(step, context):
+        assert all(s not in json.dumps(context) for s in ('PeachDesk', '993', 'payroll', 'Confidential'))
+        if step.name == 'draft_apply_answers':
+            prompts.append(context)
+            return dict(responses=[dict(field_id=question.id, answer=dict(text=text, fact_ids=['fact']))])
+        assert 'voice_examples' not in context
+        if step.name == 'check_atomic_claims_batch':
+            return dict(units=[dict(unit=i, claims=[dict(text=line, types=['plain'], basis='candidate',
+                              fact_ids=['fact'], reason='Exact match.', verdict='supported')])
+                               for i, line in enumerate(['I wrote the report.', 'I tested the export.'])])
+        return dict(supported_indices=[0])
+
+    def draft():
+        examples = voice_examples(store, SCOPE, [question], job['company'])
+        _, answers, _, _ = write_materials(call, job, facts, [question], include_letter=False,
+                                            cache=(store, SCOPE), examples=examples)
+        assert answers[question.id].value == text
+
+    draft()
+    draft()
+    assert len(prompts) == 1 and 'voice_examples' not in prompts[0]
+
+    def add(key, question, answer, *, topic='experience', edited=True, scope=SCOPE):
+        store.episode(scope, key, topic, dict(category=topic, answer=answer, company='PeachDesk',
+                      question=question, original_draft='Confidential', user_edited=edited), agent=AGENT)
+
+    add('edited', question.label, "I'd start with payroll. Then I tested 993 rows at PeachDesk.")
+    add('unchanged', question.label, 'I checked payroll.', edited=False)
+    add('different', 'Describe a migration.', 'We tested payroll.')
+    for i in range(52):
+        add(str(i), 'Why do you want to work with SQL?', 'I like databases.', topic='motivation')
+    add('other', question.label, 'I do not belong here.', scope='other')
+    draft()
+    draft()
+    assert len(prompts) == 2
+    samples = prompts[1]['voice_examples'][question.id]
+    assert len(samples) == 5
+    assert [row['rhythm'] for row in samples[:3]] == ["I'd … with …. Then I … at ….", 'I ….', 'We ….']
+    assert samples[0]['words'] == 11
+    assert prompts[0]['facts'] == prompts[1]['facts']
