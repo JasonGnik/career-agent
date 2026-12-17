@@ -9,13 +9,13 @@ from .profile import profile_summary
 from .snapshot import short_excerpt, tidy
 
 HEADINGS = {
-    'preferred': r'preferred(?: skills| qualifications| requirements| experience)?|bonus|nice[- ]to[- ]haves?|extra (?:points|credit)|desirable|brownie points',
+    'preferred': r'your differentiators|desired skills|(?:strongly |additional )?preferred(?: skills| qualifications| requirements| experience)?|bonus|nice[- ]to[- ]haves?|extra (?:points|credit)|desirable|brownie points',
     'required': r'(?:minimum |basic |key |job |required )?(?:requirements?|qualifications?|skills|competencies)|'
                 r'required|must[- ]haves?|what (?:you|we).{0,12}(?:bring|need|looking for)|who you are|about you|'
                 r'what sets you apart|what you have|what you offer|your (?:background|experience|skills|qualifications)|you might (?:be|thrive)',
     'duties': r'(?:key |your |core |primary |job )?(?:responsibilities|duties)|what you.{0,8}(?:do|be doing|own)|'
               r'(?:about )?the (?:role|opportunity|position)|your (?:impact|mission|role)|role (?:summary|overview)',
-    'skip': r'perks|benefits|compensation|salary|about us|who we are|our (?:company|values|benefits)|why join|what we offer',
+    'skip': r'logistics|equal opportunity|our offer|about (?:the company|us)|technologies we use|perks|benefits|compensation|salary|about us|who we are|our (?:company|values|benefits)|why join|what we offer',
 }
 HEADER = re.compile('|'.join(f'(?P<{k}>{v})' for k, v in HEADINGS.items()), re.I)
 NOISE = re.compile(
@@ -34,7 +34,7 @@ CUE = re.compile(r'\b(?:experience (?:in|with)|proficien\w*|must|requires?|requi
 EXTRA = re.compile(r'\b(?:customer success|customer service|customer support|problem[ -]solving|presentation skills|'
                    r'analytical skills|attention to detail|agile|scrum|jira|zendesk|hubspot|PMP|B2B|B2C|'
                    r'enterprise sales|product marketing|go[ -]to[ -]market|revenue operations|digital marketing|recruiting|sales operations|'
-                   r'analytics|cybersecurity|automation|change management|program management|people management|time management|product development|'
+                   r'forklift licen[sc]e|analytics|cybersecurity|automation|change management|program management|people management|time management|product development|'
                    r'data engineering|generative AI|data science|Linux|Ruby|Node\.js|Kafka|SAP|ERP|ETL|HTML|CSS)\b', re.I)
 
 
@@ -59,11 +59,45 @@ def evidence(store, scope, profile=None):
     return Evidence(text, years, hashlib.sha256(f'v1:{years}:{text}'.encode()).hexdigest())
 
 
+IGNORE = re.compile(
+    r"^(?:no |you want to |you will |we |our |(?:the )?company )|\b(?:not required|no experience|don.t need|"
+    r"specializes in|is a (?:leading|network)|recruiting process|hiring process|who we hire|"
+    r"recruiting for|hiring for|experience recruiting|years recruiting|application process|"
+    r"interview process|consideration for employment|accommodation|applying for)\b", re.I)
+OPTION = re.compile(r"\b(?:an? (?:advantage|asset|plus)|ideally|a bonus|preferred|desirable)\b", re.I)
+SPLIT_OPTION = re.compile(r"[,;]\s*(?:preferably|ideally|bonus|nice to have)\b", re.I)
+
+
+def qualifications(line, section, chips, candidate):
+    if IGNORE.search(line):
+        return
+    split = SPLIT_OPTION.search(line)
+    optional = section == 'preferred' or OPTION.search(line) or _PREFERRED.search(line)
+    if not (optional or section == 'required' or CUE.search(line)):
+        return
+    for pattern in (_SKILL, EXTRA):
+        for match in pattern.finditer(line):
+            label = match[0]
+            if label.lower() in ('operations', 'leadership', 'documentation', 'recruiting') or label in ('go', 'excel'):
+                continue
+            if re.search(r'(?:than typical|compared to|their|our) $', line[:match.start()], re.I):
+                continue
+            key = normalize(label)
+            preferred = (match.start() > split.start() if split else bool(optional)) or section == 'preferred'
+            if key in chips and (preferred or not chips[key][0]):
+                continue
+            matched = key in candidate.text
+            chips[key] = (preferred, dict(
+                label=label, status='matched' if matched else 'gap',
+                evidence=short_excerpt(line[max(0, match.start() - 90):]),
+                reason='Listed in your profile.' if matched else 'No matching profile evidence.'))
+
+
 def extract(job, candidate):
     section = None
     duties, chips = [], {}
     description = job.get('description') or ''
-    for raw in re.split(r'\n|(?<=[.!?])\s+|[•●]', description):
+    for raw in re.split(r'\n|(?<!i\.e\.)(?<!e\.g\.)(?<=[.!?])\s+|[•●]', description):
         line = tidy(raw)
         if not line:
             continue
@@ -78,22 +112,7 @@ def extract(job, candidate):
         noise = NOISE.search(line)
         if noise and not re.search(r'years? of experience', line, re.I):
             continue
-        optional = section == 'preferred' or bool(_PREFERRED.search(line))
-        if re.search(r'\b(?:not required|no experience|don.t need)\b', line, re.I):
-            continue
-        if optional or section == 'required' or CUE.search(line):
-            for pattern in (_SKILL, EXTRA):
-                for m in pattern.finditer(line):
-                    label = m[0]
-                    if label.lower() == 'go' and label != 'Go':
-                        continue
-                    key = normalize(label)
-                    if key in chips and (optional or not chips[key][0]):
-                        continue
-                    status = 'matched' if key in candidate.text else 'gap'
-                    chips[key] = (optional, dict(label=label, status=status,
-                        evidence=short_excerpt(line[max(0, m.start()-90):]),
-                        reason='Listed in your profile.' if status == 'matched' else 'No matching profile evidence.'))
+        qualifications(line, section, chips, candidate)
         if len(line.split()) < 5 or noise or re.search(r'you(?: will|.ll)$', line, re.I):
             continue
         if section in ('required', 'preferred') and not ROLE.search(line):
@@ -123,7 +142,7 @@ def grade(job, candidate):
     if minimum and candidate.years is not None:
         signals.extend([min(1, candidate.years / minimum)] * 2)
     score = round(100 * sum(signals) / len(signals))
-    return score, dict(fit_key=candidate.key, brief=brief or 'Role duties were not specified clearly.',
+    return score, dict(fit_key=candidate.key, brief=brief or 'See the posting for role duties.',
                        required_skills=required, preferred_skills=preferred)
 
 
