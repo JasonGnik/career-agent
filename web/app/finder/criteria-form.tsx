@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import type { FinderCriteria, FinderOptions, FinderProfile, FinderStatus } from '../types';
 import { api } from '../api';
 import { AddChoice, Chip, Group, RemovableChip } from './criteria-controls';
@@ -7,10 +7,10 @@ import { ProfileSection } from './profile-section';
 import { searchPath } from './search-path';
 import { addRole, removeRole, resetRoles, selectionWarning, toggle } from './selections';
 
-export function CriteriaForm({criteria, options, onBack, status, profile, busy, onFind, onImport, error, children, searchId}: {
+export function CriteriaForm({criteria, options, onBack, status, profile, busy, onFind, onImport, error, searchId}: {
   criteria: FinderCriteria; options: FinderOptions; status: FinderStatus; profile: FinderProfile; busy: boolean;
   onFind: (criteria: FinderCriteria) => void; onImport: () => Promise<void>; error: string;
-  children?: ReactNode; onBack?: (criteria: FinderCriteria) => void; searchId?: string;
+  onBack: (criteria: FinderCriteria) => void; searchId?: string;
 }) {
   const [s, set] = useState(criteria);
   const [uploading, setUploading] = useState(false);
@@ -42,10 +42,9 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
     <ProfileSection profile={profile} live={status.live_enabled} busy={busy || uploading} onBusy={setUploading} onImport={onImport} />
   </details>;
   return <article className="rv-card finder-form">
-    <header>{onBack && <button type="button" disabled={saving || uploading} onClick={() => onBack(s)}>← Back to plan</button>}<h1>Search criteria</h1>
+    <header><button type="button" disabled={saving || uploading} onClick={() => onBack(s)}>← Back to plan</button><h1>Search criteria</h1>
       <span role="status">{saving ? 'Saving…' : saved ? 'Saved ✓' : 'Saved criteria'}</span>
     </header>
-    {children}
     <form onSubmit={e => {e.preventDefault(); if (!disabled) onFind(s);}}>
       <fieldset disabled={busy || saving} className="finder-controls" aria-busy={saving}>
         <Group label="Target roles">
@@ -79,7 +78,6 @@ export function CriteriaForm({criteria, options, onBack, status, profile, busy, 
         {saveError || error || warning || <>Live runs are disabled on this server.</>}
       </p>}
       <div className="rv-actions finder-submit">
-        <p className="finder-muted finder-cap">Free filtering and ranking</p>
         <button type="button" className="rv-skip" disabled={busy || saving || uploading}
           onClick={() => void persist(s)}>Save criteria</button>
         <button className="rv-approve" type="submit" disabled={disabled}>Find new jobs</button>
