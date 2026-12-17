@@ -11,7 +11,9 @@ from career_agent.ats_schema import FormField, parse_posting
 from career_agent.deck_intake import manual_materials
 from career_agent.deck_offline import fixture_schema, seed
 from career_agent.finder.backlog import Backlog
+from career_agent.provider_retry import queue_existing_drafts
 from career_agent.store import Store
+from career_agent.worker import tick
 
 SCOPE = 'local-candidate'
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/draft_deck_answers.py'
@@ -114,3 +116,29 @@ def test_backfill_filters_skipped_jobs_and_retries_provider_errors_only(workspac
     assert len(attempts) == 2
     answer = store.get(SCOPE, KIND, app_id(2))['answers']['draft']
     assert answer['value'] is None and 'No project dates in the profile.' in answer['reason']
+
+
+def test_worker_drafts_existing_cards_without_browser_requests(workspace, monkeypatch):
+    store = workspace
+    drafted = []
+
+    @contextmanager
+    def grounded_run(*args, **kwargs):
+        drafted.append(args[2]['id'])
+        yield None
+
+    def write_materials(call, job, facts, questions, **kwargs):
+        return '', {q.id: Answer(value=DRAFT, source='model draft') for q in questions}, [], []
+
+    monkeypatch.setattr('career_agent.apply_deck.grounded_run', grounded_run)
+    monkeypatch.setattr('career_agent.apply_deck.write_materials', write_materials)
+    queue_existing_drafts(store)
+    queue_existing_drafts(store)
+    assert not drafted
+    assert tick(store)[0] and tick(store)[0]
+    queue_existing_drafts(store)
+    assert not tick(store)[0]
+    assert set(drafted) == {'finder-1', 'finder-2'} and len(drafted) == 2
+    assert store.get(SCOPE, KIND, app_id(1))['answers']['draft']['value'] == DRAFT
+    assert store.get(SCOPE, KIND, app_id(1))['answers']['edited']['value'] == 'Keep this edit.'
+    assert not store.get(SCOPE, KIND, app_id(4))['answers']['draft']['value']

@@ -831,6 +831,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             for answer in answers.values():
                 if answer.get('source') == 'draft unavailable' and answer.get('reason') == DRAFT_ERROR:
                     answer['source'] = ''
+                    card.pop('answer_fact_inputs', None)
         questions = draft_questions(form, card)
         observations, fingerprint, targets = answer_fact_inputs(form, card, candidate)
         field_ids = {f.id for f in questions} | targets.keys()
@@ -840,12 +841,10 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         run_id = run_id or ident()
         unavailable = Answer(source='draft unavailable',
                              reason='The saved facts and posting did not support a draft. Enter your own answer.')
-        matched = False
         try:
             with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
                 proposals = match_answer_facts(call, job, form.fields, targets, observations)
-                matched = bool(targets)
                 citations = []
                 remaining = [f for f in questions if f.id not in proposals]
                 if remaining:
@@ -857,7 +856,6 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         except ProviderLimit:
             raise
         except Exception as exc:
-            matched = False
             store.event(scope, run_id, 'answer_draft_error', {'error_type': type(exc).__name__})
             proposals, citations = {}, []
             unavailable = Answer(source='draft unavailable', reason=DRAFT_ERROR)
@@ -881,7 +879,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             current = _card(db, scope, job_id)
             if current['version'] != card['version'] or not can_write_drafts(db, scope, current):
                 return result
-            if matched:
+            if targets:
                 ids = {f['id'] for f in observations}
                 active = {r['id'] for r in profile_facts(store, scope, db=db) if r['status'] == 'active'}
                 if not ids <= active:
@@ -1223,7 +1221,10 @@ def execute_deck(store, run, *, reader=read_deck_form, filler=fill_approved, tra
         db.execute("UPDATE runs SET status=?,payload=json_set(payload,'$.summary',?) WHERE scope=? AND id=?",
                    (run_status, status, scope, run['id']))
     if status in ('ready', 'needs_you') and 'form' in updates:
-        cache_prepared_review(store, scope, current['finder_id'])
+        projected = cache_prepared_review(store, scope, current['finder_id'])
+        if projected.get('draft_pending'):
+            from .provider_retry import request_after_prep
+            request_after_prep(store, scope, current, priority=False)
     return current
 
 
@@ -1473,8 +1474,10 @@ def cache_prepared_review(store, scope, job_id):
         row = db.execute("SELECT search_id,assessment,strengths,gaps FROM finder_jobs WHERE scope=? AND id=?",
                          (scope, job_id)).fetchone()
     criteria = engine_criteria(saved_settings(store, scope, row['search_id'] if row else DEFAULT_SEARCH))
-    project_reviews(store, scope, [card], criteria, {job_id: tuple(row)[1:]} if row else {},
+    cards = [card]
+    project_reviews(store, scope, cards, criteria, {job_id: tuple(row)[1:]} if row else {},
                     {card['id']: store.get(scope, 'application', card['id'])})
+    return cards[0]
 
 
 def deck(store, scope, search_id=DEFAULT_SEARCH):

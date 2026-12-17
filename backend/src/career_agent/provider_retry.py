@@ -1,6 +1,7 @@
 """Retry Finder or a requested answer draft after an explicit provider refusal."""
 import json
 from datetime import datetime, timedelta, timezone
+from functools import cache
 
 from .config import settings
 from .providers import ProviderLimit
@@ -32,17 +33,51 @@ def pending_draft(db, scope, job_id, provider):
         (scope, job_id, provider)).fetchone()
 
 
-def request_after_prep(store, scope, card):
+def request_after_prep(store, scope, card, *, priority=True):
     from .apply_deck import can_draft
-    if not can_draft() or card['status'] not in ('preparing', 'ready', 'needs_you', 'needs_manual'):
+    if (card.get('offline') or not can_draft()
+            or card['status'] not in ('preparing', 'ready', 'needs_you', 'awaiting_answer', 'needs_manual')):
         return
     provider = settings()['CAREER_MODEL_PROVIDER']
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         if not pending_draft(db, scope, card['finder_id'], provider):
-            payload = dict(agent='draft_answers', finder_id=card['finder_id'], priority=True,
+            payload = dict(agent='draft_answers', finder_id=card['finder_id'], priority=priority,
                            draft_run_id=ident(), retry_provider=provider, depends_on=card.get('prep_run_id'))
             db.execute('INSERT INTO runs VALUES (?,?,?,?,?)', (ident(), scope, 'queued', json.dumps(payload), now()))
+
+
+def queue_existing_drafts(store):
+    from .apply_deck import (KIND, answer_fact_inputs, can_draft, can_write_drafts, draft_questions,
+                             draftable_card, prepared_review_form, review_profile)
+    from .deck_answers import answer_memory
+
+    if not can_draft():
+        return
+    provider = settings()['CAREER_MODEL_PROVIDER']
+
+    @cache
+    def candidate(scope):
+        return review_profile(store, scope)
+
+    @cache
+    def memories(scope):
+        return answer_memory(store, scope)
+
+    with store.db() as db:
+        rows = db.execute("""SELECT scope,payload FROM records WHERE kind=? AND
+            json_array_length(payload,'$.form.fields')>0""", (KIND,)).fetchall()
+        candidates = []
+        for scope, payload in rows:
+            card = json.loads(payload)
+            if (draftable_card(card) and can_write_drafts(db, scope, card)
+                    and not pending_draft(db, scope, card['finder_id'], provider)):
+                candidates.append((scope, card))
+    for scope, card in candidates:
+        profile = candidate(scope)
+        form = prepared_review_form(card, card['job'], lambda: profile, lambda: memories(scope))
+        if draft_questions(form, card) or answer_fact_inputs(form, card, profile)[2]:
+            request_after_prep(store, scope, card, priority=False)
 
 
 def draft(store, scope, job_id, run=None):

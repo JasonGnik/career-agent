@@ -11,7 +11,7 @@ from threading import Event, Thread
 from pathlib import Path
 from .store import Store
 from .recruiter_lookup import run_worker as run_recruiter_worker
-from .provider_retry import draft
+from .provider_retry import draft, queue_existing_drafts
 from .finder.queue import execute_finder, maintain_pools
 from .harness import execute
 from .research import execute_research
@@ -103,12 +103,16 @@ def main():
                name='gmail-receipts', daemon=True).start()
         print('Shared agent worker ready', flush=True)
         recovery_pending = True
+        next_draft_check = 0
         next_maintenance_check = 0
         try:
             while True:
                 executed, recovered = tick(store, recover=recovery_pending, keep_tabs=True)
                 recovery_pending = not recovered
                 if not executed:
+                    if recovered and time.monotonic() >= next_draft_check:
+                        queue_existing_drafts(store)
+                        next_draft_check = time.monotonic() + 30
                     if time.monotonic() >= next_maintenance_check:
                         maintain_due(store)
                         maintain_pools(store)
