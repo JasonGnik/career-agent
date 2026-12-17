@@ -9,7 +9,7 @@ export type TrackerRow = {
   label: string;
   interviewed: boolean;
   date: string | null;
-  source: string;
+  source: 'Gmail' | 'Manual';
   sourceUrl?: string;
 };
 
@@ -26,14 +26,7 @@ function trackerStatus(status: string): TrackerStatus | undefined {
 }
 
 function eventSource(event?: ApplicationEvent) {
-  const kind = event?.evidence?.kind;
-  if (kind === 'gmail' || event?.origin === 'gmail') return 'Gmail';
-  if (kind === 'email' || event?.origin === 'email') return 'Email';
-  switch (event?.origin) {
-    case 'user_report': return 'Manual';
-    case 'browser_confirmation': return 'Employer';
-    default: return 'Local';
-  }
+  return event?.evidence?.kind === 'gmail' || event?.origin === 'gmail' ? 'Gmail' : 'Manual';
 }
 
 export function trackerRows(applications: readonly Application[]): TrackerRow[] {

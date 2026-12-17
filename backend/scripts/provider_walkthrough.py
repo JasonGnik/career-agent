@@ -336,7 +336,7 @@ def walkthrough(page, store, evidence, flow):
     shot('06-finder')
     draft('anthropic')
     page.goto(BASE + '/tracker')
-    expect(page.get_by_role('heading', name='Applications', exact=True, level=1)).to_be_visible()
+    expect(page.get_by_role('heading', name='What’s moving.', exact=True, level=1)).to_be_visible()
     assert not store.all(SCOPE, 'submission_attempt')
     assert not any(r.get('status') == 'submitted' for r in store.all(SCOPE, 'application'))
     shot('08-tracker')

@@ -212,7 +212,7 @@ test('open questions filters review navigation and updates counts as answers are
   }
   await expect(page.getByRole('heading',{name:'No open questions.'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Ready (3)'})).toBeVisible();
-  await page.goto('/tracker');
+  await page.goto('/apply/activity');
   await page.locator('summary').filter({hasText:'Role 2'}).click();
   await page.getByRole('button',{name:'Open review card'}).click();
   await expect(all).toHaveAttribute('aria-pressed','true');
@@ -237,7 +237,7 @@ test('Workday email verification displays the pause and resumes without a second
   card.status = 'filling';
   card.reason = '';
   await expect(page.getByRole('alert').filter({hasText:'Verification required'})).toHaveCount(0);
-  await page.goto('/tracker');
+  await page.goto('/apply/activity');
   await expect(page.getByText('Example Instruments · Fixture Engineer · Workday · Approved · fill in progress')).toBeVisible();
   await expect(page.getByRole('heading', {name:'Submitted (0)', exact:true})).toBeVisible();
 });
@@ -276,7 +276,7 @@ test('Workday opens on Yes and returns a question after the remaining cards', as
   await page.getByRole('textbox',{name:'Which certificate?'}).fill('Fixture certificate');
   await page.getByRole('button',{name:'Continue application'}).click();
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
-  await page.goto('/tracker');
+  await page.goto('/apply/activity');
   await expect(page.getByRole('heading',{name:'Fill in progress (1)'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();
 });
@@ -345,7 +345,7 @@ test('edit and accept a prepared card, inspect dry run, skip with No', async ({p
   await page.getByRole('button',{name:'No',exact:true}).click();
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
   expect(note).toBe('');
-  await page.goto('/tracker');
+  await page.goto('/apply/activity');
   await expect(page.getByText(/Filled, not submitted/)).toBeVisible();
   await page.getByText('Example Studio · Consultant · Greenhouse · Needs attention / manual').click();
   await expect(page.getByText('Employer form requires CAPTCHA.')).toBeVisible();
@@ -438,7 +438,7 @@ test('a prepared Greenhouse card shows every review question and the decision in
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
 });
 
-test('tracker separates dry runs, unconfirmed attempts and confirmed submissions', async ({page}) => {
+test('review activity separates dry runs, unconfirmed attempts and confirmed submissions', async ({page}) => {
   let submitted = false;
   const uncertain = {id:'uncertain', status:'submission_unconfirmed',
     job:{title:'Analyst', company:'Other Studio', url:'https://jobs.ashbyhq.com/example/1', ats:'ashby'}};
@@ -448,14 +448,7 @@ test('tracker separates dry runs, unconfirmed attempts and confirmed submissions
     {id:'second',status:submitted ? 'submitted' : 'filling',job:{title:'Engineer',company:'Sample Studio',ats:'ashby'}},
     uncertain,
   ]}}));
-  await page.route('**/api/applications/history', r => r.fulfill({json:{
-    application_tracker:{daily:[{date:'2026-06-01',submitted:0,dry_run_filled:1},{date:'2026-06-03',submitted:1,dry_run_filled:0}],cost_usd:.024},
-    applications:[{id:'demo',job_id:'demo',job:{title:'Analyst',company:'Example Studio'},status:'dry_run_filled',
-      cost_usd:.012,events:[],screenshot:'/apply-deck/1/screenshot'},
-      {id:'second',job_id:'second',job:{title:'Engineer',company:'Sample Studio'},status:submitted ? 'submitted' : 'filling',cost_usd:.012,events:[]},
-      {...uncertain, job_id:uncertain.id, events:[]}]
-  }}));
-  await page.goto('/tracker');
+  await page.goto('/apply/activity');
   await expect(page.getByRole('heading', {name:'Fill in progress (1)'})).toBeVisible();
   await expect(page.getByRole('heading', {name:'Submission unconfirmed (1)'})).toBeVisible();
   const unconfirmed = page.locator('details').filter({hasText:'Other Studio · Analyst · Ashby · Possibly submitted'});
@@ -463,14 +456,10 @@ test('tracker separates dry runs, unconfirmed attempts and confirmed submissions
   await expect(unconfirmed).toContainText('Check for an employer receipt before applying again.');
   await expect(unconfirmed.getByRole('link', {name:'Open job posting'})).toHaveCount(0);
   submitted = true;
-  await expect(page.getByRole('heading',{name:'Applications over time'})).toBeVisible();
-  await expect(page.getByRole('img',{name:/daily and cumulative/})).toBeVisible();
-  const history = page.getByRole('figure').filter({ hasText: 'Applications over time' });
-  await expect(history).toContainText('1 submitted');
-  await expect(history).not.toContainText(/dry runs|2026-06-01/i);
+  await expect(page.getByRole('heading',{name:'Submitted (1)'})).toBeVisible();
   await page.getByText('Example Studio · Analyst · Lever · Filled, not submitted (dry run)', {exact:true}).click();
   await expect(page.getByRole('link',{name:'Screenshot'})).toHaveAttribute('href','/api/apply-deck/1/screenshot');
-  await expect(page.getByRole('table',{name:'Applications'}).locator('tbody tr')).toHaveCount(1);
+  await expect(page.getByText(/Sample Studio · Engineer · Ashby · Submitted/)).toBeVisible();
 });
 
 test('edit intake and copy a manual iCIMS proposal without submitting', async ({page, context}) => {
@@ -507,7 +496,7 @@ test('edit intake and copy a manual iCIMS proposal without submitting', async ({
   await expect(page.getByLabel('Email', {exact:true})).toHaveValue('changed@example.invalid');
   await expect(page.getByLabel('Cover letter template', {exact:true})).toHaveValue('Hello {company}');
   await page.getByRole('button', {name:'Close', exact:true}).click();
-  await page.getByRole('link', {name:/1 for manual review in Tracker/}).click();
+  await page.getByRole('link', {name:/1 for manual review/}).click();
   const row = page.locator('details').filter({has: page.getByText('Manual Studio · Engineer · iCIMS · Needs attention / manual', {exact:true})});
   await expect(row.locator('summary')).toContainText('Open the posting on iCIMS and complete the form manually.');
   await expect(page.getByRole('heading',{name:'Submitted (0)',exact:true})).toBeVisible();
@@ -561,7 +550,7 @@ test('save an answer without approving, then skip with a reason', async ({page})
   await page.getByLabel('Optional note').fill('Too far');
   await page.getByRole('button', {name:'Confirm skip'}).click();
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
-  await page.goto('/tracker');
+  await page.goto('/apply/activity');
   await expect(page.getByRole('heading', {name:'Skipped (1)'})).toBeVisible();
   expect(decisions).toEqual(['save', 'reject']);
 });
@@ -634,14 +623,14 @@ test('find with saved criteria, wait for prepared forms, approve twice and skip 
   await expect(page.getByRole('heading',{name:'Analyst',exact:true})).toBeVisible();
   await page.keyboard.press('n');
   await expect(page.getByRole('heading',{name:'No jobs to review.'})).toBeVisible();
-  await page.getByRole('link', {name:'Tracker',exact:true}).click();
+  await page.goto('/apply/activity');
   await expect(page.getByRole('heading',{name:'Skipped (1)'})).toBeVisible();
   expect(decisions).toEqual(['1/accept','2/accept','3/reject']);
   await expect(page.getByRole('heading',{name:'Submitted (0)'})).toBeVisible();
   const pipeline = page.getByRole('region', {name:'Application pipeline'});
   const theme = () => pipeline.evaluate(el => getComputedStyle(el).getPropertyValue('--color-bg').trim().toLowerCase());
   await expect(page.getByRole('heading',{name:'Fill in progress (2)'})).toBeVisible();
-  await expect(page).toHaveURL(/\/tracker$/);
+  await expect(page).toHaveURL(/\/apply\/activity$/);
   await expect(pipeline).toBeVisible();
   expect(await theme()).toBe('#0c0c0c');
 });
@@ -659,7 +648,7 @@ test('manual application shows answers when background preparation finishes', as
   await page.route('**/api/apply-deck/7/manual-materials', r => r.fulfill({json:{
     letter:'Existing letter', answers:item.draft_pending ? {} : {'Why us?':'I want to build reporting tools.'},
   }}));
-  await page.goto('/tracker');
+  await page.goto('/apply/activity');
   await page.locator('summary').filter({hasText:'Manual Studio'}).click();
   await expect(page.getByLabel('Proposed cover letter', {exact:true})).toHaveValue('Existing letter');
   await expect(page.getByText('Preparing application answers…', {exact:true})).toBeVisible();

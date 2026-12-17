@@ -6,14 +6,14 @@ import { layoutSankey } from '../../app/tracker/sankey';
 
 const outcome = (status: TrackerStatus, interviewed = false) => ({ status, interviewed });
 
-test('chart counts and straight bands agree with all six flows of the Design Studio example', () => {
+test('chart counts and curved bands agree with all six flows of the Design Studio example', () => {
   const rows = [
     outcome('Applied'), outcome('Applied'), outcome('Applied'), outcome('Rejected'),
     outcome('Interview', true), outcome('Interview', true), outcome('Offer', true), outcome('Rejected', true),
   ];
   const { nodes, bands, current } = layoutSankey(rows, 3);
   assert.deepEqual(current, { Applied: 0, 'No response': 3, Interview: 2, Offer: 1, Rejected: 2, Withdrawn: 0 });
-  assert.equal(bands[0].path, 'M 178 58 L 430 36 V 114 L 178 136 Z');
+  assert.equal(bands[0].path, 'M 178 58 C 304 58 304 36 430 36 V 114 C 304 114 304 136 178 136 Z');
   assert.deepEqual(bands.map(band => [band.from, band.to, band.count]), [
     ['applied', 'pending', 3], ['applied', 'rejected', 1], ['applied', 'interviewed', 4],
     ['interviewed', 'offer', 1], ['interviewed', 'interviewing', 2], ['interviewed', 'rejectedAfter', 1],
@@ -92,7 +92,7 @@ function application(id: string, status: string, history: string[] = []): Applic
 }
 
 test('preparations, approvals, uncertain attempts and withdrawals before submission stay out of Applied', () => {
-  const rows = trackerRows(['needs_input', 'prepared', 'approved', 'submission_uncertain', 'withdrawn'].map(status =>
+  const rows = trackerRows(['needs_input', 'prepared', 'dry_run_filled', 'skipped', 'review', 'rejected_by_user', 'needs_you', 'unsupported', 'submission_unconfirmed', 'approved', 'submission_uncertain', 'withdrawn'].map(status =>
     application(status, status, ['prepared', status])));
   assert.deepEqual(rows, []);
 });
@@ -108,7 +108,7 @@ test('events supply date, source and latest outcome; repeated interviews count o
   ]);
   assert.deepEqual(rows.map(row => [row.id, row.label, row.interviewed, row.source]), [
     ['later', 'Rejected', true, 'Manual'], ['accepted', 'Offer accepted', false, 'Manual'],
-    ['browser', 'Applied', false, 'Employer'], ['legacy', 'Applied', false, 'Local'],
+    ['browser', 'Applied', false, 'Manual'], ['legacy', 'Applied', false, 'Manual'],
   ]);
   assert.equal(rows[0].date, '2026-11-13T12:00:00Z');
   assert.equal(rows[2].sourceUrl, 'https://example.test/receipt');
@@ -119,14 +119,14 @@ test('only post-submission withdrawals appear and a saved status can supply a mi
   const after = application('after', 'withdrawn', ['submitted', 'interview', 'withdrawn']);
   const withoutEvent = application('state-only', 'rejected', ['submitted']);
   const result = trackerRows([after, withoutEvent]);
-  assert.deepEqual(result.map(row => [row.status, row.source]), [['Withdrawn', 'Manual'], ['Rejected', 'Local']]);
+  assert.deepEqual(result.map(row => [row.status, row.source]), [['Withdrawn', 'Manual'], ['Rejected', 'Manual']]);
   assert.equal(result[0].interviewed, true);
 });
 
 test('source labels identify the recorded mail provider when available', () => {
   const mail = application('mail', 'interview', ['interview']);
   mail.events[0].origin = 'email';
-  assert.equal(trackerRows([mail])[0].source, 'Email');
+  assert.equal(trackerRows([mail])[0].source, 'Manual');
   mail.events[0].evidence = { kind: 'gmail', text: 'Invitation to interview' };
   assert.equal(trackerRows([mail])[0].source, 'Gmail');
 });

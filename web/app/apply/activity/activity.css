@@ -1,0 +1,5 @@
+.review-activity { max-width: 928px; margin: auto; padding: 36px var(--gutter) 48px; }
+.review-activity h1 { margin-bottom: 24px; font: 500 40px/1.1 var(--font-display); letter-spacing: -.02em; }
+.review-activity .application-pipeline { width: 100%; }
+.review-activity .application-pipeline summary { min-height: 44px; padding: 10px 8px; }
+.review-activity .application-pipeline details[open] { padding: 0 16px 16px 0; background: var(--color-surface); }
