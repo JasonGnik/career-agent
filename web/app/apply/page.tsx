@@ -212,7 +212,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           </div>
           {lastApproved.screenshot ? <a href={screenshotUrl(lastApproved.screenshot)} target="_blank" rel="noreferrer">
             {approval.group === 'Approved, filled as a dry run (not submitted)' ? 'View filled form' : 'View form screenshot'}</a>
-            : approval.group === 'Needs attention / manual' && <Link href="/tracker">View next steps</Link>}
+            : approval.group === 'Needs attention / manual' && <Link href="/apply/activity">View next steps</Link>}
         </section>}
         {requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
@@ -226,17 +226,17 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
             <h1>{!data ? 'Loading applications…' : preparing ? 'Preparing your applications…' : searching ? 'Finding jobs…' : 'No jobs to review.'}</h1>
             {data && !pauses.length && <p>{preparing || searching ? 'Your first match will appear here automatically.' : data.counts.filling ? 'Approved applications are being filled.'
               : data.weekly && data.weekly.picked >= data.weekly.limit ? 'Weekly limit reached. Preparation resumes Monday.'
-              : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : manual ? 'Open Tracker to finish applications on the employer’s site.' : 'Start a search to bring new matches here.'}</p>}
-            {data && !preparing && !searching && <Link className="primary-button" href={showTracker ? '/tracker' : searchPath('/finder?view=applications', searchId)}>
-              {showTracker ? 'Open Tracker' : 'Find jobs'} →</Link>}
+              : data.unprepared ? 'Remaining jobs need a confirmed open posting.' : manual ? 'Open application activity to finish applications on the employer’s site.' : 'Start a search to bring new matches here.'}</p>}
+            {data && !preparing && !searching && <Link className="primary-button" href={showTracker ? '/apply/activity' : searchPath('/finder?view=applications', searchId)}>
+              {showTracker ? 'Open application activity' : 'Find jobs'} →</Link>}
           </section>}
         {data && <div className="review-hint">
           <span>{live ? 'Live submission enabled' : workdayDraft ? 'Workday draft only' : 'DRY RUN — submit disabled'}</span>
           {data.weekly && <WeeklyTarget weekly={data.weekly} onSaved={targetSaved} onConflict={refresh} searchId={searchId}/>}
-          {manual > 0 && <Link href="/tracker">{manual} for manual review in Tracker ↗</Link>}
+          {manual > 0 && <Link href="/apply/activity">{manual} for manual review ↗</Link>}
         </div>}
         {!requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
-        {!!receipts.length && <Link className="review-receipts" href="/tracker">{receipts.length} awaiting email verification ↗</Link>}
+        {!!receipts.length && <Link className="review-receipts" href="/apply/activity">{receipts.length} awaiting email verification ↗</Link>}
       </div>
     <dialog ref={tools} aria-label="Review tools" className="review-setup">
       <header>

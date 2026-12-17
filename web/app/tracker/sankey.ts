@@ -1,17 +1,17 @@
 import type { TrackerRow, TrackerStatus } from './activity';
 
 const stage = {
-  applied: { label: 'Applied', color: 'var(--tracker-applied)' },
-  recent: { label: 'Recently applied', color: 'var(--tracker-applied)' },
-  pending: { label: 'No response', color: 'var(--tracker-no-response)' },
-  rejected: { label: 'Rejected', color: 'var(--tracker-rejected)' },
-  directOffer: { label: 'Offer', color: 'var(--tracker-offer)' },
-  withdrawn: { label: 'Withdrawn', color: 'var(--tracker-withdrawn)' },
-  interviewed: { label: 'Interview', color: 'var(--tracker-interview)' },
-  offer: { label: 'Offer', color: 'var(--tracker-offer)' },
-  interviewing: { label: 'In interview', color: 'var(--tracker-interview)' },
-  rejectedAfter: { label: 'Rejected after', color: 'var(--tracker-rejected)' },
-  withdrawnAfter: { label: 'Withdrawn after', color: 'var(--tracker-withdrawn)' },
+  applied: { label: 'Applied', color: '#f5f5f5', band: '#ececec' },
+  recent: { label: 'Recently applied', color: '#b8b8b8', band: '#939393' },
+  pending: { label: 'No response', color: '#8e8e8e', band: '#6a6a6a' },
+  rejected: { label: 'Rejected', color: 'url(#rejected)', band: 'url(#rejected)' },
+  directOffer: { label: 'Offer', color: '#f5f5f5', band: '#ececec' },
+  withdrawn: { label: 'Withdrawn', color: '#dedede', band: '#bcbcbc' },
+  interviewed: { label: 'Interview', color: '#cfcfcf', band: '#b5b5b5' },
+  offer: { label: 'Offer', color: '#f5f5f5', band: '#ececec' },
+  interviewing: { label: 'In interview', color: '#a8a8a8', band: '#9a9a9a' },
+  rejectedAfter: { label: 'Rejected after', color: 'url(#rejected)', band: 'url(#rejected)' },
+  withdrawnAfter: { label: 'Withdrawn after', color: '#dedede', band: '#bcbcbc' },
 };
 type StageId = keyof typeof stage;
 const firstOutcomes: StageId[] = ['recent', 'pending', 'rejected', 'directOffer', 'withdrawn', 'interviewed'];
@@ -37,7 +37,7 @@ type SankeyBand = {
   startY: number; endY: number; path: string; color: string;
 };
 
-export function layoutSankey(rows: readonly Outcome[], noResponse = 0) {
+export function layoutSankey(rows: readonly Outcome[], noResponse = 0, compact = false) {
   const nodes: SankeyNode[] = [];
   const bands: SankeyBand[] = [];
   const counts: Partial<Record<StageId, number>> = {};
@@ -58,7 +58,7 @@ export function layoutSankey(rows: readonly Outcome[], noResponse = 0) {
   counts.interviewed = interviewOutcomes.reduce((total, key) => total + (counts[key] ?? 0), 0);
 
   const pixelsPerApplication = 208 / rows.length;
-  const root = { id: 'applied', ...stage.applied, count: rows.length, height: 208, width: 170, x: 8, y: 58 } as const;
+  const root = { id: 'applied', ...stage.applied, count: rows.length, height: 208, width: compact ? 84 : 170, x: 8, y: 58 } as const;
   nodes.push(root);
 
   function branch(source: SankeyNode, destinations: StageId[], x: number, width: number, gap: number) {
@@ -74,14 +74,16 @@ export function layoutSankey(rows: readonly Outcome[], noResponse = 0) {
       const node = { id, ...stage[id], count, x, y: endY, width, height };
       nodes.push(node);
       const startBottom = startY + height, endBottom = endY + height;
-      const path = `M ${startX} ${startY} L ${x} ${endY} V ${endBottom} L ${startX} ${startBottom} Z`;
-      bands.push({ from: source.id, to: id, count, height, startY, endY, path, color: node.color });
+      const mid = (startX + x) / 2;
+      const path = `M ${startX} ${startY} C ${mid} ${startY} ${mid} ${endY} ${x} ${endY}`
+        + ` V ${endBottom} C ${mid} ${endBottom} ${mid} ${startBottom} ${startX} ${startBottom} Z`;
+      bands.push({ from: source.id, to: id, count, height, startY, endY, path, color: stage[id].band });
       startY = startBottom;
       endY = endBottom + gap;
     }
   }
-  branch(root, firstOutcomes, 430, 210, 22);
+  branch(root, firstOutcomes, compact ? 124 : 430, compact ? 150 : 210, 22);
   const interviewed = nodes.find(node => node.id === 'interviewed');
-  if (interviewed) branch(interviewed, interviewOutcomes, 860, 250, 20);
+  if (interviewed) branch(interviewed, interviewOutcomes, compact ? 306 : 860, compact ? 150 : 250, 20);
   return { nodes, bands, current };
 }

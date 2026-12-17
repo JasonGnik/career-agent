@@ -113,21 +113,19 @@ function PipelineRow({item, status, manual, retry, review}: {
   </details>;
 }
 
-export function ApplicationPipeline({items, retry, review, cost}: {
-  items: PipelineItem[]; retry?: (id: number) => Promise<void>; review?: (id: number, searchId?: string) => void; cost?: number;
+export function ApplicationPipeline({items, retry, review}: {
+  items: PipelineItem[]; retry?: (id: number) => Promise<void>; review?: (id: number, searchId?: string) => void;
 }) {
   const rows = items.flatMap(item => {
     const stage = pipelineStage(item);
     return stage ? [{item, ...stage}] : [];
   });
   return <section id="pipeline" tabIndex={-1} className="apply-overview application-pipeline" aria-label="Application pipeline">
-    <h2>Application pipeline</h2>
-    {cost != null && <p>Total preparation spend ${cost.toFixed(4)}</p>}
     {pipelineGroups.map(group => {
       const entries = rows.filter(row => row.group === group);
       if (!entries.length && group !== 'Submitted') return null;
       return <section key={group}>
-        <h3>{group === 'Approved, filled as a dry run (not submitted)' ? 'Dry runs' : group} ({entries.length})</h3>
+        <h2>{group === 'Approved, filled as a dry run (not submitted)' ? 'Dry runs' : group} ({entries.length})</h2>
         {entries.map(({item, status}) => <PipelineRow key={item.id ?? item.finder_id} item={item} status={status}
           manual={group === 'Needs attention / manual'} retry={retry} review={review}/>)}
       </section>;
