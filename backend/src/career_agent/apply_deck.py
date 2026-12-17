@@ -30,6 +30,7 @@ from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic,
 from .config import readiness, settings
 from .pick_order import review_ids
 from .providers import ProviderLimit
+from .recruiter_lookup import enqueue as enqueue_recruiter_lookup
 from .deck_answers import (PROJECT_OUTCOME_QUESTION, adjacent_follow_up, answer_memory, deck_evidence, draft_answers, eligibility_country,
                            load_profile, model_question, motivation_question, posting_salary,
                            project_outcome_parent, record_card_edit, refresh_profile_answers, remember_answer,
@@ -1093,6 +1094,7 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
                    (None if automatic else 'yes', None if automatic else now(), scope, job_id))
         if not automatic:
             record_feedback(db, scope, job_id, 'card_accept')
+            enqueue_recruiter_lookup(store, scope, job_id, card['job'], db=db)
         rid = queue(db, scope, job_id, 'fill', card.get('offline', False))
         if draft_only:
             card.update(workday_step=None, screenshot=None, readback=[])

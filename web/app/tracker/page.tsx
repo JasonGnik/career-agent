@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { TrackedRecruiters, useRecruiterLookups } from '../recruiters/contacts';
 import { CommandBar } from '../shell';
 import { ApplicationPipeline } from '../apply/pipeline';
 import { pipelineStage, type Deck, type PipelineItem } from '../apply/state';
@@ -63,6 +64,7 @@ function ApplicationList({ rows, mark, busy }: { rows: TrackerRow[]; mark: Mark;
 
 export default function TrackerPage() {
   const [history, setHistory] = useState<TrackerState>();
+  const { lookups } = useRecruiterLookups();
   const [phase, setPhase] = useState<'idle' | 'saving' | 'refreshing'>('idle');
   const saving = phase === 'saving';
   const busy = phase !== 'idle';
@@ -200,6 +202,7 @@ export default function TrackerPage() {
               setPipelineError(cause instanceof Error ? cause.message : 'Retry failed.');
             }
           }}/>}
+        <TrackedRecruiters lookups={lookups} />
         {!!rows?.length && <TrackerChart rows={rows} noResponse={summary?.no_response ?? 0} />}
         <ApplicationTimeline days={summary?.daily ?? []}/>
       </main>

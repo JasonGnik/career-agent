@@ -7,9 +7,10 @@ daemon is idle or paused. Approved Workday tabs remain available between queue t
 import fcntl
 import os
 import time
-from threading import Thread
+from threading import Event, Thread
 from pathlib import Path
 from .store import Store
+from .recruiter_lookup import run_worker as run_recruiter_worker
 from .provider_retry import draft
 from .finder.queue import execute_finder, maintain_pools
 from .harness import execute
@@ -94,18 +95,24 @@ def main():
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit('A local worker is already running')
+        stop_recruiter = Event()
+        Thread(target=run_recruiter_worker, args=(store, 'local-candidate', stop_recruiter),
+               name='recruiter-lookup', daemon=True).start()
         print('Shared agent worker ready', flush=True)
         recovery_pending = True
         next_maintenance_check = 0
-        while True:
-            executed, recovered = tick(store, recover=recovery_pending, keep_tabs=True)
-            recovery_pending = not recovered
-            if not executed:
-                if time.monotonic() >= next_maintenance_check:
-                    maintain_due(store)
-                    maintain_pools(store)
-                    next_maintenance_check = time.monotonic() + 300
-                time.sleep(0.5)
+        try:
+            while True:
+                executed, recovered = tick(store, recover=recovery_pending, keep_tabs=True)
+                recovery_pending = not recovered
+                if not executed:
+                    if time.monotonic() >= next_maintenance_check:
+                        maintain_due(store)
+                        maintain_pools(store)
+                        next_maintenance_check = time.monotonic() + 300
+                    time.sleep(0.5)
+        finally:
+            stop_recruiter.set()
 
 
 if __name__ == '__main__':
