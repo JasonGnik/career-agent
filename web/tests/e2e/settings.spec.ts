@@ -54,6 +54,7 @@ test('onboarding checks CLI installation and sign-in again without saving or res
     expect(route.request().postDataJSON()).toEqual({ model_provider: 'codex' });
     return route.fulfill({ json: checks.shift() });
   });
+  await page.route('**/api/settings/monid', r => r.fulfill({json: {connected: false, managed: false, can_sign_in: false, workspaces: []}}));
   await page.goto('/interview#provider');
   await page.getByRole('radio', { name: 'Codex CLI' }).check();
   const check = page.getByRole('button', { name: 'Test connection' });
