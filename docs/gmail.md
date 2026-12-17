@@ -1,41 +1,28 @@
 # Connect Gmail
 
-Gmail is optional. Both connection methods let Career Agent find Greenhouse verification codes, check Workday activation links, and match application outcomes and recruiter replies to submissions. The app searches messages, reads matches and classifies them locally. Google grants read access to the mailbox, including messages outside those searches.
+Open **Settings → Gmail** or **Career interview → Model and search → Gmail**. Choose **Connect Gmail**, then approve read-only access on the sign-in page. Career Agent verifies the connection and updates Settings automatically. In **Tracker**, use **Sync Gmail** to look for employer replies.
 
-## Direct OAuth
+Google grants permission to read the mailbox. Career Agent searches for application updates, Greenhouse verification codes, and Workday activation links. The direct connection processes messages on the computer running Career Agent. The Tracker keeps status labels, receipt times, and message IDs. Career Agent uses read-only Gmail calls.
 
-Choose **Direct OAuth** to keep mail off Composio's servers.
+## Setting up Google for a local install
 
-1. In Google Cloud, enable the Gmail API and create a Desktop OAuth client. Add your account as a test user if your app is in testing.
-2. Download the client JSON to `google/client_secret.json` under your Career Agent data directory.
-3. Open **Settings** or **Career interview → Model and search**. Under **Gmail**, choose **Direct OAuth**, then **Connect Gmail**.
-4. Follow **Continue to Google** on the machine running the backend. Accept read-only access, return to Career Agent and choose **Check connection**.
+If Settings asks for a Google setup file, select the Desktop OAuth JSON from your Google Cloud project. An installer or workspace administrator can provision that file at `google/client_secret.json` in the Career Agent data directory before setup. Users with a provisioned client can go straight to **Connect Gmail**. The client file and local token are outside the repository and written with owner-only permissions.
 
-The local token stays in `google/token.json`. If you already connected directly, keep using it as before. The optional Google Docs and Drive tools still use direct OAuth.
+### Make Jason’s client available to other people
+
+1. In Jason’s Google Cloud project, enable the Gmail API and use a **Desktop app** OAuth client. Test through the external browser on the same computer running Career Agent. Google supports a loopback redirect and PKCE for Desktop apps. This app requests `https://www.googleapis.com/auth/gmail.readonly`, which Google classifies as restricted. This scope lets Tracker search messages and read matches. [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app), [Gmail scopes](https://developers.google.com/workspace/gmail/api/auth/scopes).
+2. For a pilot, set an **External** audience in **Testing** and add each tester's Google account. Google allows up to 100 listed test users. Gmail authorizations and refresh tokens expire after seven days in Testing. Some Workspace administrators require explicit approval for restricted apps. [Google app audience](https://support.google.com/cloud/answer/15549945).
+3. For general availability, configure **External → In production** and complete Google’s brand and restricted-scope verification. Prepare an app homepage on a verified domain, a privacy policy linked from the homepage and consent screen, support and developer contact details, a scope justification, and a demo video showing consent and the use of Gmail in Tracker. Explain data storage, refresh tokens and removal of access. The unverified app warning and lifetime new-user cap can apply until verification. [Google verification requirements](https://support.google.com/cloud/answer/13464321), [Restricted-scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification).
+4. In the review, document that direct local installs process Gmail data on the user's device. Google requires an annual independent security assessment when an app can access restricted data from or through a third-party server. A hosted backend that reads Gmail and a Composio-backed configuration both involve a third-party server. Keep the local-only configuration distinct, confirm the applicability with Google during review, and address the applicable data and credential security requirements before wider distribution. This version stores local credentials in permission-restricted files. [Google restricted-scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification), [Workspace data policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy).
+
+The optional Drive and Google Docs tools have their own consent path. The [local Google integration](google-integration.md) covers command-line setup for headless servers.
 
 ## Composio
 
-Composio stores OAuth tokens and handles refresh. Gmail queries and full matching messages, including verification codes and links, pass through Composio. Execution logs can retain them for up to one year. [Review token custody and retention](https://docs.composio.dev/docs/security/token-custody) before connecting.
+When your workspace already has Composio configured, use **Connection options → Composio → Connect Gmail**. Approve only read-only Gmail access. Career Agent waits for Composio’s connection to become active and verifies the mailbox before activating it. Composio stores and refreshes the OAuth tokens. Gmail searches and full matching messages, including verification codes and links, pass through Composio and may be retained in execution logs. [Composio token custody](https://docs.composio.dev/docs/security/token-custody).
 
-### Set up the backend once
+An administrator needs a dedicated Gmail OAuth 2.0 auth config with only `https://www.googleapis.com/auth/gmail.readonly` and a project key with Connected accounts read and write and Proxy execute access. Confirm that the managed OAuth app supports that scope. A customer-owned OAuth app uses Composio’s registered web callback and is subject to Google’s verification requirements. [Composio scopes](https://docs.composio.dev/docs/authentication/controlling-scopes), [Custom auth configs](https://docs.composio.dev/docs/auth-configuration/custom-auth-configs).
 
-1. In a [Composio Platform](https://dashboard.composio.dev/) project in the default region, open **Auth Configs → Create Auth Config**. Choose Gmail, OAuth 2.0 and Composio-managed authentication. Create a dedicated config. Replace the broad default scopes with only `https://www.googleapis.com/auth/gmail.readonly`. Copy the auth config ID.
-2. [Confirm managed scope support](https://docs.composio.dev/docs/authentication/controlling-scopes) with Composio before rollout. Google can block unapproved scope combinations. If the managed app cannot request this scope, use **Direct OAuth** or [supply your own verified OAuth app](https://docs.composio.dev/toolkits/gmail) in the Composio config.
-3. Create a project API key with Connected accounts write and Proxy execute (Legacy) write permissions. Choose a stable, distinct user ID per workspace. Export these variables to both the API and worker. For the local launcher, use the same shell before starting the stack.
+Set `COMPOSIO_API_KEY`, `COMPOSIO_GMAIL_AUTH_CONFIG_ID`, and a stable, distinct `COMPOSIO_USER_ID` for each workspace in the API and worker environment. Gmail calls may count toward the Composio project’s plan and billing. [Composio pricing](https://composio.dev/pricing/platform).
 
-```sh
-export COMPOSIO_API_KEY='your-project-key'
-export COMPOSIO_GMAIL_AUTH_CONFIG_ID='ac_your-config-id'
-export COMPOSIO_USER_ID='your-stable-workspace-id'
-python3 scripts/dev.py
-```
-
-The [Hobby plan](https://composio.dev/pricing/platform) caps proxy requests at 1,000 per month. Each profile check, message search, and message fetch consumes a request. Composio charges are separate from Career Agent's model budgets.
-
-### Connect your account
-
-1. Open **Settings** or **Career interview → Model and search**. Under **Gmail**, choose **Composio**, then **Connect Gmail**.
-2. Follow **Continue to Composio**. Sign in with Google. Check that the consent screen requests read-only Gmail access. Cancel if it asks to send, edit, or delete mail.
-3. Return to Career Agent and choose **Check connection**. A successful mailbox check activates the account for the API and worker. The local `google/gmail.json` stores the provider and account identifiers. It contains no API key or Google tokens.
-
-To switch back, select **Direct OAuth** and check the connection. Connect first if you have no direct token. Switching providers leaves the previous grant intact. Revoke unwanted access in Google and remove the connected account in Composio. If you change auth scopes, reconnect with the new config.
+To switch connections, choose the other provider and finish signing in. To revoke access, remove the grant in your Google Account and, for Composio, remove the connected account there.

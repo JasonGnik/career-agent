@@ -1,5 +1,6 @@
 import base64
 import json
+from time import monotonic, sleep
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -66,10 +67,26 @@ def test_connect_link_and_mailbox_reads(client, monkeypatch, tmp_path):
             data = dict(status=200, data=gmail(path, {p['name']: p['value'] for p in json['parameters']}))
         return httpx.Response(200, json=data, request=httpx.Request('POST', url))
 
+    def get(url, *, headers, timeout):
+        assert url == BASE + '/connected_accounts/ca_fixture'
+        assert headers == {'x-api-key': 'private-key'} and timeout
+        statuses.append('ACTIVE')
+        return httpx.Response(200, json={'status': 'ACTIVE', 'data': 'private-connection'},
+                              request=httpx.Request('GET', url))
+
+    statuses = []
     monkeypatch.setattr(httpx, 'post', post)
-    assert client.post(CONNECT).json() == {'url': LINK}
+    monkeypatch.setattr(httpx, 'get', get)
+    attempt = client.post(CONNECT).json()
+    assert attempt['url'] == LINK
     assert client.get('/settings').json()['gmail_provider'] == 'direct'
-    assert client.post(CHECK).json() == {'connected': True}
+    assert client.post(CONNECT).json() == attempt
+    status_path = '/settings/gmail/connection/' + attempt['attempt']
+    deadline = monotonic() + 5
+    while client.get(status_path).json()['status'] == 'waiting' and monotonic() < deadline:
+        sleep(.05)
+    assert client.get(status_path).json() == {'status': 'connected'}
+    assert statuses == ['ACTIVE']
     assert len(requests) == 2
     client = TestClient(create_app(tmp_path))
     state = client.get('/settings')
@@ -103,6 +120,8 @@ def test_connection_errors_never_switch_or_echo_provider_details(client, monkeyp
     reply = dict(connected_account_id='ca_fixture', redirect_url='https://example.com/secret')
     assert client.post(CONNECT).status_code == 409
     reply['redirect_url'] = LINK
+    monkeypatch.setattr(httpx, 'get', lambda url, **kwargs: httpx.Response(
+        200, json={'status': 'FAILED'}, request=httpx.Request('GET', url)))
     assert client.post(CONNECT).is_success
     reply = dict(status=403, data={'error': 'sensitive data'})
     response = client.post(CHECK)

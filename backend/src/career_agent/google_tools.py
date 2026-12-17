@@ -8,6 +8,7 @@ import json
 import os
 import re
 import tempfile
+from fcntl import LOCK_EX, flock
 from hmac import compare_digest
 from pathlib import Path
 from time import monotonic, sleep
@@ -30,6 +31,21 @@ def private_write(path, content):
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
+
+
+def save_oauth_token(home, content, *, previous=None):
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = home / 'token.json'
+    fd = os.open(home / 'token.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as guard:
+        flock(guard, LOCK_EX)
+        if previous is not None:
+            try:
+                if not os.path.samestat(previous, path.lstat()):
+                    return
+            except FileNotFoundError:
+                return
+        private_write(path, content)
 
 
 def manual_consent(flow, response_file, *, timeout, announce):
@@ -59,7 +75,8 @@ def manual_consent(flow, response_file, *, timeout, announce):
     raise TimeoutError('No OAuth response arrived.')
 
 
-def connect(data_dir, *, response_file=None, timeout=300, announce=None, with_drive=False, open_browser=True):
+def connect(data_dir, *, response_file=None, timeout=300, announce=None, with_drive=False,
+            open_browser=True, save_credentials=None):
     from google_auth_oauthlib.flow import InstalledAppFlow
     home = Path(data_dir) / 'google'
     scopes = [GMAIL_SCOPE, DRIVE_SCOPE] if with_drive else [GMAIL_SCOPE]
@@ -81,11 +98,14 @@ def connect(data_dir, *, response_file=None, timeout=300, announce=None, with_dr
         creds = flow.run_local_server(host='127.0.0.1', port=0, timeout_seconds=timeout,
             access_type='offline', prompt='consent', open_browser=open_browser,
             authorization_prompt_message='Open {url}' if open_browser else None,
-            success_message='Career Agent connected. You can close this tab.')
+            success_message='Return to Career Agent to finish connecting Gmail. You can close this window.')
     if not set(scopes).issubset(creds.granted_scopes or creds.scopes or []):
         raise ValueError('Google did not grant the requested permissions.')
     email = GoogleTools.gmail_email(GoogleTools.build_service('gmail', 'v1', creds))
-    private_write(home / 'token.json', creds.to_json())
+    if save_credentials is None:
+        save_oauth_token(home, creds.to_json())
+    else:
+        save_credentials(creds.to_json())
     return {'connected': True, 'email': email}
 
 
@@ -154,6 +174,7 @@ class GoogleTools:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as token:
             os.fchmod(token.fileno(), 0o600)
             info = json.load(token)
+            previous = os.fstat(token.fileno())
         creds = Credentials.from_authorized_user_info(info)
         if not creds.has_scopes([required_scope]):
             raise ValueError('Reconnect Google to grant the required permission.')
@@ -166,7 +187,7 @@ class GoogleTools:
                 return transport(*args, **{**kwargs, 'timeout': 10})
 
             creds.refresh(request)
-            private_write(path, creds.to_json())
+            save_oauth_token(self.home, creds.to_json(), previous=previous)
         if not creds.valid and (refresh or not creds.refresh_token):
             raise ValueError('Google authorization expired; reconnect')
         return creds
