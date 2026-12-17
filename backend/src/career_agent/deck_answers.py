@@ -1159,11 +1159,10 @@ def model_question(field, job, answer):
             or prohibits_writing(job['description'], [field.label, field.description])):
         return False
     q = normalize(field.label).rstrip('?.: ')
-    if (profile_label(q) or outside_applicant_section(field) or
-            question_category(q) in ('consent', 'demographic', 'legal', 'salary') or re.search(
+    if (profile_label(q) or outside_applicant_section(field) or re.search(
                 r"^(?:link to|if (?:yes|so)\b)|\b(?:hear (?:about|of)|referr(?:al|ed|er)|post-government employment|"
                 r"you['’]re an ai tool|gender|ethnicity|race|disability|visa|sponsorship|work authorization|"
-                r"salary|compensation)\b", q)):
+                r"citizenship|work permit|background check|salary|compensation)\b", q)):
         return False
     if motivation_question(field, job['company']) or re.search(
             r'\b(?:tell (?:us|me) (?:about|why|how)|describe your (?:work|experience|approach)|'
