@@ -104,6 +104,23 @@ def test_wrapped_model_quotes_replace_only_the_matching_source_span(store, monke
         assert result['template'] == 'Dear Elm,\n\nI am applying for the {role} role at {company}.\n\nRory Fiction'
 
 
+def test_import_keeps_larger_swap_when_the_model_also_marks_its_components(store, monkeypatch):
+    source = 'Dear Elm Industries,\n\nElm makes transit maps. I am applying for the Map Designer role at Elm.'
+    provider(monkeypatch, [
+        dict(quote='Elm Industries', occurrence=1, token='company'),
+        dict(quote='Elm', occurrence=1, token='company'),
+        dict(quote='Elm', occurrence=2, token='company'),
+        dict(quote='Elm makes transit maps.', occurrence=1, token='why_team'),
+        dict(quote='Map Designer', occurrence=1, token='role'),
+        dict(quote='Designer', occurrence=1, token='role'),
+        dict(quote='Elm', occurrence=3, token='company'),
+    ])
+    with TestClient(create_app(store.app_path.parent)) as client:
+        result = client.post(PATH + '?detect=true', files={'file': ('letter.txt', source, 'text/plain')}).json()
+    assert result == dict(source=source, template='Dear {company},\n\n{why_team} '
+                         'I am applying for the {role} role at {company}.', cost_usd=.006)
+
+
 @pytest.mark.parametrize('kind, source, swaps, expected', [
     (
         'pdf',
