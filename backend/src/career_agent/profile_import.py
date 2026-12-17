@@ -63,7 +63,7 @@ TITLE = re.compile(r'\b(?:engineer|designer|analyst|manager|director|architect|l
                    r'founder|pm|researcher|assistant|instructor|nurse|writer|attorney|accountant)\b', re.I)
 
 
-def _pdf_text(data, kind):
+def _pdf_text(data, kind, *, preserve_layout=False):
     if b'%PDF-' not in data[:1024]:
         raise ValueError('Missing PDF header.')
     reader = PdfReader(io.BytesIO(data))
@@ -71,6 +71,7 @@ def _pdf_text(data, kind):
         raise ValueError('Use an unencrypted PDF of at most 15 pages.')
     spans = []
     for page in reader.pages:
+        start = len(spans)
         # The PDF interpreter buffers text across operators. A span containing explicitly
         # invisible text is withheld even when a later operator restores normal rendering.
         modes = [0]
@@ -96,6 +97,13 @@ def _pdf_text(data, kind):
                 hidden_span = False
 
         page.extract_text(visitor_operand_before=rendering, visitor_text=capture)
+        if kind == 'cover_letter' and preserve_layout:
+            visible = ''.join(text for _, text in spans[start:])
+            lines = [line for line in visible.splitlines() if line.strip()]
+            if len(lines) > 8 and sum(len(line.split()) == 1 for line in lines) > len(lines) / 2:
+                layout = page.extract_text(extraction_mode='layout')
+                if ''.join(layout.split()) == ''.join(visible.split()):
+                    spans[start:] = [(0, layout)]
         spans.append((0, '\n'))
         if sum(len(text) for _, text in spans) > MAX_CHARACTERS:
             raise ValueError('Profile text exceeds 40,000 characters.')
@@ -148,7 +156,7 @@ def _read_document(data, suffix, kind, *, preserve_layout=False):
         raise ValueError('Profile files must be 5 MB or smaller.')
     try:
         if suffix == '.pdf':
-            source = _pdf_text(data, kind)
+            source = _pdf_text(data, kind, preserve_layout=preserve_layout)
         elif suffix == '.docx':
             source = _docx_text(data)
         else:

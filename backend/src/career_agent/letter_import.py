@@ -30,9 +30,12 @@ Use the addressee and application statements to tell them apart from work histor
   Omit company if the letter does not name the target. Employers in work history stay unchanged.
 - role: Mark the title being applied for, including in the body. Leave current and past titles
   unchanged, even when their spelling matches the title being applied for.
-- name: Mark the candidate's signature name only. Leave the name in headers and contact details.
+- Leave the candidate's name and contact details unchanged.
+- role: In addition to the exact title, mark an unambiguous shorter reference to that same target
+  title. Do not mark a general career interest, as in "I am looking for a front desk position."
 - why_team: Mark the whole sentence when it describes a concrete thing the prospective team does,
-  makes or plans, even if the team is unnamed or the candidate does not say why they like it.
+  makes or plans, or a mission or named team specific to that job. Leave general career goals,
+  personal history and transferable reasons for applying unchanged.
   Include the final punctuation and internal line breaks. Skip generic interest without a detail
   about the team's work. Do not separately mark company or role inside the sentence.
 
@@ -54,7 +57,9 @@ as why_team. Keep both neighboring sentences."""
 def mark_swaps(source, proposal):
     spans = []
     for swap in proposal.swaps:
-        matches = list(re.finditer(re.escape(swap.quote), source))
+        parts = re.split(r'(\s+)', swap.quote.strip())
+        pattern = ''.join(r'\s+' if part.isspace() else re.escape(part) for part in parts)
+        matches = list(re.finditer(pattern, source))
         if len(matches) < swap.occurrence:
             raise ValueError('Unknown quote')
         start, end = matches[swap.occurrence - 1].span()

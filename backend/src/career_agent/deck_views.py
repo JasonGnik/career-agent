@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from threading import Lock
 
 from .deck_answers import profile_filename
+from .deck_intake import template_path
 from .apply_deck import (can_draft, chicago_today, deck, digest, dry_run_placeholder_files, submit_enabled,
                          workday_draft_only_enabled)
 from .finder.searches import DEFAULT_SEARCH
@@ -30,11 +31,13 @@ class DeckViews:
         with self.store.db() as db:
             row = db.execute('SELECT revision FROM deck_versions WHERE scope=?', (self.scope,)).fetchone()
         profile = self.store.app_path.parent / profile_filename(self.store, self.scope)
-        try:
-            private = profile.read_bytes()
-        except OSError:
-            private = b''
-        return digest(row[0] if row else 0, hashlib.sha256(private).hexdigest(), date.today(), chicago_today(),
+        inputs = []
+        for path in (profile, template_path(self.store)):
+            try:
+                inputs.append(hashlib.sha256(path.read_bytes()).hexdigest())
+            except OSError:
+                inputs.append(None)
+        return digest(row[0] if row else 0, inputs, date.today(), chicago_today(),
                       datetime.now(timezone.utc).date(), can_draft(), submit_enabled(),
                       dry_run_placeholder_files(), workday_draft_only_enabled())
 
