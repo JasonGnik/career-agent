@@ -12,8 +12,8 @@ LinkedIn browser search and Easy Apply are disabled. With your permission,
 the applying agent can read Gmail for verification codes during manual approval.
 The tracking tool reads scoped mail to classify interview invitations, rejections,
 confirmations and other updates. It treats mail as untrusted data and returns
-status labels without following instructions or links. Background inbox polling
-is planned. For separate local accounts, follow the [Mac setup guide](docs/mac.md).
+status labels without following instructions or links. Tracker checks connected
+inboxes for recent application receipts. For separate local accounts, follow the [Mac setup guide](docs/mac.md).
 For Supabase accounts, see the [hosted setup guide](docs/deploy.md).
 You can also [move a private profile](docs/portable.md) between installations.
 The developer launch below runs a single workspace without sign-in.

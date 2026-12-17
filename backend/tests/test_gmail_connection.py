@@ -100,3 +100,58 @@ def test_refresh_cannot_overwrite_a_new_consent(tmp_path, monkeypatch):
     monkeypatch.setattr(Credentials, 'refresh', refresh)
     assert google.credentials().token == 'refreshed-but-old-token'
     assert json.loads((google.home / 'token.json').read_text()) == replacement
+
+
+def test_worker_finds_recent_receipt_on_original_tracker_row(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from career_agent.api import LOCAL_SCOPE
+    from career_agent.gmail_receipts import watch_receipts
+
+    app = create_app(tmp_path)
+    store = app.state.store
+    instant = datetime.now(timezone.utc)
+    sent = (instant - timedelta(minutes=4)).isoformat()
+    for key, company in [('target', 'Example Studio'), ('control', 'Example Instruments')]:
+        store.put(LOCAL_SCOPE, 'application', key, dict(
+            job=dict(company=company, title='Data Analyst'), status='submitted', submitted_at=sent,
+            updated_at=sent, events=[dict(status='submitted', occurred_at=sent)]))
+
+    visited = []
+    opened = []
+
+    class Inbox:
+        def search(self, query, limit, *, page_token=None):
+            assert '-in:sent' in query and '-in:drafts' in query and limit == 50
+            visited.append(page_token)
+            if page_token == 'next':
+                return dict(messages=[dict(id='receipt')])
+            return dict(messages=[dict(id='interview')], nextPageToken='next')
+
+        def message(self, key):
+            opened.append(key)
+            subject = ('Example Studio Data Analyst application received' if key == 'receipt'
+                       else 'Invitation to interview at Example Instruments for Data Analyst')
+            return dict(internalDate=int(instant.timestamp() * 1000), payload={
+                'headers': [dict(name='Subject', value=subject)]})
+
+    delays = []
+
+    def stop(delay):
+        delays.append(delay)
+        return len(delays) == 3
+
+    monkeypatch.setattr(GoogleTools, 'status', lambda *a, **kw: {'connected': True})
+    monkeypatch.setattr(GoogleTools, 'messages', lambda _: Inbox())
+    watch_receipts(store, LOCAL_SCOPE, SimpleNamespace(wait=stop))
+    assert delays == [0, 120, 120]
+    assert visited == [None, 'next', None, 'next']
+    assert opened == ['interview', 'receipt', 'interview']
+    rows = TestClient(app).get('/applications/history').json()['applications']
+    target, control = ({row['id']: row for row in rows}[key] for key in ('target', 'control'))
+    assert target['status'] == control['status'] == 'submitted'
+    assert target['submitted_at'] == sent
+    assert [event['origin'] for event in target['events']] == [None, 'gmail']
+    assert len(control['events']) == 1
+    receipt = store.get(LOCAL_SCOPE, 'application', 'target')['events'][1]['evidence']
+    assert receipt['classification'] == 'confirmation' and receipt['message_id'] == 'receipt'

@@ -155,8 +155,9 @@ class DirectMessages:
     def __init__(self, service):
         self.api = service.users().messages()
 
-    def search(self, query, limit):
-        return self.api.list(userId='me', q=query, maxResults=limit, includeSpamTrash=False).execute()
+    def search(self, query, limit, *, page_token=None):
+        options = {'pageToken': page_token} if page_token else {}
+        return self.api.list(userId='me', q=query, maxResults=limit, includeSpamTrash=False, **options).execute()
 
     def message(self, message_id):
         return self.api.get(userId='me', id=message_id, format='full').execute()
@@ -279,26 +280,36 @@ class GoogleTools:
         self.event('export_pdf', {'document_id': doc_id, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
         return data
 
-    def tracker_messages(self, applications):
+    def tracker_messages(self, applications, *, since_ms=0, seen=(), pages=1):
         """Only IDs, timestamps and fixed classifications leave the Gmail reader."""
-        since = min(stamp for _, stamp, _, _ in applications)
+        since = max(since_ms, min(stamp for _, stamp, _, _ in applications))
         candidates = [(key, stamp, _words(company), _words(role))
                       for key, stamp, company, role in applications]
         api = self.messages()
         query = f'after:{since // 1000 - 1} -in:sent -in:drafts {{application interview applying candidacy}}'
-        rows = api.search(query, 50)
+        known = set(seen)
         updates = []
-        for item in rows.get('messages', []):
-            message = api.message(item['id'])
-            content = _application_content(message)
-            words = _words(content)
-            received = int(message.get('internalDate') or 0)
-            matches = [key for key, stamp, company, role in candidates
-                       if stamp <= received and role in words and company in words.replace(role, ' ')]
-            updates.append(dict(message_id=item['id'], received_ms=received,
-                                classification=classify_application_message(content),
-                                application_id=matches[0] if len(matches) == 1 else None))
-        return sorted(updates, key=lambda update: update['received_ms']), bool(rows.get('nextPageToken'))
+        token = None
+        for _ in range(pages):
+            rows = api.search(query, 50, page_token=token) if token else api.search(query, 50)
+            for item in rows.get('messages', []):
+                message_id = item['id']
+                if message_id in known:
+                    continue
+                known.add(message_id)
+                message = api.message(message_id)
+                content = _application_content(message)
+                words = _words(content)
+                received = int(message.get('internalDate') or 0)
+                matches = [key for key, stamp, company, role in candidates
+                           if stamp <= received and role in words and company in words.replace(role, ' ')]
+                updates.append(dict(message_id=message_id, received_ms=received,
+                                    classification=classify_application_message(content),
+                                    application_id=matches[0] if len(matches) == 1 else None))
+            token = rows.get('nextPageToken')
+            if not token:
+                break
+        return sorted(updates, key=lambda update: update['received_ms']), bool(token)
 
     def application_messages(self, sender, after_epoch, *, limit=5):
         # Tracking supplies the employer sender/domain and time window.

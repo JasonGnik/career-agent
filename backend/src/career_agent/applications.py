@@ -336,24 +336,41 @@ def _append_event(store, scope, id, request: ApplicationEventRequest | GmailEvid
     return {'id': id, **payload, 'created_at': current['created_at']}, True
 
 
-def sync_gmail(store, scope):
+def sync_gmail(store, scope, *, receipts_since=None):
     from .google_tools import GoogleTools
 
     applications = []
+    pending = set()
+    seen = set()
+    recent = int((datetime.now(timezone.utc) - timedelta(days=7)).timestamp() * 1000)
     for row in list_applications(store, scope):
         job = row.get('job') or {}
         if row.get('submitted_at') and job.get('company') and job.get('title'):
             submitted = int(datetime.fromisoformat(row['submitted_at']).timestamp() * 1000)
             applications.append((row['id'], submitted, job['company'], job['title']))
+            if receipts_since is not None:
+                gmail = [event['evidence'] for event in row.get('events', [])
+                         if event.get('origin') == 'gmail' and event.get('evidence')]
+                seen.update(evidence.get('message_id') for evidence in gmail)
+                if submitted >= recent and not any(evidence.get('classification') == 'confirmation' for evidence in gmail):
+                    pending.add(row['id'])
     result = dict(updated=0, unmatched=[], skipped=0, truncated=False)
-    if not applications:
+    if not applications or (receipts_since is not None and not pending):
         return result
+    google = GoogleTools(store.app_path.parent)
     try:
-        updates, result['truncated'] = GoogleTools(store.app_path.parent).tracker_messages(applications)
+        options = {}
+        if receipts_since is not None:
+            if not google.status(refresh=False)['connected']:
+                return result
+            options = dict(since_ms=int(receipts_since.timestamp() * 1000), seen=seen, pages=4)
+        updates, result['truncated'] = google.tracker_messages(applications, **options)
     except Exception:
         raise ValueError('Could not read Gmail. Check your Google connection and try again.') from None
     for update in updates:
         key = update.pop('application_id')
+        if receipts_since is not None and (key not in pending or update['classification'] != 'confirmation'):
+            continue
         if not key:
             result['unmatched'].append(update['message_id'])
             continue
@@ -362,6 +379,7 @@ def sync_gmail(store, scope):
         except ValueError:
             result['skipped'] += 1
             continue
+        pending.discard(key)
         result['updated' if changed else 'skipped'] += 1
     return result
 

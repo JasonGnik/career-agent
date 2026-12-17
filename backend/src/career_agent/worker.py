@@ -18,6 +18,7 @@ from .research import execute_research
 from .writing import execute_writing
 from .campaigns import advance_campaigns
 from .memory_maintenance import maintain_due
+from .gmail_receipts import watch_receipts
 
 
 def tick(store, *, recover=False, keep_tabs=False):
@@ -95,9 +96,11 @@ def main():
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit('A local worker is already running')
-        stop_recruiter = Event()
-        Thread(target=run_recruiter_worker, args=(store, 'local-candidate', stop_recruiter),
+        stop_background = Event()
+        Thread(target=run_recruiter_worker, args=(store, 'local-candidate', stop_background),
                name='recruiter-lookup', daemon=True).start()
+        Thread(target=watch_receipts, args=(store, 'local-candidate', stop_background),
+               name='gmail-receipts', daemon=True).start()
         print('Shared agent worker ready', flush=True)
         recovery_pending = True
         next_maintenance_check = 0
@@ -112,7 +115,7 @@ def main():
                         next_maintenance_check = time.monotonic() + 300
                     time.sleep(0.5)
         finally:
-            stop_recruiter.set()
+            stop_background.set()
 
 
 if __name__ == '__main__':

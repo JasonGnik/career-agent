@@ -58,8 +58,9 @@ class ComposioGmail:
     def email(self):
         return self._read('/profile')['emailAddress']
 
-    def search(self, query, limit):
-        return self._read('/messages', q=query, maxResults=limit, includeSpamTrash='false')
+    def search(self, query, limit, *, page_token=None):
+        options = {'pageToken': page_token} if page_token else {}
+        return self._read('/messages', q=query, maxResults=limit, includeSpamTrash='false', **options)
 
     def message(self, message_id):
         return self._read('/messages/' + quote(message_id, safe=''), format='full')
