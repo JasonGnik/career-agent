@@ -1,58 +1,34 @@
 import { expect, test } from '@playwright/test';
 
-test('provider setup keeps saved keys write-only and checks Gmail on request', async ({ page }) => {
+test('guided setup checks a code and connects in one action without reading it back', async ({ page }) => {
   const settings = {
     model_provider: 'codex', model: 'sample-model', codex_available: true, anthropic_key_set: false,
     run_cap_usd: 1, total_cap_usd: 10, input_rate: 0.1, output_rate: 0.5,
-    live_enabled: true, submit_enabled: false, locked: [], read_only: false, gmail_connected: false, gmail_configured: true,
+    live_enabled: true, submit_enabled: false, locked: [], read_only: false,
   };
   await page.route('**/api/**', route => route.abort());
-  await page.route('**/api/settings', route => {
-    if (route.request().method() === 'PATCH') {
-      expect(route.request().postDataJSON()).toEqual({
-        model_provider: 'anthropic', anthropic_api_key: 'synthetic', run_cap_usd: 1.5, total_cap_usd: 5,
-        input_rate: 0.1, output_rate: 0.5,
-      });
-      Object.assign(settings, { model_provider: 'anthropic', anthropic_key_set: true, run_cap_usd: 1.5, total_cap_usd: 5 });
-    }
+  await page.route('**/api/settings', route => route.fulfill({ json: settings }));
+  await page.route('**/api/settings/connect', route => {
+    expect(route.request().postDataJSON()).toEqual({ model_provider: 'anthropic', anthropic_api_key: 'synthetic' });
+    Object.assign(settings, { model_provider: 'anthropic', anthropic_key_set: true });
     return route.fulfill({ json: settings });
   });
-  await page.route('**/api/settings/test', route => {
-    expect(route.request().postDataJSON()).toEqual({ model_provider: 'anthropic', anthropic_api_key: 'synthetic' });
-    return route.fulfill({ json: { ok: true, code: 'ok', message: 'Key accepted.' } });
-  });
-  await page.route('**/api/settings/gmail/connect', route =>
-    route.fulfill({ json: { url: 'https://accounts.google.com/fixture' } }));
-  await page.route('**/api/settings/gmail/check', route => route.fulfill({ json: { connected: true } }));
 
   await page.goto('/');
   await page.getByRole('link', { name: 'Settings' }).click();
-  await expect(page.getByText(/Codex CLI detected/)).toBeVisible();
   await page.getByRole('radio', { name: 'Anthropic' }).check();
-  const key = page.getByLabel('Anthropic API key');
-  await key.fill('synthetic');
-  await page.getByRole('button', { name: 'Test connection' }).click();
-  await expect(page.getByText('Key accepted.')).toBeVisible();
-  await expect(key).toHaveValue('synthetic');
-  await expect(page.getByLabel('Per run (USD)')).toHaveValue('1');
-  await expect(page.getByLabel('Total (USD)')).toHaveValue('10');
-  await page.getByLabel('Per run (USD)').fill('1.5');
-  await page.getByLabel('Total (USD)').fill('5');
-  await expect(page.getByRole('switch', { name: 'Live mode' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Save settings' }).click();
-  await expect(page.getByText('Settings saved')).toBeVisible();
-  await expect(key).toHaveValue('');
+  await expect(page.getByRole('link', { name: 'Open Claude Console' }))
+    .toHaveAttribute('href', 'https://platform.claude.com/keys/api-keys');
+  const code = page.getByLabel('Anthropic connection code');
+  await code.fill('synthetic');
+  await page.getByRole('button', { name: 'Connect Anthropic', exact: true }).click();
+  await expect(page.getByText('Anthropic connected.', { exact: true })).toBeVisible();
+  await expect(code).toHaveValue('');
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Review' })).toBeVisible();
   await expect(page.getByText('Dry-run · Submission disabled')).toBeVisible();
-  await expect(key).toHaveValue('');
-  await expect(key).toHaveAttribute('placeholder', 'Set');
-  await page.getByRole('button', { name: 'Connect Gmail' }).click();
-  await expect(page.getByRole('link', { name: 'Continue to Google' })).toHaveAttribute('href', 'https://accounts.google.com/fixture');
-  await page.getByRole('button', { name: 'Check connection' }).click();
-  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Daily apply cap/ })).toHaveAttribute('href', '/interview#automation');
+  await expect(code).toHaveValue('');
+  await expect(code).toHaveAttribute('placeholder', 'Set');
 });
 
 test('onboarding checks CLI installation and sign-in again without saving or restarting', async ({ page }) => {
@@ -112,8 +88,9 @@ test('new providers show CLI login instructions and save OpenAI settings without
   await expect(page.getByRole('radio', { name: 'Claude Code CLI' })).toBeChecked();
   await expect(page.getByText('claude auth login')).toBeVisible();
   await page.getByRole('radio', { name: 'OpenAI' }).check();
+  await page.getByText('Models and spending limits').click();
   await page.getByText('OpenAI rates per million tokens').click();
-  const key = page.getByLabel('OpenAI API key');
+  const key = page.getByLabel('OpenAI connection code');
   await key.fill('fixture');
   for (const [label, value] of Object.entries({ 'Per run': '1', Total: '5', Input: '1', Output: '5' })) {
     await page.getByLabel(label + ' (USD)').fill(value);
