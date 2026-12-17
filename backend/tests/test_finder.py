@@ -1020,3 +1020,12 @@ def test_alternatives_count_as_one_requirement():
     skill, = result['required_skills']
     assert skill['label'] == 'Python or SQL or Java' and skill['status'] == 'matched'
     assert [c['label'] for c in result['preferred_skills']] == ['Tableau', 'Excel']
+
+
+def test_implementation_go_live_is_not_programming_experience(tmp_path):
+    from career_agent.finder.fit import evidence, grade
+    from career_agent.finder.rule_profile import Profile
+    candidate = evidence(Store(tmp_path), 'test', Profile(skills=['Go-live planning', 'CAPM']))
+    _, result = grade(dict(title='Engineer', description='Required: Go, PMP/CAPM'), candidate)
+    assert [(c['label'], c['status']) for c in result['required_skills']] == [
+        ('Go', 'gap'), ('PMP or CAPM', 'matched')]
