@@ -90,7 +90,7 @@ def test_site_levels_and_rule_evidence_without_provider_calls(tmp_path):
                           model=model, config=config).run()
     assert not model.calls
     assert summary['overall']['llm_usd'] == 0
-    assert [r['overall'] for r in rows] == [None]
+    assert len(rows) == 1 and rows[0]['overall'] == rows[0]['score'] == 25
     level, = [r for r in rows[0]['rule_reasons'] if r['rule'] == 'levels']
     assert level['fact'] == 'entry_level' and level['setting']['keep'] == ['entry_level', 'associate']
 
@@ -168,7 +168,7 @@ def test_every_passing_job_saved_including_unknown_families_and_same_company(tmp
     g = graph(tmp_path, rows, config=criteria(dealbreakers=['overnight shift']))
     ranked, summary = g.run()
     assert {r['url'] for r in ranked} == {job(i).url for i in (0, 1, 2, 6, 7, 11, 12)}
-    assert all(row['overall'] is None for row in ranked)
+    assert all(row['overall'] == row['score'] and row['band'] for row in ranked)
     assert summary['outcome']['saved'] == 7
     for row in ranked:
         assert rejection(JobRecord(**{k: row[k] for k in asdict(job())}), g.criteria, TODAY) is None
@@ -387,7 +387,7 @@ def test_newest_day_first_and_backlog_cap_never_archives(tmp_path):
               config=criteria(recency_bonus=10, backlog_cap=1))
     ranked, summary = g.run()
     assert summary['overall']['good_saved'] == 2
-    assert [(r['company'], r['overall']) for r in ranked] == [('Company 2', None), ('Company 1', None)]
+    assert [r['company'] for r in ranked] == ['Company 2', 'Company 1']
     with g.store.db() as db:
         assert db.execute("SELECT count(*) FROM finder_jobs WHERE status='skipped'").fetchone()[0] == 0
 
@@ -759,7 +759,7 @@ def test_freehire_saves_and_retains_over_100_after_filters(tmp_path, monkeypatch
     ranked, summary = runner.run()
     assert summary['overall']['cost_usd'] == 0 and summary['overall']['judged'] == 0
     assert summary['overall']['good_saved'] == len(ranked) == 168
-    assert all(r['overall'] is None for r in ranked)
+    assert all(0 <= r['overall'] <= 100 for r in ranked)
     assert all(row['ats'] == 'greenhouse' for row in ranked)
     assert {place for place, _ in pages} == {'Chicago', 'New York', 'San Francisco', 'Austin', 'Remote'}
     assert len(set(pages)) == len(pages) == 24 and summary['overall']['filter_rejects'] == 24
@@ -907,9 +907,9 @@ def test_migrate_required_tier_schema_preserves_history_and_accepts_unscored_leg
     rows, summary = runner.run()
     assert len(rows) == 2 and summary['overall']['judged'] == 0
     new, old = rows
-    assert (new['overall'], new['band'], new['tier'], new['score']) == (None, None, None, None)
+    assert (new['overall'], new['band'], new['tier'], new['score']) == (25, 'Poor Fit', None, 25)
     assert (old['id'], old['summary'], old['feedback'], old['note'], old['scores'], old['overall']) == (
-        42, 'Old reason', 'yes', 'Original note', None, None)
+        42, 'Old reason', 'yes', 'Original note', None, 25)
     assert Backlog(store, 'test').rank(criteria(), TODAY)[0] == rows
     alternate = Backlog(store, 'test', 'second-search')
     posting = job(0, company='Giga AI')

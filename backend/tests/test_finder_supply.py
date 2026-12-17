@@ -131,14 +131,14 @@ def test_search_never_uses_model_even_with_historical_target(tmp_path, monkeypat
     assert all(r['rule_reasons'] for r in rows)
 
 
-def test_unscored_run_keeps_each_distinct_role_and_skips_all_model_calls(tmp_path):
+def test_locally_scored_run_keeps_each_distinct_role_and_skips_all_model_calls(tmp_path):
     jobs = [opening(n, title=f'Data Analyst Team {n}') for n in range(125)]
     runner = search(tmp_path, *jobs, jobs[0], target_count=0, apply_threshold=100)
 
     rows, summary = runner.run()
     assert len(rows) == summary['outcome']['saved'] == summary['overall']['passed_filter'] == len(jobs)
     assert summary['outcome']['judged'] == 0
-    assert all(row['overall'] is None and row['scores'] is None and row['criteria_checks'] for row in rows)
+    assert all(row['overall'] == row['score'] and row['scores'] is None and row['criteria_checks'] for row in rows)
 
 
 def test_restore_only_documented_recent_trims_preserving_user_decisions_and_rechecks(tmp_path):

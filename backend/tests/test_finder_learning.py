@@ -206,7 +206,7 @@ def test_role_preferences_reorder_only_and_rejections_stay_in_history(store, rea
     snapshot = deck(store, LOCAL_SCOPE)
     assert [c['finder_id'] for c in snapshot['cards']] == snapshot['weekly_review_ids'] == [3, 2]
     assert [p['finder_id'] for p in snapshot['pipeline'] if p['status'] == 'rejected_by_user'] == [1]
-    assert snapshot['cards'][1]['job']['overall'] == score
+    assert snapshot['cards'][1]['job']['overall'] == (score if score is not None else 25)
     assert 'roles' in snapshot['cards'][1]['job']['rank_reason']
 
     add(store, 4, title=match, score=score)
@@ -317,3 +317,33 @@ def test_reason_is_a_personal_reversible_fact(store, tmp_path, phrase):
     client.put('/finder/preferences/signals/1', json={'enabled': False}).raise_for_status()
     assert ranked(LOCAL_SCOPE) == ranked('other') == original
     assert search(LOCAL_SCOPE) == search("other") == [phrase, "Analyst"]
+
+
+def test_local_fit_backfills_once_and_tracks_selected_resume(store, tmp_path):
+    client = TestClient(create_app(tmp_path))
+    description = """We are a world leader in payments.
+What you'll do
+Build dashboards to track invoice disputes.
+Investigate billing errors with finance.
+Required: SQL and Python
+Preferred: AWS
+We are an equal opportunity employer."""
+    add(store, 1, score=None, description=description)
+    add(store, 2, score=None, description=description, scope='other')
+    for skill in ('SQL', 'Python'):
+        resume = f'Example Candidate\nSkills\n{skill}\n'.encode()
+        client.post('/profile/import/resume', files={'file': ('resume.txt', resume, 'text/plain')}).raise_for_status()
+        row, = client.get('/finder/backlog').json()
+        assert row['brief'] == 'Build dashboards to track invoice disputes. Investigate billing errors with finance.'
+        assert row['score'] == row['overall'] and row['band']
+        assert {c['label']: c['status'] for c in row['required_skills']} == {
+            label: 'matched' if label == skill else 'gap' for label in ('SQL', 'Python')}
+        preferred, = row['preferred_skills']
+        assert preferred['label'] == 'AWS' and preferred['status'] == 'gap'
+        assert all(c['evidence'] in description for c in row['required_skills'] + [preferred])
+        with store.db() as db:
+            assert db.execute('SELECT score FROM finder_jobs WHERE id=2').fetchone()[0] is None
+            revision = db.execute('SELECT revision FROM deck_versions WHERE scope=?', (LOCAL_SCOPE,)).fetchone()[0]
+        assert client.get('/finder/backlog').json() == [row]
+        with store.db() as db:
+            assert db.execute('SELECT revision FROM deck_versions WHERE scope=?', (LOCAL_SCOPE,)).fetchone()[0] == revision

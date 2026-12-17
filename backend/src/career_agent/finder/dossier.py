@@ -42,6 +42,8 @@ def _excerpt(text, match):
 
 
 def dossier(assessment, strengths, gaps, description, snapshot=None):
+    if assessment.get('fit_key'):
+        return {key: assessment[key] for key in ('brief', 'required_skills', 'preferred_skills')}
     snapshot = snapshot or {}
     brief = (assessment.get('brief') or assessment.get('summary') or snapshot.get('role_overview')
              or next(iter(snapshot.get('duties', [])), ''))

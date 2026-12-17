@@ -134,7 +134,7 @@ def test_queued_run_streams_and_saves_labels(workspace, monkeypatch, offline_run
     endpoint = '/finder/backlog'
     jobs = client.get(endpoint).json()
     assert len(jobs) == final['overall']['good_saved'] > 3
-    assert all(j['overall'] is None and j['rule_reasons'] for j in jobs)
+    assert all(j['overall'] == j['score'] and j['band'] and j['rule_reasons'] for j in jobs)
     assert {'location', 'url', 'title', 'company', 'strengths', 'gaps', 'scores', 'band', 'posted_at', 'overall', 'route'} <= jobs[0].keys()
     deck = client.get('/apply-deck').json()
     picked = min(len(jobs), 100)
@@ -258,7 +258,7 @@ def test_incremental_job_decisions_explain_each_branch_outcome(workspace, monkey
     assert checks['posting_age']['met']
     assert all(c['source'] == 'rules' for c in checks.values())
     assert card['rule_reasons'] == next(e['rule_reasons'] for e in saves if e['job_id'] == card['id'])
-    assert card['mismatch_flag'] is None and card['overall'] is None
+    assert card['mismatch_flag'] is None and card['overall'] == card['score']
     with store.db() as db:
         payloads = [r[0] for r in db.execute('SELECT payload FROM events WHERE run_id=?', (run['id'],))]
     assert not any('Sample source text' in p for p in payloads)

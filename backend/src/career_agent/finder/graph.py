@@ -22,6 +22,7 @@ from .levels import posting_level
 from .overlap import overlap_key
 from .outcome import feed_warning, finished_outcome
 from .preferences import eligibility, load_preferences
+from .fit import evidence
 from .profile import profile_summary, ranking_profile
 from .ranking import prioritize_titles, signals
 from .sources import BranchBudget
@@ -231,7 +232,7 @@ class Branch:
                 self.event('dedupe_skip', **identity, reason=SEEN)
                 return
             saved = g.backlog.save(g.run_id, job, key, company, checks_for(decision),
-                                   eligibility_unverified=unverified, employer=employer, identity=stable_key)
+                                   eligibility_unverified=unverified, employer=employer, identity=stable_key, candidate=g.candidate)
             if saved is None:
                 self.event('dedupe_skip', **identity, reason=g.backlog.duplicate_reason(key, company, stable_key) or SEEN)
                 return
@@ -362,6 +363,7 @@ class Finder:
         c = self.criteria
         c.validate_for_run()
         self.profile = ranking_profile(c.profile, self.facts)
+        self.candidate = evidence(self.store, self.scope, self.profile)
         unknown = set(c.enabled_routes) - self.sources.keys()
         if unknown:
             raise ValueError('Unknown Finder routes: ' + ', '.join(sorted(unknown)))
