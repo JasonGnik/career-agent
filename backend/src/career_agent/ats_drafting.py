@@ -249,7 +249,7 @@ def _eligibility_scope(question: str, employer: str, *, posting_country: str = '
     if sponsorship_scope(question, employer, posting_country):
         return 'visa_sponsorship', None
     # These common qualifiers refer to the same jurisdiction as the posting.
-    relative = '|'.join(map(re.escape, sorted(JOB_LOCATIONS)))
+    relative = '|'.join(map(re.escape, sorted(JOB_LOCATIONS, key=len, reverse=True)))
     region = rf'(?P<region>(?:the )?(?:{US}|{relative})|[^?()]+?)'
     scope = re.fullmatch(
         rf'(?:(?:are you (?:currently |legally )*(?:authori[sz]ed|eligible|permitted)'

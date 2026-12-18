@@ -1,0 +1,110 @@
+import pytest
+
+from career_agent.ats_consent import human_only
+from career_agent.ats_drafting import Answer
+from career_agent.ats_schema import ApplicationForm, FormField
+from career_agent.deck_answers import ApplyProfile, draft_answers, refresh_profile_answers
+from career_agent.deck_choices import needs_confirmation
+from career_agent.store import Store
+
+
+def prompt(label, options=(), kind=None, **kwargs):
+    kind = kind or ('single_select' if options else 'boolean')
+    return FormField(id='q', name='q', label=label, type=kind, required=True, raw_type=kind,
+                     options=[dict(label=v, value=str(i)) for i, v in enumerate(options)], **kwargs)
+
+
+def review(field, profile, evidence=None, *, sites=(), previous=None):
+    form = ApplicationForm(ats='ashby', board='fake', job_id='1', title='Test', apply_url='', source_url='',
+                           fields=[field], locations=list(sites))
+    answers = {'q': (previous or Answer()).model_dump()}
+    job = {'company': 'Example', 'remote_status': 'remote'}
+    refresh_profile_answers(form, job, answers, lambda: (profile, ApplyProfile(), evidence or {}))
+    if answers['q']['value']:
+        assert not needs_confirmation(field, answers['q'])
+    return answers['q']
+
+
+HOME = dict(country='United States', state='WI', city='Madison')
+
+
+@pytest.mark.parametrize('field,value', [
+    (prompt('Which time zone are you in?', ['ET', 'CT', 'PT'], 'multi_select'), ['1']),
+    (prompt('Do you live on the East Coast?'), 'No'),
+    (prompt('Do you reside in the San Francisco Bay Area?'), 'No'),
+    (prompt('Where are you located?', ['Wisconsin (excluding Madison)', 'Other-US']), '1'),
+    (prompt('Where are you located?', ['Wisconsin (excluding Milwaukee)', 'Other-US']), '0'),
+    (prompt('What city and state will you be working from?', kind='text'), 'Madison, WI'),
+    (prompt('Are you comfortable working in a hybrid format based out of Madison, WI?'), 'Yes'),
+    (prompt('If you are not currently based in the Phoenix area, are you open to relocating?'), 'Yes'),
+    (prompt('Are you willing to travel 20–40% of the time?'), 'No'),
+    (prompt('When would you be available to start in this position?', ['June 2028', 'April 2028']), '1'),
+])
+def test_saved_location_and_preferences(field, value):
+    evidence = {'criteria': {'cities': ['Madison, WI', 'Phoenix, AZ'], 'workplace': ['Hybrid']},
+                'interview': {'travel.cut_above': 't11_25'}}
+    profile = dict(HOME, willing_to_relocate=True, start_date='2028-03-10')
+    answer = review(field, profile, evidence)
+    assert answer['value'] == value
+    assert review(field, {}, previous=Answer.model_validate(answer))['value'] is None
+
+
+def test_do_not_guess_from_ambiguous_or_missing_preferences():
+    assert not review(prompt('Current time zone', ['ET', 'CT']), dict(HOME, state='IN'))['value']
+    assert not review(prompt('Are you open to relocating to Boston?'), dict(HOME, willing_to_relocate=True))['value']
+    assert not review(prompt('Are you willing to travel 10-20% overnight?'), HOME,
+                      {'interview': {'travel.cut_above': 't11_25'}})['value']
+    assert not review(prompt('When are you available to start?', ['May 2028']), {'start_date': '2028-06-01'})['value']
+    assert not review(prompt('What time zone are you in?', ['CT'], section='Reference'), HOME)['value']
+
+
+def test_single_intended_work_country_must_be_an_advertised_site(tmp_path):
+    profile = dict(work_countries=['United States'], work_authorization={'United States': True},
+                   visa_sponsorship={'United States': False})
+    sites = ['Boston', 'Toronto']
+    for question, expected in [('Are you authorized to work in the country where you are applying for this role?', 'Yes'),
+                               ('Will you now or in the future need sponsorship in this location?', 'No')]:
+        field = prompt(question)
+        form = ApplicationForm(ats='ashby', board='fake', job_id='1', title='Test', apply_url='', source_url='',
+                               fields=[field], locations=sites)
+        new, _ = draft_answers(Store(tmp_path), 'example', form, {'company': 'Example'}, profile, {}, ApplyProfile())
+        assert new['q'].value == expected
+        assert review(field, profile, sites=sites)['value'] == expected
+        for countries in ([], ['United States', 'Canada'], ['Japan']):
+            assert not review(field, dict(profile, work_countries=countries), sites=sites)['value']
+
+
+def fact(key, value):
+    return dict(id=key, key=key, value=value, quote=value, confidence=1, status='active')
+
+
+def test_school_and_major_use_unique_matching_option():
+    evidence = {'education': [fact('education.example.school', 'Example University, XY | College of Business'),
+                              fact('education.example.degree', 'BS in Management Information Systems, Minor in French')]}
+    school = prompt('Please select your university or college:', ['Example University', 'Example University - East'])
+    assert review(school, {}, evidence)['value'] == '0'
+    major = prompt('Field of study', ['Life Sciences', 'Business & Management'])
+    assert review(major, {}, evidence)['value'] == '1'
+
+
+def test_existing_restrictions_do_not_authorize_signing_or_decide_an_agreements_effect():
+    label = ('Are you subject to any agreement with a former employer (such as a non-compete agreement) '
+             'that may limit your ability to perform the duties of this position?')
+    assert review(prompt(label), {'has_restrictive_agreement': False})['value'] == 'No'
+    assert not review(prompt(label), {'has_restrictive_agreement': True})['value']
+    assert human_only(prompt(label, description='I consent to data collection.'))
+
+
+@pytest.mark.parametrize('field,value', [
+    (prompt('Have you led implementation projects for clients?'), 'Yes'),
+    (prompt('Do you have experience in health tech or healthcare operations?'), 'Yes'),
+    (prompt('What kind of implementations have you managed?', ['Hardware', 'Software / SaaS implementations']), '1'),
+    (prompt('Do you have startup or agency experience?', ['Agency', 'Start up'], 'multi_select'), ['1']),
+])
+def test_documented_experience_is_cited_and_does_not_imply_duration(field, value):
+    evidence = {'experience': [fact('experience.role.bullet.1', 'Led a software implementation across ten hospitals.')],
+                'work_history': [fact('experience.company.title', 'Co-Founder')]}
+    answer = review(field, {}, evidence)
+    assert answer['value'] == value and answer['evidence']
+    assert not review(field, {})['value']
+    assert not review(prompt('Do you have 3 years of experience in health tech?'), {}, evidence)['value']

@@ -11,7 +11,8 @@ from .profile_projection import usable
 
 EDUCATION_PROMPTS = {
     'degree_held': r'do you have a (?:college|bachelor.s|(?:four|4)[ -]year) degree|did you graduate from a 4.year university',
-    'school': (r'undergraduate institution|university or school attended|(?:school|college|university)(?: name)?'
+    'school': (r'(?:please )?select your (?:college or university|university or college|university|college)|'
+               r'undergraduate institution|university or school attended|(?:school|college|university)(?: name)?'
                r'|what institution\(s\) did you graduate from|where did you attend and graduate from your undergraduate studies'
                r'|if you did graduate from a 4.year university, which one did you earn your degree'
                r'|what school do you attend \(or most recently attended\)'
@@ -165,6 +166,10 @@ def education_answer(field, question, rows):
     picked = _choice(field, value)
     if picked is None and field.options:
         aliases = [value]
+        if key == 'school':
+            aliases.append(re.sub(r', [A-Z]{2,4}$', '', value.partition('|')[0].strip()))
+        if key == 'major' and re.fullmatch(r'(?:business )?(?:management(?: information systems)?|administration|finance|accounting|marketing)', normalize(major)):
+            aliases += ['Business & Management', 'Business']
         if key == 'degree' and level == 2:
             if re.match(r'bachelor of science\b', normalize(degree)):
                 aliases += ['Bachelor of Science', 'BS', 'B.S.']
@@ -188,7 +193,7 @@ def start_date_answer(field, question, profile):
             r'how quickly are you looking to start a new role|'
             r'when (?:is the earliest you can start|can you start working)|'
             r'(?:(?:what(?:.s| is)|when is) your )?(?:earliest )?(?:potential |available )?start date|'
-            r'when would you be available to start work|'
+            r'when (?:would you be|are you) available to start(?: work| in this (?:role|position))?|'
             r'(?:what is your |please outline your )?(?:current )?notice period or earliest '
             r'(?:possible |available )?start date', question):
         return None
@@ -197,6 +202,15 @@ def start_date_answer(field, question, profile):
     picked = _choice(field, value)
     if picked is None and field.type == 'single_select':
         day = date.fromisoformat(value)
+        if 'available to start' in question:
+            months = [(start, option.value) for option in field.options if option.value
+                      and (start := education_month(option.label)) and start >= day]
+            if months:
+                earliest = min(start for start, _ in months)
+                matches = [code for start, code in months if start == earliest]
+                if len(matches) == 1:
+                    return Answer(value=matches[0], source='profile.start_date', needs_review=False,
+                                  reason=f'First offered month starting on or after your available date, {value}.')
         season = ('Winter' if day.month in (12, 1, 2) else 'Spring' if day.month <= 5 else
                   'Summer' if day.month <= 8 else 'Fall')
         options = [o for o in field.options if o.value and normalize(o.label) in (

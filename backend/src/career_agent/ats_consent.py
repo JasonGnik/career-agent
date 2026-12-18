@@ -20,6 +20,11 @@ _RESTRICTION = re.compile(
     r'limit or restrict your ability to work (?:for|at)) (?P<employer>.+?)'
     r'(?: or prevent you from accepting a job offer from (?P=employer))?)?'
     r'|'
+    r'(?P<impact>(?:an |any )?agreements? with a (?:current|former) employer(?:/third party)? '
+    r'\(such as a non (?:solicitation or non )?compete agreement\) '
+    r'that (?:may|could|would) (?:potentially )?limit your ability to perform the duties of '
+    r'(?:this|the) (?:role|position)(?: you are applying for)?)'
+    r'|'
     r'(?:(?:a|any) )?agreements? with a current or former employer that include '
     r'(?P<kinds_alt>non ?compet(?:e|ition)(?: (?:or|and/or) non ?solicitation)?)(?: provisions)?'
     r')'
@@ -72,6 +77,8 @@ def restrictive_agreement_answer(label: str, has_agreement: bool | None, employe
     if not question or type(has_agreement) is not bool:
         return None
     kinds = question['kinds'] or question['kinds_alt'] or ''
+    if question['impact']:
+        return None if has_agreement else 'No'
     if question['employer']:
         if question['employer'] != _plain(employer):
             return None
