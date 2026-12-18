@@ -9,6 +9,7 @@ from .ats_consent import restrictive_agreement_answer
 from .ats_schema import FormField, Option
 from .deck_age import BIRTH_KEY, age_answer
 from .ats_education import main_label
+from .deck_profile_answers import start_date_answer
 from .deck_screening import COASTS, ZONES, experience_answer, residence_answer
 from .profile_import import STATE_ABBREVIATIONS, residence_city
 from .profile_projection import _end_bounds, country_name
@@ -23,7 +24,11 @@ def validate_answers(facts, questions, answers: list[Answer], today: date) -> di
     accepted = {}
     for answer in answers:
         q = fields.get(answer.field_id)
-        if not q or repeated[answer.field_id] != 1 or not answer.answer.strip():
+        if not q or repeated[answer.field_id] != 1:
+            continue
+        if not answer.answer.strip():
+            if not answer.fact_ids and not answer.derived and (choice := _unique_choice(q, facts, today)):
+                accepted[answer.field_id] = choice
             continue
         if q['options'] and q['options'].count(answer.answer) != 1:
             continue
@@ -32,7 +37,7 @@ def validate_answers(facts, questions, answers: list[Answer], today: date) -> di
         rows = [by_id[i] for i in answer.fact_ids]
         if len(set(answer.fact_ids)) != len(rows):
             continue
-        if not answer.derived and _corroborated_choice(q, answer.answer, rows):
+        if not answer.derived and _corroborated_choice(q, answer.answer, rows, today):
             accepted[answer.field_id] = answer
             continue
         cited = {r['key']: r['value'] for r in rows}
@@ -43,22 +48,57 @@ def validate_answers(facts, questions, answers: list[Answer], today: date) -> di
     return accepted
 
 
+def _unique_choice(q, facts, today):
+    """An explicit abstention can still have exactly one independently provable option."""
+    if q.get('type') not in ('single_select', 'multi_select') or not q['options']:
+        return None
+    label = _plain(q['label']).rstrip('.?')
+    if label in ('field of study', 'please select your field of study'):
+        rows = [f for f in facts if f['key'].startswith('education.') and f['key'].endswith('.degree')]
+    elif 'available to start' in label:
+        rows = [f for f in facts if f['key'] == 'criteria.start_date']
+    elif label.startswith('are you willing to travel '):
+        rows = [f for f in facts if f['key'] == 'criteria.travel_limit']
+    elif 'timezone' in label or 'time zone' in label or label.endswith('located'):
+        rows = [f for f in facts if f['key'] in ('identity.city', 'identity.state', 'identity.country')]
+        if not any(f['key'] == 'identity.country' for f in rows):
+            return None
+    else:
+        return None
+    cited = {r['key']: r['value'] for r in rows}
+    if not rows or len(cited) != len(rows):
+        return None
+    matches = []
+    for text in q['options']:
+        item = Answer(field_id=q['id'], answer=text, fact_ids=[r['id'] for r in rows], derived=False)
+        if _corroborated_choice(q, text, rows, today) or _supported(q, item, cited, facts, today):
+            matches.append(item)
+    return matches[0] if len(matches) == 1 else None
+
+
 def _plain(value):
     return ' '.join(str(value).casefold().split()).rstrip(' ?*:')
 
 
-def _corroborated_choice(q, text, rows):
+def _corroborated_choice(q, text, rows, today):
     """Recompute a proposed menu selection using only the cited observations."""
     kind = q.get('type')
     if kind not in ('boolean', 'single_select', 'multi_select'):
         return False
-    label = _plain(q['label']).rstrip('.')
+    label = _plain(q['label']).rstrip('.?')
     description = _plain(unescape(re.sub('<[^>]*>', ' ', q.get('description') or ''))).rstrip('.…')
     field = FormField(id=q['id'], name='', label=q['label'], type=kind, required=False, raw_type='',
                       options=[Option(value=o, label=o) for o in q['options']])
     keys = {r['key'] for r in rows}
     simple = description in ('', 'select', 'choose one')
     result = None
+    if simple and keys == {'criteria.start_date'} and len(rows) == 1 and 'available to start' in label:
+        day = rows[0]['value']
+        bounds = _end_bounds(day)
+        if not bounds or bounds[0] < today or bounds[0].isoformat() != day:
+            return False
+        result = start_date_answer(field, label, dict(start_date=day))
+        return bool(result and not result.needs_review and result.value == text)
     if simple and all(k.startswith(('experience.', 'skills.')) for k in keys):
         bullets = [r for r in rows if r['key'].endswith('.bullet')]
         result = experience_answer(field, label, dict(work_history=rows, experience=bullets))
@@ -81,12 +121,19 @@ def _corroborated_choice(q, text, rows):
                     and _BOOLEAN.get(text.lower()) is (code in states))
         if country_name(profile.get('country', '')) != 'United States':
             return False
+        if simple and _address(label, text, {'country': profile['country']}):
+            return True
         if simple and label in ('do you reside in one of the fifty united states or the district of columbia',
                                 'this is a remote role open only to candidates who currently live in the united states. '
                                 'are you currently based in the us'):
             return _BOOLEAN.get(text.lower()) is True
         if simple or ('other-us' in description and 'state' in description):
             profile['city'] = residence_city(profile.get('city', ''), profile.get('state', ''))
+            if _plain(text) == 'other-us':
+                city = _plain(profile['city'])
+                if not city or any(city in _plain(option) for option in q['options']
+                                   if '(excluding ' not in _plain(option)):
+                    return False
             result = residence_answer(field, label, profile, {}, {})
     return bool(result and result.value == ([text] if kind == 'multi_select' else text))
 
@@ -136,7 +183,7 @@ def _supported(q, answer, cited, facts, today):
         return False
     if key == 'application.has_restrictive_agreement':
         return restrictive_agreement_answer(label, value, '') == text
-    if key == 'criteria.travel_limit' and type(value) in (int, float):
+    if key == 'criteria.travel_limit' and type(value) in (int, float) and 0 <= value <= 100:
         travel = re.fullmatch(r'are you willing to travel (\d{1,3})[–-](\d{1,3})%(?: of the time)?', label)
         return bool(travel and 0 <= int(travel[1]) <= int(travel[2]) <= 100
                     and _BOOLEAN.get(text.lower()) is (int(travel[2]) <= value))

@@ -141,3 +141,59 @@ def test_multiple_cited_bullets_can_support_one_choice():
     assert validate_answers(facts, [question], [proposal], date.today())
     question['label'] = 'Do you have experience in aerospace?'
     assert not validate_answers(facts, [question], [proposal], date.today())
+
+
+def menu(label, options, evidence, *, text='', ids=(), description='', kind='single_select'):
+    facts = [dict(id=k, key=k, value=v, source='interview') for k, v in evidence.items()]
+    q = dict(id='q', label=label, options=options, type=kind, description=description)
+    proposal = Answer(field_id='q', answer=text, fact_ids=list(ids), derived=False)
+    return validate_answers(facts, [q], [proposal], date(2026, 1, 1)).get('q')
+
+
+def test_blank_menu_needs_one_provable_option():
+    facts = {'identity.state': 'IA', 'identity.country': 'US'}
+    label = 'What timezone are you in?'
+    answer = menu(label, ['CT', 'MT'], facts, kind='multi_select')
+    assert answer.answer == 'CT'
+    assert set(answer.fact_ids) == facts.keys()
+    assert not menu(label, ['CT', 'Central'], facts)
+    assert not menu(label, ['CT', 'CT'], facts)
+    assert not menu(label, ['CT'], {'identity.state': 'IA'})
+    assert not menu(label, ['CT'], {**facts, 'identity.state': 'TX'})
+    assert not menu(label, ['CT'], facts, description='Where will you move?')
+    assert not menu(label, ['CT'], facts, text='CT', ids=['unknown'])
+    assert not menu('Have you worked here before?', ['Yes', 'No'], facts)
+
+
+def test_menu_proof_uses_the_requested_fact_only():
+    facts = {'criteria.travel_limit': 10, 'education.a.degree': 'Bachelor of Arts in Finance'}
+    travel = 'Are you willing to travel 10-30% of the time?'
+    assert menu(travel, ['Yes', 'No'], facts).answer == 'No'
+    assert not menu(travel, ['Yes'], facts)
+    assert not menu(travel, ['Yes', 'No'], {'criteria.travel_limit': False})
+    assert not menu(travel, ['Yes', 'No'], {'criteria.travel_limit': -1})
+    assert menu('Field of study', ['Business', 'Arts'], facts).answer == 'Business'
+    assert not menu('Field of study', ['Business', 'Arts'], {**facts, 'education.b.degree': 'History'})
+    assert not menu('Field of study', ['Business', 'Business & Management'], facts)
+
+
+def test_residence_requires_the_actual_country_and_respects_exclusions():
+    facts = {'identity.state': 'OR', 'identity.country': 'US', 'identity.city': 'Salem'}
+    label = 'Please confirm where you are located?.'
+    options = ['Oregon (excluding Salem)', 'Other-US']
+    assert menu(label, options, facts).answer == 'Other-US'
+    assert not menu(label, [options[0], 'Other-us', 'Salem, OR'], facts)
+    assert not menu(label, options, {'identity.state': 'OR', 'identity.country': 'US'})
+    assert menu('Are you located in the United States?', ['Yes', 'No'], facts, text='Yes', ids=facts)
+    assert not menu('Are you located in Canada?', ['Yes', 'No'], facts, text='Yes', ids=facts)
+
+
+def test_available_month_must_be_the_first_full_month_after_a_current_start_date():
+    label = 'When would you be available to start in this role?'
+    options = ['January 2026', 'March 2026', 'February 2026']
+    facts = {'criteria.start_date': '2026-01-15'}
+    assert menu(label, options, facts).answer == 'February 2026'
+    assert not menu(label, options, {'criteria.start_date': '2025-12-15'})
+    assert not menu(label, options, {'criteria.start_date': '2026-03-15'})
+    assert not menu(label, options, {'criteria.start_date': 'soon'})
+    assert not menu(label, options, facts, description='You must also relocate')
