@@ -1,9 +1,10 @@
 'use client';
 import { Button } from '@ui-sdk/react/button';
-import { Fragment, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { api } from '../api';
 import { CardFacts, DraftButton } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
+import { QuestionInstructions } from './question-instructions';
 import { Posting } from './posting';
 import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
 import { useAnswerPreparation } from './answer-preparation';
@@ -56,35 +57,6 @@ function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
       {!item.quote && (item.finder_id || item.id) && <p>{item.finder_id ? 'Approved on Finder job ' + item.finder_id : item.id}</p>}
     </div>)}
     {reason && <p className="graphite-detail">{reason}</p>}
-  </details>;
-}
-
-function instructionNode(node: Node, index: number): ReactNode {
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent;
-  if (!(node instanceof HTMLElement) || node.matches('script,style,template,[hidden]')) return null;
-  const children = Array.from(node.childNodes, instructionNode);
-  if (node instanceof HTMLAnchorElement) {
-    const href = node.getAttribute('href')?.trim();
-    if (href && /^https:\/\//i.test(href) && URL.canParse(href)) {
-      const url = new URL(href);
-      if (!url.username && !url.password) {
-        return <a key={index} href={url.href} target="_blank" rel="noopener noreferrer">{children}</a>;
-      }
-    }
-  }
-  return <Fragment key={index}>{children}{node.matches('p,div,li,br') && <br/>}</Fragment>;
-}
-
-function QuestionInstructions({description}: {description: string}) {
-  const [content, setContent] = useState<ReactNode>(null);
-  useEffect(() => {
-    const template = document.createElement('template');
-    template.innerHTML = description;
-    setContent(Array.from(template.content.childNodes, instructionNode));
-  }, [description]);
-  return <details className="graphite-instructions">
-    <summary>Question instructions</summary>
-    <p className="graphite-detail">{content}</p>
   </details>;
 }
 
@@ -304,7 +276,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
         </div> : <div className="graphite-question"><h2>No questions need your answer</h2></div>}
         <aside className="graphite-tools" aria-label="Application actions">
           {!isLetter && fields.filter(f => !reviewIds.has(f.id) && values[f.id]).map(f =>
-            <div className="saved-answer" key={f.id}><span>{f.label || f.id}</span>
+            <div className="saved-answer" key={f.id}><div>{f.label || f.id}
+              {f.description && <QuestionInstructions description={f.description}/>}</div>
               <span>{card.attachments?.[String(values[f.id])] || [values[f.id]].flat().map(v =>
                 f.options.find(o => o.value === v)?.label ?? v).join(', ')}</span></div>)}
           {card.flags?.map(flag => <p key={flag}>{flag}</p>)}

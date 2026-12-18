@@ -3,6 +3,7 @@
 import { Button } from '@ui-sdk/react/button';
 import { Textarea } from '@ui-sdk/react/textarea';
 import { useEffect, useState } from 'react';
+import { QuestionInstructions } from '../apply/question-instructions';
 import { api } from '../api';
 
 type Occurrence = { finder_id: number; field_id: string };
@@ -79,7 +80,7 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
 
   return <fieldset className="fact-editor" disabled={disabled || saving}>
     <legend>{fact.required && 'Required · '}{fact.label}</legend>
-    {fact.description && <details><summary>Question details</summary>{fact.description}</details>}
+    {fact.description && <QuestionInstructions description={fact.description}/>}
     {fact.drafts.length > 0 && <div className="fact-drafts">
       {fact.drafts.map(text => <Button type="button" key={text}
         onClick={() => save({ choice: text })}>{text}</Button>)}
@@ -88,8 +89,8 @@ export function MissingFact({ fact, onSaved, disabled, onBusy }: {
       {fact.options.map(option => <Button type="button" key={option}
         onClick={() => save({ choice: option })}>{option}</Button>)}
     </div>}
-    {fact.can_draft && <div className="fact-compose">
-      <Textarea aria-label="Your answer" placeholder="Write a few details in your own words." rows={2}
+    {!fact.options.length && <div className="fact-compose">
+      <Textarea aria-label="Your answer" placeholder={fact.can_draft ? 'Write a few details in your own words.' : 'Paste your LinkedIn profile URL.'} rows={2}
         maxLength={4000} value={thoughts} onValueChange={setThoughts} />
       {fact.can_polish && <DraftButton finderId={finder_id} fieldId={field_id} version={version}
         notes={thoughts} onBusy={onBusy} onChange={setThoughts}/>}
