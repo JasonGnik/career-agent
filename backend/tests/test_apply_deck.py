@@ -69,7 +69,7 @@ def test_profile_policies(store):
     form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': fields, 'locations':['United States']})
     job = dict(company='Example Studio', salary='USD 90000–120000 year')
     answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
-    assert [a.value for a in answers.values()] == ['Yes','No','$90,000–$120,000','2027-01-03','decline',None,None,None,'resume']
+    assert [a.value for a in answers.values()] == ['Yes','No','105000','2027-01-03','decline',None,None,None,'resume']
     assert 'advertised' in answers['Desired salary'].reason
     job['salary'] = None
     answers, _ = draft_answers(store, SCOPE, form, job, profile, files, cfg)
@@ -1152,10 +1152,10 @@ def test_scoped_sponsorship_and_compensation(store, site, question):
     answers, _ = draft_answers(store,SCOPE,form,dict(company='Example Studio',salary='USD 240000–260000/year'),
                                profile,files,cfg)
     assert answers[question].value == '0'
-    assert answers[salary].value == '$240,000–$260,000'
+    assert answers[salary].value == '250000'
     answers, _ = draft_answers(store,SCOPE,form,dict(company='Example Studio',
                                description='Annual compensation: USD 240000–260000/year.'),profile,files,cfg)
-    assert answers[salary].value == '$240,000–$260,000'
+    assert answers[salary].value == '250000'
 
 
 def test_prepared_eligibility_uses_confirmed_country_and_meaningful_option_labels(store):
@@ -1864,7 +1864,7 @@ def test_posted_salary_range_respects_confirmed_floor_and_fixed_expectation(stor
         answers, _ = draft_answers(store, SCOPE, form, {'company': 'Example', 'salary': salary}, profile, files, cfg)
         return answers['Desired salary'].value
 
-    assert proposed('USD 60000–100000 year') == '$70,000–$100,000'
+    assert proposed('USD 60000–100000 year') == '85000'
     assert proposed('USD 40000–65000 year') is None
     assert proposed('') is None
     record_answer(store, SCOPE, 'application.salary_expectation', 'USD 82500')
@@ -1917,7 +1917,7 @@ def test_reopening_card_reconciles_a_changed_salary_expectation(store):
         assert card_answer()['value'] == '105000 USD'
         save_application_profile(store, SCOPE, {})
         answer = card_answer()
-        assert answer['value'] is None and answer['needs_review']
+        assert answer['value'].isdigit() and answer['source'] == 'salary estimate' and answer['needs_review']
 
 
 @pytest.mark.parametrize('kind', ['file', 'textarea', 'text'])
@@ -2065,10 +2065,52 @@ def test_salary_estimate_when_posting_has_no_range(store):
                        salary_estimate_low=85000, salary_estimate_high=95000)
     answers, _ = draft_answers(store, SCOPE, form, dict(company='Example Studio', location='Chicago, IL'),
                                {}, {}, cfg)
-    assert answers['Desired salary range'].value == '$85,000–$95,000'
+    assert answers['Desired salary range'].value == '90000'
     assert answers['Desired salary range'].needs_review and 'saved fallback' in answers['Desired salary range'].reason
     assert answers['Desired salary number'].value == '90000'
     assert answers['Desired salary number'].needs_review
+
+
+def test_market_salary_uses_role_level_location_and_floor(store):
+    salary = field('What are your compensation expectations?', 'number')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [salary]})
+
+    def estimate(title, location='Chicago, IL', floor=0):
+        job = dict(company='Example', title=title, location=location)
+        answers, _ = draft_answers(store, SCOPE, form, job, {}, {}, ApplyProfile(salary_floor=floor))
+        answer = answers[salary.id]
+        assert answer.needs_review and answer.source == 'salary estimate'
+        assert answer.value.isascii() and answer.value.isdigit()
+        return int(answer.value)
+
+    mid = estimate('Software Engineer')
+    assert estimate('Support Specialist') < mid
+    assert estimate('Junior Software Engineer') < mid < estimate('Senior Software Engineer')
+    assert estimate('Software Engineer', 'New York, NY') > mid
+    assert estimate('Support Specialist', floor=110000) == 110000
+
+
+def test_refresh_replaces_legacy_salary_ranges_and_preserves_edits():
+    salary = field('Desired compensation')
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [salary]})
+    job = dict(company='Example', title='Consultant', description='Base salary: $90k to $110k.')
+    answers = {salary.id: Answer(value='$90k to $110k', source='standard answer',
+                                 reason='Used the advertised pay range: $90k to $110k').model_dump()}
+    refresh_profile_answers(form, job, answers, lambda: ({}, ApplyProfile(), {}))
+    assert answers[salary.id]['value'] == '100000'
+    answers[salary.id].update(value='107000', source='job_answer')
+    refresh_profile_answers(form, job, answers, lambda: ({}, ApplyProfile(), {}))
+    assert answers[salary.id]['value'] == '107000'
+
+
+@pytest.mark.parametrize('question', [
+    'Current salary', 'What is your expected hourly pay?', 'Are you comfortable with the listed compensation range?',
+    'What is your expected salary in CAD?', 'What is your expected monthly salary?',
+])
+def test_salary_estimate_does_not_answer_incompatible_questions(store, question):
+    form = fixture_schema(parse_posting(URL)).model_copy(update={'fields': [field(question)]})
+    answers, _ = draft_answers(store, SCOPE, form, dict(company='Example', title='Engineer'), {}, {}, ApplyProfile())
+    assert answers[question].value is None
 
 
 def test_posting_salary_accepts_trailing_currency():

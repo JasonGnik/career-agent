@@ -61,6 +61,7 @@ export function sourceLabel(a: Answer) {
   if (a.source === 'eligibility proposal') return 'Saved answer needs confirmation';
   if (a.source === 'requirement proposal') return 'Your requirements preference';
   if (a.source === 'workplace proposal') return 'Draft from your preferences';
+  if (a.source === 'salary estimate') return 'Salary estimate · Review before applying';
   if (a.source === 'source proposal') return 'Confirm the job board';
   if (a.source === 'acknowledgement proposal') return 'Review employer acknowledgement';
   if (['choice proposal','export status proposal','export follow-up proposal'].includes(a.source)) return 'Proposed choice';
