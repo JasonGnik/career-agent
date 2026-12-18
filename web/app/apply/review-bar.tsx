@@ -17,6 +17,7 @@ export function ReviewBar({position, total, counts, selected, filter, next, sear
       </div>
       <div className="graphite-filter" role="group" aria-label="Filter review cards">
         {(Object.keys(counts) as Filter[]).map(name => <button key={name} aria-pressed={selected === name}
+          className={name === 'Missing facts' && counts[name] > 0 ? 'missing-facts' : undefined}
           onClick={() => filter(name)}>{name} ({counts[name]})</button>)}
       </div>
     </div>

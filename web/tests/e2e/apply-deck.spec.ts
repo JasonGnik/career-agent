@@ -629,9 +629,10 @@ test('manual application shows answers when background preparation finishes', as
 test('dossier toggles details, keeps shortcuts out of drafts and sends the chosen skip reason', async ({page}) => {
   const card: Card = {finder_id:8, version:1, status:'needs_you', reason:'',
     job:{company:'Studio', title:'Builder', location:'Chicago; Atlanta; Boston', url:'https://jobs.lever.co/studio/8',
-      duplicate_company:true, company_history_tags:['Another active card at this company'],
+      duplicate_company:true, company_history_tags:['You’ve applied to this company 2 times'],
       brief:'Build client applications.', score:88, rank_score:80, required_skills:[{label:'SQL',status:'matched', evidence:'Write SQL queries.',reason:'SQL on résumé.'}, {label:'Python',status:'gap',evidence:'Use Python.',reason:'Missing Python experience.'}],
-      preferred_skills:[{label:'Design',status:'neutral',evidence:'Design is a plus.',reason:'No verified design work.'}]},
+      preferred_skills:[{label:'Design',status:'neutral',evidence:'Design is a plus.',reason:'No verified design work.'},
+        {label:'Git',status:'matched',evidence:'Know Git.',reason:'Git on résumé.'}]},
     form:{fields:[{id:'story', label:'Describe a project', type:'textarea', required:true, options:[]}]},
     review_question_ids:['story']};
   await page.route('**/api/apply-deck', r => r.fulfill({json:{cards:[card], counts:{}, cost_usd:0, unprepared:0}}));
@@ -646,7 +647,15 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
   });
   await page.goto('/apply');
   await expect(page.getByText('88%', {exact:true})).toBeVisible();
-  await expect(page.getByText('Another active card at this company')).toBeVisible();
+  await expect(page.getByText('You’ve applied to this company 2 times')).toHaveCSS('background-color', 'rgb(255, 206, 102)');
+  const chips = page.locator('article [aria-describedby]');
+  for (const skill of ['SQL', 'Git']) {
+    await expect(chips.filter({hasText:skill})).toHaveCSS('color', 'rgb(130, 227, 168)');
+  }
+  await expect(chips.filter({hasText:'Python'})).toHaveCSS('border-style', 'dashed');
+  for (const name of ['Missing facts (1)', 'Missing facts · 1']) {
+    await expect(page.getByRole('button', {name})).toHaveCSS('color', 'rgb(255, 171, 92)');
+  }
   await expect(page.getByRole('region',{name:'Required'})).toContainText('1/2');
   await expect(page.getByRole('button',{name:'Salary',exact:true})).toHaveCount(0);
   const tip = page.getByRole('tooltip');
@@ -657,7 +666,7 @@ test('dossier toggles details, keeps shortcuts out of drafts and sends the chose
     ['Python','Use Python.','Missing Python experience.'],
     ['Design','Design is a plus.','No verified design work.'],
   ]) {
-    const chip = page.locator('article [aria-describedby]').filter({hasText:label}).first();
+    const chip = chips.filter({hasText:label}).first();
     await chip.hover();
     await expect(tip).toContainText(excerpt);
     await page.mouse.move(0,0);

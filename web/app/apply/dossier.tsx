@@ -33,8 +33,6 @@ function posted(date?: string) {
 }
 
 export function DossierHeader({job}: {job: Card['job']}) {
-  const warnings = job.company_history_tags?.length ? job.company_history_tags :
-    job.duplicate_company ? ['Another application at this company'] : [];
   const score = job.score ?? job.rank_score ?? job.overall;
   const mode = job.snapshot?.work_arrangement || (job.remote_status !== 'unknown' && job.remote_status);
   const age = posted(job.posted_at);
@@ -54,7 +52,7 @@ export function DossierHeader({job}: {job: Card['job']}) {
       <span><b>{pay}</b></span>
       {age && <span>{age}</span>}
       {job.posting_level && job.posting_level.level !== 'Unknown' && <span>{levelLabel(job.posting_level)}</span>}
-      {warnings.map(tag => <span className="company-warning" key={tag}>{tag}</span>)}
+      {job.company_history_tags?.map(tag => <span className="company-warning" key={tag}>{tag}</span>)}
       {job.saved_in_other_searches?.map(name => <span key={name}>Saved in {name}</span>)}
     </div>
     {score != null && <div className="dossier-fit" title={job.rank_reason ?? undefined}>

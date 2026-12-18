@@ -42,7 +42,7 @@ from .deck_profile_answers import reconcile_ashby_education
 from .deck_choices import CHOICE_PROPOSAL, SENSITIVE_PROPOSALS, choice_proposal, needs_confirmation
 from .deck_template import keeps_card_letter, render_letter, resolved_template, template_letter
 from .deck_intake import private_apply_path, template_path
-from .finder.job_key import board_employer, company_slug
+from .finder.job_key import board_employer
 from .finder.levels import posting_level
 from .finder.seen import WeeklyHistory
 from .finder.snapshot import apply_posting_details
@@ -1579,15 +1579,9 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
              or (card['finder_id'] not in skipped and card['finder_id'] not in filtered)]
     applications = {app['id']: app for app in store.all(scope, 'application')}
     project_reviews(store, scope, cards, criteria, assessments, applications)
-    active = Counter(company_slug(c['job']['company']) for c in cards
-                     if c['status'] in ACTIVE_FILL or (c['status'] in PENDING_REVIEW and not c.get('accepted_at')))
     for card in cards:
         job_id = card['finder_id']
-        company = card['job']['company']
-        key = company_slug(company)
-        tags = company_tags(applied, company, job_id)
-        if key and active[key] > 1:
-            tags.append('Another active card at this company')
+        tags = company_tags(applied, card['job']['company'], job_id)
         card['job'].update(scores[job_id], company_history_tags=tags, duplicate_company=bool(tags))
         if job_id in recognized:
             card['job']['saved_in_other_searches'] = recognized[job_id]
