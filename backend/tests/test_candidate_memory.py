@@ -224,3 +224,68 @@ def test_seeded_private_file_has_one_persistent_owner(tmp_path):
     assert load_profile(reopened, 'demo')[0]['email'] == 'candidate@example.invalid'
     for other in ('another', LOCAL_SCOPE):
         assert not load_profile(reopened, other)[0]['email']
+
+
+@pytest.mark.parametrize('label,kind,description,expected', [
+    ('Location', 'location', '<p>Where are you currently located?</p>', 'Boston, MA, United States'),
+    ('Authorization', 'boolean', '<em>Are you legally authorized to work in the United States?</em>', 'Yes'),
+    ('Sponsorship', 'boolean', '<p>Do you now, or will you in the future, require sponsorship for employment '
+                               '(e.g., H-1B visa, work permit, etc.) in the United States?</p>', 'No'),
+    ('LinkedIn Profile', 'text', '<p>Please include your LinkedIn profile</p>', 'https://linkedin.com/in/example'),
+    ('Are you located in the United States?', 'boolean', 'Select...', 'Yes'),
+    ('Do you live in one of the following states? Alabama, Massachusetts, Illinois', 'boolean', '', 'Yes'),
+    ("Will you now or will you in the future require employment visa sponsorship to work in the country in which "
+     "the job you're applying for is located?", 'boolean', 'Select...', 'No'),
+    ('Do you have a PMP or equivalent project management certification?', 'boolean', '', 'No'),
+    ('Authorization', 'boolean', '<p>Are you legally authorized to work in Canada?</p>', None),
+    ('Sponsorship', 'boolean', 'Do you need sponsorship? Are you willing to relocate?', None),
+])
+def test_full_prompt_matches_new_and_prepared_forms(tmp_path, label, kind, description, expected):
+    from career_agent.deck_choices import needs_confirmation
+
+    store = Store(tmp_path)
+    (tmp_path / 'apply-profile.json').write_text(json.dumps(dict(
+        location=dict(city='Boston', state='MA', country='United States'),
+        linkedin_url='https://linkedin.com/in/example', work_authorized_us=True,
+        needs_sponsorship=False, project_management_certified=False)))
+    form = form_for(label, kind, description=description, section='Resume & Professional Links' if kind == 'text' else 'Application')
+    form.locations = ['United States']
+    pending = {'q': Answer().model_dump()}
+    refresh_profile_answers(form, JOB, pending, lambda: review_profile(store, LOCAL_SCOPE))
+    assert new_answer(store, LOCAL_SCOPE, form).value == pending['q']['value'] == expected
+    if expected:
+        assert not needs_confirmation(form.fields[0], pending['q'])
+
+
+@pytest.mark.parametrize('question,expected', [
+    ('Are you a citizen of the United States?', 'Yes'),
+    ('Do you have an active security clearance?', 'No'),
+    ('Do you have a bachelor’s degree?', 'Yes'),
+    ('Do you have 3+ years experience?', 'No'),
+    ('Do you have at least 2 years of experience?', 'Yes'),
+    ('Do you have 2+ years of experience in Java?', None),
+    ('Do you have a bachelor’s degree in engineering?', None),
+])
+def test_confirmation_is_scoped_to_the_claim(question, expected):
+    from career_agent.deck_answers import ApplyProfile
+
+    form = form_for(question, 'boolean', description='Select...')
+    facts = {'interview': {'degree.held': 'bachelor', 'clearance.held': 'none',
+                           'work_authorization.status': 'us_citizen', 'years.experience': 2}}
+    pending = {'q': Answer().model_dump()}
+    refresh_profile_answers(form, JOB, pending, lambda: ({}, ApplyProfile(), facts))
+    assert pending['q']['value'] == expected
+
+
+def test_resume_duration_excludes_gaps_and_concurrent_months():
+    from career_agent.deck_answers import ApplyProfile
+
+    rows = [{'key': f'experience.{job}.{part}', 'value': value}
+            for job, dates in [('one', ('Jan. 2020', 'Dec. 2020')), ('two', ('Jul. 2020', 'Dec. 2020')),
+                               ('three', ('Jan. 2023', 'Jun. 2023'))]
+            for part, value in zip(('start', 'end'), dates)]
+    for years, expected in [(1, 'Yes'), (2, 'No')]:
+        form = form_for(f'Do you have {years}+ years experience?', 'boolean')
+        pending = {'q': Answer().model_dump()}
+        refresh_profile_answers(form, JOB, pending, lambda: ({}, ApplyProfile(), {'work_history': rows}))
+        assert pending['q']['value'] == expected

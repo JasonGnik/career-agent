@@ -123,6 +123,9 @@ def needs_confirmation(field, answer):
     if source in SENSITIVE_PROPOSALS or (source in ('profile.experience_years', 'profile.previous_employers', REVIEW_REQUIRED)
                                          and answer.get('needs_review')):
         return True
+    if (source == 'candidate memory' and answer.get('value') and not answer.get('needs_review')
+            and any(row.get('key') == 'identity.country' for row in answer.get('evidence', []))):
+        return False
     if answer.get('value') and not answer.get('needs_review') and (
             source.startswith('profile.') or source in {
                 'standard answer', 'answer memory', 'saved_answer', 'confirmed_equivalent',

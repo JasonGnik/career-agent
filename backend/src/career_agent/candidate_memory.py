@@ -37,14 +37,23 @@ def private_evidence(private, profile, rows, filename):
 
 
 def _residence_test(label, profile):
+    label = re.sub(r'^this is a remote role open only to candidates who currently live in the united states\. ', '', label)
+    label = label.replace('one of the fifty united states or the district of columbia', 'the united states')
+    if country_name(profile.get('country') or '') != 'United States':
+        return None
+    state = normalize(profile.get('state') or '')
+    if listed := re.fullmatch(r'do you live in one of the following states\? ([a-z, ]+)', label):
+        names = {name.casefold(): code.lower() for name, code in STATE_ABBREVIATIONS.items()}
+        states = [name.strip().removeprefix('and ').removesuffix(' state') for name in listed[1].split(',')]
+        if all(name in names for name in states) and state in set(names) | set(names.values()):
+            return ('Yes' if names.get(state, state) in {names[name] for name in states} else 'No'), ('state', 'country')
     match = re.fullmatch(r'(?:are you (?:currently )?(?:based|living|located|residing)|'
                          r'do you (?:currently )?(?:live|reside)) in (?:the )?([a-z. ]+)', label)
-    if not match or country_name(profile.get('country') or '') != 'United States':
+    if not match:
         return None
     target = match[1]
     if country_name(target) == 'United States':
         return 'Yes', ('country',)
-    state = normalize(profile.get('state') or '')
     for name, code in STATE_ABBREVIATIONS.items():
         if target == 'state of ' + name.casefold() and state in (name.casefold(), code.casefold()):
             return 'Yes', ('state', 'country')
@@ -57,8 +66,9 @@ def candidate_answer(field, profile, evidence):
         return None
     label = normalize(field.label).rstrip('?.: ')
     identity = question_family(label)
-    if field.type in ('boolean', 'single_select') and not field.section and (
-            test := _residence_test(label, profile)):
+    if (field.type in ('boolean', 'single_select')
+            and normalize(field.section) in ('', 'questions', 'application', 'application questions')
+            and (test := _residence_test(label, profile))):
         text, keys = test
         if residence_conflict(keys, profile):
             return None
@@ -70,6 +80,8 @@ def candidate_answer(field, profile, evidence):
         if identity.topic == 'employment' and field.section:
             return None
         key = 'linkedin_url' if identity.topic == 'linkedin' else identity.intent
+        if key == 'location':
+            key = 'city_state_country' if profile.get('state') else 'city_country'
         if key not in _CONTACT and key not in RESIDENCE_COMPONENTS and key not in ('current_company', 'current_title'):
             return None
         if field.type not in ('text', 'textarea', 'location', 'single_select') and key not in _TYPES.get(field.type, ()):
