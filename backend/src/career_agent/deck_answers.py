@@ -25,7 +25,7 @@ from .ats_schema import ApplicationForm
 from .candidate_memory import candidate_answer, private_evidence
 from .confirmed_memory import question_family
 from .deck_greenhouse import hosted_answer
-from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED
+from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED, automatic_salary
 from .deck_defaults import default_file
 from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, experience_proposal,
                                    experience_range_proposal,
@@ -538,14 +538,14 @@ def survey_answer(field, profile, *, ats, cfg=None):
 
 
 def posting_salary(job):
-    if job.get('salary'):
+    if job.get('salary') and re.search(r'\d', job['salary']):
         return job['salary']
     # Keep currency and period; multiple location bands need a personal choice.
     currency_first = rf'(?:USD\s*\$?|US\$|\$|CAD\s*\$?|EUR\s*|€|£)\s*{AMOUNT}\s*(?:[-–—]|to)\s*[$€£]?\s*{AMOUNT}'
     currency_last = rf'{AMOUNT}\s*(?:[-–—]|to)\s*{AMOUNT}\s+(?:USD|US\$|CAD|EUR|GBP|€|£)'
     band = rf'(?:{currency_first}|{currency_last})'
     period = r'(?:\s*(?:/|per\s+|a\s+)?(?:hour|year|annum|annually|hourly|yearly|annual)\b)?'
-    lines = re.split(r'\n|(?<=[.!?])\s+', job.get('description', ''))
+    lines = re.split(r'\n|(?<=[.!?])\s+', (job.get('description') or ''))
     pay_lines = [line for line in lines if re.search(r'\b(?:salary|compensation|base pay|hourly rate|pay range|annual pay)\b',
                                                      line, re.I) or re.fullmatch(band + period, line.strip(), re.I)]
     ranges = re.findall(band + period, '\n'.join(pay_lines), re.I)
@@ -1242,53 +1242,93 @@ def salary_alignment_proposal(field, cfg):
     return None
 
 
+def market_salary(job):
+    """Rough annual midpoints for review. Level and city adjustments are heuristics."""
+    title = normalize(job.get('title') or '')
+    location = normalize(job.get('location') or '')
+    if not title or label_country(location) not in ('', 'United States', 'Germany'):
+        return None
+    # Rounded occupation proxies from BLS Occupational Outlook Handbook (May 2025)
+    # and Stepstone Gehalt (Germany, 2026). These are estimates, not posting facts.
+    german = bool(re.search(r'\b(germany|munich|münchen|berlin|frankfurt|hamburg)\b', location))
+    if re.search(r'\b(support|help desk|customer service)\b', title):
+        base = 45_000 if german else 62_000
+    elif re.search(r'\b(engineer|developer|architect)\b', title):
+        base = 55_000 if german else 136_000
+    elif re.search(r'\b(manager|consultant|project|program|product|pm)\b', title):
+        base = 55_000 if german else 102_000
+    else:
+        base = 50_000 if german else 80_000
+    level = f"{title} {job.get('site_seniority') or ''}".lower()
+    years = job.get('experience_years_min') or 0
+    if re.search(r'\b(director|vp|executive|principal|staff)\b', level):
+        base *= 1.5
+    elif re.search(r'\b(senior|sr|lead)\b', level) or years >= 5:
+        base *= 1.25
+    elif re.search(r'\b(junior|jr|intern|entry|associate|new grad)\b', level) or 0 < years <= 2:
+        base *= .8
+    if re.search(r'\b(new york|nyc|san francisco|bay area|seattle|boston|san jose)\b', location):
+        base *= 1.15
+    return round(base / 1000) * 1000, 'EUR' if german else 'USD'
+
+
 def salary_answer(f, q, job, cfg, *, approved=False):
-    a = Answer(reason=(cfg.fallback_salary_text if cfg else '') or 'Confirm a salary expectation for this question.')
+    blank = Answer(reason=(cfg.fallback_salary_text if cfg else '') or 'Confirm a salary expectation for this question.')
+    context = ' '.join((q, question_context(f), normalize(f.placeholder)))
+    if (f.type not in ('text', 'textarea', 'number') or outside_applicant_section(f)
+            or not re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', context)
+            or re.search(r'history|previous|(?:current|prior|past) (?:base |annual )?(?:salary|pay|compensation)|'
+                         r'earned|comfortable|willing to accept', context)):
+        return blank
     salary = posting_salary(job)
-    band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary, re.I)
-    expectation = (re.search(r'expect|desired|seeking|target|requested|looking for|requirement|hop(?:ing|e) for', q)
-                   or re.search(r'\b(?:salary|pay|compensation) range\b', q))
-    estimated = False
-    asks_for_number = f.type == 'number' or re.search(r'\b(?:number|numeric|amount|figure|range)\b', q)
-    asks_for_saved_us_range = (cfg and cfg._private_salary_range and f.type in ('text', 'textarea')
-                               and (q == 'desired salary or hourly rate' or
-                                    not re.search(r'\b(?:hour|hourly|eur|gbp|cad)\b', q)))
-    if not expectation or re.search(r'history|previous|current salary|earned', q):
-        return a
-    if not band and (f.required and asks_for_number or asks_for_saved_us_range):
-        if cfg and cfg.salary_policy == 'posting_range' and (estimate := estimated_salary(cfg)):
-            low, high = estimate
-            salary = f'${low:,}–${high:,}'
-            band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*[$€£]?\s*({AMOUNT})', salary)
-            estimated = True
+    band = re.search(rf'({AMOUNT})\s*(?:[-–—]|to)\s*(?:USD\s*)?[$€£]?\s*({AMOUNT})', salary, re.I)
+    floor = (cfg.salary_floor or 0) if cfg else 0
+    hourly = r'\b(?:hourly|hour|hr)\b'
+    if re.search(r'\b(?:month(?:ly)?|week(?:ly)?|daily|per day)\b', context, re.I):
+        return blank
     if band:
-        reason = ('Used your saved fallback salary range because the posting listed no pay range.'
-                  if estimated else 'Used the advertised pay range: ' + salary)
         low, high = (amount(v) for v in band.groups())
-        value = salary
-        floor = cfg.salary_floor if cfg else None
-        annual_usd = not re.search(r'hour|/hr\b|CAD|EUR|GBP|[€£]', salary, re.I)
-        if floor and annual_usd and high < floor:
-            return Answer(reason='The advertised pay range is below your saved salary floor.')
-        if floor and annual_usd and low < floor:
-            low = floor
-            value = f'${low:,}–${high:,.2f}'.rstrip('0').rstrip('.')
-            reason = 'Used the advertised pay range starting at your saved salary floor.'
-        if f.type in ('text','textarea'):
-            if value == salary and re.fullmatch(rf'(?:USD\s*\$?|US\$)\s*{re.escape(band[0])}\s*(?:/|per\s+)?'
-                            r'(?:year|annum|annual(?:ly)?)?', salary.strip(), re.I):
-                value = '–'.join('$' + format(amount(v), ',.2f').rstrip('0').rstrip('.') for v in band.groups())
-            a = standard(value, reason)
-        elif f.type == 'number':
-            units = 'USD per year' if estimated else salary
-            if not any(re.search(term, q, re.I) and not re.search(term, units, re.I)
-                       for term in (r'annual|year', r'hour', r'\bUSD\b', r'\bCAD\b', r'\bEUR\b', r'\bGBP\b')):
-                a = standard(str(round((low + high) / 2)), reason)
-        if estimated and a.value:
-            if f.type in ('text', 'textarea') and re.search(r'\b(?:variable|bonus|commission)\b', q):
-                a.value = f'My target base salary is {salary} USD. I would discuss variable compensation based on the package.'
-            a.needs_review = not approved
-    return a
+        if low <= 0 or high < low or re.search(r'\b(?:month(?:ly)?|week(?:ly)?)\b', salary, re.I):
+            return blank
+        currency = pay_currency(salary) or 'USD'
+        if bool(re.search(hourly, salary, re.I)) != bool(re.search(hourly, context)):
+            return blank
+        if currency == 'USD' and not re.search(hourly, context):
+            if high < floor:
+                return Answer(reason='The advertised pay range is below your saved salary floor.')
+            low = max(low, floor)
+        value = round((low + high) / 2)
+        if not low <= value <= high:
+            return blank
+        reason = 'Used the advertised pay range: ' + salary
+        source = 'standard answer'
+    else:
+        if re.search(hourly, context) or salary and re.search(r'\d', salary):
+            return blank
+        if cfg and cfg._private_salary_range and (saved := estimated_salary(cfg)):
+            value, currency = round(sum(saved) / 2), 'USD'
+            reason = 'Used your saved fallback salary range because the posting listed no pay range.'
+        elif estimate := market_salary(job):
+            value, currency = estimate
+            reason = f"Estimated annual base pay for {job['title']} in {job.get('location') or 'the US'} using role, level and location."
+        else:
+            return blank
+        if currency == 'USD' and value < floor:
+            value = floor
+            reason += ' Raised to your saved minimum.'
+        if re.search(r'\b(?:ote|variable|bonus|commission)\b', context):
+            reason += ' Review variable pay separately.'
+        source = 'salary estimate'
+    if currency == 'ambiguous' or pay_currency(context) not in (None, currency):
+        return blank
+    return Answer(value=str(value), source=source, reason=f'{reason} ({currency})',
+                  needs_review=not approved and not band)
+
+
+def pay_currency(text):
+    codes = set(re.findall(r'\b(?:USD|CAD|EUR|GBP|AUD|NZD|CHF|SGD|INR|JPY|CNY|MXN)\b', text.upper()))
+    codes.update(code for symbol, code in (('€', 'EUR'), ('£', 'GBP')) if symbol in text)
+    return next(iter(codes), None) if len(codes) <= 1 else 'ambiguous'
 
 
 def interview_draft(field, job, evidence, memories):
@@ -1441,7 +1481,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             or start_date_answer(field, q, profile)
             or combined_eligibility_answer(field, q, job, profile, cfg, memories, ats, country)
             or (salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')
-                if question_category(q) == 'salary' else None))
+                if question_category(q) == 'salary' or question_category(question_context(field)) == 'salary'
+                else None))
 
 
 def posting_eligibility_proposal(field, form, job, memories, profile, cfg):
@@ -1728,7 +1769,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 # Older cards treated absence from the profile list as a confirmed No.
                 stored = answers[field.id] = Answer(
                     reason='Your profile does not confirm your work history with this employer.').model_dump()
-            refresh_fact = (source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
+            refresh_fact = (automatic_salary(stored) or source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
                             source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
                                        'profile.us_work_without_sponsorship', 'profile.salary_expectation',
                                        'profile.street_address', 'profile.experience_years') or citizen_source or

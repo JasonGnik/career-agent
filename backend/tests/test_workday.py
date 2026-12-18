@@ -74,9 +74,9 @@ def test_workday_prior_employment_from_saved_history(company, label, expected):
 
 
 @pytest.mark.parametrize('posting,expected', [
-    ({}, '$80,000–$120,000'),
-    ({'salary': '$100,000 - $125,000'}, '$100,000 - $125,000'),
-    ({'salary': '$65,000 - $85,000'}, '$70,000–$85,000'),
+    ({}, '100000'),
+    ({'salary': '$100,000 - $125,000'}, '112500'),
+    ({'salary': '$65,000 - $85,000'}, '77500'),
     ({'salary': '$55,000 - $65,000'}, None),
 ])
 def test_workday_salary_uses_shared_policy_after_approval(store, posting, expected):

@@ -102,6 +102,12 @@ def sensitive_question(field, *, model_draft=False):
     return False
 
 
+def automatic_salary(answer):
+    return (answer.get('source') == 'salary estimate'
+            or answer.get('source') == 'standard answer' and answer.get('reason', '').startswith((
+                'Used the advertised pay range', 'Used your saved fallback salary range')))
+
+
 def needs_confirmation(field, answer):
     if field.type == 'hidden':
         return False
@@ -109,8 +115,7 @@ def needs_confirmation(field, answer):
     # Drafting reuses confirmed source names for automatic declines and pay estimates.
     if source == 'job_answer' and answer.get('value'):
         return answer.get('reason') == 'Required survey decline option.'
-    if source == 'standard answer' and answer.get('reason', '').startswith((
-            'Used the advertised pay range', 'Used your saved fallback salary range')):
+    if automatic_salary(answer):
         return True
     if (field.type in CHOICE_TYPES and (not answer.get('value') or source == CHOICE_PROPOSAL)
             and PERSONAL_CHOICE.search(normalize(field.label))):
