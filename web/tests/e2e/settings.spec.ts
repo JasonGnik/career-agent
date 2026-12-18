@@ -200,3 +200,31 @@ test('settings keeps provider and submission controls together and links to prof
   await expect(page.getByRole('link', { name: 'Job preferences and feedback' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Daily cap and cover letter/ })).toHaveAttribute('href', '/interview#target');
 });
+
+test('Review saves Ember independently and clears the private key', async ({ page }) => {
+  const settings = { model_provider: 'anthropic', locked: [], read_only: false, live_enabled: false,
+    answer_provider: 'anthropic', answer_effort: 'low', meta_model_key_set: false };
+  await page.route('**/api/**', route => route.abort());
+  await page.route('**/api/settings', route => {
+    if (route.request().method() === 'PATCH') {
+      expect(route.request().postDataJSON()).toEqual({ model_provider: 'anthropic', answer_provider: 'meta',
+        answer_effort: 'medium', meta_model_api_key: 'fixture' });
+      Object.assign(settings, { answer_provider: 'meta', answer_effort: 'medium', meta_model_key_set: true });
+    }
+    return route.fulfill({ json: settings });
+  });
+  await page.goto('/settings');
+  await page.getByText('Models and spending limits').click();
+  const selector = page.getByLabel('Review answer provider');
+  await selector.selectOption('meta');
+  await page.getByLabel('Reasoning effort').selectOption('medium');
+  const key = page.getByLabel('Meta API key');
+  await key.fill('fixture');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Settings saved')).toBeVisible();
+  await expect(key).toHaveValue('');
+  await page.reload();
+  await expect(selector).toHaveValue('meta');
+  await expect(key).toHaveAttribute('placeholder', 'Set');
+  await expect(page.getByRole('radio', { name: 'Anthropic' })).toBeChecked();
+});

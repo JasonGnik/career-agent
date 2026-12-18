@@ -232,3 +232,14 @@ def test_pause_during_backoff_prevents_paid_retry(client, monkeypatch):
     with pytest.raises(BudgetStop, match='paused'):
         model.generate([], [], 'draft')
     assert len(attempts) == 1
+
+
+def test_review_provider_has_independent_write_only_key_and_reasoning(client):
+    assert client.get('/settings').json()['answer_provider'] == 'anthropic'
+    changes = dict(answer_provider='meta', answer_effort='medium', meta_model_api_key='fixture-private')
+    saved = client.patch('/settings', json=changes)
+    assert saved.is_success and 'fixture-private' not in saved.text
+    settings = client.get('/settings').json()
+    assert settings['model_provider'] == 'anthropic' and settings['meta_model_key_set']
+    assert config.answer_provider() == ('meta', 'medium')
+    assert client.patch('/settings', json=dict(answer_effort='other')).status_code == 422

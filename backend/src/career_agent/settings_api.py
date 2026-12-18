@@ -24,6 +24,9 @@ from .models import StrictModel
 Provider = Literal['anthropic', 'codex', 'openai', 'claude', 'gemini']
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 FIELDS = {
+    'answer_provider': 'CAREER_ANSWER_PROVIDER',
+    'answer_effort': 'CAREER_ANSWER_EFFORT',
+    'meta_model_api_key': 'META_MODEL_API_KEY',
     'model_provider': 'CAREER_MODEL_PROVIDER',
     'anthropic_api_key': 'ANTHROPIC_API_KEY',
     'openai_api_key': 'OPENAI_API_KEY',
@@ -36,6 +39,9 @@ FIELDS = {
 
 
 class Changes(StrictModel):
+    answer_provider: Literal['anthropic', 'meta'] | None = None
+    answer_effort: Literal['low', 'medium'] | None = None
+    meta_model_api_key: SecretStr | None = None
     model_provider: Provider | None = None
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
@@ -47,6 +53,9 @@ class Changes(StrictModel):
 
 
 class PublicSettings(StrictModel):
+    answer_provider: str
+    answer_effort: str
+    meta_model_key_set: bool
     model_provider: Provider | None
     codex_available: bool
     model: str
@@ -145,6 +154,9 @@ def settings_router(store):
             if not values[key] and key not in controlled:
                 values[key] = default
         return PublicSettings(
+            answer_provider=values['CAREER_ANSWER_PROVIDER'] or 'anthropic',
+            answer_effort=values['CAREER_ANSWER_EFFORT'] or 'low',
+            meta_model_key_set=bool(values['META_MODEL_API_KEY'].strip()),
             model_provider=provider if provider in get_args(Provider) else None,
             codex_available=bool(shutil.which('codex')),
             model=values['CAREER_OPPORTUNITY_MODEL'],
@@ -206,7 +218,7 @@ def settings_router(store):
                     values.pop(key, None)
             values.update(updates)
             effective = {**values, **environment_settings()}
-            setup = updates.keys() & {'CAREER_MODEL_PROVIDER', *(key for key, _ in API_KEYS.values())}
+            setup = updates.keys() & {'CAREER_MODEL_PROVIDER', 'META_MODEL_API_KEY', *(key for key, _ in API_KEYS.values())}
             if setup:
                 for key, default in spending_defaults(effective).items():
                     if key not in effective:
