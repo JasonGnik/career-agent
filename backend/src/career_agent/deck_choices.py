@@ -120,6 +120,10 @@ def needs_confirmation(field, answer):
     if (field.type in CHOICE_TYPES and (not answer.get('value') or source == CHOICE_PROPOSAL)
             and PERSONAL_CHOICE.search(normalize(field.label))):
         return True
+    if (source == 'profile draft' and answer.get('value') and answer.get('evidence')
+            and field.type in ('text', 'textarea') and not field.survey and not human_only(field)
+            and question_category(field.label) in ('qualification', 'motivation')):
+        return False
     if source in SENSITIVE_PROPOSALS or (source in ('profile.experience_years', 'profile.previous_employers', REVIEW_REQUIRED)
                                          and answer.get('needs_review')):
         return True

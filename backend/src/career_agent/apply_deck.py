@@ -55,6 +55,7 @@ from .workday_guard import RETRY_DELAYS, TRANSIENT_HTTP
 from .posting_guard import clean_posting
 from .grounded_writing import grounded_run
 from .profile_facts import profile_facts
+from .review_examples import review_examples
 from .sources import public_feed
 from .submitted_voice import flush_submissions, has_voice, voice_examples
 from .finder.backlog import Backlog, company_applications, company_tags, review_decision, rejected_ids, saved_elsewhere, visible_job_ids
@@ -840,10 +841,15 @@ def answer_fact_inputs(form, card, candidate):
     return facts, fingerprint, matchable_questions(form, card, facts, fingerprint)
 
 
-def prepared_review_form(card, job, candidate, memories):
+def prepared_review_form(card, job, candidate, memories, *, drafting=None):
     form = normalize_prepared_card(card)
     if form.ats != 'workday':
         refresh_profile_answers(form, job, card['answers'], candidate, memories=memories())
+        if card.get('offline') or not (can_draft() if drafting is None else drafting):
+            questions = draft_questions(form, {**card, 'job': job})
+            if questions and (profile := candidate()):
+                drafts = review_examples(job, questions, profile[2]['experience'])
+                card['answers'].update({key: draft.model_dump() for key, draft in drafts.items()})
     return form
 
 
@@ -886,7 +892,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             if not can_write_drafts(db, scope, card):
                 return result
         candidate = review_profile(store, scope)
-        form = prepared_review_form(card, card['job'], lambda: candidate, lambda: answer_memory(store, scope))
+        form = prepared_review_form(card, card['job'], lambda: candidate, lambda: answer_memory(store, scope), drafting=True)
         answers, job = card['answers'], card['job']
         if retry_failed:
             for answer in answers.values():
@@ -1040,15 +1046,12 @@ def decide(store, scope, job_id, *, action, version, edits=None, letter=None, an
             require_automatic(store, db, scope, card)
         if action == 'accept' and (live or automatic):
             require_capacity(store, db, scope)
-        form = normalize_prepared_card(card)
+        candidate = review_profile(store, scope)
+        memories = answer_memory(store, scope) if card['form']['ats'] != 'workday' else {}
+        form = prepared_review_form(card, card['job'], lambda: candidate, lambda: memories)
         fields = {f.id: f for f in form.fields}
         answers = card['answers']
-        candidate = review_profile(store, scope)
-        memories = {}
-        if form.ats != 'workday':
-            memories = answer_memory(store, scope)
-            refresh_profile_answers(form, card['job'], answers, lambda: candidate, memories=memories)
-        elif automatic:
+        if form.ats == 'workday' and automatic:
             account = WorkdayAccount(store.app_path.parent, parse_deck_posting(form.apply_url).host,
                                      candidate[0].get('email') if candidate else None)
             if account.status() not in ('created', 'signed_in'):
@@ -1463,7 +1466,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-note-drafts-v1', date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-note-drafts-v2', date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
@@ -1491,7 +1494,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         card['job']['posting_level'] = asdict(posting_level(job))
         form_to_review = None
         if card['status'] == 'needs_manual' and eligible and drafting:
-            form = prepared_review_form(card, job, candidate, memories)
+            form = prepared_review_form(card, job, candidate, memories, drafting=drafting)
             draft_card = {**card, 'job': job}
             if draft_questions(form, draft_card) or answer_fact_inputs(form, draft_card, candidate())[2]:
                 card['draft_pending'] = True
@@ -1506,7 +1509,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
         if form_to_review is not None and job.get('ats') == 'workday' and not card.get('workday_on_approval'):
             card['job']['web_fill_supported'] = False
         if form_to_review and (card['job']['web_fill_supported'] or card['status'] == 'awaiting_answer'):
-            form = prepared_review_form(card, job, candidate, memories)
+            form = prepared_review_form(card, job, candidate, memories, drafting=drafting)
             if template() is not None and card['status'] != 'awaiting_answer':
                 refresh_review_letter(card, job, form, candidate()[0], template())
             form_to_review = card['form']
