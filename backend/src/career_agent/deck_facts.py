@@ -14,15 +14,16 @@ from .ats_schema import ApplicationForm, FormField
 from .claim_checker import Step, check_document, sentence_texts
 from .company_intake import is_company_prompt
 from .intake_claims import LINKEDIN_KEY, intake_key, shared_key, valid_value
-from .deck_answers import (answer_memory, eligibility_country, memory_key, remembered_choice, requisition_key,
+from .deck_answers import (answer_memory, eligibility_country, memory_key, model_question, remembered_choice, requisition_key,
                            response_draft, response_key, response_storage_key, review_question_ids, scoped_response_key)
 from .deck_choices import CHOICE_PROPOSAL, needs_confirmation
-from .finder.profile import profile_summary
+from .finder.profile import interview_voice, profile_summary
 from .grounded_writing import grounded_run
 from .models import StrictModel
 from .posting_guard import clean_posting
 from .profile_facts import _replace, profile_facts
 from .store import ident, now
+from .submitted_voice import keywords, voice_examples
 
 
 class Paragraph(StrictModel):
@@ -32,7 +33,9 @@ class Paragraph(StrictModel):
 CONDENSE = Step('condense_answer', Paragraph,
     'Turn the candidate’s notes into a direct first-person answer to the question. Use one short '
     'paragraph of one to three sentences, or a single value for a short-answer question. Preserve '
-    'uncertainty, units and scope. Use only the notes. Never assume a fact from the question.',
+    'uncertainty, units and scope. Keep the main point of the notes. Use only the notes and, when supplied, '
+    'directly relevant profile facts. Never assume a fact from the question. Use voice_sample and voice_examples '
+    'only to match tone, rhythm and directness. Never copy their placeholders or use them as evidence.',
     None, 400, 'structured_writing', 'CAREER_COVER_MODEL')
 
 
@@ -40,20 +43,53 @@ class FactError(ValueError):
     pass
 
 
-def condense(store, scope, card, field, notes):
+def condense(store, scope, card, field, notes, *, polish=False):
     run_id = ident()
-    source = dict(id='notes', key='interview.notes', value=notes, quote=notes)
+    sources = {'notes': dict(id='notes', key='interview.notes', value=notes, quote=notes)}
+    context = dict(question=clean_posting(field.label)[0], description=clean_posting(field.description)[0], notes=notes)
+    if polish:
+        terms = keywords(field.label + ' ' + notes)
+        facts = profile_summary(store, scope, interview_examples=True)['facts']
+        facts.sort(key=lambda f: len(terms & keywords(f['quote'])), reverse=True)
+        context.update(facts=facts[:8], voice_sample=interview_voice(store, scope),
+                       voice_examples=voice_examples(store, scope, [field], card['job']['company']).get(field.id, []))
+        sources.update((f['id'], f) for f in context['facts'])
     with grounded_run(store, scope, {**card['job'], 'id': card['id']}, hashlib.sha256(notes.encode()).hexdigest(),
                       run_id, result_type='answer_draft', summary='Condensed a dictated application answer') as call:
-        result = CONDENSE.run(call, dict(question=clean_posting(field.label)[0],
-                                         description=clean_posting(field.description)[0], notes=notes))
+        result = CONDENSE.run(call, context)
         text = ' '.join(result.answer.split())
-        units = {i: dict(line=line, cited_ids=['notes'], allowed_ids=['notes'])
+        units = {i: dict(line=line, cited_ids=list(sources), allowed_ids=list(sources))
                  for i, line in enumerate(sentence_texts(text))}
-        if len(units) > 3 or any(check['verdict'] != 'supported'
-                                for check in check_document(call, units, {'notes': source}).values()):
+        checks = check_document(call, units, sources).values() if len(units) <= 3 else []
+        if (not any('notes' in claim['fact_ids'] for check in checks for claim in check['claims'])
+                or any(check['verdict'] != 'supported' for check in checks)):
             raise FactError('The draft could not be verified against your notes. Add a detail and try again.')
     return text, run_id
+
+
+def draft_from_notes(store, scope, finder_id, version, field_id, notes):
+    def editable_card():
+        card = store.get(scope, KIND, app_id(finder_id))
+        with store.db() as db:
+            if (not can_write_drafts(db, scope, card, include_offline=True) or card['version'] != version
+                    or card['status'] not in ('needs_you', 'ready', 'awaiting_answer')):
+                raise FactError('This card changed. Reload your applications.')
+        return card
+
+    card = editable_card()
+    form = prepared_review_form(card, card['job'], lambda: review_profile(store, scope), lambda: answer_memory(store, scope))
+    field = next((f for f in form.fields if f.id == field_id), None)
+    if (not field or not model_question(field, card['job'], {}, from_notes=True)
+            or field_id not in review_question_ids(card['form']['fields'], card['answers'])):
+        raise FactError('Drafting is unavailable for this question.')
+    try:
+        text, _ = condense(store, scope, card, field, notes.strip(), polish=True)
+    except FactError:
+        raise
+    except Exception as exc:
+        raise FactError('Could not draft and check this answer. Check your provider in Settings and retry.') from exc
+    editable_card()
+    return {'answer': text}
 
 
 def examples(label, facts):
@@ -181,6 +217,7 @@ def missing_facts(store, scope, finder_id=None):
             finder_id=card['finder_id'], version=card['version'], field_id=field.id,
             label=clean_posting(field.label)[0], description=clean_posting(field.description)[0],
             drafts=drafts, options=options, can_draft=not options and key != LINKEDIN_KEY,
+            can_polish=model_question(field, card['job'], {}, from_notes=True),
             companies=[], count=0, occurrences=[]))
         if card['job']['company'] not in group['companies']:
             group['companies'].append(card['job']['company'])
@@ -192,7 +229,7 @@ def missing_facts(store, scope, finder_id=None):
                                                        not group['can_draft']))
 
 
-def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoughts=None):
+def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoughts=None, edited_answer=None):
     match = next((row for row in open_fields(store, scope, finder_id)
                   if row.field.id == field_id and row.card['version'] == version), None)
     if not match:
@@ -202,7 +239,11 @@ def save_fact(store, scope, finder_id, version, field_id, choice=None, raw_thoug
         raise FactError('Review this company question on the application.')
     job = card['job']
     key = intake_key(field, job, key)
-    if choice is not None:
+    if edited_answer is not None:
+        if choice is not None or raw_thoughts is not None or not model_question(field, job, {}, from_notes=True):
+            raise FactError('Save a single answer to an open-ended question.')
+        text = quote = edited_answer.strip()
+    elif choice is not None:
         if raw_thoughts is not None or choice not in [*drafts, *options]:
             raise FactError('Pick one of the offered answers.')
         text = quote = choice

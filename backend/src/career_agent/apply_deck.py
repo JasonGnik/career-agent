@@ -1414,7 +1414,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-personal-choices-v1', profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-note-drafts-v1', profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
@@ -1476,6 +1476,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             letter_ids = [f['id'] for f in form_to_review['fields'] if writable_letter(FormField.model_validate(f))]
             card['review_question_ids'] = review_question_ids(form_to_review['fields'], answers, letter_ids)
+            card['note_draft_ids'] = [f.id for f in form.fields if f.id in card['review_question_ids']
+                                      and model_question(f, job, {}, from_notes=True)]
             card['review_snapshot'] = review_snapshot(card)
         fields = {f['id']: f['label'] or f['id'] for f in (card.get('form') or {}).get('fields', [])}
         card['missing_labels'] = [[fields.get(key, key) for key in group] for group in card.get('missing') or []]

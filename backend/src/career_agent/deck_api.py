@@ -12,7 +12,7 @@ from .finder.searches import DEFAULT_SEARCH, job_search_id, require_search, sear
 from .deck_views import summary
 from .deck_freshness import check_queue
 from .company_intake import draft_companies, is_company_prompt
-from .deck_facts import FactError, missing_facts, open_fields, save_fact
+from .deck_facts import FactError, draft_from_notes, missing_facts, open_fields, save_fact
 from .intake import confirm_jobs, ranked, repeated_confirmations, save_entries
 from .deck_intake import intake, manual_materials, private_apply_path, save_intake
 from .letter_import import import_letter
@@ -41,11 +41,19 @@ class Decision(StrictModel):
     note: str = Field(default='', max_length=2000)
 
 
-class FactAnswer(StrictModel):
-    finder_id: int
+class AnswerField(StrictModel):
     version: int
     field_id: str = Field(min_length=1, max_length=1000)
+
+
+class AnswerNotes(AnswerField):
+    notes: str = Field(max_length=4000, pattern=r'\S')
+
+
+class FactAnswer(AnswerField):
+    finder_id: int
     raw_thoughts: str | None = Field(default=None, max_length=4000)
+    edited_answer: str | None = Field(default=None, max_length=4000)
     choice: str | None = Field(default=None, max_length=4000)
 
 
@@ -229,6 +237,13 @@ def deck_router(store, scope, views):
     @router.post('/{job_id}/draft-answers')
     def draft_answers(job_id: int):
         return draft(store, scope, job_id)
+
+    @router.post('/{job_id}/draft-answer')
+    def draft_answer(job_id: int, body: AnswerNotes):
+        try:
+            return draft_from_notes(store, scope, job_id, **body.model_dump())
+        except FactError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @router.post('/{job_id}/decision')
     def decision(job_id: int, body: Decision, tasks: BackgroundTasks):

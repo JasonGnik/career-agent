@@ -1151,13 +1151,14 @@ def deck_evidence(rows, profile, store=None, scope=None):
     return evidence
 
 
-def model_question(field, job, answer):
+def model_question(field, job, answer, *, from_notes=False):
     return (not answer.get('value') and not answer.get('source') and not job.get('posting_flag')
-            and bool(job.get('description')) and narrative_question(field, job['company'])
-            and not prohibits_writing(job['description'], [field.label, field.description]))
+            and (from_notes or bool(job.get('description')))
+            and narrative_question(field, job['company'], from_notes=from_notes)
+            and not prohibits_writing(job.get('description') or '', [field.label, field.description]))
 
 
-def narrative_question(field, company):
+def narrative_question(field, company, *, from_notes=False):
     if (field.type not in ('text', 'textarea') or field.survey or field.file_upload or field.alternative_group
             or human_only(field) or cover_field(field) or clean_posting(field.label + ' ' + field.description)[1]):
         return False
@@ -1167,6 +1168,10 @@ def narrative_question(field, company):
                 r"you['’]re an ai tool|gender|ethnicity|race|disability|visa|sponsorship|work authorization|"
                 r"citizenship|work permit|background check|salary|compensation)\b", q)):
         return False
+    if from_notes and re.search(
+            r'\b(?:describe|explain|elaborate|anything else|message to (?:the )?hiring team|'
+            r'why are you|what do you do|what makes you|what would you|how would you)\b', q):
+        return True
     if motivation_question(field, company) or re.search(
             r'\b(?:tell (?:us|me) (?:about|why|how)|describe your (?:work|experience|approach)|'
             r'what interests you|(?:share|give|provide) an example|how are you using them|'

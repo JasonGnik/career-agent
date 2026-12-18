@@ -2,7 +2,7 @@
 import { Button } from '@ui-sdk/react/button';
 import { Fragment, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { api } from '../api';
-import { CardFacts } from '../interview/missing-fact';
+import { CardFacts, DraftButton } from '../interview/missing-fact';
 import { Dossier, DossierHeader } from './dossier';
 import { Posting } from './posting';
 import { RecruiterContacts, type Lookup } from '../recruiters/contacts';
@@ -174,6 +174,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   }, [preparation, refresh]);
   const canApprove = !busy && !requiresLive && (!preparingAnswers || panel === 'answers') && (!panel || !missing);
   function showMissing() {
+    if (factBusy) return;
     setSkipping(false);
     setIsLetter(false);
     if (panel === 'missing') setPanel(undefined);
@@ -292,6 +293,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
                 const result = await api<{token:string}>(`/apply-deck/${card.finder_id}/attachment?field=${encodeURIComponent(field.id)}`,{method:'POST',body:data});
                 change(field.id, result.token); setNames(prev => ({...prev,[field.id]:file.name}));
               })}/>
+              {card.note_draft_ids?.includes(field.id) && <DraftButton finderId={card.finder_id} version={card.version}
+                fieldId={field.id} notes={String(edits[field.id] ?? '')} onBusy={setFactBusy}
+                onChange={text => change(field.id, text)}/>}
               {pending.has(field.id) && values[field.id] &&
                 <button type="button" onClick={() => change(field.id, values[field.id], true)}>Confirm this answer</button>}
             </fieldset>
