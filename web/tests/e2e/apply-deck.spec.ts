@@ -380,6 +380,33 @@ test('saving answers keeps the current card open with its updated questions', as
   await expect(article.getByRole('button',{name:'Yes — Apply',exact:true})).toBeDisabled();
 });
 
+test('review distinguishes editable draft choices from standing rules', async ({page}) => {
+  const card: Card = {finder_id:1, version:1, status:'ready', reason:'',
+    job:{company:'Example Studio', title:'Engineer', location:'Remote',
+      url:'https://job-boards.greenhouse.io/example/jobs/1'},
+    form:{fields:[
+      {id:'skill', type:'boolean', label:'Have you used Rust?', required:true, options:[]},
+      {id:'travel', type:'boolean', label:'Willing to travel?', required:true, options:[]},
+    ]},
+    answers:{
+      skill:{value:'No', source:'review draft', reason:'Your profile does not mention Rust.', needs_review:true},
+      travel:{value:'Yes', source:'standing rule', reason:'You accept travel.', needs_review:false},
+    },
+    review_question_ids:['skill','travel'],
+  };
+  await page.route('**/api/apply-deck', r => r.fulfill({json:{
+    cards:[card], counts:{}, cost_usd:0, unprepared:0, submit_enabled:false,
+  }}));
+  await page.goto('/apply');
+  await page.getByRole('button', {name:/1 draft · Review or edit/}).click();
+  await expect(page.getByText('Draft · Needs review')).toBeVisible();
+  await expect(page.getByText('Your profile does not mention Rust.')).toBeVisible();
+  await expect(page.getByText('Standing rule')).toBeVisible();
+  await page.getByLabel('Have you used Rust?').selectOption('Yes');
+  await expect(page.getByText('Your edit')).toBeVisible();
+  await expect(page.getByRole('button', {name:'Save edits'})).toBeVisible();
+});
+
 test('a prepared Greenhouse card shows every review question and the decision in one viewport', async ({page}) => {
   const card: Card = {finder_id:1, version:1, status:'needs_you', reason:'',
     job:{company:'Example Studio', title:'Engineer', location:'Remote',

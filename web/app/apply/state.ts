@@ -54,6 +54,9 @@ export function reviewSummary(fields: Field[], values: Record<string,Value>, car
 
 export function sourceLabel(a: Answer) {
   if (!a.value) return a.needs_review ? 'Needs you' : 'Skipped';
+  if (a.source === 'review draft') return 'Draft · Needs review';
+  if (a.source === 'standing rule') return 'Standing rule';
+  if (a.source === 'profile.interview') return 'Interview answer';
   if (a.source === 'profile.response') return 'Interview draft';
   if (a.source === 'job_answer') return a.reason.includes('survey') ? 'Standard answer' : 'Your answer';
   if (a.source === 'document') return 'Base resume';
