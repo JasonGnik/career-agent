@@ -418,14 +418,13 @@ test('a prepared Greenhouse card shows every review question and the decision in
   const requirements = proposal.getByRole('combobox', {name:'Can you meet all role requirements?'});
   await expect(requirements).toHaveValue('Yes');
   await expect(requirements).toBeInViewport();
-  await proposal.getByText('Question instructions', {exact:true}).click();
   const agreement = proposal.getByRole('link', {name:'applicant agreement'});
+  await expect(agreement).toBeVisible();
   await expect(agreement).toHaveAttribute('href', 'https://example.org/agreement.pdf');
   await expect(agreement).toHaveAttribute('rel', 'noopener noreferrer');
   expect(await proposal.locator('.graphite-instructions p').innerText()).toContain(
     'Read the applicant agreement.\nCheck the terms & conditions.');
   await expect(proposal.getByRole('link', {name:'Invalid link'})).toHaveCount(0);
-  await proposal.getByText('Question instructions', {exact:true}).click();
   await expect(page.getByRole('button', {name:'Next question'})).toHaveCount(0);
   const cardBox = await page.locator('.graphite-card').boundingBox();
   const footer = await page.locator('.graphite-decision').boundingBox();
@@ -863,4 +862,35 @@ test('Review links directly to the profile target', async ({page}) => {
   await page.goto('/apply');
   await expect(page.getByText('1 of 70 picked this week')).toBeVisible();
   await expect(page.getByRole('link', {name:'Edit weekly target'})).toHaveAttribute('href','/interview#target');
+});
+
+test('Review shows employer prompts on saved answers and lets a missing profile URL be entered once', async ({page}) => {
+  const description = '<em>Are you legally authorized to work in the United States?</em>';
+  const card = {finder_id: 9, version: 1, status: 'needs_you', reason: '',
+    job: {company: 'Studio', title: 'Engineer', location: 'Remote', url: 'https://job-boards.greenhouse.io/studio/jobs/9'},
+    form: {fields: [
+      {id: 'auth', label: 'Authorization', description, type: 'boolean', required: true, options: []},
+      {id: 'link', label: 'LinkedIn', type: 'url', required: true, options: []},
+    ]},
+    answers: {auth: {value: 'Yes', source: 'profile.work_authorization', needs_review: false, reason: ''}},
+    review_question_ids: ['link']};
+  await page.route('**/api/apply-deck', r => r.fulfill({json: {cards: [card], counts: {}, cost_usd: 0, unprepared: 0}}));
+  let saved = '';
+  await page.route('**/api/apply-deck/missing-facts*', r => {
+    if (r.request().method() === 'POST') {
+      saved = r.request().postDataJSON().raw_thoughts;
+      return r.fulfill({json: {answer: saved}});
+    }
+    return r.fulfill({json: {facts: [{finder_id: 9, version: 1, field_id: 'link', label: 'LinkedIn',
+      description: '<p>Please include your LinkedIn profile</p>', required: true, options: [], drafts: [], can_draft: false}]}});
+  });
+  await page.goto('/apply');
+  await page.getByRole('button', {name: /Application answers/}).click();
+  await expect(page.getByText('Are you legally authorized to work in the United States?')).toBeVisible();
+  await page.getByRole('button', {name: /Missing facts · 1/}).click();
+  await expect(page.getByText('Please include your LinkedIn profile')).toBeVisible();
+  const url = 'https://www.linkedin.com/in/example';
+  await page.getByLabel('Your answer').fill(url);
+  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  await expect.poll(() => saved).toBe(url);
 });

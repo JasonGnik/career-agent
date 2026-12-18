@@ -68,7 +68,7 @@
 .graphite-source, .graphite-instructions { color: var(--color-muted); font-size: 12px; }
 .graphite-instructions { margin-bottom: 5px; }
 .graphite-source { margin-top: 4px; }
-.graphite-source summary, .graphite-instructions summary { cursor: pointer; }
+.graphite-source summary { cursor: pointer; }
 .graphite-source blockquote { margin: 4px 0; white-space: pre-wrap; }
 .graphite-source > * + *, .graphite-source p { margin-top: 6px; }
 .graphite-source small { color: var(--color-muted); }
@@ -148,8 +148,8 @@
 .dossier-panel { position: absolute; inset: 0; background: var(--color-surface); padding: 14px var(--side-pad); display: flex; flex-direction: column; }
 .dossier-panel > header, .saved-answer { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
 .dossier-panel > :not(header) { overflow: auto; scrollbar-width: thin; }
-.saved-answer { padding: 6px 0; border-top: var(--line); color: var(--color-copy); }
-.saved-answer span:last-child { max-width: 64%; text-align: right; }
+.saved-answer { overflow-wrap: anywhere; padding: 6px 0; border-top: var(--line); color: var(--color-copy); }
+.saved-answer > span { flex-shrink: 0; max-width: 55%; text-align: right; }
 .graphite-extra-actions { position: sticky; bottom: 0; padding-block: 6px; background: var(--color-surface); }
 .dossier-util { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-top: var(--line); }
 .dossier-util button { border: 0; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; color: var(--color-copy); font: 500 13px/1.3 var(--font-body); }
