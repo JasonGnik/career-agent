@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { levelLabel } from '../posting-level';
 import type { Skill } from '../types';
@@ -65,15 +65,19 @@ export function DossierHeader({job}: {job: Card['job']}) {
 }
 
 function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
+  const [expanded, setExpanded] = useState(false);
+  const limit = label === 'Required' ? 4 : 3;
   if (!skills.length) return null;
   return <section className="dossier-row" aria-label={label}>
     <h2 className="g-label">{label}</h2>
     <div className="dossier-chips">
-      {skills.map(({label, status, evidence, reason}) => <Detail className={status} key={label}
+      {(expanded ? skills : skills.slice(0, limit)).map(({label, status, evidence, reason}) => <Detail className={status} key={label}
         detail={<><strong>Job posting</strong>{evidence}
           <strong>Profile · {{matched:'Matched', gap:'Gap', neutral:'Unverified'}[status]}</strong>{reason}</>}>
         <b aria-label={status}>{status === 'matched' ? <Check size={13}/> : status === 'gap' ? '!' : '–'}</b>{label}
       </Detail>)}
+      {skills.length > limit && <button type="button" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>{expanded ? 'Show less' : `+${skills.length - limit} more`}</button>}
     </div>
     <span className="dossier-count"><b>{skills.filter(s => s.status === 'matched').length}</b>/{skills.length}</span>
   </section>;
@@ -81,12 +85,17 @@ function Skills({label, skills = []}: {label:string; skills?: Skill[]}) {
 
 export function Dossier({job}: {job: Card['job']}) {
   const snapshot = job.snapshot;
-  const brief = job.brief || snapshot?.role_overview || snapshot?.duties[0] || job.description;
+  const brief = job.role_summary || job.brief || snapshot?.role_overview || snapshot?.duties[0] || job.description;
   const fallback = /listed on behalf of/i.test(brief ?? '') && job.description?.split(/\n\s*\n/).find(line =>
     !/listed on behalf of/i.test(line) && line.trim());
   return <>
-    <section className="dossier-row"><h2 className="g-label">Brief</h2>
-      <p>{fallback || brief || 'Open the full posting for role details.'}</p>
+    <section className="dossier-row dossier-summary">
+      {job.company_summary && <>
+        <h2 className="g-label">Company</h2>
+        <p className="dossier-company" title={job.company_summary}>{job.company_summary}</p>
+      </>}
+      <h2 className="g-label">Role</h2>
+      <p title={fallback || brief || undefined}>{fallback || brief || 'Open the full posting for role details.'}</p>
     </section>
     <Skills label="Required" skills={job.required_skills}/>
     <Skills label="Preferred" skills={job.preferred_skills}/>

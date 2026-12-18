@@ -8,6 +8,7 @@ from pydantic import Field
 
 from .apply_deck import (KIND, app_id, attachment, decide, enqueue_prep, queue_found_jobs, save_weekly_target)
 from .finder.queue import refill
+from .finder.card_extract import enrich_card
 from .finder.searches import DEFAULT_SEARCH, job_search_id, require_search, searches, setting_key
 from .deck_views import summary
 from .deck_freshness import check_queue
@@ -105,6 +106,13 @@ def deck_router(store, scope, views):
             if card['finder_id'] == job_id:
                 return card
         raise HTTPException(404, 'Apply card not found.')
+
+    @router.post('/{job_id}/extract')
+    def extract(job_id: int):
+        card = detail(job_id)
+        if card.get('offline') or not card['job'].get('description'):
+            return {'changed': False}
+        return {'changed': enrich_card(store, scope, job_id)}
 
     interview_lock = Lock()
 

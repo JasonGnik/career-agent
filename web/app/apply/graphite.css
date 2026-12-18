@@ -238,3 +238,8 @@
 @media (max-width: 760px) {
   .graphite-queue { font-size: 11px; }
 }
+
+.dossier-summary { row-gap: 4px; }
+.dossier-summary p { -webkit-line-clamp: 2; }
+.dossier-summary .dossier-company { -webkit-line-clamp: 1; }
+.dossier-chips button { font-size: 13px; text-decoration: underline; padding: 5px; }
