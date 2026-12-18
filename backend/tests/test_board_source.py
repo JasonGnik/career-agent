@@ -9,7 +9,7 @@ def test_discovery_uses_original_board(kind, expected):
     field = FormField(id='channel', name='channel', label='Where did you first hear about Example?',
                       type=kind, raw_type=kind, required=True,
                       options=[] if kind == 'text' else [dict(label='Other', value='o'), dict(label='Indeed', value='i')])
-    job = dict(company='Example', url='https://freehire.me/jobs/example-opening')
+    job = dict(company='Example Group', url='https://freehire.me/jobs/example-opening')
     assert resolve_screening_answer(field, job, {}, ats='ashby').value == expected
     job['url'] = 'https://indeed.com/viewjob?jk=123'
     assert resolve_screening_answer(field, job, {}, ats='ashby').value == (
