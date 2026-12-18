@@ -219,8 +219,9 @@ def _address(label, text, fields):
     parts = [p.strip() for p in text.split(',')]
     required = {k for k in ('city', 'state', 'country') if re.search(rf'\b{k}\b', label)}
     if label == 'location':
+        required.update(fields.keys() & {'country'})
         required = {'city', 'state'}
-    if not required or not required <= fields.keys() or len(parts) != len(fields):
+    if not required or required != fields.keys() or len(parts) != len(fields):
         return False
     order = [k for k in ('city', 'state', 'country') if k in fields]
     if len(order) != len(parts):

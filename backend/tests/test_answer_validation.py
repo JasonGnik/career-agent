@@ -125,3 +125,9 @@ def test_stale_start_date_and_residence_do_not_establish_future_plans():
     assert check('Start date', '2026-08-02', {'criteria.start_date': '2026-08-02'})
     assert not check('Which city and state will you be working from?', 'Salem, OR',
                      {'identity.city': 'Salem', 'identity.state': 'OR'})
+
+
+def test_address_does_not_disclose_unrequested_city():
+    facts = {'identity.state': 'OR', 'identity.country': 'US'}
+    assert check('Current State & Country', 'OR, US', facts)
+    assert not check('Current State & Country', 'Portland, OR, US', {**facts, 'identity.city': 'Portland'})
