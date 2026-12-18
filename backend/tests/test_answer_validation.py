@@ -237,3 +237,28 @@ def test_completed_education_projects_only_the_verified_degree():
     assert not check(label, 'Bachelor of Arts', {**facts, 'education.a.dates': 'May 2029'})
     assert not check(label, 'Bachelor of Arts', {**facts, 'education.b.degree': 'Master of Arts'},
                      ids=list(facts))
+
+
+def test_availability_keeps_only_the_cited_notice_period():
+    facts = {'application.notice_period': '3 weeks', 'criteria.start_date': '2026-02-01'}
+    answer = check('Availability', '3 weeks notice, available February 1', facts)
+    assert answer.answer == '3 weeks'
+    assert answer.fact_ids == ['application.notice_period']
+    assert not check('Availability', 'Immediately', facts)
+    assert not check('Weekend availability', '3 weeks', facts)
+
+
+def test_conditional_relocation_requires_evidence_of_living_outside_the_area():
+    facts = {'identity.city': 'Oakland', 'identity.state': 'CA', 'identity.country': 'US',
+             'criteria.locations': ['San Francisco Bay Area'], 'application.willing_to_relocate': True}
+    label = "If you're not based in the San Francisco area, are you open to relocating?"
+    assert not menu(label, [], facts, kind='boolean', text='Yes', ids=['application.willing_to_relocate'])
+
+
+def test_incomplete_or_lower_degree_cannot_establish_highest_completed_degree():
+    facts = {'education.a.degree': 'Bachelor of Arts', 'education.a.dates': 'May 2024'}
+    assert not check('Do you have a four year degree?', 'Yes',
+                     {**facts, 'education.a.degree': 'Bachelor of Arts (incomplete)'})
+    label = 'What is your highest level of education completed? Did you receive a degree?'
+    assert not check(label, 'Bachelor of Arts', {**facts, 'education.b.degree': 'Master of Arts'},
+                     options=['Bachelor of Arts', 'Master of Arts'], ids=list(facts))

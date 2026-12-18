@@ -10,7 +10,7 @@ from .ats_schema import FormField, Option
 from .deck_age import BIRTH_KEY, age_answer
 from .ats_education import main_label
 from .deck_profile_answers import start_date_answer
-from .deck_screening import COASTS, ZONES, experience_answer, residence_answer
+from .deck_screening import COASTS, METRO_STATES, ZONES, experience_answer, residence_answer, screening_answer
 from .profile_import import STATE_ABBREVIATIONS, residence_city
 from .profile_projection import _end_bounds, country_name
 
@@ -43,9 +43,70 @@ def validate_answers(facts, questions, answers: list[Answer], today: date) -> di
         cited = {r['key']: r['value'] for r in rows}
         if len(cited) != len(answer.fact_ids):
             continue
+        if not answer.derived and (linked := _location_choice(q, answer, cited, facts)):
+            accepted[answer.field_id] = linked
+            continue
+        if (_plain(q['label']) == 'availability' and not q['options'] and not answer.derived
+                and cited.keys() == {'application.notice_period', 'criteria.start_date'}):
+            notice = cited['application.notice_period']
+            if isinstance(notice, str) and notice and notice in answer.answer:
+                ids = [r['id'] for r in rows if r['key'] == 'application.notice_period']
+                answer = answer.model_copy(update={'answer': notice, 'fact_ids': ids})
+                cited = {'application.notice_period': notice}
+        if _plain(q['label']) == HIGHEST_DEGREE:
+            if q['options'] or answer.derived:
+                continue
+            degrees = [f for f in facts if f['key'].startswith('education.') and f['key'].endswith('.degree')]
+            if len(degrees) != 1 or degrees[0]['id'] not in answer.fact_ids:
+                continue
+            degree = degrees[0]['value']
+            if not isinstance(degree, str) or degree not in answer.answer:
+                continue
+            answer = answer.model_copy(update={'answer': degree})
         if _supported(q, answer, cited, facts, today):
             accepted[answer.field_id] = answer
     return accepted
+
+
+def _location_choice(q, answer, cited, facts):
+    """Link a partial citation to the current residence and explicit search preferences."""
+    if q.get('type') != 'boolean' or q['options'] or q.get('description'):
+        return None
+    label = _plain(q['label'])
+    keys = {'identity.city', 'identity.state', 'identity.country'}
+    if 'hybrid' in label and 'criteria.remote' in cited:
+        keys.update(('criteria.remote', 'criteria.locations'))
+    elif 'relocat' in label and 'application.willing_to_relocate' in cited:
+        keys.update(('application.willing_to_relocate', 'criteria.locations'))
+    elif label.startswith(('do you live in ', 'do you currently live in ')) and 'identity.state' in cited:
+        keys.update(cited.keys() & {'identity.location'})
+    else:
+        return None
+    rows = [f for f in facts if f['key'] in keys]
+    values = {r['key']: r['value'] for r in rows}
+    if not cited.keys() <= keys or values.keys() != keys or len(rows) != len(keys):
+        return None
+    profile = {k.removeprefix('identity.'): v for k, v in values.items() if k.startswith('identity.')}
+    if not all(isinstance(v, str) and v.strip() for v in profile.values()):
+        return None
+    if country_name(profile['country']) != 'United States':
+        return None
+    profile['city'] = residence_city(profile['city'], profile['state'])
+    profile['willing_to_relocate'] = values.get('application.willing_to_relocate')
+    cities = values.get('criteria.locations', [])
+    remote = values.get('criteria.remote', [])
+    if not all(isinstance(group, list) and all(isinstance(v, str) for v in group) for group in (cities, remote)):
+        return None
+    field = FormField(id=q['id'], name='', label=q['label'], type='boolean', required=False, raw_type='')
+    if profile['willing_to_relocate'] is not None:
+        state = _state(profile['state'])
+        if state not in STATE_ABBREVIATIONS.values():
+            return None
+        cities = [site for site in cities if site in METRO_STATES and METRO_STATES[site] != state]
+    criteria = dict(cities=cities, workplace=[v.title() for v in remote])
+    result = screening_answer(field, label, '', profile, dict(criteria=criteria), {})
+    if result and result.value == answer.answer:
+        return answer.model_copy(update={'fact_ids': [r['id'] for r in rows]})
 
 
 def _unique_choice(q, facts, today):
@@ -199,14 +260,22 @@ def _supported(q, answer, cited, facts, today):
         label == key.split('.', 1)[1].replace('_', ' '))
 
 
+HIGHEST_DEGREE = 'what is your highest level of education completed? did you receive a degree'
+
+
 def _education(label, text, cited, today):
     if len({key.rsplit('.', 1)[0] for key in cited}) != 1:
         return False
     record = {key.rsplit('.', 1)[1]: value for key, value in cited.items()}
-    if label in ('do you have a four year degree', 'do you have a 4-year degree'):
+    if label in ('do you have a four year degree', 'do you have a 4-year degree', HIGHEST_DEGREE):
         dates = _end_bounds(record.get('dates'))
-        return (record.keys() == {'degree', 'dates'} and dates is not None and dates[1] < today
-                and _plain(record['degree']).startswith('bachelor') and _BOOLEAN.get(text.casefold()) is True)
+        degree = _plain(record.get('degree', ''))
+        if (not dates or dates[1] >= today or not re.match(r"bachelor\b", degree)
+                or re.search(r"\b(incomplete|expected|pursuing|candidate|withdrawn|not|unfinished|partial|progress)\b", degree)):
+            return False
+        if label == HIGHEST_DEGREE:
+            return text == record['degree']
+        return _BOOLEAN.get(text.casefold()) is True
     if record.keys() == {'school'} and isinstance(record['school'], str):
         school = record['school']
         return (re.fullmatch(r'(?:school|college|university)(?: name)?|which (?:four year )?(?:college|university) '

@@ -843,7 +843,7 @@ def answer_fact_inputs(form, card, candidate):
     if card.get('offline') or job.get('posting_flag') or not evidence.get('sheet'):
         return [], '', {}
     questions = form_questions(form, job)
-    fingerprint = digest('answers-v2', evidence['provider'], evidence['sheet'], questions, card['finder_id'], chicago_today())
+    fingerprint = digest('answers-v3', evidence['provider'], evidence['sheet'], questions, card['finder_id'], chicago_today())
     targets = {}
     if card.get('answer_fact_inputs') != fingerprint:
         for field in form.fields:
@@ -1500,7 +1500,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-ai-facts-v2', date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-ai-facts-v3', date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'
