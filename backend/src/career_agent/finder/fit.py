@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from functools import cached_property
 from dataclasses import dataclass
 
 from .dossier import _SKILL, _PREFERRED
@@ -9,8 +10,8 @@ from .profile import profile_summary
 from .snapshot import short_excerpt, tidy
 
 HEADINGS = {
-    'preferred': r'your differentiators|desired skills|(?:strongly |additional )?preferred(?: skills| qualifications| requirements| experience)?|bonus|nice[- ]to[- ]haves?|extra (?:points|credit)|desirable|brownie points',
-    'required': r'(?:minimum |basic |key |job |required )?(?:requirements?|qualifications?|skills|competencies)|'
+    'preferred': r'bonus points|what makes you stand out|preferred background|it would be great if|your differentiators|desired skills|(?:strongly |additional )?preferred(?: skills| qualifications| requirements| experience)?|bonus|nice[- ]to[- ]haves?|extra (?:points|credit)|desirable|brownie points',
+    'required': r'what we expect|what makes you a fit|what you.{0,6}ll need|what you.{0,6}ll bring|what it takes|experience and skills|(?:minimum |basic |key |job |required )?(?:requirements?|qualifications?|skills|competencies)|'
                 r'required|must[- ]haves?|what (?:you|we).{0,12}(?:bring|need|looking for)|who you are|about you|'
                 r'what sets you apart|what you have|what you offer|your (?:background|experience|skills|qualifications)|you might (?:be|thrive)',
     'duties': r'(?:key |your |core |primary |job )?(?:responsibilities|duties)|what you.{0,8}(?:do|be doing|own)|'
@@ -36,6 +37,11 @@ EXTRA = re.compile(r'\b(?:customer success|customer service|customer support|pro
                    r'enterprise sales|product marketing|go[ -]to[ -]market|revenue operations|digital marketing|recruiting|sales operations|'
                    r'forklift licen[sc]e|analytics|cybersecurity|automation|change management|program management|people management|time management|product development|'
                    r'solutions engineering|customer experience|technical writing|Google Sheets|Microsoft Excel|CAPM|cURL|'
+                   r'healthcare|EHR|EMR|electronic health records?|software as a service|client success|relationship management|'
+                   r'account manager|customer onboarding|client implementation|customer facing|client facing|project manager|'
+                   r'stakeholder engagement|product adoption|customer retention|renewals|cross.functional|business intelligence|'
+                   r'process optimization|workflow design|requirements gathering|solution design|pre.sales|sales enablement|'
+                   r'public speaking|training|sales strategy|pipeline management|data migration|business analysis|'
                    r'data engineering|generative AI|data science|Linux|Ruby|Node\.js|Kafka|SAP|ERP|ETL|HTML|CSS)\b', re.I)
 
 
@@ -48,6 +54,11 @@ class Evidence:
     text: str
     years: float | None
     key: str
+    facts: tuple[str, ...] = ()
+
+    @cached_property
+    def indexed(self):
+        return [(normalize(value), value) for value in self.facts]
 
 
 def evidence(store, scope, profile=None):
@@ -55,11 +66,63 @@ def evidence(store, scope, profile=None):
     values = [str(f['value']) for f in facts]
     if profile:
         values.extend([*profile.skills, *profile.domains])
+    facts = tuple(v[:500] for v in sorted(set(values), key=lambda v: (-len(v), v))[:80])
     text = '\n'.join(sorted(set(values)))
     text = re.sub(r'\bgo[ -](?:live|to|forward|ahead|getter|between)\b', '', text, flags=re.I)
     text = normalize(re.sub(r'\bgo\b', '', text).replace('Golang', 'Go'))
     years = profile.years.experience if profile and profile.years else None
-    return Evidence(text, years, hashlib.sha256(f'v3:{years}:{text}'.encode()).hexdigest())
+    return Evidence(text, years, hashlib.sha256(f'v4:{years}:{text}:{facts}'.encode()).hexdigest(), facts)
+
+
+# Each pattern must hold within one fact. A job title alone doesn't imply account ownership.
+RELATED = {
+    'customer facing': r'client facing|presented.{0,180}(?:client|hospital leadership)|demonstrations? to .{0,60}(?:users|customers)|customer meetings',
+    'implementation': r'implement(?:ed|ing)|cutover|software rollout',
+    'consulting': r'consultant|advised .{0,45}(?:customers|clients)|implementation.{0,220}presented.{0,130}hospital leadership',
+    'customer success': r'client success|customer adoption|customer retention|(?:customer|hospital) implementation.{0,350}(?:resolve|training|end users)',
+    'account management': r'account manager|managed .{0,45}(?:accounts|client relationships)|owned .{0,35}(?:renewals|book of business)',
+    'saas': r'software as a service|subscription based software|cloud hosted (?:software|platform)',
+    'project management': r'project manager|led .{0,50}implementation',
+    'stakeholder management': r'briefed leadership|presented .{0,120}leadership|stakeholder engagement',
+    'healthcare': r'hospitals?|clinical staff|electronic health records?',
+    'communication': r'presented|briefed leadership|presentations?',
+    'data visualization': r'power bi dashboards|tableau dashboards',
+}
+ALIASES = {'client facing': 'customer facing', 'client success': 'customer success',
+           'software as a service': 'saas', 'account manager': 'account management',
+           'project manager': 'project management', 'microsoft excel': 'excel',
+           'apis': 'api', 'stakeholder engagement': 'stakeholder management'}
+
+
+def concept(label):
+    term = normalize(label).strip()
+    return ALIASES.get(term, term)
+
+
+def support(label, candidate):
+    term = concept(label)
+    if normalize(label) in candidate.text or f' {term} ' in candidate.text:
+        exact = next((v for text, v in candidate.indexed if f' {term} ' in text or normalize(label) in text), label)
+        return short_excerpt(exact)
+    pattern = RELATED.get(term)
+    if pattern:
+        for text, value in candidate.indexed:
+            if match := re.search(r'\b(?:' + pattern + r')\b', text):
+                start = value.rfind(' ', 0, max(0, match.start() - 45)) + 1
+                return 'Related experience: ' + short_excerpt(value[start:], 210)
+    return None
+
+
+def company_line(job):
+    name = re.escape(job.get('company') or '')
+    intro = re.compile(rf"^(?:{name}|we) (?:is (?:an?|the)|are (?:an?|the)|builds?|develops?|provides?|"
+                       r"helps?|makes?|creates?|offers?|operates?|powers?|connects?|delivers?|enables?|is building)\b", re.I)
+    for raw in re.split(r'\n|(?<=[.!?])\s+', job.get('description') or ''):
+        line = tidy(raw)
+        if intro.search(line) and len(line.split()) >= 6 and not re.search(
+                r'equal opportunity|employer|hiring|seeking|looking for|on behalf|team of|great place|honoree|award.winning workplace', line, re.I):
+            return short_excerpt(line, 110)
+    return ''
 
 
 IGNORE = re.compile(
@@ -74,22 +137,20 @@ SPLIT_OPTION = re.compile(r"[,;]\s*(?:preferably|ideally|bonus|nice to have)\b",
 def qualifications(line, section, chips, candidate):
     if IGNORE.search(line):
         return
-    if re.search(r'\b(?:across|alongside|with) .{0,100}\bteams?\b', line, re.I):
-        return
     split = SPLIT_OPTION.search(line)
     optional = section == 'preferred' or OPTION.search(line) or _PREFERRED.search(line)
-    terms = sorted((m for pattern in (_SKILL, EXTRA) for m in pattern.finditer(line)), key=lambda m: m.start())
+    terms = sorted((m for pattern in (_SKILL, EXTRA) for m in pattern.finditer(line)), key=lambda m: (m.start(), -len(m[0])))
     for start, labels in alternatives(line, terms):
         label = ' or '.join(labels)
-        key = normalize(label)
+        key = concept(label)
         preferred = (start > split.start() if split else bool(optional)) or section == 'preferred'
         if key in chips and (preferred or not chips[key][0]):
             continue
-        matched = next((term for term in labels if normalize(term) in candidate.text), None)
+        matched = next((reason for term in labels if (reason := support(term, candidate))), None)
         chips[key] = (preferred, dict(
             label=label, status='matched' if matched else 'gap',
             evidence=short_excerpt(line[max(0, start - 90):]),
-            reason=f'Your profile mentions {matched}.' if matched else 'No matching profile evidence.'))
+            reason=matched or 'No matching profile evidence.'))
 
 
 def alternatives(line, terms):
@@ -125,14 +186,14 @@ def alternatives(line, terms):
 
 def extract(job, candidate):
     section = None
-    duties, chips = [], {}
+    duties, chips, implied = [], {}, {}
     description = job.get('description') or ''
     for raw in re.split(r'\n|(?<!i\.e\.)(?<!e\.g\.)(?<=[.!?])\s+|[•●·]', description):
         line = tidy(raw)
         if not line:
             continue
         header, _, body = line.partition(':')
-        header = header.strip('“”"')
+        header = header.strip('“”"?!')
         match = HEADER.match(header) if len(header) <= 70 else None
         if match and (match.end() == len(header) or header.lower().startswith('what we')
                       or match.lastgroup != 'required' and len(header.split()) <= 7 and not header.endswith('.')):
@@ -143,8 +204,11 @@ def extract(job, candidate):
         noise = NOISE.search(line)
         if noise and not re.search(r'years? of experience', line, re.I):
             continue
-        if section in ('required', 'preferred') or CUE.search(line) or _PREFERRED.search(line) or OPTION.search(line):
+        if (section in ('required', 'preferred') or CUE.search(line)
+                or _PREFERRED.search(line) or OPTION.search(line)):
             qualifications(line, section, chips, candidate)
+        elif section == 'duties' and ACTION.search(line) and not line.lower().startswith('you'):
+            qualifications(line, section, implied, candidate)
         if len(line.split()) < 5 or noise or re.search(r'you(?: will|.ll)$', line, re.I):
             continue
         if section in ('required', 'preferred') and not ROLE.search(line):
@@ -154,14 +218,32 @@ def extract(job, candidate):
             duties.append((int(bool(action)) + int(section == 'duties'), line))
     duties.sort(key=lambda item: -item[0])
     sentences = list(dict.fromkeys(line.rstrip('.;') for _, line in duties))
-    brief = short_excerpt('. '.join(sentences[:2]) + '.', 240) if sentences else ''
+    brief = short_excerpt('. '.join(sentences[:2]) + '.', 175) if sentences else ''
     required = [c for optional, c in chips.values() if not optional][:8]
+    if not required:
+        required = [chip for key, (_, chip) in implied.items() if key not in chips][:8]
     preferred = [c for optional, c in chips.values() if optional][:5]
     return brief, required, preferred
 
 
-def grade(job, candidate):
+def grade(job, candidate, cached=None):
     brief, required, preferred = extract(job, candidate)
+    company = company_line(job)
+    if cached:
+        company = cached.get('company_summary') or company
+        brief = cached.get('role_summary') or brief
+
+        def rematch(chip):
+            term = concept(chip['label'])
+            if cached.get('fit_key') == candidate.key and term not in ('saas', 'account management'):
+                return chip
+            reason = next((r for label in chip['label'].split(' or ') if (r := support(label, candidate))), None)
+            return dict(chip, status='matched' if reason else 'gap', reason=reason or 'No matching profile evidence.')
+
+        required = [rematch(c) for c in cached.get('required_skills', [])] or required
+        preferred = [rematch(c) for c in cached.get('preferred_skills', [])] or preferred
+        mandatory = {concept(c['label']) for c in required}
+        preferred = [c for c in preferred if concept(c['label']) not in mandatory]
     title = set(re.findall(r'\w{3,}', job.get('title', '').lower())) - {
         'the', 'and', 'for', 'remote', 'senior', 'junior', 'staff', 'principal'}
     role = sum(f' {word} ' in candidate.text for word in title) / max(1, len(title))
@@ -174,18 +256,21 @@ def grade(job, candidate):
     if minimum and candidate.years is not None:
         signals.extend([min(1, candidate.years / minimum)] * 2)
     score = round(100 * sum(signals) / len(signals))
-    return score, dict(fit_key=candidate.key, brief=brief or 'See the posting for role duties.',
+    return score, dict(fit_key=candidate.key, company_summary=company, role_summary=brief,
+                       brief=brief or 'See the posting for role duties.',
                        required_skills=required, preferred_skills=preferred)
 
 
 def refresh_fit(store, scope, search_id, candidate):
     with store.db() as db:
-        rows = db.execute("""SELECT id,posting,assessment FROM finder_jobs WHERE scope=? AND search_id=?
+        rows = db.execute("""SELECT f.id, posting, assessment, c.payload AS cached FROM finder_jobs f
+            LEFT JOIN records c ON c.scope=f.scope AND c.kind='card_extraction' AND c.id=f.canonical_url
+            WHERE f.scope=? AND search_id=?
             AND (overall IS NULL OR json_extract(assessment,'$.fit_key') <> ?)""",
             (scope, search_id, candidate.key)).fetchall()
     updates = []
     for row in rows:
-        score, details = grade(json.loads(row['posting']), candidate)
+        score, details = grade(json.loads(row['posting']), candidate, json.loads(row['cached'] or 'null'))
         updates.append((score, score, json.dumps(details), scope, row['id'], row['assessment']))
     if updates:
         with store.db() as db:

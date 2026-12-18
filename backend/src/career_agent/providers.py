@@ -61,7 +61,7 @@ def create_provider(store, scope, run_id, **options):
 
 def forces_tool(stage):
     return (stage or '').startswith('finder_judge/') or stage in (
-        'interview', 'finder_rewrite', 'rubric', 'resume_gate', 'profile_import', 'structured_writing',
+        'card_extract', 'interview', 'finder_rewrite', 'rubric', 'resume_gate', 'profile_import', 'structured_writing',
         'writing_review', 'writing_revision', 'application_answer_judgment', 'application_navigation',
     )
 
@@ -128,7 +128,7 @@ class PaidProvider:
         args, cache_write = self.request(messages, tools, system, stage, search_uses, meta)
         # Finder's job records own the posting text. Keep it out of the event stream.
         trace_args = {k: v for k, v in args.items() if k not in ('messages', 'input', 'contents') or not finder_judge}
-        if stage == 'interview':
+        if stage in ('interview', 'card_extract'):
             trace_args = {}
         self.store.event(self.scope, self.run_id, "model_request", {**meta, **trace_args})
         # Token counting estimates the complete request, including tool schemas.
@@ -178,7 +178,7 @@ class PaidProvider:
                     self.store.settle(self.scope, charge, 0)
                     self.store.event(self.scope, self.run_id, 'request_error', {**meta, 'error_type': 'RateLimitError'})
                     raise limited from None
-                retry = attempt == 1 and (limited is not None or type(exc).__name__ in transient)
+                retry = stage != 'card_extract' and attempt == 1 and (limited is not None or type(exc).__name__ in transient)
                 self.store.event(self.scope, self.run_id, "request_error", {**meta, "phase": "generation", "error_type": type(exc).__name__,
                     "latency_ms": round((time.monotonic() - started) * 1000), "cost_status": "unknown; reservation retained",
                     "attempt": attempt, "will_retry": retry})
@@ -202,7 +202,7 @@ class PaidProvider:
         if finder_judge:
             from .finder.model import judge_response_trace
             response_trace = judge_response_trace(blocks)
-        elif stage == 'interview':
+        elif stage in ('interview', 'card_extract'):
             response_trace = {}
         else:
             response_trace = {'blocks': blocks}

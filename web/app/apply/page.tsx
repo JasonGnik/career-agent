@@ -101,6 +101,17 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const searching = ['running', 'queued'].includes(data?.finder_run?.status ?? '');
   const cards = filtered(all, selected);
   const summary = cards.find(item => item.finder_id === selectedId) ?? (retrying == null ? cards[0] : undefined);
+  const activeId = summary?.has_form !== undefined && !summary.offline ? summary.finder_id : undefined;
+  useEffect(() => {
+    if (!activeId) return;
+    let active = true;
+    api<{changed: boolean}>(`/apply-deck/${activeId}/extract`, {method: 'POST'}).then(result => {
+      if (!active || !result.changed || deciding.current) return;
+      setSelectedId(activeId);
+      void refresh();
+    }).catch(() => {}); // The local brief and fit remain available offline.
+    return () => {active = false;};
+  }, [activeId, refresh]);
   const position = summary ? cards.indexOf(summary) + 1 : 0;
   const card = summary?.has_form === undefined ? summary :
     detail?.finder_id === summary.finder_id && detail.version === summary.version ? detail : undefined;
