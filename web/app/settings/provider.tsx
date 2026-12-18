@@ -10,6 +10,9 @@ const dashboards = {
 };
 
 export type Settings = {
+  answer_provider?: 'anthropic' | 'meta';
+  answer_effort?: 'low' | 'medium';
+  meta_model_key_set?: boolean;
   model: string;
   codex_available: boolean;
   model_provider: keyof typeof providers | null;
@@ -71,6 +74,7 @@ type SignIn = { provider: BrowserProvider; id: string; url: string };
 type SignInStart = { status: 'signed_in' } | ({ status: 'pending' } & Omit<SignIn, 'provider'>);
 
 export function ProviderForm({ settings, onSettings }: { settings: Settings; onSettings: (result: Settings) => void }) {
+  const [answerProvider, setAnswerProvider] = useState(settings.answer_provider ?? 'anthropic');
   const [provider, setProvider] = useState(settings.model_provider);
   const [busy, setBusy] = useState<'test' | 'save' | 'connect'>();
   const [feedback, setFeedback] = useState<Feedback>();
@@ -132,7 +136,9 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
     const changes: Record<string, string | number> = {};
     for (const [key, value] of new FormData(form)) {
       if (typeof value !== 'string' || !value.trim()) continue;
-      if (action !== 'save' && key !== 'model_provider' && !key.endsWith('_api_key')) continue;
+      if (action !== 'save' && key !== 'model_provider' && key !== apiProvider + '_api_key') continue;
+      if (key === 'answer_provider' && value === (settings.answer_provider ?? 'anthropic')) continue;
+      if (key === 'answer_effort' && value === (settings.answer_effort ?? 'low')) continue;
       changes[key] = key.endsWith('_usd') || key.endsWith('_rate') ? Number(value) : value.trim();
     }
     setBusy(action === 'test' || action === 'save' ? action : 'connect');
@@ -237,6 +243,29 @@ export function ProviderForm({ settings, onSettings }: { settings: Settings; onS
       <details>
         <summary>Models and spending limits</summary>
         <p>{apiProvider === 'anthropic' ? settings.model : apiProvider ? settings[`${apiProvider}_model`] : 'Your CLI uses your account limits.'}</p>
+        <div className="settings-fields">
+          <label>Review answer provider
+            <select name="answer_provider" disabled={locked('answer_provider')} value={answerProvider}
+              onChange={e => setAnswerProvider(e.target.value === 'meta' ? 'meta' : 'anthropic')}>
+              <option value="anthropic">Claude Haiku 5.5</option>
+              <option value="meta">Meta Muse Ember 1.1</option>
+            </select>
+          </label>
+          <p>Review sends your profile, saved facts, résumé, interview answers and form questions to this provider. Saved facts can include your birth date.</p>
+          {answerProvider === 'meta' ? <>
+            <label>Meta API key
+              <input name="meta_model_api_key" type="password" autoComplete="new-password"
+                disabled={locked('meta_model_api_key')} placeholder={settings.meta_model_key_set ? 'Set' : 'Paste key'} />
+            </label>
+            <label>Reasoning effort
+              <select name="answer_effort" disabled={locked('answer_effort')} defaultValue={settings.answer_effort ?? 'low'}>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+              </select>
+            </label>
+          </> : <p>{settings.anthropic_key_set ? 'Uses your saved Anthropic API key.' :
+            'Save an Anthropic API key above to enable Haiku for Review.'}</p>}
+        </div>
         <p>The app uses $1 per run and $10 total by default for API providers.</p>
         <div className="settings-pair">
           {dollars('run_cap_usd', 'Per run')}
