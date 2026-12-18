@@ -322,6 +322,12 @@ def requisition_answer_key(field, company, requisition):
     return label_key(f'{normalize(company)}\n{requisition}\n{q}\n{question_context(field)}')
 
 
+def screening_country(field, country):
+    if not country and normalize(field.section) in ('work authorization - usa', 'work authorization - us'):
+        return 'United States'
+    return country
+
+
 def eligibility_key(field, company, country):
     if (field.type not in ('boolean', 'single_select', 'text', 'textarea') or field.survey
             or field.file_upload or question_context(field).rstrip(' .…') not in ('', 'select', 'choose one')
@@ -827,8 +833,7 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
     workplace = workplace_answer(field, q, job, profile or {}, cfg) if cfg and ats != 'workday' else None
     if explicit and not workplace and (explicit.value or explicit.reason != 'Needs your answer: no unique matching option.'):
         return explicit
-    if not country and normalize(field.section) in ('work authorization - usa', 'work authorization - us'):
-        country = 'United States'
+    country = screening_country(field, country)
     legal_key = eligibility_key(field, company, country)
     memory = memories.get(answer_key(legal_key)) if legal_key else None
     sponsorship = legal_key and legal_key.startswith('visa_sponsorship:')
@@ -1910,7 +1915,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                                        'profile.street_address', 'profile.project_management_certified', 'profile.experience_years') or citizen_source or
                             source == 'profile.education' and (field.section != 'Education' or ashby_education_part(field)) or
                             source == 'answer memory' and _eligibility_scope(normalize(field.label), job['company']))
-            is_eligibility = eligibility_key(contextual_eligibility(field, profile), job['company'], country)
+            is_eligibility = eligibility_key(contextual_eligibility(field, profile), job['company'],
+                                             screening_country(field, country))
             if (stored.get('value') and not stored.get('needs_review')
                     and stored.get('source') not in ('answer memory', 'standard answer')
                     and not (is_eligibility or refresh_fact or screen)):
