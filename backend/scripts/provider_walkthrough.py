@@ -259,6 +259,10 @@ def walkthrough(page, store, evidence, flow):
     for label, value in [('Street address', '1 Example Road'), ('Home city', 'Chicago'), ('Home state', 'IL'),
                          ('Postal code', '60601'), ('Home country', 'United States'), ('Work countries', 'United States')]:
         page.get_by_label(label, exact=True).fill(value)
+    advance('Which personal details')
+    page.get_by_label('GPA', exact=True).fill('3.45')
+    advance('Have you been convicted')
+    advance('Which rules should Review use')
     advance('How many years of experience')
     expect(page.get_by_label('Years of experience')).to_have_value('2')
     advance('How many people', 'None')
@@ -279,7 +283,8 @@ def walkthrough(page, store, evidence, flow):
         shot('02-letter')
         click('Confirm template')
         expect(page.get_by_role('dialog')).to_be_hidden()
-    for topic in ('gender', 'race', 'ethnicity', 'Hispanic or Latino', 'protected veteran', 'disability'):
+    for topic in ('pronouns', 'gender', 'race', 'ethnicity', 'Hispanic or Latino', 'protected veteran',
+                  'military spouse', 'transgender', 'sexual orientation', 'education level', 'disability'):
         advance(topic)
     click('Review profile')
     expect(page.get_by_role('heading', name='Review your profile')).to_be_visible()

@@ -164,12 +164,13 @@ export function FieldEditor({ data, id, save, close, busy }: {
             {titles && <p>Enter one title per line.</p>}
             <textarea aria-label={label} placeholder={titles ? 'One title per line' : 'Separate items with commas'}
               value={list} onChange={event => change(event.target.value)} />
-          </> : id === 'start_date' ?
+          </> : id === 'start_date' || id === 'date_of_birth' ?
             <input type="date" required aria-label={label} value={String(value ?? '')} onChange={event => change(event.target.value)} />
           : <textarea aria-label={label} required value={String(value ?? '')} onChange={event => change(event.target.value)} />}
       <div className="intake-actions">
         <button type="submit" className="primary-button" disabled={value == null && kind !== 'list'}>Save answer</button>
-        {data.resume_fields?.includes(id) && <button type="button" onClick={() => save(null)}>Remove answer</button>}
+        {(data.resume_fields?.includes(id) || (value != null && (id.startsWith('eeo_') || id === 'linkedin_url' ||
+          field.group === 'Application answers' && id !== 'address_type'))) && <button type="button" onClick={() => save(null)}>Remove answer</button>}
         {data.edited?.includes(id) && <button type="button" onClick={() => save(null)}>Reset answer</button>}
         <button type="button" onClick={close}>Cancel</button>
       </div>

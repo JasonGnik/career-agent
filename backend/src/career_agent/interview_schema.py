@@ -27,6 +27,8 @@ LABELS = {
     'ranking.order': 'Ranking order',
 }
 DEFAULT_RULES = {
+    **{key: (True, description) for key, (_, description) in application_intake.RULES.items()},
+    'address_type': ('Home', 'Use a residential address.'),
     'travel.read_range_as': ('low_end', 'Finder compares the lower end of a travel range with your limit.'),
     'years.read_range_as': ('low_end', 'Use the minimum experience the employer accepts.'),
     'levels.family_limits': ([], 'Use the same levels for every role unless you set exceptions.'),

@@ -9,9 +9,9 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 from zoneinfo import ZoneInfo
-from pydantic import Field, field_validator
+from pydantic import Field, StrictBool, field_validator
 from .models import StrictModel
 from .search_policy import posting_identity
 from .store import now, ident
@@ -33,6 +33,20 @@ TRANSITIONS = {
 class AnnualSalary(StrictModel):
     amount: int = Field(ge=0)
     currency: str = Field(pattern=r'^[A-Z]{3}$')
+
+
+class AnswerPreferences(TypedDict, total=False):
+    willing_any_location: StrictBool
+    accept_compensation: StrictBool
+    agree_acknowledgements: StrictBool
+    no_referrals: StrictBool
+    no_conflicts: StrictBool
+    draft_unverified: StrictBool
+    criminal_history: StrictBool
+    gpa: str
+    preferred_name: str
+    languages: str
+    address_type: str
 
 
 class ApplicationProfile(StrictModel):
@@ -67,6 +81,7 @@ class ApplicationProfile(StrictModel):
     work_countries: list[str] | None = Field(default=None, max_length=50)
     work_authorization: dict[str, bool] = Field(default_factory=dict, max_length=50)
     visa_sponsorship: dict[str, bool] = Field(default_factory=dict, max_length=50)
+    answer_preferences: AnswerPreferences = Field(default_factory=dict)
     eeo: dict[str, str] = Field(default_factory=dict, max_length=25)
     answers: dict[str, str] = Field(default_factory=dict, max_length=40)
 

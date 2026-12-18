@@ -4,7 +4,7 @@ import { AnimatePresence, motion, MotionConfig, useIsPresent, useReducedMotion }
 import { api } from '../api';
 import type { Intake } from './intake-fields';
 import { Letter, Pace, Pay, Recency, Roles, Start, Travel, spring } from './animated';
-import { Choice, Inputs, Locations, Quote, type Control } from './choices';
+import { Choice, Inputs, Locations, Quote, StandingAnswers, type Control } from './choices';
 import './tap.css';
 
 type Step = {
@@ -32,6 +32,10 @@ const steps: Step[] = [
   { id: 'has_restrictive_agreement', title: 'Do you have a noncompete or nonsolicitation agreement?', optional: true },
   { id: 'legal_name', title: 'How can employers reach you?', inputs: ['legal_name', 'email', 'phone', 'phone_country', 'phone_country_code'] },
   { id: 'city', title: 'What’s your home address?', inputs: ['street_address', 'city', 'state', 'postal_code', 'country', 'work_countries'] },
+  { id: 'linkedin_url', title: 'Which personal details should we reuse?', optional: true,
+    inputs: ['linkedin_url', 'preferred_name', 'date_of_birth', 'gpa', 'languages', 'address_type'] },
+  { id: 'criminal_history', title: 'Have you been convicted of a crime?', optional: true },
+  { id: 'willing_any_location', title: 'Which rules should Review use?', control: StandingAnswers },
   { id: 'years.experience', title: 'How many years of experience do you have?', inputs: ['years.experience'] },
   { id: 'management_experience', title: 'How many people have you managed?', optional: true },
   { id: 'degree.held', title: 'What’s your highest completed degree?' },
@@ -39,11 +43,16 @@ const steps: Step[] = [
   { id: 'posting_age', title: 'How recent should the postings be?', control: Recency },
   { id: 'picks', title: 'How many jobs do you want to review?', control: Pace, defaults: { picks: 10, period: 'week' } },
   { id: 'cover_letters', title: 'Use this letter for each job?', control: Letter },
+  { id: 'eeo_pronouns', title: 'What pronouns do you use?', optional: true },
   { id: 'eeo_gender', title: 'What’s your gender?', optional: true },
   { id: 'eeo_race', title: 'What’s your race?', optional: true },
   { id: 'eeo_ethnicity', title: 'What’s your ethnicity?', optional: true },
   { id: 'eeo_hispanic_or_latino', title: 'Are you Hispanic or Latino?', optional: true },
   { id: 'eeo_veteran', title: 'Are you a protected veteran?', optional: true },
+  { id: 'eeo_veteran_spouse', title: 'Are you a military spouse?', optional: true },
+  { id: 'eeo_transgender', title: 'Do you identify as transgender?', optional: true },
+  { id: 'eeo_sexual_orientation', title: 'What’s your sexual orientation?', optional: true },
+  { id: 'eeo_education', title: 'What education level should voluntary surveys report?', optional: true },
   { id: 'eeo_disability', title: 'Do you have a disability or a history of one?', optional: true },
 ];
 
@@ -101,7 +110,8 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
   const reduced = useReducedMotion();
   const path = interviewPath(data, { ...data.values, ...edits });
   const index = Math.max(0, path.findIndex(s => s.id === data.tap_step));
-  const { id, title, inputs, control: Widget, defaults, optional } = path[index];
+  const { id, title, control: Widget, defaults, optional } = path[index];
+  const inputs = path[index].inputs?.filter(key => data.fields[key]);
   const values = { ...defaults, ...data.values, ...edits };
   const control = { data: { ...data, values }, set: (patch: Intake['values']) => edit(prev => ({ ...prev, ...patch })) };
   const singlePick = !Widget && !inputs && !optional && ['boolean', 'choice'].includes(data.fields[id]?.kind);
@@ -218,6 +228,11 @@ export function Interview({ data, update }: { data: Intake; update: (data: Intak
               </>}
             {id === 'willing_to_relocate' && values.willing_to_relocate === false && places.includes('anywhere') &&
               <p role="alert">Go back and replace Anywhere with the places you can work without moving.</p>}
+            {id.startsWith('eeo_') && <button type="button" className="text-action" disabled={!!busy}
+              onClick={() => send('review', { answers: Object.fromEntries(path.slice(index)
+                .filter(step => step.id.startsWith('eeo_')).map(step => [step.id, 'Decline to answer'])) })}>
+              Decline this and remaining disclosures
+            </button>}
             {id.startsWith('eeo_') && <small>Optional. Skipping keeps any answers you already saved.</small>}
             {optional && !id.startsWith('eeo_') && <small>Optional · Next skips this question.</small>}
           </CurrentQuestion>

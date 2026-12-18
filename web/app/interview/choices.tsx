@@ -6,6 +6,11 @@ import type { Intake } from './intake-fields';
 export type Control = { data: Intake; set: (values: Intake['values']) => void };
 const yesNo = { yes: 'Yes', no: 'No' };
 const eeo: Record<string, string[]> = {
+  eeo_pronouns: ['She/her', 'He/him', 'They/them', 'She/they', 'He/they'],
+  eeo_transgender: ['Yes', 'No'],
+  eeo_veteran_spouse: ['Yes', 'No'],
+  eeo_sexual_orientation: ['Straight', 'Gay', 'Lesbian', 'Bisexual', 'Asexual', 'Pansexual', 'Queer'],
+  eeo_education: ['High school', 'Some college', 'Associate', 'Bachelor’s', 'Master’s', 'Doctorate'],
   eeo_gender: ['Female', 'Male', 'Non-binary', 'Another gender'],
   eeo_race: ['American Indian or Alaska Native', 'Asian', 'Black or African American', 'Native Hawaiian or Other Pacific Islander', 'White', 'Two or more races'],
   eeo_ethnicity: ['Hispanic or Latino', 'Not Hispanic or Latino'],
@@ -55,6 +60,18 @@ export function Choice({ data, set, id }: Control & { id: string }) {
       }
       set(edits);
     }} />
+  </>;
+}
+
+export function StandingAnswers({ data, set }: Control) {
+  const rules = Object.entries(data.fields).filter(([, field]) => field.group === 'Standing answers');
+  return <>
+    <p>Selected rules apply across jobs. Turn off any you want to handle individually.</p>
+    {rules.map(([key, field]) => <div className="tap-options" key={key}>
+      <button type="button" data-pick className="pill" aria-pressed={Boolean(data.values[key])}
+        onClick={() => set({ [key]: !data.values[key] })}>{field.label}</button>
+      <small>{field.description}</small>
+    </div>)}
   </>;
 }
 
@@ -122,7 +139,7 @@ export function Inputs({ data, set, ids }: Control & { ids: string[] }) {
       onClick={() => set({ country: 'United States', work_countries: 'United States' })}>I live and work in the US</button>}
     <div className="tap-grid">{ids.map(id => {
       const field = data.fields[id];
-      const type = field.kind === 'number' ? 'number' : id === 'phone' ? 'tel' : id === 'email' ? 'email' : 'text';
+      const type = field.kind === 'number' ? 'number' : id === 'phone' ? 'tel' : id === 'email' ? 'email' : id === 'date_of_birth' ? 'date' : 'text';
       return <label key={id}>{field.label}
         <input type={type} autoComplete={autocomplete[id]} value={String(data.values[id] ?? '')}
           min={field.min} max={field.max} step={field.step} onChange={event => {

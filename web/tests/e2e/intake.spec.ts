@@ -355,3 +355,34 @@ test('skip remaining disclosures preserves existing values without inventing ans
   expect(posts).toEqual([{edits: {}, tap_step: 'review'}]);
   expect(draft.values).toEqual({eeo_veteran: 'Decline to answer'});
 });
+
+test('personal facts, rule opt-out and bulk disclosure decline survive reload', async ({page}) => {
+  const {draft} = await setup(page);
+  const personal = ['linkedin_url', 'preferred_name', 'date_of_birth', 'gpa', 'languages', 'address_type'];
+  const rule = { ...contact, group: 'Standing answers', kind: 'boolean' } as const;
+  draft.fields = {
+    ...Object.fromEntries(personal.map(label => [label, { ...contact, label }])),
+    willing_any_location: { ...rule, label: 'Any location' },
+    agree_acknowledgements: { ...rule, label: 'Consent' },
+    eeo_pronouns: { ...contact, label: 'Pronouns' },
+    eeo_gender: draft.fields.eeo_gender,
+  };
+  draft.values = {willing_any_location: true, agree_acknowledgements: true};
+  draft.tap_step = 'linkedin_url';
+  draft.missing = [];
+  await page.goto('/interview');
+  await page.getByLabel('linkedin_url').fill('https://example.test/me');
+  await page.getByLabel('date_of_birth').fill('1990-05-12');
+  await page.getByLabel('gpa').fill('3.25');
+  await click(page, 'Next');
+  await click(page, 'Consent');
+  await click(page, 'Next');
+  await click(page, 'Decline this and remaining disclosures');
+  await expect(page.getByRole('heading', { name: 'Review your profile' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Consent No' })).toBeVisible();
+  expect(draft.values).toEqual({
+    willing_any_location: true, agree_acknowledgements: false, linkedin_url: 'https://example.test/me',
+    date_of_birth: '1990-05-12', gpa: '3.25', eeo_pronouns: 'Decline to answer', eeo_gender: 'Decline to answer',
+  });
+});
