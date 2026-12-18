@@ -171,6 +171,7 @@ def test_menu_proof_uses_the_requested_fact_only():
     assert menu(travel, ['Yes', 'No'], facts).answer == 'No'
     assert not menu(travel, ['Yes'], facts)
     assert not menu(travel, ['Yes', 'No'], {'criteria.travel_limit': False})
+    assert not menu(travel, ['Yes', 'No'], {'criteria.travel_limit': -1})
     assert menu('Field of study', ['Business', 'Arts'], facts).answer == 'Business'
     assert not menu('Field of study', ['Business', 'Arts'], {**facts, 'education.b.degree': 'History'})
     assert not menu('Field of study', ['Business', 'Business & Management'], facts)
@@ -181,6 +182,7 @@ def test_residence_requires_the_actual_country_and_respects_exclusions():
     label = 'Please confirm where you are located?.'
     options = ['Oregon (excluding Salem)', 'Other-US']
     assert menu(label, options, facts).answer == 'Other-US'
+    assert not menu(label, [options[0], 'Other-us', 'Salem, OR'], facts)
     assert not menu(label, options, {'identity.state': 'OR', 'identity.country': 'US'})
     assert menu('Are you located in the United States?', ['Yes', 'No'], facts, text='Yes', ids=facts)
     assert not menu('Are you located in Canada?', ['Yes', 'No'], facts, text='Yes', ids=facts)
