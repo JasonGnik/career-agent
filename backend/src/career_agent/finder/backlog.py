@@ -146,7 +146,10 @@ class Backlog:
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             columns = {row['name']: row for row in db.execute('PRAGMA table_info(finder_jobs)')}
-            migrate = columns and ('search_id' not in columns or columns['tier']['notnull'])
+            # Run history and stale review tabs can still refer to a cleared job's ID.
+            schema = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='finder_jobs'").fetchone()
+            migrate = schema and ('search_id' not in columns or columns['tier']['notnull']
+                                  or 'AUTOINCREMENT' not in schema[0].upper())
             active_company = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='index' AND name='finder_active_company'").fetchone()
             triggers = []
@@ -155,7 +158,7 @@ class Backlog:
                     "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name='finder_jobs'")]
                 db.execute('ALTER TABLE finder_jobs RENAME TO finder_jobs_legacy')
             db.execute("""CREATE TABLE IF NOT EXISTS finder_jobs (
-                id INTEGER PRIMARY KEY, scope TEXT NOT NULL, run_id TEXT NOT NULL,
+                id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, run_id TEXT NOT NULL,
                 search_id TEXT NOT NULL DEFAULT 'default',
                 canonical_url TEXT NOT NULL, company_key TEXT NOT NULL, route TEXT NOT NULL,
                 posting TEXT NOT NULL, tier TEXT, score INTEGER, reason TEXT, created_at TEXT NOT NULL,

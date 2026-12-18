@@ -322,6 +322,7 @@ class Store:
             from .apply_deck import _card, transition
             from .autonomy import ACTIVE_FILL
             for row in db.execute("""SELECT * FROM runs WHERE status='interrupted'
+                    AND json_extract(payload,'$.cleared_at') IS NULL
                     AND json_extract(payload,'$.agent')='apply_deck'"""):
                 task = json.loads(row['payload'])
                 card = _card(db, row['scope'], task['finder_id'])

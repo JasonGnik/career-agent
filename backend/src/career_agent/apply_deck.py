@@ -97,6 +97,53 @@ def _card(db, scope, job_id):
     return json.loads(row[0])
 
 
+def clearable_ids(db, scope, search_id):
+    unapproved = [*PENDING_REVIEW, 'closed', 'rejected_by_user']
+    return [row[0] for row in db.execute("""
+        SELECT f.id FROM finder_jobs f
+        WHERE f.scope=? AND f.search_id=? AND f.status!='applied'
+        AND NOT EXISTS (
+            SELECT 1 FROM records r WHERE r.scope=f.scope AND r.id='finder-'||f.id
+            AND r.kind IN ('application','apply_card','submission_attempt') AND (
+                r.kind='submission_attempt' OR json_extract(r.payload,'$.submitted_at') IS NOT NULL
+                OR json_extract(r.payload,'$.accepted_at') IS NOT NULL
+                OR json_extract(r.payload,'$.authorized_submit') OR json_extract(r.payload,'$.submit_clicked')
+                OR coalesce(json_extract(r.payload,'$.status'),'') NOT IN (SELECT value FROM json_each(?))
+            ))
+        """, (scope, search_id, json.dumps(unapproved)))]
+
+
+def clear_found_jobs(store, scope, search_id, confirmed_count):
+    """Forget a search's unapproved jobs without rewriting application history."""
+    with store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        ids = clearable_ids(db, scope, search_id)
+        if len(ids) != confirmed_count:
+            raise ValueError('Found jobs changed. Reload to review the new count.')
+        selection = dict(scope=scope, search=search_id, ids=json.dumps(ids), stamp=now())
+        runs = db.execute("""
+            UPDATE runs SET payload=json_set(payload,'$.cleared_at',:stamp),
+                status=CASE WHEN status='queued' AND json_extract(payload,'$.agent')!='finder'
+                            THEN 'interrupted' ELSE status END
+            WHERE scope=:scope AND json_extract(payload,'$.cleared_at') IS NULL AND (
+                (json_extract(payload,'$.agent')='finder'
+                 AND coalesce(json_extract(payload,'$.search_id'),'default')=:search)
+                OR (json_extract(payload,'$.agent') IN ('apply_deck','draft_answers')
+                    AND json_extract(payload,'$.finder_id') IN (SELECT value FROM json_each(:ids))))
+            RETURNING status""", selection)
+        if any(row[0] in ('queued', 'running') for row in runs):
+            raise ValueError('Wait for the current search or preparation to finish, then try again.')
+        db.execute("DELETE FROM records WHERE scope=? AND kind='settings' AND id=?",
+                   (scope, setting_key('finder_pool', search_id)))
+        db.execute("""DELETE FROM records WHERE scope=:scope AND kind='apply_card'
+            AND id IN (SELECT 'finder-'||value FROM json_each(:ids))""", selection)
+        db.execute("""DELETE FROM weekly_picks WHERE scope=:scope
+            AND finder_id IN (SELECT value FROM json_each(:ids))""", selection)
+        db.execute("""DELETE FROM finder_jobs WHERE scope=:scope AND search_id=:search
+            AND id IN (SELECT value FROM json_each(:ids))""", selection)
+        return len(ids)
+
+
 def search_cards(db, scope, search_id):
     rows = db.execute("""SELECT r.id,r.payload,r.created_at FROM records r
         LEFT JOIN finder_jobs f ON f.scope=r.scope AND f.id=json_extract(r.payload,'$.finder_id')
@@ -241,6 +288,7 @@ def daily_capacity_used(db, scope, target, today, search_id=DEFAULT_SEARCH):
         SELECT json_extract(payload,'$.finder_id') AS finder_id, min(unixepoch(created_at)) AS first_prep
         FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='apply_deck'
           AND json_extract(payload,'$.stage')='prepare'
+          AND json_extract(payload,'$.cleared_at') IS NULL
           AND coalesce(json_extract(payload,'$.offline'),0)=0
         GROUP BY json_extract(payload,'$.finder_id')
         HAVING first_prep >= ? AND first_prep < ?
@@ -273,6 +321,7 @@ def weekly_ids(db, scope, monday, search_id=DEFAULT_SEARCH):
         SELECT json_extract(payload,'$.finder_id') AS finder_id FROM runs
         WHERE scope=? AND json_extract(payload,'$.agent')='apply_deck'
           AND json_extract(payload,'$.stage')='prepare'
+          AND json_extract(payload,'$.cleared_at') IS NULL
           AND coalesce(json_extract(payload,'$.offline'),0)=0
           AND json_type(payload,'$.finder_id')='integer'
           AND json_extract(payload,'$.finder_id') NOT IN (
@@ -1521,6 +1570,7 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
     today = datetime.now(timezone.utc).date()
     labels = labels_for(store, scope)
     with store.db() as db:
+        clearable = len(clearable_ids(db, scope, search_id))
         cards = search_cards(db, scope, search_id)
         history = signals(db, scope, today, search_id)
         run = latest_run(db, scope, search_id)
@@ -1622,7 +1672,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
     unprepared = sum(job['status'] in ('new', 'saved') and not job['excluded'] and job['id'] not in prepared_ids
                      for job in found_jobs)
     counts = Counter(c['status'] for c in cards)
-    return dict(cards=cards, pipeline=pipeline, found_jobs=found_jobs, finder_run=dict(run) if run else None,
+    return dict(cards=cards, pipeline=pipeline, found_jobs=found_jobs, clearable_count=clearable,
+                finder_run=dict(run) if run else None,
                 weekly_review_ids=weekly_review_ids,
                 weekly=dict(monday=monday, found=len(pool) if pool is not None else unprepared + len(used),
                             picked=len(used), **target),

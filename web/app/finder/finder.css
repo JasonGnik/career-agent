@@ -226,3 +226,16 @@ p.plan-result { margin-top: 12px; }
   .plan-target { padding: 14px 16px; }
   .rv-stage:has(.search-plan) { padding: 12px 16px; }
 }
+
+.search-plan dialog {
+  margin: auto;
+  max-width: min(420px, 92vw);
+  padding: 24px;
+  color: var(--color-copy);
+  background: var(--color-surface);
+  border: 1px solid var(--color-control-border);
+}
+.search-plan dialog::backdrop { background: rgb(0 0 0 / 68%); }
+.search-plan dialog h2 { margin: 0 0 12px; color: var(--color-ink); }
+.search-plan dialog button { padding-inline: 16px; border: 1px solid var(--color-border); }
+.search-plan dialog button:last-child { color: var(--color-danger); }

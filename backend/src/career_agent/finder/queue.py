@@ -100,6 +100,7 @@ def latest_run(db, scope, search_id=DEFAULT_SEARCH):
     row = db.execute("""SELECT id,status,json_extract(payload,'$.pool_target') AS target_count
         FROM runs WHERE scope=? AND json_extract(payload,'$.agent')='finder'
         AND coalesce(json_extract(payload,'$.dry_run'),0)=0
+        AND json_extract(payload,'$.cleared_at') IS NULL
         AND coalesce(json_extract(payload,'$.search_id'),'default')=?
         ORDER BY created_at DESC, id DESC LIMIT 1""", (scope, search_id)).fetchone()
 

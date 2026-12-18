@@ -45,7 +45,8 @@ function Finder({searchId}: {searchId: string}) {
   const [run, setRun] = useState<FinderRun | null>(null);
   const [view, setView] = useState(emptyProgress);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<'search' | 'clear' | null>(null);
+  const [cleared, setCleared] = useState(0);
   const locked = useRef(false);
   const [retry, setRetry] = useState(0);
 
@@ -93,14 +94,24 @@ function Finder({searchId}: {searchId: string}) {
     const [loaded, current] = await Promise.all([api<FinderProfile>('/finder/profile'), api<FinderStatus>('/finder/status')]);
     setProfile(loaded); setStatus(current); setError('');
   }
+  async function clear(count: number) {
+    if (locked.current || runId) return;
+    locked.current = true; setPending('clear'); setError('');
+    try {
+      const result = await api<{cleared: number}>(searchPath(`/finder/backlog?confirmed_count=${count}`, searchId), {method: 'DELETE'});
+      setCleared(result.cleared); setRun(null); setDeck(undefined);
+      setDeck(await api<Deck>(searchPath('/apply-deck', searchId)));
+    } catch (err) { setError(errorText(err)); }
+    finally { locked.current = false; setPending(null); }
+  }
   async function find(next: FinderCriteria) {
     if (locked.current || runId || !status?.ready) return;
-    locked.current = true; setBusy(true); setError('');
+    locked.current = true; setPending('search'); setCleared(0); setError('');
     try {
       const started = await api<FinderRun>(searchPath('/finder/runs', searchId), { method: 'POST', body: JSON.stringify({criteria: next}) });
       setEditing(false); window.scrollTo(0,0); setCriteria(next); setRun(started); setView(emptyProgress());
     } catch (err) { setError(errorText(err)); }
-    finally { locked.current = false; setBusy(false); }
+    finally { locked.current = false; setPending(null); }
   }
   if (!options || !criteria || !status || !profile) {
     return <div className="rv-card" role="status">{error || 'Loading Finder…'} {error &&
@@ -109,12 +120,12 @@ function Finder({searchId}: {searchId: string}) {
 
   if (editing) {
     return <CriteriaForm criteria={criteria} options={options} profile={profile} onImport={refreshProfile}
-      searchId={searchId} status={status} busy={busy} onFind={find} error={error}
+      searchId={searchId} status={status} busy={!!pending} onFind={find} error={error}
       onBack={next => {setCriteria(next); setEditing(false); window.scrollTo(0,0);}} />;
   }
 
   return <SearchPlan criteria={criteria} options={options} run={run} view={view} deck={deck} searchId={searchId}
-    busy={busy} error={error}
+    pending={pending} cleared={cleared} clear={clear} error={error}
     warning={selectionWarning(criteria, !!profile.facts.length) || status.message || (!status.ready ? 'Live runs are disabled on this server.' : '')}
     edit={() => {setEditing(true); window.scrollTo(0,0);}} start={() => find(criteria)} />;
 }
