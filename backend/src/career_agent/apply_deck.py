@@ -1567,7 +1567,8 @@ def deck(store, scope, search_id=DEFAULT_SEARCH):
 
     def priority(card):
         job_id = card['finder_id']
-        return job_id in outside, review_sort_key({**card['job'], **scores[job_id]}, job_id, today)
+        job = {**card['job'], **scores[job_id]}
+        return review_sort_key(job, job_id, today, fit=job.get('overall'), outside=job_id in outside)
 
     cards.sort(key=priority)
     skipped.update(rejected)

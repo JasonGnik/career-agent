@@ -416,7 +416,7 @@ def test_weekly_review_includes_low_and_unscored_picks_in_deck_order(store, monk
                    posted_at=SUNDAY.isoformat(), overall=score)
         store.put(SCOPE, 'apply_card', f'finder-{i}', dict(finder_id=i, status=status, job=job))
     snapshot = apply_deck.deck(store, SCOPE)
-    assert snapshot['weekly_review_ids'] == [1, 2, 3]
+    assert snapshot['weekly_review_ids'] == [3, 1, 2]
 
 
 def office(db, job_id, location='Austin, TX', **fields):
