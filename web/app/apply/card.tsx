@@ -257,7 +257,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           <Button autoFocus disabled={factBusy} onClick={() => {toggle(panel); article.current?.focus();}}>
             ← Back to job <kbd>Esc</kbd>
           </Button>
-          <span>{panel === 'answers' ? 'Application answers' : panel === 'missing' ?
+          <span className={panel === 'missing' ? 'missing-facts' : undefined}>{panel === 'answers' ? 'Application answers' : panel === 'missing' ?
             `${missing} ${missing === 1 ? 'question' : 'questions'} to answer` : 'Job posting'}</span>
         </header>
         {panel === 'posting' ? <Posting card={card}/> : panel === 'missing' ?
@@ -320,7 +320,9 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
           {!!drafts.size && <small>{drafts.size === 1 ? '1 draft' : drafts.size + ' drafts'} · Review or edit</small>}
         </span>
       </Button>
-      <Button aria-pressed={panel === 'missing'} disabled={!missing} onClick={showMissing}>Missing facts · {missing} <kbd aria-hidden="true">M</kbd></Button>
+      <Button className={missing ? 'missing-facts' : undefined} aria-pressed={panel === 'missing'} disabled={!missing} onClick={showMissing}>
+        Missing facts · {missing} <kbd aria-hidden="true">M</kbd>
+      </Button>
       <Button aria-pressed={panel === 'posting'} onClick={() => toggle('posting')}>Job posting <kbd aria-hidden="true">J</kbd></Button>
     </div>
     {panel !== 'missing' && <footer className="graphite-decision">

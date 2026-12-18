@@ -564,7 +564,7 @@ def test_daily_pace_limits_repeat_searches_and_resets_at_chicago_midnight(store,
 
 
 @pytest.mark.parametrize('pooled', [True, False])
-def test_review_releases_intermediary_picks_and_marks_only_active_company_peers(store, monkeypatch, pooled):
+def test_review_releases_intermediary_picks_and_only_marks_prior_applications(store, monkeypatch, pooled):
     from career_agent import apply_deck
     from career_agent.deck_views import summary
     from career_agent.finder.pool import replace_pool
@@ -596,8 +596,14 @@ def test_review_releases_intermediary_picks_and_marks_only_active_company_peers(
     assert 7 in {row['finder_id'] for row in view['pipeline'] if row['status'] == 'submitted'}
     jobs = {c['finder_id']: c['job'] for c in summary(view)['cards']}
     assert 3 not in jobs and 4 not in jobs
-    assert jobs[2]['company_history_tags'] == ['Another active card at this company']
-    assert jobs[1]['duplicate_company'] and jobs[2]['duplicate_company']
+    for job_id in (1, 2, 5):
+        assert jobs[job_id]['company_history_tags'] == []
+        assert not jobs[job_id]['duplicate_company']
+    store.put(SCOPE, 'application', 'previous', dict(job={'company': 'Acme'}, status='interview'))
+    jobs = {c['finder_id']: c['job'] for c in summary(apply_deck.deck(store, SCOPE))['cards']}
+    for job_id in (1, 2):
+        assert jobs[job_id]['company_history_tags'] == ['You’ve applied to this company 1 time']
+        assert jobs[job_id]['duplicate_company']
     assert not jobs[5]['duplicate_company']
     with pytest.raises(ValueError, match='intermediary'):
         apply_deck.decide(store, SCOPE, 4, action='accept', version=1)
