@@ -4,7 +4,7 @@ import { zero } from '../../app/finder/progress';
 import type { FinderCriteria, FinderEvent, FinderRun } from '../../app/types';
 
 async function mockFinder(page: Page, live: boolean, loaded = true) {
-  const state = { backlogRequests: 0, started: false, finish: false, showSkip: false, feedbackRequests: 0, criteria: null as FinderCriteria | null };
+  const state = { clearable: 0, backlogRequests: 0, started: false, finish: false, showSkip: false, feedbackRequests: 0, criteria: null as FinderCriteria | null };
   const run: FinderRun = { id: 'search', status: 'running', pool_count: 39, target_count: 40, message: 'Searching', routes: criteria.routes };
   const counts = { ...zero(), good_saved: 1, jobs_found: 3, unique: 2, passed_filter: 2 };
   const posting_level = {level: 'Associate', evidence: '2-3 years required', people_manager: false};
@@ -66,6 +66,13 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
       return route.fulfill({ json: { run, events: events.filter(e => e.id > Number(searchParams.get('after'))
         && (state.finish || e.id <= (state.showSkip ? 3 : 2))), has_more: false } });
     }
+    if (pathname.endsWith('/backlog') && req.method() === 'DELETE') {
+      expect(searchParams.get('confirmed_count')).toBe(String(state.clearable));
+      const cleared = state.clearable;
+      state.clearable = 0;
+      state.started = false;
+      return route.fulfill({json: {cleared}});
+    }
     if (pathname.endsWith('/backlog')) {
       state.backlogRequests++;
       return route.fulfill({json: [opening]});
@@ -73,7 +80,7 @@ async function mockFinder(page: Page, live: boolean, loaded = true) {
     if (pathname.endsWith('/feedback')) state.feedbackRequests++;
     return route.abort();
   });
-  await page.route('**/api/apply-deck', route => route.fulfill({json: {cards: [], counts: {}, unprepared: 0, submit_enabled: false, cost_usd: 0, weekly: {limit: 140, daily_limit: 20}}}));
+  await page.route('**/api/apply-deck', route => route.fulfill({json: {cards: [], counts: {}, clearable_count: state.clearable, unprepared: 0, submit_enabled: false, cost_usd: 0, weekly: {limit: 140, daily_limit: 20}}}));
   return state;
 }
 
@@ -376,4 +383,24 @@ test('qualifications, history, ranking and excluded companies persist independen
     work_authorization:{status:'work_visa_holder', needs_sponsorship:true}, clearance:{held:'secret', will_obtain:false},
     degree:{held:'associate', equivalent_experience_ok:true}
   });
+});
+
+test('clearing found jobs requires confirmation and resets the search plan', async ({page}) => {
+  const state = await mockFinder(page, true);
+  state.started = state.finish = true;
+  state.clearable = 30;
+  await page.goto('/finder');
+  const clear = page.getByRole('button', {name: 'Clear found jobs'});
+  await clear.click();
+  const dialog = page.getByRole('dialog', {name: 'Clear 30 found jobs?'});
+  await dialog.getByRole('button', {name: 'Cancel'}).click();
+  await expect(dialog).toBeHidden();
+  expect(state.clearable).toBe(30);
+  await clear.click();
+  await dialog.getByRole('button', {name: 'Clear found jobs'}).click();
+  await expect(page.getByText('Cleared 30 jobs.', {exact:false})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', {name:'Find jobs', exact:true})).toBeEnabled();
+  await expect(clear).toHaveCount(0);
+  await expect(page.getByText(/jobs found/)).toHaveCount(0);
 });

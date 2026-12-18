@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { reviewable, type Deck } from '../apply/state';
@@ -28,11 +29,14 @@ function Criteria({criteria, options}: {criteria: FinderCriteria; options: Finde
   </dl>;
 }
 
-export function SearchPlan({criteria, options, run, view, deck, busy, warning, error, start, edit, searchId}: {
+export function SearchPlan({criteria, options, run, view, deck, pending, warning, error, start, edit, searchId, clear, cleared}: {
   criteria: FinderCriteria; options: FinderOptions; run: FinderRun | null; view: Progress; deck?: Deck;
-  busy: boolean; warning: string; error: string; start: () => void; edit: () => void;
-  searchId: string;
+  pending: 'search' | 'clear' | null; warning: string; error: string; start: () => void; edit: () => void;
+  searchId: string; clear: (count: number) => void; cleared: number;
 }) {
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const busy = !!pending;
+  const count = deck?.clearable_count ?? 0;
   const weekly = deck?.weekly;
   const saved = run?.outcome?.saved;
   const searching = run && active(run);
@@ -65,10 +69,25 @@ export function SearchPlan({criteria, options, run, view, deck, busy, warning, e
         {(reviewing || preparing) &&
           <Link className="primary-button" href={searchPath('/apply', searchId)}>{reviewing ? 'Review jobs' : 'See applications being prepared'} <ArrowRight size={17}/></Link>}
         <button className={reviewing || preparing ? undefined : 'primary-button'} disabled={busy || !!warning} onClick={start}>
-          {busy ? 'Starting…' : run ? 'Find new jobs' : 'Find jobs'}
+          {pending === 'search' ? 'Starting…' : run ? 'Find new jobs' : 'Find jobs'}
         </button>
         <button onClick={edit} disabled={busy}>Change search filters</button>
       </div>
+      {count > 0 && <div className="plan-links">
+        <button disabled={busy} onClick={() => confirmation.current?.showModal()}>
+          {pending === 'clear' ? 'Clearing…' : 'Clear found jobs'}
+        </button>
+        <dialog ref={confirmation} aria-labelledby="clear-title" aria-describedby="clear-detail">
+          <h2 id="clear-title">Clear {count.toLocaleString('en-US')} found {count === 1 ? 'job' : 'jobs'}?</h2>
+          <p id="clear-detail">This removes unapplied jobs and their review drafts from this search.
+            Your profile, interview, writing samples and tracked applications stay intact. You can’t undo this.</p>
+          <form method="dialog" className="plan-actions">
+            <button>Cancel</button>
+            <button onClick={() => clear(count)}>Clear found jobs</button>
+          </form>
+        </dialog>
+      </div>}
+      {cleared > 0 && <p className="plan-result" role="status">Cleared {cleared} {cleared === 1 ? 'job' : 'jobs'}.</p>}
     </>}
     {error && <p role="alert">{error}</p>}
   </section>;

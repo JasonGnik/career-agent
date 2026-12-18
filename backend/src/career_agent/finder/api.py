@@ -215,6 +215,14 @@ def finder_router(store, scope):
             items.append(item)
         return {'run': run_view(store, scope, row), 'events': items, 'has_more': len(batch) > 200}
 
+    @router.delete('/backlog')
+    def clear(search_id: SearchId, confirmed_count: int = Query(gt=0)):
+        from ..apply_deck import clear_found_jobs
+        try:
+            return {'cleared': clear_found_jobs(store, scope, search_id, confirmed_count)}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @router.get('/backlog')
     def jobs(search_id: SearchId):
         backlog = Backlog(store, scope, search_id)

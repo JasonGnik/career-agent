@@ -601,3 +601,75 @@ def test_review_releases_intermediary_picks_and_marks_only_active_company_peers(
     assert not jobs[5]['duplicate_company']
     with pytest.raises(ValueError, match='intermediary'):
         apply_deck.decide(store, SCOPE, 4, action='accept', version=1)
+
+
+def test_clear_found_jobs_releases_slots_and_allows_rediscovery(store):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+    from career_agent.apply_deck import chicago_today
+    from career_agent.finder.criteria import JobRecord
+
+    today = chicago_today()
+    backlog = Backlog(store, SCOPE)
+    client = TestClient(create_app(store.app_path.parent))
+
+    def discover():
+        ids = []
+        for i in range(10):
+            url = f'https://job-boards.greenhouse.io/acme/jobs/{i+1}'
+            job = JobRecord(f'Company {i}', 'Engineer', 'Chicago, IL', url, today.isoformat(), 'Build tools.', 'public', '')
+            ids.append(backlog.save('fresh', job, url, job.company))
+        return ids
+
+    first = discover()
+    assert sorted(queue_weekly_jobs(store, SCOPE, as_of=today, verify_live=lambda _: True)['picked']) == first
+    assert client.get('/apply-deck').json()['clearable_count'] == 10
+    assert client.delete('/finder/backlog').status_code == 422
+    assert client.delete('/finder/backlog?confirmed_count=9').status_code == 409
+    current = store.claim()
+    assert client.delete('/finder/backlog?confirmed_count=10').status_code == 409
+    assert len(client.get('/apply-deck').json()['cards']) == 10
+    store.finish(SCOPE, current['id'], 'interrupted', {})
+    assert client.delete('/finder/backlog?confirmed_count=10').json() == {'cleared': 10}
+    store.recover()
+    assert store.claim() is None
+    deck = client.get('/apply-deck').json()
+    assert deck['weekly']['found'] == deck['weekly']['picked'] == 0
+    assert deck['cards'] == deck['found_jobs'] == client.get('/finder/backlog').json() == []
+    second = discover()
+    assert min(second) > max(first)
+    assert sorted(queue_weekly_jobs(store, SCOPE, as_of=today, verify_live=lambda _: True)['picked']) == second
+
+
+def test_clear_preserves_history_other_searches_and_candidate_data(store):
+    from fastapi.testclient import TestClient
+    from career_agent.api import create_app
+    from career_agent.finder.pool import replace_pool
+
+    with store.db() as db:
+        for i in range(1, 10):
+            add(db, i, status={1: 'applied', 7: 'skipped', 8: 'saved'}.get(i, 'new'))
+        db.execute("UPDATE finder_jobs SET search_id='other' WHERE id=2")
+        db.execute("UPDATE finder_jobs SET scope='different' WHERE id=3")
+        replace_pool(db, SCOPE, [8, 9], 'old')
+        replace_pool(db, SCOPE, [2], 'other', 'other')
+        db.execute("INSERT INTO runs VALUES ('old',?,'completed',?,?)", (SCOPE, json.dumps({'agent':'finder'}), now()))
+    store.put(SCOPE, 'application', 'finder-4', {'status':'interview'})
+    store.put(SCOPE, 'submission_attempt', 'finder-5', {'status':'unknown'})
+    store.put(SCOPE, 'apply_card', 'finder-6', {'status':'needs_manual', 'accepted_at': now(), 'finder_id':6})
+    store.put(SCOPE, 'apply_card', 'finder-8', {'status':'ready', 'finder_id':8})
+    store.put(SCOPE, 'settings', 'interview', {'answers':['Keep this']})
+    store.put(SCOPE, 'settings', 'finder_profile', {'target_roles': ['Engineer']})
+    store.episode(SCOPE, 'voice/finder-4/example', 'motivation', {'answer': 'Keep this too.'}, agent='submitted_voice')
+    voice = store.episodes(SCOPE, 'submitted_voice')
+    protected = {kind: store.all(SCOPE, kind) for kind in ('application', 'submission_attempt', 'settings')}
+    client = TestClient(create_app(store.app_path.parent))
+    assert client.delete('/finder/backlog?confirmed_count=3').json() == {'cleared':3}
+    assert client.get('/finder/runs/latest').json() is None
+    with store.db() as db:
+        assert {r[0] for r in db.execute('SELECT id FROM finder_jobs')} == set(range(1, 7))
+    assert [row['finder_id'] for row in store.all(SCOPE, 'apply_card')] == [6]
+    assert store.get(SCOPE, 'settings', 'finder_pool') is None
+    assert store.episodes(SCOPE, 'submitted_voice') == voice
+    for kind, records in protected.items():
+        assert store.all(SCOPE, kind) == [r for r in records if r['id'] != 'finder_pool']
