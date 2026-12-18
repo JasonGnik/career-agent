@@ -804,3 +804,34 @@ def test_preexisting_birth_date_is_used_in_initial_draft_and_review(client, sett
                                card['job'], profile, files, cfg)
     assert answers['story'].value == 'Yes' and not answers['story'].needs_review
     assert details(client)[0]['answers']['story']['value'] == 'Yes'
+
+
+def test_shared_experience_uses_one_answer_across_formatting_and_future_jobs(client):
+    store = client.app.state.store
+    for i in (1, 2):
+        add_card(store, i, 'Do you have experience contacting clients by phone or email?', 'text')
+        card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+        card['form']['fields'][0].update(description='<p>Explain a scenario' + '.' * (i - 1) + '</p>')
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    question, = client.get(FACTS).json()['facts']
+    assert question['cards'] == 2 and not question.get('job_specific')
+    value = 'I called customers to coordinate installations.'
+    assert save_entries(client, (question, value)).json()['fields'] == 2
+    assert all(c['answers']['story']['value'] == value and not c['confirmation_ids'] for c in details(client))
+
+
+def test_shared_tool_choices_are_mapped_by_label(client):
+    store = client.app.state.store
+    for i in (1, 2):
+        add_card(store, i, 'Which tools have you managed?', 'multi_select',
+                 options=[dict(label=name, value=f'{name}-{i}') for name in ('Editor', 'Terminal', 'Browser')])
+    question, = client.get(FACTS).json()['facts']
+    assert question['format'] == 'multiple' and question['cards'] == 2
+    assert save_entries(client, (question, 'Editor\nUnknown')).status_code == 409
+    assert save_entries(client, (question, 'Editor\nTerminal')).json()['fields'] == 2
+    add_card(store, 3, 'Which tools have you managed?', 'multi_select',
+             options=[dict(label=name, value=f'{name}-3') for name in ('Terminal', 'Editor', 'Browser')])
+    for card in details(client):
+        i = card['finder_id']
+        assert card['answers']['story']['value'] == [f'Editor-{i}', f'Terminal-{i}']
+        assert not card['confirmation_ids']
