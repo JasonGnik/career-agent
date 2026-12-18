@@ -7,6 +7,7 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, PrivateAttr, ValidationError, field_validator
 
@@ -501,6 +502,41 @@ def configured_answer(field, question, rules, *, ats='', source_url=''):
     return None
 
 
+def discovery_answer(field, question, job):
+    if field.survey or field.file_upload or field.type not in ('text', 'textarea', 'single_select', 'multi_select'):
+        return None
+    company = '|'.join(re.escape(name) for name in (normalize(job['company']), normalize(job['company']).split(' ')[0]))
+    if not re.fullmatch(rf'(?:how|where) did you (?:first )?hear (?:about|of) '
+                        rf'(?:us|{company}|(?:this|the) (?:job|role|position|opening|opportunity)(?:/(?:{company}))?)', question):
+        return None
+    if normalize(field.description).rstrip('. …') not in ('', 'select', 'choose one'):
+        return None
+    boards = {'freehire.me': 'Freehire', 'indeed.com': 'Indeed', 'linkedin.com': 'LinkedIn',
+              'glassdoor.com': 'Glassdoor', 'builtin.com': 'Built In'}
+    try:
+        url = urlsplit(job.get('url') or '')
+    except ValueError:
+        return None
+    board = boards.get((url.hostname or '').removeprefix('www.'))
+    if not board or url.scheme not in ('http', 'https'):
+        return None
+    value = board
+    if field.options:
+        for labels in ({normalize(board), normalize(board) + ' job board'}, {'job board', 'online job board'},
+                       {'other', 'other (free text option)'}):
+            matches = [o.value for o in field.options if o.value and normalize(o.label) in labels]
+            if matches:
+                if len(matches) != 1:
+                    return None
+                value = matches if field.type == 'multi_select' else matches[0]
+                break
+        else:
+            return None
+    elif field.type not in ('text', 'textarea'):
+        return None
+    return standard(value, f'The original posting came from {board}.')
+
+
 def job_board_proposal(options, kind, url):
     boards = [(value, label) for label, value in options if re.fullmatch(
         r'indeed(?:\.com)?|linkedin(?: job (?:posting|board))?|glassdoor|built ?in', label)]
@@ -860,6 +896,8 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
             memory = memories.get(label_key(q))
     if memory and (value := remembered_choice(field, memory['answer'])):
         return saved_screening_answer(memory, value)
+    if source := discovery_answer(field, q, job):
+        return source
     if workplace:
         return workplace
     if (proposal := travel_proposal(field, q, cfg)) and not (explicit and explicit.value):
