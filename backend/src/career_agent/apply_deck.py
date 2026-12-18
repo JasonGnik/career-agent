@@ -870,7 +870,8 @@ def prepared_review_form(card, job, candidate, memories, *, drafting=None):
                 card['answers'][field.id] = Answer().model_dump()
     if form.ats != 'workday':
         refresh_profile_answers(form, job, card['answers'], candidate, memories=memories(), ai=ai)
-        if ai or card.get('offline') or not (can_draft() if drafting is None else drafting):
+        writing = readiness(model_key='CAREER_COVER_MODEL')['ready'] if ai or drafting is None else drafting
+        if card.get('offline') or not writing:
             questions = draft_questions(form, {**card, 'job': job})
             if questions and profile:
                 drafts = review_examples(job, questions, evidence['experience'])
@@ -937,18 +938,22 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
                 proposals = {}
-                if targets:
-                    evidence = candidate[2]
-                    proposals = fill(store, scope, run_id, evidence['provider'], evidence['sheet'],
-                                     form_inputs, targets, chicago_today())
                 citations = []
-                if questions and not fingerprint:
+                if questions and (not fingerprint or readiness(model_key='CAREER_COVER_MODEL')['ready']):
                     _, drafts, citations, _ = write_materials(
                         call, job, profile_summary(store, scope, interview_examples=True)['facts'], questions,
                         include_letter=False, cache=(store, scope), voice_sample=interview_voice(store, scope),
                         examples=voice_examples(store, scope, questions, job['company']),
                         motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])
                     proposals.update(drafts)
+                if targets:
+                    evidence = candidate[2]
+                    try:
+                        proposals.update(fill(store, scope, run_id, evidence['provider'], evidence['sheet'],
+                                              form_inputs, targets, chicago_today()))
+                    except Exception as exc:
+                        store.event(scope, run_id, 'answer_fill_error', {'error_type': type(exc).__name__})
+                        unavailable = Answer(source='draft unavailable', reason=DRAFT_ERROR)
         except ProviderLimit:
             raise
         except Exception as exc:

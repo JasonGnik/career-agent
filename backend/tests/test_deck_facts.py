@@ -155,11 +155,18 @@ def test_dictation_is_checked_saved_and_reused_without_an_approval(client, monke
     assert len(calls) == 2
 
 
-def test_linkedin_is_asked_once_and_applied_to_future_cards(client, monkeypatch):
+@pytest.mark.parametrize('enabled', [False, True])
+def test_linkedin_is_asked_once_and_applied_to_future_cards(client, monkeypatch, enabled):
     store = client.app.state.store
+    if enabled:
+        setup_fill(store, monkeypatch)
     add_card(store, 1, 'LinkedIn Profile', 'url')
     add_card(store, 2, 'LinkedIn URL', 'text')
     monkeypatch.setattr('career_agent.deck_facts.condense', lambda *a: pytest.fail('A URL needs no drafting'))
+    if enabled:
+        monkeypatch.setattr('career_agent.answer_fill.request_answers', lambda *a, **kw:
+                            ([], dict(input_tokens=100, output_tokens=20)))
+        client.post('/apply-deck/1/draft-answers').raise_for_status()
     group, = client.get(FACTS).json()['facts']
     assert group['count'] == 2 and not group['can_draft']
     assert client.post(FACTS, json={'entries': [{
