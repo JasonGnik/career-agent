@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, PrivateAttr, ValidationError, field_validator
 
-from .answer_facts import FACT_PREFIX, company_context, fact_key, fact_value, semantic_question
+from .answer_facts import FACT_PREFIX, company_context, fact_key, fact_value, local_fact_key, semantic_question
 from .interview_resume import experience_years, history
 from .interview_schema import FIELDS as INTERVIEW_FIELDS
 from .application_judgment import normalize, question_category
@@ -38,7 +38,7 @@ from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
 from .finder.salary import AMOUNT, amount
 from .form_questions import field_key
-from .intake_claims import LINKEDIN_KEY, OFFICE_KEY, intake_key, linkedin_question, office_preference, shared_key, valid_value
+from .intake_claims import QUALIFICATION_PREFIX, LINKEDIN_KEY, OFFICE_KEY, intake_key, linkedin_question, office_preference, shared_key, valid_value
 from .memory_maintenance import maintained_answers, maintained_evidence
 from .models import StrictModel
 from .posting_guard import clean_posting
@@ -1068,6 +1068,38 @@ def motivation_question(field, company):
         r'|which .+ value resonates\b', q))
 
 
+def qualification_key(field, job):
+    if (field.type not in ('boolean', 'single_select', 'multi_select', 'text', 'textarea')
+            or field.survey or field.file_upload or field.alternative_group or human_only(field)
+            or outside_applicant_section(field) or job.get('posting_flag')
+            or clean_posting(field.label + ' ' + field.description)[1]):
+        return None
+    q = normalize(field.label).rstrip('?.: ')
+    context = question_context(field).rstrip('. …')
+    if context in ('select', 'choose one'):
+        context = ''
+    if (question_category(q) not in ('qualification', 'preference')
+            or field.type in ('single_select', 'multi_select') and not field.options
+            or field.section in ('Employment', 'Education', 'Experience')
+            or re.search(r'\b(?:our|here|above|below|previous answer|if yes|if no|if applicable)\b', q + ' ' + context)
+            or re.search(r'\b(?:consent|agree|certify|acknowledge|confirm|this role|this position|this job|'
+                         r'current employer|references?|phone number|email address|contact information)\b', q + ' ' + context)
+            or not re.search(r'\b(?:experience|proficien\w*|gpa|post[ -]graduate|address type|'
+                             r'(?:platforms|tools|products) (?:have )?you (?:have )?(?:administered|deployed|managed|implemented)|'
+                             r'you taught|tool or app|technical teams|customer implementation|employee|employed)\b', q)):
+        return None
+    if prohibits_writing(job.get('description') or '', [field.label, field.description]):
+        return None
+    employer = normalize(job['company'])
+    scoped = company_context(q + ' ' + context, employer) or re.search(r'\b(?:employee|employed)\b', q)
+    options = sorted(normalize(o.label) for o in field.options if o.value)
+    if field.type == 'boolean':
+        options = ['no', 'yes']
+    kind = 'multiple' if field.type == 'multi_select' else 'choice' if options else 'text'
+    identity = (employer if scoped else '', local_fact_key(field, job) or q, context, kind, *options)
+    return QUALIFICATION_PREFIX + answer_key('\n'.join(identity))
+
+
 def response_key(field, job, *, legacy=False):
     """Share a profile response only within the deck's existing reuse boundaries."""
     if (not legacy and linkedin_question(field) and not applicant_prompt(field).description and not field.survey
@@ -1112,6 +1144,10 @@ def scoped_response_key(field, job, key):
 
 
 def response_storage_key(field, job, key, text, quote):
+    if key and key.startswith(QUALIFICATION_PREFIX):
+        if field.type in ('text', 'textarea') and company_context(text, job['company'], answer=True):
+            return None
+        return key
     if key in (LINKEDIN_KEY, BIRTH_KEY):
         return key
     if field.type in ('text', 'textarea', 'single_select') and (
@@ -1158,7 +1194,8 @@ def response_draft(field, fact):
             return Answer(value=value, source='answer memory', needs_review=True,
                           reason='Matched a fact you saved for your profile.', evidence=[citation])
         reason = 'From your saved card edit.' if fact['source_kind'] == 'card_edit' else 'From your saved interview answer.'
-        return Answer(value=value, source='profile.response', needs_review=fact['key'] != OFFICE_KEY, reason=reason,
+        confirmed = fact['key'] == OFFICE_KEY or fact['key'].startswith(QUALIFICATION_PREFIX)
+        return Answer(value=value, source='profile.response', needs_review=not confirmed, reason=reason,
                       evidence=[citation])
 
 
@@ -1407,11 +1444,19 @@ def pay_currency(text):
 def interview_draft(field, job, evidence, memories):
     facts = evidence.get('answer_facts', {})
     responses = evidence.get('responses', {})
-    if not (facts or responses) or not job.get('company') or not (key := response_key(field, job)):
+    if not (facts or responses) or not job.get('company'):
         return None
+    key = response_key(field, job)
     identity = intake_key(field, job, key)
     if scoped := responses.get(scoped_response_key(field, job, identity)):
         return response_draft(field, scoped) if valid_value(field, scoped['value']) else None
+    if responses and (shared := responses.get(qualification_key(field, job))):
+        prior = memories.get(memory_key(field, job['company'], requisition_key(job))) if memories else None
+        if (not prior and valid_value(field, shared['value'])
+                and ('reuse_job' not in shared or shared['reuse_job'] == requisition_key(job))):
+            return response_draft(field, shared)
+    if not key:
+        return None
     row = facts.get(fact_key(field, job, identity))
     if row and fact_value(field, job, row['value']) and valid_value(field, row['value']):
         if answer := response_draft(field, row):
@@ -1846,7 +1891,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 answers[field.id] = age.model_dump()
                 continue
             if (candidate
-                    and (source in ('profile.response', 'workplace proposal', 'answer memory') or not stored.get('value'))
+                    and (source in ('profile.response', 'workplace proposal', 'answer memory', 'experience draft') or not stored.get('value'))
                     and (saved := interview_draft(field, job, evidence, memories))):
                 answers[field.id] = saved.model_dump()
                 continue

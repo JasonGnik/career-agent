@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from .application_judgment import normalize
 from .confirmed_memory import question_family
 
+QUALIFICATION_PREFIX = 'application.response.qualification-'
 LINKEDIN_KEY = 'identity.linkedin_url'
 
 
@@ -62,7 +63,7 @@ def history_slot(field):
 
 def intake_key(field, job, response, *, canonical_interview=False):
     """Refine existing reuse boundaries. Share exact employer history and policy across its openings."""
-    if not response or response == LINKEDIN_KEY:
+    if not response or response == LINKEDIN_KEY or response.startswith(QUALIFICATION_PREFIX):
         return response
     q = normalize(field.label).rstrip('?.: ')
     company = normalize(job['company'])
