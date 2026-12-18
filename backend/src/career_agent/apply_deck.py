@@ -17,8 +17,8 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import ValidationError
 
-from .answer_fact_matching import match_answer_facts, matchable_questions
-from .answer_facts import portable_value
+from .answer_fill import factual, fill
+from .answer_sheet import fact_sheet, form_questions
 from .application_judgment import normalize
 from .applications import _write
 from .ats_drafting import Answer, Draft
@@ -27,7 +27,7 @@ from .deck_greenhouse import normalize_hosted_form, read_deck_form
 from .ats_forms import PostingClosed
 from .ats_schema import ApplicationForm, FormField, coverage, parse_deck_posting, required_groups, reviewed_form
 from .autonomy import ACTIVE_FILL, DailyLimit, PolicyBlocked, require_automatic, require_capacity, require_dispatch
-from .config import readiness, settings
+from .config import answer_provider, readiness, settings
 from .pick_order import review_ids
 from .providers import ProviderLimit
 from .recruiter_lookup import enqueue as enqueue_recruiter_lookup
@@ -541,7 +541,11 @@ def review_profile(store, scope):
         profile, _, cfg = load_profile(store, scope)
     except (OSError, ValidationError):
         return None  # Prepared cards remain reviewable while the profile is unavailable.
-    return profile, cfg, deck_evidence(profile_facts(store, scope), profile, store, scope)
+    facts = deck_evidence(profile_facts(store, scope), profile, store, scope)
+    if provider := answer_provider(settings(store.app_path.parent)):
+        facts['provider'] = provider
+        facts['sheet'] = fact_sheet(store, scope)
+    return profile, cfg, facts
 
 
 def propose_review_choices(form, answers, candidate):
@@ -834,21 +838,43 @@ def draft_questions(form, card):
 
 
 def answer_fact_inputs(form, card, candidate):
-    rows = candidate[2].get('answer_facts', {}) if candidate else {}
-    facts = sorted((f for f in rows.values() if portable_value(f['value'], card['job']['company'])),
-                   key=lambda f: (f['updated_at'], f['id']), reverse=True)[:16]
-    fingerprint = digest([f['id'] for f in facts], form.fields) if facts else ''
-    return facts, fingerprint, matchable_questions(form, card, facts, fingerprint)
+    evidence = candidate[2] if candidate else {}
+    job = card['job']
+    if card.get('offline') or job.get('posting_flag') or not evidence.get('sheet'):
+        return [], '', {}
+    questions = form_questions(form, job)
+    fingerprint = digest('answers-v1', evidence['provider'], evidence['sheet'], questions, card['finder_id'], chicago_today())
+    targets = {}
+    if card.get('answer_fact_inputs') != fingerprint:
+        for field in form.fields:
+            answer = card['answers'][field.id]
+            if (not answer.get('value') and answer['source'] in ('', 'draft unavailable', 'personal decision')
+                    and factual(field, job)):
+                targets[field.id] = field
+    return questions, fingerprint, targets
 
 
 def prepared_review_form(card, job, candidate, memories, *, drafting=None):
     form = normalize_prepared_card(card)
+    profile = candidate()
+    evidence = profile[2] if profile else {}
+    ai = bool(evidence.get('sheet') and not card.get('offline') and not job.get('posting_flag'))
+    if ai or any(a['source'] == 'profile.ai' for a in card['answers'].values()):
+        _, fingerprint, _ = answer_fact_inputs(form, {**card, 'job': job}, profile)
+        for field in form.fields:
+            answer = card['answers'][field.id]
+            source = answer['source']
+            stale = source == 'profile.ai' and card.get('answer_fact_inputs') != fingerprint
+            if stale or (ai and source in ('candidate memory', 'profile.screening', 'profile.experience_years')
+                         and factual(field, job)):
+                card['answers'][field.id] = Answer().model_dump()
     if form.ats != 'workday':
-        refresh_profile_answers(form, job, card['answers'], candidate, memories=memories())
-        if card.get('offline') or not (can_draft() if drafting is None else drafting):
+        refresh_profile_answers(form, job, card['answers'], candidate, memories=memories(), ai=ai)
+        writing = readiness(model_key='CAREER_COVER_MODEL')['ready'] if ai or drafting is None else drafting
+        if card.get('offline') or not writing:
             questions = draft_questions(form, {**card, 'job': job})
-            if questions and (profile := candidate()):
-                drafts = review_examples(job, questions, profile[2]['experience'])
+            if questions and profile:
+                drafts = review_examples(job, questions, evidence['experience'])
                 card['answers'].update({key: draft.model_dump() for key, draft in drafts.items()})
     return form
 
@@ -880,7 +906,7 @@ DRAFT_ERROR = 'The model could not draft this answer. Enter your own answer.'
 def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=False, run_id=None):
     result = dict(draftable=0, drafted=0, unavailable=0)
     if not dry_run:
-        if not readiness(model_key='CAREER_COVER_MODEL')['ready']:
+        if not can_draft():
             return result
         lock_path = private_apply_path(store, 'apply-documents', app_id(job_id), 'answer-draft.lock')
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -895,12 +921,12 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         form = prepared_review_form(card, card['job'], lambda: candidate, lambda: answer_memory(store, scope), drafting=True)
         answers, job = card['answers'], card['job']
         if retry_failed:
+            card.pop('answer_fact_inputs', None)
             for answer in answers.values():
                 if answer.get('source') == 'draft unavailable' and answer.get('reason') == DRAFT_ERROR:
                     answer['source'] = ''
-                    card.pop('answer_fact_inputs', None)
         questions = draft_questions(form, card)
-        observations, fingerprint, targets = answer_fact_inputs(form, card, candidate)
+        form_inputs, fingerprint, targets = answer_fact_inputs(form, card, candidate)
         field_ids = {f.id for f in questions} | targets.keys()
         result['draftable'] = len(field_ids)
         if dry_run or not field_ids:
@@ -911,16 +937,23 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
         try:
             with grounded_run(store, scope, {**job, 'id': card['id']}, answer_snapshot(answers), run_id,
                               result_type='answer_draft', summary='Drafted application answers for review') as call:
-                proposals = match_answer_facts(call, job, form.fields, targets, observations)
+                proposals = {}
                 citations = []
-                remaining = [f for f in questions if f.id not in proposals]
-                if remaining:
+                if questions and (not fingerprint or readiness(model_key='CAREER_COVER_MODEL')['ready']):
                     _, drafts, citations, _ = write_materials(
-                        call, job, profile_summary(store, scope, interview_examples=True)['facts'], remaining,
+                        call, job, profile_summary(store, scope, interview_examples=True)['facts'], questions,
                         include_letter=False, cache=(store, scope), voice_sample=interview_voice(store, scope),
-                        examples=voice_examples(store, scope, remaining, job['company']),
-                        motivation_ids=[f.id for f in remaining if motivation_question(f, job['company'])])
+                        examples=voice_examples(store, scope, questions, job['company']),
+                        motivation_ids=[f.id for f in questions if motivation_question(f, job['company'])])
                     proposals.update(drafts)
+                if targets:
+                    evidence = candidate[2]
+                    try:
+                        proposals.update(fill(store, scope, run_id, evidence['provider'], evidence['sheet'],
+                                              form_inputs, targets, chicago_today()))
+                    except Exception as exc:
+                        store.event(scope, run_id, 'answer_fill_error', {'error_type': type(exc).__name__})
+                        unavailable = Answer(source='draft unavailable', reason=DRAFT_ERROR)
         except ProviderLimit:
             raise
         except Exception as exc:
@@ -951,9 +984,7 @@ def draft_card_answers(store, scope, job_id, *, dry_run=False, retry_failed=Fals
             if current['version'] != card['version'] or not can_write_drafts(db, scope, current):
                 return result
             if targets:
-                ids = {f['id'] for f in observations}
-                active = {r['id'] for r in profile_facts(store, scope, db=db) if r['status'] == 'active'}
-                if not ids <= active:
+                if fact_sheet(store, scope) != candidate[2]['sheet']:
                     return result
                 current['answer_fact_inputs'] = fingerprint
             current['answers'].update(updated)
@@ -1442,7 +1473,7 @@ def digest(*inputs):
 
 
 def can_draft():
-    return readiness(model_key='CAREER_COVER_MODEL')['ready']
+    return bool(answer_provider()) or readiness(model_key='CAREER_COVER_MODEL')['ready']
 
 
 def project_reviews(store, scope, cards, criteria, assessments, applications):
@@ -1466,7 +1497,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-note-drafts-v2', date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-ai-facts-v1', date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         query = 'SELECT finder_id, fingerprint, payload FROM deck_reviews WHERE scope=?'

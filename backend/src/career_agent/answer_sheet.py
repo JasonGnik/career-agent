@@ -20,6 +20,9 @@ def fact_sheet(store, scope):
     if isinstance(supplied.get('location'), dict):
         supplied.update(supplied.pop('location'))
     overrides = flatten_application(supplied)
+    for field, key in [('work_authorized_us', 'work_authorization'), ('needs_sponsorship', 'visa_sponsorship')]:
+        if supplied.get(field) is not None:
+            overrides['application.' + key + '.United States'] = supplied[field]
     if private.date_of_birth:
         overrides['identity.date_of_birth'] = private.date_of_birth
     blocked = {r['key'] for r in rows if r['status'] in ('conflict', 'declined')}
@@ -34,7 +37,13 @@ def fact_sheet(store, scope):
             continue
         if '.bullet.' in key:
             key = key.partition('.bullet.')[0] + '.bullet'
-        add(key, row['value'], row['source_kind'], row['id'])
+        value = row['value']
+        if key.startswith('application.answers.'):
+            value = dict(question=key.removeprefix('application.answers.'), answer=value)
+            key = 'application.saved.' + row['id'][:12]
+        elif key.startswith('application.response.') and row['source_kind'] == 'interview':
+            value = dict(question=row['source_ref'], answer=value)
+        add(key, value, row['source_kind'], row['id'])
     for uid in sorted({r['source_ref'] for r in rows if r['source_kind'] == 'resume' and usable(r)}):
         doc = store.get(scope, 'document', uid)
         if doc and doc.get('text') and not doc.get('withdrawn_fact_ids'):

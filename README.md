@@ -147,6 +147,21 @@ API and worker read configuration when needed. After installing this `.env` load
 change, restart the development stack once. Subsequent file edits need no restart
 for new requests. Pausing prevents future calls, not a request already in flight.
 
+### Review answer provider
+
+Review uses Claude Haiku 5.5 by default. Set `CAREER_ANSWER_PROVIDER=anthropic` with
+`ANTHROPIC_API_KEY`, or `CAREER_ANSWER_PROVIDER=meta` with `META_MODEL_API_KEY` for
+Muse Ember 1.1. Set `CAREER_ANSWER_EFFORT=low` (default) or `medium` for Ember.
+These server settings are independent of the writing provider. Both use the
+existing live switch and positive per-run and installation caps.
+
+When enabled, the worker sends the profile (including private facts such as birth
+date when saved), résumé, interview answers and form questions to the selected
+provider in one request per application needing facts. Review checks the returned
+citations and exact menu options. Missing evidence leaves a question open.
+Saved responses and edits take priority. Results are reused until the profile,
+form, provider or calculation date changes. Offline workspaces use local projections.
+
 To preview missing prose drafts on prepared review and manual cards, run this
 from the repository root with the workspace path you use for the app.
 

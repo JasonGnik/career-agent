@@ -131,3 +131,13 @@ def test_address_does_not_disclose_unrequested_city():
     facts = {'identity.state': 'OR', 'identity.country': 'US'}
     assert check('Current State & Country', 'OR, US', facts)
     assert not check('Current State & Country', 'Portland, OR, US', {**facts, 'identity.city': 'Portland'})
+
+
+def test_multiple_cited_bullets_can_support_one_choice():
+    facts = [dict(id=str(i), key='experience.example.bullet', value=value, source='resume')
+             for i, value in enumerate(['Managed hospital systems.', 'Improved clinical workflows.'])]
+    question = dict(id='q', label='Do you have experience in health tech?', options=['Yes', 'No'], type='single_select')
+    proposal = Answer(field_id='q', answer='Yes', fact_ids=['0', '1'], derived=False)
+    assert validate_answers(facts, [question], [proposal], date.today())
+    question['label'] = 'Do you have experience in aerospace?'
+    assert not validate_answers(facts, [question], [proposal], date.today())

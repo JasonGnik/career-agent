@@ -26,6 +26,7 @@ from .ats_education import ashby_education_part, education_list
 from .ats_schema import ApplicationForm
 from .candidate_memory import candidate_answer, private_evidence
 from .confirmed_memory import question_family
+from .config import answer_provider, settings as provider_settings
 from .deck_greenhouse import hosted_answer
 from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED, automatic_salary
 from .deck_age import AGE_SOURCE, BIRTH_KEY, age_answer, age_requirement
@@ -1536,7 +1537,7 @@ def confirmed_interview_answer(field, question, values):
         return standard(answer, 'Confirmed in your career interview.', 'profile.interview.' + key)
 
 
-def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country, *, authorized=False):
+def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, country, *, authorized=False, ai=False):
     q = normalize(field.label).rstrip('?.: ')
     if saved := interview_draft(field, job, evidence, memories):
         return saved
@@ -1544,6 +1545,12 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         source, value = target
         if (picked := _choice(field, value)) is not None:
             return standard(picked, 'Based on your expected salary.', source)
+    if ai:
+        if status := us_work_status(field, q, profile, cfg, country) or export_status_proposal(field, cfg, profile):
+            return status
+        if question_category(q) == 'salary' or question_category(question_context(field)) == 'salary':
+            return salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')
+        return None
     if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
         return prior
     field = applicant_prompt(field)
@@ -1630,14 +1637,6 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     if q == 'what is your mailing address' and all(profile.get(k) for k in ('street_address', 'city', 'state', 'postal_code')):
         return standard(f"{profile['street_address']}, {profile['city']}, {profile['state']} {profile['postal_code']}",
                         'Matched the address in your profile.', 'profile.street_address')
-    if q == 'do you reside on the west coast' and normalize(profile.get('state') or '') in ('il', 'illinois'):
-        if (value := _choice(field, 'No')) is not None:
-            return standard(value, 'Matched the state in your profile.', 'profile.state')
-    if q == 'are you able to work in the us and located in eastern or central timezone':
-        auth = _country_answer(profile, 'work_authorization', 'United States')
-        if auth and auth[1] == 'Yes' and normalize(profile.get('city') or '') == 'chicago':
-            if (value := _choice(field, 'Yes')) is not None:
-                return standard(value, 'Your profile confirms US work authorization and Chicago residence.', auth[0])
     if q in ('preferred name', 'preffered name') and profile.get('first_name'):
         if (value := _choice(field, profile['first_name'])) is not None:
             return Answer(value=value, source='profile.first_name', needs_review=True,
@@ -1860,7 +1859,7 @@ def review_question_ids(fields, answers, letter_field_ids=()):
     return questions
 
 
-def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None):
+def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None, ai=False):
     """Fill matching blanks and reconcile saved private disclosures with the fill policy."""
     memories = memories or {}
     candidate = load_candidate()
@@ -1876,7 +1875,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
         confirmed = profile_draft(form, job, profile, {}, evidence).answers
     for field in form.fields:
         stored = answers.get(field.id) or {}
-        if stored.get('source') == 'job_answer':
+        if stored.get('source') in ('job_answer', 'profile.ai'):
             continue
         if stored.get('source') == 'profile draft' and not any(
                 current['id'] == cited['id'] and current['quote'] == cited['quote']
@@ -1975,7 +1974,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                            or answer.value and (not stored.get('value') or is_eligibility)):
                 answers[field.id] = answer.model_dump()
             elif candidate and not field.survey and (not stored.get('value') or refresh_fact or source == CHOICE_PROPOSAL) and (
-                    fact := from_candidate_facts(field, job, profile, cfg, evidence, memories, form.ats, country)):
+                    fact := from_candidate_facts(field, job, profile, cfg, evidence, memories, form.ats, country, ai=ai)):
                 answers[field.id] = fact.model_dump()
             elif not country and candidate and (proposal := posting_eligibility_proposal(field, form, job, memories, profile, cfg)):
                 answers[field.id] = proposal.model_dump()
@@ -2014,6 +2013,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
 
 
 def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=(), authorized=False):
+    ai = bool(answer_provider(provider_settings(store.app_path.parent))) and not authorized
     rows = profile_facts(store, scope)
     facts = deck_evidence(rows, profile, store, scope)
     selected_ids = {f['id'] for f in education_facts if f['key'].startswith('education.')}
@@ -2064,7 +2064,7 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
         elif form.ats == 'greenhouse' and (f.raw_type == 'phone_country' or f.section == 'Education'):
             a = interview_draft(f, job, facts, memories) or hosted_answer(f, profile, education)
         elif (answer := from_candidate_facts(f, job, profile, cfg, facts, memories, form.ats,
-                                            country, authorized=authorized)) is not None:
+                                            country, authorized=authorized, ai=ai)) is not None:
             a = answer
         elif not country and (proposal := posting_eligibility_proposal(f, form, job, memories, profile, cfg)):
             a = proposal
