@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import ValidationError
 
-from .answer_fill import factual, fill
+from .answer_fill import factual, fill, revalidate_answers
 from .answer_sheet import fact_sheet, form_questions
 from .application_judgment import normalize
 from .applications import _write
@@ -859,14 +859,17 @@ def prepared_review_form(card, job, candidate, memories, *, drafting=None):
     profile = candidate()
     evidence = profile[2] if profile else {}
     ai = bool(evidence.get('sheet') and not card.get('offline') and not job.get('posting_flag'))
-    if ai or any(a['source'] == 'profile.ai' for a in card['answers'].values()):
-        _, fingerprint, _ = answer_fact_inputs(form, {**card, 'job': job}, profile)
+    stored = {f.id: f for f in form.fields if card['answers'][f.id]['source'] == 'profile.ai'}
+    if stored:
+        targets = {uid: field for uid, field in stored.items() if ai and factual(field, job)}
+        valid = revalidate_answers(evidence.get('sheet', []), form_questions(form, job),
+                                   card['answers'], targets, chicago_today())
+        for uid in stored:
+            card['answers'][uid] = valid.get(uid, Answer()).model_dump()
+    if ai:
         for field in form.fields:
-            answer = card['answers'][field.id]
-            source = answer['source']
-            stale = source == 'profile.ai' and card.get('answer_fact_inputs') != fingerprint
-            if stale or (ai and source in ('candidate memory', 'profile.screening', 'profile.experience_years')
-                         and factual(field, job)):
+            source = card['answers'][field.id]['source']
+            if source in ('candidate memory', 'profile.screening', 'profile.experience_years') and factual(field, job):
                 card['answers'][field.id] = Answer().model_dump()
     if form.ats != 'workday':
         refresh_profile_answers(form, job, card['answers'], candidate, memories=memories(), ai=ai)
