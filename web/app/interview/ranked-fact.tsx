@@ -11,7 +11,7 @@ type Part = Fact & {
   title?: string;
   context?: string;
   links?: string[];
-  format?: 'choice' | 'date' | 'number' | 'years' | 'month' | 'year' | 'text';
+  format?: 'choice' | 'multiple' | 'date' | 'number' | 'years' | 'month' | 'year' | 'text';
   confirm?: boolean;
 };
 export type Question = Part & { job_specific?: boolean; parts?: Part[]; jobs?: string[] };
@@ -26,6 +26,15 @@ function AnswerInput({ part, value, change }: {
   part: Part; value: string; change: (value: string) => void;
 }) {
   const props = { 'aria-label': part.label, value };
+  if (part.format === 'multiple') {
+    const selected = value ? value.split('\n') : [];
+    return <div className="reply-pills">
+      {part.options.map(option => <Button key={option} type="button" aria-pressed={selected.includes(option)}
+        onClick={() => change((selected.includes(option) ? selected.filter(v => v !== option) : [...selected, option]).join('\n'))}>
+        {option}
+      </Button>)}
+    </div>;
+  }
   if (part.options.length > 6) return <select {...props} data-career-choice={part.token} onChange={e => change(e.target.value)}>
     <option value="">Choose an answer…</option>
     {part.options.map(option => <option key={option}>{option}</option>)}

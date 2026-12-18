@@ -13,7 +13,7 @@ from .deck_answers import eligibility_country, remembered_choice, response_draft
 from .deck_age import BIRTH_KEY, BIRTH_QUESTION, age_answer
 from .deck_choices import sensitive_question
 from .deck_facts import FactError, open_fields
-from .intake_claims import LINKEDIN_KEY, OFFICE_KEY, OFFICE_QUESTION, OFFICE_REVIEW, answer_format, history_slot, shared_key, valid_value
+from .intake_claims import QUALIFICATION_PREFIX, LINKEDIN_KEY, OFFICE_KEY, OFFICE_QUESTION, OFFICE_REVIEW, answer_format, history_slot, shared_key, valid_value
 from .posting_guard import clean_posting
 from .profile_facts import _replace
 from .store import now
@@ -141,6 +141,8 @@ def summarize(group, key):
                 companies=sorted({r.card['job']['company'] for r in group}),
                 occurrences=[dict(finder_id=r.card['finder_id'], field_id=r.field.id) for r in group])
 
+    if field.type == 'multi_select':
+        result.update(format='multiple', confirm=True)
     if key == BIRTH_KEY:
         result.update(label=BIRTH_QUESTION, context='', links=[], options=[], drafts=[], format='date',
                       description='Save this privately to answer age limits. Employers see only Yes or No.',
@@ -155,7 +157,7 @@ def summarize(group, key):
 
 
 def individual_question(group):
-    if len(group) > 1:
+    if len(group) > 1 or group[0].key.startswith(QUALIFICATION_PREFIX):
         return False
     field = group[0].field
     return not (history_slot(field) or answer_format(field) == 'years' or field.section in ('Education', 'Employment', 'Experience')
@@ -260,7 +262,10 @@ def save_entries(store, scope, entries, *, rows=None):
                     if not draft:
                         raise FactError('Enter a valid date of birth in the past.')
                 else:
-                    if not valid_value(row.field, value) or row.options and normalize(value) not in {normalize(o) for o in row.options}:
+                    values = value.splitlines() if row.field.type == 'multi_select' else [value]
+                    selected = {normalize(v) for v in values}
+                    if (not valid_value(row.field, value) or len(selected) != len(values)
+                            or row.options and not selected <= {normalize(o) for o in row.options}):
                         raise FactError('Check the format or select an offered answer.')
                     draft = response_draft(row.field, fact)
                 if not draft:

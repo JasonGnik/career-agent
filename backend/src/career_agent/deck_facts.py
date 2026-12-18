@@ -14,7 +14,7 @@ from .ats_schema import ApplicationForm, FormField
 from .claim_checker import Step, check_document, sentence_texts
 from .company_intake import is_company_prompt
 from .intake_claims import LINKEDIN_KEY, intake_key, shared_key, valid_value
-from .deck_answers import (answer_memory, eligibility_country, memory_key, model_question, remembered_choice, requisition_key,
+from .deck_answers import (answer_memory, eligibility_country, memory_key, model_question, qualification_key, remembered_choice, requisition_key,
                            response_draft, response_key, response_storage_key, review_question_ids, scoped_response_key)
 from .deck_age import BIRTH_KEY, age_requirement
 from .deck_choices import CHOICE_PROPOSAL, needs_confirmation
@@ -170,12 +170,17 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
             for field in form.fields:
                 answer = card['answers'][field.id]
                 if (field.id not in review or answer['source'] == 'job_answer'
-                        or answer.get('value') and answer['source'] != CHOICE_PROPOSAL):
+                        or answer.get('value') and answer['source'] not in (CHOICE_PROPOSAL, 'experience draft')):
                     continue
                 if finder_id is None and age_requirement(field):
                     yield OpenField(card, form, field, BIRTH_KEY, [], [])
                     continue
-                key = response_key(field, job)
+                shared = qualification_key(field, job) if finder_id is None else None
+                key = shared or response_key(field, job)
+                if field.type == 'multi_select' and finder_id is not None:
+                    continue
+                if answer['source'] == 'experience draft' and not shared:
+                    continue
                 if key == LINKEDIN_KEY and key in known_answers()[0]:
                     continue
                 personal = (confirmations is not None and not key and field.required
@@ -190,14 +195,15 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
                     identity = memory_key(field, job['company'], requisition_key(job), country=country)
                     intake = intake_key(field, job, key)
                     label = normalize(field.label).rstrip('?.: ')
-                    if (answer['source'] in ('answer memory', 'profile.previous_employers') or identity in memories()
+                    if (answer['source'] == 'answer memory' or identity in memories()
+                            or answer['source'] == 'profile.previous_employers' and not shared
                             or shared_key(field, job, key) in saved or intake in saved or key in saved
                             or fact_key(field, job, intake) in saved or scoped_response_key(field, job, intake) in saved
                             or (field.type in ('boolean', 'single_select') and label in labels
                                 and not re.search(r'\binterviewed\b', label))):
                         continue
                 options, drafts = [], []
-                if field.type in ('boolean', 'single_select'):
+                if field.type in ('boolean', 'single_select', 'multi_select'):
                     options = (['Yes', 'No'] if field.type == 'boolean' else
                                [o.label for o in field.options if o.label.strip() and remembered_choice(field, o.label)])
                     if not options:
