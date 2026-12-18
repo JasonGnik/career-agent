@@ -126,6 +126,7 @@ def required_hispanic_disclosure(field):
 
 
 JOB_LOCATIONS = {
+    "country in which the job you're applying for is located", "country in which the job you are applying for is located",
     'country where the job is located', 'country where this role is based', 'this country', 'this location',
     'country where this job is located', 'country where the role is located', 'country where this role is located',
     'country in which this role is located', 'location where this job is posted', 'country where this position is located',
@@ -144,7 +145,7 @@ SPONSORSHIP_WHEN = (
 US = r'(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
 US_VISA_EXAMPLES = re.compile(
     r'(?:e\.?g\.?|i\.?e\.?|including but not limited to|for example) '
-    r'(?:(?:h-?1b(?: visa status| transfer)?|h1-b|f-?1 (?:cpt/opt|opt/cpt|cpt|opt|stem[- ]opt)'
+    r'(?:(?:h-?1b(?: (?:visa )?status| visa| transfer)?|h1-b|f-?1 (?:cpt/opt|opt/cpt|cpt|opt|stem[- ]opt)'
     r'|opt/cpt|opt|e-3|tn|o-1|stem[- ]opt|visa) ?)+'
     r'(?:etc\.?|or other employment[- ]based immigration(?: case)?|or any immigration work authorization'
     r'(?: requiring a written submission from the company to a government agency(?: or educational institution)?)?)?')
@@ -161,7 +162,12 @@ def eligibility_wording(question):
 def sponsorship_scope(question, employer, country):
     """Return the timeframe, work country and whether a positive answer needs detail."""
     question = eligibility_wording(question)
-    question = question.replace('e.g..', 'e.g.')
+    question = question.replace('e.g..', 'e.g.').replace('you’re', "you're")
+    question = question.replace('h-1b visa work permit', 'h-1b visa')
+    if re.fullmatch(r'will you now or at any time in the future require our company to sponsor file for or support '
+                    r'an immigration-related employment benefit so that you may begin or continue working for us'
+                    r'(?:\? examples may include [^?]+)?', question):
+        return 'both', country, False
     question = re.sub(
         r'\? this includes requests to transfer an existing visa sponsorship from one employer to another$', '', question)
     if re.match(r'^will you now or in the future require any type of immigration/visa sponsorship or support\? '
@@ -195,14 +201,14 @@ def sponsorship_scope(question, employer, country):
         r'(?: for (?:any )?(?:(?P<us>u\.?s\.?) )?(?:employment(?: visa status| authorization)?'
         r'|work authorization|an employment visa(?: status)?))?'
         r'(?: for employment by [\w .&-]+?)?'
-        rf'(?: to work (?:at|for) {sponsor}| to work legally'
+        rf'(?: to work (?:at|for) {sponsor}| to work legally(?: for {sponsor})?'
         r'| to obtain or maintain authorization to work| to retain or extend your work authorization)?'
         rf'|require (?:(?:{sponsor}) to |to )(?:commence (?:\("?sponsor"?\)|or sponsor)|sponsor)'
         r' an immigration case in order to employ you'
         rf'|require {sponsor} to (?:sponsor you for (?:an employment visa|a work permit)'
         r'|sponsor a visa or work permit in order to work|sponsor or extend a work visa or employment authorization'
         r'|sponsor a visa in order for you to be eligible to work)'
-        r'|require employer sponsored work authorization'
+        r'|require (?:immigration support or visa sponsorship to continue working|employer sponsored work authorization)'
     )
     match = re.fullmatch(
         rf'(?P<when>{SPONSORSHIP_WHEN}) (?:ever )?(?:{action})'
@@ -256,7 +262,7 @@ def _eligibility_scope(question: str, employer: str, *, posting_country: str = '
     if scope:
         named_employer = scope['employer']
         if named_employer and named_employer not in (
-                eligibility_wording(normalize(employer)), 'any employer', 'any us employer', 'any u.s. employer',
+                eligibility_wording(normalize(employer)), 'any employer', 'any and all employers', 'any us employer', 'any u.s. employer',
                 'our company', 'the company', 'this employer'):
             return None
         named = (scope['region'] or scope['us']).removeprefix('the ')
@@ -323,6 +329,7 @@ _OTHER_PERSON = re.compile(
     r"parents?|partner|relatives?|family|referee|employers?|work history|employment history|children?)\b", re.I)
 _APPLICANT_SECTION = re.compile(
     r"questions|location_questions|application|application questions|submit your application|"
+    r"(?:résumé|resume|cv) (?:&|and) professional links|professional links|"
     r"(?:basic|personal|contact|applicant|candidate|your|general) (?:information|details|info)|"
     r"(?:basic|personal) contact information|about you|my information|your profile|profile", re.I)
 

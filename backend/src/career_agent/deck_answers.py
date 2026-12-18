@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import Field, PrivateAttr, ValidationError, field_validator
 
 from .answer_facts import FACT_PREFIX, company_context, fact_key, fact_value, semantic_question
+from .interview_resume import experience_years, history
 from .interview_schema import FIELDS as INTERVIEW_FIELDS
 from .application_judgment import normalize, question_category
 from .applications import ApplicationProfile, _original, _write
@@ -95,6 +96,7 @@ class ApplyProfile(ApplicationProfile):
     github_url: str | None = None
     website: str | None = None
     work_authorized_us: bool | None = Field(default=None, strict=True)
+    project_management_certified: bool | None = Field(default=None, strict=True)
     needs_sponsorship: bool | None = Field(default=None, strict=True)
     start_date_offset_days: int = Field(default=14, ge=0, le=730)
     salary_policy: Literal['posting_range'] = 'posting_range'
@@ -712,8 +714,28 @@ def eligibility_choice(field, key, text):
     return _profile_choice(field, text, f'profile.{fact}.{region}', {}, {})
 
 
+def applicant_prompt(field):
+    """ATS controls may put the actual question under a short heading."""
+    if not field.description or field.survey or human_only(field) or outside_applicant_section(field):
+        return field
+    label = normalize(field.label).rstrip('?.: ')
+    prompt = question_context(field).rstrip('?.: ')
+    if label in ('authorization', 'work authorization', 'sponsorship', 'visa sponsorship',
+                 'citizenship', 'security clearance', 'education',
+                 'experience', 'years of experience', 'location', 'current location'):
+        prompt = re.sub(r'\? note: if hired, a form i-9, employment eligibility verification, '
+                        r'must be completed at the start of employment$', '', prompt)
+        if re.match(r"(?:are|do|will|where|how|have|can|what) ", prompt):
+            return field.model_copy(update={'label': prompt, 'description': ''})
+    if linkedin_question(field) and re.fullmatch(
+            r'(?:(?:please )?(?:include|provide|enter) (?:a link to )?your linkedin profile(?: url)?)?', prompt):
+        return field.model_copy(update={'description': ''})
+    return field
+
+
 def contextual_eligibility(field, profile):
     """Use an employer instruction as the question only on its matching shorthand control."""
+    field = applicant_prompt(field)
     q = normalize(field.label).rstrip('?.: ')
     description = question_context(field).rstrip('?.: ')
     if q == 'visa support' and re.fullmatch(rf'do you require any visa support to work in (?:the )?{US}', description):
@@ -758,6 +780,8 @@ def resolve_screening_answer(field, job, memories, *, ats, cfg=None, country='',
     workplace = workplace_answer(field, q, job, profile or {}, cfg) if cfg and ats != 'workday' else None
     if explicit and not workplace and (explicit.value or explicit.reason != 'Needs your answer: no unique matching option.'):
         return explicit
+    if not country and normalize(field.section) in ('work authorization - usa', 'work authorization - us'):
+        country = 'United States'
     legal_key = eligibility_key(field, company, country)
     memory = memories.get(answer_key(legal_key)) if legal_key else None
     sponsorship = legal_key and legal_key.startswith('visa_sponsorship:')
@@ -998,7 +1022,7 @@ def motivation_question(field, company):
 
 def response_key(field, job, *, legacy=False):
     """Share a profile response only within the deck's existing reuse boundaries."""
-    if (not legacy and linkedin_question(field) and not field.description and not field.survey
+    if (not legacy and linkedin_question(field) and not applicant_prompt(field).description and not field.survey
             and not field.file_upload and not field.alternative_group and not outside_applicant_section(field)
             and not human_only(field) and not job.get('posting_flag')):
         return LINKEDIN_KEY
@@ -1143,6 +1167,7 @@ def deck_evidence(rows, profile, store=None, scope=None):
     evidence['work_history'] = [row for row in rows if usable(row) and row['key'].startswith('experience.')
                                 and row['key'].endswith(('.company', '.title', '.start', '.end'))
                                 and isinstance(row['value'], str)]
+    evidence['certifications'] = [row for row in rows if usable(row) and row['key'].startswith('certifications.')]
     evidence['education'] = [row for row in rows if usable(row) and row['key'].startswith('education.')]
     if store and (criteria := confirmed_criteria(store, scope)):
         evidence['interview'] = criteria
@@ -1309,7 +1334,18 @@ def interview_draft(field, job, evidence, memories):
 
 
 def confirmed_interview_answer(field, question, values):
-    if not values or field.description or field.survey or human_only(field) or field.file_upload:
+    if (not values or question_context(field).rstrip('. …') not in ('', 'select', 'choose one')
+            or field.survey or human_only(field) or field.file_upload or outside_applicant_section(field)):
+        return None
+    if re.fullmatch(rf'are you (?:currently )?a (?:citizen of (?:the )?{US}|{US} citizen)', question):
+        question = 'are you a us citizen'
+    if re.fullmatch(r'do you (?:currently )?(?:hold|have|possess) (?:an? )?(?:active |current )?'
+                    r'(?:government |federal )?security clearance', question):
+        question = 'do you currently hold a security clearance'
+    if re.fullmatch(r"(?:do you (?:have|hold|possess)|have you (?:earned|completed|obtained)) "
+                    r"(?:at least )?a bachelor(?:['’]?s)? degree(?: or higher)?", question):
+        if values.get('degree.held') == 'bachelor' and (answer := _choice(field, 'Yes')) is not None:
+            return standard(answer, 'Confirmed in your career interview.', 'profile.interview.degree.held')
         return None
     key = {
         'degree': 'degree.held',
@@ -1366,6 +1402,8 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             return standard(picked, 'Based on your expected salary.', source)
     if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
         return prior
+    field = applicant_prompt(field)
+    q = normalize(field.label).rstrip('?.: ')
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
         return answer
     if not job.get('posting_flag') and (answer := confirmed_interview_answer(field, q, evidence.get('interview'))):
@@ -1377,7 +1415,21 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         if (value := _choice(field, 'Yes (located in the U.S. and not located in Montana)')) is not None:
             return Answer(value=value, source='workplace proposal',
                           reason='Your current residence matches the offered US location. Confirm you can remain in an approved location.')
-    general_minimum = re.fullmatch(r'do you have (\d+)\+ years of experience', q)
+    if (cfg and not job.get('posting_flag') and not field.survey and not human_only(field)
+            and field.type in ('boolean', 'single_select') and question_context(field).rstrip('. …') in ('', 'select', 'choose one')
+            and re.fullmatch(r'do you (?:currently )?(?:hold|have|possess) (?:an? )?pmp(?: certification)? '
+                             r'or (?:an? )?equivalent (?:project management )?certification', q)):
+        certified = cfg.project_management_certified
+        if certified is None and any(re.fullmatch(r'(?:pmp|project management professional(?: \(pmp\))?)',
+                                                 normalize(row['value'])) for row in evidence.get('certifications', [])):
+            certified = True
+        if (value := _choice(field, 'Yes' if certified else 'No')) is not None:
+            if certified is None:
+                return Answer(value=value, source=CHOICE_PROPOSAL,
+                              reason='No matching certification in your profile. Confirm whether you hold an equivalent.')
+            return standard(value, 'Matched your project management certification status.', 'profile.project_management_certified')
+    general_minimum = re.fullmatch(
+        r'do you have (?:at least |a minimum of )?(\d+)\+? years? (?:of )?(?:total |professional |work )?experience', q)
     specialist_minimum = re.fullmatch(
         r'do you have at least (\d+) years of csm experience at a company that sells a saas product'
         r'\? if not, please consider applying to our high touch csm role\.?', q) or re.fullmatch(
@@ -1398,6 +1450,18 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             has_years = int(years[0]) >= int(minimum[1])
             if (general_minimum or not has_years) and (value := _choice(field, 'Yes' if has_years else 'No')) is not None:
                 return standard(value, 'Matched the total years of experience in your saved profile.', 'profile.experience_years')
+    if (general_minimum or q in ('years of experience', 'how many years of experience do you have')) and (
+            not job.get('posting_flag') and not field.survey and not human_only(field) and not outside_applicant_section(field)
+            and question_context(field).rstrip('. …') in ('', 'select', 'choose one')):
+        years = (evidence.get('interview') or {}).get('years.experience')
+        source = 'career interview'
+        if years is None:
+            years = experience_years(history(evidence.get('work_history', []))[0])
+            source = 'dated work history'
+        if years is not None:
+            text = ('Yes' if years >= int(general_minimum[1]) else 'No') if general_minimum else str(int(years))
+            if (value := _choice(field, text)) is not None:
+                return standard(value, f'Your {source} shows {years:g} years of experience.', 'profile.experience_years')
     if (field.type in ('text', 'textarea') and q in ('what is your current or more recent job title',
             'what is your current or most recent job title') and not profile.get('current_title') and profile.get('recent_company')):
         rows = evidence.get('work_history', [])
@@ -1726,7 +1790,7 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
             refresh_fact = (source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
                             source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
                                        'profile.us_work_without_sponsorship', 'profile.salary_expectation',
-                                       'profile.street_address', 'profile.experience_years') or citizen_source or
+                                       'profile.street_address', 'profile.project_management_certified', 'profile.experience_years') or citizen_source or
                             source == 'profile.education' and (field.section != 'Education' or ashby_education_part(field)) or
                             source == 'answer memory' and _eligibility_scope(normalize(field.label), job['company']))
             is_eligibility = eligibility_key(contextual_eligibility(field, profile), job['company'], country)
