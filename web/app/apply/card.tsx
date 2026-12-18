@@ -48,7 +48,7 @@ function AnswerNotes({answer, changed}: {answer?: Answer; changed: boolean}) {
     'personal decision', 'acknowledgement proposal'].includes(answer?.source ?? '');
   if (reviewReason && !changed && !answer?.evidence?.length) return <p className="graphite-detail">{reason}</p>;
   if (!reason && !answer?.evidence?.length && !changed) return null;
-  return <details className="graphite-source">
+  return <details className="graphite-source" open={!changed && answer?.source === 'review draft'}>
     <summary>{changed ? 'Your edit' : answer?.value ? sourceLabel(answer) : 'Review notes'}</summary>
     {answer?.evidence?.map((item,i) => <div key={i}>
       {item.source_url?.startsWith('https://') ? <a href={item.source_url}>{item.source_ref || 'Source'}</a> :
@@ -110,8 +110,8 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
   const questions = fields.filter(f => reviewIds.has(f.id));
   const drafts = new Set(questions.filter(f => {
     const answer = card.answers?.[f.id];
-    return ['text', 'textarea'].includes(f.type) && answer?.value &&
-      ['model draft', 'profile draft', 'experience draft', 'profile.response'].includes(answer.source);
+    return answer?.source === 'review draft' || (['text', 'textarea'].includes(f.type) && answer?.value &&
+      ['model draft', 'profile draft', 'experience draft', 'profile.response'].includes(answer.source));
   }));
   const orderedQuestions = [...drafts, ...questions.filter(f => !drafts.has(f))];
   function skip() {
@@ -255,7 +255,7 @@ export function ApplyCard({card, live, workdayDraft = false, saveDecision, refre
             <h2><label htmlFor={'question-' + field.id}>{field.label || (field.options.length === 1 ? 'Employer acknowledgement' : field.id)}</label>
               {field.required && <small>Required</small>}
             </h2>
-            {drafts.has(field) && <p className="draft-note">We drafted this answer. Review or edit it below.</p>}
+            {drafts.has(field) && card.answers?.[field.id]?.source !== 'review draft' && <p className="draft-note">We drafted this answer. Review or edit it below.</p>}
             {field.description && <QuestionInstructions description={field.description}/>}
             <fieldset className="graphite-answer" disabled={busy}>
               <AnswerInput field={field} value={values[field.id]}
