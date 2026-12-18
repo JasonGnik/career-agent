@@ -197,3 +197,43 @@ def test_available_month_must_be_the_first_full_month_after_a_current_start_date
     assert not menu(label, options, {'criteria.start_date': '2026-03-15'})
     assert not menu(label, options, {'criteria.start_date': 'soon'})
     assert not menu(label, options, facts, description='You must also relocate')
+
+
+def test_location_links_only_the_requested_work_arrangement():
+    facts = {'identity.city': 'Portland', 'identity.state': 'OR', 'identity.country': 'US',
+             'criteria.remote': ['hybrid'], 'criteria.locations': ['Portland, OR', 'San Francisco Bay Area'],
+             'application.willing_to_relocate': True}
+    hybrid = 'Are you comfortable working in a hybrid format in Portland, OR?'
+    move = "If you're not based in the San Francisco area, are you open to relocating?"
+    metro = 'Do you live in the San Francisco Bay Area?'
+
+    def propose(label, ids, text='Yes', **changes):
+        return menu(label, [], {**facts, **changes}, kind='boolean', text=text, ids=ids)
+
+    preferences = ['criteria.remote', 'criteria.locations']
+    relocation = ['application.willing_to_relocate']
+    assert 'identity.state' in propose(hybrid, preferences).fact_ids
+    assert not propose(hybrid, preferences, **{'criteria.remote': ['remote']})
+    assert not propose(hybrid.replace('OR', 'ME'), preferences)
+    assert not propose(hybrid + ' Four days a week?', preferences)
+    assert 'criteria.locations' in propose(move, relocation).fact_ids
+    assert not propose(move, relocation, **{'criteria.locations': ['Portland, OR']})
+    assert not propose(move, relocation, **{'application.willing_to_relocate': False})
+    assert not propose('Can you commute to the office?', relocation)
+    assert not propose('Do you live in or plan to move to the San Francisco Bay Area?', relocation)
+    assert 'identity.country' in propose(metro, ['identity.state'], 'No').fact_ids
+    assert not propose(metro, ['identity.state'], 'Yes')
+    assert not propose(metro, ['identity.state'], 'No', **{'identity.country': 'Canada'})
+    assert not propose(metro, ['criteria.remote'], 'No')
+
+
+def test_completed_education_projects_only_the_verified_degree():
+    facts = {'education.a.degree': 'Bachelor of Arts', 'education.a.school': 'Example College',
+             'education.a.dates': 'May 2024'}
+    label = 'What is your highest level of education completed? Did you receive a degree?'
+    assert check(label, 'Bachelor of Arts, Example College, May 2024', facts).answer == 'Bachelor of Arts'
+    assert check('Do you have a four year degree?', 'Yes', facts)
+    assert not check(label, 'Master of Arts', facts)
+    assert not check(label, 'Bachelor of Arts', {**facts, 'education.a.dates': 'May 2029'})
+    assert not check(label, 'Bachelor of Arts', {**facts, 'education.b.degree': 'Master of Arts'},
+                     ids=list(facts))
