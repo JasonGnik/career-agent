@@ -13,6 +13,7 @@ export type Card = {has_form?: boolean; finder_id: number; version: number; defe
     description?: string | null; posted_at?: string; remote_status?: string}; letter?: string; form?: {fields: Field[]}; answers?: Record<string, Answer>;
   attachments?: Record<string,string>; flags?: string[]; letter_field_ids?: string[];
   review_question_ids?: string[];
+  note_draft_ids?: string[];
   confirmation_ids?: string[];
   review_snapshot?: string;
   draft_pending?: boolean;

@@ -15,6 +15,8 @@ QUESTION = 'Describe a reporting tool you built.'
 NOTES = 'um, I built a reporting tool for invoices'
 PARAGRAPH = 'I built a reporting tool for invoices.'
 BODY = {'finder_id': 1, 'version': 1, 'field_id': 'story'}
+PREVIEW = '/apply-deck/1/draft-answer'
+REQUEST = {'version': 1, 'field_id': 'story', 'notes': NOTES}
 
 
 def details(client):
@@ -70,6 +72,51 @@ def stub_provider(monkeypatch, provider='anthropic', *, paragraph=PARAGRAPH, ver
     monkeypatch.setenv('CAREER_MODEL_PROVIDER', provider)
     monkeypatch.setattr(adapter[provider], Provider)
     return calls
+
+
+def test_draft_preview_uses_notes_profile_and_style_then_saves_the_reviewed_text(client, monkeypatch):
+    store = client.app.state.store
+    store.episode(LOCAL_SCOPE, 'previous', 'project',
+                  dict(category='project', question=QUESTION, company='Private Studio',
+                       answer='I built it with Zephyr.', user_edited=True), agent='submitted_voice')
+    sample = 'I usually start by asking a few questions.'
+    store.put(LOCAL_SCOPE, 'settings', 'interview', {'turns': [{'message': sample, 'changes': ['skills']}]})
+    calls = stub_provider(monkeypatch)
+    assert details(client)[0]['note_draft_ids'] == ['story']
+    assert client.get(FACTS, params={'finder_id': 1}).json()['facts'][0]['can_polish']
+    before = client.get('/profile').json()
+    assert client.post(PREVIEW, json=REQUEST).json() == {'answer': PARAGRAPH}
+    (_, writer), (check, audit) = calls
+    assert writer['notes'] == NOTES and writer['voice_sample'] == sample
+    assert writer['voice_examples'] and 'Zephyr' not in json.dumps(calls)
+    assert any(f['value'] == 'Built a sample reporting tool' for f in writer['facts'])
+    assert check == 'check_atomic_claims'
+    assert {f['id'] for f in audit['cited_facts']} == {'notes', *(f['id'] for f in writer['facts'])}
+    assert client.get('/profile').json() == before
+    assert not details(client)[0]['answers']['story']['value']
+    edited = 'I built a tool to report on invoices.'
+    assert client.post(FACTS, json={**BODY, 'edited_answer': edited}).json() == {'answer': edited}
+    assert details(client)[0]['answers']['story']['value'] == edited
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize('failure', ['no-ai', 'submitted', 'numeric', 'unknown', 'stale', 'unsupported', 'race'])
+def test_drafting_notes_rejects_ineligible_or_unverified_previews(client, monkeypatch, failure):
+    store = client.app.state.store
+    if failure == 'no-ai':
+        card = store.get(LOCAL_SCOPE, 'apply_card', 'finder-1')
+        card['job']['description'] = 'Do not use AI in your application.'
+        store.put(LOCAL_SCOPE, 'apply_card', 'finder-1', card)
+    if failure == 'submitted':
+        add_card(store, 1, status='submitted')
+    if failure == 'numeric':
+        add_card(store, 1, 'How many years of experience?', 'number')
+    calls = stub_provider(monkeypatch, verdict='unsupported' if failure == 'unsupported' else 'supported',
+                          on_check=(lambda: add_card(store, 1, version=2)) if failure == 'race' else None)
+    payload = {**REQUEST, 'field_id': 'other' if failure == 'unknown' else 'story', 'version': 2 if failure == 'stale' else 1}
+    assert client.post(PREVIEW, json=payload).status_code == 409
+    assert len(calls) == (2 if failure in ('unsupported', 'race') else 0)
+    assert not store.get(LOCAL_SCOPE, 'apply_card', 'finder-1')['answers']['story']['value']
 
 
 @pytest.mark.parametrize('provider', ['openai', 'anthropic', 'codex', 'claude'])
