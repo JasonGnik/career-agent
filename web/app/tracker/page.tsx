@@ -7,6 +7,8 @@ import { CommandBar } from '../shell';
 import type { AppState } from '../types';
 import { trackerRows, type TrackerRow, type TrackerStatus } from './activity';
 import { TrackerChart } from './chart';
+import { TrackedRecruiters, useRecruiterLookups } from '../recruiters/contacts';
+import '../recruiters/contacts.css';
 import './tracker.css';
 
 const filters = ['All', 'Applied', 'Interview', 'Offer', 'Rejected'] as const;
@@ -56,6 +58,7 @@ function ApplicationList({ rows, mark, busy }: { rows: TrackerRow[]; mark: Mark;
 }
 
 export default function TrackerPage() {
+  const { lookups } = useRecruiterLookups();
   const [history, setHistory] = useState<TrackerState>();
   const [phase, setPhase] = useState<'idle' | 'saving' | 'refreshing'>('idle');
   const saving = phase === 'saving';
@@ -149,6 +152,7 @@ export default function TrackerPage() {
             {visible.length > 0 ? <ApplicationList rows={visible} mark={update} busy={busy} /> : <p className="tracker-no-results">No matching applications.{' '}
               <button className="tracker-chip" onClick={() => { setFilter('All'); }}>Clear filters</button></p>}
           </>}
+        <TrackedRecruiters lookups={lookups} />
       </main>
     </div>
   );

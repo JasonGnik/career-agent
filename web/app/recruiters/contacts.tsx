@@ -70,15 +70,44 @@ function LinkedIn({ person }: { person: Person }) {
   return <a href={person.linkedin_url} target="_blank" rel="noopener noreferrer" aria-label={person.name + ' on LinkedIn'}>LinkedIn ↗</a>;
 }
 
+function CopyButton({ label, text }: { label: string; text: string }) {
+  const [status, setStatus] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('Copied');
+    } catch {
+      setStatus('Select the text to copy it.');
+    }
+  }
+  return <>
+    <button type="button" disabled={!text.trim()} onClick={copy}>{label}</button>
+    {status && <span role="status">{status}</span>}
+  </>;
+}
+
+function Outreach({ person, lookup }: { person: Contact; lookup: Lookup }) {
+  const question = person.kind === 'hiring_manager'
+    ? 'What would you want someone in this role to accomplish in their first few months?'
+    : 'Are you recruiting for this role, or could you point me to the right person?';
+  const [draft, setDraft] = useState(
+    `Hi ${person.name},\n\nI’m interested in the ${lookup.job_title} role at ${lookup.company}. ${question}\n\nThank you!`
+  );
+  return <details className="recruiter-draft">
+    <summary>Draft outreach</summary>
+    <textarea aria-label={`Draft for ${person.name}`} rows={6} value={draft} onChange={event => setDraft(event.target.value)} />
+    <p>Edits stay on this page. Nothing is sent.</p>
+    <CopyButton key={draft} label="Copy draft" text={draft} />
+  </details>;
+}
+
 export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup; showJob?: boolean }) {
   const heading = useId();
-  const [copied, setCopied] = useState('');
-  const [copyError, setCopyError] = useState('');
   return <section className="recruiter-contacts" aria-labelledby={heading}>
     <h2 id={heading}>{showJob ? lookup.company + ' · ' + lookup.job_title : 'Recruiter contacts'}</h2>
     {lookup.status !== 'found' && <p role="status">{lookup.message || states[lookup.status]}</p>}
     {lookup.status === 'found' && lookup.message && <p>{lookup.message}</p>}
-    {lookup.contacts.map(person => <div className="recruiter-person" key={person.linkedin_url}>
+    {lookup.contacts.map(person => <div className="recruiter-person" key={lookup.job_id + person.linkedin_url}>
       <div className="recruiter-person-heading">
         <strong>{person.name}</strong>
         <LinkedIn person={person} />
@@ -87,22 +116,13 @@ export function RecruiterContacts({ lookup, showJob = false }: { lookup: Lookup;
       <p>{person.confidence === 'likely' ? 'Likely' : 'Possible'} {person.kind === 'recruiter' ? 'recruiter' : 'hiring manager'} match</p>
       {person.verified_email ? <div className="recruiter-email">
         <span>{person.verified_email} <small>Verified by Monid</small></span>
-        <button type="button" onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(person.verified_email ?? '');
-            setCopied(person.linkedin_url);
-            setCopyError('');
-          } catch {
-            setCopyError(person.linkedin_url);
-          }
-        }}>Copy work email</button>
-        {copied === person.linkedin_url && copyError !== person.linkedin_url && <span role="status">Copied</span>}
-        {copyError === person.linkedin_url && <span role="status">Select the email to copy it.</span>}
+        <CopyButton label="Copy work email" text={person.verified_email} />
       </div> : <p>No verified work email yet.</p>}
       {!!person.evidence.length && <details className="recruiter-evidence">
         <summary>Why this person</summary>
         <ul>{person.evidence.map(line => <li key={line}>{line}</li>)}</ul>
       </details>}
+      <Outreach person={person} lookup={lookup} />
     </div>)}
     {!!lookup.shared_background.length && <div className="recruiter-person">
       <h3>Shared background</h3>

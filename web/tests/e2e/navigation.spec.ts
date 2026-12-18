@@ -58,3 +58,32 @@ test('home returns to an unfinished profile review even with an older search pla
   await expect(page.getByRole('link', {name: 'Review profile'})).toHaveAttribute('href', '/interview#review');
   await expect(page.getByRole('link', {name: 'Review jobs', exact:true})).toHaveAttribute('href', '/apply');
 });
+
+test('Tracker lets me edit and copy outreach without sending it', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const { writes } = await mockWorkspace(page);
+  await page.route('**/api/recruiters', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: [{
+      job_id: '42', company: 'Example Studio', job_title: 'Engineer', status: 'found', shared_background: [],
+      contacts: [{
+        name: 'Taylor Fixture', title: 'Engineering Manager', kind: 'hiring_manager', confidence: 'possible',
+        linkedin_url: 'https://www.linkedin.com/in/fixture', evidence: ['Leads the engineering team.'],
+      }],
+    }] });
+  });
+  await page.goto('/tracker');
+  await page.getByText('Example Studio · Engineer').click();
+  await expect(page.getByText('Possible hiring manager match')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy work email' })).toHaveCount(0);
+  await page.getByText('Draft outreach').click();
+  const draft = page.getByLabel('Draft for Taylor Fixture');
+  await expect(draft).toHaveValue(/Hi Taylor Fixture,\s+.*Engineer role at Example Studio.*first few months/);
+  const edited = 'Hi Taylor, what would my first project be?';
+  await draft.fill(edited);
+  await page.getByRole('button', { name: 'Copy draft' }).click();
+  await expect(page.getByText('Copied')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(edited);
+  await expect(page.getByRole('link', { name: /View in Review/ })).toHaveAttribute('href', '/apply?recruiter=42');
+  expect(writes).toEqual([]);
+});
