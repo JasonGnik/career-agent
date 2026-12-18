@@ -20,7 +20,7 @@ HAIKU = 'claude-haiku-5-5'
 # Standard USD per million tokens. Higher long-context tiers apply at reservation and settlement.
 MODEL_RATES = {'gpt-4.1-mini': (.40, 1.60), GEMINI: (.25, 1.50), HAIKU: (.10, .50), 'claude-sonnet-4-6': (3., 15.),
                'claude-sonnet-5-5': (2., 10.), 'claude-opus-5-5': (4., 20.)}
-KEYS = ('CAREER_ANTHROPIC_CONSOLE_PROFILE', 'OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'GEMINI_API_KEY', 'CAREER_GEMINI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
+KEYS = ('CAREER_ANSWER_PROVIDER', 'CAREER_ANSWER_EFFORT', 'META_MODEL_API_KEY', 'CAREER_ANTHROPIC_CONSOLE_PROFILE', 'OPENAI_API_KEY', 'CAREER_OPENAI_MODEL', 'GEMINI_API_KEY', 'CAREER_GEMINI_MODEL', 'CAREER_RESUME_GATE', 'CAREER_RESUME_GATE_MARGIN',
         'CAREER_MODEL_PROVIDER', 'CAREER_CHECK_MODEL', 'CAREER_RECHECK_MODEL', 'CAREER_FINDER_MODEL', 'CAREER_PROMPT_CACHE','CAREER_INTERVIEW_MODEL', 'CAREER_PROFILE_IMPORT_MODEL', 'CAREER_TAILOR_MODEL', 'CAREER_COVER_MODEL',
         'CAREER_APPLICATION_MODEL', 'CAREER_JUDGMENT_MODEL', 'CAREER_MEMORY_MODEL', 'CAREER_WRITING_MODEL', 'ANTHROPIC_API_KEY', 'CAREER_OPPORTUNITY_MODEL', 'CAREER_ALLOW_LIVE',
         'CAREER_TOTAL_CAP_USD', 'CAREER_RUN_CAP_USD', 'CAREER_INPUT_USD_PER_MTOK',
@@ -120,3 +120,20 @@ def readiness(values=None, *, model_key='CAREER_OPPORTUNITY_MODEL'):
     return {'model_provider': provider, 'ready': not missing, 'configured': configured, 'key_present': key_present,
             'model': CLI_SETUP[provider][0] if provider in CLI_SETUP else v.get(model_key) or 'Not configured', 'missing': missing,
             'run_cap': numbers.get('CAREER_RUN_CAP_USD', 0), 'total_cap': numbers.get('CAREER_TOTAL_CAP_USD', 0)}
+
+
+def answer_provider(values=None):
+    v = values if values is not None else settings()
+    provider = v.get('CAREER_ANSWER_PROVIDER') or 'anthropic'
+    effort = v.get('CAREER_ANSWER_EFFORT') or 'low'
+    key = {'anthropic': 'ANTHROPIC_API_KEY', 'meta': 'META_MODEL_API_KEY'}.get(provider)
+    if not key or not v.get(key, '').strip() or v.get('CAREER_ALLOW_LIVE') != '1':
+        return None
+    if provider == 'meta' and effort not in ('low', 'medium'):
+        return None
+    try:
+        run, total = float(v['CAREER_RUN_CAP_USD']), float(v['CAREER_TOTAL_CAP_USD'])
+    except (KeyError, ValueError):
+        return None
+    if 0 < run <= total and math.isfinite(total):
+        return provider, effort

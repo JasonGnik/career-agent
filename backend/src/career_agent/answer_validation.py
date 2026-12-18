@@ -8,7 +8,8 @@ from .answer_provider import Answer
 from .ats_consent import restrictive_agreement_answer
 from .ats_schema import FormField, Option
 from .deck_age import BIRTH_KEY, age_answer
-from .deck_screening import COASTS, ZONES
+from .ats_education import main_label
+from .deck_screening import COASTS, ZONES, experience_answer, residence_answer
 from .profile_import import STATE_ABBREVIATIONS, residence_city
 from .profile_projection import _end_bounds, country_name
 
@@ -28,7 +29,13 @@ def validate_answers(facts, questions, answers: list[Answer], today: date) -> di
             continue
         if not answer.fact_ids or not set(answer.fact_ids) <= by_id.keys():
             continue
-        cited = {by_id[i]['key']: by_id[i]['value'] for i in answer.fact_ids}
+        rows = [by_id[i] for i in answer.fact_ids]
+        if len(set(answer.fact_ids)) != len(rows):
+            continue
+        if not answer.derived and _corroborated_choice(q, answer.answer, rows):
+            accepted[answer.field_id] = answer
+            continue
+        cited = {r['key']: r['value'] for r in rows}
         if len(cited) != len(answer.fact_ids):
             continue
         if _supported(q, answer, cited, facts, today):
@@ -38,6 +45,50 @@ def validate_answers(facts, questions, answers: list[Answer], today: date) -> di
 
 def _plain(value):
     return ' '.join(str(value).casefold().split()).rstrip(' ?*:')
+
+
+def _corroborated_choice(q, text, rows):
+    """Recompute a proposed menu selection using only the cited observations."""
+    kind = q.get('type')
+    if kind not in ('boolean', 'single_select', 'multi_select'):
+        return False
+    label = _plain(q['label']).rstrip('.')
+    description = _plain(unescape(re.sub('<[^>]*>', ' ', q.get('description') or ''))).rstrip('.…')
+    field = FormField(id=q['id'], name='', label=q['label'], type=kind, required=False, raw_type='',
+                      options=[Option(value=o, label=o) for o in q['options']])
+    keys = {r['key'] for r in rows}
+    simple = description in ('', 'select', 'choose one')
+    result = None
+    if simple and all(k.startswith(('experience.', 'skills.')) for k in keys):
+        bullets = [r for r in rows if r['key'].endswith('.bullet')]
+        result = experience_answer(field, label, dict(work_history=rows, experience=bullets))
+    elif simple and label.endswith('field of study') and all(k.startswith('education.') for k in keys):
+        if len(rows) != 1 or not rows[0]['key'].endswith('.degree') or not isinstance(rows[0]['value'], str):
+            return False
+        major = main_label(rows[0]['value'])
+        return (label in ('field of study', 'please select your field of study')
+                and re.fullmatch(r'(?:business )?(?:management(?: information systems)?|administration|finance|accounting|marketing)',
+                                 _plain(major)) and text in ('Business & Management', 'Business'))
+    elif keys <= {'identity.city', 'identity.state', 'identity.country', 'identity.location'}:
+        profile = {r['key'].split('.')[1]: r['value'] for r in rows}
+        if len(profile) != len(rows) or not all(isinstance(v, str) for v in profile.values()):
+            return False
+        if simple and label.startswith('do you live in one of the following states? '):
+            names = [n.strip().removesuffix(' state').title() for n in label.split('? ')[1].split(',')]
+            states = {STATE_ABBREVIATIONS.get(n) for n in names}
+            code = _state(profile.get('state', ''))
+            return (None not in states and code in STATE_ABBREVIATIONS.values()
+                    and _BOOLEAN.get(text.lower()) is (code in states))
+        if country_name(profile.get('country', '')) != 'United States':
+            return False
+        if simple and label in ('do you reside in one of the fifty united states or the district of columbia',
+                                'this is a remote role open only to candidates who currently live in the united states. '
+                                'are you currently based in the us'):
+            return _BOOLEAN.get(text.lower()) is True
+        if simple or ('other-us' in description and 'state' in description):
+            profile['city'] = residence_city(profile.get('city', ''), profile.get('state', ''))
+            result = residence_answer(field, label, profile, {}, {})
+    return bool(result and result.value == ([text] if kind == 'multi_select' else text))
 
 
 def _supported(q, answer, cited, facts, today):

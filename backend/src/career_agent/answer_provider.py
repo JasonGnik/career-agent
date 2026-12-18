@@ -91,7 +91,8 @@ def cost_usd(provider, usage):
     if any(type(n) is not int or n < 0 for n in (inputs, outputs, writes, reads)):
         raise ValueError('Invalid answer token counts')
     if provider == 'anthropic':
-        return (.10 * inputs + .125 * writes + .01 * reads + .50 * outputs) / 1_000_000
+        tier = 5 if inputs + writes + reads > 100_000 else 1
+        return tier * (.10 * inputs + .125 * writes + .01 * reads + .50 * outputs) / 1_000_000
     if reads > inputs:
         raise ValueError('Cache hits exceed input tokens')
     return (.07 * (inputs - reads) + .002 * reads + .35 * outputs) / 1_000_000

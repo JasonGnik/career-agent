@@ -646,94 +646,74 @@ def test_answer_memory_keeps_older_answers_with_their_source_company(client, app
     assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
 
 
-def test_answer_memory_matches_distant_wording_with_one_metered_call(client, monkeypatch):
-    import httpx
+def setup_fill(store, monkeypatch, provider='anthropic'):
+    from career_agent.profile_facts import _replace
+    from career_agent.store import now
+
+    for key, value in dict(CAREER_CONFIG_ENV_ONLY='1', CAREER_DATA_DIR=str(store.app_path.parent),
+                           CAREER_ALLOW_LIVE='1', CAREER_ANSWER_PROVIDER=provider,
+                           ANTHROPIC_API_KEY='synthetic', META_MODEL_API_KEY='synthetic',
+                           CAREER_RUN_CAP_USD='0.02', CAREER_TOTAL_CAP_USD='1').items():
+        monkeypatch.setenv(key, value)
+    with store.db() as db:
+        for part, value in [('start', '2020-01-01'), ('end', '2024-01-01')]:
+            _replace(db, LOCAL_SCOPE, dict(category='experience', key='experience.example.' + part,
+                     value=value, source_kind='resume', source_ref='doc', quote=value, confidence=1.), now())
+    add_card(store, 2, 'Do you have at least 3 years of work experience?', 'single_select',
+             options=[dict(label='Yes', value='y'), dict(label='No', value='n')])
+
+
+@pytest.mark.parametrize('provider', ['anthropic', 'meta'])
+def test_review_verifies_options_and_caches_per_profile_revision(client, monkeypatch, provider):
+    from career_agent.answer_provider import Answer as Proposal
+    from career_agent.profile_facts import profile_facts
 
     store = client.app.state.store
-    monkeypatch.setenv('CAREER_CONFIG_ENV_ONLY', '1')
-    monkeypatch.setenv('CAREER_DATA_DIR', str(store.app_path.parent))
-    monkeypatch.setenv('CAREER_ALLOW_LIVE', '1')
-    monkeypatch.setenv('CAREER_MODEL_PROVIDER', 'openai')
-    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-key')
-    monkeypatch.setenv('CAREER_INPUT_USD_PER_MTOK', '1')
-    monkeypatch.setenv('CAREER_OUTPUT_USD_PER_MTOK', '5')
-    monkeypatch.setenv('CAREER_RUN_CAP_USD', '0.01')
-    monkeypatch.setenv('CAREER_TOTAL_CAP_USD', '0.02')
-
-    add_card(store, 1, 'Describe a customer training project you led.', 'text')
-    add_card(store, 2, 'Which groups have you helped learn a product?', 'text')
-    add_card(store, 3, 'Which groups have you helped learn a product?', 'text')
-    text = 'I taught independent retailers how to use a new billing product.'
-    question = next(q for q in client.get(FACTS).json()['facts'] if q['finder_id'] == 1)
-    save_entries(client, (question, text)).raise_for_status()
-    assert client.get('/apply-deck/2/detail').json()['draft_pending'] is True
-
+    setup_fill(store, monkeypatch, provider)
     calls = []
 
-    def post(url, *, headers, **options):
-        request = options['json']
-        assert headers['Authorization'] == 'Bearer synthetic-provider-key'
-        if url.endswith('/input_tokens'):
-            data = dict(input_tokens=100)
-        else:
-            name = request['tool_choice']['name']
-            calls.append(name)
-            context = json.loads(request['input'][0]['content'])
-            fact, = context['facts']
-            assert fact['value'] == text and 'scope' not in fact and 'quote' not in fact
-            assert request['store'] is False
-            fact_id = fact['id'] if len(calls) == 1 else 'unknown'
-            data = dict(status='completed', usage=dict(input_tokens=100, output_tokens=20), output=[
-                dict(type='function_call', call_id=f'fixture-{len(calls)}', name=name,
-                     arguments=json.dumps(dict(matches=[dict(field_id='story', fact_id=fact_id)]))),
-            ])
-        return httpx.Response(200, json=data, request=httpx.Request('POST', url))
+    def request(name, effort, facts, questions, today, limit, **kwargs):
+        calls.append((name, questions[0]['options']))
+        ids = [f['id'] for f in facts if f['key'].startswith('experience.example.')]
+        return [Proposal(field_id='story', answer='Yes', fact_ids=ids, derived=True)], dict(input_tokens=100, output_tokens=20)
 
-    monkeypatch.setattr('httpx.post', post)
+    monkeypatch.setattr('career_agent.answer_fill.request_answers', request)
+    assert client.get('/apply-deck/2/detail').json()['draft_pending']
     for _ in range(2):
         client.post('/apply-deck/2/draft-answers').raise_for_status()
         card = client.get('/apply-deck/2/detail').json()
         answer = card['answers']['story']
-        assert answer['value'] == text and answer['source'] == 'answer memory' and answer['needs_review']
-    assert calls == ['match_answer_facts']
-    assert store.run_cost(LOCAL_SCOPE, card['answer_draft_run_id'])['estimated_usd'] == pytest.approx(0.0002)
-
-    client.post('/apply-deck/3/draft-answers').raise_for_status()
-    assert client.get('/apply-deck/3/detail').json()['answers']['story']['value'] is None
-    assert calls == ['match_answer_facts'] * 2
-    fact_id = answer['evidence'][0]['id']
-    assert client.patch('/profile/facts/' + fact_id, json={'answer': 'I trained staff at Studio 1.'}).status_code == 422
-    client.delete('/profile/facts/' + fact_id).raise_for_status()
+        assert answer['value'] == 'y' and answer['source'] == 'profile.ai' and len(answer['evidence']) == 2
+        assert not card.get('draft_pending')
+    assert calls == [(provider, ['Yes', 'No'])]
+    assert store.run_cost(LOCAL_SCOPE, card['answer_draft_run_id'])['estimated_usd'] == pytest.approx(
+        .000020 if provider == 'anthropic' else .000014)
+    end = next(r for r in profile_facts(store, LOCAL_SCOPE) if r['key'] == 'experience.example.end')
+    client.delete('/profile/facts/' + end['id']).raise_for_status()
+    assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
+    client.post('/apply-deck/2/draft-answers').raise_for_status()
+    assert len(calls) == 2
     assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None
     assert not store.all(LOCAL_SCOPE, 'submission_attempt')
 
 
 def test_background_matching_waits_for_explicit_retry_after_timeout(client, monkeypatch):
     from career_agent.apply_deck import draft_card_answers
-    from career_agent.provider_retry import queue_existing_drafts
-    from career_agent.worker import tick
 
     store = client.app.state.store
-    monkeypatch.setenv('CAREER_DATA_DIR', str(store.app_path.parent))
-    monkeypatch.setattr('career_agent.apply_deck.readiness', lambda **_: {'ready': True})
-    monkeypatch.setattr('career_agent.config.readiness', lambda **_: {'ready': True})
-    add_card(store, 1, 'Describe a customer training project you led.', 'text')
-    add_card(store, 2, 'Which groups have you helped learn a product?', 'text')
-    prompt = next(q for q in client.get(FACTS).json()['facts'] if q['finder_id'] == 1)
-    save_entries(client, (prompt, 'I taught retailers how to use a new billing product.')).raise_for_status()
+    setup_fill(store, monkeypatch)
     calls = []
 
     def timeout(*args, **kwargs):
-        calls.append(args[2]['id'])
+        calls.append(args[0])
         raise TimeoutError
 
-    monkeypatch.setattr('career_agent.apply_deck.grounded_run', timeout)
+    monkeypatch.setattr('career_agent.answer_fill.request_answers', timeout)
     for _ in range(3):
-        queue_existing_drafts(store)
-        tick(store)
-    assert calls == ['finder-2']
+        draft_card_answers(store, LOCAL_SCOPE, 2)
+    assert calls == ['anthropic']
     draft_card_answers(store, LOCAL_SCOPE, 2, retry_failed=True)
-    assert calls == ['finder-2', 'finder-2']
+    assert calls == ['anthropic', 'anthropic']
 
 
 def test_one_private_birth_date_resolves_age_windows_across_cards(client):

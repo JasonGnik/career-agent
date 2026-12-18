@@ -3,6 +3,7 @@ import hashlib
 from datetime import date, datetime, timezone
 from threading import Lock
 
+from .config import answer_provider
 from .deck_answers import profile_filename
 from .deck_intake import template_path
 from .apply_deck import (can_draft, chicago_today, deck, digest, dry_run_placeholder_files, submit_enabled,
@@ -40,7 +41,7 @@ class DeckViews:
             except OSError:
                 inputs.append(None)
         return digest(row[0] if row else 0, inputs, date.today(), chicago_today(),
-                      datetime.now(timezone.utc).date(), can_draft(), submit_enabled(),
+                      datetime.now(timezone.utc).date(), can_draft(), answer_provider(), submit_enabled(),
                       dry_run_placeholder_files(), workday_draft_only_enabled())
 
     def read(self, search_id=DEFAULT_SEARCH):
