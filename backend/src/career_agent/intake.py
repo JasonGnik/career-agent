@@ -10,6 +10,7 @@ from .application_judgment import normalize
 from .apply_deck import _card, can_write_drafts, decide, missing, transition
 from .company_intake import is_company_prompt
 from .deck_answers import eligibility_country, remembered_choice, response_draft, response_storage_key
+from .deck_age import BIRTH_KEY, BIRTH_QUESTION, age_answer
 from .deck_choices import sensitive_question
 from .deck_facts import FactError, open_fields
 from .intake_claims import LINKEDIN_KEY, OFFICE_KEY, OFFICE_QUESTION, OFFICE_REVIEW, answer_format, history_slot, shared_key, valid_value
@@ -81,7 +82,8 @@ def claims(rows):
         job = row.card['job']
         if not is_company_prompt(row.field, job['company']) and not re.search(
                 r'\b(?:random number|captcha|attention check|prove you are human)\b', row.field.label, re.I):
-            groups[shared_key(row.field, job, row.key)].append(row)
+            key = BIRTH_KEY if row.key == BIRTH_KEY else shared_key(row.field, job, row.key)
+            groups[key].append(row)
     return {key: group for key, group in groups.items() if any(r.field.required for r in group)}
 
 
@@ -139,6 +141,10 @@ def summarize(group, key):
                 companies=sorted({r.card['job']['company'] for r in group}),
                 occurrences=[dict(finder_id=r.card['finder_id'], field_id=r.field.id) for r in group])
 
+    if key == BIRTH_KEY:
+        result.update(label=BIRTH_QUESTION, context='', links=[], options=[], drafts=[], format='date',
+                      description='Save this privately to answer age limits. Employers see only Yes or No.',
+                      can_draft=False, required=False)
     if key == LINKEDIN_KEY:
         result.update(label='What LinkedIn profile URL should applications use?', description='', context='Contact details',
                       links=[], drafts=[], can_draft=False)
@@ -168,8 +174,8 @@ def ranked(rows):
             fid = r.card['finder_id']
             if fid not in blockers:
                 blockers[fid] = missing(r.form, r.card['answers'])
-        heading = None if key == OFFICE_KEY else topic(group[0])
-        buckets[heading, key != OFFICE_KEY and individual_question(group)].append((key, group))
+        heading = None if key in (OFFICE_KEY, BIRTH_KEY) else topic(group[0])
+        buckets[heading, key not in (OFFICE_KEY, BIRTH_KEY) and individual_question(group)].append((key, group))
 
     def priority(item, answers=1):
         key, group = item
@@ -214,6 +220,7 @@ def save_entries(store, scope, entries, *, rows=None):
             raise FactError('Invalid question. Reload the interview.') from None
         rows = open_fields(store, scope, finder_ids=ids)
     available = {token(key, group): (key, group) for key, group in claims(rows).items()}
+    reply = entries[0]['value'] if len(entries) == 1 else f'{len(entries)} answers saved.'
     cards = {}
     required_cards = set()
     fields = 0
@@ -235,6 +242,10 @@ def save_entries(store, scope, entries, *, rows=None):
             if key == OFFICE_KEY and value not in ('Yes', OFFICE_REVIEW):
                 raise FactError('Choose a work preference.')
             prompt = OFFICE_QUESTION if key == OFFICE_KEY else group[0].field.label
+            if key == BIRTH_KEY:
+                prompt = BIRTH_QUESTION
+                if len(entries) == 1:
+                    reply = 'Date of birth saved.'
             if key.startswith(FACT_PREFIX):
                 first = group[0]
                 prompt = f"finder-{first.card['finder_id']}/{first.field.id}"
@@ -244,9 +255,14 @@ def save_entries(store, scope, entries, *, rows=None):
             if key == OFFICE_KEY and value == OFFICE_REVIEW:
                 continue
             for row in group:
-                if not valid_value(row.field, value) or row.options and normalize(value) not in {normalize(o) for o in row.options}:
-                    raise FactError('Check the format or select an offered answer.')
-                draft = response_draft(row.field, fact)
+                if key == BIRTH_KEY:
+                    draft = age_answer(row.field, value)
+                    if not draft:
+                        raise FactError('Enter a valid date of birth in the past.')
+                else:
+                    if not valid_value(row.field, value) or row.options and normalize(value) not in {normalize(o) for o in row.options}:
+                        raise FactError('Check the format or select an offered answer.')
+                    draft = response_draft(row.field, fact)
                 if not draft:
                     raise FactError('This answer does not match the form.')
                 row.card['answers'][row.field.id] = draft.model_dump()
@@ -260,5 +276,4 @@ def save_entries(store, scope, entries, *, rows=None):
                 raise FactError('This job changed. Reload the interview.')
             blanks = missing(row.form, row.card['answers'])
             transition(db, scope, row.card, 'needs_you' if blanks else 'ready', missing=blanks)
-    return dict(answer=entries[0]['value'] if len(entries) == 1 else f'{len(entries)} answers saved.',
-                fields=fields, cards=len(required_cards), groups=len(entries))
+    return dict(answer=reply, fields=fields, cards=len(required_cards), groups=len(entries))

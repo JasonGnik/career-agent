@@ -80,7 +80,7 @@ export function RankedFact({ question, busy, save }: {
     if (canSave) save(entries);
   }}>
     <h2>{question.label}</h2>
-    <p>Required · <strong>{impact(question.required_count, question.cards)}</strong></p>
+    <p>{question.required ? 'Required' : 'Optional'} · <strong>{impact(question.required_count, question.cards)}</strong></p>
     {question.jobs ? <>
       <p><strong>{question.companies.join(' · ')}</strong></p>
       <p>Choose an answer only if it applies to every job listed. It won’t be added to your profile.</p>

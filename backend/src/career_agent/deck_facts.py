@@ -16,6 +16,7 @@ from .company_intake import is_company_prompt
 from .intake_claims import LINKEDIN_KEY, intake_key, shared_key, valid_value
 from .deck_answers import (answer_memory, eligibility_country, memory_key, model_question, remembered_choice, requisition_key,
                            response_draft, response_key, response_storage_key, review_question_ids, scoped_response_key)
+from .deck_age import BIRTH_KEY, age_requirement
 from .deck_choices import CHOICE_PROPOSAL, needs_confirmation
 from .finder.profile import interview_voice, profile_summary
 from .grounded_writing import grounded_run
@@ -170,6 +171,9 @@ def open_fields(store, scope, finder_id=None, *, finder_ids=None, confirmations=
                 answer = card['answers'][field.id]
                 if (field.id not in review or answer['source'] == 'job_answer'
                         or answer.get('value') and answer['source'] != CHOICE_PROPOSAL):
+                    continue
+                if finder_id is None and age_requirement(field):
+                    yield OpenField(card, form, field, BIRTH_KEY, [], [])
                     continue
                 key = response_key(field, job)
                 if key == LINKEDIN_KEY and key in known_answers()[0]:

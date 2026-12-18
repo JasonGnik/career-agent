@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -733,3 +734,73 @@ def test_background_matching_waits_for_explicit_retry_after_timeout(client, monk
     assert calls == ['finder-2']
     draft_card_answers(store, LOCAL_SCOPE, 2, retry_failed=True)
     assert calls == ['finder-2', 'finder-2']
+
+
+def test_one_private_birth_date_resolves_age_windows_across_cards(client):
+    store = client.app.state.store
+    for i, years in enumerate((17, 23, 41), 1):
+        add_card(store, i, f'Are you or will you be at least {years} years of age within 30 days of this application?',
+                 'single_select', options=[dict(label='Yes', value=f'y{i}'), dict(label='No', value=f'n{i}')])
+        card = store.get(LOCAL_SCOPE, 'apply_card', f'finder-{i}')
+        card['form']['fields'][0]['description'] = 'Select...'
+        store.put(LOCAL_SCOPE, 'apply_card', f'finder-{i}', card)
+    question, = client.get(FACTS).json()['facts']
+    assert question['format'] == 'date' and question['required_count'] == 3
+    assert not question.get('job_specific') and not question['can_draft']
+    for invalid in ('Yes', '2001-02-29', '2999-01-01'):
+        assert save_entries(client, (question, invalid)).status_code == 409
+    birthday = f'{date.today().year - 27}-03-15'
+    saved = save_entries(client, (question, birthday)).json()
+    assert saved['fields'] == 3 and birthday not in str(saved)
+    add_card(store, 4, 'Are you 20 years old or older?', 'boolean')
+    assert not client.get(FACTS).json()['facts']
+    cards = details(client)
+    from career_agent.finder.profile import profile_summary
+
+    assert birthday not in json.dumps(profile_summary(store, LOCAL_SCOPE, interview_examples=True))
+    assert birthday not in json.dumps(cards)
+    assert {c['finder_id']: c['answers']['story']['value'] for c in cards} == {
+        1: 'y1', 2: 'y2', 3: 'n3', 4: 'Yes'}
+    assert all(not c['confirmation_ids'] for c in cards)
+    birth, = [f for f in client.get('/profile').json()['facts'] if f['key'] == 'identity.date_of_birth']
+    assert client.delete('/profile/facts/' + birth['id']).is_success
+    assert not any(c['answers']['story']['value'] for c in details(client))
+
+
+@pytest.mark.parametrize('label,birthday,expected', [
+    ('Are you at least 27 years old within 30 days?', '2000-01-16', 'Yes'),
+    ('Are you at least 27 years old within 30 days?', '2000-01-17', 'No'),
+    ('Are you 18 or older?', '2008-12-17', 'Yes'),
+    ('Are you 18+?', '2008-12-18', 'No'),
+    ('Are you under 18?', '2008-12-18', 'Yes'),
+    ('Are you 18 or older and authorized to work?', '2000-01-16', None),
+    ('Are you available for at least 18 hours?', '2000-01-16', None),
+    ('Are you at least 18 years old?', '2000-02-30', None),
+    ('Are you at least 18 years old?', '2030-02-25', None),
+])
+def test_age_threshold_includes_last_day_and_only_answers_the_age_question(label, birthday, expected):
+    from career_agent.deck_age import age_answer
+
+    field = FormField(id='age', name='age', label=label, type='boolean', raw_type='boolean', required=True)
+    answer = age_answer(field, birthday, today=date(2026, 12, 17))
+    assert (answer.value if answer else None) == expected
+
+
+@pytest.mark.parametrize('setting', [
+    {'date_of_birth': '1999-05-21'},
+    {'answers': {'Date of birth': '1999-05-21'}},
+])
+def test_preexisting_birth_date_is_used_in_initial_draft_and_review(client, setting):
+    from career_agent.ats_schema import ApplicationForm
+    from career_agent.deck_answers import draft_answers, load_profile
+
+    store = client.app.state.store
+    store.app_path.parent.joinpath('apply-profile.json').write_text(json.dumps(setting))
+    add_card(store, 1, 'Will you be at least 22 years of age within the next 7 days?', 'boolean')
+    card = store.get(LOCAL_SCOPE, 'apply_card', 'finder-1')
+    profile, files, cfg = load_profile(store, LOCAL_SCOPE)
+    assert '1999-05-21' not in json.dumps(profile)
+    answers, _ = draft_answers(store, LOCAL_SCOPE, ApplicationForm.model_validate(card['form']),
+                               card['job'], profile, files, cfg)
+    assert answers['story'].value == 'Yes' and not answers['story'].needs_review
+    assert details(client)[0]['answers']['story']['value'] == 'Yes'
