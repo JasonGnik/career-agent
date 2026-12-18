@@ -108,3 +108,13 @@ def test_documented_experience_is_cited_and_does_not_imply_duration(field, value
     assert answer['value'] == value and answer['evidence']
     assert not review(field, {})['value']
     assert not review(prompt('Do you have 3 years of experience in health tech?'), {}, evidence)['value']
+
+
+def test_section_country_is_stable_after_refresh():
+    field = prompt('Will you now or in the future require sponsorship for work authorization?',
+                   section='Work Authorization - USA')
+    profile = {'visa_sponsorship': {'United States': False}}
+    first = review(field, profile)
+    assert first['value'] == 'No'
+    assert review(field, profile, previous=Answer.model_validate(first)) == first
+    assert not review(field, {}, previous=Answer.model_validate(first))['value']
