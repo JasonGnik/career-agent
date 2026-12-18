@@ -28,6 +28,7 @@ from .candidate_memory import candidate_answer, private_evidence
 from .confirmed_memory import question_family
 from .deck_greenhouse import hosted_answer
 from .deck_choices import CHOICE_PROPOSAL, REVIEW_REQUIRED, automatic_salary
+from .deck_age import AGE_SOURCE, BIRTH_KEY, age_answer, age_requirement
 from .deck_defaults import default_file
 from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_answer, education_answer, experience_proposal,
                                    experience_range_proposal,
@@ -91,6 +92,7 @@ class StandardAnswer(StrictModel):
 
 
 class ApplyProfile(ApplicationProfile):
+    date_of_birth: str | None = None
     use_example_answers: bool = Field(default=False, strict=True)
     location: Location | str | None = None
     linkedin_url: str | None = None
@@ -170,6 +172,14 @@ def load_profile(store, scope, today=None, *, ats=None):
     supplied['answers'] = {
         **maintained, **supplied.get('answers', {}), **profile.get('answers', {}),
     }
+    saved_dates = {supplied['answers'].pop(k) for k in list(supplied['answers'])
+                   if normalize(k).rstrip('?') in ('date of birth', 'dob', 'what is your date of birth')}
+    if 'date_of_birth' not in private.model_fields_set:
+        birth = [f for f in facts if f['key'] == BIRTH_KEY and f['status'] != 'superseded']
+        if birth:
+            cfg.date_of_birth = birth[0]['value'] if len(birth) == 1 and usable(birth[0]) else None
+        elif len(saved_dates) == 1:
+            cfg.date_of_birth = saved_dates.pop()
     location = supplied.pop('location', ...)
     profile.update({k: '' if v is None else v for k, v in supplied.items()})
     if location is not ...:
@@ -1102,7 +1112,7 @@ def scoped_response_key(field, job, key):
 
 
 def response_storage_key(field, job, key, text, quote):
-    if key == LINKEDIN_KEY:
+    if key in (LINKEDIN_KEY, BIRTH_KEY):
         return key
     if field.type in ('text', 'textarea', 'single_select') and (
             company_context(text, job['company'], answer=True) or company_context(quote, job['company'], answer=True)):
@@ -1829,6 +1839,12 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                         reason='This field requires a personal acknowledgement or consent on the employer form.').model_dump()
                 continue
             source = stored.get('source', '')
+            if source == AGE_SOURCE:
+                stored = answers[field.id] = Answer().model_dump()
+            if cfg and (not stored.get('value') or source == CHOICE_PROPOSAL) and (
+                    age := age_answer(field, cfg.date_of_birth)):
+                answers[field.id] = age.model_dump()
+                continue
             if (candidate
                     and (source in ('profile.response', 'workplace proposal', 'answer memory') or not stored.get('value'))
                     and (saved := interview_draft(field, job, evidence, memories))):
@@ -1961,8 +1977,10 @@ def draft_answers(store, scope, form, job, profile, files, cfg, education_facts=
                 a = standard(value, reason, 'accept authorization')
                 draft.answers[f.id] = a
             continue
-        # "Are you at least 18?" is legal work eligibility, not an age self-identification survey.
-        eligibility_age = re.search(r'\b(?:at least|over|above|older than) (?:the age of )?1[68]\b|\b1[68] years of age or older|legal working age', q)
+        if cfg and (age := age_answer(f, cfg.date_of_birth)):
+            draft.answers[f.id] = age
+            continue
+        eligibility_age = age_requirement(f) or 'legal working age' in q
         if (f.survey or (category == 'demographic' and not eligibility_age)
                 or (form.ats != 'workday' and hispanic_or_latino_question(f.label))):
             a = survey_answer(f, profile, ats=form.ats, cfg=cfg)
