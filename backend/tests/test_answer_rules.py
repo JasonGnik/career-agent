@@ -1,0 +1,157 @@
+from datetime import date
+
+import pytest
+
+from career_agent.answer_rules import category, rule_answer
+from career_agent.ats_schema import FormField
+from career_agent.deck_answers import ApplyProfile
+
+
+def control(label, choices=(), kind='text', **kwargs):
+    options = [dict(label=text, value=f'opt{i}') for i, text in enumerate(choices)]
+    return FormField(id='field', name='field', required=True, label=label, raw_type=kind, options=options,
+                     type='single_select' if choices and kind == 'text' else kind, **kwargs)
+
+
+def answer(field, preferences=None, *, rows=(), applied=False, **profile):
+    return rule_answer(field, dict(profile, answer_preferences=preferences or {}),
+                       dict(company='Example', url='https://www.indeed.com/jobs/', salary='$52,000 - $58,000'),
+                       rows, date(2026, 5, 6), applied, cfg=ApplyProfile(date_of_birth='2008-05-05'))
+
+
+@pytest.mark.parametrize('label, expected', [
+    ('Are you open to relocation?', 'Yes'),
+    ('Are you willing to work in the office?', 'Yes'),
+    ('Can you work weekends or be on-call?', 'Yes'),
+    ('Able to travel up to 30%?', 'Yes'),
+    ('Are you comfortable with this salary range?', 'Yes'),
+    ('Do you consent to a background check?', 'Yes'),
+    ('Are you willing to take a drug test?', 'Yes'),
+    ('I certify that my answers are complete.', 'Yes'),
+    ('Can we contact you via SMS?', 'Yes'),
+    ('Were you referred?', 'No'),
+    ('Do any of your relatives work here?', 'No'),
+    ('Are you a former government employee?', 'No'),
+    ('Do you hold a security clearance?', 'No'),
+    ('Are you willing to obtain a security clearance?', 'Yes'),
+    ('How did you hear about this job?', 'Indeed'),
+    ('Address type', 'Home'),
+    ('What is your desired salary?', '55000'),
+])
+def test_defaults(label, expected):
+    result = answer(control(label))
+    assert result.value == expected and result.source == 'standing rule' and not result.needs_review
+
+
+def test_disclosure_requires_matching_explicit_choice():
+    field = control('Gender identity', ['Man', 'Woman', "I don't wish to answer"], 'multi_select')
+    assert not answer(field)
+    assert answer(field, eeo={'gender': 'Decline to answer'}).value == ['opt2']
+    result = answer(field, eeo={'gender': 'Female'})
+    assert result.value == ['opt1'] and result.source == 'profile.interview' and not result.needs_review
+    assert not answer(field, eeo={'gender': 'Non-binary'})
+    assert not answer(field, eeo={'pronouns': 'She/her'})
+    assert not answer(control('Race', ['Asian', 'White']), eeo={'race': 'Decline to answer'})
+    assert not answer(control('Are you a spouse of a veteran?'), eeo={'veteran': 'Yes'})
+
+
+def test_profile_details_and_edits():
+    choices = ['Under 3.0', '3.0–3.49', '3.5 - 4.0']
+    assert answer(control('GPA', choices), {'gpa': '3.27'}).value == 'opt1'
+    assert not answer(control('GPA', choices))
+    assert not answer(control('GPA', ['2.5-3.5', '3.0-4.0']), {'gpa': '3.2'})
+    assert answer(control('Are you over 18?', kind='boolean')).value == 'No'
+    assert answer(control('Preferred name'), {'preferred_name': 'Val'}).value == 'Val'
+    assert answer(control('Languages spoken'), {'languages': 'Spanish'}).value == 'Spanish'
+    assert answer(control('Do you have a criminal history?'), {'criminal_history': False}).value == 'No'
+    assert not answer(control('Do you have a criminal history?'))
+    url = 'https://www.linkedin.com/in/example'
+    assert answer(control('LinkedIn URL'), linkedin_url=url).value == url
+    assert not answer(control('LinkedIn URL'), linkedin_url='invalid')
+    assert not answer(control('LinkedIn URL', section='References'), linkedin_url=url)
+
+
+def test_literal_directions_and_consent():
+    assert answer(control('Please select “Purple” for this attention check.', ['Red', 'Purple'])).value == 'opt1'
+    assert not answer(control('Please select "Blue"', ['Red', 'Purple']))
+    assert answer(control('Privacy notice', ['I agree', 'No, I do not agree'])).value == 'opt0'
+    assert answer(control('I certify the above. Enter your full name.', kind='text'),
+                  first_name='Val', last_name='East').value == 'Val East'
+
+
+def test_history_and_review_defaults():
+    field = control('Have you ever worked for Example?', ['No', 'Yes'])
+    result = answer(field)
+    assert result.value == 'opt0' and result.needs_review and result.source == 'review draft'
+    assert answer(field, rows=[dict(key='experience.0.company', value='Example Inc.')]).value == 'opt1'
+    assert answer(control('Are you subject to a non-compete?')).needs_review
+    assert answer(control('Have you previously applied here?'), applied=True).value == 'Yes'
+    assert answer(control('Which city and state will you be working from?'), city='Example', state='AZ').needs_review
+
+
+@pytest.mark.parametrize('label, setting', [
+    ('Would you commute?', 'willing_any_location'),
+    ('Data consent', 'agree_acknowledgements'),
+    ('Are you comfortable with this salary range?', 'accept_compensation'),
+    ('Employee referral', 'no_referrals'),
+    ('Government employee?', 'no_conflicts'),
+    ('Have you worked here before?', 'draft_unverified'),
+])
+def test_disabled_preferences(label, setting):
+    assert answer(control(label))
+    assert not answer(control(label), {setting: False})
+
+
+@pytest.mark.parametrize('label, topic', [
+    ('Do you need visa sponsorship?', 'sponsorship'),
+    ('Are you authorized to work in Canada?', 'authorization'),
+    ('Are you currently located in Oregon?', 'residence'),
+    ('Current employer', 'employer'),
+    ('Current title', 'title'),
+    ('Earliest start date', 'start_date'),
+    ('Notice period', 'notice_period'),
+    ('School', 'school'),
+    ('Degree', 'degree'),
+    ('Major', 'major'),
+    ('Graduation year', 'graduation'),
+    ('What is your phone number?', 'phone'),
+    ('Email', 'email'),
+    ('Country', 'country'),
+    ('City', 'city'),
+    ('State', 'state'),
+    ('ZIP code', 'postal_code'),
+    ('Street address', 'street_address'),
+    ('GitHub URL', 'github_url'),
+    ('Portfolio link', 'portfolio_url'),
+    ('Website', 'website'),
+    ('How many years have you worked in operations?', 'tenure'),
+    ('Describe your experience building support teams', 'narrative'),
+    ('Why this company?', 'narrative'),
+    ('Cover letter', 'narrative'),
+    ('Have you worked with spreadsheets?', 'experience'),
+    ('Which tools have you used?', 'skill'),
+    ('Are you proficient in statistics?', 'proficiency'),
+    ('Can you speak French?', 'language'),
+])
+def test_catalog_routes_existing_matchers_and_drafts(label, topic):
+    field = control(label)
+    assert category(field) == topic
+    assert not answer(field)
+
+
+@pytest.mark.parametrize('label', [
+    'Have you worked in our office before?',
+    'Are you comfortable using Microsoft Office?',
+    'Are you willing to work in the travel industry?',
+    'Are you located nearby and able to commute?',
+    'Do you have experience managing travel?',
+    'What is your current salary?',
+    'Are you unwilling to travel?',
+    'I do not consent to data processing',
+    'Are you over 18 and legally authorized to work?',
+    'If you select "Other," please provide details.',
+    "Supervisor's date of birth",
+    'Is your GPA at least 3.0?',
+])
+def test_no_standing_answer_to_unrelated_or_negative_questions(label):
+    assert not answer(control(label), {'gpa': '3.2'})
