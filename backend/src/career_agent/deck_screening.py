@@ -16,6 +16,7 @@ ZONES = {
     'Mountain': 'CO MT NM UT WY',
     'Pacific': 'CA WA',
 }
+METRO_STATES = {'San Francisco Bay Area': 'CA'}
 COASTS = {'east': 'ME NH MA RI CT NY NJ DE MD VA NC SC GA FL', 'west': 'CA OR WA'}
 
 
@@ -47,7 +48,7 @@ def residence_answer(field, q, profile, criteria, job):
     if metro := re.fullmatch(r'do you (?:currently )?(?:live|reside) in (?:the )?(.+)', q):
         for place, aliases in CITIES.items():
             if metro[1] == normalize(place):
-                region_state = place.partition(', ')[2] or {'San Francisco Bay Area': 'CA'}.get(place)
+                region_state = place.partition(', ')[2] or METRO_STATES.get(place)
                 if not region_state:
                     return None
                 if state != region_state:
