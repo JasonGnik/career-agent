@@ -71,6 +71,8 @@ def _apply_answers(path):
     except (ValueError, OSError):
         return {}
     values = flatten_application(private.model_dump(exclude_unset=True))
+    if private.date_of_birth:
+        values['identity.date_of_birth'] = private.date_of_birth
     if private.location:
         location = location_parts(private.location) if isinstance(private.location, str) else private.location.model_dump()
         if city := location.get('city'):
@@ -93,7 +95,8 @@ def _apply_answers(path):
     if travel and travel.answer and not travel.flag:
         values['criteria.travel_limit'] = _answer_fact([], 'criteria.travel_limit', travel.answer, 'interview')['value']
     return {key: value for key, value in values.items() if key in FACT_KEYS or key in INTERVIEW_PROMPTS
-            or key.startswith(('application.work_authorization.', 'application.visa_sponsorship.'))}
+            or key == 'identity.date_of_birth' or key.startswith(('application.work_authorization.',
+            'application.visa_sponsorship.', 'application.answer_preferences.', 'application.eeo.'))}
 
 
 def interview_facts(store, scope):

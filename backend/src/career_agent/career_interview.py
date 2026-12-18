@@ -8,6 +8,14 @@ from .filters import contains_term
 from .profile_projection import application_evidence, country_name, usable
 
 DECLINE = 'Decline to answer'
+RULES = {
+    'willing_any_location': ('Willing to work in office or any location', 'Answer yes to commuting, relocation, travel and schedule requests.'),
+    'accept_compensation': ('Accept posted compensation', 'Answer yes to pay ranges. Salary amounts still use the estimate.'),
+    'agree_acknowledgements': ('Agree to acknowledgements and consents', 'Answer yes to certifications, privacy terms, messages, background checks and drug tests.'),
+    'no_referrals': ('No referral or family connection', 'Answer no to employee relationships and referrals.'),
+    'no_conflicts': ('No conflicts of interest', 'Answer no to conflicts and flag restrictive agreement assumptions for review.'),
+    'draft_unverified': ('Draft missing answers', 'Suggest answers to experience questions and essays for your review.'),
+}
 
 # The prompt gives units and a clear input format rather than guessing what the user meant.
 PROMPTS = {
@@ -237,15 +245,21 @@ def _parse_value(key, text, values):
         match = re.fullmatch(r'(?:(?:up to|no more than|at most|max(?:imum)?(?: of)?)\s+)?'
                              r'(\d{1,3})\s*(?:%|percent)(?:\s+travel)?', text, re.I)
         return int(match[1]) if match and int(match[1]) <= 100 else None
-    if key == 'criteria.start_date':
+    if key in ('identity.date_of_birth', 'criteria.start_date'):
         try:
             if re.fullmatch(r'\d{4}-\d{2}-\d{2}', text):
-                return date.fromisoformat(text).isoformat()
+                day = date.fromisoformat(text)
+                if key == 'identity.date_of_birth' and day >= date.today():
+                    return None
+                return day.isoformat()
         except ValueError:
             pass
         return None
-    if key.startswith(('application.work_authorization.', 'application.visa_sponsorship.')) or key in (
-            'application.willing_to_relocate', 'application.has_restrictive_agreement', 'application.cover_letters'):
+    if key == 'application.answer_preferences.gpa':
+        return text if re.fullmatch(r'\d{1,3}(?:\.\d{1,4})?', text) and float(text) <= 100 else None
+    if (key.startswith(('application.work_authorization.', 'application.visa_sponsorship.'))
+            or key.removeprefix('application.answer_preferences.') in (*RULES, 'criminal_history')
+            or key in ('application.willing_to_relocate', 'application.has_restrictive_agreement', 'application.cover_letters')):
         return {'yes': True, 'no': False}.get(text.casefold().rstrip('.'))
     if key in ('identity.linkedin_url', 'identity.github_url', 'identity.portfolio_url', 'identity.website'):
         try:
@@ -276,8 +290,9 @@ def answer_question(facts, question_id, answer, *, countries=()):
 
 def parsed_edit(facts, key, answer):
     """Apply the same units and country scope to later user corrections."""
-    if key not in PROMPTS and not key.startswith(('stories.', 'skill_evidence.', 'application.work_authorization.',
-                                                  'application.visa_sponsorship.')):
+    if key not in PROMPTS and key != 'identity.date_of_birth' and not key.startswith((
+            'application.answer_preferences.', 'application.eeo.', 'stories.', 'skill_evidence.', 'application.work_authorization.',
+            'application.visa_sponsorship.')):
         return None
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
         raise ValueError('Enter an answer of 1–4000 characters.')

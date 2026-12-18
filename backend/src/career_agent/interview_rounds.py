@@ -1,4 +1,5 @@
 """Ask in batches. Only the last answer of a round needs a model request."""
+from .application_intake import EEO
 from .interview_schema import FIELDS
 
 OPENERS = [
@@ -15,7 +16,7 @@ OPENERS = [
     ('street_address city state postal_code country linkedin_url github_url portfolio_url website', ''),
     ('posting_age picks period excluded_companies cover_letters cover_letter_voice',
      'How recent should postings be, how many will you review per day or week, and should we include letters in a particular style?'),
-    ('eeo_gender eeo_race eeo_ethnicity eeo_hispanic_or_latino eeo_veteran eeo_disability reference',
+    (' '.join('eeo_' + key for key in EEO) + ' reference',
      'Any optional EEO answers or references to include? You can skip, decline all disclosures or specify individual answers.'),
 ]
 GROUPS = [

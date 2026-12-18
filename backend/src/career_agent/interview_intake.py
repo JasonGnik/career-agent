@@ -19,6 +19,7 @@ from .profile_facts import _replace, _save_correction, profile_facts
 from .profile_projection import application_evidence, project_application, usable
 from .store import ident, now
 
+CLEARABLE = {'date_of_birth', 'criminal_history', 'gpa', 'preferred_name', 'languages', 'linkedin_url'}
 OPTIONAL = set(application_intake.APP_KEYS) | {
     'current_company', 'linkedin_url', 'salary_expectation', 'has_restrictive_agreement',
     'target_roles', 'management_experience', 'skills', 'domains', 'application_story',
@@ -334,7 +335,7 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
                     invalid.pop(key, None)
                 if value is None:
                     changed[key] = None
-                    if key.startswith('eeo_'):
+                    if key.startswith('eeo_') or key in CLEARABLE:
                         edits[key] = None
                     else:
                         edits.pop(key, None)
@@ -363,7 +364,7 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
             if resume:
                 changed.update(imported)
         values = {**DEFAULTS, **base, **imported, **edits}
-        withheld = [key for key, value in edits.items() if key.startswith('eeo_') and value is None]
+        withheld = [key for key, value in edits.items() if (key.startswith('eeo_') or key in CLEARABLE) and value is None]
         for key in withheld:
             values.pop(key, None)
         for key in ('skip', 'company_history_tags'):
@@ -419,7 +420,7 @@ def _draft(store, scope, turn=None, *, resume=None, session=None, proposal=None,
             if turn.confirm:
                 if not profile:
                     raise ValueError('Finish the missing answers and resolve any conflicts first.')
-                if not confirmed:
+                if not confirmed or not application_intake.RULES.keys() <= base.keys():
                     if staged:
                         interview_resume.publish_resume(db, scope, staged, stamp)
                         if 'summary' in imported:

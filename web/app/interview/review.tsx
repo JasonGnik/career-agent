@@ -104,6 +104,9 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
         <option value="" disabled>Jump to section…</option>
         {[...groups].map(([group, ids], index) => <option key={group} value={ids.includes('picks') ? 'target' : 'section-' + index}>{group}</option>)}
       </select>}
+      {data.fields.willing_any_location && <p>Confirming activates the selected standing answers{data.values.agree_acknowledgements
+        ? ', including consent and certification answers' : ''}. <button type="button"
+        onClick={() => { setFilter('all'); setSearch('Standing answers'); }}>Check rules</button></p>}
       <button className="primary-button" disabled={busy || !!required.size} onClick={() => save()}>
         Confirm profile &amp; see plan <ArrowRight size={16} />
       </button>

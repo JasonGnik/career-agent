@@ -1,14 +1,28 @@
 """Optional application facts. Use the same paths as résumé imports and the apply deck."""
 import re
 
-from .career_interview import DECLINE
+from .career_interview import DECLINE, RULES
 from .profile_import import US_REGIONS, location_parts
 
 EEO = {
+    'pronouns': 'Pronouns', 'sexual_orientation': 'Sexual orientation', 'transgender': 'Transgender status',
+    'veteran_spouse': 'Military spouse status', 'education': 'Voluntary education disclosure',
     'gender': 'Gender', 'race': 'Race', 'ethnicity': 'Ethnicity',
     'hispanic_or_latino': 'Hispanic or Latino', 'veteran': 'Veteran status', 'disability': 'Disability status',
 }
 CATALOG = {
+    'Application answers': {
+        'preferred_name': ('application.answer_preferences.preferred_name', 'Preferred name', 'Name to use when asked for a preferred name.'),
+        'date_of_birth': ('identity.date_of_birth', 'Date of birth', 'Use YYYY-MM-DD for birth date and age checks.'),
+        'gpa': ('application.answer_preferences.gpa', 'GPA', 'Enter a numeric GPA as it appears on your transcript.'),
+        'address_type': ('application.answer_preferences.address_type', 'Address type', 'How should employers classify your address?'),
+        'languages': ('application.answer_preferences.languages', 'Languages spoken', 'List languages and your proficiency in each.'),
+        'criminal_history': ('application.answer_preferences.criminal_history', 'Criminal convictions', 'Have you been convicted of a crime? Skip to answer individually.'),
+    },
+    'Standing answers': {
+        key: ('application.answer_preferences.' + key, label, description)
+        for key, (label, description) in RULES.items()
+    },
     'Cover letters': {
         'cover_letters': ('application.cover_letters', 'Include cover letters', 'Should Apply prepare cover letters for you?'),
         'cover_letter_voice': ('application.cover_letter_voice', 'Cover letter voice',
@@ -59,7 +73,8 @@ FIELDS = {
     key: dict(group=group, label=label, description=description, kind='text', options={})
     for group, items in CATALOG.items() for key, (_, label, description) in items.items()
 }
-FIELDS['cover_letters'].update(kind='boolean')
+for key in ('cover_letters', 'criminal_history', *RULES):
+    FIELDS[key].update(kind='boolean')
 APP_KEYS = {key: path for items in CATALOG.values() for key, (path, _, _) in items.items()}
 _HISTORY = {path: key for key, path in APP_KEYS.items() if '.interview.' in path}
 
@@ -132,7 +147,7 @@ _URL = re.compile(r'(?:https?://)?[\w.-]+\.[a-z]{2,}(?:/\S*)?', re.I)
 
 
 def _answer(key, value):
-    if key == 'cover_letters':
+    if FIELDS.get(key, {}).get('kind') == 'boolean':
         return {'yes': True, 'no': False}.get(value.casefold())
     if key == 'cover_letter_voice':
         return value.casefold()
