@@ -34,6 +34,7 @@ from .deck_profile_answers import (PROJECT_OUTCOME_QUESTION, ashby_education_ans
                                    experience_range_proposal,
                                    reconcile_ashby_education, resume_screening_proposal, search_preference_answer,
                                    start_date_answer)
+from .deck_screening import screening_answer
 from .deck_writing import prohibits_writing
 from .employment_history import previous_employer_answer
 from .finder.salary import AMOUNT, amount
@@ -1501,6 +1502,9 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         return answer
     if not job.get('posting_flag') and (answer := confirmed_interview_answer(field, q, evidence.get('interview'))):
         return answer
+    if (not job.get('posting_flag') and not field.survey and not human_only(field)
+            and (answer := screening_answer(field, q, question_context(field), profile, evidence, job))):
+        return answer
     if (country == 'United States' and country_name(profile.get('country') or '') == 'United States'
             and (state := normalize(profile.get('state') or '')) and state not in ('mt', 'montana')
             and 'work and reside from one of' in q and 'approved locations' in q
@@ -1598,6 +1602,18 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
 
 
 def posting_eligibility_proposal(field, form, job, memories, profile, cfg):
+    countries = profile.get('work_countries') or []
+    sites = {label_country(site) for site in form.locations} - {''}
+    if (form.ats != 'workday' and not form.country and len(sites) > 1 and len(countries) == 1
+            and (region := country_name(countries[0])) in sites
+            and not any(f.options and re.search(r'\b(?:office|country|location)\b', normalize(f.label))
+                        for f in form.fields if f != field)
+            and eligibility_key(field, job['company'], region)):
+        answer = resolve_screening_answer(field, job, memories, ats=form.ats, cfg=cfg, country=region,
+                                          profile=profile, scoped_only=True)
+        if answer and answer.value and not answer.needs_review:
+            return answer.model_copy(update={'source': 'profile.screening',
+                'reason': f'Your only intended work country, {region}, is among the advertised sites. ' + answer.reason})
     # A US Finder listing can resolve to a form shared by offices in more than
     # one country. Show the US answer for review, scoped to that listing.
     if (form.ats == 'workday' or not form.locations or form.country
@@ -1888,7 +1904,8 @@ def refresh_profile_answers(form, job, answers, load_candidate, *, memories=None
                 stored = answers[field.id] = Answer(
                     reason='Your profile does not confirm your work history with this employer.').model_dump()
             refresh_fact = (automatic_salary(stored) or source.startswith(('profile.interview.', 'profile.work_authorization.', 'profile.visa_sponsorship.')) or
-                            source in ('confirmed_equivalent', 'profile.start_date', 'profile.work_authorization',
+                            source in ('confirmed_equivalent', 'profile.screening', 'profile.has_restrictive_agreement',
+                                       'profile.start_date', 'profile.work_authorization',
                                        'profile.us_work_without_sponsorship', 'profile.salary_expectation',
                                        'profile.street_address', 'profile.project_management_certified', 'profile.experience_years') or citizen_source or
                             source == 'profile.education' and (field.section != 'Education' or ashby_education_part(field)) or
