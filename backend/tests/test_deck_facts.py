@@ -695,6 +695,12 @@ def test_review_verifies_options_and_caches_per_profile_revision(client, monkeyp
     assert calls == [(provider, ['Yes', 'No'])]
     assert store.run_cost(LOCAL_SCOPE, card['answer_draft_run_id'])['estimated_usd'] == pytest.approx(
         .000020 if provider == 'anthropic' else .000014)
+    store.put(LOCAL_SCOPE, 'settings', 'interview', dict(turns=[dict(message='I prefer remote work.')]))
+    refreshed = client.get('/apply-deck/2/detail').json()
+    assert refreshed['answers']['story'] == answer
+    assert not refreshed.get('draft_pending')
+    client.post('/apply-deck/2/draft-answers').raise_for_status()
+    assert len(calls) == 1
     end = next(r for r in profile_facts(store, LOCAL_SCOPE) if r['key'] == 'experience.example.end')
     client.delete('/profile/facts/' + end['id']).raise_for_status()
     assert client.get('/apply-deck/2/detail').json()['answers']['story']['value'] is None

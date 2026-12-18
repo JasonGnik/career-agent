@@ -3,7 +3,7 @@ import json
 
 import httpx
 
-from .answer_provider import InvalidAnswers, cost_usd, request_answers
+from .answer_provider import Answer as Proposal, InvalidAnswers, cost_usd, request_answers
 from .answer_validation import validate_answers
 from .application_judgment import question_category
 from .ats_consent import human_only
@@ -12,6 +12,8 @@ from .config import answer_provider, settings
 from .deck_age import age_requirement
 from .deck_answers import cover_field, narrative_question, remembered_choice
 from .intake_claims import valid_value
+
+CALCULATED = 'Calculated from cited dates.'
 
 
 def factual(field, job):
@@ -50,6 +52,30 @@ def fill(store, scope, run_id, provider, facts, questions, targets, today):
         raise
     store.settle(scope, charge, cost_usd(name, usage))
     store.event(scope, run_id, 'answer_usage', dict(provider=name, usage=usage))
+    return verified_answers(facts, questions, answers, targets, today)
+
+
+def revalidate_answers(facts, questions, stored, targets, today):
+    proposals = []
+    for uid, field in targets.items():
+        answer = stored[uid]
+        value = answer['value']
+        if isinstance(value, list):
+            if len(value) != 1:
+                continue
+            value = value[0]
+        if field.type in ('single_select', 'multi_select'):
+            labels = [o.label for o in field.options if o.value == value]
+            if len(labels) != 1:
+                continue
+            value = labels[0]
+        if value:
+            proposals.append(Proposal(field_id=uid, answer=value, derived=answer['reason'] == CALCULATED,
+                                      fact_ids=[row['id'] for row in answer['evidence']]))
+    return verified_answers(facts, questions, proposals, targets, today)
+
+
+def verified_answers(facts, questions, answers, targets, today):
     by_id = {f['id']: f for f in facts}
     proposals = {}
     for uid, item in validate_answers(facts, questions, answers, today).items():
@@ -61,5 +87,5 @@ def fill(store, scope, run_id, provider, facts, questions, targets, today):
         if value := remembered_choice(field, item.answer):
             evidence = [dict(id=i, key=by_id[i]['key'], source_kind=by_id[i]['source']) for i in item.fact_ids]
             proposals[uid] = Answer(value=value, source='profile.ai', needs_review=False, evidence=evidence,
-                                    reason='Calculated from cited dates.' if item.derived else 'Verified against cited profile facts.')
+                                    reason=CALCULATED if item.derived else 'Verified against cited profile facts.')
     return proposals
