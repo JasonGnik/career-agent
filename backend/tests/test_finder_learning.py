@@ -169,7 +169,7 @@ def test_decaying_preference_changes_order_without_archiving(store):
     assert rows[1]['status'] == 'saved' and rows[1]['rank_score'] == 68
 
 
-def test_expired_unread_jobs_do_not_start_preparation_or_displace_current_cards(store):
+def test_expired_jobs_do_not_start_preparation_but_dated_cards_precede_undated(store):
     from career_agent.apply_deck import saved_ids
 
     for n, published in enumerate(['2001-01-01', '2002-01-01', None], 1):
@@ -179,7 +179,7 @@ def test_expired_unread_jobs_do_not_start_preparation_or_displace_current_cards(
     assert saved_ids(store, LOCAL_SCOPE, include_new=True) == []
     result = deck(store, LOCAL_SCOPE)
     assert result['unprepared'] == 0
-    assert [c['finder_id'] for c in result['cards']] == [3, 2]
+    assert [c['finder_id'] for c in result['cards']] == [2, 3]
 
 
 @pytest.mark.parametrize('score', [70, None])

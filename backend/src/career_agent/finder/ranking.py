@@ -1,4 +1,4 @@
-"""Profile priorities come first. Explicit feedback breaks ties independently of old scores."""
+"""Rank postings by day, then optional card fit, profile priorities and feedback."""
 import json
 import re
 from collections import defaultdict
@@ -207,10 +207,11 @@ def review_score(job, job_id, history):
     return dict(rank_score=round(base + delta, 2), rank_adjustment=adjustment, rank_reason=reason)
 
 
-def review_sort_key(job, tie_breaker, today):
+def review_sort_key(job, tie_breaker, today, *, fit=None, outside=False):
     age = age_days(job.get('posted_at'), today)
     freshness = age if age is not None and age >= 0 else float('inf')
-    return (freshness, job.get('rule_rank', ()), -job.get('rank_adjustment', 0), tie_breaker)
+    return (freshness, -fit if fit is not None else float('inf'), outside,
+            job.get('rule_rank', ()), -job.get('rank_adjustment', 0), tie_breaker)
 
 
 def prioritize_titles(titles, history):

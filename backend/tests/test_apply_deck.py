@@ -2280,13 +2280,14 @@ def test_intake_round_trip_and_manual_materials(store, monkeypatch):
     assert store.get(SCOPE, 'apply_card', 'finder-1') == original_card
 
 
-def test_queue_and_deck_ignore_historical_ai_scores_and_omit_eval_no(store):
+def test_deck_ranks_by_posting_day_then_fit_and_omits_eval_no(store):
     from datetime import datetime, timedelta, timezone
     from career_agent.apply_deck import saved_ids
 
     today = datetime.now(timezone.utc).date()
-    jobs = [(1, 'Chicago, IL', today, None), (2, 'New York, NY', today, 'yes'),
-            (3, 'Chicago, IL', today - timedelta(days=45), 'yes'), (4, 'Chicago, IL', today, 'yes'),
+    jobs = [(1, 'Chicago, IL', datetime.combine(today, datetime.max.time()), None),
+            (2, 'New York, NY', today, 'yes'), (3, 'Chicago, IL', today - timedelta(days=1), 'yes'),
+            (4, 'Chicago, IL', datetime.combine(today, datetime.min.time()), 'yes'),
             (5, 'Chicago, IL', today, 'no')]
     with store.db() as db:
         for job_id, location, posted, _ in jobs:
@@ -2307,8 +2308,8 @@ def test_queue_and_deck_ignore_historical_ai_scores_and_omit_eval_no(store):
             job=dict(company=f'Example {job_id}', title='Engineer', location=location, posted_at=posted.isoformat(),
                      overall=None)))
     snapshot = deck(store, SCOPE)
-    assert [c['finder_id'] for c in snapshot['cards']] == [1, 2, 4, 3]
-    assert [c['job']['overall'] for c in snapshot['cards']] == [0, 25, 45, 99]
+    assert [c['finder_id'] for c in snapshot['cards']] == [4, 2, 1, 3]
+    assert [c['job']['overall'] for c in snapshot['cards']] == [45, 25, 0, 99]
     assert next(c for c in snapshot['pipeline'] if c['finder_id'] == 5)['status'] == 'skipped'
     with pytest.raises(ValueError, match='No evaluation label'):
         decide(store, SCOPE, 5, action='accept', version=1)
