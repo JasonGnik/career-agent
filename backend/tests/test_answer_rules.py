@@ -190,3 +190,33 @@ def test_professional_site_is_a_valid_linkedin_profile_only():
         assert not answer(field, website='https://linkedin.com.example.org/in/other')
     assert answer(control('Website'), linkedin_url=url).value == url
     assert not answer(control('Company website'), linkedin_url=url)
+
+
+@pytest.mark.parametrize('label', [
+    'Can you work in person on weekdays?',
+    'Are you able to work in-person at the location for this role?',
+    'Are you available for overtime?',
+    'Our team is hybrid. Is this something you can accommodate?',
+    'Would you like SMS about this application? Reply STOP to opt out.',
+])
+def test_standing_yes_variants(label):
+    result = answer(control(label, ['No', 'Yes']))
+    assert result.value == 'opt1' and result.source == 'standing rule'
+
+
+def test_location_menu_distinguishes_moving_from_current_residency():
+    field = control('We work in a hybrid office. Which describes you?', [
+        'I live nearby', 'I am willing to relocate and come in on Tuesdays', 'I am not willing to relocate'])
+    assert answer(field).value == 'opt1'
+    assert not answer(control('Do you live within commuting distance?', ['Yes', 'No']))
+    assert not answer(control('Are you willing to work on-site and provide proof of citizenship?'))
+    assert not answer(control('Would you like to opt out of SMS?', ['Yes', 'No']))
+
+
+def test_acknowledgement_and_employer_option_labels():
+    agreement = control('Review the NDA and indicate your agreement by typing your full name.')
+    assert answer(agreement, first_name='Val', last_name='East').value == 'Val East'
+    field = control('Have you worked at Example?', ['I work here', 'I have not worked at Example'])
+    assert answer(field).value == 'opt1'
+    assert not answer(control('Have you worked at a distributor?', ['Yes', 'No']))
+    assert answer(control('How did you hear about this job?', ['Employee', 'LinkedIn'])).value == 'opt1'

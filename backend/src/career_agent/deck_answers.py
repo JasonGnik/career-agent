@@ -1561,14 +1561,17 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
         source, value = target
         if (picked := _choice(field, value)) is not None:
             return standard(picked, 'Based on your expected salary.', source)
+    if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
+        return prior
+    if not field.survey and not human_only(field) and not outside_applicant_section(field):
+        if school := education_answer(field, q, evidence.get('education', [])):
+            return school
     if ai:
         if status := us_work_status(field, q, profile, cfg, country) or export_status_proposal(field, cfg, profile):
             return status
         if question_category(q) == 'salary' or question_category(question_context(field)) == 'salary':
             return salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')
         return None
-    if cfg and (prior := previous_employer_answer(field, job['company'], profile, cfg, evidence.get('work_history', []))):
-        return prior
     field = applicant_prompt(field)
     q = normalize(field.label).rstrip('?.: ')
     if not job.get('posting_flag') and (answer := candidate_answer(field, profile, evidence)):
@@ -1658,7 +1661,6 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
             return Answer(value=value, source='profile.first_name', needs_review=True,
                           reason='Proposed the first name in your profile. Edit if you use a different preferred name.')
     return (ashby_education_answer(field, evidence.get('education', []))
-            or education_answer(field, q, evidence.get('education', []))
             or start_date_answer(field, q, profile)
             or combined_eligibility_answer(field, q, job, profile, cfg, memories, ats, country)
             or (salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')

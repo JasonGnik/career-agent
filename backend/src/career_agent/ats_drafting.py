@@ -482,7 +482,8 @@ def _fact(field: FormField, profile: dict, job: dict, prior_country: str | None,
             return 'profile.github_url', url.path.strip('/')
     key = profile_label(q)
     if residence_key(q) and (field.type not in ('text', 'textarea', 'location', 'single_select')
-                             or normalize(field.description).rstrip(' .…') not in ('', 'select', 'choose one')):
+                             or normalize(re.sub('<[^>]*>', '', field.description)).rstrip(' .…') not in (
+                                 '', 'select', 'choose one', 'include all that apply: city, state, country')):
         return None
     if field.type in ('text', 'textarea') and re.fullmatch(
             r'(?:current home address(?: \(this is required in order for your application to be considered\))?'
