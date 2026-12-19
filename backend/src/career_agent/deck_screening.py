@@ -40,7 +40,8 @@ def residence_answer(field, q, profile, criteria, job):
     if re.fullmatch(r'(?:(?:what|which) time ?zone are you (?:currently )?in|(?:your |current )?time ?zone)', q):
         for zone, states in ZONES.items():
             if state in states.split():
-                labels = [zone, zone + ' Time', zone[0] + 'T'] if field.options else [zone + ' Time']
+                labels = [zone, zone + ' Time', zone[0] + 'T', zone[0] + 'ST',
+                          f'{zone[0]}ST ({zone} Standard Time)'] if field.options else [zone + ' Time']
                 return supported(field, labels, reason)
     if region := re.fullmatch(r'do you (?:currently )?(?:live|reside) (?:in|on) (?:the )?(?:u\.?s\.? )?'
                               r'(east|west) coast(?: region)?', q):
