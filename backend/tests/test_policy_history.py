@@ -251,3 +251,32 @@ def test_repeated_sponsorship_request_has_one_scope(needed):
                         '(e.g. H-1B, TN visa status)?')
     assert eligibility_key(indirect, 'Northwind', 'United States') == 'visa_sponsorship:United States:both'
     assert not eligibility_key(indirect, 'Northwind', 'Japan')
+
+
+@pytest.mark.parametrize('ai', [False, True])
+@pytest.mark.parametrize('status,expected', [('us_citizen', '1'), ('us_permanent_resident', '0'), ('student_visa_opt', None)])
+def test_only_confirmed_status_unlocks_precise_eligibility_choices(ai, status, expected):
+    from career_agent.deck_answers import from_candidate_facts
+
+    evidence = {'interview': {'work_authorization.status': status}}
+    profile = dict(work_authorization={'United States': True}, visa_sponsorship={'United States': False})
+
+    def answer(field):
+        result = from_candidate_facts(field, JOB, profile, ApplyProfile(), evidence, {}, 'greenhouse', 'United States', ai=ai)
+        return result.value if result else None
+
+    assert answer(question('Citizenship Status', '(b) U.S. lawful permanent resident',
+                           '(a) U.S. citizen or national of the United States')) == expected
+    assert answer(question('Are you legally authorized to work in the United States?',
+                           'I am authorized to work in the United States for any employer',
+                           'I am authorized to work in the United States for my present employer only')) == (
+                               '0' if expected else None)
+    assert not answer(question('Citizenship Status', 'I am a U.S. citizen or permanent resident seeking W2 employment.'))
+    assert not answer(question('Citizenship Status', 'US Citizen', description='Are you also a permanent resident of Canada?'))
+    assert not answer(question('Are you authorized to work without restriction in Canada?'))
+    countries = question('In what countries do you have the unrestricted right to work?').model_copy(update={'type': 'text'})
+    result = from_candidate_facts(countries, JOB, profile, ApplyProfile(), evidence, {}, 'greenhouse', 'United States', ai=ai)
+    if expected:
+        assert result.value == 'United States' and result.needs_review
+    else:
+        assert not result or not result.value

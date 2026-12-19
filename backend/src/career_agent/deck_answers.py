@@ -443,30 +443,66 @@ def us_work_without_sponsorship(profile):
     return bool(authorization and authorization[1] == 'Yes' and sponsorship and sponsorship[1] == 'No')
 
 
-def us_work_status(field, q, profile, cfg, country):
-    citizen = confirmed_us_citizen(cfg)
-    if citizen and country == 'United States':
-        if q == 'what is your current right to work status' and (value := _choice(field, 'US Citizen')) is not None:
-            return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
-        if UNRESTRICTED_US.fullmatch(q):
-            if value := _choice(field, 'I am authorized to work in the United States for any employer'):
-                return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
-        if q == 'which of the following statements describes your right to work status':
-            if value := _choice(field, 'I am eligible to work in the country that I am applying for without any restrictions'):
-                return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
-    if us_work_without_sponsorship(profile) and country == 'United States':
-        if re.fullmatch(rf'will you require visa sponsorship or work authorization to work in (?:the )?{US} '
-                        r'now or (?:at any point )?in the future', q):
-            if value := _choice(field, 'No'):
-                return standard(value, 'Matched your US authorization and sponsorship answers.', 'profile.work_authorization')
-    if citizen and UNRESTRICTED_US.fullmatch(q) and (value := _choice(field, 'Yes')) is not None:
-        return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
-    if citizen and (q in ('this position requires us citizenship. do you meet this requirement',
-                          'this position requires us citizenship. do you meet this requirements')
-                    or country == 'United States' and q == 'are you currently authorized to reside and work in the country where this role is based'):
-        if (value := _choice(field, 'Yes')) is not None:
-            return standard(value, 'Matched your saved US citizenship.', 'profile.citizenship')
-    return None
+def us_work_status(field, q, profile, cfg, country, interview):
+    if (field.survey or human_only(field) or outside_applicant_section(field)
+            or field.type not in ('boolean', 'single_select', 'text', 'textarea')):
+        return None
+    context = question_context(field).rstrip(' .…')
+    if context not in ('', 'select', 'choose one') and not (
+            context.startswith(('export control screening:', 'to conform to u.s. government space technology export regulations'))
+            and '?' not in context):
+        return None
+    status = (interview or {}).get('work_authorization.status')
+    private = confirmed_us_citizen(cfg)
+    if private and status and status != 'us_citizen':
+        return None
+    citizen = status == 'us_citizen' or private
+    resident = status == 'us_permanent_resident'
+    if (country == 'United States' and us_work_without_sponsorship(profile)
+            and re.fullmatch(rf'will you require visa sponsorship or work authorization to work in (?:the )?{US} '
+                             r'now or (?:at any point )?in the future', q)):
+        if value := _choice(field, 'No'):
+            return standard(value, 'Matched your US authorization and sponsorship answers.', 'profile.work_authorization')
+        if resident and (value := _choice(field, 'No, I am a legal permanent resident')):
+            return standard(value, 'Matched your saved residency and sponsorship answers.',
+                            'profile.interview.work_authorization.status')
+    if not (citizen or resident):
+        return None
+    auth = _country_answer(profile, 'work_authorization', 'United States')
+    sponsor = _country_answer(profile, 'visa_sponsorship', 'United States')
+    if (auth and auth[1] == 'No') or (sponsor and sponsor[1] == 'Yes'):
+        return None
+    source = 'profile.citizenship' if private else 'profile.interview.work_authorization.status'
+    if field.type in ('text', 'textarea') and re.fullmatch(
+            r'in (?:which|what) countries do you have (?:the |an )?unrestricted right to work', q):
+        return Answer(value='United States', source=source, needs_review=True,
+                      reason='Your confirmed work status covers the US. Add any other countries where you have unrestricted rights.')
+    options = []
+    if q == 'citizenship status' or (country == 'United States' and q == 'what is your current right to work status'):
+        pattern = (rf'{US} citizen(?: or national of the united states)?' if citizen else
+                   rf'{US} (?:lawful |legal )?permanent resident')
+        options = [o.label for o in field.options if re.fullmatch(rf'(?:\([a-z]\) )?{pattern}', normalize(o.label))]
+    elif re.fullmatch(rf'are you a {US} citizen or national, {US} lawful permanent resident, refugee '
+                      r'\(as defined under 8 u\.s\.c\. § 1157\), or asylee \(as defined under 8 u\.s\.c\. § 1158\)', q):
+        options = ['Yes']
+    elif country == 'United States' and q == 'which of the following statements describes your right to work status':
+        options = ['I am eligible to work in the country that I am applying for without any restrictions']
+    elif UNRESTRICTED_US.fullmatch(q) or re.fullmatch(
+            rf'(?:candidates must be currently authorized to work in the united states on a full-time basis without '
+            rf'the need for employer visa sponsorship\. )?are you authorized to work in (?:the )?{US} indefinitely '
+            r'without sponsorship or transfer(?: including h-1b or opt)?', q):
+        options = ['Yes']
+        if field.type == 'single_select':
+            options.append('I am authorized to work in the United States for any employer')
+    elif citizen and (q in ('this position requires us citizenship. do you meet this requirement',
+                            'this position requires us citizenship. do you meet this requirements')
+                      or country == 'United States' and q == 'are you currently authorized to reside and work in the country where this role is based'):
+        options = ['Yes']
+    if field.type == 'single_select':
+        labels = {normalize(label) for label in options}
+        options = [o.label for o in field.options if normalize(o.label) in labels]
+    if len(options) == 1 and (value := _choice(field, options[0])):
+        return standard(value, 'Matched your confirmed US work status.', source)
 
 
 def travel_limit(question):
@@ -1584,13 +1620,14 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
     if (ai and field.type == 'single_select' and 'available to start' in q
             and question_context(field).rstrip('. …') in ('', 'select', 'choose one')):
         return start_date_answer(field, q, profile)
+    interview = evidence.get('interview') if not job.get('posting_flag') else None
+    if status := us_work_status(field, q, profile, cfg, country, interview) or export_status_proposal(field, cfg, profile):
+        return status
     if ai:
         if (not field.survey and not outside_applicant_section(field) and not human_only(field)
                 and question_context(field).rstrip(' .…') in ('', 'choose one', 'select')
                 and (residence := residence_answer(field, q, profile, evidence.get('criteria') or {}, job))):
             return residence
-        if status := us_work_status(field, q, profile, cfg, country) or export_status_proposal(field, cfg, profile):
-            return status
         if question_category(q) == 'salary' or question_category(question_context(field)) == 'salary':
             return salary_answer(field, q, job, cfg, approved=authorized and ats == 'workday')
         return None
@@ -1671,8 +1708,6 @@ def from_candidate_facts(field, job, profile, cfg, evidence, memories, ats, coun
                           source='work history proposal', needs_review=True,
                           reason='Confirm your current title if it differs from this resume entry.',
                           evidence=[{key: title[key] for key in ('id', 'quote', 'source_kind', 'source_ref') if key in title}])
-    if status := us_work_status(field, q, profile, cfg, country) or export_status_proposal(field, cfg, profile):
-        return status
     if q == 'which country do you intend to work from' and country_name(profile.get('country') or '') == 'United States':
         if (value := _choice(field, 'United States', country_options=True)) is not None:
             return Answer(value=value, source='workplace proposal', needs_review=True,

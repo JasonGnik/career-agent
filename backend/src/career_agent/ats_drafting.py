@@ -168,11 +168,12 @@ def eligibility_wording(question):
 
 def sponsorship_scope(question, employer, country):
     """Return the timeframe, work country and whether a positive answer needs detail."""
-    question = re.sub(r'^(?:visa )?sponsorship: ', '', eligibility_wording(question))
-    question = re.sub(r'^do you (?P<action>(?:require|need) (?:visa )?sponsorship) or will you (?P=action) in the future\b',
-                      r'do you now or will you in the future \g<action>', question)
+    question = eligibility_wording(question)
     question = question.replace('e.g..', 'e.g.').replace('you’re', "you're")
     question = question.replace('h-1b visa work permit', 'h-1b visa')
+    question = re.sub(r'^(?:visa )?sponsorship: ', '', question)
+    question = re.sub(r'^do you (?P<action>(?:require|need) (?:visa )?sponsorship) or will you (?P=action) in the future\b',
+                      r'do you now or will you in the future \g<action>', question)
     question = question.replace('either now or in the future', 'now or in the future')
     question = question.replace('now or at any point in the future', 'now or in the future')
     question = re.sub(r'\? note: responding "yes" to this question will not preclude you from consideration for employment$', '', question)
