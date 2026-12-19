@@ -61,8 +61,8 @@ EXPORT_RESTRICTED_STATUS = re.compile(
     r'are you a citizen, national or permanent resident of iran, cuba,? (?:north korea or syria|syria or north korea)\??')
 EXPORT_ADDITIONAL_STATUS = 'do you hold an additional citizenship, nationality, or permanent residency'
 UNRESTRICTED_US = re.compile(
-    rf'are you (?:currently |legally )*authori[sz]ed to work (?:without restriction )?in (?:the )?{US}'
-    r'(?: for any employer without any restrictions| on a full[- ]time basis(?: without restriction)?'
+    rf'are you (?:currently |legally )*authori[sz]ed to work (?:without restriction |for any employer )?in (?:the )?{US}'
+    r'(?:(?: for any employer)? without (?:any )?restrictions?| on a full[- ]time basis(?: without restriction)?'
     r'(?: and without visa sponsorship of any kind)?)?')
 US_CITIZEN_LABEL = re.compile(r'\b(?:u\.?s\.?|united states) citizen\b')
 VISA_DETAILS_FOLLOW_UP = 'please provide visa status and expiration if applicable'
@@ -451,6 +451,19 @@ def us_work_status(field, q, profile, cfg, country):
             if us_work_without_sponsorship(profile):
                 return Answer(value=value, source='choice proposal', reason=(
                     'Your profile confirms US work authorization without sponsorship. Confirm the specific status.'))
+    if us_work_without_sponsorship(profile) and country == 'United States':
+        if UNRESTRICTED_US.fullmatch(q):
+            if value := _choice(field, 'I am authorized to work in the United States for any employer'):
+                return Answer(value=value, source='eligibility proposal',
+                              reason='Your profile states US authorization without sponsorship. Confirm it applies to every employer.')
+        if q == 'which of the following statements describes your right to work status':
+            if value := _choice(field, 'I am eligible to work in the country that I am applying for without any restrictions'):
+                return Answer(value=value, source='eligibility proposal',
+                              reason='Confirm your work authorization has no restrictions.')
+        if re.fullmatch(rf'will you require visa sponsorship or work authorization to work in (?:the )?{US} '
+                        r'now or (?:at any point )?in the future', q):
+            if value := _choice(field, 'No'):
+                return standard(value, 'Matched your US authorization and sponsorship answers.', 'profile.work_authorization')
     if (UNRESTRICTED_US.fullmatch(q) and (citizen or us_work_without_sponsorship(profile))
             and (value := _choice(field, 'Yes')) is not None):
         reason = ('Matched your saved US citizenship.' if citizen else
@@ -1809,6 +1822,18 @@ def resolve_follow_ups(form, answers, *, job=None, cfg=None):
                             choices[0], 'The employer instructs you to choose N/A for the previous answer.',
                             'derived follow-up').model_dump()
         q = normalize(field.label)
+        if (field.required and field.type in ('text', 'textarea') and not answer.get('value')
+                and answer.get('source') != 'job_answer' and parents and parents[-1] == form.fields[index - 1]
+                and follow_up_in_same_section(parents[-1], field) and not human_only(field)
+                and re.match(r'^if (?:["“]?yes["”]?,? what is the basis of your current employment authorization|'
+                             r'you are currently on a visa sponsorship,? what type of visa)', q)
+                and job and (key := eligibility_key(parents[-1], job['company'], eligibility_country(form, job)))
+                and key.startswith('visa_sponsorship:') and key.endswith(':both')
+                and not answers[parents[-1].id]['needs_review']
+                and (negative := eligibility_choice(parents[-1], key, 'No'))
+                and answers[parents[-1].id]['value'] == negative):
+            answers[field.id] = standard('N/A', 'The preceding sponsorship answer is No.', 'derived follow-up').model_dump()
+            continue
         if visa_details_follow_up(field):
             if (index and not answer.get('value') and answer.get('source') != 'job_answer'
                     and not question_context(field) and not human_only(field)

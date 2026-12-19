@@ -210,3 +210,29 @@ def test_drafting_and_cached_review_use_the_same_resume_evidence(tmp_path):
         assert projected['evidence'][0]['source_ref'] == 'fixture'
         assert (field.id in card['confirmation_ids']) == (expected == '0')
         assert not answer_memory(store, scope)
+
+
+@pytest.mark.parametrize('label', [
+    'Would you need visa sponsorship?',
+    'Will you need a visa sponsorship?',
+    'Will you require sponsorship either now or in the future?',
+    'Will you now or in the future require sponsorship for employment visa status (H-1B, J1, F1, OPT, etc.)?',
+    'Will you require Northwind’s sponsorship to continue or extend your work authorization status?',
+    'Do you now or will you in the future require sponsorship to work in the country you are applying to?',
+    'Will you now or in the future require sponsorship for employment visa status (including transfers)?',
+    'Do you now, or will you ever, require employment sponsorship to work in the country where this job is located?',
+])
+def test_sponsorship_preserves_polarity_and_country(label):
+    from career_agent.deck_answers import resolve_screening_answer
+    for needed in [True, False]:
+        profile = dict(visa_sponsorship={'United States': needed})
+        answer = resolve_screening_answer(question(label), JOB, {}, ats='ashby', country='United States', profile=profile)
+        assert answer.value == ('Yes' if needed else 'No')
+        assert not resolve_screening_answer(question(label), JOB, {}, ats='ashby', country='Japan', profile=profile)
+
+
+def test_sponsorship_option_cannot_assert_permanent_residency():
+    from career_agent.deck_answers import resolve_screening_answer
+    profile = dict(visa_sponsorship={'United States': False})
+    field = question('Do you require visa sponsorship?', 'No, I am a legal permanent resident', 'Yes')
+    assert not resolve_screening_answer(field, JOB, {}, ats='ashby', country='United States', profile=profile)

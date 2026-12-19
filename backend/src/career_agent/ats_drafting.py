@@ -126,6 +126,8 @@ def required_hispanic_disclosure(field):
 
 
 JOB_LOCATIONS = {
+    'country in which this position is based', 'country in which this position is located',
+    'country you are applying', 'country you are applying to', 'country where the position is based',
     "country in which the job you're applying for is located", "country in which the job you are applying for is located",
     'country where the job is located', 'country where this role is based', 'this country', 'this location',
     'country where this job is located', 'country where the role is located', 'country where this role is located',
@@ -138,18 +140,18 @@ JOB_LOCATIONS = {
 SPONSORSHIP_WHEN = (
     r'will you now or (?:(?:will you|at any time) )?in the future|'
     r'do you now or (?:will you )?(?:(?:at any time|ever) )?in the future|'
-    r'do you currently or will you in the future|'
+    r'do you currently or will you in the future|do you now or will you ever|do you now or in the future|'
     r'do you now or will you within the next \d+ months|will you now|will you in the future|'
-    r'in the future will you|do you|will you'
+    r'in the future will you|do you|will you|would you'
 )
 US = r'(?:u\.?s\.?(?:a\.?)?|united states(?: of america)?)'
 US_VISA_EXAMPLES = re.compile(
     r'(?:e\.?g\.?|i\.?e\.?|including but not limited to|for example) '
-    r'(?:(?:h-?1b(?: (?:visa )?status| visa| transfer)?|h1-b|f-?1 (?:cpt/opt|opt/cpt|cpt|opt|stem[- ]opt)'
+    r'(?:(?:an h-?1b|h1b1|j-?[12]|f1|cpt|opt/stem opt|h4|e3|or other visa type|h-?1b(?: (?:visa )?status| visa| transfer)?|h1-b|f-?1 (?:cpt/opt|opt/cpt|cpt|opt|stem[- ]opt)'
     r'|opt/cpt|opt|e-3|tn|o-1|stem[- ]opt|visa) ?)+'
     r'(?:etc\.?|or other employment[- ]based immigration(?: case)?|or any immigration work authorization'
     r'(?: requiring a written submission from the company to a government agency(?: or educational institution)?)?)?')
-ABBREVIATED_US_VISA_EXAMPLES = re.compile(r' \((?P<examples>h-?1b(?: (?:visa|opt|etc\.?))*)\)')
+ABBREVIATED_US_VISA_EXAMPLES = re.compile(r' \((?P<examples>h-?1b(?: (?:visa|opt|j-?1|f-?1|etc\.?))*)\)')
 
 
 def eligibility_wording(question):
@@ -164,6 +166,11 @@ def sponsorship_scope(question, employer, country):
     question = eligibility_wording(question)
     question = question.replace('e.g..', 'e.g.').replace('you’re', "you're")
     question = question.replace('h-1b visa work permit', 'h-1b visa')
+    question = question.replace('either now or in the future', 'now or in the future')
+    question = question.replace('now or at any point in the future', 'now or in the future')
+    question = re.sub(r'\? note: responding "yes" to this question will not preclude you from consideration for employment$', '', question)
+    question = question.replace(' (including transfers)', '')
+    question = re.sub(r'\? (?=\(e\.g\.)', ' ', question)
     if re.fullmatch(r'will you now or at any time in the future require our company to sponsor file for or support '
                     r'an immigration-related employment benefit so that you may begin or continue working for us'
                     r'(?:\? examples may include [^?]+)?', question):
@@ -174,7 +181,7 @@ def sponsorship_scope(question, employer, country):
                 r'sponsorship or support for an immigration-related employment benefit includes\b', question):
         question = question.partition('?')[0]
     question = re.sub(rf'^if you reside in (?:the )?{US} ', '', question)
-    parts = re.split(r'\? if yes,? please (?:explain|specify the type)', question, maxsplit=1)
+    parts = re.split(r'\? if yes,? please (?:explain|specify the type|briefly describe your current work authorization)', question, maxsplit=1)
     question, explain = parts[0], len(parts) > 1
     question = re.sub(r'\? this is sometimes called "sponsorship" for an employment-based visa status$', '', question)
     question = question.replace('currently require or will you in the future require', 'currently or will you in the future require')
@@ -190,20 +197,22 @@ def sponsorship_scope(question, employer, country):
             return None
         question = re.sub(r' \(((?:e\.?g\.?|i\.?e\.?|for example|including but not limited to) [^()]*)\)', '', question)
     question = ABBREVIATED_US_VISA_EXAMPLES.sub('', question)
-    sponsor = r'our company|the company|this employer'
+    sponsor = r'our company|the company|this employer|an employer|any employer'
     if employer:
         sponsor = re.escape(employer) + '|' + sponsor
     sponsor = f'(?:{sponsor})'
     action = (
-        r'(?:require|need) (?:(?:employer|company|employment visa|immigration|employment|visa|any type of immigration/visa) )?sponsorship'
-        r'(?: or support)?'
+        r'(?:require|need) (?:a )?(?:(?:employer|company|employment visa|immigration|employment|visa|any type of immigration/visa) )?sponsorship'
+        r'(?: or support| or transfer)?'
         rf'(?: (?:by|from) {sponsor}(?: to (?:attain or maintain|obtain or maintain) your employment eligibility)?)?'
         r'(?: for (?:any )?(?:(?P<us>u\.?s\.?) )?(?:employment(?: visa status| authorization)?'
         r'|work authorization|an employment visa(?: status)?))?'
         r'(?: for employment by [\w .&-]+?)?'
         rf'(?: to work (?:at|for) {sponsor}| to work legally(?: for {sponsor})?'
-        r'| to obtain or maintain authorization to work| to retain or extend your work authorization)?'
-        rf'|require (?:(?:{sponsor}) to |to )(?:commence (?:\("?sponsor"?\)|or sponsor)|sponsor)'
+        r'| to obtain or maintain authorization to work| to retain or extend your work authorization'
+        r'| to maintain that work authorization| to continue working| in order to obtain extend or renew your authorization to work)?'
+        rf"|require {sponsor}['’]s sponsorship to continue or extend your work authorization status"
+        rf'|require (?:(?:{sponsor}) to |to )(?:commence(?: \("?sponsor"?\)| or sponsor)?|sponsor)'
         r' an immigration case in order to employ you'
         rf'|require {sponsor} to (?:sponsor you for (?:an employment visa|a work permit)'
         r'|sponsor a visa or work permit in order to work|sponsor or extend a work visa or employment authorization'
@@ -219,7 +228,7 @@ def sponsorship_scope(question, employer, country):
         return None
     timing = match['when']
     combined = bool(match['combined'] or match['combined_end'])
-    if (timing not in ('do you', 'will you') and combined) or (match['combined'] and match['combined_end']):
+    if (timing not in ('do you', 'will you', 'would you') and combined) or (match['combined'] and match['combined_end']):
         return None
     when = {'will you now': 'now', 'will you in the future': 'future', 'in the future will you': 'future'}.get(timing, 'both')
     if 'within the next' in timing:
@@ -595,6 +604,7 @@ def _profile_choice(field: FormField, text: str, source: str, evidence: dict, pr
         if source.startswith('profile.visa_sponsorship.') and text in ('Yes', 'No'):
             # “No, I do not require sponsorship now or in the future” restates a plain No.
             if text == 'No':
+                labels.add('no, i do not require any type of visa sponsorship or transfer now or in the future')
                 labels.add('no, i do not require sponsorship now or in the future')
                 labels.add('no, i do not require visa sponsorship now or in the future')
                 labels.add('no, i do not and will not require sponsorship')
