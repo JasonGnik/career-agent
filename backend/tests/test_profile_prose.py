@@ -95,3 +95,42 @@ def test_ambiguous_questions_stay_available_for_review():
     facts = [dict(id='f', key='experience.work.bullet', quote='I managed software releases.')]
     fields = [field('why', 'Why this role?'), field('how', 'What did you do to improve efficiency?')]
     assert write_materials(None, job, facts, fields, include_letter=False) == ('', {}, [], [])
+
+
+def test_only_checked_essays_replay_for_identical_application_inputs(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    question = field('why', 'Why Pine?')
+    facts = [dict(id='f', quote='I mapped the routes.')]
+    job = dict(company='Pine', title='Guide', description='Lead school tours.')
+    calls = []
+
+    def call(step, context):
+        if step.name == 'draft_apply_answers':
+            calls.append(step.name)
+            return dict(responses=[dict(field_id='why', answer=dict(
+                text='I would like to guide school groups. I mapped the routes.', fact_ids=['f']))])
+        if step.name == 'check_atomic_claims':
+            return dict(claims=[dict(text=context['line'], types=['plain'], basis='candidate', fact_ids=['f'],
+                                     reason='Exact quote.', verdict='supported')])
+        assert step.name == 'check_apply_card'
+        return dict(supported_indices=[] if len(calls) == 1 else [0])
+
+    def draft(scope='a', voice='plain'):
+        return write_materials(call, job, facts, [question], include_letter=False,
+                               motivation_ids=['why'], cache=(store, scope), voice_sample=voice)
+
+    assert not draft()[1]
+    original = draft()
+    assert original[1]['why'].needs_review and original[1]['why'].source == 'model draft'
+    assert draft() == original and len(calls) == 2
+    draft(scope='b')
+    draft(voice='different')
+    job['title'] = 'Senior Guide'
+    draft()
+    question.description = 'Answer briefly.'
+    draft()
+    facts[0]['quote'] += ' I taught workshops.'
+    draft()
+    monkeypatch.setenv('CAREER_COVER_MODEL', 'new-model')
+    draft()
+    assert len(calls) == 8

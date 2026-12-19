@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from datetime import date
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -13,6 +14,7 @@ from reportlab.platypus import Paragraph as PdfParagraph
 from .application_judgment import question_category
 from .ats_drafting import Answer
 from .claim_checker import RISK_LANGUAGE, Step, check_document, sentence_texts
+from .config import settings
 from .cover_letter import Paragraph, STYLE, posting_context, posting_fact
 from .deck_letter import grounded_letter_text, polish_paragraphs
 from .deck_template import grams
@@ -220,10 +222,15 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
                 if key not in examples or not answer.value}
     pending = {k: v for k, v in safe_questions.items() if k not in resolved}
     citations = []
+    batch_key = None
     if call is not None and cache and pending:
         store, scope = cache
         groups = {}
-        profile = hashlib.sha256(json.dumps([facts, voice_sample], sort_keys=True).encode()).hexdigest()
+        config = settings(store.app_path.parent)
+        models = [config[key] for key in ('CAREER_MODEL_PROVIDER', 'CAREER_COVER_MODEL', 'CAREER_CHECK_MODEL',
+                                           'CAREER_RECHECK_MODEL', 'CAREER_OPENAI_MODEL', 'CAREER_GEMINI_MODEL')]
+        inputs = [facts, voice_sample, models, WRITE_ANSWERS.prompt, AUDIT.prompt, RECHECK.prompt]
+        profile = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
         for field in questions:
             if field.id in pending and field.id not in motivation_ids and reusable_question(field):
                 label = ' '.join(field.label.split()).rstrip('?. ').casefold()
@@ -248,6 +255,13 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
                     store.put(scope, 'experience_draft_v1', key, {'answer': resolved[first].model_dump()})
                 for target in duplicates:
                     resolved[target] = resolved[first].model_copy(deep=True)
+        if pending:
+            inputs = [profile, date.today().isoformat(), posting, description, job.get('url'),
+                      list(pending.items()), sorted(motivation_ids), examples]
+            batch_key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+            if saved := store.get(scope, 'application_essays', batch_key):
+                resolved.update({k: Answer.model_validate(a) for k, a in saved['answers'].items()})
+                pending.clear()
 
     answers = {}
     for target, answer in resolved.items():
@@ -257,6 +271,9 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
                               review_issue='' if answer.value else answer.reason))
     if pending and call is not None:
         _, proposals, refs, _ = batch(pending, posting, description)
+        if batch_key and proposals.keys() == pending.keys():
+            store.put(scope, 'application_essays', batch_key,
+                      {'answers': {k: a.model_dump() for k, a in proposals.items()}})
         answers.update(proposals)
         citations.extend(refs)
     return '', answers, citations, []
