@@ -325,7 +325,7 @@ class Finder:
     def refresh(self):
         rows, _ = self.backlog.rank(self.criteria, self.today, profile=self.profile, inventory=True)
         with self.store.db() as db:
-            eligible = eligible_ids(db, self.scope, [row['id'] for row in rows], self.search_id)
+            eligible = eligible_ids(db, self.scope, [row['id'] for row in rows], self.search_id, rediscover=True)
             rows = [row for row in rows if row['id'] in eligible]
             if active_ids(db, self.scope, self.search_id) is None:
                 replace_pool(db, self.scope, [], self.run_id, self.search_id)

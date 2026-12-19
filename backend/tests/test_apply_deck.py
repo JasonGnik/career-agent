@@ -2986,3 +2986,31 @@ def test_named_job_board_follows_other_only_for_automatic_source(label):
     answers[child.id] = Answer(source='job_answer', value='Newsletter').model_dump()
     resolve_follow_ups(form, answers, job=job)
     assert answers[child.id]['value'] == 'Newsletter'
+
+
+@pytest.mark.parametrize('submitted', [False, True])
+def test_future_verified_pool_reopens_only_dry_runs(store, submitted):
+    from career_agent.finder.pool import active_ids, eligible_ids, replace_pool
+
+    enqueue_prep(store, SCOPE, 1, offline=True)
+    tick(store)
+    card = store.get(SCOPE, 'apply_card', 'finder-1')
+    decide(store, SCOPE, 1, action='accept', version=card['version'])
+    tick(store)
+    record = store.get(SCOPE, 'application', 'finder-1')
+    assert record['status'] == 'dry_run_filled'
+    if submitted:
+        store.put(SCOPE, 'application', 'finder-1', dict(record, submitted_at=now()))
+    with store.db() as db:
+        assert not eligible_ids(db, SCOPE, [1])
+        db.execute("INSERT INTO runs VALUES ('future',?,'completed','{}',?)", (SCOPE, now()))
+        ids = eligible_ids(db, SCOPE, [1], rediscover=True)
+        assert ids == (set() if submitted else {1})
+        replace_pool(db, SCOPE, ids, 'future')
+        assert active_ids(db, SCOPE) == ids
+    if not submitted:
+        tick(store)
+        reopened = store.get(SCOPE, 'apply_card', 'finder-1')
+        assert reopened['status'] == 'ready' and not reopened.get('accepted_at')
+        assert reopened['version'] > card['version']
+        assert 'dry_run_filled' in [event['status'] for event in store.get(SCOPE, 'application', 'finder-1')['events']]
