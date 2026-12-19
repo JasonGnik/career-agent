@@ -60,7 +60,7 @@ from .grounded_writing import grounded_run
 from .profile_facts import _replace, profile_facts
 from .review_examples import review_examples
 from .sources import public_feed
-from .submitted_voice import flush_submissions, has_voice, voice_examples
+from .submitted_voice import flush_submissions, voice_examples
 from .finder.backlog import Backlog, company_applications, company_tags, review_decision, rejected_ids, saved_elsewhere, visible_job_ids
 from .finder.ranking import record_feedback, review_score, review_sort_key, signals
 from .finder.labels import LABEL_KIND, labels_for
@@ -861,7 +861,7 @@ def prep(store, scope, card, *, reader=read_deck_form, transport=None):
     restore_preparation(card, form, values, files, hashes)
     questions = draft_questions(form, dict(job=job, answers=values))
     citations = []
-    if questions and (card.get('offline') or not can_draft() or not has_voice(store, scope)):
+    if questions and (card.get('offline') or not can_draft()):
         _, proposals, citations, _ = write_materials(None, job, facts, questions, include_letter=False)
         values.update({key: proposal.model_dump() for key, proposal in proposals.items()})
     blanks = missing(form, values)
@@ -884,7 +884,7 @@ def attachment(store, job_id, field_id, content):
     return digest
 
 
-ANSWER_DRAFT_VERSION = 2
+ANSWER_DRAFT_VERSION = 3
 
 
 def draft_questions(form, card):
@@ -892,8 +892,9 @@ def draft_questions(form, card):
     questions = []
     for index, field in enumerate(form.fields):
         answer = answers[field.id]
-        if answer['source'] == 'draft unavailable' and card.get('answer_draft_version') != ANSWER_DRAFT_VERSION:
-            answer = dict(answer, source='')
+        if (answer['source'] in ('profile draft', 'review draft', 'draft unavailable')
+                and card.get('answer_draft_version') != ANSWER_DRAFT_VERSION):
+            answer = {}
         if not model_question(field, job, answer):
             continue
         if normalize(field.label) == PROJECT_OUTCOME_QUESTION:
@@ -1576,7 +1577,7 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
     def shared_inputs():
         profile = candidate()
         supplied = profile[1].model_dump(exclude_unset=True) if profile else None
-        return digest('review-ai-facts-v3', date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
+        return digest('review-ai-facts-v3', ANSWER_DRAFT_VERSION, date.today(), profile, supplied, memories(), template(), criteria.locations, drafting, submit_enabled())
 
     with store.db() as db:
         history = company_applications(db, scope)
@@ -1631,6 +1632,8 @@ def project_reviews(store, scope, cards, criteria, assessments, applications):
                 card['draft_pending'] = True
             elif questions:
                 for field in questions:
+                    if answers[field.id]['value']:
+                        continue
                     answers[field.id] = Answer(source='draft unavailable', reason=(
                         'Answer drafting is off: the model is not configured. Enter your own answer.')).model_dump()
             apply_answer_rules(form, job, answers, candidate(), applied)

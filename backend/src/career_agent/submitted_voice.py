@@ -116,14 +116,6 @@ def keywords(text):
         'describe', 'tell', 'share', 'give', 'example', 'please', 'experience', 'role', 'company'}
 
 
-def has_voice(store, scope):
-    try:
-        with store.db(episodes=True) as db:
-            return bool(db.execute('SELECT 1 FROM episodes WHERE scope=? AND agent=? LIMIT 1', (scope, AGENT)).fetchone())
-    except sqlite3.Error:
-        return False
-
-
 def screening_examples(store, scope, questions, options, job):
     fields = [review_field(q) for q in questions if not options.get(q)]
     prose = [f for f in fields if narrative_category(f, job)]

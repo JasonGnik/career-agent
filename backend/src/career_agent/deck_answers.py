@@ -1062,7 +1062,7 @@ def motivation_question(field, company):
         return False
     q = re.sub(r'^\(in [^)]+\) ', '', normalize(field.label)).rstrip('?.: ')
     name = normalize(company)
-    if name and re.match(rf'why {re.escape(name)}(?:$|[?,.!])', q):
+    if name and re.search(rf'\bwhy {re.escape(name)}(?:$|[?,.!])', q):
         return True
     if name and q == f'why {name.split()[0]}':
         return True
@@ -1072,7 +1072,8 @@ def motivation_question(field, company):
         r'|why (?:are you excited about|do you want to be (?:a )?part of)\b'
         r'|what (?:excites|interests|attracts|draws) you\b|what made you (?:want to )?(?:apply|join|work)\b'
         r'|what about .+\b(?:appealing|excited|excites|interests)\b|what .+ makes (?:you|it) (?:excited|an appealing)\b'
-        r'|which .+ value resonates\b', q))
+        r'|what makes you (?:interested in|excited about)\b|which .+ value resonates\b'
+        r'|what motivated you to (?:apply|join)\b', q))
 
 
 def qualification_key(field, job):
@@ -1268,9 +1269,15 @@ def deck_evidence(rows, profile, store=None, scope=None):
     return evidence
 
 
+def open_invitation(field):
+    return not field.required and bool(re.match(
+        r'^(?:(?:optional|please)\W+)?(?:(?:is there )?anything else\b|additional (?:info(?:rmation)?|comments?|notes?)\b'
+        r'|(?:message|note)(?: to (?:the )?hiring team)?[.?: ]*$)', normalize(field.label)))
+
+
 def model_question(field, job, answer, *, from_notes=False):
     return (not answer.get('value') and not answer.get('source') and not job.get('posting_flag')
-            and (from_notes or bool(job.get('description')))
+            and (from_notes or bool(job.get('description')) and not open_invitation(field))
             and narrative_question(field, job['company'], from_notes=from_notes)
             and not prohibits_writing(job.get('description') or '', [field.label, field.description]))
 
@@ -1282,9 +1289,11 @@ def narrative_question(field, company, *, from_notes=False):
     q = normalize(field.label).rstrip('?.: ')
     if (profile_label(q) or outside_applicant_section(field) or re.search(
                 r"^(?:link to|if (?:yes|so)\b)|\b(?:hear (?:about|of)|referr(?:al|ed|er)|post-government employment|"
-                r"you['’]re an ai tool|gender|ethnicity|race|disability|visa|sponsorship|work authorization|"
-                r"citizenship|work permit|background check|salary|compensation)\b", q)):
+                r"you['’]re an ai tool|pronouns?|gender|ethnicity|race|disability|visa|sponsorship|work authorization|"
+                r"citizenship|work permit|background check|salary|compensation|accommodations?|accessibility needs)\b", q)):
         return False
+    if open_invitation(field):
+        return True
     if from_notes and re.search(
             r'\b(?:describe|explain|elaborate|anything else|message to (?:the )?hiring team|'
             r'why are you|what do you do|what makes you|what would you|how would you)\b', q):
@@ -1292,13 +1301,20 @@ def narrative_question(field, company, *, from_notes=False):
     if motivation_question(field, company) or re.search(
             r'\b(?:tell (?:us|me) (?:about|why|how)|describe your (?:work|experience|approach)|'
             r'what interests you|(?:share|give|provide) an example|how are you using them|'
+            r'walk (?:us|me) through|(?:about|describe) a time you|(?:sentences?|words?) about your|'
+            r'what (?:exceptional work|makes you (?:a |the )?(?:strong|ideal|best|great|right) (?:candidate|fit))|'
+            r'how (?:have|would|did) you|what (?:do|would|did) you (?:do|build|change|improve|try|choose)|'
+            r'(?:hardest|most challenging|most complex|most difficult) (?:thing|project|problem|task)|'
             r'think of a (?:tool|project|time)|please list the specific .+ you have implemented)\b', q):
         return True
-    if field.type == 'textarea' and re.search(r'\b(?:describe|explain)\b', q):
+    if field.type == 'textarea' and re.search(
+            r"\b(?:describe|explain|elaborate|give us an overview|share (?:your|a|an)|what would you"
+            r"|why (?:do you want to|are you interested)|you['’]d (?:change|improve)|how you use"
+            r"|(?:what|which).+ (?:problem|workflow|project|product) .+you(?:['’]ve| have))\b", q):
         return True
     return normalize(field.label) == PROJECT_OUTCOME_QUESTION or bool(re.search(
         r'^(?:any questions or comments$|anything else$|what motivates you\b|in your own words\b'
-        r'|how (?:would|did) you\b|what (?:would|did) you\b'
+        r'|what (?:would|did) you\b'
         r'|how many documents (?:fit in|can you process in)\b|while .+nights and weekend.+type of environment)'
         r'|\b(?:career accomplishments|hardest problem|proud (?:to share|of)|most impactful thing|most impressive thing'
         r'|exceptional ability|something cool you.ve built|piece of work|biggest challenge|real-world problem'
