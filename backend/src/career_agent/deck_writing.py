@@ -76,11 +76,11 @@ WRITE_ANSWERS = Step('draft_apply_answers', Responses,
     'manager. Use the resume and profile facts for evidence, the posting for company and role details, and '
     'voice_sample and voice_examples only for rhythm and vocabulary. Never repeat masked text or infer facts '
     'from examples. Follow requested lengths, including guidance in the field description. Otherwise use '
-    'two to four sentences. Vary openings and examples across answers. No introductions or source commentary. '
-    'For motivation, identify what makes this particular employer or product worth working on. Explain why '
-    'it matters through a concrete detail from one relevant experience. Connect that detail to what you would '
-    'want to work on here. Make that reasoning explicit. Avoid interchangeable praise, a list of duties, pasted '
-    'resume bullets, buzzwords and five-word phrases from the posting. Never invent a history with the company. '
+    'two to four short sentences. Start with a concrete problem, not stock praise. For motivation, use one '
+    'specific incident from a single cited fact. State it plainly without adding context, dates or outcomes. '
+    'Do not paste the whole bullet. Then turn to this particular product or company. Explain why the work '
+    'matters through a question you would explore or a decision you would make. Write that part prospectively. '
+    'Avoid assumptions about either side, buzzwords, copied phrases and lists of duties. Use short paragraphs. '
     'For judgment questions, propose a specific action and explain the tradeoff in conditional language. '
     'For stories, say what you did and give the result only when documented. Cite the fact IDs that support '
     'each answer. Keep the actual actor, tool, scope, chronology and causal limits. Link dates to bullets by '
@@ -117,13 +117,18 @@ AUDIT = Step('check_apply_card', Review, GROUNDING +
     'without a claim about personal ranking. Remove unverifiable rankings in repairs. '
     'Return an empty replacement if the evidence cannot answer the question as asked. An adjacent example does '
     'not satisfy a requested tool, experience, or timeframe that has no evidence. '
-    'Only report copied posting text when it is flagged in local_issue. '
+    'Only flag copied text identified by local_issue. Paraphrase that passage. Keep repairs grounded in one '
+    'short, precise example and use conditional language for plans. Preserve requested length and detail. '
     'Neither a denial nor a different job answers a question about specific past work without evidence. '
     'Keep answers in first person and respect the requested length and format. For motivation, explain '
     'why a specific part of this work matters in light of a cited experience. Avoid stock openings or a '
     'pasted resume bullet. Preserve supported details. Do not rewrite passing units.', None, 2400,
     'writing_review', 'CAREER_COVER_MODEL')
-RECHECK = Step('recheck_apply_card', Audit, GROUNDING, None, 400, 'writing_review', 'CAREER_COVER_MODEL')
+RECHECK = Step('recheck_apply_card', Audit, GROUNDING +
+    ' Inspect each personal claim against only the fact_ids for that answer. Veto even one invented detail. '
+    'Check what was done and by whom, numbers, dates and any implied outcomes. Separate proposals from '
+    'claims of prior experience. Reject boilerplate that could apply to any company.',
+    None, 400, 'writing_review', 'CAREER_COVER_MODEL')
 
 
 CLAIM_POSTING_LIMIT = 4000
@@ -293,6 +298,14 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                  and f['key'].endswith(('.start', '.end'))}
         selected = [f for f in selected if f['id'] not in dates]
         selected.extend(f for f in dates.values() if f['key'].rsplit('.', 1)[0] in roles)
+    original_ids = {}
+    if not include_letter:
+        taken = {f['id'] for f in selected}
+        for index, fact in enumerate(selected):
+            alias = f'F{index + 1}'
+            if len(fact['id']) > 12 and alias not in taken:
+                original_ids[alias] = fact['id']
+                selected[index] = dict(fact, id=alias)
     keys = ('id', 'source_kind', 'source_ref') if include_letter else ('id', 'key', 'source_kind', 'source_ref')
     evidence = {f['id']: {**{key: f[key] for key in keys if key in f},
                          'quote': ' '.join(f['quote'].split())[:600]} for f in selected}
@@ -315,7 +328,8 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
             if name:
                 text = re.sub(re.escape(name), ' ', text, flags=re.I)
         return text
-    overlap = grams(without_names(description))
+    phrase_size = 5 if include_letter else 12
+    overlap = grams(without_names(description), phrase_size)
     def local_issue(target, text, ids):
         if not text:
             return 'No answer was drafted.'
@@ -329,11 +343,10 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                 r'\b\d+\s*(?:[-–]\s*\d+\s*)?(?:sentences?|paragraphs?|words?|characters?)\b'
                 r'|\b(?:one|two|three|four|five|six|several) (?:sentences?|paragraphs?)\b',
                 safe_questions.get(target, ''), re.I):
-            upper = 3 if include_letter else 4
-            if not 2 <= len(list(sentence_texts(text))) <= upper:
-                return f'Use two to {upper} sentences.'
-        if grams(without_names(text)) & overlap:
-            return 'Five-word phrase copied from the posting.'
+            if include_letter and not 2 <= len(list(sentence_texts(text))) <= 3:
+                return 'Use two to three sentences.'
+        if copied := grams(without_names(text), phrase_size) & overlap:
+            return f"Paraphrase this passage copied from the posting: {' '.join(min(copied))}."
         if not include_letter:
             question = safe_questions.get(target, '')
             quoted = [evidence[k]['quote'] for k in ids]
@@ -418,9 +431,14 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
                 changed.append(dict(row, text=replacement, fact_ids=fix.fact_ids))
             issues[fix.index] = issue or fix.reason or issues[fix.index]
         if changed and not include_letter:
-            repaired_issues = answer_claim_issues(call, changed, posting, evidence, selected, motivations)
+            # A motivation rewrite mixes intentions and past work. Check the full
+            # response against its own citations so the reviewer sees that distinction.
+            factual = [r for r in changed if r['target'] not in motivations]
+            repaired_issues = answer_claim_issues(call, factual, posting, evidence, selected, motivations)
             followups = [r for r in changed if r['index'] not in repaired_issues]
-            approved = RECHECK.run(call, {**context, 'units': followups}).supported_indices if followups else []
+            cited = {key for row in followups for key in row['fact_ids']}
+            review_input = dict(posting=posting, facts=[f for f in prompt_facts if f['id'] in cited], units=followups)
+            approved = RECHECK.run(call, review_input).supported_indices if followups else []
             for row in changed:
                 i = row['index']
                 rows[i] = row
@@ -448,7 +466,7 @@ def _write_batch(call, job, facts, questions, applicant_name, include_letter, vo
     for row in rows:
         i, target, text = row['index'], row['target'], row['text']
         issue = issues[i]
-        refs = [evidence[k] for k in row['fact_ids'] if k in evidence]
+        refs = [dict(evidence[k], id=original_ids.get(k, k)) for k in row['fact_ids'] if k in evidence]
         if isinstance(target, int):
             omitted = i in drop and any(r['target'] == target and not issues[r['index']] for r in rows)
             if not omitted:
