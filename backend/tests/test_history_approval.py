@@ -73,6 +73,6 @@ def test_preference_and_company_motivation_allow_card_review(store):
     prose = field('Why are you interested in our company?', 'textarea')
     draft = Answer(source='model draft', value='I have a passion for accessible public transit.')
     card = prepare(store, URL, preference, prose, answers={prose.id: draft})
-    accepted = decide(store, SCOPE, 1, action='accept', **review(card))
+    accepted = decide(store, SCOPE, 1, action='accept', edits={preference.id: 'No'}, **review(card))
     assert accepted['answers'][preference.id]['value'] == 'No'
     assert accepted['answers'][prose.id]['value'] == draft.value
