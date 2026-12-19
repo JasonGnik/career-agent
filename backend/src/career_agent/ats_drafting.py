@@ -251,10 +251,11 @@ def sponsorship_scope(question, employer, country):
         if named and country and country_name(country) != 'United States':
             return None
         country = 'United States'
+    # Global forms reuse US visa examples even for jobs abroad. An example
+    # cannot establish the work country when the posting leaves it unclear.
     if abbreviated or any(example != 'e.g. visa sponsorship' for example in examples):
         if country and country_name(country) != 'United States':
             return None
-        country = 'United States'
     return when, country, explain
 
 

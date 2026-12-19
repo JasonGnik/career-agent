@@ -298,3 +298,19 @@ def test_opaque_option_codes_and_old_proposals_cannot_supply_status():
     answers = {status.id: Answer(value='0', source='choice proposal', needs_review=True).model_dump()}
     refresh_profile_answers(form(status), JOB, answers, lambda: (profile, ApplyProfile(), {}))
     assert not answers[status.id]['value']
+
+
+@pytest.mark.parametrize('country,locations', [('GB', ['London, United Kingdom']), ('', []), ('', ['US', 'Canada'])])
+def test_us_visa_examples_cannot_establish_the_work_country(tmp_path, country, locations):
+    store = Store(tmp_path)
+    prompt = question('Will you now or in the future require sponsorship for employment visa status (e.g., H-1B, etc.)?',
+                      'Yes', 'No')
+    application = form(prompt).model_copy(update={'ats': 'lever', 'country': country, 'locations': locations})
+    job = {**JOB, 'ats': 'lever', 'location': '; '.join(locations)}
+    profile = dict(visa_sponsorship={'United States': False})
+    answers, _ = draft_answers(store, 'local', application, job, profile, {}, ApplyProfile())
+    assert not answers[prompt.id].value
+    stale = Answer(value='1', source='profile.visa_sponsorship.United States.both', needs_review=False)
+    stored = {prompt.id: stale.model_dump()}
+    refresh_profile_answers(application, job, stored, lambda: (profile, ApplyProfile(), {}))
+    assert not stored[prompt.id]['value']
