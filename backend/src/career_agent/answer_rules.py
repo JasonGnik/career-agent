@@ -10,7 +10,8 @@ from .posting_guard import clean_posting
 from .deck_age import age_answer, age_requirement
 from .deck_answers import discovery_answer, salary_answer
 from .employment_history import NEVER, company_name, employment_targets, uncertain_match
-from .intake_claims import linkedin_question, valid_value
+from .intake_claims import linkedin_question
+from .profile_import import is_linkedin_profile
 
 
 @dataclass(frozen=True)
@@ -43,14 +44,14 @@ CATALOG = {
     'attention': Rule('rule', ATTENTION),
     'sponsorship': Rule('verified', r'sponsor|immigration support'),
     'authorization': Rule('verified', r'authori[sz].*work|work authori[sz]|(?:eligible|permitted) to work|work permit|right to work'),
-    'job_board': Rule('rule', r'^(?:where|how) did you (?:first )?(?:hear|find|learn)|^source of application|^where have you seen .* prior to applying'),
+    'job_board': Rule('rule', r'^(?:where|how) did you (?:first )?(?:hear|find|learn)|^source of application|^where have you seen .* prior to applying|^(?:please )?tell us how you heard about'),
     'consent': Rule('yes', r'\bconsent\b|^point of data transfer$|privacy (?:policy|notice)|(?:can|may) we contact|can contact me|'
-                    r'\b(?:sms|text messages?)\b|(?:willing|agree|submit|undergo|authorize).*(?:background check|drug (?:test|screen))', AGREE),
+                    r'\b(?:sms|whatsapp messages?|text messages?)\b|(?:willing|agree|submit|undergo|authorize).*(?:background check|drug (?:test|screen))', AGREE),
     **{key: Rule('interview', pattern) for key, pattern in DISCLOSURES.items()},
     'date_of_birth': Rule('interview', r'^(?:(?:what is |please enter )?your )?(?:date of birth|birth ?date|dob)$'),
     'age': Rule('verified', r'\b(?:at least|over|under) \d{2} years old'),
     'gpa': Rule('interview', r'\bgpa\b|grade point average'),
-    'preferred_name': Rule('interview', r'^(?:what is your )?preferred (?:first )?name$'),
+    'preferred_name': Rule('interview', r'^(?:what is your )?preferred (?:first )?name(?: \| what would you like us to call you)?$'),
     'address_type': Rule('rule', r'^(?:address type|type of address)$'),
     'linkedin_url': Rule('interview', r'^linked ?in(?: profile)?(?: url| link)?$'),
     'criminal_history': Rule('interview', r'criminal (?:record|history|conviction)|convicted|felon(?:y|ies)'),
@@ -222,7 +223,7 @@ def location_choice(field, question, profile, job):
     if city and (value := unique_option(field, lambda label: label == city)):
         return value
     return unique_option(field, lambda label: (
-        re.search(r'\b(?:willing to|would|open to) (?:relocate|move)\b', label)
+        re.search(r'\b(?:willing to|would|open to) (?:relocat(?:e|ing)|mov(?:e|ing))\b', label)
         and not re.search(r'\b(?:not willing|not open|would not|expense|assistance|already)\b', label)))
 
 
@@ -280,7 +281,7 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
             value = disclosure(field, key, profile.get('eeo', {}).get(key))
         elif key == 'linkedin_url':
             link = profile.get(key) or profile.get('website')
-            if field.type in ('url', 'text', 'textarea') and link and valid_value(field.model_copy(update={'label': 'LinkedIn URL'}), link):
+            if field.type in ('url', 'text', 'textarea') and link and is_linkedin_profile(link):
                 value = link
         elif key == 'date_of_birth' and cfg and cfg.date_of_birth and field.type in ('text', 'date'):
             try:
@@ -296,11 +297,14 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
                 value = _choice(field, 'Yes' if prefs[key] else 'No')
         elif key in ('languages', 'preferred_name') and (saved := prefs.get(key)):
             value = _choice(field, saved)
+        elif key == 'preferred_name' and field.required and profile.get('first_name'):
+            source, reason = 'review draft', 'Confirm whether you use your first name.'
+            value = _choice(field, profile['first_name'])
     elif key == 'website' and field.type in ('url', 'text', 'textarea') and re.fullmatch(
             r'(?:personal |linkedin(?: profile)? or )?website(?: url)?', question):
         source, reason = 'profile.interview', 'Used your website or public professional profile.'
         value = profile.get('website')
-        if not value and (link := profile.get('linkedin_url')) and valid_value(field.model_copy(update={'label': 'LinkedIn URL'}), link):
+        if not value and (link := profile.get('linkedin_url')) and is_linkedin_profile(link):
             value = link
     elif key == 'age':
         return age_answer(field, cfg.date_of_birth if cfg else None, today=today)
@@ -351,6 +355,8 @@ def rule_answer(field, profile, job, rows, today, applied=False, *, cfg=None):
         value = profile['notice_period']
         source, reason = 'profile.interview', 'Used your saved notice period.'
     elif rule.policy == 'no':
+        if key == 'clearance' and re.search(r'eligible|able to obtain|qualified', question):
+            return None
         details = key in ('referral', 'family') and re.search(
             r'who (?:referred|were you referred)|their name|referrer name|specify (?:name|who)|list all', question)
         if details and not field.required:

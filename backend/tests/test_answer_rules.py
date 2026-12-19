@@ -220,3 +220,12 @@ def test_acknowledgement_and_employer_option_labels():
     assert answer(field).value == 'opt1'
     assert not answer(control('Have you worked at a distributor?', ['Yes', 'No']))
     assert answer(control('How did you hear about this job?', ['Employee', 'LinkedIn'])).value == 'opt1'
+
+
+def test_compound_contact_and_source_prompts():
+    name = control('Preferred Name | What would you like us to call you?')
+    assert answer(name, {'preferred_name': 'Sam'}, first_name='Samuel').value == 'Sam'
+    assert answer(name, first_name='Samuel').needs_review
+    source = control('Please tell us how you heard about this opportunity.', ['Event', 'Agency', 'LinkedIn'])
+    assert answer(source).value == 'opt2'
+    assert not answer(control('Are you eligible to obtain a security clearance?', ['Yes', 'No']))

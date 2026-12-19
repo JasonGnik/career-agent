@@ -42,7 +42,7 @@ LABELS = {
     'what is your current job title': 'current_title', 'most recent company': 'recent_company', 'most recent title': 'current_title',
     'what is the name of your current employer': 'current_company', 'who is your current employer': 'current_company',
     'what is your home zip code': 'postal_code', "what's your postal code": 'postal_code',
-    'what is your postal code': 'postal_code', 'what is your zip code': 'postal_code',
+    'what country are you based in': 'country', 'what is your postal code': 'postal_code', 'what is your zip code': 'postal_code',
     'first name': 'first_name', 'legal first name': 'first_name',
     'last name': 'last_name', 'legal last name': 'last_name', 'email': 'email', 'email address': 'email',
     'phone': 'phone', 'phone number': 'phone', 'location': 'location', 'current location': 'location',
@@ -166,7 +166,9 @@ def eligibility_wording(question):
 
 def sponsorship_scope(question, employer, country):
     """Return the timeframe, work country and whether a positive answer needs detail."""
-    question = eligibility_wording(question)
+    question = eligibility_wording(question).removeprefix('sponsorship: ')
+    question = question.replace('do you require sponsorship or will you require sponsorship in the future',
+                                'do you now or will you in the future require sponsorship')
     question = question.replace('e.g..', 'e.g.').replace('you’re', "you're")
     question = question.replace('h-1b visa work permit', 'h-1b visa')
     if re.fullmatch(r'will you now or at any time in the future require our company to sponsor file for or support '
