@@ -47,9 +47,9 @@ def _prompt(form, field):
 
 
 def open_questions(store, scope, values):
-    from .apply_deck import prepared_review_form, review_profile
+    from .apply_deck import answered_fields, prepared_review_form, review_profile
     from .ats_drafting import Answer
-    from .deck_answers import answer_memory, selected_country_label
+    from .deck_answers import answer_memory, narrative_question, selected_country_label
 
     @cache
     def candidate():
@@ -68,9 +68,9 @@ def open_questions(store, scope, values):
         card['answers'] = {f['id']: Answer.model_validate(saved_answers.get(f['id']) or {}).model_dump()
                            for f in card['form']['fields']}
         form = prepared_review_form(card, card['job'], candidate, memories)
+        answered = answered_fields(form, card, candidate())
         labels = Counter(normalize(field.label) for field in form.fields)
         for index, field in enumerate(form.fields):
-            answer = card['answers'].get(field.id) or {}
             if labels[normalize(field.label)] != 1:
                 continue
             if prompt := _prompt(form, field):
@@ -86,7 +86,8 @@ def open_questions(store, scope, values):
                     prompt['description'] = f'For {selected}. ' + prompt['description']
                     selection_changed = selected != selected_country_label(previous, card['answers'])
                 key = field_key(form, field, selected)
-                if not answer.get('value') or key in values or selection_changed:
+                if key in values or selection_changed or (
+                        field.id not in answered and not narrative_question(field, card['job']['company'])):
                     questions[key] = prompt
     return questions
 
