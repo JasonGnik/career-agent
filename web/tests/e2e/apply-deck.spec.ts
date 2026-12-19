@@ -879,6 +879,9 @@ test('the review page shows the approved form as it fills', async ({page}) => {
   await expect(progress).toContainText('Filled, not submitted');
   await expect(progress.getByRole('link',{name:'View filled form'})).toHaveAttribute('href','/api/apply-deck/1/screenshot');
   await expect(progress).toContainText('First Studio');
+  await progress.getByRole('button', {name:'Dismiss'}).click();
+  await expect(progress).toHaveCount(0);
+  await expect(page.getByRole('article')).toContainText('Next Studio');
 });
 
 test('Review links directly to the profile target', async ({page}) => {

@@ -88,8 +88,14 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
   const pipeline: PipelineItem[] = data?.pipeline ?? data?.cards ?? [];
   const lastApproved = lastYes ? pipeline.find(item => String(item.finder_id) === lastYes) : undefined;
   const approval = lastApproved && pipelineStage(lastApproved);
-  const recoverable = pipeline.filter(item => item.can_retry_preparation);
-  const pauses = pipeline.filter(item => ['captcha_pending', 'awaiting_verification'].includes(item.status));
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const noticeKey = (item: PipelineItem) => JSON.stringify([item.id ?? item.finder_id, item.status, item.reason, item.accepted_at]);
+  const notices = pipeline.filter(item => !dismissed.includes(noticeKey(item)));
+  const dismiss = (item: PipelineItem) => <button className="finder-new"
+    aria-label={`Dismiss notice for ${item.job.company} · ${item.job.title}`}
+    onClick={() => setDismissed(keys => [...keys, noticeKey(item)])}>Dismiss</button>;
+  const recoverable = notices.filter(item => item.can_retry_preparation);
+  const pauses = notices.filter(item => ['captcha_pending', 'awaiting_verification'].includes(item.status));
   const receipts = pipeline.filter(item => item.status === 'verification_pending');
   const manual = pipeline.filter(item => pipelineStage(item)?.group === 'Needs attention / manual' &&
     !['verification_pending', 'captcha_pending', 'awaiting_verification'].includes(item.status)).length;
@@ -186,9 +192,10 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
         {pauses.map(item => <p key={item.id ?? item.finder_id} role="alert">
           <strong>{item.status === 'captcha_pending' ? 'CAPTCHA needs you' : 'Verification required'} · {item.job.company} · {item.job.title}</strong>
           <span>{followUpStep(item)}</span>
+          {dismiss(item)}
         </p>)}
       </div>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error} <button className="finder-new" onClick={() => setError('')}>Dismiss</button></p>}
       {!!recoverable.length && <section className="graphite-pauses" aria-label="Applications that need preparation">
         {recoverable.map(item => <p key={item.finder_id}>
           <strong>{item.job.company} · {item.job.title}</strong>
@@ -196,6 +203,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           <button className="finder-new" disabled={retrying != null} onClick={() => void retryPreparation(item.finder_id)}>
             Re-prepare application
           </button>
+          {dismiss(item)}
         </p>)}
       </section>}
       <div ref={deckStart} className="graphite-deck">
@@ -209,6 +217,7 @@ function Apply({searchId, requestedRecruiter}: {searchId: string; requestedRecru
           {lastApproved.screenshot ? <a href={screenshotUrl(lastApproved.screenshot)} target="_blank" rel="noreferrer">
             {approval.group === 'Approved, filled as a dry run (not submitted)' ? 'View filled form' : 'View form screenshot'}</a>
             : approval.group === 'Needs attention / manual' && <Link href="/apply/activity">View next steps</Link>}
+          <button className="finder-new" onClick={() => setLastYes(undefined)}>Dismiss</button>
         </section>}
         {requestedRecruiter && latestRecruiter && <RecruiterContacts lookup={latestRecruiter} showJob />}
         {card ? <ApplyCard key={card.finder_id + '-' + card.version} card={card} live={live} workdayDraft={workdayDraft} saveDecision={saveDecision} refresh={refresh}
