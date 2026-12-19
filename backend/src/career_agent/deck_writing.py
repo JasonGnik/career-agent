@@ -202,7 +202,8 @@ def answer_claim_issues(call, rows, posting, evidence, selected, motivations):
 
 def prohibits_writing(description, questions):
     return re.search(
-            r"\b(?:do not|don.t|must not) use (?:generative )?ai\b.{0,100}\b(?:application|answer|response)s?\b"
+            r"\b(?:don.t|do not|must not|please avoid|refrain from) (?:use|using) "
+            r"(?:generative )?(?:ai|chatgpt|llms?)\b"
             r"|\b(?:no|do not (?:use|submit)) (?:generative )?ai[- ](?:generated|written|assisted) (?:application|answer|response)s?\b"
             r"|\b(?:application|answer|response)s?\b.{0,100}\b(?:must be your own work|without (?:generative )?ai)\b",
             ' '.join([description, *questions]), re.I)
@@ -232,8 +233,7 @@ def write_materials(call, job, facts, questions, applicant_name='', *, include_l
     if include_letter:
         return batch(safe_questions, posting, description)
 
-    resolved = {key: answer for key, answer in profile_prose(posting, facts, safe_questions).items()
-                if key not in examples or not answer.value}
+    resolved = profile_prose(posting, facts, safe_questions) if call is None else {}
     pending = {k: v for k, v in safe_questions.items() if k not in resolved}
     citations = []
     if call is not None and cache and pending:

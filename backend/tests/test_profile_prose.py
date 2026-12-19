@@ -10,7 +10,7 @@ def field(key, label):
     return FormField(id=key, name=key, label=label, type='textarea', raw_type='textarea', required=True)
 
 
-def test_profile_examples_and_gaps_resolve_before_the_writer():
+def test_profile_examples_and_gaps_resolve_offline():
     fields = [field('why', 'Why this role?'), field('gap', 'Describe your experience as a carpenter.'),
               field('skill', 'Describe your experience with SQL.')]
     fact = dict(id='a', key='experience.work.bullet', quote='• I used SQL to review inventory discrepancies.')
@@ -19,13 +19,21 @@ def test_profile_examples_and_gaps_resolve_before_the_writer():
     def unexpected(*args):
         raise AssertionError('Unexpected paid request')
 
-    _, answers, citations, _ = write_materials(unexpected, job, [fact], fields, include_letter=False)
+    _, answers, citations, _ = write_materials(None, job, [fact], fields, include_letter=False)
     assert set(answers) == {'why', 'skill'}
     assert answers['skill'].value == fact['quote'][2:]
     assert answers['why'].value.endswith(fact['quote'][2:])
     assert all(a.needs_review and a.evidence == [fact] for a in answers.values())
     assert next(c for c in citations if c['target'] == 'gap')['review_issue']
     assert not write_materials(unexpected, dict(job, posting_flag=True), [fact], fields, include_letter=False)[1]
+
+    def writer(step, context):
+        if step.name == 'draft_apply_answers':
+            assert set(context['questions']) == {'why', 'skill', 'gap'}
+            return {'responses': []}
+        return {'supported_indices': []}
+
+    assert not write_materials(writer, job, [fact], fields, include_letter=False)[1]
 
 
 def test_checked_answer_reused_across_employers_with_new_field_ids(tmp_path):
