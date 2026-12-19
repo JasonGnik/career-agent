@@ -7,7 +7,9 @@ import { CoverTemplate } from './cover-template';
 import { WeeklyTarget } from './weekly-target';
 
 function unanswered(data: Intake) {
-  return new Set([...data.missing, ...Object.keys(data.issues), ...data.skipped]
+  const optional = [...data.optional, ...data.skipped].filter(id =>
+    !(id in data.values) && !(id === 'salary_expectation' && data.values.salary_depends));
+  return new Set([...data.missing, ...Object.keys(data.issues), ...optional]
     .filter(id => !id.startsWith('form_')).map(id => id === 'period' ? 'picks' : id));
 }
 
@@ -32,6 +34,9 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
     if (id === 'families.wanted' || id === 'families.nearby') return !data.values.target_roles && (data.values[id] as string[])?.length;
     return true;
   });
+  const gaps = fields.filter(([id]) => pending.has(id));
+  const requiredCount = gaps.filter(([id]) => required.has(id)).length;
+  const priority = gaps.filter(([id]) => ['linkedin_url', 'date_of_birth', 'eeo_pronouns'].includes(id));
   for (const [id, field] of fields) {
     if (filter === 'unanswered' && !pending.has(id)) continue;
     const group = id === 'picks' ? 'Weekly target' : id === 'application_story' ? 'Work examples' : field.group;
@@ -90,7 +95,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
         {(['all', 'unanswered'] as const).map(key => {
           const [label, count] = {
             all: ['All fields', fields.length],
-            unanswered: ['Needs an answer', fields.filter(([id]) => pending.has(id)).length],
+            unanswered: ['Unanswered', gaps.length],
           }[key];
           return <button key={key} aria-pressed={filter === key} disabled={!count} onClick={() => {
             setSearch('');
@@ -99,6 +104,11 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
           }}>{label} <span>{count}</span></button>;
         })}
       </div>
+      {!!gaps.length && <div className="review-gaps">
+        <small>{requiredCount} required · {gaps.length - requiredCount} optional</small>
+        {priority.map(([id, field]) => <button key={id} disabled={busy} onClick={() => setEditing(id)}>
+          Add {id === 'linkedin_url' ? field.label : field.label.toLowerCase()}</button>)}
+      </div>}
       {groups.size > 1 && <select className="review-jump" aria-label="Jump to section" value=""
         onChange={event => document.getElementById(event.target.value)?.focus()}>
         <option value="" disabled>Jump to section…</option>
@@ -110,6 +120,7 @@ export function Review({ data, update }: { data: Intake; update: (data: Intake) 
       <button className="primary-button" disabled={busy || !!required.size} onClick={() => save()}>
         Confirm profile &amp; see plan <ArrowRight size={16} />
       </button>
+      <a href="#missing">Review unanswered job questions <ArrowRight size={14} /></a>
       {!editing && error && <p role="alert">{error}</p>}
     </aside>
     <div>

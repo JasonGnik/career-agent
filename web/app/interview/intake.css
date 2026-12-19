@@ -45,6 +45,9 @@
 }
 .review-filters button[aria-pressed=true] { background: var(--color-subtle); }
 .review-filters span { font-family: var(--font-mono); font-size: 12px; color: var(--color-success); }
+.review-gaps { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 16px 10px; }
+.review-gaps small { width: 100%; }
+.review-gaps button { border: none; background: none; padding: 5px 0; font-size: 14px; text-decoration: underline; text-underline-offset: 4px; }
 .review-jump { width: 100%; padding: 8px; font-size: 14px; margin-bottom: 14px; }
 .profile-review section { scroll-margin-top: 24px; }
 .profile-review aside .primary-button { width: 100%; padding-inline: 10px; margin: 16px 0; }
