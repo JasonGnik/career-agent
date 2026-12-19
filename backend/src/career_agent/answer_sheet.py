@@ -12,6 +12,8 @@ def fact_sheet(store, scope):
     facts = []
 
     def add(key, value, source, uid=None):
+        if key.startswith('application.answer_preferences.'):
+            return
         identifier = uid or hashlib.sha256(json.dumps([key, value], sort_keys=True).encode()).hexdigest()
         facts.append(dict(id=identifier[:12], key=key, value=value, source=source))
 

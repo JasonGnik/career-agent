@@ -1854,7 +1854,8 @@ def review_question_ids(fields, answers, letter_field_ids=()):
             continue
         if not answer.get('value') and (field['required'] or field.get('file_upload') and answer.get('needs_review')):
             questions.append(key)
-        elif answer.get('value') and answer.get('needs_review') and key not in letter_field_ids:
+        elif (answer.get('value') and key not in letter_field_ids
+              and (answer.get('needs_review') or answer.get('source') in ('standing rule', 'profile.interview'))):
             questions.append(key)
     return questions
 

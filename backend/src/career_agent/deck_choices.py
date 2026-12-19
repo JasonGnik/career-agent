@@ -112,6 +112,8 @@ def needs_confirmation(field, answer):
     if field.type == 'hidden':
         return False
     source = answer.get('source', '')
+    if source in ('standing rule', 'review draft', 'profile.interview') and answer.get('value'):
+        return False
     # Drafting reuses confirmed source names for automatic declines and pay estimates.
     if source == 'job_answer' and answer.get('value'):
         return answer.get('reason') == 'Required survey decline option.'

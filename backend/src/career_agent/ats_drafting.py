@@ -339,6 +339,8 @@ def outside_applicant_section(field):
     if not section or _APPLICANT_SECTION.fullmatch(section):
         return False
     family = question_family(field.label)
+    if family and family.topic == 'linkedin' and normalize(section) == 'links':
+        return False
     if family and family.topic in ('employment', 'familiarity', 'contact', 'linkedin', 'legal name', 'middle name', 'preferred name'):
         return True
     return bool(_OTHER_PERSON.search(section))
